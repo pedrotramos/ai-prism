@@ -34,9 +34,11 @@ const template = (over = {}) => ({
 async function open(browser, tpl, onLogoPatch) {
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
   const page = await ctx.newPage()
-  const state = { tpl, patches: [] }
+  const templates = Array.isArray(tpl) ? tpl : [tpl]
+  const state = { tpl: templates[0], templates, patches: [] }
   await page.route('**/api/me', (r) => r.fulfill({ json: { email: 'e2e-user@example.com', isAdmin: true, isOwner: true } }))
-  await page.route('**/api/deck-templates', (r) => r.fulfill({ json: { templates: [state.tpl] } }))
+  await page.route('**/api/deck-templates', (r) => r.fulfill({ json: { templates: state.templates } }))
+  await page.route('**/api/deck-templates/*/select', (r) => r.fulfill({ json: { ok: true } }))
   await page.route('**/api/deck-templates/*/logos', (r) => {
     const marks = r.request().postDataJSON().marks
     state.patches.push(marks)
@@ -150,4 +152,50 @@ test('an older failed logo save does not roll back a later successful mark', asy
   await expect(tileButtons.nth(0)).toHaveAttribute('aria-pressed', 'true')
   await expect(tileButtons.nth(2)).toHaveAttribute('aria-pressed', 'true')
   await ctx.close()
+})
+
+
+test('a failed save on another design system does not leave stale optimistic marks', async ({ browser }) => {
+  let firstArrived
+  const firstRequestArrived = new Promise((resolve) => { firstArrived = resolve })
+  let releaseFirst
+  const firstRequestRelease = new Promise((resolve) => { releaseFirst = resolve })
+  let secondSaved = false
+  const onLogoPatch = async (route, marks, state) => {
+    const templateId = new URL(route.request().url()).pathname.match(/\/deck-templates\/(\d+)\/logos/)?.[1]
+    if (templateId === '21') {
+      firstArrived()
+      await firstRequestRelease
+      return route.fulfill({ status: 500, json: { error: 'save failed' } })
+    }
+    const urlOf = { i1: COLOR, i2: WHITE, i3: BLACK, l1: BLACK }
+    const logoMarks = marks.map((m) => ({ id: `logo:${m.assetId}`, assetId: m.assetId, variant: m.variant, label: m.label, dataUrl: urlOf[m.assetId] }))
+    const response = await route.fulfill({ json: { ok: true, logoMarks, logoDataUrl: '', logoLightDataUrl: '' } })
+    secondSaved = true
+    return response
+  }
+  const firstTemplate = template({ id: 21, name: 'Brand kit A', logoMarks: [] })
+  const secondTemplate = template({ id: 22, name: 'Brand kit B', isSelected: false, logoMarks: [] })
+  const { ctx, dialog } = await open(browser, [firstTemplate, secondTemplate], onLogoPatch)
+  const picker = dialog.locator('select[aria-label="Design system"]')
+  const tileButtons = dialog.locator('section[aria-labelledby="ds-icons"] button[aria-pressed]')
+  try {
+    await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).nth(2).click()
+    await firstRequestArrived
+    await picker.selectOption('22')
+    await expect(picker).toHaveValue('22')
+    await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).nth(2).click()
+    await expect.poll(() => secondSaved).toBe(true)
+    await expect(tileButtons.nth(2)).toHaveAttribute('aria-pressed', 'true')
+
+    releaseFirst()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await picker.selectOption('21')
+    await expect(picker).toHaveValue('21')
+    // The first request failed, so the tile must be unmarked when returning to template A.
+    await expect(tileButtons.nth(2)).toHaveAttribute('aria-pressed', 'false')
+  } finally {
+    releaseFirst()
+    await ctx.close()
+  }
 })
