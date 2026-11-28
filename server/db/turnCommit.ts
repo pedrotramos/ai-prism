@@ -72,7 +72,8 @@ async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown,
  *           blocks?: Array<Record<string, any>>, message: Record<string, any>,
  *           toolTrace?: unknown[] }} answer
  *   `message` is insertOwnedMessage's input without sessionId and blocks (content,
- *   reasoning, model, token counts, variantGroup, mediaProcessing, intentClassify).
+ *   reasoning, model, token counts, variantGroup, mediaProcessing, intentClassify, sources:
+ *   the answer's resolved source list, stored in the same row, C2).
  * @param {{ signal?: AbortSignal }} [opts]
  * @returns {Promise<{ id: string, created_at: Date, blocks: Array<Record<string, any>> }>}
  *   the message row and the blocks as stored (with their artifact ids). Rejects

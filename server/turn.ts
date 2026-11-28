@@ -44,7 +44,8 @@ import {
   stripBlockPlaceholders,
   buildNewCandidatesHint,
 } from './blocks.ts'
-import { ensureBuiltinPythonTool, buildToolDefs, invokeTool } from './tools.ts'
+import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
+import { createSourceRegistry, registerToolSources, sourcesTag, citationPolicy, resolveCitations } from './citations.ts'
 import { webSearchForTurn } from './webSearch/index.ts'
 import { buildUrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
@@ -619,6 +620,24 @@ function emitActiveSkills(send: Loose, skills: Loose) {
   if (out.length) send({ type: 'skill_active', skills: out.slice(0, 4) })
 }
 
+// Citations kill-switch (CITATIONS=off|0|false): no policy, no per-result tag, no resolution. Stored sources still reload.
+const citationsOn = (): boolean => !/^(off|0|false)$/i.test(String(process.env.CITATIONS ?? '').trim())
+
+// The file names the user attached on the turn being answered, from the last user message of the history, so /chat,
+// /continue, /regenerate and the headless run seed the same attachments (the column holds a JSON array of names).
+function attachmentNamesOf(history: Loose): string[] {
+  const last = [...(Array.isArray(history) ? history : [])].reverse().find((m: Loose) => m?.role === 'user')
+  let raw = last?.attachments
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw)
+    } catch {
+      raw = null
+    }
+  }
+  return Array.isArray(raw) ? raw.filter((n: unknown): n is string => typeof n === 'string' && !!n) : []
+}
+
 async function runAssistantTurn({
   req,
   res,
@@ -635,6 +654,7 @@ async function runAssistantTurn({
   baseImages,
   lang = 'pt',
   signal,
+  sourceRegistry = null,
 }: Loose) {
   let answer = ''
   // native reasoning/thinking trace across all rounds — streamed live to the UI
@@ -794,15 +814,17 @@ async function runAssistantTurn({
         let status = 'ok'
         let newCandidates = []
         let uiResource = null
+        let seeds: Loose[] = []
         try {
           if (!resolver) throw new Error('Tool não reconhecida pelo servidor.')
           // long-blocking tools (Genie polls up to 90s) report elapsed progress
           // so the chip shows "8s" ticking instead of a silent spinner
           const onProgress = ({ elapsedMs }: Loose) =>
             send({ type: 'tool_progress', id: tc.id, elapsedMs })
-          const invoked = await invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
+          const invoked = await turnDeps.invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
           resultText = invoked.resultText
           uiResource = invoked.uiResource || null
+          seeds = Array.isArray(invoked.sources) ? invoked.sources : []
           newCandidates = invoked.chartCandidates || []
           if (invoked.imageRefs?.length) imageRefs.push(...invoked.imageRefs)
           // an artifact tool's own model calls (deck slides) count in the answer's cost
@@ -820,6 +842,9 @@ async function runAssistantTurn({
         const durationMs = Date.now() - startedAt
         toolTrace.push({ id: tc.id, name: tc.function?.name, label, args, result: resultText, status, durationMs, uiResource })
         send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
+        // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order
+        const added = sourceRegistry && status === 'ok' && seeds.length ? registerToolSources(sourceRegistry, tc.id, seeds) : []
+        if (added.length) send({ type: 'source', toolCallId: tc.id, sources: added })
 
         let modelContent = resultText
         if (newCandidates.length && chartState) {
@@ -827,6 +852,7 @@ async function runAssistantTurn({
           chartState.items.push(...newCandidates)
           modelContent += buildNewCandidatesHint(newCandidates)
         }
+        if (added.length) modelContent += `\n\n${sourcesTag(added)}`
         apiMessages.push({ role: 'tool', tool_call_id: tc.id, content: modelContent })
       }
     }
@@ -938,7 +964,7 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
 
 // Indirection for the heavy deck-template read so the route tests can count
 // loads; production code always calls through this object.
-export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer }
+export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer, invokeTool }
 
 // Context providers: extra system messages for a turn (e.g. user memory),
 // registered once at boot. Each runs as
@@ -1321,6 +1347,14 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // the history so it's the freshest instruction when the model decides
   // whether/how to call a tool
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
+  // citations (C2): the policy exists only on a turn that can have a source (a source-producing tool or an attachment), at
+  // a stable position right after the tool policy so the cached prefix does not move; '' on a plain chat turn
+  const sourceRegistry = citationsOn() ? createSourceRegistry(attachmentNamesOf(history)) : null
+  if (sourceRegistry) {
+    const dataTools = !!toolDefs && !!toolResolvers && [...toolResolvers.values()].some((r: Loose) => SOURCE_TOOL_KINDS.has(r?.kind))
+    const policy = citationPolicy(sourceRegistry, { dataTools })
+    if (policy) apiMessages.push({ role: 'system', content: policy })
+  }
   apiMessages.push({ role: 'system', content: URL_EGRESS_POLICY })
   // forced response language (Preferences) — LAST system message, so it's the
   // freshest/highest-salience instruction and overrides the PT-authored
@@ -1352,6 +1386,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     baseImages: imageAttachments,
     lang: msgLang(opts.responseLang, opts.uiLang),
     signal,
+    sourceRegistry,
     // for finishTurn
     caps,
     intentResult,
@@ -1383,7 +1418,7 @@ function routeOf(req: Loose): string {
 }
 
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1414,6 +1449,15 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   // placeholder right where the model put it, so the frontend renders it inline.
   // imageRefs resolve `image` fences against images the tool generated this turn.
   let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs)
+  // citations: the model's [[S1]] markers become {{cite:n}} against this turn's registry (unknown ids dropped, forged canonical
+  // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
+  let sources: Loose[] = []
+  if (sourceRegistry) {
+    const resolved = resolveCitations(finalContent, sourceRegistry, blocks, { keepStructural: true })
+    finalContent = resolved.content
+    sources = resolved.sources
+    if (resolved.dropped) logger.info('citations_dropped', { count: resolved.dropped, request_id: String(req.id || '') })
+  }
   try {
     // telemetry only: hosts of external images in the answer (the client blocks them; this is how an admin sees the attempt)
     const hosts = externalUrlHosts(finalContent, 'markdown', appOriginOf(req))
@@ -1446,6 +1490,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
           message: {
             content: finalContent,
             reasoning,
+            sources: sources.length ? sources : null,
             model,
             promptTokens: hadUsage ? usage.prompt_tokens : null,
             completionTokens: hadUsage ? usage.completion_tokens : null,
@@ -1481,7 +1526,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   // must never fail a turn)
   flushTurnUsage(req.usageScope)
 
-  if (blocks.length) send({ type: 'blocks', ...blocksEvent, blocks, content: finalContent })
+  if (blocks.length || sources.length) send({ type: 'blocks', ...blocksEvent, blocks, ...(sources.length ? { sources } : {}), content: finalContent })
   if (hadUsage) send({ type: 'usage', usage })
   return { assistantMsg, finalContent, blocks }
 }

@@ -120,8 +120,19 @@ const lastUser = (body: Loose) => {
   return textOf(m?.content)
 }
 const roundsFor = (marker: string) => gw.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(marker))
-const systems = (round: Loose): string[] => round.body.messages.filter((m: Loose) => m.role === 'system').map((m: Loose) => textOf(m.content))
-const policyOf = (round: Loose) => systems(round).filter((s) => s.startsWith('Citações:'))
+// the gateway layer merges the turn's system messages into one block; the policy is found inside it
+const systemText = (round: Loose): string => round.body.messages.filter((m: Loose) => m.role === 'system').map((m: Loose) => textOf(m.content)).join('\n\n')
+const POLICY_START = 'Citações: quando um dado da resposta'
+/** every citation policy block of a round (from its first words to the next blank line) */
+const policyOf = (round: Loose): string[] => {
+  const text = systemText(round)
+  const out: string[] = []
+  for (let i = text.indexOf(POLICY_START); i >= 0; i = text.indexOf(POLICY_START, i + 1)) {
+    const end = text.indexOf('\n\n', i)
+    out.push(text.slice(i, end < 0 ? undefined : end))
+  }
+  return out
+}
 const ENVELOPE = new Set(['meta', 'title', 'variant'])
 const core = (events: Loose[]) => events.filter((e) => !ENVELOPE.has(e.type)).map((e) => e.type).filter((t, i, a) => a[i - 1] !== t)
 
@@ -224,9 +235,11 @@ describe('turn sources', { skip: SKIP }, () => {
       const pol = policyOf(r)
       assert.equal(pol.length, 1, 'exactly one policy block per round')
       assert.ok(pol[0]!.length <= 900, `policy within its character budget (${pol[0]!.length})`)
-      const sys = systems(r)
-      const toolPolicyIdx = sys.findIndex((s) => s.startsWith('Uso de ferramentas'))
-      assert.equal(sys.indexOf(pol[0]!), toolPolicyIdx + 1, 'stable position: right after the tool policy')
+      const sys = systemText(r)
+      const toolIdx = sys.indexOf('Uso de ferramentas (tools)')
+      const polIdx = sys.indexOf(POLICY_START)
+      const egressIdx = sys.toLowerCase().indexOf('nunca coloque dados da conversa')
+      assert.ok(toolIdx >= 0 && toolIdx < polIdx && polIdx < egressIdx, 'stable position: after the tool policy, before the egress rule')
     }
     const second = rounds.filter((r: Loose) => r.body.messages.some((m: Loose) => m.role === 'tool'))
     assert.equal(second.length, 3)
