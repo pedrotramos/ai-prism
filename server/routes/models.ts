@@ -196,7 +196,7 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       const sp = await appToken().catch(() => null)
       const { rates, status } = await fetchRates(ids, { tokens: [sp, authed(req).token] })
       const suggestions = ids.flatMap((id) => {
-        const list = rates[id]
+        const list = status === 'ok' ? rates[id] : undefined
         if (!list) return []
         const r = rows.find((x) => x.id === id) as AdminCatalogRow
         const cin = r.priceIn ?? r.inferredPriceIn

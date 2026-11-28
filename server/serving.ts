@@ -148,7 +148,8 @@ export async function fetchListRatesDetailed(
   }
   const pending = [...byName.keys()]
   if (!pending.length) return { rates, status: 'ok' }
-  if (!tokens.length) return { rates, status: 'unavailable' }
+  // all-or-nothing across cache hits too: one model we cannot price in this fetch discards the cached ones
+  if (!tokens.length) return { rates: {}, status: 'unavailable' }
   // All-or-nothing: if ANY chunk fails the whole lookup yields {} and nothing is cached,
   // so a partial batch never reaches the admin as if it were complete.
   const fresh: Record<string, ListRate> = {}

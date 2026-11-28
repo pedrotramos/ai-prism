@@ -99,3 +99,11 @@ test('denied / unavailable degrade to 200 with a status the UI explains, never a
     assert.deepEqual(await r.json(), { status: 'unavailable', suggestions: [] })
   } finally { await s.close() }
 })
+
+test('a non-ok status never yields suggestions, even if the lookup handed back rates', async () => {
+  const s = await serve({ fetchRates: async () => ({ rates: { 'databricks-claude-sonnet-5-5': { in: 3, out: 15 } }, status: 'unavailable' }) })
+  try {
+    const r = await s.post(ADMIN)
+    assert.deepEqual(await r.json(), { status: 'unavailable', suggestions: [] })
+  } finally { await s.close() }
+})
