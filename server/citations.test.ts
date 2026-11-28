@@ -47,7 +47,7 @@ test('seed fields are sanitized: only http(s) urls, host derived from the url, b
   const added = registerToolSources(reg, 'c1', [
     { kind: 'web', title: 'Notícia', url: 'https://news.example.com/a?x=1', host: 'evil.test' },
     { kind: 'web', title: 'Mau', url: 'javascript:alert(1)' },
-    { kind: 'web', title: '', url: 'https://x.test' },
+    { kind: 'web', title: '' },
     { kind: 'uc-table', title: 'ok', explorerUrl: 'http://insecure.test/x' },
   ])
   assert.equal(added[0]!.url, 'https://news.example.com/a?x=1')
