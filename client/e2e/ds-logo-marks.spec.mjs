@@ -62,12 +62,12 @@ const shot = async (page, name) => {
 
 test('the guessed logos are only a suggestion; marking, a variant, a label and unmarking persist', async ({ browser }) => {
   const { ctx, page, dialog, state } = await open(browser, template())
-  await expect(dialog.getByText('Suggested by the import')).toBeVisible()
   await shot(page, 'assets-suggested')
-  if (process.env.E2E_EVIDENCE_PHASE === 'before') return ctx.close()
+  if (process.env.E2E_EVIDENCE_PHASE === 'before') return ctx.close() // screenshot of the base build only
+  await expect(dialog.getByText('Suggested by the import')).toBeVisible()
 
   // mark a black symbol as one more logo: the whole list (the two suggestions + the new one) is saved
-  await dialog.getByRole('button', { name: 'Mark as logo' }).nth(2).click() // icons: i1, i2, i3
+  await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).nth(2).click() // icons: i1, i2, i3
   await expect.poll(() => state.patches.length).toBe(1)
   expect(state.patches[0]).toEqual([
     { assetId: 'logo', variant: 'light', label: '' },
@@ -87,18 +87,18 @@ test('the guessed logos are only a suggestion; marking, a variant, a label and u
   await shot(page, 'assets-marked')
 
   // unmark the first (the guessed white one): it leaves the list, the others stay
-  await dialog.getByRole('button', { name: 'Unmark as logo' }).first().click()
+  await dialog.getByRole('button', { name: 'Unmark as logo', exact: true }).first().click()
   await expect.poll(() => state.patches.length).toBe(4)
   expect(state.patches[3].map((m) => m.assetId)).toEqual(['logo-light', 'i3'])
-  await expect(dialog.getByRole('button', { name: 'Unmark as logo' })).toHaveCount(2)
+  await expect(dialog.getByRole('button', { name: 'Unmark as logo', exact: true })).toHaveCount(2)
   await ctx.close()
 })
 
 test('a design system the user cannot edit shows its logos read-only', async ({ browser }) => {
   const { ctx, dialog } = await open(browser, template({ canEdit: false, scope: 'global', logoMarks: [{ id: 'logo:i1', assetId: 'i1', variant: 'color', label: '', dataUrl: COLOR }] }))
   await expect(dialog.getByRole('heading', { name: 'Logo' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Mark as logo' })).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Unmark as logo' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Mark as logo', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Unmark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Variant of the logo i1')).toHaveCount(0)
   await ctx.close()
 })
