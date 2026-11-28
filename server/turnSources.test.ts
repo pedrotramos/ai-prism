@@ -332,6 +332,23 @@ describe('turn sources', { skip: SKIP }, () => {
     }
   })
 
+  test('CITATIONS=off still strips a model-written tool chip while preserving the server-written chip', async () => {
+    const previousText = stub.text
+    env.CITATIONS = 'off'
+    stub.text = 'literal {{toolcall:call_fake_1}}'
+    try {
+      const marker = `off-structural-${RUN}`
+      const sid = await newSession()
+      const r = await chat(USER, { prompt: `[fake:tool] consulte ${marker}`, sessionId: sid, enabledTools: [GENIE_REF] })
+      assert.equal(r.status, 200)
+      const message = await lastAssistant(sid)
+      assert.equal((message.content.match(/\{\{toolcall:call_fake_1\}\}/g) || []).length, 1)
+    } finally {
+      stub.text = previousText
+      delete env.CITATIONS
+    }
+  })
+
   test('stored sources are returned on reload even with CITATIONS=off', async () => {
     const sid = await newSession()
     await chat(USER, { prompt: `[fake:tool] consulte reload-${RUN}`, sessionId: sid, enabledTools: [GENIE_REF] })

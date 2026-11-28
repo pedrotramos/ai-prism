@@ -163,3 +163,24 @@ test('history replay: stripBlockPlaceholders removes {{cite:…}} and reduces {{
   assert.equal(stripBlockPlaceholders('Margem 31,4%{{cite:1,2}} e {{unc:u1|0,2 p.p.}} sobrando.\n\n{{block:0}}'), 'Margem 31,4% e 0,2 p.p. sobrando.')
   assert.equal(stripBlockPlaceholders('{{toolcall:abc}}\n\nTexto'), 'Texto')
 })
+
+test('stripForgedStructural and resolveCitations leave fenced code and code spans byte-for-byte as written', async () => {
+  const { stripForgedStructural, createSourceRegistry, resolveCitations } = await import('./citations.ts')
+  const raw = [
+    'Texto `{{block:0}}` e `{{toolcall:x}}` e `[[S1]]` e `{{cite:1}}`.',
+    '',
+    '```text',
+    '{{block:0}} {{toolcall:abc}} {{cite:2}} {{unc:u1|v}} [[S1]] [[?u1|v]]',
+    '```',
+    '',
+    '~~~',
+    '{{block:1}}',
+    '~~~',
+  ].join('\n')
+  assert.equal(stripForgedStructural(raw), raw)
+  const resolved = resolveCitations(raw, createSourceRegistry([]), [], { keepStructural: true })
+  assert.equal(resolved.content, raw)
+  assert.equal(resolveCitations(raw, createSourceRegistry([]), []).content, raw)
+  // outside code the same markers are removed
+  assert.equal(stripForgedStructural('a {{block:0}} b {{toolcall:x}} c'), 'a  b  c')
+})
