@@ -11,3 +11,9 @@
   legíveis. Copiar, ouvir e exportar em PDF usam o texto sem marcadores (o valor provisório permanece).
   Nada faz requisição externa: sem favicons, sem prefetch; o link de uma página web só abre ao clicar, com
   `rel="noopener noreferrer"` e `referrerpolicy="no-referrer"`. Textos em en, pt-BR e es.
+
+### Fixed
+
+- **Marcadores estruturais dentro de código ficam literais no chat.** `{{block:N}}`, `{{toolcall:ID}}`, `{{cite:n}}`,
+  `{{unc:…}}` e `[[…]]` dentro de um trecho de código ou de um bloco cercado agora aparecem como texto, em vez de
+  renderizar um bloco ou um chip de verdade; a cópia e o "ouvir" seguem a mesma regra.

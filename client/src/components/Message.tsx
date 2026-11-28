@@ -13,7 +13,7 @@ import SourceStrip from './message/SourceStrip.tsx'
 import UncertaintyCard from './blocks/UncertaintyCard.tsx'
 import { CitationsContext, liveNumbers, uncItemsFromBlocks } from './message/citationMarks.ts'
 import type { CitationCtx, ClientSource } from './message/citationMarks.ts'
-import { stripMarks } from '../../../shared/citations.ts'
+import { codeRanges, stripMarks } from '../../../shared/citations.ts'
 import ThinkingIndicator from './message/ThinkingIndicator.tsx'
 import NoticeCard from './message/NoticeCard.tsx'
 import ActionButton from './message/ActionButton.tsx'
@@ -130,6 +130,30 @@ const MARKER = '\n\n--- ANEXOS ---'
 const FENCE_START = '```prism-block'
 const PLACEHOLDER_RE = /\{\{(block:\d+|toolcall:[^}]+)\}\}/g
 
+// {{block:N}} / {{toolcall:ID}} placeholders OUTSIDE code: inside a code span or fence they are the literal
+// text the reader asked to see, never a structural reference.
+function placeholderMatches(text: string): RegExpExecArray[] {
+  if (!text.includes('{{')) return []
+  const code = codeRanges(text)
+  const out: RegExpExecArray[] = []
+  const re = new RegExp(PLACEHOLDER_RE.source, 'g')
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const end = m.index + m[0].length
+    if (!code.some(([a, b]) => m!.index < b && end > a)) out.push(m)
+  }
+  return out
+}
+
+function stripPlaceholders(text: string): string {
+  let out = ''
+  let at = 0
+  for (const m of placeholderMatches(text)) {
+    out += text.slice(at, m.index)
+    at = m.index + m[0].length
+  }
+  return out + text.slice(at)
+}
+
 function stripAttachments(content: unknown): string {
   const s = typeof content === 'string' ? content : ''
   const i = s.indexOf(MARKER)
@@ -183,8 +207,15 @@ function pushProse(segments: Segment[], s: string, streaming?: boolean): void {
     return
   }
   let i = 0
+  const code = codeRanges(s)
   while (true) {
-    const start = s.indexOf(FENCE_START, i)
+    let start = s.indexOf(FENCE_START, i)
+    // a ```prism-block typed inside a longer outer fence is code, not a block in the making
+    const nested = (at: number) => {
+      const line = s.lastIndexOf('\n', at - 1) + 1
+      return code.some(([a, b]) => a < line && at < b)
+    }
+    while (start !== -1 && nested(start)) start = s.indexOf(FENCE_START, start + 1)
     if (start === -1) {
       const tail = s.slice(i)
       if (tail.trim()) segments.push({ kind: 'md', text: tail })
@@ -225,9 +256,7 @@ function pushProse(segments: Segment[], s: string, streaming?: boolean): void {
 function splitSegments(text: string, blocks: MessageBlock[] | undefined, toolCalls: MessageToolCall[] | undefined, streaming?: boolean): Segment[] {
   const segments: Segment[] = []
   let last = 0
-  let m: RegExpExecArray | null
-  PLACEHOLDER_RE.lastIndex = 0
-  while ((m = PLACEHOLDER_RE.exec(text))) {
+  for (const m of placeholderMatches(text)) {
     pushProse(segments, text.slice(last, m.index), streaming)
     const [kind, ref] = m[1]!.split(':')
     if (kind === 'block') {
@@ -237,7 +266,7 @@ function splitSegments(text: string, blocks: MessageBlock[] | undefined, toolCal
       const tc = toolCalls?.find((t) => String(t.id) === ref)
       if (tc) segments.push({ kind: 'toolcall', tc })
     }
-    last = PLACEHOLDER_RE.lastIndex
+    last = m.index + m[0].length
   }
   pushProse(segments, text.slice(last), streaming)
   return segments
@@ -309,11 +338,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   // for copy/speak: plain prose only, placeholders (and any dangling live
   // fence) stripped since they're not meant to be read/copied literally
   // (cite marks go, a provisional value keeps its text: stripMarks)
-  const plainText = stripMarks(
-    body
-      .replace(PLACEHOLDER_RE, '')
-      .replace(/```prism-block[\s\S]*?(```|$)/g, '')
-  ).trim()
+  const plainText = stripMarks(stripPlaceholders(body).replace(/```prism-block[\s\S]*?(```|$)/g, '')).trim()
   const attachments = coerceAttachments(msg.attachments)
 
   const variants = msg.variants
