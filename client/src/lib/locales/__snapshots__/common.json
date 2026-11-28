@@ -158,7 +158,11 @@
     "tools.searching": "Buscando…",
     "tools.title": "Tools",
     "tools.triggerLabel": "Tools: {n} habilitadas",
-    "tools.typeToSearch": "Digite para buscar."
+    "tools.typeToSearch": "Digite para buscar.",
+    "tools.webSearch": "Busca na web",
+    "tools.webSearchDesc": "Consulta informações atuais na web pública e cita as páginas",
+    "tools.webSearchDisable": "Desabilitar Busca na web",
+    "tools.webSearchEnable": "Habilitar Busca na web"
   },
   "en": {
     "appError.aborted": "Stopped.",
@@ -319,7 +323,11 @@
     "tools.searching": "Searching…",
     "tools.title": "Tools",
     "tools.triggerLabel": "Tools: {n} enabled",
-    "tools.typeToSearch": "Type to search."
+    "tools.typeToSearch": "Type to search.",
+    "tools.webSearch": "Web Search",
+    "tools.webSearchDesc": "Looks up current information on the public web and cites the pages",
+    "tools.webSearchDisable": "Disable Web Search",
+    "tools.webSearchEnable": "Enable Web Search"
   },
   "es": {
     "appError.aborted": "Detenido.",
@@ -480,6 +488,10 @@
     "tools.searching": "Buscando…",
     "tools.title": "Tools",
     "tools.triggerLabel": "Tools: {n} habilitadas",
-    "tools.typeToSearch": "Escribe para buscar."
+    "tools.typeToSearch": "Escribe para buscar.",
+    "tools.webSearch": "Búsqueda web",
+    "tools.webSearchDesc": "Consulta información actual en la web pública y cita las páginas",
+    "tools.webSearchDisable": "Deshabilitar Búsqueda web",
+    "tools.webSearchEnable": "Habilitar Búsqueda web"
   }
 }

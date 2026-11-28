@@ -400,7 +400,7 @@ export default function Composer({
       <div
         {...dropHandlers}
         // container-type: the picker labels collapse by the composer's own width, not the viewport's
-        className={`relative [container-type:inline-size] rounded-composer border bg-raised transition-colors duration-fast shadow-raised ${
+        className={`relative [container-type:inline-size] rounded-composer border bg-raised transition-colors duration-fast shadow-raised has-[textarea:focus-visible]:outline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-[color:var(--focus-ring)] ${
           dragOver ? 'border-accent ring-2 ring-accent-soft' : 'border-border'
         }`}
       >
