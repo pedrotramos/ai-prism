@@ -19,7 +19,9 @@ export type BadUncMark = { value: string; start: number; end: number }
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
-const PARAGRAPH_BREAK = /\n[ \t]*\n/g
+// line terminators are \r\n, lone \r and \n, so CRLF and CR text is read exactly like LF text
+const EOL_RE = /\r\n|\r|\n/g
+const PARAGRAPH_BREAK = /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/g
 
 export const UNC_VALUE_MAX = 40
 // `]` and `|` delimit the marker; the rest would be read as markdown inside a sentence.
@@ -90,9 +92,12 @@ export function codeRanges(text: string): Array<[number, number]> {
     proseStart = -1
   }
   let pos = 0
+  let prevEnd = 0 // end (before the terminator) of the previous line
   while (pos <= text.length) {
-    let eol = text.indexOf('\n', pos)
-    if (eol === -1) eol = text.length
+    EOL_RE.lastIndex = pos
+    const t = EOL_RE.exec(text)
+    const eol = t ? t.index : text.length
+    const next = t ? eol + t[0].length : text.length + 1
     const line = text.slice(pos, eol)
     if (fence) {
       const m = FENCE_CLOSE.exec(line)
@@ -103,12 +108,13 @@ export function codeRanges(text: string): Array<[number, number]> {
     } else {
       const m = FENCE_OPEN.exec(line)
       if (m && !(m[1]![0] === '`' && line.slice(m[0].length).includes('`'))) {
-        flushProse(pos > 0 ? pos - 1 : 0)
+        flushProse(pos > 0 ? prevEnd : 0)
         fence = m[1]!
         fenceStart = pos
       } else if (proseStart < 0) proseStart = pos
     }
-    pos = eol + 1
+    prevEnd = eol
+    pos = next
   }
   if (fence) ranges.push([fenceStart, text.length])
   else flushProse(text.length)

@@ -144,6 +144,11 @@ test('stripForgedStructural removes all four placeholder kinds outside code only
   assert.equal(stripForgedStructural('a{{block:0}}{{toolcall:x}}{{cite:1}}{{unc:u1|v}} `{{block:0}}`'), 'a `{{block:0}}`')
 })
 
+test('stripForgedStructural removes a placeholder after a CRLF fenced code block', () => {
+  const raw = '```text\r\n{{block:0}}\r\n```\r\n{{block:0}}'
+  assert.equal(stripForgedStructural(raw), '```text\r\n{{block:0}}\r\n```\r\n')
+})
+
 test('uncertainty marks need a matching block item, otherwise become plain text', () => {
   const reg = seeded()
   const blocks = [{ type: 'uncertainty', items: [{ id: 'u1', label: 'l', reason: 'r', confidence: 'medium' }] }]
