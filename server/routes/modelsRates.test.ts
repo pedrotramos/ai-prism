@@ -1,4 +1,4 @@
-// POST /api/admin/models/refresh-rates (T4 / item 10): admin only, returns
+// GET /api/admin/models/list-rates (T4 / item 10): admin only, returns
 // list-price suggestions per model and writes NOTHING. Identity, catalog and
 // the gateway lookup are injected: no Postgres, no workspace.
 //   node --test server/routes/modelsRates.test.ts
@@ -50,7 +50,7 @@ async function serve(over: Record<string, unknown> = {}) {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
     asked, writes,
-    post: (email?: string) => fetch(`${base}/api/admin/models/refresh-rates`, { method: 'POST', headers: email ? { 'x-test-email': email } : {} }),
+    post: (email?: string) => fetch(`${base}/api/admin/models/list-rates`, { headers: email ? { 'x-test-email': email } : {} }),
     close: () => new Promise((r) => server.close(r)),
   }
 }

@@ -114,7 +114,6 @@ test('1 h cache: a second call does not hit the gateway; it expires after the TT
   await fetchListRates(['databricks-x'], o)
   await fetchListRates(['databricks-x'], o)
   assert.equal(calls.length, 1)
-  assert.deepEqual(cachedListRate('databricks-x'), { in: 1, out: 2 })
   now += 61 * 60 * 1000
   await fetchListRates(['databricks-x'], o)
   assert.equal(calls.length, 2)

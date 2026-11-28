@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { rateDiffRows, prefillFromRates } from './listRates.ts'
-import { en } from './locales/en/admin.ts'
+import en from './locales/en/admin.ts'
 
 const sug = [
   { id: 'a', current: { in: 2, out: 10 }, list: { in: 3, out: 15 }, source: 'gateway', changed: true },
@@ -23,7 +23,7 @@ test('prefillFromRates: strings for the Add inputs, only for ids with a list rat
 
 test('ModelsAdminTab: button, diff accept, prefill and source label are wired, with i18n keys', () => {
   const src = readFileSync(new URL('../components/ModelsAdminTab.tsx', import.meta.url), 'utf8')
-  assert.match(src, /\/api\/admin\/models\/refresh-rates/)
+  assert.match(src, /\/api\/admin\/models\/list-rates/)
   for (const k of ['models.rates.fetch', 'models.rates.apply', 'models.rates.source.gateway', 'models.rates.source.manual', 'models.rates.denied', 'models.rates.unavailable']) {
     assert.ok(src.includes(k), `tab uses ${k}`)
     assert.ok(k in (en as Record<string, string>), `en catalog has ${k}`)

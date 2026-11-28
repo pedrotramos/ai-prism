@@ -136,6 +136,18 @@ export default {
   'models.priceHint': 'Approximate list prices, used only for the chat cost estimate. See the official ones on the',
   'models.priceLink': 'Databricks pricing page',
   'models.priceNone': 'No inferred price — enter values to show the estimated cost in chat.',
+  'models.rates.fetch': 'Fetch list prices',
+  'models.rates.fetching': 'Fetching…',
+  'models.rates.title': 'List prices from the gateway',
+  'models.rates.apply': 'Apply',
+  'models.rates.applyAll': 'Apply all',
+  'models.rates.none': 'Prices already match the gateway list prices.',
+  'models.rates.change': '{name}: {from} → {to} per 1M tokens (in / out)',
+  'models.rates.none.current': 'none set',
+  'models.rates.source.gateway': 'List price from the gateway',
+  'models.rates.source.manual': 'Manual price',
+  'models.rates.denied': 'The app isn’t allowed to read list prices from the AI Gateway. Enter prices manually.',
+  'models.rates.unavailable': 'List prices are unavailable right now. Manual entry keeps working.',
 
   // MCP catalog admin
   'mcpAdmin.title': 'MCP catalog',

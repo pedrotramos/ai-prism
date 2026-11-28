@@ -139,6 +139,18 @@ const catalog: Record<keyof typeof en, string> = {
   'models.priceHint': 'Preços de lista aproximados, usados só na estimativa de custo do chat. Consulte os oficiais na',
   'models.priceLink': 'página de preços da Databricks',
   'models.priceNone': 'Sem preço inferido — informe os valores para exibir o custo estimado no chat.',
+  'models.rates.fetch': 'Buscar preços de lista',
+  'models.rates.fetching': 'Buscando…',
+  'models.rates.title': 'Preços de lista do gateway',
+  'models.rates.apply': 'Aplicar',
+  'models.rates.applyAll': 'Aplicar todos',
+  'models.rates.none': 'Os preços já coincidem com os preços de lista do gateway.',
+  'models.rates.change': '{name}: {from} → {to} por 1M de tokens (entrada / saída)',
+  'models.rates.none.current': 'sem preço',
+  'models.rates.source.gateway': 'Preço de lista do gateway',
+  'models.rates.source.manual': 'Preço manual',
+  'models.rates.denied': 'O app não tem permissão para ler os preços de lista do AI Gateway. Informe os preços manualmente.',
+  'models.rates.unavailable': 'Os preços de lista estão indisponíveis agora. O preenchimento manual continua funcionando.',
 
   // MCP catalog admin
   'mcpAdmin.title': 'Catálogo MCP',
