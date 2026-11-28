@@ -1,0 +1,142 @@
+// fetchListRates (T4 / item 10): the AI Gateway list-rate lookup is best-effort.
+// fetch is stubbed; no live call.
+//   node --test server/listRates.test.ts
+import { test, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { fetchListRates, fetchListRatesDetailed, listRateServiceName, resetListRatesCache, cachedListRate, resolvePrice } from './serving.ts'
+
+const entry = (name: string, usdIn: number, usdOut: number, extra: { type: string; cost: number }[] = []) => ({
+  model_service: `system.ai.${name}`,
+  costs: [
+    { unit: 'DBU', token_costs: [{ token_type: 'TOKEN_TYPE_INPUT', cost: usdIn / 0.07 }, { token_type: 'TOKEN_TYPE_OUTPUT', cost: usdOut / 0.07 }] },
+    {
+      unit: 'USD',
+      token_costs: [
+        { token_type: 'TOKEN_TYPE_INPUT', cost: usdIn },
+        { token_type: 'TOKEN_TYPE_OUTPUT', cost: usdOut },
+        ...extra.map((e) => ({ token_type: `TOKEN_TYPE_${e.type}`, cost: e.cost })),
+      ],
+    },
+  ],
+})
+
+interface Call { url: string; auth: string | null }
+function stub(handler: (url: URL, auth: string | null) => { status: number; body?: unknown } | Error) {
+  const calls: Call[] = []
+  const fetchImpl = (async (input: string | URL, init?: { headers?: Record<string, string> }) => {
+    const url = new URL(String(input))
+    const auth = init?.headers?.authorization ?? null
+    calls.push({ url: url.toString(), auth })
+    const r = handler(url, auth)
+    if (r instanceof Error) throw r
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body ?? {} }
+  }) as unknown as typeof fetch
+  return { calls, fetchImpl }
+}
+const names = (u: URL) => u.searchParams.getAll('databricks_hosted_model_services')
+
+beforeEach(() => {
+  resetListRatesCache()
+  process.env.DATABRICKS_HOST = 'https://ws.example.com'
+})
+
+test('listRateServiceName: databricks-X maps to system.ai.X, everything else is manual', () => {
+  assert.equal(listRateServiceName('databricks-claude-haiku-5-5'), 'system.ai.claude-haiku-5-5')
+  assert.equal(listRateServiceName('my-custom-endpoint'), null)
+  assert.equal(listRateServiceName('system.ai.foo'), null)
+  assert.equal(listRateServiceName('databricks-gemini-3-1-flash-image'), null) // image models stay manual
+  assert.equal(listRateServiceName(''), null)
+})
+
+test('maps ids, takes USD input/output and rounds float noise to 6 decimals', async () => {
+  const { calls, fetchImpl } = stub((u) => ({ status: 200, body: { model_service_rates: names(u).map((n) => entry(n.replace('system.ai.', ''), 1.9999999999, 10.000000003, [{ type: 'CACHE_READ', cost: 0.2 }])) } }))
+  const r = await fetchListRates(['databricks-claude-sonnet-5-5', 'my-custom'], { tokens: ['t'], fetchImpl })
+  assert.deepEqual(r, { 'databricks-claude-sonnet-5-5': { in: 2, out: 10 } })
+  assert.equal(calls.length, 1)
+  assert.match(calls[0]!.url, /^https:\/\/ws\.example\.com\/api\/ai-gateway\/v2\/endpoint-rates:batchGet\?/)
+  assert.deepEqual(names(new URL(calls[0]!.url)), ['system.ai.claude-sonnet-5-5'])
+  assert.equal(calls[0]!.auth, 'Bearer t')
+})
+
+test('chunks at 50 names per request', async () => {
+  const ids = Array.from({ length: 120 }, (_, i) => `databricks-m-${i}`)
+  const { calls, fetchImpl } = stub((u) => ({ status: 200, body: { model_service_rates: names(u).map((n) => entry(n.replace('system.ai.', ''), 1, 2)) } }))
+  const r = await fetchListRates(ids, { tokens: ['t'], fetchImpl })
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.map((c) => names(new URL(c.url)).length), [50, 50, 20])
+  assert.equal(Object.keys(r).length, 120)
+})
+
+test('unknown names are omitted (200 with {}) and an empty id list makes no call', async () => {
+  const { calls, fetchImpl } = stub(() => ({ status: 200, body: {} }))
+  assert.deepEqual(await fetchListRates(['databricks-nope'], { tokens: ['t'], fetchImpl }), {})
+  assert.deepEqual(await fetchListRates(['custom-only'], { tokens: ['t'], fetchImpl }), {})
+  assert.equal(calls.length, 1)
+})
+
+test('any failure returns {} without throwing: 400, 500, 303, network error, bad JSON', async () => {
+  for (const mode of [400, 500, 303, 'throw', 'json'] as const) {
+    resetListRatesCache()
+    const fetchImpl = (async () => {
+      if (mode === 'throw') throw new Error('ECONNRESET')
+      if (mode === 'json') return { ok: true, status: 200, json: async () => { throw new Error('bad json') } }
+      return { ok: false, status: mode, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    assert.deepEqual(await fetchListRates(['databricks-x'], { tokens: ['t'], fetchImpl }), {}, String(mode))
+  }
+})
+
+test('SP token first; a 401/403 falls back to the admin OBO token', async () => {
+  const { calls, fetchImpl } = stub((u, auth) =>
+    auth === 'Bearer sp' ? { status: 403 } : { status: 200, body: { model_service_rates: [entry('x', 1, 2)] } })
+  const r = await fetchListRatesDetailed(['databricks-x'], { tokens: ['sp', 'obo'], fetchImpl })
+  assert.deepEqual(r.rates, { 'databricks-x': { in: 1, out: 2 } })
+  assert.deepEqual(calls.map((c) => c.auth), ['Bearer sp', 'Bearer obo'])
+  assert.equal(r.status, 'ok')
+})
+
+test('401/403 on every token reports "denied" (clear admin message), not a crash', async () => {
+  const { fetchImpl } = stub(() => ({ status: 403 }))
+  const r = await fetchListRatesDetailed(['databricks-x'], { tokens: ['sp', 'obo'], fetchImpl })
+  assert.deepEqual(r, { rates: {}, status: 'denied' })
+  const { fetchImpl: f2 } = stub(() => ({ status: 500 }))
+  assert.equal((await fetchListRatesDetailed(['databricks-y'], { tokens: ['obo'], fetchImpl: f2 })).status, 'unavailable')
+  // null tokens (no SP configured) are skipped
+  const { calls, fetchImpl: f3 } = stub(() => ({ status: 200, body: { model_service_rates: [entry('z', 1, 2)] } }))
+  await fetchListRatesDetailed(['databricks-z'], { tokens: [null, 'obo'], fetchImpl: f3 })
+  assert.deepEqual(calls.map((c) => c.auth), ['Bearer obo'])
+})
+
+test('1 h cache: a second call does not hit the gateway; it expires after the TTL', async () => {
+  let now = 1_000_000
+  const { calls, fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [entry('x', 1, 2)] } }))
+  const o = { tokens: ['t'], fetchImpl, now: () => now }
+  await fetchListRates(['databricks-x'], o)
+  await fetchListRates(['databricks-x'], o)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(cachedListRate('databricks-x'), { in: 1, out: 2 })
+  now += 61 * 60 * 1000
+  await fetchListRates(['databricks-x'], o)
+  assert.equal(calls.length, 2)
+})
+
+test('failures are not cached (the next call retries)', async () => {
+  let ok = false
+  const { calls, fetchImpl } = stub(() => (ok ? { status: 200, body: { model_service_rates: [entry('x', 1, 2)] } } : { status: 500 }))
+  assert.deepEqual(await fetchListRates(['databricks-x'], { tokens: ['t'], fetchImpl }), {})
+  ok = true
+  assert.deepEqual(await fetchListRates(['databricks-x'], { tokens: ['t'], fetchImpl }), { 'databricks-x': { in: 1, out: 2 } })
+  assert.equal(calls.length, 2)
+})
+
+test('resolvePrice precedence: override > gateway rate > curated > family', async () => {
+  const id = 'databricks-claude-sonnet-5-5' // curated 2 / 10 (checked below)
+  const base = resolvePrice(id, {})
+  const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [entry('claude-sonnet-5-5', 3, 15)] } }))
+  await fetchListRates([id], { tokens: ['t'], fetchImpl })
+  assert.deepEqual(resolvePrice(id, {}), { in: 3, out: 15 }, 'gateway beats curated')
+  assert.deepEqual(resolvePrice(id, { [id]: { priceIn: 7, priceOut: 9 } }), { in: 7, out: 9 }, 'override beats gateway')
+  assert.notDeepEqual(base, { in: 3, out: 15 })
+  resetListRatesCache()
+  assert.deepEqual(resolvePrice(id, {}), base)
+})
