@@ -25,9 +25,10 @@ export const UNC_VALUE_MAX = 40
 // `]` and `|` delimit the marker; the rest would be read as markdown inside a sentence.
 const UNC_VALUE_BAD = /[\][|`*_~<>\\\n\r]/
 
-const CITE_RE = /\[\[[ \t]*[Ss]\d{1,3}(?:[ \t]*,[ \t]*[Ss]\d{1,3})*[ \t]*\]\]/g
-const UNC_RE = /\[\[\?(u\d{1,2})\|([^\]|\n`*_~<>\\]{1,40})\]\]/g
-const CANON_CITE_RE = /\{\{cite:(\d{1,3}(?:,\d{1,3})*)\}\}/g
+// a marker directly after another `[` is a nested `[[[[S1]]]]`: malformed as a whole, never read as its inner marker
+const CITE_RE = /(?<!\[)\[\[[ \t]*[Ss]\d+(?:[ \t]*,[ \t]*[Ss]\d+)*[ \t]*\]\]/g
+const UNC_RE = /(?<!\[)\[\[\?(u\d{1,2})\|([^\]|\n`*_~<>\\]{1,40})\]\]/g
+const CANON_CITE_RE = /\{\{cite:(\d+(?:,\d+)*)\}\}/g
 const CANON_UNC_RE = /\{\{unc:(u\d{1,2})\|([^}|\n]{1,40})\}\}/g
 // anything shaped like [[?id|…]] on one line, to catch the values UNC_RE refuses
 const ANY_UNC_RE = /\[\[\?[^\]|\n]{0,8}\|([^\n]*?)\]\]/g
