@@ -26,6 +26,12 @@ test('markers inside fenced code and code spans are ignored', () => {
   assert.deepEqual(kinds('{{cite:1}} em `{{cite:2}}`'), ['cite:1'])
 })
 
+test('a CRLF closing fence ends code before later citation marks', () => {
+  const text = '```text\r\n[[S1]]\r\n```\r\n[[S2]]'
+  assert.deepEqual(kinds(text), ['cite:S2'])
+  assert.equal(stripMarks(text), '```text\r\n[[S1]]\r\n```\r\n')
+})
+
 test('malformed and partial markers produce no token', () => {
   for (const t of ['[[S1', '[S1]', '[[S]]', '[[S1,]]', '[[?u1|]]', '[[?u1|a]b]]', '[[?x|v]]', '[[?u1 v]]', '[[S1\n]]', '{{cite:}}', '{{cite:a}}', '{{unc:u1|}}']) {
     assert.deepEqual(kinds(t), [], t)
