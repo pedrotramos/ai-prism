@@ -767,7 +767,8 @@ async function runAssistantTurn({
         }
       }
       // the server is the only writer of {{block|toolcall|cite|unc:…}}: a model-written one is removed from the raw text
-      answer += sourceRegistry ? stripForgedStructural(result.content) : result.content
+      // (not part of the CITATIONS flag: the defence stays on when citations are off)
+      answer += stripForgedStructural(result.content)
       if (!result.toolCalls?.length || res.writableEnded || signal?.aborted) break
 
       // a model calling a tool with no parameters (e.g. the mcp-external
