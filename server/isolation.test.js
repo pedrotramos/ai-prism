@@ -350,6 +350,10 @@ test('logos do DS: marcar e desmarcar persiste, aceita várias variantes e só q
   // the old columns follow, so every legacy reader keeps working
   assert.equal(got.logoDataUrl, D('WHITE'))
   assert.equal(got.logoLightDataUrl, D('COLOR'))
+  // a guessed logo (legacy id) saved as a mark keeps the id of the uploaded asset with the same bytes
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'logo', variant: 'light', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.id, m.assetId]), [['logo:a2', 'a2']]) // the stored white logo is the bytes of a2
   // unmark one; an unknown asset id is refused (false) and changes nothing
   assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'a1', variant: 'color', label: '' }]), true)
   got = await db.getDeckTemplate(A, 'token-a', own.id)

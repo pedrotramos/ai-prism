@@ -1252,10 +1252,15 @@ export async function setDeckTemplateLogoMarks(userEmail: Ident, userToken: Iden
     if (row.logo_data_url) urlById.set('logo', row.logo_data_url)
     if (row.logo_light_data_url) urlById.set('logo-light', row.logo_light_data_url)
     for (const a of row.icon_assets || []) if (a?.id != null && typeof a.dataUrl === 'string') urlById.set(String(a.id), a.dataUrl)
+    // a guessed logo (`logo` / `logo-light`) is the same bytes as an uploaded asset: keep that asset's id so the logo list
+    // and the asset tiles share one identity
+    const uploadedByBytes = new Map<string, string>()
+    for (const a of row.icon_assets || []) if (a?.id != null && typeof a.dataUrl === 'string' && !uploadedByBytes.has(a.dataUrl)) uploadedByBytes.set(a.dataUrl, String(a.id))
     const resolved: LogoMark[] = marks.map((m) => {
       const dataUrl = urlById.get(m.assetId)
       if (!dataUrl) throw Object.assign(new Error(`ativo desconhecido: ${m.assetId}`), { status: 400 })
-      return { id: `logo:${m.assetId}`, assetId: m.assetId, variant: m.variant, label: m.label, dataUrl }
+      const assetId = (m.assetId === 'logo' || m.assetId === 'logo-light') && uploadedByBytes.get(dataUrl) || m.assetId
+      return { id: `logo:${assetId}`, assetId, variant: m.variant, label: m.label, dataUrl }
     })
     const legacy = legacyLogosFromMarks(resolved)
     await c.query(

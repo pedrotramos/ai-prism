@@ -30,6 +30,10 @@ interface DeckAssetTemplate {
   logoLightDataUrl?: string | null
   logoMarks?: LogoMark[] | null
   backgroundColor?: string | null
+  primaryColor?: string | null
+  secondaryColor?: string | null
+  accentColor?: string | null
+  palette?: { varName?: string; value?: unknown }[] | null
 }
 
 // Side entries of the asset map (`<prefix><variant>:<id>` -> data URL) so `data-ds-logo` can choose among the marked
@@ -37,13 +41,42 @@ interface DeckAssetTemplate {
 const LOGO_VARIANT_KEY = '__logo_variant__:'
 // Side entry: the template background, the fallback surface the logo variant is picked against.
 const LOGO_BG_KEY = '__logo_bg__'
-// A slide's own background: the first `background[-color]: #hex` of its root element's inline style.
-function slideBackgroundHex(html: string): string | null {
+// Side entries: the DS color tokens (`--primary`, palette vars, ...) a slide background may reference.
+const TOKEN_KEY = '__token__:'
+// A color value -> '#RRGGBB': hex (3/6 digits), rgb(), or var(--token[, fallback]) resolved through the template tokens
+// (the same map buildDeckTokenStyle declares). Anything else (named colors, calc, ...) -> null.
+function colorToHex(value: string, tokens: Map<string, string>, depth = 0): string | null {
+  const v = value.trim()
+  if (depth > 4) return null
+  let m = /^#([0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(v)
+  if (m) {
+    const h = m[1]!
+    return `#${h.length === 3 ? h.replace(/./g, (c) => c + c) : h}`
+  }
+  m = /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/i.exec(v)
+  if (m) return `#${[m[1], m[2], m[3]].map((n) => Math.min(255, Number(n)).toString(16).padStart(2, '0')).join('')}`
+  m = /^var\(\s*(--[\w-]+)\s*(?:,(.*))?\)/i.exec(v)
+  if (m) {
+    const tokenValue = tokens.get(m[1]!)
+    return (tokenValue && colorToHex(tokenValue, tokens, depth + 1)) || (m[2] ? colorToHex(m[2], tokens, depth + 1) : null)
+  }
+  return null
+}
+
+// A slide's own background: the first `background[-color]` of its root element's inline style. Literal colors, template
+// tokens (var(--primary)) and gradients (first stop) resolve; anything else is "unknown" and the caller falls back.
+function slideBackgroundHex(html: string, tokens: Map<string, string>): string | null {
   const root = /<(?:section|body|div)\b[^>]*\bstyle=(["'])((?:(?!\1)[^])*)\1/i.exec(html)
-  const m = root && /background(?:-color)?\s*:\s*(#[0-9a-f]{6}|#[0-9a-f]{3})\b/i.exec(root[2]!)
-  if (!m) return null
-  const h = m[1]!
-  return h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h
+  const decl = root && /background(?:-color|-image)?\s*:\s*([^;]+)/i.exec(root[2]!)
+  if (!decl) return null
+  let value = decl[1]!.trim()
+  const grad = /^(?:repeating-)?(?:linear|radial|conic)-gradient\((.*)\)\s*$/is.exec(value)
+  if (grad) {
+    // first color stop: skip a leading direction ("to right", "135deg", "circle at ...")
+    const stops = grad[1]!.match(/#[0-9a-f]{3,6}\b|rgba?\([^)]*\)|var\([^)]*\)/gi)
+    value = stops?.[0] || ''
+  }
+  return value ? colorToHex(value, tokens) : null
 }
 
 export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined): Map<string, string> {
@@ -61,6 +94,10 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
       map.set(`${LOGO_VARIANT_KEY}${m.variant}:${m.id}`, m.dataUrl)
     }
     if (template.backgroundColor) map.set(LOGO_BG_KEY, template.backgroundColor)
+    // same declaration order as buildDeckTokenStyle: palette tokens first, then the raw brand colors
+    for (const t of template.palette || []) if (t?.varName && typeof t.value === 'string') map.set(TOKEN_KEY + t.varName, t.value)
+    const raw: [string, string | null | undefined][] = [['--primary', template.primaryColor], ['--secondary', template.secondaryColor], ['--accent', template.accentColor], ['--background', template.backgroundColor]]
+    for (const [k, v] of raw) if (v) map.set(TOKEN_KEY + k, v)
     // slides stored before the marks reference the legacy ids: keep them resolving, now to the marked art
     const legacy = legacyLogosFromMarks(template.logoMarks)
     if (legacy.logoDataUrl) map.set('logo', legacy.logoDataUrl)
@@ -96,9 +133,15 @@ export function resolveDeckAssets(html: string | null | undefined, assetMap: Map
   // resolve the logo shorthand data-ds-logo (no value)
   out = out.replace(/<img\b([^>]*?)\bdata-ds-logo(?:=(?:"[^"]*"|'[^']*'))?([^>]*?)>/gi, (_m: string, pre: string, post: string) => {
     const marker = keepMarker ? ' data-ds-logo' : ''
-    const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
+    const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html, tokenMap(assetMap)) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
     return buildResolvedImg(pre + post, url, marker)
   })
+  return out
+}
+
+function tokenMap(assetMap: Map<string, string>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const [k, v] of assetMap) if (k.startsWith(TOKEN_KEY)) out.set(k.slice(TOKEN_KEY.length), v)
   return out
 }
 

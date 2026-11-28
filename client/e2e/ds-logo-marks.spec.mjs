@@ -68,7 +68,9 @@ test('the guessed logos are only a suggestion; marking, a variant, a label and u
   await expect(dialog.getByText('Suggested by the import')).toBeVisible()
 
   // mark a black symbol as one more logo: the whole list (the two suggestions + the new one) is saved
-  await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).nth(2).click() // icons: i1, i2, i3
+  // the two suggestions are the bytes of i1/i2, so their tiles already read as marked: the first unmarked tile is i3
+  await expect(dialog.getByRole('button', { name: 'Marked as logo', exact: true })).toHaveCount(2)
+  await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).first().click()
   await expect.poll(() => state.patches.length).toBe(1)
   expect(state.patches[0]).toEqual([
     { assetId: 'logo', variant: 'light', label: '' },

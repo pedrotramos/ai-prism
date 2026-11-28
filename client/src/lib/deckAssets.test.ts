@@ -68,3 +68,12 @@ test('data-ds-logo follows a slide background token instead of the template back
   // buildDeckTokenStyle maps --primary to #0B1D26; on that dark background, use the light/white mark.
   assert.match(resolveDeckAssets(html, map), /base64,WHITE/)
 })
+
+test('data-ds-logo resolves a var() fallback, a gradient first stop and rgb(); an unknown value falls back to the template background', () => {
+  const map = buildDeckAssetMap({ ...LOGO_TPL, backgroundColor: '#FFFFFF', primaryColor: '#0B1D26' })
+  const pick = (bg: string) => resolveDeckAssets(`<section style="background:${bg}"><img data-ds-logo></section>`, map)
+  assert.match(pick('var(--missing, #0B1D26)'), /base64,WHITE/)
+  assert.match(pick('linear-gradient(135deg, var(--primary) 0%, #fff 100%)'), /base64,WHITE/)
+  assert.match(pick('rgb(10, 20, 30)'), /base64,WHITE/)
+  assert.match(pick('var(--nope)'), /base64,COLOR/) // unknown token -> template background (white) -> colour
+})

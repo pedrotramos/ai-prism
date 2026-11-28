@@ -805,17 +805,22 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
   // Mark / unmark brand logos among the uploaded assets (owner, or admin on a global DS; the server re-checks).
   // `next` is the full list: an unmarked asset is simply absent, so the same call covers mark, unmark, variant and label.
   const [logoError, setLogoError] = useState('')
+  // Each save carries the FULL list, so the newest request is authoritative: an older request that settles after a
+  // newer one started must neither roll back nor overwrite the newer state (it only reports its failure).
+  const logoSeq = useRef(0)
   const saveLogoMarks = async (tpl: TemplateRow, next: LogoMark[]) => {
     setLogoError('')
+    const seq = ++logoSeq.current
     const before = tpl.logoMarks ?? null
     setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: next } : x)))
     try {
       const r = await patchJSON<{ logoMarks?: LogoMark[]; logoDataUrl?: string; logoLightDataUrl?: string }>(`/api/deck-templates/${tpl.id}/logos`, {
         marks: next.map((m) => ({ assetId: m.assetId ?? m.id, variant: m.variant, label: m.label || '' })),
       })
+      if (seq !== logoSeq.current) return
       setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: r.logoMarks ?? next, logoDataUrl: r.logoDataUrl ?? '', logoLightDataUrl: r.logoLightDataUrl ?? '' } : x)))
     } catch {
-      setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: before } : x)))
+      if (seq === logoSeq.current) setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: before } : x)))
       setLogoError(t('dsSettings.logos.saveError'))
     }
   }
@@ -902,35 +907,41 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
   const logos = effectiveLogoMarks(current)
   const suggested = !!current && !Array.isArray(current.logoMarks)
   const canEditLogos = !!current && current.canEdit !== false
-  const markedIds = new Set(logos.map((m) => m.assetId ?? m.id))
+  // The importer's guesses carry the synthetic ids `logo` / `logo-light`: they are the same bytes as an uploaded asset, so
+  // that asset's tile counts as marked too (list and tiles share one identity).
+  const LEGACY_IDS = new Set(['logo', 'logo-light'])
+  const marksOfAsset = (a: { id?: string | number; dataUrl?: unknown }) =>
+    logos.filter((m) => (m.assetId ?? m.id) === String(a.id) || (LEGACY_IDS.has(m.assetId ?? m.id) && !!a.dataUrl && m.dataUrl === a.dataUrl))
+  const isMarked = (a: { id?: string | number; dataUrl?: unknown }) => marksOfAsset(a).length > 0
   const toggleLogo = (a: { id?: string | number; dataUrl?: unknown; label?: string }) => {
     if (!current || !a.id) return
     const id = String(a.id)
+    const hit = new Set(marksOfAsset(a))
     saveLogoMarks(
       current,
-      markedIds.has(id) ? logos.filter((m) => (m.assetId ?? m.id) !== id) : [...logos, { id: `logo:${id}`, assetId: id, variant: 'color', label: '', dataUrl: String(a.dataUrl || '') }],
+      hit.size ? logos.filter((m) => !hit.has(m)) : [...logos, { id: `logo:${id}`, assetId: id, variant: 'color', label: '', dataUrl: String(a.dataUrl || '') }],
     )
   }
   const markBtn = (a: { id?: string | number; dataUrl?: unknown; label?: string }, compact = false) =>
     canEditLogos && a.id && compact ? (
       <button
         type="button"
-        aria-pressed={markedIds.has(String(a.id))}
-        aria-label={markedIds.has(String(a.id)) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
-        title={markedIds.has(String(a.id)) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
+        aria-pressed={isMarked(a)}
+        aria-label={isMarked(a) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
+        title={isMarked(a) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
         onClick={() => toggleLogo(a)}
-        className={`absolute top-1 right-1 grid place-items-center w-6 h-6 rounded-control border transition duration-fast ${markedIds.has(String(a.id)) ? 'border-[var(--accent)] text-[var(--text)] bg-[var(--surface-3)]' : 'border-[var(--border)] text-[var(--muted)] bg-raised hover:text-[var(--text)]'}`}
+        className={`absolute top-1 right-1 grid place-items-center w-6 h-6 rounded-control border transition duration-fast ${isMarked(a) ? 'border-[var(--accent)] text-[var(--text)] bg-[var(--surface-3)]' : 'border-[var(--border)] text-[var(--muted)] bg-raised hover:text-[var(--text)]'}`}
       >
-        {markedIds.has(String(a.id)) ? <Icon.Check size={12} /> : <Icon.Plus size={12} />}
+        {isMarked(a) ? <Icon.Check size={12} /> : <Icon.Plus size={12} />}
       </button>
     ) : canEditLogos && a.id ? (
       <button
         type="button"
-        aria-pressed={markedIds.has(String(a.id))}
+        aria-pressed={isMarked(a)}
         onClick={() => toggleLogo(a)}
-        className={`mt-1 w-full rounded-control border text-caption px-1 min-h-7 transition duration-fast ${markedIds.has(String(a.id)) ? 'border-[var(--accent)] text-[var(--text)] bg-[var(--surface-3)]' : 'border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]'}`}
+        className={`mt-1 w-full rounded-control border text-caption px-1 min-h-7 transition duration-fast ${isMarked(a) ? 'border-[var(--accent)] text-[var(--text)] bg-[var(--surface-3)]' : 'border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]'}`}
       >
-        {markedIds.has(String(a.id)) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
+        {isMarked(a) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
       </button>
     ) : null
   const palette = (current?.palette || []).filter((p) => p?.varName && p.value)
