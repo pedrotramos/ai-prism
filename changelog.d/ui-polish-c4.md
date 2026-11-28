@@ -17,3 +17,6 @@
 - **Marcadores estruturais dentro de código ficam literais no chat.** `{{block:N}}`, `{{toolcall:ID}}`, `{{cite:n}}`,
   `{{unc:…}}` e `[[…]]` dentro de um trecho de código ou de um bloco cercado agora aparecem como texto, em vez de
   renderizar um bloco ou um chip de verdade; a cópia e o "ouvir" seguem a mesma regra.
+- **Marcadores de citação incompletos nunca aparecem durante o streaming, qualquer que seja o tamanho.** A retenção
+  do trecho final deixou de usar um limite fixo e passou a seguir a gramática do marcador (até 24 fontes, valor de
+  até 40 caracteres); texto comum depois de `[[` continua aparecendo na hora.

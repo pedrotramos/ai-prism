@@ -8,7 +8,7 @@
 // `sources` after a reload): an unknown id renders nothing, so the model's text can never invent a source.
 // While a turn streams, an unclosed tail such as `[[S1` is held back, so raw marker syntax never flashes.
 import { createContext } from 'react'
-import { codeRanges, scanMarks } from '../../../../shared/citations.ts'
+import { UNC_VALUE_MAX, codeRanges, scanMarks } from '../../../../shared/citations.ts'
 
 export type SourceKind = 'uc-table' | 'genie' | 'document' | 'index' | 'web' | 'file' | 'uc-function' | 'mcp'
 
@@ -70,10 +70,16 @@ export function splitMarks(text: string): MarkPart[] {
   return out
 }
 
-// A marker is at most ~48 characters; a longer unclosed `[[` is ordinary prose, not a marker in the making.
-const LIVE_TAIL = /\[(?:\[[^\]\n]{0,48}\]?)?$/
-const CANON_TAIL = /\{\{[^}\n]{0,48}\}?$/
-const CANON_HEADS = ['{{cite:', '{{unc:']
+// The hold-back follows the grammar of shared/citations (no fixed length): a tail is held while it is still a
+// prefix of a marker the parser would accept, however long (any number of ids, a value up to UNC_VALUE_MAX).
+// Anything that cannot become a marker (prose after `[[`) is shown at once.
+const LIVE_CITE_TAIL = /^\[\[[ \t]*(?:[Ss]\d{0,3}[ \t]*,?[ \t]*)*\]?$/
+const LIVE_UNC_TAIL = new RegExp(`^\\[\\[\\?(?:u\\d{0,2}(?:\\|[^\\]|\\n\`*_~<>\\\\]{0,${UNC_VALUE_MAX}}\\]?)?)?$`)
+const CANON_CITE_TAIL = /^\{\{(?:c(?:i(?:t(?:e(?::[\d,]*)?)?)?)?)?\}?$/
+const CANON_UNC_TAIL = new RegExp(`^\\{\\{(?:u(?:n(?:c(?::(?:u\\d{0,2}(?:\\|[^}|\\n]{0,${UNC_VALUE_MAX}}\\}?)?)?)?)?)?)?\\}?$`)
+
+const isMarkerPrefix = (tail: string): boolean =>
+  tail.startsWith('[') ? LIVE_CITE_TAIL.test(tail) || LIVE_UNC_TAIL.test(tail) : CANON_CITE_TAIL.test(tail) || CANON_UNC_TAIL.test(tail)
 
 /**
  * While streaming: drops an unclosed marker at the end of the text (`[`, `[[S1`, `[[?u1|0,2`, `{{cite:1,`),
@@ -82,16 +88,12 @@ const CANON_HEADS = ['{{cite:', '{{unc:']
 export function holdBackPartialMark(text: string): string {
   if (!text || (!text.endsWith('[') && !text.includes('[[') && !text.includes('{{'))) return text
   let start = -1
-  const live = LIVE_TAIL.exec(text)
-  if (live) start = live.index
-  else {
-    const canon = CANON_TAIL.exec(text)
-    if (canon) {
-      const tail = canon[0]
-      // `{{` plus a prefix of a canonical head, or one of the heads with its payload still open
-      const isHead = CANON_HEADS.some((h) => h.startsWith(tail) || tail.startsWith(h))
-      if (isHead) start = canon.index
-    }
+  const live = text.lastIndexOf('[[')
+  if (live !== -1 && isMarkerPrefix(text.slice(live))) start = live
+  else if (text.endsWith('[') && !text.endsWith('[[')) start = text.length - 1
+  if (start < 0) {
+    const canon = text.lastIndexOf('{{')
+    if (canon !== -1 && isMarkerPrefix(text.slice(canon))) start = canon
   }
   if (start < 0) return text
   if (codeRanges(text).some(([a, b]) => start >= a && start < b)) return text
