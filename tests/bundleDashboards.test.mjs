@@ -90,3 +90,14 @@ test('ai-costs: the allocation denominator counts every requester of the endpoin
   assert.doesNotMatch(denominator, /token_base/)
   assert.match(sql.slice(0, start), /usage_context\['application'\] = 'ai-prism'/, 'the numerator keeps the app filter')
 })
+
+test('ai-costs: the dashboard numerator also keeps this installation’s app-tag scope', () => {
+  const dash = JSON.parse(readFileSync(path.join(ROOT, 'dashboards', 'ai-costs.lvdash.json'), 'utf8'))
+  const sql = dash.datasets.find((d) => d.name === 'ai_prism_detail').queryLines.join('')
+  const numerator = sql.slice(0, sql.indexOf('endpoint_tokens AS ('))
+  assert.match(
+    numerator,
+    /coalesce\s*\(\s*eu\.usage_context\['ai_prism_app'\]\s*,\s*(:app_tag|'[^']+')\s*\)\s*=\s*\1/i,
+    'dashboard rows must match the same app-tag/coalesce scope as the Costs page'
+  )
+})
