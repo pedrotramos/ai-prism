@@ -24,7 +24,7 @@ const TAB_ICONS: Partial<Record<string, typeof Icon.User>> = {
   models: Icon.Wrench,
   tools: Icon.Toolbox,
   admins: Icon.Users,
-  agents: Icon.Play,
+  agents: Icon.Bot,
 }
 
 // Tone & prompt: part of Preferences (it used to be its own tab).
