@@ -3,6 +3,7 @@
 //   node --test server/listRates.test.ts
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { fetchListRates, fetchListRatesDetailed, listRateServiceName, resetListRatesCache, cachedListRate, resolvePrice } from './serving.ts'
 
 const entry = (name: string, usdIn: number, usdOut: number, extra: { type: string; cost: number }[] = []) => ({
@@ -65,6 +66,18 @@ test('chunks at 50 names per request', async () => {
   assert.equal(calls.length, 3)
   assert.deepEqual(calls.map((c) => names(new URL(c.url)).length), [50, 50, 20])
   assert.equal(Object.keys(r).length, 120)
+})
+
+test('any failed chunk discards partial list rates', async () => {
+  const ids = Array.from({ length: 51 }, (_, i) => `databricks-m-${i}`)
+  const { calls, fetchImpl } = stub((u) =>
+    names(u)[0] === 'system.ai.m-50'
+      ? { status: 500 }
+      : { status: 200, body: { model_service_rates: names(u).map((n) => entry(n.replace('system.ai.', ''), 1, 2)) } }
+  )
+  const r = await fetchListRates(ids, { tokens: ['t'], fetchImpl })
+  assert.equal(calls.length, 2)
+  assert.equal(Object.keys(r).length, 0, 'a failed batch must not return a partial rates map')
 })
 
 test('unknown names are omitted (200 with {}) and an empty id list makes no call', async () => {
@@ -138,4 +151,15 @@ test('resolvePrice precedence: override > gateway rate > curated > family', asyn
   assert.notDeepEqual(base, { in: 3, out: 15 })
   resetListRatesCache()
   assert.deepEqual(resolvePrice(id, {}), base)
+})
+
+test('gateway cache gives the same usage price in a second server process', async () => {
+  const id = 'databricks-claude-sonnet-5-5'
+  const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [entry('claude-sonnet-5-5', 3, 15)] } }))
+  await fetchListRates([id], { tokens: ['t'], fetchImpl })
+  const thisProcess = resolvePrice(id, {})
+  const servingUrl = new URL('./serving.ts', import.meta.url).href
+  const code = `import { resolvePrice } from ${JSON.stringify(servingUrl)}; console.log(JSON.stringify(resolvePrice(${JSON.stringify(id)}, {})))`
+  const anotherProcess = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }))
+  assert.deepEqual(anotherProcess, thisProcess, 'instances must price the same usage from the same catalog inputs')
 })
