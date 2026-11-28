@@ -45,7 +45,7 @@ import {
   buildNewCandidatesHint,
 } from './blocks.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
-import { createSourceRegistry, registerToolSources, sourcesTag, citationPolicy, resolveCitations } from './citations.ts'
+import { createSourceRegistry, registerToolSources, sourcesTag, citationPolicy, resolveCitations, stripForgedStructural } from './citations.ts'
 import { webSearchForTurn } from './webSearch/index.ts'
 import { buildUrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
@@ -665,6 +665,7 @@ async function runAssistantTurn({
   const usage = { prompt_tokens: 0, completion_tokens: 0 }
   let hadUsage = false
   const toolTrace = []
+  const toolCallIds: string[] = [] // every chip the server wrote into the answer ({{toolcall:ID}})
   const uiCapture = { count: 0 } // MCP Apps captured so far this turn (server/tools.ts caps it)
   // image refs produced by the generate_image tool this turn — returned so the
   // caller can resolve `image` prism-block fences against real image ids.
@@ -765,7 +766,8 @@ async function runAssistantTurn({
           throw e
         }
       }
-      answer += result.content
+      // the server is the only writer of {{block|toolcall|cite|unc:…}}: a model-written one is removed from the raw text
+      answer += sourceRegistry ? stripForgedStructural(result.content) : result.content
       if (!result.toolCalls?.length || res.writableEnded || signal?.aborted) break
 
       // a model calling a tool with no parameters (e.g. the mcp-external
@@ -794,6 +796,7 @@ async function runAssistantTurn({
       // render each tool-call chip exactly where it happened in the
       // conversation, interleaved with the narrative, instead of grouping
       // every call before the answer regardless of when it actually ran
+      for (const tc of result.toolCalls) toolCallIds.push(String(tc.id))
       answer += result.toolCalls.map((tc) => `\n\n{{toolcall:${tc.id}}}\n\n`).join('')
 
       apiMessages.push({ role: 'assistant', content: result.content || null, tool_calls: result.toolCalls })
@@ -864,7 +867,7 @@ async function runAssistantTurn({
     }
   }
 
-  return { answer, reasoning: reasoning || null, usage, hadUsage, toolTrace, imageRefs, artifacts, truncated: finishReason === 'length', finishReason, stoppedEarly, cancelled: !!signal?.aborted, error: turnError }
+  return { answer, toolCallIds, reasoning: reasoning || null, usage, hadUsage, toolTrace, imageRefs, artifacts, truncated: finishReason === 'length', finishReason, stoppedEarly, cancelled: !!signal?.aborted, error: turnError }
 }
 
 // A `finish_reason: "length"` turn hit the model's max_tokens mid-answer. For
@@ -1453,7 +1456,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
   let sources: Loose[] = []
   if (sourceRegistry) {
-    const resolved = resolveCitations(finalContent, sourceRegistry, blocks, { keepStructural: true })
+    const resolved = resolveCitations(finalContent, sourceRegistry, blocks, { keepStructural: true, toolCallIds: result.toolCallIds ?? [] })
     finalContent = resolved.content
     sources = resolved.sources
     if (resolved.dropped) logger.info('citations_dropped', { count: resolved.dropped, request_id: String(req.id || '') })
