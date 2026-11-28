@@ -38,8 +38,9 @@ test('unc value over 40 chars or with markdown punctuation is not a valid mark',
   assert.deepEqual(kinds('[[?u1|a*b]]'), [])
 })
 
-test('nested brackets yield the inner marker only', () => {
-  assert.deepEqual(kinds('[[[[S1]]]]'), ['cite:S1'])
+test('nested brackets are malformed as a whole, and long ids are scanned', () => {
+  assert.deepEqual(kinds('[[[[S1]]]]'), [])
+  assert.deepEqual(kinds('[a [[S1]]] [[S1000]]'), ['cite:S1', 'cite:S1000'])
 })
 
 test('stripMarks drops cites and reduces unc to its value, leaving code alone', () => {
