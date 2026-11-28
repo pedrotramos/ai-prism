@@ -180,32 +180,70 @@ test('copy and speak get plain text: cites stripped, the provisional value kept'
   await ctx.close()
 })
 
-test('live stream: no frame shows raw marker syntax, and the final answer matches the reloaded one', async ({ browser }) => {
+// A fetch for the turn routes that streams RAW BYTES: the test cuts the SSE stream at every UTF-8 byte offset,
+// including inside a multi-byte character, the way a network can.
+const RAW_STREAM = String.raw`(() => {
+  const orig = window.fetch.bind(window)
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url
+    if (/\/api\/chat$/.test(url)) {
+      let ctrl
+      const body = new ReadableStream({ start(c) { ctrl = c } })
+      window.__raw = { push: (bytes) => ctrl.enqueue(new Uint8Array(bytes)), end: () => ctrl.close() }
+      return Promise.resolve(new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+    }
+    return orig(input, init)
+  }
+})()`
+const frame = (o) => [...new TextEncoder().encode('data: ' + JSON.stringify(o) + '\n\n')]
+
+test('live stream cut at every UTF-8 byte: never raw marker syntax, and the final text equals the reloaded message', async ({ browser }) => {
   const { ctx, page, errors, external } = await open(browser)
+  await ctx.addInitScript(RAW_STREAM)
+  // the authoritative reload after `done`: the persisted row (canonical content, numbered sources, the block)
+  const persistedRow = assistant(9300, CANON, { sources: SOURCES, blocks: [UNC_BLOCK] })
+  const reloaded = JSON.parse(JSON.stringify(sessionBody(ids.s2)))
+  reloaded.messages = [{ ...reloaded.messages[0] }, persistedRow]
+  let reloads = 0
+  await page.route(`**/api/sessions/${ids.s2}/messages`, (r) => {
+    reloads++
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reloaded) })
+  })
   await page.goto('/#/chat')
   await sendPrompt(page, 'Margem do Sul?')
-  await page.waitForFunction(() => !!window.__sse)
-  await page.evaluate((sid) => window.__sse.push({ type: 'meta', sessionId: sid, isNew: true }), ids.s2)
-  await page.evaluate((srcs) => window.__sse.push({ type: 'source', toolCallId: 'c1', sources: srcs }), SOURCES.slice(0, 2).map((s) => ({ ...s, n: null })))
-  const live = 'A margem caiu 3,3 p.p.[[S1]] O frete pesou.[[S2]] Restam [[?u1|0,2 p.p.]] sem explicação.[[S9]]'
-  const frames = await page.evaluate(async (text) => {
-    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    const seen = []
-    for (const ch of text) {
-      window.__sse.push({ type: 'token', value: ch })
-      await raf()
-      seen.push(document.querySelector('[data-msg-role="assistant"] .prose-chat')?.textContent ?? '')
-    }
-    return seen
-  }, live)
-  for (const f of frames) expect(f).not.toMatch(/\[\[|\{\{|\[\?/)
-  const liveChips = await prose(page).locator('button[data-cite-chip]').allTextContents()
-  expect(liveChips).toEqual(['1', '2'])
-  // the server's final frame: canonical content, sources with numbers, the uncertainty block
-  await page.evaluate(([content, sources, block]) => window.__sse.push({ type: 'blocks', content, blocks: [block], sources }), [CANON.replace(/\n\n\{\{block:0\}\}$/, '\n\n{{block:0}}'), SOURCES, UNC_BLOCK])
+  await page.waitForFunction(() => !!window.__raw)
+  const live = 'A margem caiu 3,3 p.p.[[S1]] O frete pesou — água.[[S2,S1]] Restam [[?u1|0,2 p.p.]] sem explicação.[[S9]]'
+  const events = [
+    { type: 'meta', sessionId: ids.s2, isNew: true },
+    { type: 'source', toolCallId: 'c1', sources: SOURCES.slice(0, 2).map((x) => ({ ...x, n: null })) },
+    ...[...live].map((value) => ({ type: 'token', value })),
+  ]
+  const bytes = events.flatMap(frame)
+  expect(bytes.length).toBeGreaterThan(live.length) // multi-byte characters are in the stream
+  let sawChip = false
+  for (let i = 0; i < bytes.length; i++) {
+    const text = await page.evaluate(async ([b, wait]) => {
+      window.__raw.push([b])
+      if (wait) await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      return document.querySelector('[data-msg-role="assistant"] .prose-chat')?.textContent ?? ''
+    }, [bytes[i], i % 6 === 0 || i === bytes.length - 1])
+    expect(text, `byte ${i}`).not.toMatch(/\[\[|\{\{|\[\?|\]\]/)
+    if (text.includes('3,3 p.p.')) sawChip = true
+  }
+  expect(sawChip).toBe(true)
+  await expect(prose(page).locator('button[data-cite-chip]')).toHaveText(['1', '2', '1']) // [[S1]] [[S2,S1]]
+  // the server's final frame, then done: the client reloads the persisted message
+  await page.evaluate((b) => window.__raw.push(b), [...frame({ type: 'blocks', content: CANON, blocks: [UNC_BLOCK], sources: SOURCES }), ...frame({ type: 'done' })])
   await expect(prose(page).locator('button[data-unc-mark]')).toHaveText('0,2 p.p.')
-  const finalText = (await prose(page).textContent()) || ''
-  await page.evaluate(() => { window.__sse.push({ type: 'done' }); window.__sse.end() })
+  // (the streamed row still shows its progress label until the reload replaces it)
+  const finalText = ((await prose(page).textContent()) || '').replace('Thinking…', '').replace(/\s+/g, ' ').trim()
+  const finalChips = await prose(page).locator('button[data-cite-chip]').allTextContents()
+  await page.evaluate(() => window.__raw.end())
+  await expect.poll(() => reloads, { timeout: 15_000 }).toBeGreaterThan(0)
+  await page.waitForLoadState('networkidle')
+  const reloadedText = ((await prose(page).textContent()) || '').replace(/\s+/g, ' ').trim()
+  expect(reloadedText).toBe(finalText)
+  expect(await prose(page).locator('button[data-cite-chip]').allTextContents()).toEqual(finalChips)
   expect(finalText).not.toMatch(/\{\{|\[\[/)
   expect(external).toEqual([])
   expect(errors).toEqual([])
