@@ -31,7 +31,7 @@ const template = (over = {}) => ({
   ...over,
 })
 
-async function open(browser, tpl) {
+async function open(browser, tpl, onLogoPatch) {
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
   const page = await ctx.newPage()
   const state = { tpl, patches: [] }
@@ -40,6 +40,7 @@ async function open(browser, tpl) {
   await page.route('**/api/deck-templates/*/logos', (r) => {
     const marks = r.request().postDataJSON().marks
     state.patches.push(marks)
+    if (onLogoPatch) return onLogoPatch(r, marks, state)
     const urlOf = { i1: COLOR, i2: WHITE, i3: BLACK, l1: BLACK, logo: WHITE, 'logo-light': COLOR }
     const logoMarks = marks.map((m) => ({ id: `logo:${m.assetId}`, assetId: m.assetId, variant: m.variant, label: m.label, dataUrl: urlOf[m.assetId] }))
     return r.fulfill({ json: { ok: true, logoMarks, logoDataUrl: logoMarks.find((m) => m.variant === 'light')?.dataUrl || '', logoLightDataUrl: logoMarks.find((m) => m.variant === 'color')?.dataUrl || '' } })
@@ -74,6 +75,12 @@ test('the guessed logos are only a suggestion; marking, a variant, a label and u
     { assetId: 'logo-light', variant: 'color', label: '' },
     { assetId: 'i3', variant: 'color', label: '' },
   ])
+  // The imported white and colour suggestions resolve to uploaded i2 and i1.
+  // Once saved as marks, the same assets must appear marked in their tiles.
+  const iconMarkButtons = dialog.locator('section[aria-labelledby=\"ds-icons\"] button[aria-pressed]')
+  await expect(iconMarkButtons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  await expect(iconMarkButtons.nth(1)).toHaveAttribute('aria-pressed', 'true')
+  await expect(iconMarkButtons.nth(2)).toHaveAttribute('aria-pressed', 'true')
   // the new logo's variant -> dark, with a label
   const variant = dialog.getByLabel('Variant of the logo i3')
   await variant.selectOption('dark')
@@ -100,5 +107,45 @@ test('a design system the user cannot edit shows its logos read-only', async ({ 
   await expect(dialog.getByRole('button', { name: 'Mark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Unmark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Variant of the logo i1')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('an older failed logo save does not roll back a later successful mark', async ({ browser }) => {
+  let firstArrived
+  const firstRequestArrived = new Promise((resolve) => { firstArrived = resolve })
+  let releaseFirst
+  const firstRequestRelease = new Promise((resolve) => { releaseFirst = resolve })
+  let secondSaved = false
+  const onLogoPatch = async (route, marks, state) => {
+    if (state.patches.length === 1) {
+      firstArrived()
+      await firstRequestRelease
+      return route.fulfill({ status: 500, json: { error: 'save failed' } })
+    }
+    const urlOf = { i1: COLOR, i2: WHITE, i3: BLACK, l1: BLACK }
+    const logoMarks = marks.map((m) => ({ id: `logo:${m.assetId}`, assetId: m.assetId, variant: m.variant, label: m.label.replace(/[\r\n\t]+/g, ' ').trim(), dataUrl: urlOf[m.assetId] }))
+    const response = await route.fulfill({ json: { ok: true, logoMarks, logoDataUrl: '', logoLightDataUrl: '' } })
+    secondSaved = true
+    return response
+  }
+  const { ctx, dialog, state } = await open(browser, template({ logoMarks: [] }), onLogoPatch)
+  const tileButtons = dialog.locator('section[aria-labelledby="ds-icons"] button[aria-pressed]')
+
+  await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).nth(2).click() // i3; request stays pending
+  await firstRequestArrived
+  await dialog.getByRole('button', { name: 'Mark as logo', exact: true }).nth(0).click() // i1; sends i3 + i1
+  await expect.poll(() => state.patches.length).toBe(2)
+  await expect.poll(() => secondSaved).toBe(true)
+  await expect(tileButtons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  await expect(tileButtons.nth(2)).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByLabel('Label (optional)').nth(1).fill('i1\tserver')
+  await dialog.getByLabel('Label (optional)').nth(1).blur()
+  await expect.poll(() => state.patches.length).toBe(3)
+  await expect(dialog.getByLabel('Variant of the logo i1 server')).toBeVisible()
+
+  releaseFirst()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(tileButtons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  await expect(tileButtons.nth(2)).toHaveAttribute('aria-pressed', 'true')
   await ctx.close()
 })

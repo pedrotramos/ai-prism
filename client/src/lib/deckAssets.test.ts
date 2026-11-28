@@ -61,3 +61,10 @@ test('data-ds-logo picks the marked variant that contrasts with the slide backgr
   // an explicit bg from the caller (template background) wins when the slide declares none
   assert.match(resolveDeckAssets('<section><img data-ds-logo></section>', map, { bgHex: '#FFFFFF' }), /base64,COLOR/)
 })
+
+test('data-ds-logo follows a slide background token instead of the template background', () => {
+  const map = buildDeckAssetMap({ ...LOGO_TPL, backgroundColor: '#FFFFFF', primaryColor: '#0B1D26' })
+  const html = '<section style="background:var(--primary)"><img data-ds-logo></section>'
+  // buildDeckTokenStyle maps --primary to #0B1D26; on that dark background, use the light/white mark.
+  assert.match(resolveDeckAssets(html, map), /base64,WHITE/)
+})
