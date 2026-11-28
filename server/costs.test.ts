@@ -250,7 +250,7 @@ test('allocation: golden — endpoint-day 1000 USD, 1,000,000 tokens overall, ap
   const expr = cteBody(sql, 'ai').match(/ec\.usd \* t\.total_tokens \/ NULLIF\(et\.endpoint_total_tokens, 0\) AS usd/)
   assert.ok(expr, 'usd = endpoint usd × app tokens / endpoint tokens')
   const usd = (ec: number, app: number, all: number) => (all === 0 ? null : (ec * app) / all) // the SQL expression, evaluated
-  assert.ok(Math.abs(usd(1000, 1, 1_000_000) - 0.001) < 1e-9)
+  assert.ok(Math.abs(usd(1000, 1, 1_000_000)! - 0.001) < 1e-9)
   // the denominator CTE aggregates all tokens, so the join gives all=1e6 (not app=1)
   assert.match(cteBody(sql, 'endpoint_tokens'), /SUM\(eu\.input_token_count \+ eu\.output_token_count\) AS endpoint_total_tokens/)
 })

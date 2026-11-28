@@ -1,4 +1,4 @@
-<!-- i18n: source=dashboards/README.md source-hash=3c99a9e376f716f3e4f10ea6673731072fd31b2e status=machine -->
+<!-- i18n: source=dashboards/README.md source-hash=d92030d5c4a29e1cb792a7b7ccd8e499ef1935f7 status=current -->
 # AI Prism — dashboards de AI/BI
 
 [English](../../../dashboards/README.md) · [Português (Brasil)](../../pt-BR/dashboards/README.md) · **Español**
@@ -28,8 +28,9 @@ copia; nada en esta carpeta está atado a una cuenta, un warehouse o un usuario 
 ### Qué muestra
 
 El costo **facturado** real — `DBU × precio de lista` de `system.billing.usage` ⋈
-`system.billing.list_prices` — repartido por usuario según su parte de los tokens
-diarios del endpoint (`system.serving.endpoint_usage` ⋈
+`system.billing.list_prices` — estimación de la parte de AI Prism en cada endpoint-día: el costo facturado completo
+del endpoint por los tokens de AI Prism sobre **todos** los tokens del endpoint ese día, de
+cualquier llamador (`system.serving.endpoint_usage` ⋈
 `system.serving.served_entities` para el nombre del endpoint). El alcance es AI Prism,
 mediante la marca `usage_context['application'] = 'ai-prism'` que se graba en cada
 llamada al gateway (ver `server/llm.ts`). **Nota:** `usage_context` llega a
