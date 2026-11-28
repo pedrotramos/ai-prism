@@ -79,7 +79,9 @@ export function costScope(env: Record<string, string | undefined> = process.env)
 // ---- statements ------------------------------------------------------------
 
 // The AI part, shared by every breakdown (the dashboard's ai_prism_detail
-// formula, over the requested period). Rows of this installation: the
+// formula, over the requested period). The endpoint's bill covers every caller,
+// so it is split by the share of ALL the endpoint's tokens that day (any
+// requester): the denominator has no application filter, the numerator does. Rows of this installation: the
 // application stamp, and the app tag when the row carries one (rows from
 // before resource tags existed have none and still belong to the app).
 const aiCte = (tagExpr = 'CAST(NULL AS STRING)') => `token_base AS (
@@ -101,9 +103,15 @@ const aiCte = (tagExpr = 'CAST(NULL AS STRING)') => `token_base AS (
   GROUP BY ALL
 ),
 endpoint_tokens AS (
-  SELECT endpoint_name, day, SUM(total_tokens) AS endpoint_total_tokens
-  FROM token_base
-  GROUP BY endpoint_name, day
+  SELECT
+    se.endpoint_name,
+    date(eu.request_time) AS day,
+    SUM(eu.input_token_count + eu.output_token_count) AS endpoint_total_tokens
+  FROM system.serving.endpoint_usage eu
+    JOIN system.serving.served_entities se ON eu.served_entity_id = se.served_entity_id
+  WHERE se.endpoint_name IS NOT NULL
+    AND date(eu.request_time) BETWEEN :from AND :to
+  GROUP BY 1, 2
 ),
 endpoint_cost AS (
   SELECT
