@@ -391,6 +391,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* The composer draws its focus on the whole rounded container (has-[textarea:focus-visible] in Composer.tsx), so the
+   textarea inside it paints no second, rectangular ring. */
+[data-composer] textarea:focus-visible {
+  outline: none;
+}
+
 /* ---- Reduced motion (WCAG 2.3.3) ----
    Users who ask the OS for less motion get none: no transition and no
    animation, so fades, slides, shimmer, pulse, bounce, spinners and the
