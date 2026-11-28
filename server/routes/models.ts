@@ -19,7 +19,7 @@ import { transcriptionEnabled, MEDIA_EXTENSIONS } from '../transcribe.ts'
 import { TOOL_GROUP_KEYS } from '../tools.ts'
 import { warmWebSearch as realWarmWebSearch } from '../webSearch/index.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
-import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
+import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
 import { appServiceToken } from '../db/pool.ts'
 import { getUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
@@ -60,15 +60,19 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     appToken = appServiceToken,
     fetchRates = fetchListRatesDetailed,
   } = deps
+  // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
+  // Stale seeded prices are blanked in memory only, like reconcileSeededPrices would persist.
   const adminCatalog =
     deps.adminCatalog ||
     (async (req) => {
-      await seedModelOverridesIfEmpty(authed(req).email, authed(req).token, MODELS, { admin: authed(req).isAdmin === true })
-      const [discovered, rawOverrides] = await Promise.all([
+      await ensureReady(authed(req))
+      const [discovered, raw] = await Promise.all([
         listChatEndpoints(authed(req).token),
         listModelOverrides(authed(req).email, authed(req).token),
       ])
-      return buildAdminCatalog(discovered, await reconcileSeededPrices(authed(req), rawOverrides))
+      const overrides = { ...raw } as Record<string, any>
+      for (const id of staleSeededPriceIds(raw)) overrides[id] = { ...overrides[id], priceIn: null, priceOut: null }
+      return buildAdminCatalog(discovered, overrides)
     })
   app.get('/api/models', auth, async (req, res) => {
     const models = await getUserModels(authed(req))

@@ -24,15 +24,17 @@ const entry = (name: string, usdIn: number, usdOut: number, extra: { type: strin
 interface Call { url: string; auth: string | null }
 function stub(handler: (url: URL, auth: string | null) => { status: number; body?: unknown } | Error) {
   const calls: Call[] = []
-  const fetchImpl = (async (input: string | URL, init?: { headers?: Record<string, string> }) => {
+  const signals: (AbortSignal | undefined)[] = []
+  const fetchImpl = (async (input: string | URL, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => {
     const url = new URL(String(input))
     const auth = init?.headers?.authorization ?? null
+    signals.push(init?.signal)
     calls.push({ url: url.toString(), auth })
     const r = handler(url, auth)
     if (r instanceof Error) throw r
     return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body ?? {} }
   }) as unknown as typeof fetch
-  return { calls, fetchImpl }
+  return { calls, signals, fetchImpl }
 }
 const names = (u: URL) => u.searchParams.getAll('databricks_hosted_model_services')
 
@@ -141,16 +143,23 @@ test('failures are not cached (the next call retries)', async () => {
   assert.equal(calls.length, 2)
 })
 
-test('resolvePrice precedence: override > gateway rate > curated > family', async () => {
-  const id = 'databricks-claude-sonnet-5-5' // curated 2 / 10 (checked below)
+test('ledger pricing ignores gateway rates: persisted override > curated > family', async () => {
+  const id = 'databricks-claude-sonnet-5-5'
   const base = resolvePrice(id, {})
   const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [entry('claude-sonnet-5-5', 3, 15)] } }))
   await fetchListRates([id], { tokens: ['t'], fetchImpl })
-  assert.deepEqual(resolvePrice(id, {}), { in: 3, out: 15 }, 'gateway beats curated')
-  assert.deepEqual(resolvePrice(id, { [id]: { priceIn: 7, priceOut: 9 } }), { in: 7, out: 9 }, 'override beats gateway')
-  assert.notDeepEqual(base, { in: 3, out: 15 })
-  resetListRatesCache()
-  assert.deepEqual(resolvePrice(id, {}), base)
+  assert.deepEqual(cachedListRate(id), { in: 3, out: 15 }, 'the suggestion cache holds it')
+  assert.deepEqual(resolvePrice(id, {}), base, 'but the ledger price does not follow it')
+  assert.deepEqual(resolvePrice(id, { [id]: { priceIn: 7, priceOut: 9 } }), { in: 7, out: 9 })
+})
+
+test('a failed later chunk caches nothing from earlier chunks and reports the failure', async () => {
+  const ids = Array.from({ length: 51 }, (_, i) => `databricks-m-${i}`)
+  const { fetchImpl } = stub((u) =>
+    names(u)[0] === 'system.ai.m-50' ? { status: 500 } : { status: 200, body: { model_service_rates: names(u).map((n) => entry(n.replace('system.ai.', ''), 1, 2)) } })
+  const r = await fetchListRatesDetailed(ids, { tokens: ['t'], fetchImpl })
+  assert.deepEqual(r, { rates: {}, status: 'unavailable' })
+  assert.equal(cachedListRate('databricks-m-0'), null)
 })
 
 test('gateway cache gives the same usage price in a second server process', async () => {
@@ -162,4 +171,19 @@ test('gateway cache gives the same usage price in a second server process', asyn
   const code = `import { resolvePrice } from ${JSON.stringify(servingUrl)}; console.log(JSON.stringify(resolvePrice(${JSON.stringify(id)}, {})))`
   const anotherProcess = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' }))
   assert.deepEqual(anotherProcess, thisProcess, 'instances must price the same usage from the same catalog inputs')
+})
+
+test('every request carries an abort signal (timeout) and a hung gateway yields {}', async () => {
+  const { signals, fetchImpl } = stub(() => ({ status: 200, body: {} }))
+  await fetchListRates(['databricks-x'], { tokens: ['t'], fetchImpl })
+  assert.ok(signals[0] instanceof AbortSignal)
+  const hung = ((_u: unknown, init: { signal: AbortSignal }) =>
+    new Promise((_r, rej) => (init.signal.aborted ? rej(new Error('aborted')) : init.signal.addEventListener('abort', () => rej(new Error('aborted')))))) as unknown as typeof fetch
+  const ac = AbortSignal.timeout
+  AbortSignal.timeout = () => AbortSignal.abort()
+  try {
+    assert.deepEqual(await fetchListRates(['databricks-y'], { tokens: ['t'], fetchImpl: hung }), {})
+  } finally {
+    AbortSignal.timeout = ac
+  }
 })

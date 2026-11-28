@@ -112,7 +112,7 @@ export function listRateServiceName(id?: string | null): string | null {
   return `system.ai.${id.slice('databricks-'.length)}`
 }
 
-/** The last fetched gateway rate for an endpoint (sync; null when none or older than 1 h). */
+/** The last fetched gateway rate for an endpoint (suggestion display only; never used for pricing). */
 export function cachedListRate(id: string): ListRate | null {
   const c = ratesCache.get(rateKey(id))
   return c && Date.now() - c.ts < RATES_TTL_MS ? c.rate : null
@@ -149,13 +149,14 @@ export async function fetchListRatesDetailed(
   const pending = [...byName.keys()]
   if (!pending.length) return { rates, status: 'ok' }
   if (!tokens.length) return { rates, status: 'unavailable' }
+  // All-or-nothing: if ANY chunk fails the whole lookup yields {} and nothing is cached,
+  // so a partial batch never reaches the admin as if it were complete.
+  const fresh: Record<string, ListRate> = {}
   let denied = false
-  let failed = false
   for (let i = 0; i < pending.length; i += RATES_CHUNK) {
     const chunk = pending.slice(i, i + RATES_CHUNK)
     const qs = chunk.map((n) => `databricks_hosted_model_services=${encodeURIComponent(n)}`).join('&')
-    let done = false
-    let sawDenied = false
+    let ok = false
     for (const token of tokens) {
       try {
         const res = await doFetch(`${host()}/api/ai-gateway/v2/endpoint-rates:batchGet?${qs}`, {
@@ -164,10 +165,13 @@ export async function fetchListRatesDetailed(
           signal: AbortSignal.timeout(RATES_TIMEOUT_MS),
         })
         if (res.status === 401 || res.status === 403) {
-          sawDenied = true
+          denied = true
           continue
         }
-        if (!res.ok) break
+        if (!res.ok) {
+          denied = false
+          break
+        }
         const d = (await res.json()) as RatesBody
         for (const e of d.model_service_rates || []) {
           const id = e.model_service ? byName.get(e.model_service) : undefined
@@ -176,23 +180,20 @@ export async function fetchListRatesDetailed(
           const pin = pick('TOKEN_TYPE_INPUT')
           const pout = pick('TOKEN_TYPE_OUTPUT')
           if (!id || typeof pin !== 'number' || typeof pout !== 'number' || !isFinite(pin) || !isFinite(pout)) continue
-          const rate = { in: round6(pin), out: round6(pout) }
-          rates[id] = rate
-          ratesCache.set(rateKey(id), { ts: now(), rate })
+          fresh[id] = { in: round6(pin), out: round6(pout) }
         }
-        done = true
+        ok = true
+        denied = false
         break
       } catch {
+        denied = false
         break
       }
     }
-    if (!done) {
-      if (sawDenied) denied = true
-      else failed = true
-    }
+    if (!ok) return { rates: {}, status: denied ? 'denied' : 'unavailable' }
   }
-  const status: ListRatesStatus = !denied && !failed ? 'ok' : Object.keys(rates).length ? 'ok' : denied ? 'denied' : 'unavailable'
-  return { rates, status }
+  for (const [id, rate] of Object.entries(fresh)) ratesCache.set(rateKey(id), { ts: now(), rate })
+  return { rates: { ...rates, ...fresh }, status: 'ok' }
 }
 
 /** Best-effort list rates keyed by endpoint id; {} on any failure. */
@@ -433,19 +434,19 @@ export function resolvePrice(id: string, overrides?: PriceOverrides | null): { i
   const o = overrides?.[id]
   const cur: { in?: number; out?: number } = CURATED[id] || INTERNAL_PRICES[id] || {}
   const fam: (number | undefined)[] = derivePrice(id) || [undefined, undefined]
-  const gw = cachedListRate(id)
-  const pin = o?.priceIn ?? gw?.in ?? cur.in ?? fam[0]
-  const pout = o?.priceOut ?? gw?.out ?? cur.out ?? fam[1]
+  // Gateway list rates are SUGGESTIONS only: never read here, so every instance prices
+  // the ledger identically. They reach the ledger only when an admin applies one (a persisted override).
+  const pin = o?.priceIn ?? cur.in ?? fam[0]
+  const pout = o?.priceOut ?? cur.out ?? fam[1]
   return Number.isFinite(pin) && Number.isFinite(pout) ? { in: pin as number, out: pout as number } : null
 }
 
 function mapOverrideToModel(o: ModelOverride) {
   const cur: Partial<NonNullable<(typeof CURATED)[string]>> = CURATED[o.endpointId] || {}
   const fam: (number | undefined)[] = derivePrice(o.endpointId) || [undefined, undefined]
-  // price resolution: admin override > gateway list rate > curated list > family price book > undefined
-  const gw = cachedListRate(o.endpointId)
-  const priceIn = o.priceIn ?? gw?.in ?? cur.in ?? fam[0]
-  const priceOut = o.priceOut ?? gw?.out ?? cur.out ?? fam[1]
+  // price resolution: admin override > curated list > family price book > undefined
+  const priceIn = o.priceIn ?? cur.in ?? fam[0]
+  const priceOut = o.priceOut ?? cur.out ?? fam[1]
   return {
     // curated flags first (safe defaults for uncurated endpoints), then the
     // admin's display fields on top

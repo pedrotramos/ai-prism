@@ -77,3 +77,25 @@ test('list prices: a refusal shows a clear message and manual entry still works'
   await expect(dialog.getByLabel('Display name')).toHaveValue('Claude Sonnet 5.5')
   await ctx.close()
 })
+
+test('list prices: Apply all saves every changed row; a failed save is surfaced on its row', async ({ browser }) => {
+  const rates = {
+    status: 'ok',
+    suggestions: [
+      { id: 'databricks-claude-sonnet-5-5', current: { in: 2, out: 10 }, list: { in: 3, out: 15 }, source: 'gateway', changed: true },
+      { id: 'databricks-gemini-4-argon', current: { in: 4, out: 20 }, list: { in: 5, out: 25 }, source: 'gateway', changed: true },
+    ],
+  }
+  const { ctx, page, dialog, puts } = await setup(browser, rates)
+  await dialog.getByRole('button', { name: 'Fetch list prices' }).click()
+  await dialog.getByRole('button', { name: 'Apply all' }).click()
+  await expect.poll(() => puts.length).toBe(2)
+  expect(puts.map((p) => p.priceIn).sort()).toEqual([3, 5])
+  await ctx.close()
+  const f = await setup(browser, rates)
+  await f.page.route('**/api/admin/model-endpoints/*', (r) => r.fulfill({ status: 500, json: { error: 'boom' } }))
+  await f.dialog.getByRole('button', { name: 'Fetch list prices' }).click()
+  await f.dialog.getByRole('button', { name: 'Apply: Claude Sonnet 5.5' }).click()
+  await expect(f.dialog.getByText('boom').first()).toBeVisible()
+  await f.ctx.close()
+})
