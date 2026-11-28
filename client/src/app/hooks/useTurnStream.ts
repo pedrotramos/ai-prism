@@ -28,9 +28,20 @@ type TurnEvent =
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
   | { type: 'tool_progress'; id: string; elapsedMs?: number }
   | { type: 'tool_result'; id: string; status?: string; result?: unknown; durationMs?: number }
-  | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[] }
+  | { type: 'source'; toolCallId?: string | null; sources: StreamSource[] }
+  | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
   | { type: 'title'; sessionId: Id; title: string }
   | { type: 'error'; error: string }
+
+// One entry of the turn's source registry as the server streams it (server MessageSource). Only `id` is read
+// here; the chat row reads the rest (message/citationMarks.ts).
+interface StreamSource {
+  id: string
+  n: number | null
+  [key: string]: unknown
+}
+// the chat row carries the registry next to its other fields (ChatMessage is owned by useSessions.ts)
+type WithSources = ChatMessage & { sources?: StreamSource[] }
 
 // what the SSE parser hands over: a frame whose shape the server owns
 interface RawStreamEvent {
@@ -192,12 +203,25 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
           ),
         }))
         break
+      case 'source':
+        // sources a tool produced this turn: known ids are what lets a live [[S1]] become a chip
+        setTarget((m) => {
+          const have = (m as WithSources).sources || []
+          const add = (ev.sources || []).filter((x) => x && typeof x.id === 'string' && !have.some((h) => h.id === x.id))
+          const next: WithSources = { ...m, sources: [...have, ...add] }
+          return next
+        })
+        break
       case 'blocks':
         // backend swaps the raw ```prism-block fences for {{block:N}}
         // placeholders in `content` — replace wholesale so it matches exactly
-        // what gets persisted/reloaded
+        // what gets persisted/reloaded. `sources` (when the turn had any) is the
+        // final registry with the display numbers of the cited ones.
         accRef.value = ev.content
-        setTarget({ content: ev.content, blocks: ev.blocks })
+        setTarget((m) => {
+          const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
+          return next
+        })
         {
           const freshDeck = ev.blocks.find((b) => (b.type === 'deck' || b.type === 'deck-html') && b.deckId)
           if (freshDeck) {
@@ -541,7 +565,11 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           next[i] = typeof patch === 'function' ? patch(next[i]!) : { ...next[i]!, ...patch } // i is in range
           return next
         })
-      setTarget({ content: '', blocks: undefined, toolCalls: undefined, activeSkills: undefined, reasoning: undefined, error: undefined, streaming: true })
+      // the new variant gets its own sources: the previous answer's registry must not linger
+      setTarget((m) => {
+        const next: WithSources = { ...m, content: '', blocks: undefined, toolCalls: undefined, activeSkills: undefined, reasoning: undefined, error: undefined, streaming: true, sources: undefined }
+        return next
+      })
       setStreaming(true)
       const ctrl = new AbortController()
       abortRef.current = ctrl
