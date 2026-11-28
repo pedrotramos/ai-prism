@@ -99,13 +99,14 @@ export function createSourceRegistry(attachmentNames: string[]): SourceRegistry 
 }
 
 /**
- * Registers the sources of one tool call (max 10 per call, 24 per turn; the rest are not registered, so they cannot
- * be cited). A source already in the registry is reused. Returns the sources of this call, in order.
+ * Registers the sources of one tool call (max 10 distinct sources returned per call, reused ones included, and 24 per
+ * turn; the rest are not registered, so they cannot be cited). A source already in the registry is reused. Returns the
+ * sources of this call, in order.
  */
 export function registerToolSources(reg: SourceRegistry, toolCallId: string, seeds: SourceSeed[]): MessageSource[] {
   const added: MessageSource[] = []
-  let fresh = 0
   for (const seed of Array.isArray(seeds) ? seeds : []) {
+    if (added.length >= MAX_SOURCES_PER_CALL) break // the cap counts reused sources too
     const clean = cleanSeed(seed)
     if (!clean) continue
     const existing = reg.sources.find((s) => sameSource(clean, s))
@@ -113,9 +114,8 @@ export function registerToolSources(reg: SourceRegistry, toolCallId: string, see
       if (!added.includes(existing)) added.push(existing)
       continue
     }
-    if (fresh >= MAX_SOURCES_PER_CALL || reg.sources.length >= MAX_SOURCES_PER_TURN) break
+    if (reg.sources.length >= MAX_SOURCES_PER_TURN) break
     added.push(push(reg, clean, String(toolCallId ?? '') || null))
-    fresh++
   }
   return added
 }
@@ -164,12 +164,32 @@ function uncertaintyItems(blocks: unknown): Array<{ id?: unknown; sources?: unkn
   return out
 }
 
-const FORGED_STRUCTURAL_RE = /\{\{(?:toolcall|block):[^}\n]{0,80}\}\}/g
+const FORGED_STRUCTURAL_RE = /\{\{(toolcall|block):([^}\n]{0,80})\}\}/g
+
+/** Removes every model-written {{cite|unc|block|toolcall:…}} placeholder (outside code). For RAW model text, before extractPrismBlocks. */
+export function stripForgedStructural(text: string): string {
+  if (typeof text !== 'string' || !text.includes('{{')) return typeof text === 'string' ? text : ''
+  const code = codeRanges(text)
+  return text.replace(/\{\{(?:toolcall|block|cite|unc):[^}\n]{0,80}\}\}/g, (m, at: number) =>
+    code.some(([a, b]) => at < b && at + m.length > a) ? m : '',
+  )
+}
 const PARTIAL_TAIL_RE = /\[\[(?:(\?u\d{0,2}\|)([^\]\n]{0,48})|[Ss]?[\d\s,Ss]{0,40})$/
 
 export interface ResolveOptions {
-  /** Keep {{block:N}} and {{toolcall:id}}: set when the content already went through extractPrismBlocks / chip rewriting. */
+  /**
+   * Keep the structural placeholders the server itself wrote, and only those. With `keepStructural: true`:
+   *  - `{{block:N}}` is kept only when N is an integer with 0 <= N < blocks.length (the blocks passed in);
+   *  - `{{toolcall:ID}}` is kept only when ID is in `toolCallIds` or is the toolCallId of a registry source;
+   *  - every other `{{block|toolcall:…}}` is removed, as are all `{{cite|unc:…}}` the model wrote.
+   * Without it (the default) every `{{block|toolcall:…}}` is removed.
+   * This is a plausibility filter, not provenance: text cannot prove who wrote it. A caller that runs
+   * extractPrismBlocks first should call stripForgedStructural on the RAW model text before extraction, so a forged
+   * placeholder never reaches content that looks server-written.
+   */
   keepStructural?: boolean
+  /** Ids of the tool calls whose chips the server wrote into the content (see keepStructural). */
+  toolCallIds?: readonly string[]
 }
 
 /**
@@ -219,12 +239,17 @@ export function resolveCitations(
     }
   }
   for (const b of scanBadUncMarks(text)) edits.push({ start: b.start, end: b.end, to: badMarkText(b.value) })
-  if (!opts.keepStructural) {
-    FORGED_STRUCTURAL_RE.lastIndex = 0
-    for (let m = FORGED_STRUCTURAL_RE.exec(text); m; m = FORGED_STRUCTURAL_RE.exec(text)) {
-      const end = m.index + m[0].length
-      if (free(m.index, end)) edits.push({ start: m.index, end, to: '' })
-    }
+  const blockCount = Array.isArray(blocks) ? blocks.length : 0
+  const knownCalls = new Set<string>([...(opts.toolCallIds ?? []), ...reg.sources.map((s) => s.toolCallId).filter((x): x is string => !!x)])
+  FORGED_STRUCTURAL_RE.lastIndex = 0
+  for (let m = FORGED_STRUCTURAL_RE.exec(text); m; m = FORGED_STRUCTURAL_RE.exec(text)) {
+    const end = m.index + m[0].length
+    if (!free(m.index, end)) continue
+    const val = m[2]!
+    const trusted =
+      !!opts.keepStructural &&
+      (m[1] === 'block' ? /^\d{1,3}$/.test(val) && Number(val) < blockCount : knownCalls.has(val))
+    if (!trusted) edits.push({ start: m.index, end, to: '' })
   }
   // cut-off stream: an unclosed marker at the very end is text the user must not see
   const tail = PARTIAL_TAIL_RE.exec(text)

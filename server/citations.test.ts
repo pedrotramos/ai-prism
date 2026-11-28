@@ -7,6 +7,7 @@ import {
   citationPolicy,
   resolveCitations,
   genieSqlTables,
+  stripForgedStructural,
 } from './citations.ts'
 
 const uc = (name: string, extra = {}) => ({ kind: 'uc-table' as const, title: name.split('.').pop()!, fullName: name, via: 'Genie Agent Vendas', ...extra })
@@ -32,6 +33,14 @@ test('caps: 10 per call, 24 per turn', () => {
   assert.deepEqual(registerToolSources(reg, 'c4', many('d', 3)), [])
   const big = createSourceRegistry(Array.from({ length: 30 }, (_, i) => `f${i}.pdf`))
   assert.equal(big.sources.length, 24)
+})
+
+test('the per-call cap counts reused sources too', () => {
+  const reg = createSourceRegistry([])
+  const first = registerToolSources(reg, 'c1', [uc('a.b.old')])
+  const next = registerToolSources(reg, 'c2', [...Array.from({ length: 9 }, (_, i) => uc(`a.b.n${i}`)), ...first, uc('a.b.late')])
+  assert.equal(next.length, 10)
+  assert.ok(!next.some((s) => s.title === 'late'))
 })
 
 test('a repeated source is reused, not re-registered', () => {
@@ -121,10 +130,23 @@ test('model-written canonical placeholders are removed (spoofing), also toolcall
   assert.equal(r.content, 'x {{cite:1}} `{{cite:7}}`')
 })
 
-test('keepStructural preserves server-written {{block:N}} and {{toolcall:id}}', () => {
-  const reg = seeded()
-  const r = resolveCitations('{{toolcall:abc}} a[[S1]] {{block:0}} {{cite:5}}', reg, [], { keepStructural: true })
-  assert.equal(r.content, '{{toolcall:abc}} a{{cite:1}} {{block:0}} ')
+test('keepStructural keeps only block indexes that exist and toolcall ids the turn knows', () => {
+  const reg = seeded() // toolCallId 'c1'
+  const blocks = [{ type: 'chart' }]
+  const r = resolveCitations('{{toolcall:abc}} {{toolcall:c1}} {{toolcall:zz}} a[[S1]] {{block:0}} {{block:1}} {{cite:5}}', reg, blocks, {
+    keepStructural: true,
+    toolCallIds: ['abc'],
+  })
+  assert.equal(r.content, '{{toolcall:abc}} {{toolcall:c1}}  a{{cite:1}} {{block:0}}  ')
+})
+
+test('stripForgedStructural removes all four placeholder kinds outside code only', () => {
+  assert.equal(stripForgedStructural('a{{block:0}}{{toolcall:x}}{{cite:1}}{{unc:u1|v}} `{{block:0}}`'), 'a `{{block:0}}`')
+})
+
+test('stripForgedStructural removes a placeholder after a CRLF fenced code block', () => {
+  const raw = '```text\r\n{{block:0}}\r\n```\r\n{{block:0}}'
+  assert.equal(stripForgedStructural(raw), '```text\r\n{{block:0}}\r\n```\r\n')
 })
 
 test('uncertainty marks need a matching block item, otherwise become plain text', () => {

@@ -26,6 +26,21 @@ test('markers inside fenced code and code spans are ignored', () => {
   assert.deepEqual(kinds('{{cite:1}} em `{{cite:2}}`'), ['cite:1'])
 })
 
+test('a CRLF closing fence ends code before later citation marks', () => {
+  const text = '```text\r\n[[S1]]\r\n```\r\n[[S2]]'
+  assert.deepEqual(kinds(text), ['cite:S2'])
+  assert.equal(stripMarks(text), '```text\r\n[[S1]]\r\n```\r\n')
+})
+
+test('CRLF, lone CR and LF text are read the same (fences, spans, paragraph breaks)', () => {
+  for (const eol of ['\r\n', '\r', '\n']) {
+    const t = ['```text', '[[S1]]', '```', '[[S2]] `[[S3]]` a', '', '[[S4]]', '~~~', '[[S5]]'].join(eol)
+    assert.deepEqual(kinds(t), ['cite:S2', 'cite:S4'], JSON.stringify(eol))
+    // a code span never crosses a blank line, whatever the terminator
+    assert.deepEqual(kinds(['`a', '', '[[S6]] b`'].join(eol)), ['cite:S6'], JSON.stringify(eol))
+  }
+})
+
 test('malformed and partial markers produce no token', () => {
   for (const t of ['[[S1', '[S1]', '[[S]]', '[[S1,]]', '[[?u1|]]', '[[?u1|a]b]]', '[[?x|v]]', '[[?u1 v]]', '[[S1\n]]', '{{cite:}}', '{{cite:a}}', '{{unc:u1|}}']) {
     assert.deepEqual(kinds(t), [], t)
@@ -38,8 +53,9 @@ test('unc value over 40 chars or with markdown punctuation is not a valid mark',
   assert.deepEqual(kinds('[[?u1|a*b]]'), [])
 })
 
-test('nested brackets yield the inner marker only', () => {
-  assert.deepEqual(kinds('[[[[S1]]]]'), ['cite:S1'])
+test('nested brackets are malformed as a whole, and long ids are scanned', () => {
+  assert.deepEqual(kinds('[[[[S1]]]]'), [])
+  assert.deepEqual(kinds('[a [[S1]]] [[S1000]]'), ['cite:S1', 'cite:S1000'])
 })
 
 test('stripMarks drops cites and reduces unc to its value, leaving code alone', () => {
