@@ -35,14 +35,21 @@ textarea::placeholder {
 }
 
 /* One chevron for every native <select>: drawn from two token-coloured hairlines (no data-URL, so it follows the theme),
-   inset 12px from the edge, with the text's right padding stopping before it. Selects that already carry their own
+   inset by --chevron-inset from the edge, with the text's right padding stopping before it. Selects that already carry their own
    overlay glyph opt out with `appearance-none`. */
+/* Custom dropdown triggers (model, style, tools, project pickers) keep the same gap before their chevron. */
+@layer utilities {
+  .chevron-inset {
+    padding-right: var(--chevron-inset);
+  }
+}
+
 select:not([multiple]):not([size]):not(.appearance-none) {
   appearance: none;
   padding-right: 2.25rem;
   background-repeat: no-repeat;
   background-size: 5.5px 5.5px, 5.5px 5.5px;
-  background-position: right 17px center, right 11.5px center;
+  background-position: right calc(var(--chevron-inset) + 5px) center, right calc(var(--chevron-inset) - 0.5px) center;
   background-image:
     linear-gradient(to top right, transparent calc(50% - 0.8px), var(--muted) calc(50% - 0.8px), var(--muted) calc(50% + 0.8px), transparent calc(50% + 0.8px)),
     linear-gradient(to top left, transparent calc(50% - 0.8px), var(--muted) calc(50% - 0.8px), var(--muted) calc(50% + 0.8px), transparent calc(50% + 0.8px));

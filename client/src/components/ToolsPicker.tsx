@@ -337,7 +337,7 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
         aria-controls={open ? panelId : undefined}
         // the name starts with the visible text ("2 tools"), as WCAG 2.5.3 asks
         aria-label={activeCount > 0 ? t(activeCount === 1 ? 'composer.tools.countOne' : 'composer.tools.count', { n: activeCount }) : t('tools.title')}
-        className="relative shrink-0 flex items-center gap-1.5 min-w-9 min-h-9 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:min-h-11 justify-center rounded-control bg-sunk hover:bg-[var(--surface-3)] px-2 text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
+        className="relative shrink-0 flex items-center gap-1.5 min-w-9 min-h-9 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:min-h-11 justify-center rounded-control bg-sunk hover:bg-[var(--surface-3)] px-2 [@container(min-width:520px)]:chevron-inset text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
         title={t('tools.title')}
       >
         <span className="flex items-center gap-1 text-muted" aria-hidden>
