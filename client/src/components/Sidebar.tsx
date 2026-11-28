@@ -541,7 +541,7 @@ export default function Sidebar({
               title={t('agents.nav')}
               aria-current={agentsActive ? 'page' : undefined}
             >
-              <Icon.Play size={18} />
+              <Icon.Bot size={18} />
             </button>
           )}
           {onOpenCosts && (
@@ -553,7 +553,7 @@ export default function Sidebar({
               title={t('sidebar.costs')}
               aria-current={costsActive ? 'page' : undefined}
             >
-              <Icon.Gauge size={18} />
+              <Icon.Coins size={18} />
             </button>
           )}
           <div className="flex-1" />
@@ -662,13 +662,13 @@ export default function Sidebar({
             )}
             {onOpenAgents && (
               <button type="button" onClick={go(onOpenAgents)} aria-current={agentsActive ? 'page' : undefined} className={navItem(agentsActive)}>
-                <Icon.Play size={17} /> {t('agents.nav')}
+                <Icon.Bot size={17} /> {t('agents.nav')}
               </button>
             )}
             {/* admins only (Shell passes onOpenCosts just for them) */}
             {onOpenCosts && (
               <button type="button" onClick={go(onOpenCosts)} aria-current={costsActive ? 'page' : undefined} className={navItem(costsActive)}>
-                <Icon.Gauge size={17} /> {t('sidebar.costs')}
+                <Icon.Coins size={17} /> {t('sidebar.costs')}
               </button>
             )}
           </div>

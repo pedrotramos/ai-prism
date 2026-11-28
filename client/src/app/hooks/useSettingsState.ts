@@ -57,6 +57,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   const [imageModelDefaultId, setImageModelDefaultId] = useState<string | null>(null)
   // org tool policy ({ [toolKey]: boolean }); a missing key means enabled.
   const [toolPolicy, setToolPolicy] = useState<Record<string, boolean>>({})
+  // the user's turns can offer web search now (org policy on and a backend up): the tools menu lists it only then
+  const [webSearchAvailable, setWebSearchAvailable] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<string | null>(null)
 
@@ -116,8 +118,11 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
       })
       .catch(() => {})
     // absent keys mean enabled, so a failure leaves everything available
-    getJSON<{ policy?: Record<string, boolean> }>('/api/tool-policy')
-      .then((tp) => setToolPolicy(tp.policy || {}))
+    getJSON<{ policy?: Record<string, boolean>; webSearch?: boolean }>('/api/tool-policy')
+      .then((tp) => {
+        setToolPolicy(tp.policy || {})
+        setWebSearchAvailable(tp.webSearch === true)
+      })
       .catch(() => {})
   }
 
@@ -146,7 +151,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   return {
     theme, setTheme, responseLang, setResponseLang, notify, setNotify, email, isAdmin,
     models, supportedExt, mediaExt, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
-    toolPolicy, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
+    toolPolicy, webSearchAvailable, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
   }
 }
 

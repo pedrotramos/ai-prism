@@ -188,7 +188,6 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
                               {t('toolsAdmin.webSearch.active')}
                             </span>
                           )}
-                          <span className={`ml-auto font-semibold ${STATE_TONE[st]}`}>{t(`toolsAdmin.webSearch.state.${st}`)}</span>
                         </div>
                         <div className="mt-0.5 flex flex-wrap gap-x-3 text-caption text-[var(--muted)]">
                           {MCP_KINDS.has(kind) && text(row.service) && (
@@ -212,6 +211,7 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
                           {row.lastMs != null && Number.isFinite(row.lastMs) && <span className="tabular-nums">{t('toolsAdmin.webSearch.ms', { ms: Math.round(row.lastMs) })}</span>}
                         </div>
                       </div>
+                      <span data-testid="web-search-state" className={`shrink-0 font-semibold ${STATE_TONE[st]}`}>{t(`toolsAdmin.webSearch.state.${st}`)}</span>
                       <button
                         type="button"
                         onClick={() => runVerify(i, kind)}

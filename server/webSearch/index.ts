@@ -175,6 +175,15 @@ export function warmWebSearch({ token, email, env = process.env }: Usage & { env
   return Promise.all(jobs).then(() => {})
 }
 
+/**
+ * The per-conversation switch of the tools menu: web search is on by default and a
+ * conversation opts out with a `{ kind: 'web-search', off: true }` ref (the same
+ * recorded-opt-out shape as an adopted MCP; dropping the ref would re-enable it).
+ */
+export function webSearchOptedOut(refs: unknown): boolean {
+  return Array.isArray(refs) && refs.some((r) => r && (r as { kind?: unknown }).kind === 'web-search' && (r as { off?: unknown }).off === true)
+}
+
 // ---- 3. the per-turn decision ---------------------------------------------------
 
 /** Reads cached state only; never awaits a probe. One call per turn. */
