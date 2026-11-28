@@ -29,12 +29,12 @@ test('a single-quoted data-ds-logo value resolves', () => {
 // ── ui-polish-r2 T2: marked logos + contrast-aware data-ds-logo ──────────────
 import { buildDeckAssetMap } from './deckAssets.ts'
 
-const LOGO_TPL = {
+const LOGO_TPL: Parameters<typeof buildDeckAssetMap>[0] = {
   iconAssets: [{ id: 'icon_1', dataUrl: 'data:image/png;base64,ICON' }],
   logoDataUrl: 'data:image/png;base64,GUESS',
   logoMarks: [
-    { id: 'logo:a1', assetId: 'a1', variant: 'color', label: '', dataUrl: 'data:image/png;base64,COLOR' },
-    { id: 'logo:a2', assetId: 'a2', variant: 'light', label: '', dataUrl: 'data:image/png;base64,WHITE' },
+    { id: 'logo:a1', assetId: 'a1', variant: 'color' as const, label: '', dataUrl: 'data:image/png;base64,COLOR' },
+    { id: 'logo:a2', assetId: 'a2', variant: 'light' as const, label: '', dataUrl: 'data:image/png;base64,WHITE' },
   ],
 }
 

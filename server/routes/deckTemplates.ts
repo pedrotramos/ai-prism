@@ -11,7 +11,9 @@ import {
   selectDeckTemplate,
   deleteDeckTemplate,
   setDeckTemplateScope,
+  setDeckTemplateLogoMarks,
 } from '../db.ts'
+import { sanitizeLogoMarkInput } from '../../shared/logoMarks.ts'
 import { isAdmin } from '../authz.ts'
 import { labelDesignAssets } from '../llm.ts'
 import { auth } from '../middleware/auth.ts'
@@ -156,6 +158,29 @@ export default function registerDeckTemplateRoutes(app: Express) {
         .map((d: Json) => ({ id: d.id.slice(0, 60), texts: (Array.isArray(d.texts) ? d.texts : []).map((t: unknown) => String(t).slice(0, 60)) }))
       if (!assets.length && !diagrams.length) return res.json({ labels: {} })
       res.json({ labels: await labelDesignAssets(authed(req).token, assets, diagrams) })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  // Mark / unmark which uploaded assets are the brand logos (variant per logo). The body is tiny: only asset ids,
+  // the server copies the art from the stored assets. Same edit rule as PATCH :id (owner, or admin on a global DS).
+  app.patch('/api/deck-templates/:id/logos', auth, async (req, res) => {
+    try {
+      await ensureReady(authed(req))
+      const marks = sanitizeLogoMarkInput(req.body?.marks)
+      if (!marks) return res.status(400).json({ error: 'payload inválido nos campos: marks' })
+      const admin = await isAdmin(authed(req).email, authed(req).token)
+      let ok: boolean
+      try {
+        ok = await setDeckTemplateLogoMarks(authed(req).email, authed(req).token, (req.params.id as string), marks, admin)
+      } catch (e) {
+        if ((e as { status?: number }).status === 400) return res.status(400).json({ error: (e as Error).message })
+        throw e
+      }
+      if (!ok) return res.status(403).json({ error: 'sem permissão para editar este modelo' })
+      const template = await getDeckTemplate(authed(req).email, authed(req).token, (req.params.id as string))
+      res.json({ ok: true, logoMarks: template?.logoMarks ?? [], logoDataUrl: template?.logoDataUrl || '', logoLightDataUrl: template?.logoLightDataUrl || '' })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }

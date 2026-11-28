@@ -1,0 +1,104 @@
+// ui-polish-r2 T2: choose the brand logos among the uploaded design-system assets (Settings > Design system > Assets).
+//   - the importer's guess shows as the initial suggestion; marking any asset as a logo persists the full list
+//   - several logos with a variant (color / light / dark) and an optional label; unmarking removes one
+//   - a design system the user cannot edit shows the logos read-only
+// Built client + page.route stubs (no backend). E2E_EVIDENCE_DIR/E2E_EVIDENCE_PHASE save screenshots for the PR.
+import { test, expect } from '@playwright/test'
+import { newVariantContext, SCREENS } from './lib.mjs'
+
+const svg = (fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" rx="6" fill="${fill}"/></svg>`)
+const COLOR = svg('#0E6B5C')
+const WHITE = svg('#F5F5F5')
+const BLACK = svg('#111111')
+
+const template = (over = {}) => ({
+  id: 21,
+  name: 'Brand kit',
+  scope: 'user',
+  canEdit: true,
+  isSelected: true,
+  primaryColor: '#0B1D26',
+  backgroundColor: '#FFFFFF',
+  logoDataUrl: WHITE, // the importer's guess
+  logoLightDataUrl: COLOR,
+  palette: [],
+  iconAssets: [
+    { id: 'i1', kind: 'icon', label: 'Symbol color', dataUrl: COLOR },
+    { id: 'i2', kind: 'icon', label: 'Symbol white', dataUrl: WHITE },
+    { id: 'i3', kind: 'icon', label: 'Symbol black', dataUrl: BLACK },
+    { id: 'l1', kind: 'lockup', label: 'Lockup black', dataUrl: BLACK },
+  ],
+  ...over,
+})
+
+async function open(browser, tpl) {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  const state = { tpl, patches: [] }
+  await page.route('**/api/me', (r) => r.fulfill({ json: { email: 'e2e-user@example.com', isAdmin: true, isOwner: true } }))
+  await page.route('**/api/deck-templates', (r) => r.fulfill({ json: { templates: [state.tpl] } }))
+  await page.route('**/api/deck-templates/*/logos', (r) => {
+    const marks = r.request().postDataJSON().marks
+    state.patches.push(marks)
+    const urlOf = { i1: COLOR, i2: WHITE, i3: BLACK, l1: BLACK, logo: WHITE, 'logo-light': COLOR }
+    const logoMarks = marks.map((m) => ({ id: `logo:${m.assetId}`, assetId: m.assetId, variant: m.variant, label: m.label, dataUrl: urlOf[m.assetId] }))
+    return r.fulfill({ json: { ok: true, logoMarks, logoDataUrl: logoMarks.find((m) => m.variant === 'light')?.dataUrl || '', logoLightDataUrl: logoMarks.find((m) => m.variant === 'color')?.dataUrl || '' } })
+  })
+  await page.route('**/api/skills', (r) => r.fulfill({ json: { skills: [], isAdmin: true } }))
+  await page.route('**/api/mcp/connections*', (r) => r.fulfill({ json: { connections: [] } }))
+  await page.route('**/api/admin/**', (r) => r.fulfill({ json: {} }))
+  await SCREENS.welcome(page, 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173))
+  await page.locator('button[title="Settings"]').first().click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('button', { name: 'Design system', exact: true }).click()
+  await dialog.getByRole('tab', { name: 'Assets' }).click()
+  return { ctx, page, dialog, state }
+}
+
+const shot = async (page, name) => {
+  const dir = process.env.E2E_EVIDENCE_DIR
+  if (dir) await page.screenshot({ path: `${dir}/${process.env.E2E_EVIDENCE_PHASE || 'after'}-${name}.png` })
+}
+
+test('the guessed logos are only a suggestion; marking, a variant, a label and unmarking persist', async ({ browser }) => {
+  const { ctx, page, dialog, state } = await open(browser, template())
+  await expect(dialog.getByText('Suggested by the import')).toBeVisible()
+  await shot(page, 'assets-suggested')
+  if (process.env.E2E_EVIDENCE_PHASE === 'before') return ctx.close()
+
+  // mark a black symbol as one more logo: the whole list (the two suggestions + the new one) is saved
+  await dialog.getByRole('button', { name: 'Mark as logo' }).nth(2).click() // icons: i1, i2, i3
+  await expect.poll(() => state.patches.length).toBe(1)
+  expect(state.patches[0]).toEqual([
+    { assetId: 'logo', variant: 'light', label: '' },
+    { assetId: 'logo-light', variant: 'color', label: '' },
+    { assetId: 'i3', variant: 'color', label: '' },
+  ])
+  // the new logo's variant -> dark, with a label
+  const variant = dialog.getByLabel('Variant of the logo i3')
+  await variant.selectOption('dark')
+  await expect.poll(() => state.patches.length).toBe(2)
+  expect(state.patches[1][2]).toEqual({ assetId: 'i3', variant: 'dark', label: '' })
+  await dialog.getByLabel('Label (optional)').nth(2).fill('Mono black')
+  await dialog.getByLabel('Label (optional)').nth(2).blur()
+  await expect.poll(() => state.patches.length).toBe(3)
+  expect(state.patches[2][2]).toEqual({ assetId: 'i3', variant: 'dark', label: 'Mono black' })
+  await expect(dialog.getByText('Suggested by the import')).toHaveCount(0)
+  await shot(page, 'assets-marked')
+
+  // unmark the first (the guessed white one): it leaves the list, the others stay
+  await dialog.getByRole('button', { name: 'Unmark as logo' }).first().click()
+  await expect.poll(() => state.patches.length).toBe(4)
+  expect(state.patches[3].map((m) => m.assetId)).toEqual(['logo-light', 'i3'])
+  await expect(dialog.getByRole('button', { name: 'Unmark as logo' })).toHaveCount(2)
+  await ctx.close()
+})
+
+test('a design system the user cannot edit shows its logos read-only', async ({ browser }) => {
+  const { ctx, dialog } = await open(browser, template({ canEdit: false, scope: 'global', logoMarks: [{ id: 'logo:i1', assetId: 'i1', variant: 'color', label: '', dataUrl: COLOR }] }))
+  await expect(dialog.getByRole('heading', { name: 'Logo' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Mark as logo' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Unmark as logo' })).toHaveCount(0)
+  await expect(dialog.getByLabel('Variant of the logo i1')).toHaveCount(0)
+  await ctx.close()
+})

@@ -20,11 +20,30 @@
 // Any asset kind is resolvable (icon / illustration / image / background /
 // lockup); the model is steered per-kind in the prompt, but resolution is
 // permissive so a valid id never renders blank.
+import { pickLogoMark, legacyLogosFromMarks } from '../../../shared/logoMarks.ts'
+import type { LogoMark } from '../../../shared/logoMarks.ts'
+
 /** The slice of a DS template the asset resolver reads. */
 interface DeckAssetTemplate {
   iconAssets?: { id?: string | number; dataUrl?: unknown }[] | null
   logoDataUrl?: string | null
   logoLightDataUrl?: string | null
+  logoMarks?: LogoMark[] | null
+  backgroundColor?: string | null
+}
+
+// Side entries of the asset map (`<prefix><variant>:<id>` -> data URL) so `data-ds-logo` can choose among the marked
+// logos by variant without changing the id -> url shape of the map.
+const LOGO_VARIANT_KEY = '__logo_variant__:'
+// Side entry: the template background, the fallback surface the logo variant is picked against.
+const LOGO_BG_KEY = '__logo_bg__'
+// A slide's own background: the first `background[-color]: #hex` of its root element's inline style.
+function slideBackgroundHex(html: string): string | null {
+  const root = /<(?:section|body|div)\b[^>]*\bstyle=(["'])((?:(?!\1)[^])*)\1/i.exec(html)
+  const m = root && /background(?:-color)?\s*:\s*(#[0-9a-f]{6}|#[0-9a-f]{3})\b/i.exec(root[2]!)
+  if (!m) return null
+  const h = m[1]!
+  return h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h
 }
 
 export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined): Map<string, string> {
@@ -33,7 +52,21 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
   for (const a of template.iconAssets || []) {
     if (a?.id && typeof a.dataUrl === 'string' && a.dataUrl) map.set(String(a.id), a.dataUrl)
   }
-  // logo lockups get stable synthetic ids the prompt advertises
+  // Logos the admin marked among the uploaded assets (variant per logo); `data-ds-logo` picks one by slide background.
+  // Without marks (never curated) the importer's guess keeps the legacy ids `logo` / `logo-light`.
+  if (Array.isArray(template.logoMarks)) {
+    for (const m of template.logoMarks) {
+      if (!m?.id || !m.dataUrl) continue
+      map.set(m.id, m.dataUrl)
+      map.set(`${LOGO_VARIANT_KEY}${m.variant}:${m.id}`, m.dataUrl)
+    }
+    if (template.backgroundColor) map.set(LOGO_BG_KEY, template.backgroundColor)
+    // slides stored before the marks reference the legacy ids: keep them resolving, now to the marked art
+    const legacy = legacyLogosFromMarks(template.logoMarks)
+    if (legacy.logoDataUrl) map.set('logo', legacy.logoDataUrl)
+    if (legacy.logoLightDataUrl) map.set('logo-light', legacy.logoLightDataUrl)
+    return map
+  }
   if (template.logoDataUrl) map.set('logo', template.logoDataUrl)
   if (template.logoLightDataUrl) map.set('logo-light', template.logoLightDataUrl)
   return map
@@ -50,7 +83,8 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
 // attribute alongside the resolved src, so the editable DOM can be serialized
 // back to the SYMBOLIC id (see stripResolvedDeckAssets) instead of baking the
 // data URI into stored HTML. Preview/export drop the marker (throwaway render).
-export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false }: { keepMarker?: boolean } = {}): string {
+// `bgHex`: the slide background to pick the logo variant against when the HTML declares none (the template background).
+export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null }: { keepMarker?: boolean; bgHex?: string | null } = {}): string {
   if (typeof html !== 'string' || !html) return html || ''
   const noAssets = !assetMap || assetMap.size === 0
   // resolve data-ds-asset-id="ID"
@@ -62,10 +96,22 @@ export function resolveDeckAssets(html: string | null | undefined, assetMap: Map
   // resolve the logo shorthand data-ds-logo (no value)
   out = out.replace(/<img\b([^>]*?)\bdata-ds-logo(?:=(?:"[^"]*"|'[^']*'))?([^>]*?)>/gi, (_m: string, pre: string, post: string) => {
     const marker = keepMarker ? ' data-ds-logo' : ''
-    const url = noAssets ? undefined : (assetMap.get('logo') || assetMap.get('logo-light'))
+    const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
     return buildResolvedImg(pre + post, url, marker)
   })
   return out
+}
+
+// The marked logo variant that contrasts with the background; else the legacy ids.
+function pickLogoUrl(assetMap: Map<string, string>, bgHex: string | null): string | undefined {
+  const marks: LogoMark[] = []
+  for (const [key, dataUrl] of assetMap) {
+    if (!key.startsWith(LOGO_VARIANT_KEY)) continue
+    const rest = key.slice(LOGO_VARIANT_KEY.length)
+    const i = rest.indexOf(':')
+    marks.push({ id: rest.slice(i + 1), variant: rest.slice(0, i) as LogoMark['variant'], label: '', dataUrl })
+  }
+  return marks.length ? pickLogoMark(marks, bgHex)?.dataUrl : assetMap.get('logo') || assetMap.get('logo-light')
 }
 
 // Rebuild an <img> tag with the resolved src (dropping any model-written src so
