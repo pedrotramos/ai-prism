@@ -215,3 +215,54 @@ test('queryCosts: a bad period never reaches the warehouse', async () => {
   )
   assert.equal(ran, false)
 })
+
+// ---- AI cost allocation: the app's share of an endpoint's bill, by token share ----
+
+// body of one `name AS ( ... )` CTE of a statement (balanced parentheses)
+function cteBody(sql: string, name: string): string {
+  const start = sql.indexOf(`${name} AS (`)
+  assert.ok(start >= 0, `CTE ${name} missing`)
+  let i = sql.indexOf('(', start)
+  const from = i + 1
+  for (let depth = 0; i < sql.length; i++) {
+    if (sql[i] === '(') depth++
+    else if (sql[i] === ')' && --depth === 0) return sql.slice(from, i)
+  }
+  assert.fail(`CTE ${name} not closed`)
+}
+
+const modelSql = () => buildCostQuery('model', { from: '2026-11-22', to: '2026-11-28' }, costScope(ENV)).statement
+
+test('allocation: the denominator counts every requester of the endpoint, the numerator only this app', () => {
+  const sql = modelSql()
+  const denominator = cteBody(sql, 'endpoint_tokens')
+  assert.match(denominator, /system\.serving\.endpoint_usage/)
+  assert.match(denominator, /served_entities/)
+  assert.doesNotMatch(denominator, /usage_context/, 'no application/tag filter on the denominator')
+  assert.doesNotMatch(denominator, /token_base/, 'the denominator must not be derived from the app rows')
+  assert.match(denominator, /BETWEEN :from AND :to/, 'still bounded to the period')
+  const numerator = cteBody(sql, 'token_base')
+  assert.match(numerator, /usage_context\['application'\] = :application/)
+})
+
+test('allocation: golden — endpoint-day 1000 USD, 1,000,000 tokens overall, app 1 token → ≈ 0.001 USD', () => {
+  const sql = modelSql()
+  const expr = cteBody(sql, 'ai').match(/ec\.usd \* t\.total_tokens \/ NULLIF\(et\.endpoint_total_tokens, 0\) AS usd/)
+  assert.ok(expr, 'usd = endpoint usd × app tokens / endpoint tokens')
+  const usd = (ec: number, app: number, all: number) => (all === 0 ? null : (ec * app) / all) // the SQL expression, evaluated
+  assert.ok(Math.abs(usd(1000, 1, 1_000_000) - 0.001) < 1e-9)
+  // the denominator CTE aggregates all tokens, so the join gives all=1e6 (not app=1)
+  assert.match(cteBody(sql, 'endpoint_tokens'), /SUM\(eu\.input_token_count \+ eu\.output_token_count\) AS endpoint_total_tokens/)
+})
+
+test('allocation: invariant — the app never costs more than the endpoint-day it shares', () => {
+  const rows = [
+    [1000, 1, 1_000_000],
+    [1000, 500_000, 1_000_000],
+    [1000, 1_000_000, 1_000_000],
+    [8871.28, 86_110, 2_082_486_999],
+  ]
+  for (const [ec, app, all] of rows as [number, number, number][]) assert.ok((ec * app) / all <= ec)
+  // app tokens are a subset of all tokens only if the denominator is not the app-only sum
+  assert.doesNotMatch(cteBody(modelSql(), 'endpoint_tokens'), /FROM token_base/)
+})
