@@ -264,6 +264,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           onChange={s.changeTools}
           disabled={streaming}
           toolPolicy={cfg.toolPolicy}
+          webSearchAvailable={cfg.webSearchAvailable}
           onOpenMcpSettings={() => cfg.openSettings('mcp')}
           placement="up"
         />

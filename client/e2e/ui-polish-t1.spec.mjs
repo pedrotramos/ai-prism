@@ -38,10 +38,10 @@ test('item 1: the sidebar Agents and Costs entries use the mockup glyphs (bot, c
   await routeCostsModels(page)
   await page.goto(`${baseURL}/#/chat`)
   await page.locator('textarea').first().waitFor()
-  const agents = page.locator('aside button[aria-label="Agents"], aside button:has-text("Agents")').first()
+  const agents = page.getByRole('button', { name: 'Agents', exact: true }).first()
   await expect(agents.locator('svg rect[rx="3"]')).toHaveCount(1) // the bot head
   await expect(agents.locator('svg circle')).toHaveCount(2) // the two eyes
-  const costs = page.locator('aside button:has-text("Costs")').first()
+  const costs = page.getByRole('button', { name: 'Costs', exact: true }).first()
   await expect(costs.locator('svg circle').first()).toHaveAttribute('r', '6') // the coins
   await ctx.close()
 })
@@ -82,9 +82,10 @@ test('item 3: focus in the composer is drawn on the rounded container, not as a 
     const box = t.closest('[class*="rounded-composer"]')
     const a = getComputedStyle(t)
     const b = getComputedStyle(box)
-    return { taStyle: a.outlineStyle, taWidth: a.outlineWidth, boxStyle: b.outlineStyle, boxWidth: b.outlineWidth, boxColor: b.outlineColor, radius: parseFloat(b.borderTopLeftRadius) }
+    return { taStyle: a.outlineStyle, taColor: a.outlineColor, boxStyle: b.outlineStyle, boxWidth: b.outlineWidth, boxColor: b.outlineColor, radius: parseFloat(b.borderTopLeftRadius) }
   })
-  expect(css.taStyle === 'none' || css.taWidth === '0px').toBe(true)
+  // Tailwind's outline-none keeps a transparent outline (forced-colors mode): nothing is painted on the textarea itself
+  expect(css.taStyle === 'none' || css.taColor === 'rgba(0, 0, 0, 0)').toBe(true)
   expect(css.boxStyle).toBe('solid')
   expect(parseFloat(css.boxWidth)).toBeGreaterThanOrEqual(2)
   expect(css.radius).toBeGreaterThan(8)

@@ -45,7 +45,7 @@ import {
   buildNewCandidatesHint,
 } from './blocks.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool } from './tools.ts'
-import { webSearchForTurn } from './webSearch/index.ts'
+import { webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
 import { buildUrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
 import { externalUrlHosts } from '../shared/urlEgressPolicy.js'
@@ -1253,7 +1253,9 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   const toolPolicy = await toolPolicyP
   const webSearch = headless && !headless.webSearch
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
-    : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools })
+    : !headless && webSearchOptedOut(opts.enabledToolRefs)
+      ? { registered: false, shadowedServices: new Set<string>(), reason: 'conversation off' }
+      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
   if (blocksInstruction) apiMessages.push({ role: 'system', content: blocksInstruction })
   // "Adjust presentation" skill: the user attached a .pptx and asked to adapt
