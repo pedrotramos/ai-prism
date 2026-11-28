@@ -17,7 +17,7 @@ import { getUsageSummary, usageTimeZone } from '../usage.ts'
 import { SUPPORTED_EXTENSIONS } from '../files.ts'
 import { transcriptionEnabled, MEDIA_EXTENSIONS } from '../transcribe.ts'
 import { TOOL_GROUP_KEYS } from '../tools.ts'
-import { warmWebSearch as realWarmWebSearch } from '../webSearch/index.ts'
+import { warmWebSearch as realWarmWebSearch, webSearchForTurn } from '../webSearch/index.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
 import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
 import { appServiceToken } from '../db/pool.ts'
@@ -134,7 +134,12 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       // so a by-name connection has its tools on the first turn after a restart
       void Promise.resolve(warmUserMcpConnections(authed(req).token, authed(req).email)).catch(() => {})
       const policy = await getToolPolicy(authed(req).email, authed(req).token).catch(() => ({}))
-      res.json({ policy, keys: TOOL_GROUP_KEYS })
+      // whether this user's turns can offer web search right now (cached state, never awaits a probe): the tools menu lists it only then
+      let webSearch = false
+      try {
+        webSearch = webSearchForTurn({ token: authed(req).token, email: authed(req).email, toolPolicy: policy }).registered
+      } catch { /* unavailable */ }
+      res.json({ policy, keys: TOOL_GROUP_KEYS, webSearch })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }

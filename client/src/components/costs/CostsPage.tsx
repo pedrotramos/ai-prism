@@ -422,16 +422,17 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
                           <h2 className="text-body font-semibold">{t('costs.shareTitle', { n: shares.length })}</h2>
                           <ul data-testid="costs-share" className="mt-3 flex flex-col divide-y divide-[var(--border-soft)]">
                             {shares.map((r, i) => (
-                              <li key={i} className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_minmax(4rem,12rem)_auto] items-center gap-x-3 gap-y-1.5 py-2 text-body">
+                              <li key={i} className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_9.5rem_minmax(4rem,12rem)] items-center gap-x-3 gap-y-1.5 py-2 text-body">
                                 <span className="min-w-0">{labelNode(r.row, r.label)}</span>
-                                <svg className="order-last col-span-2 sm:order-none sm:col-span-1 h-1.5 w-full text-[var(--chart-1)]" aria-hidden="true" preserveAspectRatio="none">
-                                  <rect width="100%" height="100%" rx="3" className="fill-[var(--surface-2)]" />
-                                  <rect width={`${Math.max(r.pct, 1)}%`} height="100%" rx="3" fill="currentColor" />
-                                </svg>
+                                {/* value and share first, in a fixed right-aligned column: every bar then starts and ends at the same x */}
                                 <span className="text-right tabular-nums whitespace-nowrap">
                                   <span className="font-medium">{formatUsd(r.value, loc)}</span>
                                   <span className="ml-2 text-[var(--muted)]">{formatNumber(Math.round(r.pct * 10) / 10, loc)}%</span>
                                 </span>
+                                <svg className="order-last col-span-2 sm:order-none sm:col-span-1 h-1.5 w-full text-[var(--chart-1)]" aria-hidden="true" preserveAspectRatio="none">
+                                  <rect width="100%" height="100%" rx="3" className="fill-[var(--surface-2)]" />
+                                  <rect width={`${Math.max(r.pct, 1)}%`} height="100%" rx="3" fill="currentColor" />
+                                </svg>
                               </li>
                             ))}
                           </ul>

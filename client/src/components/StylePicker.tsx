@@ -81,7 +81,7 @@ export default function StylePicker({ value, onChange, onOpenSettings, disabled 
         aria-controls={open ? panelId : undefined}
         aria-label={t('composer.style.trigger', { name: label })}
         title={t('composer.style.heading')}
-        className="flex items-center gap-1.5 min-h-9 min-w-9 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 justify-center rounded-control hover:bg-sunk px-2 py-1 text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
+        className="flex items-center gap-1.5 min-h-9 min-w-9 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 justify-center rounded-control hover:bg-sunk px-2 [@container(min-width:600px)]:chevron-inset py-1 text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
       >
         <Icon.Wand size={15} className="shrink-0 text-muted" />
         <span className="hidden [@container(min-width:600px)]:inline truncate max-w-28">{label}</span>
