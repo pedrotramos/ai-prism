@@ -805,22 +805,25 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
   // Mark / unmark brand logos among the uploaded assets (owner, or admin on a global DS; the server re-checks).
   // `next` is the full list: an unmarked asset is simply absent, so the same call covers mark, unmark, variant and label.
   const [logoError, setLogoError] = useState('')
-  // Each save carries the FULL list, so the newest request is authoritative: an older request that settles after a
-  // newer one started must neither roll back nor overwrite the newer state (it only reports its failure).
-  const logoSeq = useRef(0)
+  // Each save carries the FULL list, so the newest request FOR THAT TEMPLATE is authoritative: an older request that
+  // settles after a newer one started must neither roll back nor overwrite the newer state (it only reports its
+  // failure). The order is per template id: a save on another design system never suppresses this one's rollback.
+  const logoSeq = useRef(new Map<TemplateId, number>())
   const saveLogoMarks = async (tpl: TemplateRow, next: LogoMark[]) => {
     setLogoError('')
-    const seq = ++logoSeq.current
+    const seq = (logoSeq.current.get(tpl.id) ?? 0) + 1
+    logoSeq.current.set(tpl.id, seq)
+    const isLatest = () => logoSeq.current.get(tpl.id) === seq
     const before = tpl.logoMarks ?? null
     setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: next } : x)))
     try {
       const r = await patchJSON<{ logoMarks?: LogoMark[]; logoDataUrl?: string; logoLightDataUrl?: string }>(`/api/deck-templates/${tpl.id}/logos`, {
         marks: next.map((m) => ({ assetId: m.assetId ?? m.id, variant: m.variant, label: m.label || '' })),
       })
-      if (seq !== logoSeq.current) return
+      if (!isLatest()) return
       setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: r.logoMarks ?? next, logoDataUrl: r.logoDataUrl ?? '', logoLightDataUrl: r.logoLightDataUrl ?? '' } : x)))
     } catch {
-      if (seq === logoSeq.current) setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: before } : x)))
+      if (isLatest()) setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: before } : x)))
       setLogoError(t('dsSettings.logos.saveError'))
     }
   }
