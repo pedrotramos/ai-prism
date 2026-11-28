@@ -25,3 +25,39 @@ test('a single-quoted unknown id is marked missing, not left as a remote src', (
 test('a single-quoted data-ds-logo value resolves', () => {
   assert.match(resolveDeckAssets("<img data-ds-logo='x'>", new Map([['logo', 'data:image/png;base64,BBBB']])), /src="data:image\/png;base64,BBBB"/)
 })
+
+// ── ui-polish-r2 T2: marked logos + contrast-aware data-ds-logo ──────────────
+import { buildDeckAssetMap } from './deckAssets.ts'
+
+const LOGO_TPL = {
+  iconAssets: [{ id: 'icon_1', dataUrl: 'data:image/png;base64,ICON' }],
+  logoDataUrl: 'data:image/png;base64,GUESS',
+  logoMarks: [
+    { id: 'logo:a1', assetId: 'a1', variant: 'color', label: '', dataUrl: 'data:image/png;base64,COLOR' },
+    { id: 'logo:a2', assetId: 'a2', variant: 'light', label: '', dataUrl: 'data:image/png;base64,WHITE' },
+  ],
+}
+
+test('the asset map exposes the marked logos by id and not the guessed one', () => {
+  const map = buildDeckAssetMap(LOGO_TPL)
+  assert.equal(map.get('logo:a1'), 'data:image/png;base64,COLOR')
+  assert.equal(map.get('logo:a2'), 'data:image/png;base64,WHITE')
+  assert.notEqual(map.get('logo'), 'data:image/png;base64,GUESS')
+  assert.equal(map.get('icon_1'), 'data:image/png;base64,ICON')
+})
+
+test('a template without marks keeps the legacy logo ids', () => {
+  const map = buildDeckAssetMap({ logoDataUrl: 'data:image/png;base64,W', logoLightDataUrl: 'data:image/png;base64,C' })
+  assert.equal(map.get('logo'), 'data:image/png;base64,W')
+  assert.equal(map.get('logo-light'), 'data:image/png;base64,C')
+})
+
+test('data-ds-logo picks the marked variant that contrasts with the slide background', () => {
+  const map = buildDeckAssetMap(LOGO_TPL)
+  const dark = resolveDeckAssets('<section style="background:#0B1D26"><img data-ds-logo></section>', map)
+  assert.match(dark, /base64,WHITE/)
+  const light = resolveDeckAssets('<section style="background:#FFFFFF"><img data-ds-logo></section>', map)
+  assert.match(light, /base64,COLOR/)
+  // an explicit bg from the caller (template background) wins when the slide declares none
+  assert.match(resolveDeckAssets('<section><img data-ds-logo></section>', map, { bgHex: '#FFFFFF' }), /base64,COLOR/)
+})
