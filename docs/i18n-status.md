@@ -15,7 +15,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `CONTRIBUTING.md` | `c01bc05` | [current](pt-BR/CONTRIBUTING.md) | [machine](es/CONTRIBUTING.md) |  |
 | `README.md` | `58ec63c` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
-| `dashboards/README.md` | `d92030d` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
+| `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `dd3c819` | [current](pt-BR/README.md) | [machine](es/README.md) |  |
 | `docs/agents.md` | `f4cdf97` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
 | `docs/costs-and-positioning.md` | `2d6be2c` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |

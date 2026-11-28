@@ -1,4 +1,4 @@
-### Corrigido
+### Fixed
 
 - **Custos de IA superestimados na página de Custos e no dashboard `ai-costs`**: o custo diário de um endpoint
   de Model Serving (que cobre todos os chamadores do workspace) era atribuído 100% ao app sempre que ele fazia

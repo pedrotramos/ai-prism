@@ -1,4 +1,4 @@
-<!-- i18n: source=dashboards/README.md source-hash=d92030d5c4a29e1cb792a7b7ccd8e499ef1935f7 status=current -->
+<!-- i18n: source=dashboards/README.md source-hash=3bdbcf6cad0481f5715979c3adae5ee94ccd02fc status=current -->
 # AI Prism — dashboards de AI/BI
 
 [English](../../../dashboards/README.md) · [Português (Brasil)](../../pt-BR/dashboards/README.md) · **Español**
@@ -33,7 +33,10 @@ del endpoint por los tokens de AI Prism sobre **todos** los tokens del endpoint 
 cualquier llamador (`system.serving.endpoint_usage` ⋈
 `system.serving.served_entities` para el nombre del endpoint). El alcance es AI Prism,
 mediante la marca `usage_context['application'] = 'ai-prism'` que se graba en cada
-llamada al gateway (ver `server/llm.ts`). **Nota:** `usage_context` llega a
+llamada al gateway (ver `server/llm.ts`) y, como la página de Costos, a la etiqueta de esta instalación:
+el parámetro de dataset `app_tag` (por defecto `ai-prism`; ajústelo al valor de
+`ai_prism_app` de su instalación, es decir, el nombre de la app) conserva sus filas
+más las que no tienen etiqueta. **Nota:** `usage_context` llega a
 `system.serving.endpoint_usage.usage_context`, *no* a
 `system.ai_gateway.usage.request_tags`; una consulta anterior leía la tabla/columna
 equivocada y siempre devolvía "No data".
