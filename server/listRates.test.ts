@@ -162,6 +162,13 @@ test('a failed later chunk caches nothing from earlier chunks and reports the fa
   assert.equal(cachedListRate('databricks-m-0'), null)
 })
 
+test('missing token for one model discards cached partial rates', async () => {
+  const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [entry('cached', 1, 2)] } }))
+  await fetchListRates(['databricks-cached'], { tokens: ['t'], fetchImpl })
+  const r = await fetchListRatesDetailed(['databricks-cached', 'databricks-pending'], { tokens: [], fetchImpl })
+  assert.deepEqual(r, { rates: {}, status: 'unavailable' })
+})
+
 test('gateway cache gives the same usage price in a second server process', async () => {
   const id = 'databricks-claude-sonnet-5-5'
   const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [entry('claude-sonnet-5-5', 3, 15)] } }))
