@@ -112,6 +112,7 @@ const EXPECTED_ROUTES = [
   'GET /api/usage/summary [auth,<anonymous>]',
   'PATCH /api/agents/:id [auth,<anonymous>]',
   'PATCH /api/deck-templates/:id [auth,<anonymous>]',
+  'PATCH /api/deck-templates/:id/logos [auth,<anonymous>]',
   'PATCH /api/decks/:id [auth,<anonymous>]',
   'PATCH /api/documents/:id [auth,<anonymous>]',
   'PATCH /api/memory/:id [auth,<anonymous>]',
