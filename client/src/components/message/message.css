@@ -362,3 +362,298 @@
   cursor: default;
   user-select: text;
 }
+
+/* ---------- Sources, citation chips, uncertainty marks (design-citations) ----------
+ * The strip names what the answer consulted; a chip in the prose and a strip card open the same popover; a
+ * provisional value gets a dotted underline in the warning role and its own popover. The popover is fixed
+ * (so a scrolling strip or a table never clips it); Disclosure sets --pop-x/--pop-y/--pop-max-h from the
+ * trigger's rect. Every value is a theme token. */
+.pop-wrap {
+  display: inline;
+}
+.src-strip {
+  margin: 0 0 var(--space-4);
+}
+.src-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.src-cards + .src-more,
+.src-more + .src-cards {
+  margin-top: var(--space-2);
+}
+.src-strip .pop-wrap {
+  display: block;
+  min-width: 0;
+}
+.src-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  text-align: left;
+  min-width: 0;
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.src-card:hover,
+.src-card[aria-expanded='true'] {
+  border-color: var(--border);
+  background: var(--raised);
+}
+.src-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--faint);
+}
+.src-kind,
+.src-title,
+.src-via {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.src-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 1.0625rem;
+  height: 1.0625rem;
+  padding: 0 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.src-title {
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  color: var(--text);
+}
+.src-via {
+  font-size: var(--font-size-caption);
+  color: var(--muted);
+}
+.src-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+.src-more:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+@media (max-width: 760px) {
+  .src-cards {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 74%;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .src-cards > * {
+    scroll-snap-align: start;
+  }
+}
+
+.cite-chip {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 4px;
+  margin: 0 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 2px;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+/* a larger hit area than the visible chip (inline targets are exempt from 2.5.8, but a thumb is not) */
+.cite-chip::before {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
+}
+.cite-chip:hover,
+.cite-chip[aria-expanded='true'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.unc-mark {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: help;
+  text-decoration: underline dotted var(--warning);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+.unc-mark[aria-expanded='true'] {
+  background: var(--warning-soft);
+}
+
+.src-pop {
+  position: fixed;
+  left: var(--pop-x, 0);
+  top: var(--pop-y, -9999px);
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 20rem;
+  max-width: calc(100vw - 1rem);
+  max-height: var(--pop-max-h, 70vh);
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  text-indent: 0;
+  white-space: normal;
+}
+.src-pop-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.src-pop-kind--warn {
+  color: var(--warning);
+}
+.src-pop-title {
+  margin-top: 4px;
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.src-pop-via {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.src-pop-meta {
+  display: grid;
+  gap: 4px;
+  margin-top: var(--space-2);
+}
+.src-pop-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.src-pop-k {
+  color: var(--faint);
+}
+.src-pop-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-3);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.src-pop-link:hover {
+  text-decoration: underline;
+}
+
+/* the confidence card: a provisional value, its 3-step meter and why */
+.conf-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--warning-soft);
+}
+.conf-ico {
+  margin-top: 2px;
+  color: var(--warning);
+}
+.conf-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.conf-title {
+  margin: 0;
+  font-size: var(--font-size-label);
+  font-weight: 600;
+}
+.conf-meter {
+  display: inline-flex;
+  gap: 3px;
+}
+.conf-meter i {
+  width: 14px;
+  height: 5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warning) 25%, transparent);
+}
+.conf-meter i.on {
+  background: var(--warning);
+}
+.conf-reason {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--font-size-label);
+  line-height: 1.55;
+}
+.conf-review {
+  margin: 4px 0 0;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+
+/* PDF and print: chips become small superscript numbers, popovers never print */
+@media print {
+  .src-pop {
+    display: none;
+  }
+  .cite-chip {
+    min-width: 0;
+    height: auto;
+    margin: 0 1px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 0.7em;
+    vertical-align: super;
+  }
+  .cite-chip::before {
+    display: none;
+  }
+}

@@ -75,6 +75,26 @@ test('a persisted attachment list with objects renders its names instead of blan
   await ctx.close()
 })
 
+test('a structural placeholder inside an inline code span stays literal', async ({ browser }) => {
+  const { ctx, page, errors } = await open(browser)
+  const block = { type: 'insight', kind: 'summary', title: 'One real block', body: 'The block belongs here.' }
+  await serveS3(page, [assistant(909, 'Literal: `{{block:0}}`.\n\n{{block:0}}', { blocks: [block] })])
+  await expect(page.locator('[data-block="insight"]')).toHaveCount(1)
+  await expect(page.locator('code').getByText('{{block:0}}')).toBeVisible()
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('structural placeholders and marks inside fenced code stay literal', async ({ browser }) => {
+  const { ctx, page, errors } = await open(browser)
+  const block = { type: 'insight', kind: 'summary', title: 'One real block', body: 'The block belongs here.' }
+  await serveS3(page, [assistant(910, 'Code:\n\n```text\n{{block:0}} {{toolcall:x}} {{cite:1}} [[S1]]\n```\n\n{{block:0}}', { blocks: [block] })])
+  await expect(page.locator('[data-block="insight"]')).toHaveCount(1)
+  await expect(page.locator('pre code')).toContainText('{{block:0}} {{toolcall:x}} {{cite:1}} [[S1]]')
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
 test('tool steps go running → done with a duration, and no Thinking row while one runs', async ({ browser }) => {
   const { ctx, page, errors } = await open(browser)
   await startStream(page)

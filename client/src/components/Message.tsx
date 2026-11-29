@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import Logo from './Logo.tsx'
 import BlockRenderer from './blocks/BlockRenderer.tsx'
@@ -9,6 +9,11 @@ import McpAppFrame from './McpAppFrame.tsx'
 import ReasoningCard, { KIND_LABEL } from './message/ReasoningCard.tsx'
 import type { StepToolCall } from './message/ReasoningCard.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
+import SourceStrip from './message/SourceStrip.tsx'
+import UncertaintyCard from './blocks/UncertaintyCard.tsx'
+import { CitationsContext, liveNumbers, uncItemsFromBlocks } from './message/citationMarks.ts'
+import type { CitationCtx, ClientSource } from './message/citationMarks.ts'
+import { codeRanges, stripMarks } from '../../../shared/citations.ts'
 import ThinkingIndicator from './message/ThinkingIndicator.tsx'
 import NoticeCard from './message/NoticeCard.tsx'
 import ActionButton from './message/ActionButton.tsx'
@@ -77,6 +82,8 @@ interface MessageData {
   toolCalls?: MessageToolCall[]
   tool_calls?: MessageToolCall[]
   blocks?: MessageBlock[]
+  // the turn's source registry: live over SSE (`source`), persisted on the row after the turn
+  sources?: ClientSource[]
   activeSkills?: ActiveSkill[]
   attachments?: unknown
   variants?: { id: number }[]
@@ -122,6 +129,30 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string
 const MARKER = '\n\n--- ANEXOS ---'
 const FENCE_START = '```prism-block'
 const PLACEHOLDER_RE = /\{\{(block:\d+|toolcall:[^}]+)\}\}/g
+
+// {{block:N}} / {{toolcall:ID}} placeholders OUTSIDE code: inside a code span or fence they are the literal
+// text the reader asked to see, never a structural reference.
+function placeholderMatches(text: string): RegExpExecArray[] {
+  if (!text.includes('{{')) return []
+  const code = codeRanges(text)
+  const out: RegExpExecArray[] = []
+  const re = new RegExp(PLACEHOLDER_RE.source, 'g')
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const end = m.index + m[0].length
+    if (!code.some(([a, b]) => m!.index < b && end > a)) out.push(m)
+  }
+  return out
+}
+
+function stripPlaceholders(text: string): string {
+  let out = ''
+  let at = 0
+  for (const m of placeholderMatches(text)) {
+    out += text.slice(at, m.index)
+    at = m.index + m[0].length
+  }
+  return out + text.slice(at)
+}
 
 function stripAttachments(content: unknown): string {
   const s = typeof content === 'string' ? content : ''
@@ -176,8 +207,15 @@ function pushProse(segments: Segment[], s: string, streaming?: boolean): void {
     return
   }
   let i = 0
+  const code = codeRanges(s)
   while (true) {
-    const start = s.indexOf(FENCE_START, i)
+    let start = s.indexOf(FENCE_START, i)
+    // a ```prism-block typed inside a longer outer fence is code, not a block in the making
+    const nested = (at: number) => {
+      const line = s.lastIndexOf('\n', at - 1) + 1
+      return code.some(([a, b]) => a < line && at < b)
+    }
+    while (start !== -1 && nested(start)) start = s.indexOf(FENCE_START, start + 1)
     if (start === -1) {
       const tail = s.slice(i)
       if (tail.trim()) segments.push({ kind: 'md', text: tail })
@@ -218,9 +256,7 @@ function pushProse(segments: Segment[], s: string, streaming?: boolean): void {
 function splitSegments(text: string, blocks: MessageBlock[] | undefined, toolCalls: MessageToolCall[] | undefined, streaming?: boolean): Segment[] {
   const segments: Segment[] = []
   let last = 0
-  let m: RegExpExecArray | null
-  PLACEHOLDER_RE.lastIndex = 0
-  while ((m = PLACEHOLDER_RE.exec(text))) {
+  for (const m of placeholderMatches(text)) {
     pushProse(segments, text.slice(last, m.index), streaming)
     const [kind, ref] = m[1]!.split(':')
     if (kind === 'block') {
@@ -230,7 +266,7 @@ function splitSegments(text: string, blocks: MessageBlock[] | undefined, toolCal
       const tc = toolCalls?.find((t) => String(t.id) === ref)
       if (tc) segments.push({ kind: 'toolcall', tc })
     }
-    last = PLACEHOLDER_RE.lastIndex
+    last = m.index + m[0].length
   }
   pushProse(segments, text.slice(last), streaming)
   return segments
@@ -279,6 +315,12 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const { body, notice } = isUser ? { body: text, notice: null } : splitTrailingNotice(text)
   const toolCalls = msg.toolCalls || msg.tool_calls
   const segments = isUser ? [] : splitSegments(body, msg.blocks, toolCalls, streaming)
+  // what the chips, the strip and the uncertainty marks read: only sources this message really has
+  const sources = useMemo(() => (Array.isArray(msg.sources) ? msg.sources.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string') : []), [msg.sources])
+  const citeCtx = useMemo<CitationCtx>(
+    () => ({ sources, numbers: liveNumbers(isUser ? '' : body, sources), unc: uncItemsFromBlocks(msg.blocks) }),
+    [sources, body, isUser, msg.blocks]
+  )
   // which heavy artifact (if any) this turn is generating — turns a silent
   // "Thinking…" into a purposeful "Designing your deck…" during long generations
   const buildingKey = buildingKeyFrom(msg.activeSkills)
@@ -295,10 +337,8 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const unreferencedToolCalls = (toolCalls || []).filter((tc) => !referencedToolCallIds.has(tc.id))
   // for copy/speak: plain prose only, placeholders (and any dangling live
   // fence) stripped since they're not meant to be read/copied literally
-  const plainText = body
-    .replace(PLACEHOLDER_RE, '')
-    .replace(/```prism-block[\s\S]*?(```|$)/g, '')
-    .trim()
+  // (cite marks go, a provisional value keeps its text: stripMarks)
+  const plainText = stripMarks(stripPlaceholders(body).replace(/```prism-block[\s\S]*?(```|$)/g, '')).trim()
   const attachments = coerceAttachments(msg.attachments)
 
   const variants = msg.variants
@@ -452,6 +492,57 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   // each run of tool calls is one reasoning card where it happened; the model's
   // own reasoning (and calls an older row stored without a position) lead the first
   const items = groupSegments(segments, { leading: unreferencedToolCalls, hasReasoning: Boolean(msg.reasoning) })
+  // the source strip sits between the reasoning card and the final answer; while streaming it waits for the
+  // server to number the cited sources (the turn's last frame), so cards never appear and then renumber
+  const showStrip = sources.length > 0 && (!streaming || sources.some((x) => x.n != null))
+  let lastSteps = -1
+  items.forEach((it, i) => {
+    if (it.type === 'steps') lastSteps = i
+  })
+  const stripAt = lastSteps + 1
+
+  // one piece of the answer, in the order the text had them
+  const renderItem = (item: (typeof items)[number], i: number) => {
+    if (item.type === 'steps') {
+      const calls = item.calls as MessageToolCall[]
+      return (
+        <div key={`steps-${i}`}>
+          <ReasoningCard reasoning={item.lead ? msg.reasoning : null} calls={calls as StepToolCall[]} active={Boolean(streaming) && item.tail} />
+          {calls.filter((tc) => tc.hasUi).map((tc, j) => (
+            <McpAppFrame key={tc.id ?? j} tc={tc} />
+          ))}
+        </div>
+      )
+    }
+    const seg = segments[item.index]!
+    if (seg.kind === 'md') return <Markdown key={i} text={seg.text} streaming={!!streaming} />
+    if (seg.kind === 'block' && seg.block?.type === 'uncertainty')
+      return (
+        <BlockErrorBoundary key={i} blockType="uncertainty" resetKey={seg.block}>
+          <UncertaintyCard block={seg.block} />
+        </BlockErrorBoundary>
+      )
+    if (seg.kind === 'block')
+      // one malformed block becomes an inline block card; the prose
+      // and the other blocks of this message keep rendering. A new
+      // block object (regenerate, reload) gets a fresh attempt.
+      return (
+        <BlockErrorBoundary key={i} blockType={seg.block?.type} resetKey={seg.block}>
+          <BlockRenderer
+            blocks={[seg.block]}
+            msgId={msg.id}
+            models={models}
+            onOpenDeck={onOpenDeck}
+            onOpenSpreadsheet={onOpenSpreadsheet}
+            onOpenDocument={onOpenDocument}
+            isLatest={isLatest}
+            onSubmitAnswers={onSubmitAnswers}
+          />
+        </BlockErrorBoundary>
+      )
+    if (seg.kind === 'loading') return <LoadingChip key={i} blockType={seg.blockType as string | undefined} />
+    return null
+  }
 
   return (
     <div data-msg-role="assistant" className="animate-fade-in">
@@ -481,43 +572,16 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
         )}
         {/* the answer region: announced politely, and only once complete
             (aria-busy while tokens stream) */}
+        <CitationsContext.Provider value={citeCtx}>
         <div ref={exportRef} aria-live="polite" aria-busy={streaming ? 'true' : 'false'}>
           <div className="prose-chat msg-prose">
-            {items.map((item, i) => {
-              if (item.type === 'steps') {
-                const calls = item.calls as MessageToolCall[]
-                return (
-                  <div key={`steps-${i}`}>
-                    <ReasoningCard reasoning={item.lead ? msg.reasoning : null} calls={calls as StepToolCall[]} active={Boolean(streaming) && item.tail} />
-                    {calls.filter((tc) => tc.hasUi).map((tc, j) => (
-                      <McpAppFrame key={tc.id ?? j} tc={tc} />
-                    ))}
-                  </div>
-                )
-              }
-              const seg = segments[item.index]!
-              if (seg.kind === 'md') return <Markdown key={i} text={seg.text} streaming={!!streaming} />
-              if (seg.kind === 'block')
-                // one malformed block becomes an inline block card; the prose
-                // and the other blocks of this message keep rendering. A new
-                // block object (regenerate, reload) gets a fresh attempt.
-                return (
-                  <BlockErrorBoundary key={i} blockType={seg.block?.type} resetKey={seg.block}>
-                    <BlockRenderer
-                      blocks={[seg.block]}
-                      msgId={msg.id}
-                      models={models}
-                      onOpenDeck={onOpenDeck}
-                      onOpenSpreadsheet={onOpenSpreadsheet}
-                      onOpenDocument={onOpenDocument}
-                      isLatest={isLatest}
-                      onSubmitAnswers={onSubmitAnswers}
-                    />
-                  </BlockErrorBoundary>
-                )
-              if (seg.kind === 'loading') return <LoadingChip key={i} blockType={seg.blockType as string | undefined} />
-              return null
-            })}
+            {items.map((item, i) => (
+              <Fragment key={i}>
+                {showStrip && i === stripAt && <SourceStrip sources={sources} />}
+                {renderItem(item, i)}
+              </Fragment>
+            ))}
+            {showStrip && stripAt >= items.length && <SourceStrip sources={sources} />}
             {/* one progress signal at a time (showThinkingRow): the cursor while
                 prose streams, the chip while a tool runs or a block is typed,
                 the Thinking row only when nothing else shows the turn is alive */}
@@ -536,6 +600,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
             <NoticeCard kind="error" text={t('message.emptyAnswer')} onRetry={retry as VoidFn | undefined} />
           ) : null}
         </div>
+        </CitationsContext.Provider>
 
         {footer && (
           // two cohesive groups that wrap: when the chat column narrows (studio
