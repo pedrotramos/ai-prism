@@ -32,6 +32,12 @@ test('a CRLF closing fence ends code before later citation marks', () => {
   assert.equal(stripMarks(text), '```text\r\n[[S1]]\r\n```\r\n')
 })
 
+test('a single CRLF line break does not split a code span into paragraphs', () => {
+  const text = 'before `[[S1]]\r\nmiddle` [[S2]]'
+  assert.deepEqual(kinds(text), ['cite:S2'])
+  assert.equal(stripMarks(text), 'before `[[S1]]\r\nmiddle` ')
+})
+
 test('CRLF, lone CR and LF text are read the same (fences, spans, paragraph breaks)', () => {
   for (const eol of ['\r\n', '\r', '\n']) {
     const t = ['```text', '[[S1]]', '```', '[[S2]] `[[S3]]` a', '', '[[S4]]', '~~~', '[[S5]]'].join(eol)

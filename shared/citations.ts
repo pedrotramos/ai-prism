@@ -19,9 +19,7 @@ export type BadUncMark = { value: string; start: number; end: number }
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
-// line terminators are \r\n, lone \r and \n, so CRLF and CR text is read exactly like LF text
-const EOL_RE = /\r\n|\r|\n/g
-const PARAGRAPH_BREAK = /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/g
+const PARAGRAPH_BREAK = /\n[ \t]*\n/g
 
 export const UNC_VALUE_MAX = 40
 // `]` and `|` delimit the marker; the rest would be read as markdown inside a sentence.
@@ -72,10 +70,33 @@ function spansIn(text: string, from: number, to: number, out: Array<[number, num
   }
 }
 
-/** [start, end) ranges of fenced code (an unclosed fence runs to the end) and inline code spans. */
+/**
+ * [start, end) ranges of fenced code (an unclosed fence runs to the end) and inline code spans, in the offsets of
+ * `text`. CRLF and lone CR are read exactly like LF: the text is normalised to LF once, the LF scan runs on that, and
+ * the ranges are mapped back to the original offsets.
+ */
 export function codeRanges(text: string): Array<[number, number]> {
+  if (typeof text !== 'string' || !text) return []
+  if (!text.includes('\r')) return codeRangesLF(text)
+  let lf = ''
+  const map: number[] = [] // normalised index -> original index
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    if (c === '\r') {
+      map.push(i)
+      lf += '\n'
+      if (text[i + 1] === '\n') i++ // CRLF is one line break; its offset is the \r
+    } else {
+      map.push(i)
+      lf += c
+    }
+  }
+  map.push(text.length)
+  return codeRangesLF(lf).map(([a, b]): [number, number] => [map[a]!, map[b]!])
+}
+
+function codeRangesLF(text: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = []
-  if (typeof text !== 'string' || !text) return ranges
   let fence: string | null = null
   let fenceStart = 0
   let proseStart = -1
@@ -92,12 +113,9 @@ export function codeRanges(text: string): Array<[number, number]> {
     proseStart = -1
   }
   let pos = 0
-  let prevEnd = 0 // end (before the terminator) of the previous line
   while (pos <= text.length) {
-    EOL_RE.lastIndex = pos
-    const t = EOL_RE.exec(text)
-    const eol = t ? t.index : text.length
-    const next = t ? eol + t[0].length : text.length + 1
+    let eol = text.indexOf('\n', pos)
+    if (eol === -1) eol = text.length
     const line = text.slice(pos, eol)
     if (fence) {
       const m = FENCE_CLOSE.exec(line)
@@ -108,13 +126,12 @@ export function codeRanges(text: string): Array<[number, number]> {
     } else {
       const m = FENCE_OPEN.exec(line)
       if (m && !(m[1]![0] === '`' && line.slice(m[0].length).includes('`'))) {
-        flushProse(pos > 0 ? prevEnd : 0)
+        flushProse(pos > 0 ? pos - 1 : 0)
         fence = m[1]!
         fenceStart = pos
       } else if (proseStart < 0) proseStart = pos
     }
-    prevEnd = eol
-    pos = next
+    pos = eol + 1
   }
   if (fence) ranges.push([fenceStart, text.length])
   else flushProse(text.length)
