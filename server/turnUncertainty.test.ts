@@ -99,6 +99,12 @@ const chatWithPptx = async (payload: Loose, notes: string) => {
   form.append('files', new Blob([new Uint8Array(pptx)]), 'dates-in-speaker-notes.pptx')
   return fetch(`${base}/api/chat`, as({ method: 'POST', body: form })).then(readTurn)
 }
+const chatWithImage = async (payload: Loose) => {
+  const form = new FormData()
+  form.append('payload', JSON.stringify({ model: MODEL, enabledTools: [GENIE_REF], ...payload }))
+  form.append('files', new Blob([readFileSync(new URL('../client/e2e/fixtures/review-date.png', import.meta.url))], { type: 'image/png' }), 'review-date.png')
+  return fetch(`${base}/api/chat`, as({ method: 'POST', body: form })).then(readTurn)
+}
 async function query(sql: string, params?: unknown[]): Promise<Loose[]> {
   const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
   await c.connect()
@@ -206,6 +212,33 @@ describe('uncertainty turns', { skip: SKIP }, () => {
     const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
     const assistant = await lastAssistant(sessionId)
     assert.equal(assistant.blocks[0].items[0].reviewBy, '2026-11-30')
+  })
+
+  test('a date that appears only in the policies the server adds (not user, attachment or tool text) never authorises reviewBy', async () => {
+    const marker = `policy-date-${RUN}`
+    stub.text = ANSWER
+    const r = await chat({ prompt: `[fake:tool] consulte ${marker}`, systemPrompt: 'Prazo interno: 30/11/2026 e 2026-11-30.' })
+    assert.equal(r.status, 200)
+    assert.ok(systemText(roundsFor(marker).at(-1)).includes('30/11/2026'), 'the date reaches the model in the system prompt')
+    const assistant = await lastAssistant(String(r.events.find((e: Loose) => e.type === 'meta').sessionId))
+    assert.equal('reviewBy' in assistant.blocks[0].items[0], false)
+  })
+
+  test('D79: a review date visible only inside an attached image is not evidence (no OCR): the item and its reason stay, reviewBy goes', async () => {
+    const marker = `image-date-${RUN}`
+    stub.text = ANSWER
+    const r = await chatWithImage({ prompt: `[fake:tool] leia a imagem anexada ${marker}` })
+    assert.equal(r.status, 200)
+    const round = roundsFor(marker).at(-1)
+    const userMessage = round?.body.messages.findLast((m: Loose) => m.role === 'user')
+    assert.ok(userMessage?.content.some((part: Loose) => part.type === 'image_url'), 'the image is sent to the model as vision input')
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const assistant = await lastAssistant(sessionId)
+    const item = assistant.blocks[0].items[0]
+    assert.equal(item.reason, ITEM.reason, 'the item and its reason are kept')
+    assert.equal(item.confidence, 'medium')
+    assert.equal('reviewBy' in item, false, 'the server cannot read pixels, so it never shows a date it cannot verify')
+    assert.match(assistant.content, /\{\{unc:u1\|0,2 p\.p\.\}\}/, 'the inline mark stays')
   })
 
   test('marks without a valid item become plain text on every route; items without marks stay a card only', async () => {
