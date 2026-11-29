@@ -4,6 +4,7 @@
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fetchListRates, fetchListRatesDetailed, listRateServiceName, resetListRatesCache, cachedListRate, resolvePrice } from './serving.ts'
 
 const entry = (name: string, usdIn: number, usdOut: number, extra: { type: string; cost: number }[] = []) => ({
@@ -206,12 +207,6 @@ test('a 200 that omits a pending id: no rate for it, status ok, cached and fresh
   assert.equal(cachedListRate('databricks-pending'), null)
 })
 
-test('an entry without usable USD input/output is "no list price", not a failure', async () => {
-  const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [{ model_service: 'system.ai.odd', costs: [{ unit: 'DBU', token_costs: [] }] }, entry('good', 1, 2)] } }))
-  const r = await fetchListRatesDetailed(['databricks-odd', 'databricks-good'], { tokens: ['t'], fetchImpl })
-  assert.deepEqual(r, { rates: { 'databricks-good': { in: 1, out: 2 } }, status: 'ok' })
-})
-
 test('any failure discards cached rates too: 4xx, 5xx, unparsable body, transport error', async () => {
   for (const mode of [404, 429, 500, 'json', 'throw'] as const) {
     resetListRatesCache()
@@ -224,4 +219,77 @@ test('any failure discards cached rates too: 4xx, 5xx, unparsable body, transpor
     }) as unknown as typeof fetch
     assert.deepEqual(await fetchListRatesDetailed(['databricks-cached', 'databricks-pending'], { tokens: ['t'], fetchImpl: bad }), { rates: {}, status: 'unavailable' }, String(mode))
   }
+})
+
+test('a schema-invalid successful body fails closed and discards cached rates', async () => {
+  const { fetchImpl: warm } = stub(() => ({ status: 200, body: { model_service_rates: [entry('cached', 1, 2)] } }))
+  await fetchListRatesDetailed(['databricks-cached'], { tokens: ['t'], fetchImpl: warm })
+  const { fetchImpl: malformed } = stub(() => ({ status: 200, body: { model_service_rates: 'not-an-array' } }))
+  const result = await fetchListRatesDetailed(['databricks-cached', 'databricks-pending'], { tokens: ['t'], fetchImpl: malformed })
+  assert.deepEqual(result, { rates: {}, status: 'unavailable' })
+})
+
+// D78: validate the 200 body strictly. Anything that is not the documented shape is a FAILURE
+// (no rates, cached ones discarded, status unavailable). Only a well-formed body may omit ids (D77).
+const usd = (tokens: unknown) => ({ unit: 'USD', token_costs: tokens })
+const tc = (type: string, cost: unknown) => ({ token_type: `TOKEN_TYPE_${type}`, cost })
+const good = [tc('INPUT', 1), tc('OUTPUT', 2)]
+const MALFORMED: [string, unknown][] = [
+  ['body is an array', []],
+  ['body is a string', 'nope'],
+  ['body is null', null],
+  ['model_service_rates is a string', { model_service_rates: 'x' }],
+  ['model_service_rates is an object', { model_service_rates: {} }],
+  ['model_service_rates is null', { model_service_rates: null }],
+  ['entry is a string', { model_service_rates: ['x'] }],
+  ['entry is null', { model_service_rates: [null] }],
+  ['entry without model_service', { model_service_rates: [{ costs: [usd(good)] }] }],
+  ['model_service not a string', { model_service_rates: [{ model_service: 7, costs: [usd(good)] }] }],
+  ['costs missing', { model_service_rates: [{ model_service: 'system.ai.cached' }] }],
+  ['costs is an object', { model_service_rates: [{ model_service: 'system.ai.cached', costs: {} }] }],
+  ['cost block is a string', { model_service_rates: [{ model_service: 'system.ai.cached', costs: ['x'] }] }],
+  ['unit missing', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [{ token_costs: good }] }] }],
+  ['token_costs is not an array', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd('x')] }] }],
+  ['token cost is a string', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd(['x'])] }] }],
+  ['token_type missing', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([{ cost: 1 }])] }] }],
+  ['cost is a string', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([tc('INPUT', '1'), tc('OUTPUT', 2)])] }] }],
+  ['cost is null', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([tc('INPUT', null), tc('OUTPUT', 2)])] }] }],
+  ['cost is negative', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([tc('INPUT', -1), tc('OUTPUT', 2)])] }] }],
+  ['cost is NaN-like (1e999)', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([tc('INPUT', 1e999), tc('OUTPUT', 2)])] }] }],
+  ['USD without OUTPUT', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([tc('INPUT', 1)])] }] }],
+  ['USD without INPUT', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [usd([tc('OUTPUT', 1)])] }] }],
+  ['unknown currency only', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [{ unit: 'EUR', token_costs: good }] }] }],
+  ['DBU only (no USD)', { model_service_rates: [{ model_service: 'system.ai.cached', costs: [{ unit: 'DBU', token_costs: good }] }] }],
+  ['one good entry and one malformed entry', { model_service_rates: [entry('cached', 1, 2), 'x'] }],
+]
+for (const [name, body] of MALFORMED) {
+  test(`schema-invalid 200 (${name}) fails closed: no rates, cache discarded, unavailable`, async () => {
+    resetListRatesCache()
+    const { fetchImpl: warm } = stub(() => ({ status: 200, body: { model_service_rates: [entry('warm', 1, 2)] } }))
+    await fetchListRatesDetailed(['databricks-warm'], { tokens: ['t'], fetchImpl: warm })
+    const { fetchImpl: bad } = stub(() => ({ status: 200, body }))
+    const r = await fetchListRatesDetailed(['databricks-warm', 'databricks-cached', 'databricks-pending'], { tokens: ['t'], fetchImpl: bad })
+    assert.deepEqual(r, { rates: {}, status: 'unavailable' })
+    assert.equal(cachedListRate('databricks-cached'), null, 'nothing from a malformed body is cached')
+  })
+}
+
+test('well-formed bodies still work: zero prices, extra token types, extra units, absent model_service_rates key', async () => {
+  const { fetchImpl } = stub(() => ({
+    status: 200,
+    body: { model_service_rates: [{ model_service: 'system.ai.cached', costs: [{ unit: 'DBU', token_costs: good }, usd([tc('INPUT', 0.02), tc('OUTPUT', 0), tc('CACHE_READ', 0.01)])] }] },
+  }))
+  assert.deepEqual(await fetchListRatesDetailed(['databricks-cached'], { tokens: ['t'], fetchImpl }), { rates: { 'databricks-cached': { in: 0.02, out: 0 } }, status: 'ok' })
+  resetListRatesCache()
+  const { fetchImpl: empty } = stub(() => ({ status: 200, body: {} }))
+  assert.deepEqual(await fetchListRatesDetailed(['databricks-x'], { tokens: ['t'], fetchImpl: empty }), { rates: {}, status: 'ok' })
+})
+
+test('the sanitized gateway sample parses into the expected rates', async () => {
+  const sample = JSON.parse(readFileSync(new URL('./__fixtures__/endpoint-rates-sample.json', import.meta.url), 'utf8')) as { model_service_rates: { model_service: string }[] }
+  const ids = sample.model_service_rates.map((e) => e.model_service.replace('system.ai.', 'databricks-'))
+  const { fetchImpl } = stub(() => ({ status: 200, body: sample }))
+  const r = await fetchListRatesDetailed(ids, { tokens: ['t'], fetchImpl })
+  assert.equal(r.status, 'ok')
+  assert.equal(Object.keys(r.rates).length, ids.length)
 })
