@@ -370,6 +370,23 @@ function httpUrl(u: unknown): string | null {
   }
 }
 
+/**
+ * The sources a web search result carries, from its STRUCTURED items (before rendering, never from the rendered text): one
+ * `web` seed per http(s) result, at most MAX_ITEMS like the model-facing list. Other schemes (javascript:, data:) are dropped.
+ */
+export function webSearchSourceSeeds(result: WebSearchResult | null | undefined): Array<{ kind: 'web'; title: string; url: string; publishedAt?: string }> {
+  const items: Array<{ title?: string; url: unknown; publishedAt?: string }> =
+    result?.kind === 'answer' ? result.sources || [] : result?.kind === 'results' ? result.results || [] : []
+  const out: Array<{ kind: 'web'; title: string; url: string; publishedAt?: string }> = []
+  for (const it of items) {
+    const url = httpUrl(it?.url)
+    if (!url) continue
+    out.push({ kind: 'web', title: oneLine(String(it.title || '')), url, ...(it.publishedAt ? { publishedAt: String(it.publishedAt) } : {}) })
+    if (out.length >= MAX_ITEMS) break
+  }
+  return out
+}
+
 export function renderWebSearchForModel(result: WebSearchResult | null | undefined): string {
   const lines = [UNTRUSTED_HEADER]
   if (result?.kind === 'answer') {

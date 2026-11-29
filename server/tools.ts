@@ -21,14 +21,15 @@ import { mcpAppsOn } from './mcpAppsSetting.ts'
 import { logger } from './log.ts'
 import { externalMcpUrl, mcpAdmissionForTurn } from './externalMcp.ts'
 import { assertUserCredentialsAllowed, currentRunAs } from './runIdentity.ts'
-import { describeVectorIndexColumns, queryVectorIndex } from './vectorSearch.ts'
+import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch.ts'
+import { genieSqlTables, type SourceSeed } from './citations.ts'
 import { pythonUdfDDL } from '../shared/pythonUdf.js'
 import { randomUUID } from 'node:crypto'
 import { generateImage, DEFAULT_IMAGE_MODEL } from './llm.ts'
 import { putImageDataUrl, deleteImageFile } from './imageStore.ts'
 import { fetchWebPage, urlInPriorContext, urlInUserText, looksLikeCredentialUrl, type UrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
-import { searchWeb, renderWebSearchForModel } from './webSearch/index.ts'
+import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webSearch/index.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
 import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
 
@@ -927,6 +928,104 @@ async function captureUiResource(token: string, resolver: ToolResolver, ctx: Too
   return rec
 }
 
+// ---- Sources (citations, C2) ----
+// A source exists only if a tool produced it, and its metadata comes from the STRUCTURED data the tool already held (the
+// SQL Genie executed, the Vector Search rows, the search items, the fetched URL, the resolver), never from model text and
+// never from an external MCP result. Python, image generation and the artifact tools produce none: a computation is not
+// a source. The turn registers these seeds (server/citations.ts) and assigns the ids.
+
+/** The tool kinds that can produce a source: the policy and the per-result tag exist only when one of them is in the turn. */
+export const SOURCE_TOOL_KINDS: ReadonlySet<string> = new Set(['genie', 'genie-one', 'vector-search', 'web-search', 'web-fetch', 'uc', 'mcp-external'])
+
+/** "Abrir no Catalog Explorer": https://{workspace host}/explore/data/{catalog}/{schema}/{table}. Three-part names only. */
+export function explorerUrlFor(fullName: string, env: Record<string, string | undefined> = process.env): string | undefined {
+  const parts = String(fullName ?? '').split('.')
+  if (parts.length !== 3 || parts.some((p) => !p)) return undefined
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!raw) return undefined
+  try {
+    const host = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`).host
+    return `https://${host}/explore/data/${parts.map(encodeURIComponent).join('/')}`
+  } catch {
+    return undefined
+  }
+}
+
+const GENIE_SQL_FENCE_RE = /```sql\s*\n([\s\S]*?)\n?```/gi
+
+/**
+ * Genie (a space or Genie One): one `uc-table` source per table the executed SQL reads (comments, literals and CTE names
+ * excluded, at most 5). When no SQL is present or none parses, ONE `genie` source titled with the space: a table is never guessed.
+ */
+export function genieSourceSeeds(opts: { title: string; resultText: string; rowCount: number; one?: boolean; env?: Record<string, string | undefined> }): SourceSeed[] {
+  const { title, resultText, rowCount, one = false, env = process.env } = opts
+  let sql = ''
+  GENIE_SQL_FENCE_RE.lastIndex = 0
+  for (let m = GENIE_SQL_FENCE_RE.exec(String(resultText ?? '')); m; m = GENIE_SQL_FENCE_RE.exec(String(resultText ?? ''))) sql = m[1] ?? ''
+  const via = one ? 'Genie One' : `Genie Agent ${title}`
+  const rows = Number.isFinite(rowCount) && rowCount > 0 ? rowCount : undefined
+  const tables = genieSqlTables(sql)
+  if (!tables.length) return [{ kind: 'genie', title, ...(one ? {} : { via: 'Genie Agent' }) }]
+  return tables.map((name) => {
+    const explorerUrl = explorerUrlFor(name, env)
+    return { kind: 'uc-table' as const, title: name.split('.').pop() || name, fullName: name, via, ...(rows !== undefined ? { rows } : {}), ...(explorerUrl ? { explorerUrl } : {}) }
+  })
+}
+
+const DOC_COLUMNS = ['file_name', 'filename', 'path', 'source', 'doc_name', 'document', 'title', 'url']
+const PAGE_COLUMNS = ['page', 'page_number', 'page_num', 'page_no']
+
+/** Vector Search: one `document` source per distinct document (and page) among the hits, else one `index` source. */
+export function vectorSourceSeeds(indexName: string, columns: string[], rows: unknown[][]): SourceSeed[] {
+  if (!Array.isArray(rows) || !rows.length) return []
+  const lower = (columns || []).map((c) => String(c).toLowerCase())
+  const at = (names: string[]) => names.map((n) => lower.indexOf(n)).find((i) => i >= 0) ?? -1
+  const docCol = at(DOC_COLUMNS)
+  const pageCol = at(PAGE_COLUMNS)
+  const via = String(indexName).split('.').pop() || String(indexName)
+  if (docCol < 0) return [{ kind: 'index', title: via, fullName: indexName }]
+  const out: SourceSeed[] = []
+  const seen = new Set<string>()
+  for (const r of rows) {
+    const raw = String(r?.[docCol] ?? '').trim()
+    if (!raw) continue
+    const title = raw.split(/[\\/]/).filter(Boolean).pop() || raw
+    const page = pageCol >= 0 && r?.[pageCol] != null && String(r[pageCol]).trim() ? String(r[pageCol]).trim() : undefined
+    const key = `${raw}\u0000${page ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ kind: 'document', title, via, ...(page ? { page } : {}) })
+    if (out.length >= 10) break
+  }
+  return out.length ? out : [{ kind: 'index', title: via, fullName: indexName }]
+}
+
+/** web_fetch: only the URL that passed the provenance check; the page title (else the host) names it. */
+export function webFetchSourceSeeds(url: string, title?: string): SourceSeed[] {
+  try {
+    const u = new URL(String(url))
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return []
+    return [{ kind: 'web', title: String(title || '').trim() || u.hostname, url: u.toString(), via: u.hostname }]
+  } catch {
+    return []
+  }
+}
+
+/** A UC function: its three-part name, from the resolver ref. */
+export function ucFunctionSourceSeeds(ref: { catalog?: string; schema?: string; name?: string } | null | undefined): SourceSeed[] {
+  if (!ref?.catalog || !ref.schema || !ref.name) return []
+  return [{ kind: 'uc-function', title: ref.name, fullName: `${ref.catalog}.${ref.schema}.${ref.name}`, via: 'Função do Unity Catalog' }]
+}
+
+/** An external MCP tool: titled by its label and named by its connection. The result is untrusted: its text is never used. */
+export function mcpSourceSeeds(resolver: { kind?: string; label?: string; connectionName?: string; ref?: { connectionName?: string } | null }): SourceSeed[] {
+  if (resolver?.kind !== 'mcp-external') return []
+  const title = String(resolver.label || '').trim()
+  if (!title) return []
+  const via = String(resolver.ref?.connectionName || resolver.connectionName || '').trim()
+  return [{ kind: 'mcp', title, ...(via ? { via } : {}) }]
+}
+
 async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, ctx: ToolCtx): Promise<Json> {
   if (resolver.kind === ARTIFACT_TOOL_KIND) return invokeArtifactTool(token, resolver, args, ctx)
 
@@ -955,7 +1054,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       await setGenieConversationId(email, token, sessionId, spaceId, conversationId)
     }
     const chartCandidates = queryRows.length >= 2 ? chartCandidatesFromRows(title, queryRows) : []
-    return { resultText, chartCandidates }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title, resultText, rowCount: queryRows.length }) }
   }
 
   if (resolver.kind === 'genie-one') {
@@ -976,21 +1075,22 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     // askGenieOne recovers it as rows so we can build the same deterministic
     // chart candidates a per-space Genie query or a spreadsheet upload would.
     const chartCandidates = queryRows?.length >= 2 ? chartCandidatesFromRows('Genie One', queryRows) : []
-    return { resultText, chartCandidates }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }) }
   }
 
   if (resolver.kind === 'vector-search') {
     const { ref } = resolver
     const columns = await describeVectorIndexColumns(token, ref, { userEmail: ctx.email })
     const numResults = Number(args.num_results) > 0 ? Math.min(Number(args.num_results), 20) : 5
-    const resultText = await queryVectorIndex(token, ref.indexName, columns, args.query || '', numResults)
-    return { resultText, chartCandidates: [] }
+    const hit = await queryVectorIndexRows(token, ref.indexName, columns, args.query || '', numResults)
+    return { resultText: hit.text, chartCandidates: [], sources: vectorSourceSeeds(ref.indexName, hit.columns, hit.rows) }
   }
 
   if (resolver.kind === 'mcp-external') {
     const { text, structuredContent } = await callMcpTool(resolver.url as string, token, resolver.mcpToolName as string, args) // set by buildToolDefs for this kind
     const uiResource = await captureUiResource(token, resolver, ctx, text, structuredContent)
-    return uiResource ? { resultText: text, chartCandidates: [], uiResource } : { resultText: text, chartCandidates: [] }
+    const sources = mcpSourceSeeds(resolver)
+    return uiResource ? { resultText: text, chartCandidates: [], sources, uiResource } : { resultText: text, chartCandidates: [], sources }
   }
 
   if (resolver.kind === 'web-search') {
@@ -1004,7 +1104,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       signal: ctx.signal,
       callId: ctx.toolCallId as string | null | undefined,
     })
-    return { resultText: renderWebSearchForModel(result), chartCandidates: [] }
+    return { resultText: renderWebSearchForModel(result), chartCandidates: [], sources: webSearchSourceSeeds(result) }
   }
 
   if (resolver.kind === 'web-fetch') {
@@ -1019,7 +1119,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       return { resultText: JSON.stringify({ error: 'url_not_in_prior_context' }), chartCandidates: [] }
     }
     const page = await fetchWebPage(url, { maxChars: args.max_chars })
-    return { resultText: JSON.stringify(page, null, 2), chartCandidates: [] }
+    return { resultText: JSON.stringify(page, null, 2), chartCandidates: [], sources: webFetchSourceSeeds(url, page.title) }
   }
 
   if (resolver.kind === 'mcp-external-error') {
@@ -1036,5 +1136,5 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
   }))
   const { rows } = await execStatement(token, stmt, parameters, { warehouseId: warehouseId() })
   const val = rows[0]?.[0]
-  return { resultText: val == null ? '(sem retorno)' : String(val), chartCandidates: [] }
+  return { resultText: val == null ? '(sem retorno)' : String(val), chartCandidates: [], sources: ucFunctionSourceSeeds(ref) }
 }

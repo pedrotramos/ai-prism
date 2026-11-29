@@ -3,6 +3,7 @@ import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
+import { stripMarks } from '../shared/citations.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -1761,7 +1762,8 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
 // could get confused trying to reproduce) its own past visualization/tool-call
 // position markers.
 export function stripBlockPlaceholders(text: Json) {
-  return text
+  // citations (C2): {{cite:n}} goes, {{unc:id|value}} keeps its value text; the model never sees an old marker
+  return stripMarks(text)
     .replace(/\{\{block:\d+\}\}/g, '')
     .replace(/\{\{toolcall:[^}]+\}\}/g, '')
     .replace(/\n{3,}/g, '\n\n')
