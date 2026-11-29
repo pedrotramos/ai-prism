@@ -326,6 +326,55 @@ test('modelos de deck: o modelo próprio da outra usuária não aparece, nem com
   assert.deepEqual(row, { name: 'Modelo da Ana', scope: 'user', user_email: A })
 })
 
+test('logos do DS: marcar e desmarcar persiste, aceita várias variantes e só quem pode editar o DS muda as marcas', { skip }, async () => {
+  const D = (n) => `data:image/png;base64,${n}`
+  const own = await db.createDeckTemplate(A, 'token-a', {
+    name: `Logos ${stamp}`,
+    logoDataUrl: D('GUESS'),
+    iconAssets: [
+      { id: 'a1', kind: 'icon', label: 'cor', dataUrl: D('COLOR') },
+      { id: 'a2', kind: 'image', label: 'branco', dataUrl: D('WHITE') },
+      { id: 'a3', kind: 'lockup', label: 'preto', dataUrl: D('BLACK') },
+    ],
+  })
+  // never curated: the column is NULL and the template reads as "no marks" (legacy fallback on the client)
+  assert.equal((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks, null)
+  // several variants at once; the data URL is resolved on the server from the stored asset, never taken from the client
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [
+    { assetId: 'a1', variant: 'color', label: 'Principal' },
+    { assetId: 'a2', variant: 'light', label: '' },
+    { assetId: 'a3', variant: 'dark', label: '' },
+  ]), true)
+  let got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.assetId, m.variant, m.dataUrl]), [['a1', 'color', D('COLOR')], ['a2', 'light', D('WHITE')], ['a3', 'dark', D('BLACK')]])
+  // the old columns follow, so every legacy reader keeps working
+  assert.equal(got.logoDataUrl, D('WHITE'))
+  assert.equal(got.logoLightDataUrl, D('COLOR'))
+  // a guessed logo (legacy id) saved as a mark keeps the id of the uploaded asset with the same bytes
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'logo', variant: 'light', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.id, m.assetId]), [['logo:a2', 'a2']]) // the stored white logo is the bytes of a2
+  // unmark one; an unknown asset id is refused (false) and changes nothing
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'a1', variant: 'color', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => m.assetId), ['a1'])
+  await assert.rejects(db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'nope', variant: 'color', label: '' }]))
+  assert.deepEqual((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks.map((m) => m.assetId), ['a1'])
+  // unmark all: an explicit empty list (no logo), not NULL
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, []), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks, [])
+  assert.equal(got.logoDataUrl, '')
+  // authz: another user, even flagged admin, cannot touch a personal DS
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], true), false)
+  assert.deepEqual((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks, [])
+  // a global DS: a non-admin owner-less caller cannot, an admin can
+  await q(`UPDATE deck_templates SET scope = 'global' WHERE id = $1`, [own.id])
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], false), false)
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], true), true)
+  await q(`UPDATE deck_templates SET scope = 'user' WHERE id = $1`, [own.id])
+})
+
 test('seleção de modelo: não seleciona o modelo próprio alheio nem mexe na seleção da outra', { skip }, async () => {
   assert.equal(await db.selectDeckTemplate(B, 'token-b', fx.tplA), false)
   const rows = await q(`SELECT user_email, template_id FROM user_template_selection WHERE user_email = ANY($1) ORDER BY user_email`, [[A, B]])
