@@ -112,6 +112,7 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
   const [recOpen, setRecOpen] = useState(false)
   // AI Gateway list prices: suggestions only, nothing is stored until the admin accepts a row
   const [rates, setRates] = useState<RateSuggestion[] | null>(null)
+  const [noRate, setNoRate] = useState<string[]>([]) // models the gateway has no list price for (manual)
   const [ratesStatus, setRatesStatus] = useState<'ok' | 'denied' | 'unavailable'>('ok')
   const [ratesBusy, setRatesBusy] = useState(false)
   const [ratesOpen, setRatesOpen] = useState(false)
@@ -138,12 +139,14 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
   const fetchRates = async (): Promise<RateSuggestion[] | null> => {
     setRatesBusy(true)
     try {
-      const r = await getJSON<{ status?: 'ok' | 'denied' | 'unavailable'; suggestions?: RateSuggestion[] }>('/api/admin/models/list-rates')
+      const r = await getJSON<{ status?: 'ok' | 'denied' | 'unavailable'; suggestions?: RateSuggestion[]; noRate?: string[] }>('/api/admin/models/list-rates')
       setRates(r.suggestions || [])
+      setNoRate(r.noRate || [])
       setRatesStatus(r.status || 'ok')
       return r.suggestions || []
     } catch {
       setRates([])
+      setNoRate([])
       setRatesStatus('unavailable')
       return null
     } finally {
@@ -414,6 +417,13 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
                   )}
                 </div>
                 {rows.length === 0 && <p className="text-label text-[var(--muted)]">{t('models.rates.none')}</p>}
+                {noRate.some((id) => shown.some((x) => x.id === id)) && (
+                  <p className="text-caption text-[var(--muted)]">
+                    {t('models.rates.noRate', {
+                      names: noRate.flatMap((id) => (shown.some((x) => x.id === id) ? [(endpoints as Endpoint[]).find((x) => x.id === id)?.displayName || id] : [])).join(', '),
+                    })}
+                  </p>
+                )}
                 {rows.map((r) => {
                   const name = (endpoints as Endpoint[]).find((x) => x.id === r.id)?.displayName || r.id
                   return (

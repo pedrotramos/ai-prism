@@ -141,6 +141,7 @@ export default {
   'models.rates.title': 'List prices from the gateway',
   'models.rates.apply': 'Apply',
   'models.rates.applyAll': 'Apply all',
+  'models.rates.noRate': 'No list price from the gateway (manual entry): {names}',
   'models.rates.none': 'Prices already match the gateway list prices.',
   'models.rates.change': '{name}: {from} → {to} per 1M tokens (in / out)',
   'models.rates.none.current': 'none set',

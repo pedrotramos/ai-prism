@@ -99,3 +99,12 @@ test('list prices: Apply all saves every changed row; a failed save is surfaced 
   await expect(f.dialog.getByText('boom').first()).toBeVisible()
   await f.ctx.close()
 })
+
+test('list prices: a model the gateway has no rate for is named as manual, with no suggestion row', async ({ browser }) => {
+  const rates = { status: 'ok', suggestions: [RATES.suggestions[0]], noRate: ['databricks-gemini-4-argon'] }
+  const { ctx, dialog } = await setup(browser, rates)
+  await dialog.getByRole('button', { name: 'Fetch list prices' }).click()
+  await expect(dialog.getByText('No list price from the gateway (manual entry): Gemini 4 Argon')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Apply: Gemini 4 Argon' })).toHaveCount(0)
+  await ctx.close()
+})

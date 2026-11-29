@@ -210,9 +210,11 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
         const changed = !current || current.in !== list.in || current.out !== list.out
         return [{ id, current, list, source: 'gateway', changed }]
       })
-      res.json({ status, suggestions })
+      // D77: an id the gateway omitted from a successful response has no list price and stays manual
+      const noRate = status === 'ok' ? ids.filter((id) => !rates[id]) : []
+      res.json({ status, suggestions, noRate })
     } catch {
-      res.json({ status: 'unavailable', suggestions: [] })
+      res.json({ status: 'unavailable', suggestions: [], noRate: [] })
     }
   })
 

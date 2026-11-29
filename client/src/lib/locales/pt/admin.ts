@@ -144,6 +144,7 @@ const catalog: Record<keyof typeof en, string> = {
   'models.rates.title': 'Preços de lista do gateway',
   'models.rates.apply': 'Aplicar',
   'models.rates.applyAll': 'Aplicar todos',
+  'models.rates.noRate': 'Sem preço de lista no gateway (preenchimento manual): {names}',
   'models.rates.none': 'Os preços já coincidem com os preços de lista do gateway.',
   'models.rates.change': '{name}: {from} → {to} por 1M de tokens (entrada / saída)',
   'models.rates.none.current': 'sem preço',
