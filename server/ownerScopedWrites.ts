@@ -211,7 +211,7 @@ export async function insertOwnedMessage(
     mediaProcessing?: unknown
     intentClassify?: unknown
     reasoning?: unknown
-    // the answer's source list (C2, 0017); null/absent for every message without one
+    // the answer's source list (C2, 0018); null/absent for every message without one
     sources?: unknown
   }
 ): Promise<{ id: string; created_at: unknown }> {

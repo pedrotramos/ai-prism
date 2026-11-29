@@ -1,8 +1,8 @@
-// C2: migration 0017_message_sources (up/down/up round trip) and the database-side guarantees it adds, proven as the
+// C2: migration 0018_message_sources (up/down/up round trip) and the database-side guarantees it adds, proven as the
 // NON-OWNER app role (scripts/ci/pg-roles.sql):
 //   - chat_messages.sources JSONB NULL, with a 64 KB CHECK; legacy rows stay NULL;
 //   - the column rides the row policies of chat_messages: a non-owner cannot read another user's sources;
-//   - down removes exactly the column and its CHECK (the schema equals a database that never had 0017); up again is the
+//   - down removes exactly the column and its CHECK (the schema equals a database that never had 0018); up again is the
 //     identity; the SQL is idempotent.
 // Scratch databases on the local test server; no Postgres with pgvector → skipped.
 //
@@ -121,7 +121,7 @@ after(async () => {
   for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true })
 })
 
-/** Everything 0017 touches, read back from the catalog. */
+/** Everything 0018 touches, read back from the catalog. */
 async function snapshot(c: pg.Client) {
   const { readSchemaCatalog } = await import('./db/migrate.ts')
   const catalog = await readSchemaCatalog(c)
@@ -139,38 +139,38 @@ async function asIdentity<T>(app: pg.Client, email: string, fn: (c: pg.Client) =
   }
 }
 
-const ABOVE_16 = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > 16).sort((a, b) => a - b)
+const ABOVE_17 = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > 17).sort((a, b) => a - b)
 
-test('0017 adds chat_messages.sources with its size CHECK; down removes exactly them; up again is the identity', { skip: SKIP }, async () => {
+test('0018 adds chat_messages.sources with its size CHECK; down removes exactly them; up again is the identity', { skip: SKIP }, async () => {
   const h = await open()
   try {
     const { migrateDown, migrateUp } = await import('./db/migrate.ts')
-    assert.ok(fs.existsSync(path.join(MIGRATIONS, '0017_message_sources.up.sql')) || fs.readdirSync(MIGRATIONS).some((f) => /^00\d\d_message_sources\.up\.sql$/.test(f)), 'the migration exists')
+    assert.ok(fs.existsSync(path.join(MIGRATIONS, '0018_message_sources.up.sql')) || fs.readdirSync(MIGRATIONS).some((f) => /^00\d\d_message_sources\.up\.sql$/.test(f)), 'the migration exists')
     const up = await snapshot(h.raw)
     assert.ok(up.catalog.columns.some((c) => c.startsWith('chat_messages.sources')), 'column present')
     assert.ok(up.catalog.constraints.some((c) => /chat_messages_sources_size/.test(c)), 'size CHECK present')
 
-    const downOpts = { to: 16, log: quiet }
+    const downOpts = { to: 17, log: quiet }
     const d = await migrateDown(h.raw, downOpts)
-    assert.deepEqual(d.reverted, [...ABOVE_16()].reverse().filter((v) => v >= 17))
+    assert.deepEqual(d.reverted, [...ABOVE_17()].reverse())
     const down = await snapshot(h.raw)
-    const reference = await open(migrationsUpTo(16))
+    const reference = await open(migrationsUpTo(17))
     try {
-      assert.deepEqual(down, await snapshot(reference.raw), 'after down the schema equals a database that never had 0017')
+      assert.deepEqual(down, await snapshot(reference.raw), 'after down the schema equals a database that never had 0018')
     } finally {
       await reference.close()
     }
     assert.ok(!down.catalog.columns.some((c) => c.startsWith('chat_messages.sources')))
 
     const u = await migrateUp(h.raw, { log: quiet })
-    assert.deepEqual(u.applied, ABOVE_16())
+    assert.deepEqual(u.applied, ABOVE_17())
     assert.deepEqual(await snapshot(h.raw), up)
   } finally {
     await h.close()
   }
 })
 
-test('0017 up and down are idempotent (re-running the SQL changes nothing and does not fail)', { skip: SKIP }, async () => {
+test('0018 up and down are idempotent (re-running the SQL changes nothing and does not fail)', { skip: SKIP }, async () => {
   const h = await open()
   try {
     const file = fs.readdirSync(MIGRATIONS).find((f) => /^\d{4}_message_sources\.up\.sql$/.test(f))!
@@ -212,6 +212,27 @@ test('RLS: a non-owner cannot read the sources of another user\'s message; the o
     assert.equal(mine[0].sources[0].id, 'S1')
     const theirs = await asIdentity(h.app, BEA, async (c) => (await c.query(`SELECT sources FROM chat_messages WHERE session_id = $1`, [s])).rows)
     assert.deepEqual(theirs, [], 'row policies of chat_messages cover the new column')
+  } finally {
+    await h.close()
+  }
+})
+
+test('0017 + 0018 together: down to 16 reverts both (newest first) and up re-applies both, identically', { skip: SKIP }, async () => {
+  const h = await open()
+  try {
+    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const up = await snapshot(h.raw)
+    const d = await migrateDown(h.raw, { to: 16, log: quiet })
+    assert.deepEqual(d.reverted, [18, 17])
+    const reference = await open(migrationsUpTo(16))
+    try {
+      assert.deepEqual(await snapshot(h.raw), await snapshot(reference.raw), 'the schema equals a database at 0016')
+    } finally {
+      await reference.close()
+    }
+    const u = await migrateUp(h.raw, { log: quiet })
+    assert.deepEqual(u.applied, [17, 18])
+    assert.deepEqual(await snapshot(h.raw), up)
   } finally {
     await h.close()
   }

@@ -1,6 +1,7 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
 import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
 import { stripMarks } from '../shared/citations.ts'
 
@@ -783,7 +784,9 @@ function templateHint(template: Json) {
   const icons = usableIconAssets(template)
   const illustrations = (template.iconAssets || []).filter((a: Json) => a.kind === 'illustration')
   const images = usableImageAssets(template)
-  const hasAnyAsset = icons.length || illustrations.length || images.length || template.logoDataUrl
+  // logos the admin MARKED among the uploaded assets; the importer's guess only stands in when nothing was curated
+  const logos = effectiveLogoMarks(template)
+  const hasAnyAsset = icons.length || illustrations.length || images.length || logos.length
 
   if (hasAnyAsset) {
     hint +=
@@ -794,8 +797,14 @@ function templateHint(template: Json) {
       'qualquer <img>. NUNCA escreva `src="..."` você mesmo nem invente um id fora desta lista ' +
       '(um id inexistente some do slide). Ícones/ilustrações do DS NÃO são emoji — a marca nunca ' +
       'usa emoji.'
-    if (template.logoDataUrl) {
-      hint += '\n• LOGO da marca: `<img data-ds-logo>` — use na capa e no encerramento (nunca em todo slide).'
+    if (logos.length) {
+      hint += '\n• LOGO da marca: `<img data-ds-logo>` — use na capa e no encerramento (nunca em todo slide). O renderizador escolhe sozinho a variante que contrasta com o fundo do slide.'
+      if (logos.some((l) => l.id.startsWith('logo:'))) {
+        const VARIANT_PT: Record<string, string> = { color: 'colorida', light: 'clara/branca, para fundo escuro', dark: 'escura/preta, para fundo claro' }
+        hint +=
+          ' Variantes cadastradas (só use um id explícito se precisar forçar uma variante):\n' +
+          logos.map((l) => `  - ${l.id}: ${VARIANT_PT[l.variant] || l.variant}${l.label ? ` — "${l.label}"` : ''}`).join('\n')
+      }
     }
     if (icons.length) {
       hint +=

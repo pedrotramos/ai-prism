@@ -202,8 +202,8 @@ test('AC8 0016 round trip on a fresh database: up, down, up (the other tool-call
   const regrant = () => as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await reopen()
   const down = await as(d.db, d.sp, (c) => migrateDown(c, { to: 15, log: quiet, ownerRole: d.owner }))
-  // later migrations sit on top of 0016 (0017 message_sources) and roll back first, newest first
-  assert.deepEqual(down.reverted, [17, 16])
+  // newer migrations (0017 ds_logo_marks, 0018 message_sources) revert first, newest first
+  assert.deepEqual(down.reverted, [18, 17, 16])
   await as(d.db, SUPERUSER, async (c) => {
     assert.equal(await colExists(c), false)
     assert.equal(await checkExists(c), false)
@@ -236,7 +236,7 @@ test('AC8 0015 -> 0016 on a seeded database keeps every row; old rows read ui_re
   })
   await as(d.db, d.dep, (c) => prepareOwnerHandoff(c, { role: d.sp, owner: d.owner }))
   const up = await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
-  assert.deepEqual(up.applied, [16, 17]) // 0016 and the migrations after it
+  assert.deepEqual(up.applied, [16, 17, 18]) // 0016 and the migrations after it
   await as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await as(d.db, SUPERUSER, async (c) => {
     const r = await c.query(`SELECT tc.ui_resource FROM chat_tool_calls tc JOIN chat_messages m ON m.id = tc.message_id WHERE m.session_id = $1`, [sessionId])

@@ -1,4 +1,4 @@
--- 0017_message_sources (ui-polish-r2 C2, citations): the sources a message's answer consulted, stored with the message.
+-- 0018_message_sources (ui-polish-r2 C2, citations): the sources a message's answer consulted, stored with the message.
 --
 -- Why: the answer cites its sources with {{cite:n}} markers in the content; the list they point at (title, kind, page, url,
 -- explorer link...) must reload with the message. It is derived only from structured tool and attachment data at the turn
