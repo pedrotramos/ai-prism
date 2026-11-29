@@ -88,6 +88,148 @@ export async function listChatEndpoints(token?: string | null): Promise<{ id: st
   }
 }
 
+// ---- AI Gateway list rates (best-effort) ------------------------------------
+// GET /api/ai-gateway/v2/endpoint-rates:batchGet is an undocumented route: USD
+// and DBU per 1M tokens for system.ai models. Never required: any failure
+// yields no rates and manual / curated prices keep working. Cache prices
+// (CACHE_READ / CACHE_CREATION) are ignored: the catalog has no field for them.
+const RATES_TTL_MS = 60 * 60 * 1000
+const RATES_CHUNK = 50
+const RATES_TIMEOUT_MS = 8000
+export type ListRate = { in: number; out: number }
+export type ListRatesStatus = 'ok' | 'denied' | 'unavailable'
+const ratesCache = new Map<string, { ts: number; rate: ListRate }>() // `${host}|${id}` -> rate
+const rateKey = (id: string) => `${host()}|${id}`
+
+export function resetListRatesCache() {
+  ratesCache.clear()
+}
+
+/** databricks-X -> system.ai.X. Custom endpoints and image models have no list rate (stay manual). */
+export function listRateServiceName(id?: string | null): string | null {
+  if (!id || !id.startsWith('databricks-') || id.length === 'databricks-'.length) return null
+  if (deriveModality(id) === 'image') return null
+  return `system.ai.${id.slice('databricks-'.length)}`
+}
+
+/** The last fetched gateway rate for an endpoint (suggestion display only; never used for pricing). */
+export function cachedListRate(id: string): ListRate | null {
+  const c = ratesCache.get(rateKey(id))
+  return c && Date.now() - c.ts < RATES_TTL_MS ? c.rate : null
+}
+
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6
+
+interface RatesOpts {
+  tokens?: (string | null | undefined)[]
+  fetchImpl?: typeof fetch
+  now?: () => number
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Strict parse of a 200 body (D78). Returns the USD input/output rate per requested service name,
+ * or null when the body is NOT the documented shape (the caller then treats the whole fetch as a failure).
+ * Well-formed: an object whose `model_service_rates` is absent (every name unknown) or an array of
+ * { model_service: string, costs: [{ unit: string, token_costs: [{ token_type: string, cost: finite >= 0 }] }] },
+ * each entry carrying a USD block with INPUT and OUTPUT. Entries for names we did not ask about are ignored.
+ */
+function parseRatesBody(body: unknown, wanted: Map<string, string>): Record<string, ListRate> | null {
+  if (!isObj(body)) return null
+  const list = body.model_service_rates
+  if (list === undefined) return {}
+  if (!Array.isArray(list)) return null
+  const out: Record<string, ListRate> = {}
+  for (const e of list) {
+    if (!isObj(e) || typeof e.model_service !== 'string' || !Array.isArray(e.costs)) return null
+    let usd: Record<string, number> | null = null
+    for (const c of e.costs) {
+      if (!isObj(c) || typeof c.unit !== 'string' || !Array.isArray(c.token_costs)) return null
+      const byType: Record<string, number> = {}
+      for (const t of c.token_costs) {
+        if (!isObj(t) || typeof t.token_type !== 'string' || typeof t.cost !== 'number' || !Number.isFinite(t.cost) || t.cost < 0) return null
+        byType[t.token_type] = t.cost
+      }
+      if (c.unit === 'USD') usd = byType
+    }
+    const pin = usd?.TOKEN_TYPE_INPUT
+    const pout = usd?.TOKEN_TYPE_OUTPUT
+    if (pin === undefined || pout === undefined) return null
+    const id = wanted.get(e.model_service)
+    if (id) out[id] = { in: round6(pin), out: round6(pout) }
+  }
+  return out
+}
+
+export async function fetchListRatesDetailed(
+  ids: string[],
+  opts: RatesOpts = {}
+): Promise<{ rates: Record<string, ListRate>; status: ListRatesStatus }> {
+  const now = opts.now || Date.now
+  const doFetch = opts.fetchImpl || fetch
+  const tokens = (opts.tokens || []).filter((t): t is string => !!t)
+  const rates: Record<string, ListRate> = {}
+  const byName = new Map<string, string>() // system.ai.X -> endpoint id
+  for (const id of new Set(ids)) {
+    const name = listRateServiceName(id)
+    if (!name) continue
+    const c = ratesCache.get(rateKey(id))
+    if (c && now() - c.ts < RATES_TTL_MS) rates[id] = c.rate
+    else byName.set(name, id)
+  }
+  const pending = [...byName.keys()]
+  if (!pending.length) return { rates, status: 'ok' }
+  // all-or-nothing across cache hits too: one model we cannot price in this fetch discards the cached ones
+  if (!tokens.length) return { rates: {}, status: 'unavailable' }
+  // All-or-nothing: if ANY chunk fails the whole lookup yields {} and nothing is cached,
+  // so a partial batch never reaches the admin as if it were complete.
+  const fresh: Record<string, ListRate> = {}
+  let denied = false
+  for (let i = 0; i < pending.length; i += RATES_CHUNK) {
+    const chunk = pending.slice(i, i + RATES_CHUNK)
+    const qs = chunk.map((n) => `databricks_hosted_model_services=${encodeURIComponent(n)}`).join('&')
+    let ok = false
+    for (const token of tokens) {
+      try {
+        const res = await doFetch(`${host()}/api/ai-gateway/v2/endpoint-rates:batchGet?${qs}`, {
+          headers: { authorization: `Bearer ${token}` },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(RATES_TIMEOUT_MS),
+        })
+        if (res.status === 401 || res.status === 403) {
+          denied = true
+          continue
+        }
+        if (!res.ok) {
+          denied = false
+          break
+        }
+        const parsed = parseRatesBody(await res.json(), byName)
+        if (!parsed) {
+          denied = false
+          break // schema-invalid 200: a failure, never a partial success
+        }
+        Object.assign(fresh, parsed)
+        ok = true
+        denied = false
+        break
+      } catch {
+        denied = false
+        break
+      }
+    }
+    if (!ok) return { rates: {}, status: denied ? 'denied' : 'unavailable' }
+  }
+  for (const [id, rate] of Object.entries(fresh)) ratesCache.set(rateKey(id), { ts: now(), rate })
+  return { rates: { ...rates, ...fresh }, status: 'ok' }
+}
+
+/** Best-effort list rates keyed by endpoint id; {} on any failure. */
+export async function fetchListRates(ids: string[], opts: RatesOpts = {}): Promise<Record<string, ListRate>> {
+  return (await fetchListRatesDetailed(ids, opts)).rates
+}
+
 const FAMILY_PROVIDER: [RegExp, string][] = [
   [/gpt-oss/, 'OpenAI (OSS)'],
   [/gpt/, 'OpenAI'],
@@ -321,6 +463,8 @@ export function resolvePrice(id: string, overrides?: PriceOverrides | null): { i
   const o = overrides?.[id]
   const cur: { in?: number; out?: number } = CURATED[id] || INTERNAL_PRICES[id] || {}
   const fam: (number | undefined)[] = derivePrice(id) || [undefined, undefined]
+  // Gateway list rates are SUGGESTIONS only: never read here, so every instance prices
+  // the ledger identically. They reach the ledger only when an admin applies one (a persisted override).
   const pin = o?.priceIn ?? cur.in ?? fam[0]
   const pout = o?.priceOut ?? cur.out ?? fam[1]
   return Number.isFinite(pin) && Number.isFinite(pout) ? { in: pin as number, out: pout as number } : null

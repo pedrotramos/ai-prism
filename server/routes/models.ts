@@ -19,10 +19,11 @@ import { transcriptionEnabled, MEDIA_EXTENSIONS } from '../transcribe.ts'
 import { TOOL_GROUP_KEYS } from '../tools.ts'
 import { warmWebSearch as realWarmWebSearch, webSearchForTurn } from '../webSearch/index.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
-import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds } from '../serving.ts'
+import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
+import { appServiceToken } from '../db/pool.ts'
 import { getUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin } from '../middleware/requireAdmin.ts'
+import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
 
 interface ModelRouteDeps {
@@ -31,6 +32,20 @@ interface ModelRouteDeps {
   getToolPolicy?: typeof db_getToolPolicy
   warmWebSearch?: typeof realWarmWebSearch
   warmUserMcpConnections?: typeof realWarmMcp
+  requireAdmin?: RequestHandler
+  /** the admin catalog rows (tests inject; production builds them from the gateway + overrides) */
+  adminCatalog?: (req: Parameters<RequestHandler>[0]) => Promise<AdminCatalogRow[]>
+  appToken?: typeof appServiceToken
+  fetchRates?: typeof fetchListRatesDetailed
+}
+
+interface AdminCatalogRow {
+  id: string
+  modality?: string
+  priceIn?: number | null
+  priceOut?: number | null
+  inferredPriceIn?: number | null
+  inferredPriceOut?: number | null
 }
 
 // `deps` overrides collaborators in tests; production passes nothing.
@@ -41,7 +56,24 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     getToolPolicy = db_getToolPolicy,
     warmWebSearch = realWarmWebSearch,
     warmUserMcpConnections = realWarmMcp,
+    requireAdmin = realRequireAdmin,
+    appToken = appServiceToken,
+    fetchRates = fetchListRatesDetailed,
   } = deps
+  // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
+  // Stale seeded prices are blanked in memory only, like reconcileSeededPrices would persist.
+  const adminCatalog =
+    deps.adminCatalog ||
+    (async (req) => {
+      await ensureReady(authed(req))
+      const [discovered, raw] = await Promise.all([
+        listChatEndpoints(authed(req).token),
+        listModelOverrides(authed(req).email, authed(req).token),
+      ])
+      const overrides = { ...raw } as Record<string, any>
+      for (const id of staleSeededPriceIds(raw)) overrides[id] = { ...overrides[id], priceIn: null, priceOut: null }
+      return buildAdminCatalog(discovered, overrides)
+    })
   app.get('/api/models', auth, async (req, res) => {
     const models = await getUserModels(authed(req))
     // Media extensions are only offered when transcription is enabled, so the
@@ -155,6 +187,34 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       res.json({ endpoints: buildAdminCatalog(discovered, overrides), recommended: recommendedModelIds(overrides) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  // AI Gateway LIST prices for the catalog (item 10). Suggestions only: nothing is
+  // written here, the admin accepts a row through the normal save path. The app's
+  // service principal is tried first, then the admin's own token; a refusal or a
+  // gateway failure is a 200 with a status the tab explains (manual entry still works).
+  app.get('/api/admin/models/list-rates', auth, requireAdmin, async (req, res) => {
+    try {
+      const rows = await adminCatalog(req)
+      const ids = rows.filter((r) => r.modality !== 'image' && listRateServiceName(r.id)).map((r) => r.id)
+      const sp = await appToken().catch(() => null)
+      const { rates, status } = await fetchRates(ids, { tokens: [sp, authed(req).token] })
+      const suggestions = ids.flatMap((id) => {
+        const list = status === 'ok' ? rates[id] : undefined
+        if (!list) return []
+        const r = rows.find((x) => x.id === id) as AdminCatalogRow
+        const cin = r.priceIn ?? r.inferredPriceIn
+        const cout = r.priceOut ?? r.inferredPriceOut
+        const current = cin != null && cout != null ? { in: cin, out: cout } : null
+        const changed = !current || current.in !== list.in || current.out !== list.out
+        return [{ id, current, list, source: 'gateway', changed }]
+      })
+      // D77: an id the gateway omitted from a successful response has no list price and stays manual
+      const noRate = status === 'ok' ? ids.filter((id) => !rates[id]) : []
+      res.json({ status, suggestions, noRate })
+    } catch {
+      res.json({ status: 'unavailable', suggestions: [], noRate: [] })
     }
   })
 

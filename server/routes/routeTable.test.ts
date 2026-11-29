@@ -60,6 +60,7 @@ const EXPECTED_ROUTES = [
   'GET /api/admin/mcp-apps/settings [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/mcp-catalog [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/model-endpoints [auth,requireAdmin,<anonymous>]',
+  'GET /api/admin/models/list-rates [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/settings [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/usage/tools [auth,requireAdmin,adminToolUsageHandler]',
   'GET /api/admin/web-search/status [auth,requireAdmin,webSearchStatusHandler]',
