@@ -22,6 +22,8 @@ import {
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
 import type { DeckTemplate } from '../shared/deckTheme.js'
+import { legacyLogosFromMarks } from '../shared/logoMarks.ts'
+import type { LogoMark, LogoMarkInput } from '../shared/logoMarks.ts'
 
 type Id = unknown // ids reach here as strings, numbers or untyped route params
 // any: a row of an ad-hoc query; each shaper reads its named columns
@@ -918,6 +920,8 @@ type Template = {
   coverPlateDataUrl: string
   minedStyle: DeckTemplate['minedStyle']
   logoLightDataUrl: string
+  /** Logos the admin marked among the uploaded assets; null = never curated (readers fall back to the guessed fields above). */
+  logoMarks: LogoMark[] | null
   readme: string
   brandRules: string
   palette: { varName?: string | null; value?: string | null }[]
@@ -971,6 +975,7 @@ function rowToTemplate(x: Row): Template {
     coverPlateDataUrl: x.cover_plate_data_url || '',
     minedStyle: x.mined_style || null,
     logoLightDataUrl: x.logo_light_data_url || '',
+    logoMarks: Array.isArray(x.logo_marks) ? x.logo_marks : null,
     readme: x.readme || '',
     brandRules: x.brand_rules || '',
     palette: x.palette || [],
@@ -1014,7 +1019,7 @@ const templateListSelect = (renderAssets: boolean): string => `
          t.logo_data_url, t.style_notes,
          ${renderAssets ? RENDER_ASSET_KINDS_SQL : 't.icon_assets'} AS icon_assets,
          t.preview_slides,
-         t.cover_plate_data_url, t.mined_style, t.logo_light_data_url,
+         t.cover_plate_data_url, t.mined_style, t.logo_light_data_url, t.logo_marks,
          t.brand_rules, t.palette, t.font_assets, t.is_selected, t.created_at,
          (COALESCE(jsonb_array_length(t.ds_cards), 0) > 0) AS has_ds_cards,
          -- lightweight metadata of the bundle's component/slide specimens
@@ -1184,6 +1189,8 @@ export async function updateDeckTemplate(userEmail: Ident, userToken: Ident, id:
       `UPDATE deck_templates SET
          name = $1, primary_color = $2, secondary_color = $3, accent_color = $4, background_color = $5,
          heading_font = $6, body_font = $7, logo_data_url = $8, style_notes = $9,
+         -- replacing the main logo in the form drops the curated marks: the file the user just chose is the new truth
+         logo_marks = CASE WHEN logo_data_url IS DISTINCT FROM $8::text THEN NULL ELSE logo_marks END,
          icon_assets = $10, preview_slides = $11, cover_plate_data_url = $12, mined_style = $13,
          logo_light_data_url = COALESCE($14, logo_light_data_url),
          readme = COALESCE($15, readme),
@@ -1223,6 +1230,47 @@ export async function updateDeckTemplate(userEmail: Ident, userToken: Ident, id:
       await recordAdminAction(c, userEmail, { action: 'template.update', target: `deck_template:${id}`, details: { name: tpl.name || null } })
     }
     return r.rows.length > 0
+  }, { admin: isAdmin === true })
+}
+
+// Marks which of a design system's uploaded assets are brand logos (and which variant). Only the owner, or a global admin
+// on a global row, may change them (the same WHERE as updateDeckTemplate; RLS backs it). The data URL is copied from the
+// stored asset on the server, so a client can never inject art that was not uploaded. The older logo columns are kept in
+// step so every legacy reader keeps working. Returns false when the caller may not edit the row; throws on an unknown asset.
+export async function setDeckTemplateLogoMarks(userEmail: Ident, userToken: Ident, id: Id, marks: LogoMarkInput[], isAdmin = false) {
+  invalidateSelectedTemplate()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const cur = await c.query(
+      `SELECT scope, icon_assets, logo_data_url, logo_light_data_url FROM deck_templates
+        WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3)) FOR UPDATE`,
+      [id, userEmail, isAdmin]
+    )
+    if (!cur.rows.length) return false
+    const row = cur.rows[0]
+    // the importer's guesses stay selectable as the initial suggestion, under their legacy ids
+    const urlById = new Map<string, string>()
+    if (row.logo_data_url) urlById.set('logo', row.logo_data_url)
+    if (row.logo_light_data_url) urlById.set('logo-light', row.logo_light_data_url)
+    for (const a of row.icon_assets || []) if (a?.id != null && typeof a.dataUrl === 'string') urlById.set(String(a.id), a.dataUrl)
+    // a guessed logo (`logo` / `logo-light`) is the same bytes as an uploaded asset: keep that asset's id so the logo list
+    // and the asset tiles share one identity
+    const uploadedByBytes = new Map<string, string>()
+    for (const a of row.icon_assets || []) if (a?.id != null && typeof a.dataUrl === 'string' && !uploadedByBytes.has(a.dataUrl)) uploadedByBytes.set(a.dataUrl, String(a.id))
+    const resolved: LogoMark[] = marks.map((m) => {
+      const dataUrl = urlById.get(m.assetId)
+      if (!dataUrl) throw Object.assign(new Error(`ativo desconhecido: ${m.assetId}`), { status: 400 })
+      const assetId = (m.assetId === 'logo' || m.assetId === 'logo-light') && uploadedByBytes.get(dataUrl) || m.assetId
+      return { id: `logo:${assetId}`, assetId, variant: m.variant, label: m.label, dataUrl }
+    })
+    const legacy = legacyLogosFromMarks(resolved)
+    await c.query(
+      `UPDATE deck_templates SET logo_marks = $1, logo_data_url = $2, logo_light_data_url = $3, updated_at = NOW() WHERE id = $4`,
+      [JSON.stringify(resolved), legacy.logoDataUrl || null, legacy.logoLightDataUrl || null, id]
+    )
+    if (row.scope === 'global' && isAdmin === true) {
+      await recordAdminAction(c, userEmail, { action: 'template.update', target: `deck_template:${id}`, details: { logoMarks: resolved.length } })
+    }
+    return true
   }, { admin: isAdmin === true })
 }
 

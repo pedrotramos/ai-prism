@@ -230,6 +230,7 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/deck-templates', 'deckTemplates'),
   route('POST', '/api/deck-templates/label-assets', 'deckTemplates'),
   route('PATCH', '/api/deck-templates/:id', 'deckTemplates'),
+  route('PATCH', '/api/deck-templates/:id/logos', 'default'),
   route('POST', '/api/deck-templates/:id/select', 'default'),
   route('DELETE', '/api/deck-templates/:id', 'default'),
   route('POST', '/api/deck-templates/:id/scope', 'default'),
