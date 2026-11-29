@@ -89,14 +89,14 @@ test('denied / unavailable degrade to 200 with a status the UI explains, never a
     try {
       const r = await s.post(ADMIN)
       assert.equal(r.status, 200)
-      assert.deepEqual(await r.json(), { status, suggestions: [] })
+      assert.deepEqual(await r.json(), { status, suggestions: [], noRate: [] })
     } finally { await s.close() }
   }
   const s = await serve({ fetchRates: async () => { throw new Error('boom') } })
   try {
     const r = await s.post(ADMIN)
     assert.equal(r.status, 200)
-    assert.deepEqual(await r.json(), { status: 'unavailable', suggestions: [] })
+    assert.deepEqual(await r.json(), { status: 'unavailable', suggestions: [], noRate: [] })
   } finally { await s.close() }
 })
 
@@ -104,6 +104,22 @@ test('a non-ok status never yields suggestions, even if the lookup handed back r
   const s = await serve({ fetchRates: async () => ({ rates: { 'databricks-claude-sonnet-5-5': { in: 3, out: 15 } }, status: 'unavailable' }) })
   try {
     const r = await s.post(ADMIN)
-    assert.deepEqual(await r.json(), { status: 'unavailable', suggestions: [] })
+    assert.deepEqual(await r.json(), { status: 'unavailable', suggestions: [], noRate: [] })
+  } finally { await s.close() }
+})
+
+test('models without a gateway rate are reported as noRate (manual), never as a suggestion', async () => {
+  const s = await serve({ fetchRates: async () => ({ rates: { 'databricks-claude-sonnet-5-5': { in: 3, out: 15 } }, status: 'ok' }) })
+  try {
+    const body = (await (await s.post(ADMIN)).json()) as { status: string; suggestions: { id: string }[]; noRate: string[] }
+    assert.deepEqual(body.suggestions.map((x) => x.id), ['databricks-claude-sonnet-5-5'])
+    assert.deepEqual(body.noRate, ['databricks-new-model'])
+  } finally { await s.close() }
+})
+
+test('a failed lookup reports no suggestions and no noRate list', async () => {
+  const s = await serve({ fetchRates: async () => ({ rates: {}, status: 'unavailable' }) })
+  try {
+    assert.deepEqual(await (await s.post(ADMIN)).json(), { status: 'unavailable', suggestions: [], noRate: [] })
   } finally { await s.close() }
 })

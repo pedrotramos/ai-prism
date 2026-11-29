@@ -24,7 +24,7 @@ test('prefillFromRates: strings for the Add inputs, only for ids with a list rat
 test('ModelsAdminTab: button, diff accept, prefill and source label are wired, with i18n keys', () => {
   const src = readFileSync(new URL('../components/ModelsAdminTab.tsx', import.meta.url), 'utf8')
   assert.match(src, /\/api\/admin\/models\/list-rates/)
-  for (const k of ['models.rates.fetch', 'models.rates.apply', 'models.rates.source.gateway', 'models.rates.source.manual', 'models.rates.denied', 'models.rates.unavailable']) {
+  for (const k of ['models.rates.fetch', 'models.rates.apply', 'models.rates.source.gateway', 'models.rates.source.manual', 'models.rates.denied', 'models.rates.unavailable', 'models.rates.noRate']) {
     assert.ok(src.includes(k), `tab uses ${k}`)
     assert.ok(k in (en as Record<string, string>), `en catalog has ${k}`)
   }

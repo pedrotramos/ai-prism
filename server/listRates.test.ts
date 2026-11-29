@@ -194,3 +194,34 @@ test('every request carries an abort signal (timeout) and a hung gateway yields 
     AbortSignal.timeout = ac
   }
 })
+
+// D77: an id ABSENT from a successful (HTTP 200) response means "no list price" for that
+// model (it stays manual); the other models in the same fetch still get rates. Cache hits count as success.
+test('a 200 that omits a pending id: no rate for it, status ok, cached and fresh ids still priced', async () => {
+  const { fetchImpl: cached } = stub(() => ({ status: 200, body: { model_service_rates: [entry('cached', 1, 2)] } }))
+  await fetchListRatesDetailed(['databricks-cached'], { tokens: ['t'], fetchImpl: cached })
+  const { fetchImpl: missing } = stub((u) => ({ status: 200, body: { model_service_rates: names(u).includes('system.ai.fresh') ? [entry('fresh', 3, 4)] : [] } }))
+  const result = await fetchListRatesDetailed(['databricks-cached', 'databricks-fresh', 'databricks-pending'], { tokens: ['t'], fetchImpl: missing })
+  assert.deepEqual(result, { rates: { 'databricks-cached': { in: 1, out: 2 }, 'databricks-fresh': { in: 3, out: 4 } }, status: 'ok' })
+  assert.equal(cachedListRate('databricks-pending'), null)
+})
+
+test('an entry without usable USD input/output is "no list price", not a failure', async () => {
+  const { fetchImpl } = stub(() => ({ status: 200, body: { model_service_rates: [{ model_service: 'system.ai.odd', costs: [{ unit: 'DBU', token_costs: [] }] }, entry('good', 1, 2)] } }))
+  const r = await fetchListRatesDetailed(['databricks-odd', 'databricks-good'], { tokens: ['t'], fetchImpl })
+  assert.deepEqual(r, { rates: { 'databricks-good': { in: 1, out: 2 } }, status: 'ok' })
+})
+
+test('any failure discards cached rates too: 4xx, 5xx, unparsable body, transport error', async () => {
+  for (const mode of [404, 429, 500, 'json', 'throw'] as const) {
+    resetListRatesCache()
+    const { fetchImpl: ok } = stub(() => ({ status: 200, body: { model_service_rates: [entry('cached', 1, 2)] } }))
+    await fetchListRatesDetailed(['databricks-cached'], { tokens: ['t'], fetchImpl: ok })
+    const bad = (async () => {
+      if (mode === 'throw') throw new Error('ECONNRESET')
+      if (mode === 'json') return { ok: true, status: 200, json: async () => { throw new Error('bad json') } }
+      return { ok: false, status: mode, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    assert.deepEqual(await fetchListRatesDetailed(['databricks-cached', 'databricks-pending'], { tokens: ['t'], fetchImpl: bad }), { rates: {}, status: 'unavailable' }, String(mode))
+  }
+})
