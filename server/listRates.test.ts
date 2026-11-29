@@ -33,7 +33,7 @@ function stub(handler: (url: URL, auth: string | null) => { status: number; body
     calls.push({ url: url.toString(), auth })
     const r = handler(url, auth)
     if (r instanceof Error) throw r
-    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body ?? {} }
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => ('body' in r ? r.body : {}) }
   }) as unknown as typeof fetch
   return { calls, signals, fetchImpl }
 }

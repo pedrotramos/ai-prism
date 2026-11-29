@@ -126,8 +126,40 @@ interface RatesOpts {
   now?: () => number
 }
 
-interface RatesBody {
-  model_service_rates?: { model_service?: string; costs?: { unit?: string; token_costs?: { token_type?: string; cost?: number }[] }[] }[]
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Strict parse of a 200 body (D78). Returns the USD input/output rate per requested service name,
+ * or null when the body is NOT the documented shape (the caller then treats the whole fetch as a failure).
+ * Well-formed: an object whose `model_service_rates` is absent (every name unknown) or an array of
+ * { model_service: string, costs: [{ unit: string, token_costs: [{ token_type: string, cost: finite >= 0 }] }] },
+ * each entry carrying a USD block with INPUT and OUTPUT. Entries for names we did not ask about are ignored.
+ */
+function parseRatesBody(body: unknown, wanted: Map<string, string>): Record<string, ListRate> | null {
+  if (!isObj(body)) return null
+  const list = body.model_service_rates
+  if (list === undefined) return {}
+  if (!Array.isArray(list)) return null
+  const out: Record<string, ListRate> = {}
+  for (const e of list) {
+    if (!isObj(e) || typeof e.model_service !== 'string' || !Array.isArray(e.costs)) return null
+    let usd: Record<string, number> | null = null
+    for (const c of e.costs) {
+      if (!isObj(c) || typeof c.unit !== 'string' || !Array.isArray(c.token_costs)) return null
+      const byType: Record<string, number> = {}
+      for (const t of c.token_costs) {
+        if (!isObj(t) || typeof t.token_type !== 'string' || typeof t.cost !== 'number' || !Number.isFinite(t.cost) || t.cost < 0) return null
+        byType[t.token_type] = t.cost
+      }
+      if (c.unit === 'USD') usd = byType
+    }
+    const pin = usd?.TOKEN_TYPE_INPUT
+    const pout = usd?.TOKEN_TYPE_OUTPUT
+    if (pin === undefined || pout === undefined) return null
+    const id = wanted.get(e.model_service)
+    if (id) out[id] = { in: round6(pin), out: round6(pout) }
+  }
+  return out
 }
 
 export async function fetchListRatesDetailed(
@@ -173,16 +205,12 @@ export async function fetchListRatesDetailed(
           denied = false
           break
         }
-        const d = (await res.json()) as RatesBody
-        for (const e of d.model_service_rates || []) {
-          const id = e.model_service ? byName.get(e.model_service) : undefined
-          const usd = e.costs?.find((c) => c.unit === 'USD')?.token_costs || []
-          const pick = (t: string) => usd.find((x) => x.token_type === t)?.cost
-          const pin = pick('TOKEN_TYPE_INPUT')
-          const pout = pick('TOKEN_TYPE_OUTPUT')
-          if (!id || typeof pin !== 'number' || typeof pout !== 'number' || !isFinite(pin) || !isFinite(pout)) continue
-          fresh[id] = { in: round6(pin), out: round6(pout) }
+        const parsed = parseRatesBody(await res.json(), byName)
+        if (!parsed) {
+          denied = false
+          break // schema-invalid 200: a failure, never a partial success
         }
+        Object.assign(fresh, parsed)
         ok = true
         denied = false
         break
