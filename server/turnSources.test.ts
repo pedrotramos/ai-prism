@@ -253,7 +253,7 @@ describe('turn sources', { skip: SKIP }, () => {
     for (const r of rounds) {
       const pol = policyOf(r)
       assert.equal(pol.length, 1, 'exactly one policy block per round')
-      assert.ok(pol[0]!.length <= 900, `policy within its character budget (${pol[0]!.length})`)
+      assert.ok(pol[0]!.length <= 1400, `policy within its character budget (${pol[0]!.length})`)
       const sys = systemText(r)
       const toolIdx = sys.indexOf('Uso de ferramentas (tools)')
       const polIdx = sys.indexOf(POLICY_START)

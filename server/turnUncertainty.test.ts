@@ -67,7 +67,7 @@ const uc = (fullName: string) => ({ kind: 'uc-table', title: fullName.split('.')
 // The fake gateway answers with the tool text, so the "answer" is built here. The ISO date is written with a JSON escape
 // so the tool result itself never contains it: the only evidence is what the user wrote in the prompt.
 const fence = (items: Loose[]) => '```prism-block\n' + JSON.stringify({ type: 'uncertainty', items }).replace('2026-11-30', '2026-1\\u0031-30') + '\n```'
-const ITEM = { id: 'u1', label: '0,2 p.p. ainda sem explicação', reason: 'É o resíduo da decomposição; as devoluções de setembro fecham em 30 nov.', confidence: 'medium', reviewBy: '2026-11-30', sources: ['S1', 'S9'] }
+const ITEM = { id: 'u1', label: '0,2 p.p. ainda sem explicação', reason: 'É o resíduo da decomposição; as devoluções de setembro ainda não fecharam.', confidence: 'medium', reviewBy: '2026-11-30', sources: ['S1', 'S9'] }
 const ANSWER = `A margem do Sul caiu 3,3 p.p.[[S1]] O resíduo foi de [[?u1|0,2 p.p.]] e o frete pesou.[[S2]]\n\n${fence([ITEM])}\n\nFim.`
 const stub = { text: ANSWER }
 const WITH_DATE = 'as devoluções fecham em 30 de novembro'
@@ -189,7 +189,7 @@ describe('uncertainty turns', { skip: SKIP }, () => {
     stub.text = 'Valor [[?u2|0,4 p.p.]] solto, e [[?u1|alto]] com item de confiança alta.\n\n' + fence([{ ...ITEM, id: 'u1', confidence: 'high' }])
     const a = await fourRoutes(`[fake:tool] sem item ${RUN}`)
     for (const m of a.persisted) {
-      assert.equal(m.blocks.length, 0, 'the high-confidence item is dropped, so the block is too')
+      assert.equal((m.blocks ?? []).length, 0, 'the high-confidence item is dropped, so the block is too')
       assert.match(m.content, /Valor 0,4 p\.p\. solto, e alto com item/)
       assert.doesNotMatch(m.content, /\{\{unc|\[\[/)
     }

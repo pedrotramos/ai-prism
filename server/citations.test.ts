@@ -79,7 +79,7 @@ test('citationPolicy is empty when no source can exist, short and stable otherwi
   assert.equal(citationPolicy(none, { dataTools: false }), '')
   const a = citationPolicy(none, { dataTools: true })
   assert.ok(a.includes('[[S1]]'))
-  assert.ok(a.length > 100 && a.length <= 900, `len ${a.length}`)
+  assert.ok(a.length > 100 && a.length <= 1400, `len ${a.length}`)
   assert.equal(citationPolicy(createSourceRegistry([]), { dataTools: true }), a)
   const withFile = citationPolicy(createSourceRegistry(['a.pdf']), { dataTools: false })
   assert.ok(withFile.includes('S1') && withFile.includes('a.pdf'))

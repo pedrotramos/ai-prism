@@ -39,6 +39,7 @@ import {
   shouldClassifyIntent,
   activeSystemSkills,
   extractPrismBlocks,
+  numberUncertaintySources,
   MAX_BLOCKS,
   extractDeckOutline,
   stripBlockPlaceholders,
@@ -968,7 +969,8 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
 
 // Indirection for the heavy deck-template read so the route tests can count
 // loads; production code always calls through this object.
-export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer, invokeTool }
+// `now` is the clock the uncertainty review-date window reads (a test pins it)
+export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer, invokeTool, now: (): Date => new Date() }
 
 // Context providers: extra system messages for a turn (e.g. user memory),
 // registered once at boot. Each runs as
@@ -1241,6 +1243,15 @@ function lockSession(res: Loose, sessionId: Loose, by: Loose) {
 // `headless` ({ caps, webSearch }) is set only by runTurnHeadless: the agent's tools are an explicit grant, so the
 // intent classifier is skipped, the capabilities are exactly the granted ones, web search is on only when listed,
 // and neither authored skills nor history retrieval (the owner's other chats) are consulted.
+// What the user put in front of the model on the turn being answered (their text and the attachment text the route folded
+// into the last user message): one half of the evidence an uncertainty review date must appear in.
+function userEvidenceOf(history: Loose, userText: unknown): string {
+  const last = [...(Array.isArray(history) ? history : [])].reverse().find((m: Loose) => m?.role === 'user')
+  const c = last?.content
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: Loose) => (typeof p?.text === 'string' ? p.text : '')).join('\n') : ''
+  return `${typeof userText === 'string' ? userText : ''}\n${text}`
+}
+
 async function prepareTurn({ req, res, send, sessionId, history, userText, opts, chartState, classifyOpts = {}, pptxDeckBrief = null, imageAttachments = [], signal, cancel = NEVER_CANCELLED, headless = null }: Loose) {
   const { model, systemPrompt } = opts
   // temporary chat (W3-6): asked lazily, once, only by the paths that would embed the
@@ -1394,6 +1405,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     signal,
     sourceRegistry,
     // for finishTurn
+    userEvidence: userEvidenceOf(history, userText),
     caps,
     intentResult,
     selectedTemplate,
@@ -1424,7 +1436,7 @@ function routeOf(req: Loose): string {
 }
 
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1454,7 +1466,14 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   // this turn or earlier in the session) — each fence becomes a {{block:N}}
   // placeholder right where the model put it, so the frontend renders it inline.
   // imageRefs resolve `image` fences against images the tool generated this turn.
-  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs)
+  // uncertainty blocks (C3) are checked against this turn's registry ids and evidence: the user's text and attachments plus
+  // every tool result; a review date nobody wrote is dropped
+  const uncertaintyCtx = {
+    sourceIds: sourceRegistry ? sourceRegistry.sources.map((s: Loose) => s.id) : [],
+    evidenceText: [userEvidence ?? '', ...(toolTrace ?? []).map((t: Loose) => (typeof t?.result === 'string' ? t.result : ''))].join('\n'),
+    today: turnDeps.now(),
+  }
+  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx)
   // citations: the model's [[S1]] markers become {{cite:n}} against this turn's registry (unknown ids dropped, forged canonical
   // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
   let sources: Loose[] = []
@@ -1462,6 +1481,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
     const resolved = resolveCitations(finalContent, sourceRegistry, blocks, { keepStructural: true, toolCallIds: result.toolCallIds ?? [] })
     finalContent = resolved.content
     sources = resolved.sources
+    numberUncertaintySources(blocks, sources as Array<{ id: string; n: number | null }>)
     if (resolved.dropped) logger.info('citations_dropped', { count: resolved.dropped, request_id: String(req.id || '') })
   }
   try {
