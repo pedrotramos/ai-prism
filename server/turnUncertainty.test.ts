@@ -96,7 +96,7 @@ const chatWithPptx = async (payload: Loose, notes: string) => {
   const pptx = await zip.generateAsync({ type: 'nodebuffer' })
   const form = new FormData()
   form.append('payload', JSON.stringify({ model: MODEL, enabledTools: [GENIE_REF], ...payload }))
-  form.append('files', new Blob([pptx]), 'dates-in-speaker-notes.pptx')
+  form.append('files', new Blob([new Uint8Array(pptx)]), 'dates-in-speaker-notes.pptx')
   return fetch(`${base}/api/chat`, as({ method: 'POST', body: form })).then(readTurn)
 }
 async function query(sql: string, params?: unknown[]): Promise<Loose[]> {
