@@ -1255,6 +1255,9 @@ export function userSide<T extends object>(msg: T): T {
   ;(msg as Loose)[USER_SIDE] = true // a symbol key: never serialized into the gateway body
   return msg
 }
+// Limitation (D79): evidence is TEXT. The server has no OCR or vision step, so a date that is visible only inside an
+// attached image (an image_url part) is not evidence and textOfContent skips it: the item and its reason stay, reviewBy is
+// dropped. Revisit with the 2.1 vision/OCR work, not here.
 const textOfContent = (c: unknown): string =>
   typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: Loose) => (typeof p?.text === 'string' ? p.text : '')).join('\n') : ''
 export function userSideEvidence(apiMessages: Loose[], userText: unknown): string {

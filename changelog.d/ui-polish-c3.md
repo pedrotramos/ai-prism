@@ -9,3 +9,7 @@
   en/pt/es). Marca sem item válido vira texto simples; item sem marca aparece só como cartão. A política de
   citações ganha um parágrafo de ~100 tokens com as quatro condições, só em turnos de dados e desligado com
   `CITATIONS=off`.
+- **Data de revisão e imagens anexadas.** O servidor só consegue conferir datas que estão em texto (sua mensagem,
+  anexos de texto, incluindo as notas do apresentador de um .pptx, e resultados de ferramentas). Uma data que aparece
+  apenas dentro de uma imagem anexada não conta como evidência: a marca de incerteza e o motivo continuam
+  aparecendo, mas sem a linha "Revisar em". A leitura de imagens fica para a 2.1.
