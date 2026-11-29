@@ -59,7 +59,7 @@ function scanJsonObject(text: Json, start: Json) {
   return null // never balanced — truncated mid-generation
 }
 
-const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document'])
+const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document', 'uncertainty'])
 
 // Pure-HTML deck engine (feat/deck-html-engine): a deck whose slides are
 // self-contained flowing <section> HTML strings, not a semantic tree. Caps keep
@@ -1581,12 +1581,145 @@ export function sanitizeDocument(raw: Json) {
   return { title, markdown: md }
 }
 
-function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
+// ---- uncertainty block (citations C3, design-citations §4 Q3) ----
+// The model flags a provisional value with an inline [[?u1|value]] mark plus one `uncertainty` block that explains it. The
+// server never invents anything here: it only keeps what is well formed, never decorates a confident value, and shows a
+// review date only when the turn's own evidence contains that date.
+
+export const MAX_UNCERTAINTY_ITEMS = 3
+const UNC_LABEL_MAX = 80
+const UNC_REASON_MAX = 300
+const UNC_REVIEW_WINDOW_DAYS = 400
+const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+// month names and abbreviations (en, pt, es), lowercase and without accents
+const MONTHS: Array<[number, string[]]> = [
+  [1, ['january', 'jan', 'janeiro', 'enero', 'ene']],
+  [2, ['february', 'feb', 'fevereiro', 'fev', 'febrero']],
+  [3, ['march', 'mar', 'marco', 'marzo']],
+  [4, ['april', 'apr', 'abril', 'abr']],
+  [5, ['may', 'maio', 'mai', 'mayo']],
+  [6, ['june', 'jun', 'junho', 'junio']],
+  [7, ['july', 'jul', 'julho', 'julio']],
+  [8, ['august', 'aug', 'agosto', 'ago']],
+  [9, ['september', 'sept', 'sep', 'setembro', 'set', 'septiembre', 'setiembre']],
+  [10, ['october', 'oct', 'outubro', 'out', 'octubre']],
+  [11, ['november', 'nov', 'novembro', 'noviembre']],
+  [12, ['december', 'dec', 'dezembro', 'dez', 'diciembre', 'dic']],
+]
+const MONTH_OF = new Map<string, number>(MONTHS.flatMap(([n, names]) => names.map((w) => [w, n] as [string, number])))
+const MONTH_ALT = [...MONTH_OF.keys()].sort((a, b) => b.length - a.length).join('|')
+const DAY_FIRST_RE = new RegExp(`(?<![\\d./-])(\\d{1,2})(?:st|nd|rd|th|º)?\\s*(?:de\\s+|of\\s+)?(${MONTH_ALT})\\b\\.?(?:\\s*(?:de\\s+|of\\s+|,\\s*)?(\\d{4})(?!\\d))?`, 'g')
+const MONTH_FIRST_RE = new RegExp(`\\b(${MONTH_ALT})\\b\\.?\\s*(\\d{1,2})(?:st|nd|rd|th|º)?(?!\\d)(?:\\s*,?\\s*(\\d{4})(?!\\d))?`, 'g')
+const NUMERIC_RE = /(?<![\d./-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{4}|\d{2}))?(?![\d/])/g
+const ISO_IN_TEXT_RE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const validMd = (m: number, d: number) => m >= 1 && m <= 12 && d >= 1 && d <= 31
+
+/** The calendar days a text mentions: with a year ("2026-11-30") or without ("11-30", any year). */
+export function evidenceDates(text: unknown): { full: Set<string>; md: Set<string> } {
+  const full = new Set<string>()
+  const md = new Set<string>()
+  const t = fold(typeof text === 'string' ? text : '')
+  const add = (y: string | undefined, m: number, d: number) => {
+    if (!validMd(m, d)) return
+    if (y) full.add(`${y.length === 2 ? `20${y}` : y}-${pad2(m)}-${pad2(d)}`)
+    else md.add(`${pad2(m)}-${pad2(d)}`)
+  }
+  for (const m of t.matchAll(ISO_IN_TEXT_RE)) add(m[1], Number(m[2]), Number(m[3]))
+  // dd/mm, dd/mm/yyyy, dd/mm/yy (also - and .): day first, as in pt and es; mm/dd is not guessed
+  for (const m of t.matchAll(NUMERIC_RE)) add(m[3], Number(m[2]), Number(m[1]))
+  for (const m of t.matchAll(DAY_FIRST_RE)) add(m[3], MONTH_OF.get(m[2]!)!, Number(m[1]))
+  for (const m of t.matchAll(MONTH_FIRST_RE)) add(m[3], MONTH_OF.get(m[1]!)!, Number(m[2]))
+  return { full, md }
+}
+
+const dayNumber = (iso: string): number => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000
+
+/** `reviewBy` survives only as a real ISO day in [today, today + 400 days] that the evidence itself mentions. */
+function evidencedReviewBy(raw: unknown, evidence: { full: Set<string>; md: Set<string> }, today: Date): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const m = ISO_DAY_RE.exec(raw)
+  if (!m) return undefined
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const real = new Date(Date.UTC(y, mo - 1, d))
+  if (real.getUTCFullYear() !== y || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) return undefined
+  const base = Math.floor(today.getTime() / 86_400_000)
+  const day = dayNumber(raw)
+  if (day < base || day > base + UNC_REVIEW_WINDOW_DAYS) return undefined
+  return evidence.full.has(raw) || evidence.md.has(`${m[2]}-${m[3]}`) ? raw : undefined
+}
+
+export interface UncertaintyOptions {
+  /** registry ids (S1…) the answer may cite; without it an item keeps no sources */
+  sourceIds?: Iterable<string>
+  /** ids already accepted for this answer; the 3-item cap is across blocks, and it is updated here */
+  used?: Set<string>
+}
+
+/**
+ * Validates one `uncertainty` block. Returns null when no item survives (the block is dropped and its marks become text).
+ * Per item: id `^u\d{1,2}$` and unique; label (≤80) and reason (≤300) required; confidence low|medium (high is dropped,
+ * a confident value is never flagged); sources ⊆ registry ids; reviewBy only when evidenced. At most 3 items per answer.
+ */
+export function sanitizeUncertainty(raw: Json, evidenceText: string, today: Date, opts: UncertaintyOptions = {}) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null
+  const known = new Set(opts.sourceIds ?? [])
+  const used = opts.used ?? new Set<string>()
+  const evidence = evidenceDates(evidenceText)
+  const items: Json[] = []
+  for (const it of raw.items) {
+    if (used.size >= MAX_UNCERTAINTY_ITEMS) break
+    if (!it || typeof it !== 'object') continue
+    if (typeof it.id !== 'string' || !/^u\d{1,2}$/.test(it.id) || used.has(it.id)) continue
+    const label = typeof it.label === 'string' ? it.label.trim() : ''
+    const reason = typeof it.reason === 'string' ? it.reason.trim() : ''
+    if (!label || label.length > UNC_LABEL_MAX || !reason || reason.length > UNC_REASON_MAX) continue
+    if (it.confidence !== 'low' && it.confidence !== 'medium') continue
+    const sources = Array.isArray(it.sources) ? [...new Set(it.sources.filter((s: unknown): s is string => typeof s === 'string' && known.has(s)))] : []
+    const reviewBy = evidencedReviewBy(it.reviewBy, evidence, today)
+    used.add(it.id)
+    items.push({ id: it.id, label, reason, confidence: it.confidence, ...(reviewBy ? { reviewBy } : {}), ...(sources.length ? { sources } : {}) })
+  }
+  return items.length ? { type: 'uncertainty', items } : null
+}
+
+/**
+ * After resolveCitations has numbered the sources: rewrites every uncertainty item's registry ids (S1) to the display
+ * numbers the client shows, dropping ids with no number. Mutates the blocks (they are the turn's own resolved copies).
+ */
+export function numberUncertaintySources(blocks: Json, sources: Array<{ id: string; n: number | null }>): void {
+  const numberOf = new Map(sources.map((s) => [s.id, s.n]))
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (b?.type !== 'uncertainty' || !Array.isArray(b.items)) continue
+    for (const it of b.items) {
+      if (!Array.isArray(it.sources)) continue
+      const nums = [...new Set(it.sources.map((id: string) => numberOf.get(id)).filter((n: unknown): n is number => typeof n === 'number'))].sort((a, b) => (a as number) - (b as number))
+      if (nums.length) it.sources = nums
+      else delete it.sources
+    }
+  }
+}
+
+/** What the turn knows when blocks are resolved; resolveOne only reads it for `uncertainty`. */
+export interface UncertaintyContext {
+  sourceIds?: Iterable<string>
+  evidenceText?: string
+  today?: Date
+}
+
+function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?: { ctx: UncertaintyContext; used: Set<string> }) {
   if (!raw || !ALLOWED_TYPES.has(raw.type)) return null
   if (raw.type === 'document') {
     const doc = sanitizeDocument(raw)
     if (!doc) return null
     return { type: 'document', title: doc.title, markdown: doc.markdown }
+  }
+  if (raw.type === 'uncertainty') {
+    const u = unc
+    return sanitizeUncertainty(raw, u?.ctx.evidenceText ?? '', u?.ctx.today ?? new Date(), { sourceIds: u?.ctx.sourceIds, used: u?.used })
   }
   if (raw.type === 'image') {
     // The image itself was generated by the image tool and persisted to the
@@ -1689,7 +1822,8 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
  * returning the placeholder-bearing text plus the ordered, resolved blocks.
  * This is the exact shape persisted to the DB and sent to the frontend.
  */
-export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [], template?: Json, imageRefs: Json[] = []) {
+export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [], template?: Json, imageRefs: Json[] = [], uncertainty: UncertaintyContext = {}) {
+  const uncState = { ctx: uncertainty, used: new Set<string>() }
   const byId = new Map(chartCandidates.map((c) => [c.id, c]))
   // image refs the image tool produced this session, keyed by the `img_<id>`
   // ref the model was told to use (and its bare id, as a lenient alias).
@@ -1739,7 +1873,7 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
     } catch {
       continue // malformed JSON — degrade to plain text, no block
     }
-    const resolved = resolveOne(parsed, byId, template, imageById)
+    const resolved = resolveOne(parsed, byId, template, imageById, uncState)
     if (!resolved) continue
     // past the cap a VALID block is left out and counted, so the turn can say so
     // (a malformed one above never counts: it was never going to render)

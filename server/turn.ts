@@ -39,6 +39,7 @@ import {
   shouldClassifyIntent,
   activeSystemSkills,
   extractPrismBlocks,
+  numberUncertaintySources,
   MAX_BLOCKS,
   extractDeckOutline,
   stripBlockPlaceholders,
@@ -141,6 +142,7 @@ const RETRIEVE_MIN_SIMILARITY = 0.4
 // TOOL_RECAP=on also replays a bounded record of the tools each old assistant turn
 // ran (server/toolRecap.js); off by default, so the replay is unchanged.
 function pushWindowedHistory(apiMessages: Loose, history: Loose, retrieved: Loose = [], summary: Loose = null) {
+  // evidence: none
   if (summary) apiMessages.push({ role: 'system', content: compactionContext(summary) })
   let windowed = history.length > MAX_HISTORY_MESSAGES ? history.slice(-MAX_HISTORY_MESSAGES) : history
   if (windowed.length && windowed.length < history.length && windowed[0].role !== 'user') {
@@ -154,6 +156,7 @@ function pushWindowedHistory(apiMessages: Loose, history: Loose, retrieved: Loos
       const recalled = fresh
         .map((m: Loose) => `[${m.role === 'user' ? 'Usuário' : 'Assistente'}]: ${stripBlockPlaceholders(stripAttach(m.content)).slice(0, 800)}`)
         .join('\n\n')
+      // evidence: none
       apiMessages.push({
         role: 'system',
         content:
@@ -751,6 +754,7 @@ async function runAssistantTurn({
         stoppedEarly = forceSynthesis ? 'loop' : overToolBudget && !lastRound ? 'time' : 'ceiling'
         // one-time nudge so the synthesis round produces the final answer AND
         // any requested artifact, not just a shrug
+        // evidence: none
         apiMessages.push({ role: 'system', content: SYNTHESIS_NUDGE })
       }
       let result
@@ -968,7 +972,8 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
 
 // Indirection for the heavy deck-template read so the route tests can count
 // loads; production code always calls through this object.
-export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer, invokeTool }
+// `now` is the clock the uncertainty review-date window reads (a test pins it)
+export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer, invokeTool, now: (): Date => new Date() }
 
 // Context providers: extra system messages for a turn (e.g. user memory),
 // registered once at boot. Each runs as
@@ -1241,6 +1246,26 @@ function lockSession(res: Loose, sessionId: Loose, by: Loose) {
 // `headless` ({ caps, webSearch }) is set only by runTurnHeadless: the agent's tools are an explicit grant, so the
 // intent classifier is skipped, the capabilities are exactly the granted ones, web search is on only when listed,
 // and neither authored skills nor history retrieval (the owner's other chats) are consulted.
+// Evidence for an uncertainty review date is derived from the prompt itself, so it cannot drift from what the model saw:
+// the user's own text, the last user message (which carries the attachment text the route folded in) and every message
+// the turn tags with userSide() (attachment content delivered as a separate system message, e.g. a .pptx brief with its
+// speaker notes). Policies, skills and recalled context are never evidence; turnEvidence.test.ts makes each push say which.
+const USER_SIDE = Symbol.for('prism.userSideEvidence')
+export function userSide<T extends object>(msg: T): T {
+  ;(msg as Loose)[USER_SIDE] = true // a symbol key: never serialized into the gateway body
+  return msg
+}
+// Limitation (D79): evidence is TEXT. The server has no OCR or vision step, so a date that is visible only inside an
+// attached image (an image_url part) is not evidence and textOfContent skips it: the item and its reason stay, reviewBy is
+// dropped. Revisit with the 2.1 vision/OCR work, not here.
+const textOfContent = (c: unknown): string =>
+  typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: Loose) => (typeof p?.text === 'string' ? p.text : '')).join('\n') : ''
+export function userSideEvidence(apiMessages: Loose[], userText: unknown): string {
+  const msgs = Array.isArray(apiMessages) ? apiMessages : []
+  const lastUser = [...msgs].reverse().find((m: Loose) => m?.role === 'user')
+  return [typeof userText === 'string' ? userText : '', textOfContent(lastUser?.content), ...msgs.filter((m: Loose) => m?.[USER_SIDE]).map((m: Loose) => textOfContent(m.content))].join('\n')
+}
+
 async function prepareTurn({ req, res, send, sessionId, history, userText, opts, chartState, classifyOpts = {}, pptxDeckBrief = null, imageAttachments = [], signal, cancel = NEVER_CANCELLED, headless = null }: Loose) {
   const { model, systemPrompt } = opts
   // temporary chat (W3-6): asked lazily, once, only by the paths that would embed the
@@ -1248,6 +1273,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   let temporaryP = null
   const isTemporary = () => (temporaryP ??= isEphemeralSession(req.email, req.token, sessionId).catch(() => true))
   const apiMessages = []
+  // evidence: none
   if (systemPrompt) apiMessages.push({ role: 'system', content: systemPrompt })
   // org tool policy, read once per turn: it feeds the web search decision
   // (before the blocks instruction) and the tool assembly. Started now so the
@@ -1287,13 +1313,15 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
       ? { registered: false, shadowedServices: new Set<string>(), reason: 'conversation off' }
       : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
+  // evidence: none
   if (blocksInstruction) apiMessages.push({ role: 'system', content: blocksInstruction })
   // "Adjust presentation" skill: the user attached a .pptx and asked to adapt
   // it. Hand the model the STRUCTURED slides (not just flattened text) plus a
   // directive to restructure into the selected design system directly — no
   // deck-questions detour, since the content already exists.
   if (caps.pptxAdjust && pptxDeckBrief) {
-    apiMessages.push({
+    // evidence: user-side
+    apiMessages.push(userSide({
       role: 'system',
       content:
         'O usuário anexou uma apresentação existente e pediu para ajustá-la ao ' +
@@ -1303,12 +1331,13 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
         'a ordem de cada slide e melhorando a composição. NÃO gere o bloco ' +
         '`deck-questions` nem faça perguntas — ajuste diretamente, pois o ' +
         'conteúdo já existe.\n\n--- APRESENTAÇÃO ANEXADA ---\n' + pptxDeckBrief,
-    })
+    }))
   }
   // authored skills (Fase 2): route the turn to any matching user/global
   // skill, inject its body, and tell the client which fired (ephemeral badge)
   const activeSkills = headless ? [] : await routeSkills(req, userText, { forced: opts.skills, semantic: async () => !(await isTemporary()) })
   if (activeSkills.length) {
+    // evidence: none
     apiMessages.push({ role: 'system', content: renderSkillsInstruction(activeSkills) })
   }
   // badge = built-in capabilities (deck/spreadsheet) that were gated on this
@@ -1316,6 +1345,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // "skill active" chip, not just user-authored skills
   emitActiveSkills(send, [...activeSystemSkills(caps), ...activeSkills])
   // registered context providers (registerTurnContextProvider), after the skills
+  // evidence: none
   apiMessages.push(...(await runContextProviders(req, sessionId, history, { headless: !!headless })))
   // Context window: replay only the recent conversation to the model (the
   // full `history` is still used above for detectCapabilities and below for
@@ -1352,6 +1382,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // narration guidance only when tools are actually in play — appended after
   // the history so it's the freshest instruction when the model decides
   // whether/how to call a tool
+  // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
   // citations (C2): the policy exists only on a turn that can have a source (a source-producing tool or an attachment), at
   // a stable position right after the tool policy so the cached prefix does not move; '' on a plain chat turn
@@ -1359,13 +1390,16 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   if (sourceRegistry) {
     const dataTools = !!toolDefs && !!toolResolvers && [...toolResolvers.values()].some((r: Loose) => SOURCE_TOOL_KINDS.has(r?.kind))
     const policy = citationPolicy(sourceRegistry, { dataTools })
+    // evidence: none
     if (policy) apiMessages.push({ role: 'system', content: policy })
   }
+  // evidence: none
   apiMessages.push({ role: 'system', content: URL_EGRESS_POLICY })
   // forced response language (Preferences) — LAST system message, so it's the
   // freshest/highest-salience instruction and overrides the PT-authored
   // policies above and the user's own language. Omitted when 'auto'.
   const langDir = responseLangDirective(opts.responseLang)
+  // evidence: none
   if (langDir) apiMessages.push({ role: 'system', content: langDir })
 
   // Which image model the generate_image tool should use, if this turn calls
@@ -1394,6 +1428,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     signal,
     sourceRegistry,
     // for finishTurn
+    userEvidence: userSideEvidence(apiMessages, userText),
     caps,
     intentResult,
     selectedTemplate,
@@ -1424,7 +1459,7 @@ function routeOf(req: Loose): string {
 }
 
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1454,7 +1489,14 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   // this turn or earlier in the session) — each fence becomes a {{block:N}}
   // placeholder right where the model put it, so the frontend renders it inline.
   // imageRefs resolve `image` fences against images the tool generated this turn.
-  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs)
+  // uncertainty blocks (C3) are checked against this turn's registry ids and evidence: the user's text and attachments plus
+  // every tool result; a review date nobody wrote is dropped
+  const uncertaintyCtx = {
+    sourceIds: sourceRegistry ? sourceRegistry.sources.map((s: Loose) => s.id) : [],
+    evidenceText: [userEvidence ?? '', ...(toolTrace ?? []).map((t: Loose) => (typeof t?.result === 'string' ? t.result : ''))].join('\n'),
+    today: turnDeps.now(),
+  }
+  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx)
   // citations: the model's [[S1]] markers become {{cite:n}} against this turn's registry (unknown ids dropped, forged canonical
   // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
   let sources: Loose[] = []
@@ -1462,6 +1504,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
     const resolved = resolveCitations(finalContent, sourceRegistry, blocks, { keepStructural: true, toolCallIds: result.toolCallIds ?? [] })
     finalContent = resolved.content
     sources = resolved.sources
+    numberUncertaintySources(blocks, sources as Array<{ id: string; n: number | null }>)
     if (resolved.dropped) logger.info('citations_dropped', { count: resolved.dropped, request_id: String(req.id || '') })
   }
   try {
