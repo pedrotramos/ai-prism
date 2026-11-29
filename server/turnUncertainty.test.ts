@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import pg from 'pg'
+import JSZip from 'jszip'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 
 type Loose = any
@@ -88,6 +89,16 @@ const chat = (payload: Loose) => {
 }
 const postTurn = (path: string, body: Loose = {}) =>
   fetch(`${base}${path}`, as({ method: 'POST', body: JSON.stringify({ model: MODEL, enabledTools: [GENIE_REF], ...body }), headers: { 'content-type': 'application/json' } })).then(readTurn)
+const chatWithPptx = async (payload: Loose, notes: string) => {
+  const zip = new JSZip()
+  zip.file('ppt/slides/slide1.xml', '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree></p:spTree></p:cSld></p:sld>')
+  zip.file('ppt/notesSlides/notesSlide1.xml', `<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${notes}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`)
+  const pptx = await zip.generateAsync({ type: 'nodebuffer' })
+  const form = new FormData()
+  form.append('payload', JSON.stringify({ model: MODEL, enabledTools: [GENIE_REF], ...payload }))
+  form.append('files', new Blob([pptx]), 'dates-in-speaker-notes.pptx')
+  return fetch(`${base}/api/chat`, as({ method: 'POST', body: form })).then(readTurn)
+}
 async function query(sql: string, params?: unknown[]): Promise<Loose[]> {
   const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
   await c.connect()
@@ -183,6 +194,18 @@ describe('uncertainty turns', { skip: SKIP }, () => {
       assert.equal(m.blocks[0].items[0].reviewBy, undefined)
       assert.match(m.content, /\{\{unc:u1\|0,2 p\.p\.\}\}/)
     }
+  })
+
+  test('a review date present only in attached PPTX speaker notes remains evidenced', async () => {
+    const marker = `pptx-notes-${RUN}`
+    stub.text = ANSWER
+    const r = await chatWithPptx({ prompt: `[fake:tool] ajuste a apresentação anexada ${marker}` }, 'Revisar em 2026-11-30')
+    assert.equal(r.status, 200)
+    const round = roundsFor(marker).at(-1)
+    assert.ok(round && systemText(round).includes('Revisar em 2026-11-30'), 'the attachment speaker note reaches the model')
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const assistant = await lastAssistant(sessionId)
+    assert.equal(assistant.blocks[0].items[0].reviewBy, '2026-11-30')
   })
 
   test('marks without a valid item become plain text on every route; items without marks stay a card only', async () => {
