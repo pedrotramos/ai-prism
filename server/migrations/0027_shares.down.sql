@@ -1,4 +1,4 @@
--- 0026_shares down: drops sharing. Every live grant vanishes and every snapshot is LOST (the rows are deleted with the tables); the
+-- 0027_shares down: drops sharing. Every live grant vanishes and every snapshot is LOST (the rows are deleted with the tables); the
 -- release note says so. Restores aipj_session_guard to its 0005 body and leaves every policy of 0003 / 0005 / 0008 / 0012 untouched.
 -- Idempotent (IF EXISTS everywhere). Order: policies and triggers first, then the functions they use, then the tables.
 DROP POLICY IF EXISTS aipa_share_audit_insert ON ai_prism.admin_audit;

@@ -84,9 +84,9 @@ export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_stat
 // created with their policies and trigger by 0015_agents (W4-4a)
 export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
 
-// created with their policies, functions and triggers by 0026_shares (ui-polish-r3 SH5). ENABLE without FORCE, like project_members: the
+// created with their policies, functions and triggers by 0027_shares (ui-polish-r3 SH5). ENABLE without FORCE, like project_members: the
 // definer functions of the share set read them as their owner (see RLS_NOT_FORCED_TABLES)
-export const RLS_0026_TABLES = Object.freeze(['shares', 'share_recipients'])
+export const RLS_0027_TABLES = Object.freeze(['shares', 'share_recipients'])
 
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
@@ -96,5 +96,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0005_TABLES,
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
-  ...RLS_0026_TABLES,
+  ...RLS_0027_TABLES,
 ])

@@ -1,6 +1,6 @@
 ### Added
 
-- **Compartilhar conversas e artefatos como cópia (snapshot), parte do servidor (migração `0026_shares`).**
+- **Compartilhar conversas e artefatos como cópia (snapshot), parte do servidor (migração `0027_shares`).**
   Quem criou uma conversa ou um artefato pode compartilhá-lo com pessoas ou grupos do workspace por uma
   cópia congelada, sempre somente leitura, com link de 22 caracteres. Rotas: `POST /api/shares` (confirma as
   fontes de dados com `acknowledgedSources`, validade de 1 a `sharing.maxExpiryDays`, padrão 30 dias),
@@ -22,6 +22,6 @@
 
 ### Deploy notes
 
-- **Migração `0026_shares` (DDL, sem dados).** Rollback: `node scripts/migrate.mjs down --to 25` desfaz só a 0026
+- **Migração `0027_shares` (DDL, sem dados).** Rollback: `node scripts/migrate.mjs down --to 26` desfaz só a 0027
   e **apaga todos os compartilhamentos e snapshots**; `--to 19` desfaz toda migração acima de 19, da mais nova
   para a mais antiga (ver o runbook em `docs/operations.md`).

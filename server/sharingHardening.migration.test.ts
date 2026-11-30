@@ -181,9 +181,9 @@ test('0020 up and down are idempotent', { skip: SKIP }, async () => {
   try {
     const up = fs.readFileSync(path.join(MIGRATIONS, `${FILE}.up.sql`), 'utf8')
     const down = fs.readFileSync(path.join(MIGRATIONS, `${FILE}.down.sql`), 'utf8')
-    // 0026 (shares) is newer and its policies read chat_genie_conversations.user_email: the runner would revert it first, so do the same
-    const up26 = fs.readFileSync(path.join(MIGRATIONS, '0026_shares.up.sql'), 'utf8')
-    const down26 = fs.readFileSync(path.join(MIGRATIONS, '0026_shares.down.sql'), 'utf8')
+    // 0027 (shares) is newer and its policies read chat_genie_conversations.user_email: the runner would revert it first, so do the same
+    const up26 = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
+    const down26 = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.down.sql'), 'utf8')
     await h.raw.query(down26)
     const before = await snapshot(h.raw)
     await h.raw.query(up)

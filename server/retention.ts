@@ -281,7 +281,7 @@ export async function runEphemeralSweep({
 }
 
 /**
- * The share rule (SH5, migration 0026): deletes every share more than 7 days past its expiry or its revocation (their recipients go with
+ * The share rule (SH5, migration 0027): deletes every share more than 7 days past its expiry or its revocation (their recipients go with
  * them, ON DELETE CASCADE), whatever the retention setting says. Same identity as the other sweeps (no user, app.maintenance on, the
  * aips_maint_* policies, which see only those ended shares), its own advisory lock, batches. The only audit written is a count, as
  * `retention.share_sweep` (the maintenance audit policy of 0007 takes `retention.%`). Resolves { status: 'done', shares } or

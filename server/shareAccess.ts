@@ -2,7 +2,7 @@
 //
 // Ranks: view 1, edit 2, manage 3, owner 4 (the implicit owner: whoever created the share, never a recipient row). A person with several
 // valid grants on one share gets the highest (the database computes it: ai_prism.aip_share_rank). The decisions here are pure; the database
-// repeats every one of them in its policies (migration 0026), so a route that forgets to ask still cannot write.
+// repeats every one of them in its policies (migration 0027), so a route that forgets to ask still cannot write.
 //
 //   requireRank(rank, min)   200 allowed, 403 a rank too low (the share is known to the caller), 404 no access at all: a share's
 //                            existence never leaks to someone who has none (the server/access.ts `decide` shape)

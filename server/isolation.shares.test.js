@@ -1,4 +1,4 @@
-// Shares under row-level security (ui-polish-r3 SH5, migration 0026_shares), proven AT THE DATABASE: every check below is raw
+// Shares under row-level security (ui-polish-r3 SH5, migration 0027_shares), proven AT THE DATABASE: every check below is raw
 // SQL sent by the app role (ai_prism_app: not the owner, no BYPASSRLS, scripts/ci/pg-roles.sql) with the transaction identity set
 // exactly as server/db/pool.js withTx sets it. No app code runs, so a pass means the policies alone keep the data apart.
 //

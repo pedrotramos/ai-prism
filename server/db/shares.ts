@@ -1,5 +1,5 @@
 // Shares: the queries and the transactions behind the share routes (ui-polish-r3 SH5, design §2). Every function runs in ONE withTx as the
-// caller, so row-level security (migration 0026) decides what she can see; the checks below repeat the rules for a clean HTTP status.
+// caller, so row-level security (migration 0027) decides what she can see; the checks below repeat the rules for a clean HTTP status.
 //
 // A refusal is a value, { status, error, extra? }, never a throw: the route turns it into the response (the server/db/projects.ts shape).
 // Mutations write their share.* audit row in their own transaction (counts and kinds only).

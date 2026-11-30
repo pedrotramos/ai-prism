@@ -1,4 +1,4 @@
-// Migration 0026_shares (ui-polish-r3 SH5): up creates the tables, functions, triggers and policies; down removes exactly them and gives
+// Migration 0027_shares (ui-polish-r3 SH5): up creates the tables, functions, triggers and policies; down removes exactly them and gives
 // aipj_session_guard its 0005 body back; up again is the identity; the body is idempotent; the share tables stay ENABLE without FORCE.
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
@@ -15,7 +15,7 @@ import pg from 'pg'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
 const MIGRATIONS = path.join(HERE, 'migrations')
-const THIS = 26
+const THIS = 27
 const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n).sort((a, b) => a - b)
 
 const env = process.env
@@ -67,7 +67,7 @@ after(async () => {
   }
 })
 
-/** Everything 0026 owns or touches, read back from the catalog (the policies and triggers by name, the functions by signature). */
+/** Everything 0027 owns or touches, read back from the catalog (the policies and triggers by name, the functions by signature). */
 async function state(c: pg.Client) {
   const q = async (sql: string) => (await c.query(sql)).rows
   return {
@@ -80,7 +80,7 @@ async function state(c: pg.Client) {
   }
 }
 
-test('0026: up creates the share tables, six functions, the guards and the aips_ policies; down removes exactly them; up again is the identity', { skip: SKIP }, async () => {
+test('0027: up creates the share tables, six functions, the guards and the aips_ policies; down removes exactly them; up again is the identity', { skip: SKIP }, async () => {
   const name = `sh5m_db_${stamp}`
   await superuser(`CREATE DATABASE ${name}`)
   created.push(name)
@@ -119,14 +119,14 @@ test('0026: up creates the share tables, six functions, the guards and the aips_
     assert.match(up.guard, /only the creator of a chat moves it into a project/)
 
     // the body is idempotent: running it again changes nothing
-    const body = fs.readFileSync(path.join(MIGRATIONS, '0026_shares.up.sql'), 'utf8')
+    const body = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
     await c.query('BEGIN')
     await c.query(body)
     await c.query(body)
     await c.query('COMMIT')
     assert.deepEqual(await state(c), up)
 
-    // down reverts every migration above the previous one, newest first, and takes exactly 0026's objects with it
+    // down reverts every migration above the previous one, newest first, and takes exactly 0027's objects with it
     const before = MIGRATIONS_ABOVE(THIS - 1)
     assert.ok(before.includes(THIS))
     const prev = Math.max(...fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v < THIS))
@@ -144,7 +144,7 @@ test('0026: up creates the share tables, six functions, the guards and the aips_
     assert.deepEqual(down.allPolicies, up.allPolicies.filter((n) => !/\.aips_|\.aipa_share_audit_insert$/.test(n)))
     // a second down is a no-op, and up again restores exactly the state above
     await c.query('BEGIN')
-    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0026_shares.down.sql'), 'utf8'))
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.down.sql'), 'utf8'))
     await c.query('COMMIT')
     const u = await migrateUp(c, upOpts)
     assert.deepEqual(u.applied, MIGRATIONS_ABOVE(prev))

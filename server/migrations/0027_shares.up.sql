@@ -1,4 +1,4 @@
--- 0026_shares (ui-polish-r3 SH5, design §2 "Data model"): sharing a chat or an artifact with named people, in two modes.
+-- 0027_shares (ui-polish-r3 SH5, design §2 "Data model"): sharing a chat or an artifact with named people, in two modes.
 --
 --   snapshot  a frozen copy taken at share time (the default). ALWAYS view only (D87): the recipient reads the `shares` row and its
 --             `snapshot` JSON and nothing of the source, so the source's tables need no snapshot policy at all.
