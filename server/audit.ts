@@ -243,4 +243,6 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
   // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction
   'PUT /api/admin/egress/settings': 'egress.settings',
+  // P6: writeWebSearchEngine writes the engine and its audit row in one transaction
+  'PUT /api/admin/web-search/engine': 'web_search.engine',
 })

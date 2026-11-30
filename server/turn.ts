@@ -48,6 +48,7 @@ import {
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import { createSourceRegistry, registerToolSources, sourcesTag, citationPolicy, resolveCitations, stripForgedStructural } from './citations.ts'
 import { webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
+import { webSearchEngine } from './webSearchEngine.ts'
 import { buildUrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
 import { externalUrlHosts } from '../shared/urlEgressPolicy.js'
@@ -1311,7 +1312,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
     : !headless && webSearchOptedOut(opts.enabledToolRefs)
       ? { registered: false, shadowedServices: new Set<string>(), reason: 'conversation off' }
-      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools })
+      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, env: await webSearchEngine.env(req.email, req.token) })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
   // evidence: none
   if (blocksInstruction) apiMessages.push({ role: 'system', content: blocksInstruction })
