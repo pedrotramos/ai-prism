@@ -290,6 +290,8 @@ DECLARE
   me constant text := 'NULLIF(current_setting(''app.user_email'', true), '''')';
   -- the shares the caller owns / is a valid recipient of
   mine constant text := 'ai_prism.shares s WHERE s.id = %I.share_id AND s.created_by = lower(' || 'NULLIF(current_setting(''app.user_email'', true), '''')' || ')';
+  -- the chats the caller created, as an uncorrelated subquery: Postgres hashes it once per statement (never a per-row lookup)
+  mychats constant text := 'SELECT c.id FROM ai_prism.chat_sessions c WHERE lower(c.user_email) = lower(' || 'NULLIF(current_setting(''app.user_email'', true), '''')' || ')';
   live1 constant text := '(SELECT ai_prism.aip_my_live_session_ids(1))::bigint[]';
   live2 constant text := '(SELECT ai_prism.aip_my_live_session_ids(2))::bigint[]';
   live3 constant text := '(SELECT ai_prism.aip_my_live_session_ids(3))::bigint[]';
@@ -377,9 +379,8 @@ BEGIN
       'OR id = ANY ((SELECT ai_prism.aip_my_live_artifact_ids(%L, 2))::bigint[])) WITH CHECK (session_id = ANY (' || live2 || ') '
       'OR id = ANY ((SELECT ai_prism.aip_my_live_artifact_ids(%L, 2))::bigint[]))', t, k, k);
     -- the chat's owner may update every artifact in her chat, whoever created it (a live editor's included)
-    EXECUTE format('CREATE POLICY aips_session_owner_update ON ai_prism.%I FOR UPDATE USING (EXISTS (SELECT 1 FROM ai_prism.chat_sessions c '
-      'WHERE c.id = %I.session_id AND lower(c.user_email) = lower(' || me || '))) WITH CHECK (EXISTS (SELECT 1 FROM ai_prism.chat_sessions c '
-      'WHERE c.id = %I.session_id AND lower(c.user_email) = lower(' || me || ')))', t, t, t);
+    EXECUTE format('CREATE POLICY aips_session_owner_update ON ai_prism.%I FOR UPDATE USING (session_id IN (' || mychats || ')) '
+      'WITH CHECK (session_id IN (' || mychats || '))', t);
   END LOOP;
   -- images: no edit route and no update policy
   EXECUTE 'CREATE POLICY aips_live_read ON ai_prism.chat_images FOR SELECT USING (session_id = ANY (' || live1 || ') '
@@ -389,18 +390,15 @@ BEGIN
   -- the chat's owner reads every artifact of her chat, whoever created it (a live editor's or, in a project chat, a member's):
   -- she has to see a row to update or delete it, and the app lists them in her chat
   FOREACH t IN ARRAY ARRAY['chat_decks', 'chat_spreadsheets', 'chat_documents', 'chat_images'] LOOP
-    EXECUTE format('CREATE POLICY aips_session_owner_read ON ai_prism.%I FOR SELECT USING (EXISTS (SELECT 1 FROM ai_prism.chat_sessions c '
-      'WHERE c.id = %I.session_id AND lower(c.user_email) = lower(' || me || ')))', t, t);
+    EXECUTE format('CREATE POLICY aips_session_owner_read ON ai_prism.%I FOR SELECT USING (session_id IN (' || mychats || '))', t);
     -- ... and deletes it (the permissive twin of the restrictive gate below: without it no policy lets her delete a row she did not create)
-    EXECUTE format('CREATE POLICY aips_session_owner_delete ON ai_prism.%I FOR DELETE USING (EXISTS (SELECT 1 FROM ai_prism.chat_sessions c '
-      'WHERE c.id = %I.session_id AND lower(c.user_email) = lower(' || me || ')))', t, t);
+    EXECUTE format('CREATE POLICY aips_session_owner_delete ON ai_prism.%I FOR DELETE USING (session_id IN (' || mychats || '))', t);
   END LOOP;
 
   -- the delete gate (RESTRICTIVE, so it ANDs with every permissive policy, aip_owner of 0003 and aipj_member_* of 0005 included):
   -- only the owner of the artifact's chat deletes it. Without it the row's creator, a live editor or a project member, could.
   FOREACH t IN ARRAY ARRAY['chat_decks', 'chat_spreadsheets', 'chat_documents', 'chat_images'] LOOP
-    EXECUTE format('CREATE POLICY aips_owner_delete_gate ON ai_prism.%I AS RESTRICTIVE FOR DELETE USING (EXISTS (SELECT 1 FROM ai_prism.chat_sessions c '
-      'WHERE c.id = %I.session_id AND lower(c.user_email) = lower(' || me || ')))', t, t);
+    EXECUTE format('CREATE POLICY aips_owner_delete_gate ON ai_prism.%I AS RESTRICTIVE FOR DELETE USING (session_id IN (' || mychats || '))', t);
   END LOOP;
 
   EXECUTE 'ALTER TABLE ai_prism.shares ENABLE ROW LEVEL SECURITY';

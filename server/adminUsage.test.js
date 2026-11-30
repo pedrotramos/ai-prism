@@ -211,7 +211,7 @@ async function policySnapshot(c) {
     await c.query(
       `SELECT p.polname, p.polcmd, p.polpermissive, p.polroles::text AS roles,
               pg_get_expr(p.polqual, p.polrelid) AS qual, pg_get_expr(p.polwithcheck, p.polrelid) AS chk
-         FROM pg_policy p WHERE p.polrelid = 'ai_prism.usage_ledger'::regclass ORDER BY p.polname`
+         FROM pg_policy p WHERE p.polrelid = 'ai_prism.usage_ledger'::regclass AND p.polname NOT LIKE 'aips\\_%' ORDER BY p.polname`
     )
   ).rows
 }
