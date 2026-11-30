@@ -261,9 +261,17 @@ test('aips_audit_insert: a signed-in user appends project.* rows with a project 
     await h.raw.query(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ('h', 'project.member_add', 'project:9')`)
     await asIdentity(h.app, ANA, async (c) => {
       assert.equal((await c.query(`SELECT 1 FROM admin_audit`)).rows.length, 0, 'a non-admin reads nothing')
-      assert.equal((await c.query(`UPDATE admin_audit SET action = 'x' WHERE target = 'project:9'`)).rowCount, 0)
-      assert.equal((await c.query(`DELETE FROM admin_audit WHERE target = 'project:9'`)).rowCount, 0)
     })
+    for (const sql of [`UPDATE admin_audit SET action = 'x' WHERE target = 'project:9'`, `DELETE FROM admin_audit WHERE target = 'project:9'`]) {
+      await assert.rejects(
+        asIdentity(h.app, ANA, async (c) => {
+          await c.query(sql)
+        }),
+        /permission denied|row-level security/,
+        sql
+      )
+    }
+    assert.equal((await h.raw.query(`SELECT count(*)::int n FROM admin_audit WHERE target = 'project:9' AND action = 'project.member_add'`)).rows[0].n, 1)
   } finally {
     await h.close()
   }

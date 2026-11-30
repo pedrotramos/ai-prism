@@ -1,7 +1,9 @@
 // Org settings (retention, org instructions) and the admin audit trail (W2-5).
 //
-//   GET  /api/admin/settings          { retentionDays, orgInstructions, retentionLastSweepAt, limits }
-//   PUT  /api/admin/settings          { retentionDays?, orgInstructions? } → the saved settings
+//   GET  /api/admin/settings          { retentionDays, orgInstructions, retentionLastSweepAt, sharing, limits }
+//   PUT  /api/admin/settings          { retentionDays?, orgInstructions?, sharing? } → the saved settings
+//                                     sharing: a PARTIAL policy (server/sharingPolicy.ts): { projects: 'on'|'off', sharedToolPayloads:
+//                                     'author_only'|'all', ... }, merged over the stored one and audited ('settings.update')
 //   GET  /api/admin/audit?cursor&limit newest first: { items, nextCursor }
 //
 // Admin only (requireAdmin sets authed(req).isAdmin, the server-side proof handed to

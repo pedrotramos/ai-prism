@@ -64,3 +64,11 @@ test('appendToolRecap keeps the assistant text and adds the record after it', ()
   assert.match(out, /^Resposta final\n\n--- System-generated/)
   assert.equal(appendToolRecap('Pergunta', 'user', [call()], 'm-user'), 'Pergunta')
 })
+
+test('D84: a tool call of another member (payloadHidden) is recapped as unavailable, not as "no recorded result"', () => {
+  const recap = buildToolRecap([{ id: 'c1', name: 'genie__x', label: 'Vendas', args: null, result: null, status: 'ok', payloadHidden: true }], 'm1')
+  assert.match(recap, /genie__x \(Vendas\) \[ok\]/)
+  assert.match(recap, /another member of this chat/)
+  assert.ok(!recap.includes('no recorded result'))
+  assert.ok(!recap.includes('args:'))
+})

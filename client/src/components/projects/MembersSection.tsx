@@ -30,13 +30,14 @@ export default function MembersSection({ projectId, role, email, members, onRelo
   const canManage = can(role, 'members')
   const roles = assignableRoles(role)
 
-  const run = async (fn: () => Promise<unknown>, okNote?: string) => {
+  // okNote may be a function: the note can depend on the answer (an unverified principal)
+  const run = async (fn: () => Promise<unknown>, okNote?: string | (() => string)) => {
     setBusy(true)
     setError(null)
     setNote('')
     try {
       await fn()
-      if (okNote) setNote(okNote)
+      if (okNote) setNote(typeof okNote === 'function' ? okNote() : okNote)
       await onReload()
       return true
     } catch (e) {
@@ -52,7 +53,14 @@ export default function MembersSection({ projectId, role, email, members, onRelo
     e.preventDefault()
     const p = principal.trim()
     if (!p) return setError({ status: 400, code: 'invalid_principal' })
-    const ok = await run(() => projectsApi.addMember(projectId, { kind, principal: p, role: newRole }), t('projects.members.added', { name: p }))
+    // the server resolves the principal through SCIM; when the workspace would not verify it, it says so and the note asks for a check
+    let unverified = false
+    const ok = await run(
+      async () => {
+        unverified = (await projectsApi.addMember(projectId, { kind, principal: p, role: newRole }))?.unverified === true
+      },
+      () => t(unverified ? 'projects.members.addedUnverified' : 'projects.members.added', { name: p })
+    )
     if (ok) setPrincipal('')
   }
 

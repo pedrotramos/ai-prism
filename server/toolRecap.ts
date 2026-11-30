@@ -20,6 +20,8 @@ interface ToolCall {
   args?: unknown
   result?: unknown
   status?: string
+  /** D84: the call was made by another member of a shared chat; its arguments and result are not available to this viewer */
+  payloadHidden?: boolean
   app?: { modelContext?: { updatedAt?: string } }
 }
 type MessageId = string | number | bigint | null
@@ -215,6 +217,8 @@ function recordLine(call: ToolCall): string {
   const status = call.status === 'ok' ? 'ok' : 'error'
   const identity = label && label !== name ? ` (${label})` : ''
   const view = compactModelContext(call)
+  // another member's call in a shared chat: said as what it is, so the model does not read an empty result as "returned nothing"
+  if (call.payloadHidden) return `- ${name}${identity} [${status}]\n  (run by another member of this chat; its arguments and result are not available to this user)`
   return (
     `- ${name}${identity} [${status}]\n  args: ${compactArgs(call.args)}\n  result: ${compactResult(call) || '(no recorded result)'}` +
     (view ? `\n  view (final answer and data the interactive View reported): ${view}` : '')

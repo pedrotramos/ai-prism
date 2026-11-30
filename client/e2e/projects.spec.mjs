@@ -40,6 +40,8 @@ function makeServer() {
     // session id -> { busy, role, owner_email }; busy follows what a poll should say
     live: {},
     forced: [],
+    // GET /api/shares/preview per session id (D84): chats that hold data fetched with the caller's own token need an acknowledgment
+    previews: {},
     calls: [],
     payloads: [],
     deletedProjects: [],
@@ -100,6 +102,12 @@ async function install(page, server) {
     const live = server.live[id] || {}
     if (live.fail) return route.fulfill({ status: 500, json: { error: 'boom' } })
     return route.fulfill({ json: { session: { ...s, owner_email: ownerOf(server, s) }, role: live.role ?? null, busy: live.busy ?? null } })
+  })
+
+  await page.route('**/api/shares/preview*', (route) => {
+    const sid = new URL(route.request().url()).searchParams.get('sessionId')
+    server.calls.push(`GET /api/shares/preview ${sid}`)
+    return route.fulfill({ json: server.previews[sid] || { dataSources: [], requiresAcknowledgment: false, sharedToolPayloads: 'author_only' } })
   })
 
   await page.route(/\/api\/projects(\/[^?]*)?(\?.*)?$/, async (route) => {
@@ -194,10 +202,12 @@ async function install(page, server) {
     if (sub === 'sessions') {
       if (method === 'GET') return json({ sessions: server.sessions.filter((s) => s.project_id === p.id).map((s) => ({ id: s.id, title: s.title, model: s.model, owner_email: ownerOf(server, s), created_at: s.created_at, updated_at: s.updated_at })) })
       if (method === 'POST') {
-        const sid = JSON.parse(req.postData()).sessionId
+        const { sessionId: sid, acknowledge } = JSON.parse(req.postData())
         const s = server.sessions.find((x) => x.id === sid)
         if (!s) return fail(404, 'session_not_found')
         if (s.ephemeral) return fail(400, 'ephemeral_in_project')
+        const held = server.previews[sid]
+        if (held?.requiresAcknowledgment && acknowledge !== true) return json({ error: 'acknowledgment_required', dataSources: held.dataSources }, 409)
         s.project_id = p.id
         return json({ ok: true })
       }
@@ -682,6 +692,72 @@ test('AC5: project chats sit under their project; new chat in a project sends it
   await sendPrompt(page, 'secret')
   await expect.poll(() => page.evaluate(() => window.__payloads.length)).toBe(2)
   expect((await page.evaluate(() => window.__payloads))[1]).not.toHaveProperty('projectId')
+  await ctx.close()
+})
+
+test('SH1 (D84): moving a chat that holds governed data asks for an acknowledgment first; one without data moves at once', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    const p = s.addProject({ name: 'Alpha' })
+    const withData = s.session({ title: 'Sales analysis' })
+    s.session({ title: 'Plain chat' })
+    s.previews[withData.id] = {
+      requiresAcknowledgment: true,
+      sharedToolPayloads: 'author_only',
+      dataSources: [
+        { kind: 'uc-table', label: 'main.sales.orders', obo: true, count: 3 },
+        { kind: 'web', label: 'example.com', obo: false, count: 1 },
+      ],
+    }
+    return p
+  })
+  const alpha = server.projects[0]
+  await go(page, baseURL, '/chat')
+  const nav = page.getByRole('navigation', { name: 'Conversations' })
+
+  // a chat without governed data: one click, no review step
+  await nav.locator('li', { hasText: 'Plain chat' }).hover()
+  await nav.getByRole('button', { name: 'Move “Plain chat” to a project' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Alpha' }).click()
+  await expect.poll(() => server.sessions.find((s) => s.title === 'Plain chat').project_id).toBe(alpha.id)
+
+  // a chat with governed data: the review names the data, the move waits for the checkbox
+  const sales = server.sessions.find((s) => s.title === 'Sales analysis')
+  await nav.locator('li', { hasText: 'Sales analysis' }).hover()
+  await nav.getByRole('button', { name: 'Move “Sales analysis” to a project' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Alpha' }).click()
+  const review = dialog.locator('[data-move-review]')
+  await expect(review).toBeVisible()
+  await expect(review.getByText('main.sales.orders')).toBeVisible()
+  await expect(review.getByText('Table', { exact: true })).toBeVisible()
+  await expect(review.getByText('The raw results behind each answer stay visible only to the person who ran it.')).toBeVisible()
+  const confirm = review.getByRole('button', { name: 'Move chat' })
+  await expect(confirm).toBeDisabled()
+  expect(sales.project_id).toBeNull()
+  // the review step is part of the keyboard path and passes axe (the checkbox is named, the dialog stays modal)
+  const axe = await new AxeBuilder({ page }).include('[role=dialog]').withTags(AXE_TAGS).analyze()
+  expect(axe.violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => `${v.id}: ${v.nodes[0].html}`)).toEqual([])
+  await review.getByRole('checkbox', { name: /everyone in the project will see this data/ }).check()
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
+  await expect.poll(() => server.sessions.find((s) => s.title === 'Sales analysis').project_id).toBe(alpha.id)
+  expect(server.calls).toContain(`GET /api/shares/preview ${sales.id}`)
+  await ctx.close()
+})
+
+test('SH1 (D84): sharing turned off by the admin is said in words, with the next step', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    s.addProject({ name: 'Alpha' })
+    s.session({ title: 'Personal note' })
+  })
+  server.refuse((m, p) => m === 'POST' && p.endsWith('/sessions'), 403, 'sharing_disabled')
+  await go(page, baseURL, '/chat')
+  const nav = page.getByRole('navigation', { name: 'Conversations' })
+  await nav.locator('li', { hasText: 'Personal note' }).hover()
+  await nav.getByRole('button', { name: 'Move “Personal note” to a project' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Alpha' }).click()
+  await expect(page.getByRole('alert')).toContainText('Sharing in projects is turned off by your administrator.')
+  await expect(page.getByRole('alert')).toContainText('Ask an administrator to turn it on.')
   await ctx.close()
 })
 

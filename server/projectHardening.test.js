@@ -452,6 +452,7 @@ test('AC5: GET /api/shares/preview lists the sources of the caller\'s own chat, 
   const r = await call('GET', `/api/shares/preview?sessionId=${s}`, A)
   assert.equal(r.status, 200)
   assert.equal(r.body.requiresAcknowledgment, true)
+  assert.equal(r.body.sharedToolPayloads, 'author_only', 'the wording of the dialog depends on the admin policy')
   assert.equal(r.body.dataSources[0].kind, 'uc-table')
   assert.equal(r.body.dataSources[0].label, 'main.sales.vendas')
   assert.equal(r.body.dataSources[0].obo, true)

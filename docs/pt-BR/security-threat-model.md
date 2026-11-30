@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=62358f29da5da3a6dc5a0f5541f7b7e01a625db9 status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=808fcd5e864887a1f9ad5bf2704a8e6f7b9f204c status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -153,6 +153,13 @@ por outra pessoa. Projetos abrem a primeira fronteira entre usuários:
   limite de tempo (1,5 s) e o texto dos arquivos é limitado por `PROJECT_CONTEXT_FILES_MAX_TOKENS`.
 - *Arquivos de projeto* guardam só o texto extraído (sem bytes, sem caminho de
   armazenamento): o nome é reduzido ao último segmento, sem `/`, `\` ou controle.
+- *Desclassificação de dados obtidos com o token de outro membro, e o endurecimento D84* (migração 0020). Um projeto é uma concessão ao vivo: o membro lê tudo nas conversas do projeto, incluindo as respostas, tabelas e gráficos feitos com dados que outro membro buscou com o próprio token. O Unity Catalog audita só a consulta da primeira pessoa, então adicionar um membro desclassifica esses dados para ele. Nenhum mecanismo impede isso e ainda permite compartilhar; os controles são consentimento, minimização, escopo, rastreabilidade e uma chave geral:
+  - *Consentimento*: mover uma conversa para um projeto antes lista as fontes de dados que ela contém (`GET /api/shares/preview`, só tipos, nomes e contagens, nunca linhas ou resultados, e só para o criador da conversa) e recusa com 409 `acknowledgment_required` a menos que a requisição traga `acknowledge: true` quando alguma fonte foi obtida com o token de quem chama.
+  - *Minimização*: o payload bruto de uma chamada de ferramenta (`arguments` e `result`) só é devolvido para os turnos que o próprio usuário enviou (`chat_messages.sent_by`; uma linha sem autor é do criador da conversa). É no app de propósito, porque a RLS não consegue esconder uma coluna e o app é o único leitor. A política do admin `sharing.sharedToolPayloads = 'all'` a suspende.
+  - *Escopo*: a conversa Genie é chaveada por (sessão, space, usuário) (`chat_genie_conversations.user_email`, índice único `chat_genie_conversations_user_key`), então o turno de um membro nunca continua a conversa Genie de outro com o próprio token. Uma linha anterior à migração é do criador da conversa. O principal de um membro é resolvido pelo SCIM com o token de quem chama (`server/principal.ts`): desconhecido = 400 `invalid_recipient`, queda do SCIM = 503 `scim_unavailable` (falha fechada) e um token que não pode filtrar o SCIM = aceito como `unverified`.
+  - *Rastreabilidade*: adicionar, alterar e remover um membro e anexar ou desanexar uma conversa gravam linhas `project.*` em `admin_audit` (alvo `project:<id>`, o autor com hash, um usuário como hash e um grupo pelo nome; nunca e-mail ou conteúdo), na própria transação da mutação, pela política `aips_audit_insert` (só essas cinco ações, só alvo de projeto, só quem chama identificado).
+  - *Chave geral*: `app_settings['sharing'].projects = 'off'` recusa um novo membro e a mudança para um projeto com 403 `sharing_disabled`; quem já está no projeto mantém o acesso.
+  - Resíduos: a leitura da trilha de auditoria pelo admin não muda; o fallback `unverified` aceita um principal desconhecido quando o workspace não deixa quem chama filtrar o SCIM; o lock de turno em processo não muda.
 - Provas: `server/isolation.projects.test.js` (SQL cru como o papel do app, sem
   código do app) e a matriz de permissões em `tests/routes/projects.test.mjs`.
 

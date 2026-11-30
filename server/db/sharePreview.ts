@@ -1,0 +1,51 @@
+// The data sources of a chat, read for the disclosure before it is exposed to other people (ui-polish-r3, D84).
+// Used by GET /api/shares/preview and by the "move into a project" acknowledgment (server/db/projects.ts).
+//
+// Reads the answers' `sources` (migration 0018) and, for an answer without them, the NAMES of its tool calls. It never selects a
+// payload (arguments, result), a message body or a row of data: server/dataSources.ts keeps kinds, labels and counts.
+import { withTx } from './pool.ts'
+import type { DbClient, Ident } from './pool.ts'
+import { summarizeDataSources } from '../dataSources.ts'
+import type { DataSource } from '../dataSources.ts'
+import { ownSessionSql } from '../ownerScopedWrites.ts'
+import { readSharingPolicy } from '../sharingPolicy.ts'
+import type { SharingPolicy } from '../sharingPolicy.ts'
+
+type Id = unknown
+
+/**
+ * The data sources of a chat the caller CREATED (and, if it is in a project, is still a member of), or null when it is not his:
+ * a missing chat, another user's chat and a chat of a project he left look the same. `c` is an open transaction as the caller.
+ */
+export async function sessionDataSources(c: DbClient, userEmail: Ident, sessionId: Id): Promise<DataSource[] | null> {
+  const own = await c.query(`SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${ownSessionSql('s', '$2')}`, [sessionId, userEmail])
+  if (!own.rows.length) return null
+  const r = await c.query(
+    `SELECT m.sources,
+            CASE WHEN m.sources IS NULL THEN
+              (SELECT jsonb_agg(jsonb_build_object('name', tc.tool_name, 'label', tc.tool_label) ORDER BY tc.seq)
+                 FROM chat_tool_calls tc WHERE tc.message_id = m.id)
+            END AS tools
+       FROM chat_messages m
+      WHERE m.session_id = $1 AND m.active
+      ORDER BY m.id`,
+    [sessionId]
+  )
+  return summarizeDataSources(r.rows.map((x: { sources: unknown; tools: unknown }) => ({ sources: x.sources as never, tool_calls: x.tools as never })))
+}
+
+export interface SharePreview {
+  dataSources: DataSource[]
+  requiresAcknowledgment: boolean
+  /** The admin policy the dialog's wording depends on: who will see the raw tool payloads of a shared chat. */
+  sharedToolPayloads: SharingPolicy['sharedToolPayloads']
+}
+
+/** The preview of the caller's own chat, or null (404 for the route). */
+export async function previewSession(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<SharePreview | null> {
+  return withTx(userEmail, userToken, async (c) => {
+    const dataSources = await sessionDataSources(c, userEmail, sessionId)
+    if (!dataSources) return null
+    return { dataSources, requiresAcknowledgment: dataSources.some((d) => d.obo), sharedToolPayloads: (await readSharingPolicy(c)).sharedToolPayloads }
+  })
+}

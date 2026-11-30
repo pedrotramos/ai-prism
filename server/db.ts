@@ -31,6 +31,7 @@ type Row = Record<string, any>
 import { migrateUp } from './db/migrate.ts'
 import { principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
+import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
@@ -646,7 +647,8 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.sent_by
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.sent_by,
+            s.user_email AS session_owner
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
      WHERE m.session_id = $1 ORDER BY m.id ASC`,
@@ -654,6 +656,9 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
   )
   const ids = r.rows.map((x: Row) => x.id)
   const toolsByMessage = new Map<unknown, unknown[]>()
+  // D84 (author-only, server/toolPayloads.ts): the raw payload (arguments and result) of a tool call is returned only for the
+  // turns the CALLER sent; the call itself (name, label, status) is still listed.
+  const authorOf = new Map<unknown, string>(r.rows.map((x: Row) => [x.id, authorOfMessage(x)]))
   if (ids.length) {
     const tr = await c.query(
       // MCP Apps: the HTML is never selected here, only whether there is an App, its service and the domains it declared
@@ -662,14 +667,17 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
        FROM chat_tool_calls WHERE message_id = ANY($1) ORDER BY message_id, seq ASC`,
       [ids]
     )
+    const hiddenFor = await payloadHiddenFor(c, userEmail, new Set(tr.rows.map((t: Row) => t.message_id)), authorOf)
     for (const t of tr.rows) {
       const list = toolsByMessage.get(t.message_id) || []
+      const hidden = hiddenFor(t.message_id)
       list.push({
         id: t.call_id,
         name: t.tool_name,
         label: t.tool_label,
-        args: t.arguments,
-        result: t.result,
+        args: hidden ? null : t.arguments,
+        result: hidden ? null : t.result,
+        ...(hidden ? { payloadHidden: true } : {}),
         status: t.status,
         durationMs: t.duration_ms,
         hasUi: t.has_ui === true,
