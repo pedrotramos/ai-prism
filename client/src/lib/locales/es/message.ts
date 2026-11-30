@@ -156,6 +156,8 @@ const catalog: Record<keyof typeof en, string> = {
 
   // fuentes, citas y marcas de incertidumbre
   'message.sources.label': 'Fuentes',
+  'message.sources.prev': 'Fuentes anteriores',
+  'message.sources.next': 'Siguientes fuentes',
   'message.sources.more': '+{count} consultadas',
   'message.sources.consultedNotCited': 'Consultadas, no citadas',
   'message.sourceKind.ucTable': 'Tabla de Unity Catalog',

@@ -374,13 +374,62 @@
 .src-strip {
   margin: 0 0 var(--space-4);
 }
+/* One scroll-snapped row. --src-w sizes a card so that, when there are more than fit, the next one shows
+ * about a third: 3 cards + 1/3 + 3 gaps = 100%, so a card is (100% - 3 gaps) * 0.3. */
 .src-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  --src-gap: var(--space-2);
+  --src-w: calc((100% - 2 * var(--src-gap)) / 3);
+  display: flex;
+  gap: var(--src-gap);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
 }
-.src-cards + .src-more,
-.src-more + .src-cards {
+.src-cards::-webkit-scrollbar {
+  display: none;
+}
+.src-cards[data-count='4+'] {
+  --src-w: calc((100% - 3 * var(--src-gap)) * 0.3);
+}
+.src-item {
+  flex: 0 0 var(--src-w);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+/* The buttons live in their own row above the cards, so they never cover card text. */
+.src-nav-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+.src-nav {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--text);
+  transition: background-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+.src-nav:hover {
+  background: var(--surface-3);
+}
+@media (pointer: coarse) {
+  .src-nav {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+.src-nav[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.src-carousel + .src-more,
+.src-more + .src-carousel {
   margin-top: var(--space-2);
 }
 .src-strip .pop-wrap {
@@ -457,18 +506,21 @@
   background: var(--surface-3);
   color: var(--text);
 }
-@media (max-width: 760px) {
-  .src-cards {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: 74%;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
-  }
-  .src-cards > * {
-    scroll-snap-align: start;
-  }
+/* narrower carousel (data-fit is set from its own width): fewer full cards, still a third of the next one */
+.src-cards[data-fit='2'] {
+  --src-w: calc((100% - var(--src-gap)) / 2);
+}
+.src-cards[data-fit='2'][data-count='3'],
+.src-cards[data-fit='2'][data-count='4+'] {
+  --src-w: calc((100% - 2 * var(--src-gap)) * 0.4286);
+}
+.src-cards[data-fit='1'] {
+  --src-w: 100%;
+}
+.src-cards[data-fit='1'][data-count='2'],
+.src-cards[data-fit='1'][data-count='3'],
+.src-cards[data-fit='1'][data-count='4+'] {
+  --src-w: calc((100% - var(--src-gap)) * 0.75);
 }
 
 .cite-chip {
