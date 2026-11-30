@@ -107,7 +107,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
 
       <div className="w-full max-w-5xl mx-auto px-4 md:px-8 py-6 md:py-8 space-y-5">
         <div>
-          <h1 id={titleId} tabIndex={-1} className="text-heading font-bold text-[var(--text)] outline-none">
+          <h1 id={titleId} tabIndex={-1} className="text-heading font-bold text-[var(--text)]">
             {t('artifacts.title')}
           </h1>
           <p className="text-body text-[var(--muted)]">{t('artifacts.intro')}</p>
