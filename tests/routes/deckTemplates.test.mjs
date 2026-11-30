@@ -381,3 +381,71 @@ test('a non-admin owner of a global DS may also replace its assets and delete it
   assert.equal((await call('DELETE', `/api/deck-templates/${id}`, OWNER)).status, 200)
   assert.equal(await rowOf(id), undefined)
 })
+
+test('a non-admin owner deleting a default global DS clears and audits that default', { skip: SKIP }, async () => {
+  const id = await newDs(OWNER, 'global-owner-default')
+  await q(`UPDATE deck_templates SET scope = 'global' WHERE id = $1`, [id])
+  assert.equal((await setDefault(ADMIN, id)).status, 200)
+
+  assert.equal((await call('DELETE', `/api/deck-templates/${id}`, OWNER)).status, 200)
+
+  const stored = await q(`SELECT value FROM app_settings WHERE key = 'default_deck_template_id'`)
+  const audit = await q(
+    `SELECT details FROM admin_audit
+     WHERE action = 'template.default' AND target = 'app_settings'
+       AND details @> $1::jsonb`,
+    [JSON.stringify({ because: `deck_template:${id}` })],
+  )
+  assert.deepEqual([stored.length, audit.length], [0, 1])
+})
+
+test('concurrent default assignment and deletion do not deadlock into an HTTP 500', { skip: SKIP }, async () => {
+  const g = await publish('default-delete-race')
+  assert.equal((await setDefault(ADMIN, g)).status, 200)
+  const lockA = 28473
+  const lockB = 442
+  await q(`CREATE OR REPLACE FUNCTION ai_prism.p4_test_pause_default() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.key = 'default_deck_template_id' THEN PERFORM pg_advisory_xact_lock(${lockA}, ${lockB}); END IF;
+      RETURN NEW;
+    END
+  $$`)
+  await q(`CREATE TRIGGER p4_test_pause_default AFTER INSERT OR UPDATE ON ai_prism.app_settings
+    FOR EACH ROW EXECUTE FUNCTION ai_prism.p4_test_pause_default()`)
+  await raw.query('SELECT pg_advisory_lock($1, $2)', [lockA, lockB])
+
+  let setting
+  let deletion
+  const waitFor = async (predicate, description) => {
+    const deadline = Date.now() + 5_000
+    while (Date.now() < deadline) {
+      if (await predicate()) return
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    throw new Error(`timed out waiting for ${description}`)
+  }
+  try {
+    setting = setDefault(ADMIN, g)
+    await waitFor(
+      async () => (await q(`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND usename = $1 AND wait_event_type = 'Lock'
+          AND query ILIKE '%INSERT INTO app_settings%' LIMIT 1`, [APP_ROLE])).length > 0,
+      'the default upsert to pause after locking app_settings',
+    )
+    deletion = call('DELETE', `/api/deck-templates/${g}`, ADMIN)
+    await waitFor(
+      async () => (await q(`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND usename = $1 AND wait_event_type = 'Lock'
+          AND query ILIKE '%DELETE FROM app_settings%' LIMIT 1`, [APP_ROLE])).length > 0,
+      'the deletion cleanup to wait on app_settings while holding the design-system row',
+    )
+  } finally {
+    await raw.query('SELECT pg_advisory_unlock($1, $2)', [lockA, lockB])
+    await Promise.allSettled([setting, deletion].filter(Boolean))
+    await q(`DROP TRIGGER IF EXISTS p4_test_pause_default ON ai_prism.app_settings`)
+    await q(`DROP FUNCTION IF EXISTS ai_prism.p4_test_pause_default()`)
+  }
+
+  const [setResult, deleteResult] = await Promise.all([setting, deletion])
+  assert.deepEqual([setResult.status, deleteResult.status], [200, 200], `delete response: ${JSON.stringify(deleteResult.body)}`)
+})
