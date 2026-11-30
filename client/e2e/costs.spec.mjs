@@ -350,3 +350,16 @@ test('footer shows the running build and the cost tag; the AI estimate and the u
   }
   await ctx.close()
 })
+
+test('the untagged-Lakebase caveat is hidden only when Lakebase is identified (project or instance)', async ({ browser, baseURL }) => {
+  for (const [lakebase, shown] of [['tag', true], ['project', false], ['instance', false]]) {
+    const { ctx, page } = await open(browser)
+    await routeCosts(page)
+    await page.route('**/api/costs/meta', (route) => route.fulfill({ json: { ...META, lakebase } }))
+    await page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+    const main = page.getByRole('main')
+    await expect(main.getByTestId('costs-footer')).toBeVisible()
+    await expect(main.getByText('untagged Lakebase is excluded', { exact: false })).toHaveCount(shown ? 1 : 0)
+    await ctx.close()
+  }
+})

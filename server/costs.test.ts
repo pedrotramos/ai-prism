@@ -365,3 +365,47 @@ test('lakebase: Autoscaling project attribution is scoped to this workspace and 
   assert.ok(!q.statement.includes(workspaceId))
   assert.ok(!q.statement.includes(projectId))
 })
+
+// The infra WHERE as a list of top-level conjuncts (parenthesis depth 0), to check the
+// precedence the warehouse will apply without executing Spark SQL.
+function topLevelConjuncts(where: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let cur = ''
+  const tokens = where.split(/(\(|\)|\bAND\b)/)
+  for (const t of tokens) {
+    if (t === '(') depth++
+    if (t === ')') depth--
+    if (t === 'AND' && depth === 0) {
+      out.push(cur.trim())
+      cur = ''
+    } else cur += t
+  }
+  out.push(cur.trim())
+  return out
+}
+
+test('infra WHERE: the workspace filter is a top-level AND around the whole OR group (tag, app, instance, project)', () => {
+  const scope = costScope({ DATABRICKS_WORKSPACE_ID: '1', AI_PRISM_LAKEBASE_PROJECT_ID: 'uid-1', AI_PRISM_LAKEBASE_INSTANCE_ID: 'inst-1' })
+  const sql = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, scope).statement
+  const infra = sql.slice(sql.indexOf('infra AS ('), sql.indexOf('\nSELECT'))
+  const where = infra.slice(infra.indexOf('WHERE')).replace(/\n\)\s*$/, '')
+  const conj = topLevelConjuncts(where.replace(/^WHERE\s+/, ''))
+  assert.ok(conj.some((c) => /^u\.workspace_id = :workspace_id$/.test(c)), JSON.stringify(conj))
+  const group = conj.find((c) => c.startsWith('('))!
+  for (const arm of ['custom_tags', 'app_name = :app_name', 'database_instance_id = :db_instance', 'project_id = :lakebase_project_id']) {
+    assert.ok(group.includes(arm), arm)
+  }
+  assert.ok(!conj.some((c) => /project_id|database_instance_id|custom_tags/.test(c) && !c.startsWith('(')), 'no attribution arm outside the OR group')
+  assert.equal(scope.lakebase, 'project')
+  // without a workspace id the filter is left out rather than bound to NULL
+  const noWs = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, costScope({})).statement
+  assert.ok(!noWs.includes('workspace_id'))
+  assert.equal(costScope({ DATABRICKS_WORKSPACE_ID: "1' OR 1=1" }).workspaceId, null)
+})
+
+test('lakebase scope: project beats instance beats tag-only', () => {
+  assert.equal(costScope({}).lakebase, 'tag')
+  assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i' }).lakebase, 'instance')
+  assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i', AI_PRISM_LAKEBASE_PROJECT_ID: 'p' }).lakebase, 'project')
+})

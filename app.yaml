@@ -97,7 +97,8 @@ env:
   # wrapper, fica o padrão abaixo (só a tag embutida).
   # Optional: a distinct cost-tag value per installation (preview vs live), default =
   # the app name. Also AI_PRISM_LAKEBASE_INSTANCE_ID to attribute untagged Lakebase
-  # compute by instance id. See docs/tags.md.
+  # compute by instance id (Provisioned), or AI_PRISM_LAKEBASE_PROJECT_ID (project UID,
+  # Autoscaling; otherwise resolved at runtime from PG_ENDPOINT). See docs/tags.md.
   # - name: AI_PRISM_COST_TAG
   #   value: 'ai-prism-preview'
   - name: AI_PRISM_RESOURCE_TAGS

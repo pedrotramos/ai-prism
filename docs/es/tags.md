@@ -113,14 +113,28 @@ etiqueta de costo y el build en ejecución (versión y commit, de `AI_PRISM_COMM
 
 ### Atribución de Lakebase
 
-El compute de Lakebase solo se cuenta cuando sus filas de facturación llevan la etiqueta de costo:
-etiqueta el proyecto Lakebase y sus branches con `ai_prism_app=<etiqueta de costo>` (cambio de
-infraestructura que hace el operador, no la app). Como alternativa, define
-`AI_PRISM_LAKEBASE_INSTANCE_ID` con el id de la instancia y la página también compara
-`usage_metadata.database_instance_id`. Sin ninguno, el Lakebase sin etiqueta queda **excluido** y la
-página lo indica. La parte de IA es siempre una **estimación a precio de lista** (la parte de la app
-en los tokens de cada endpoint ese día × el costo de lista del endpoint; los descuentos de la
-factura no se aplican).
+`system.billing.usage` abarca toda la cuenta, así que cada fila de infraestructura se restringe
+primero a este workspace (`workspace_id` = `DATABRICKS_WORKSPACE_ID` de la app). Dentro del
+workspace, una fila cuenta si lleva la etiqueta de costo, es la propia app o es compute/storage de
+Lakebase que la página puede identificar:
+
+- **Proyectos Autoscaling** (`projects/<nombre>/branches/...`): las filas de facturación traen el
+  **UID** del proyecto en `usage_metadata.project_id` (no el nombre; `database_instance_id` viene
+  vacío) y las filas del proyecto suelen no tener etiqueta. La página compara el UID. Se lee, en este
+  orden, de `AI_PRISM_LAKEBASE_PROJECT_ID` (escríbelo en el despliegue) o, en runtime, de
+  `GET /api/2.0/postgres/projects/<nombre>` (`uid`) con el service principal de la app, donde
+  `<nombre>` sale del `PG_ENDPOINT` que inyecta el recurso `lakebase`; el resultado queda en caché.
+  Se cuenta el proyecto completo (todas sus branches).
+- **Instancias Provisioned**: define `AI_PRISM_LAKEBASE_INSTANCE_ID` con el id de la instancia
+  (`usage_metadata.database_instance_id`).
+- O etiqueta el proyecto y las branches con `ai_prism_app=<etiqueta de costo>` (cambio de
+  infraestructura que hace el operador).
+
+Si nada de esto identifica el Lakebase, el Lakebase sin etiqueta queda **excluido** y la página lo
+indica; el aviso solo desaparece cuando el UID del proyecto o el id de la instancia está realmente
+en uso (una búsqueda de UID fallida mantiene el aviso). La parte de IA es siempre una **estimación a
+precio de lista** (la parte de la app en los tokens de cada endpoint ese día × el costo de lista del
+endpoint; los descuentos de la factura no se aplican).
 
 ## Leer el costo desde las system tables
 

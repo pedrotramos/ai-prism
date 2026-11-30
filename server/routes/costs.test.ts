@@ -32,9 +32,9 @@ function fakeRequireAdmin(req: Request, res: Response, next: NextFunction) {
   res.status(403).json({ error: 'admin_required', code: 'admin_required' })
 }
 
-async function serve({ exec, env = {} }: { exec?: Exec; env?: Record<string, string> } = {}) {
+async function serve({ exec, env = {}, resolveLakebase }: { exec?: Exec; env?: Record<string, string>; resolveLakebase?: () => Promise<string | null> } = {}) {
   const app = express()
-  registerCostRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, exec, env, now: () => new Date('2026-11-18T12:00:00Z') })
+  registerCostRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, exec, env, resolveLakebase, now: () => new Date('2026-11-18T12:00:00Z') })
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -172,7 +172,36 @@ test('meta: build commit, the per-install cost tag and the lakebase scope come f
     const body = await (await s.get('/api/costs/meta')).json()
     assert.equal(body.build.commit, 'abc1234')
     assert.equal(body.costTag, 'ai-prism-preview')
-    assert.equal(body.lakebase, 'tag+instance')
+    assert.equal(body.lakebase, 'instance')
+  } finally {
+    await s.close()
+  }
+})
+
+test('meta: lakebase is "project" only when the project UID is actually identified (env or resolved), never from a mere instance-less config', async () => {
+  const a = await serve({ env: { AI_PRISM_LAKEBASE_PROJECT_ID: 'f907969c-f838-48f8-9fc9-d55ce45019a6' } })
+  const b = await serve({ resolveLakebase: async () => 'uid-resolved-1' })
+  const c = await serve({ resolveLakebase: async () => null })
+  try {
+    assert.equal((await (await a.get('/api/costs/meta')).json()).lakebase, 'project')
+    assert.equal((await (await b.get('/api/costs/meta')).json()).lakebase, 'project')
+    assert.equal((await (await c.get('/api/costs/meta')).json()).lakebase, 'tag', 'lookup failed: the caveat must stay')
+  } finally {
+    await a.close()
+    await b.close()
+    await c.close()
+  }
+})
+
+test('costs: the resolved project UID reaches the statement as a bound parameter, with the workspace', async () => {
+  const calls: ExecCall[] = []
+  const s = await serve({ exec: okExec(calls), env: { DATABRICKS_WORKSPACE_ID: '123' }, resolveLakebase: async () => 'uid-resolved-1' })
+  try {
+    await s.get('/api/costs?by=resource&from=2026-10-01&to=2026-10-31')
+    const params = calls[0]!.parameters as { name: string; value: string }[]
+    assert.equal(params.find((p) => p.name === 'lakebase_project_id')?.value, 'uid-resolved-1')
+    assert.equal(params.find((p) => p.name === 'workspace_id')?.value, '123')
+    assert.ok(!calls[0]!.statement.includes('uid-resolved-1'))
   } finally {
     await s.close()
   }

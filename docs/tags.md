@@ -106,13 +106,27 @@ and the running build (version and commit, from `AI_PRISM_COMMIT`).
 
 ### Lakebase attribution
 
-Lakebase compute is counted only when its billing rows carry the cost tag: tag the Lakebase
-project and its branches with `ai_prism_app=<cost tag>` (an infrastructure change made by the
-operator, not by the app). Alternatively set `AI_PRISM_LAKEBASE_INSTANCE_ID` to the database
-instance id and the Costs page also matches `usage_metadata.database_instance_id`. Without either,
-untagged Lakebase is **excluded** and the page says so. The AI part is always an **estimate at
-list price** (the app's share of each endpoint's tokens that day × the endpoint's list-price
-cost; invoice discounts are not applied).
+`system.billing.usage` is account-wide, so every infrastructure row is first restricted to this
+workspace (`workspace_id` = the app's `DATABRICKS_WORKSPACE_ID`). Inside the workspace a row counts
+when it carries the cost tag, is the app itself, or is Lakebase compute/storage the page can
+identify:
+
+- **Autoscaling projects** (`projects/<name>/branches/...`): billing rows carry the project **UID**
+  in `usage_metadata.project_id` (not the name, and `database_instance_id` is empty), and the
+  project rows are usually untagged. The page matches the UID. It is read, in this order, from
+  `AI_PRISM_LAKEBASE_PROJECT_ID` (write it at deploy) or, at runtime, from
+  `GET /api/2.0/postgres/projects/<name>` (`uid`) with the app's service principal, where `<name>`
+  comes from the `PG_ENDPOINT` the `lakebase` resource injects; the result is cached. The whole
+  project is counted (all its branches).
+- **Provisioned instances**: set `AI_PRISM_LAKEBASE_INSTANCE_ID` to the instance id
+  (`usage_metadata.database_instance_id`).
+- Alternatively tag the project and branches with `ai_prism_app=<cost tag>` (an infrastructure
+  change by the operator).
+
+When none of these identifies the Lakebase, untagged Lakebase is **excluded** and the page says
+so; the note is hidden only when the project UID or the instance id is actually in effect (a failed
+UID lookup keeps it). The AI part is always an **estimate at list price** (the app's share of each
+endpoint's tokens that day × the endpoint's list-price cost; invoice discounts are not applied).
 
 ## Reading the cost from the system tables
 

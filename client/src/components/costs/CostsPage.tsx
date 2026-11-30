@@ -276,7 +276,7 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
                 <p className="mt-1 text-body text-[var(--muted)] max-w-3xl">{t('costs.subtitle')}</p>
                 <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lag')}</p>
                 <p className="mt-1 text-label text-[var(--faint)]">{t('costs.estimateNote')}</p>
-                {meta?.lakebase !== 'tag+instance' && <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lakebaseTagOnly')}</p>}
+                {(meta?.lakebase ?? 'tag') === 'tag' && <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lakebaseTagOnly')}</p>}
               </div>
 
               <fieldset className="flex flex-wrap items-end gap-3 min-w-0">
