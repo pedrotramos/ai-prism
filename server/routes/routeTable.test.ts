@@ -39,6 +39,7 @@ function routeLines() {
 // every route, sorted; the chain shows auth/requireAdmin/upload guards per route
 const EXPECTED_ROUTES = [
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
+  'DELETE /api/admin/uc-skills/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admins/:principal [auth,requireAdmin,<anonymous>]',
   'DELETE /api/agents/:id [auth,<anonymous>]',
   'DELETE /api/deck-templates/:id [auth,<anonymous>]',
@@ -62,6 +63,9 @@ const EXPECTED_ROUTES = [
   'GET /api/admin/model-endpoints [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/models/list-rates [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/settings [auth,requireAdmin,<anonymous>]',
+  'GET /api/admin/uc-skills [auth,requireAdmin,<anonymous>]',
+  'GET /api/admin/uc-skills/:id/diff [auth,requireAdmin,<anonymous>]',
+  'GET /api/admin/uc-skills/discover [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/usage/tools [auth,requireAdmin,adminToolUsageHandler]',
   'GET /api/admin/web-search/status [auth,requireAdmin,webSearchStatusHandler]',
   'GET /api/admins [auth,requireAdmin,<anonymous>]',
@@ -125,6 +129,8 @@ const EXPECTED_ROUTES = [
   'POST /api/admin/agents/:id/reject [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'POST /api/admin/agents/:id/revoke [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'POST /api/admin/mcp-catalog/inspect [auth,requireAdmin,<anonymous>]',
+  'POST /api/admin/uc-skills/release [auth,requireAdmin,<anonymous>]',
+  'POST /api/admin/uc-skills/resync [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/web-search/verify [auth,requireAdmin,webSearchVerifyHandler]',
   'POST /api/admins [auth,requireAdmin,<anonymous>]',
   'POST /api/agents [auth,<anonymous>]',
@@ -166,6 +172,7 @@ const EXPECTED_ROUTES = [
   'PUT /api/admin/settings [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/tool-policy/:key [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/tool-prices/:key [auth,requireAdmin,adminToolPriceHandler]',
+  'PUT /api/admin/uc-skills/sources [auth,requireAdmin,<anonymous>]',
   'PUT /api/image-models/selected [auth,<anonymous>]',
   'PUT /api/skills/:id [auth,<anonymous>]',
 ]
