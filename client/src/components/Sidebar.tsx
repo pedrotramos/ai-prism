@@ -133,6 +133,9 @@ interface SidebarProps {
   projects?: SidebarProject[]
   onOpenProjects?: () => void
   projectsActive: boolean
+  /** the Artifacts tab (SH3): every deck, spreadsheet, document and image of the caller */
+  onOpenArtifacts?: () => void
+  artifactsActive?: boolean
   onNewChatInProject?: (id: number) => void
   onProjectsChanged?: () => void | Promise<void>
   onOpenSettings?: () => void
@@ -169,6 +172,8 @@ export default function Sidebar({
   projects = [],
   onOpenProjects,
   projectsActive,
+  onOpenArtifacts,
+  artifactsActive = false,
   onNewChatInProject,
   onProjectsChanged,
   onOpenSettings,
@@ -532,6 +537,18 @@ export default function Sidebar({
               <Icon.Folder size={18} />
             </button>
           )}
+          {onOpenArtifacts && (
+            <button
+              type="button"
+              onClick={onOpenArtifacts}
+              className={railBtn}
+              aria-label={t('artifacts.nav')}
+              title={t('artifacts.nav')}
+              aria-current={artifactsActive ? 'page' : undefined}
+            >
+              <Icon.Layers size={18} />
+            </button>
+          )}
           {onOpenAgents && (
             <button
               type="button"
@@ -661,6 +678,11 @@ export default function Sidebar({
             {onOpenProjects && (
               <button type="button" onClick={go(onOpenProjects)} aria-current={projectsActive ? 'page' : undefined} className={navItem(projectsActive)}>
                 <Icon.Folder size={17} /> {t('projects.nav')}
+              </button>
+            )}
+            {onOpenArtifacts && (
+              <button type="button" onClick={go(onOpenArtifacts)} aria-current={artifactsActive ? 'page' : undefined} className={navItem(artifactsActive)}>
+                <Icon.Layers size={17} /> {t('artifacts.nav')}
               </button>
             )}
             {onOpenAgents && (

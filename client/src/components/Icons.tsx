@@ -206,6 +206,9 @@ export const Eraser = (p: IconProps) => (
 export const Eye = (p: IconProps) => (
   <svg {...s(p)}><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" /><circle cx="12" cy="12" r="3" /></svg>
 )
+export const Layers = (p: IconProps) => (
+  <svg {...s(p)}><path d="m12 2 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 17 9 5 9-5" /></svg>
+)
 export const Folder = (p: IconProps) => (
   <svg {...s(p)}><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>
 )

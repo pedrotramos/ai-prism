@@ -1,0 +1,299 @@
+// The Artifacts tab (ui-polish-r3 SH3, design P3). /api/artifacts is answered with page.route (no backend): the mock keeps the list,
+// answers like the real route (scope, kind, q, keyset cursor) and can be told to refuse the next call, so the filter, load-more,
+// delete and failure paths are real UI paths. Keyboard, axe (desktop and mobile, dark), the three languages, and the screenshots
+// for the PR (EVIDENCE_DIR) are taken here.
+import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import fs from 'node:fs'
+import path from 'node:path'
+import { newVariantContext, SCREENS, loadFixtures } from './lib.mjs'
+
+const { ids } = loadFixtures()
+const DESKTOP = { theme: 'dark', mobile: false }
+const MOBILE = { theme: 'dark', mobile: true }
+const EVIDENCE = process.env.EVIDENCE_DIR || ''
+const shot = async (page, name) => {
+  if (!EVIDENCE) return
+  fs.mkdirSync(EVIDENCE, { recursive: true })
+  await page.screenshot({ path: path.join(EVIDENCE, `${name}.png`) })
+}
+
+const ME = 'e2e-user@example.com'
+const at = (n) => new Date(Date.now() - n * 3600_000).toISOString()
+const row = (kind, id, title, hours, over = {}) => ({ kind, id: String(id), title, updatedAt: at(hours), updatedBy: null, sessionId: String(ids.s1), projectId: null, share: null, readOnly: false, owner: ME, ...over })
+const MINE = [
+  row('deck', 11, 'Q3 revenue review', 1, { updatedBy: 'maria.souza@example.com' }),
+  row('spreadsheet', 12, 'Churn by cohort', 5),
+  row('document', 13, 'Onboarding runbook', 30),
+  row('image', 14, 'A fox reading a map', 50),
+  row('deck', 15, 'Board update, November', 100),
+  row('document', 16, 'Pricing FAQ', 200),
+]
+const PROJECTS = [
+  row('deck', 21, 'Launch plan', 2, { projectId: '3', owner: 'ana.lima@example.com', readOnly: true, sessionId: '9' }),
+  row('spreadsheet', 22, 'Budget 2027', 6, { projectId: '3' }),
+]
+
+function makeServer({ mine = MINE, projects = PROJECTS, page: pageSize = 24 } = {}) {
+  const server = { mine: [...mine], projects: [...projects], calls: [], deletes: [], fail: null, deleteFail: null, delay: 0 }
+  server.install = async (page) => {
+    await page.route('**/api/artifacts**', async (route) => {
+      const req = route.request()
+      const url = new URL(req.url())
+      if (req.method() === 'DELETE') {
+        const [, , , kind, id] = url.pathname.split('/')
+        server.deletes.push(`${kind}/${id}`)
+        if (server.deleteFail) return route.fulfill({ status: server.deleteFail.status, json: { error: server.deleteFail.error } })
+        for (const k of ['mine', 'projects']) server[k] = server[k].filter((i) => !(i.kind === kind && i.id === id))
+        return route.fulfill({ status: 204, body: '' })
+      }
+      server.calls.push(url.search)
+      if (server.delay) await new Promise((r) => setTimeout(r, server.delay))
+      if (server.fail) {
+        const f = server.fail
+        server.fail = null
+        return route.fulfill({ status: f.status, json: { error: f.error } })
+      }
+      const q = url.searchParams
+      let items = server[q.get('scope') === 'projects' ? 'projects' : 'mine']
+      if (q.get('kind')) items = items.filter((i) => i.kind === q.get('kind'))
+      if (q.get('q')) items = items.filter((i) => i.title.toLowerCase().includes(q.get('q').toLowerCase()))
+      const start = q.get('cursor') ? Number(Buffer.from(q.get('cursor'), 'base64url').toString()) : 0
+      const size = Math.min(Number(q.get('limit') || 30), pageSize)
+      const slice = items.slice(start, start + size)
+      const next = start + size < items.length ? Buffer.from(String(start + size)).toString('base64url') : null
+      return route.fulfill({ json: { items: slice, nextCursor: next } })
+    })
+    // image thumbnails: a 1x1 png, so the card shows an image without a backend
+    await page.route('**/api/images/*', (route) =>
+      route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==', 'base64') })
+    )
+  }
+  return server
+}
+
+async function open(browser, baseURL, server, variant = DESKTOP) {
+  const ctx = await newVariantContext(browser, variant)
+  const page = await ctx.newPage()
+  await server.install(page)
+  await SCREENS.welcome(page, baseURL, ids)
+  return { ctx, page }
+}
+async function goToTab(page) {
+  const nav = page.getByRole('button', { name: 'Artifacts', exact: true })
+  await nav.click()
+  await expect(page.getByRole('heading', { name: 'Artifacts', level: 1 })).toBeVisible()
+  await expect(page).toHaveURL(/#\/artifacts$/)
+}
+const cards = (page) => page.getByRole('list', { name: 'Artifacts' }).getByRole('listitem')
+
+test('the sidebar entry opens the tab: heading, scope and type filters, one card per artifact, newest first', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await expect(cards(page)).toHaveCount(6)
+  await expect(cards(page).first()).toContainText('Q3 revenue review')
+  await expect(cards(page).first()).toContainText('Decks')
+  await expect(cards(page).first()).toContainText('edited by maria.souza')
+  await expect(page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Mine' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  expect(server.calls[0]).toContain('scope=mine')
+  await page.waitForTimeout(400)
+  await shot(page, 'after-desktop-list')
+  await ctx.close()
+})
+
+test('type chips and the title search narrow the list on the server (kind and q reach the query, debounced)', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await page.getByRole('button', { name: 'Spreadsheets' }).click()
+  await expect(cards(page)).toHaveCount(1)
+  await expect(cards(page).first()).toContainText('Churn by cohort')
+  expect(server.calls.at(-1)).toContain('kind=spreadsheet')
+  await page.getByRole('button', { name: 'All', exact: true }).click()
+  await expect(cards(page)).toHaveCount(6)
+  const before = server.calls.length
+  await page.getByRole('searchbox', { name: 'Search artifacts by title' }).pressSequentially('runbook', { delay: 30 })
+  await expect(cards(page)).toHaveCount(1)
+  expect(server.calls.length - before).toBeLessThanOrEqual(2) // typed 7 characters: debounced, not one request per key
+  expect(server.calls.at(-1)).toContain('q=runbook')
+  await page.getByRole('searchbox').fill('zzz')
+  await expect(page.getByText('No artifact matches these filters.')).toBeVisible()
+  await ctx.close()
+})
+
+test('scope Projects shows the project chats\' artifacts; another member\'s is View only, shows its project, and has no delete', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Projects' }).click()
+  await expect(cards(page)).toHaveCount(2)
+  const other = cards(page).filter({ hasText: 'Launch plan' })
+  await expect(other).toContainText('View only')
+  await expect(other).toContainText('by ana.lima')
+  await expect(other.getByRole('button', { name: /^Delete/ })).toHaveCount(0)
+  await expect(cards(page).filter({ hasText: 'Budget 2027' }).getByRole('button', { name: /^Delete/ })).toHaveCount(1)
+  await ctx.close()
+})
+
+test('Load more follows the server cursor, adds the next page once, and goes away at the end', async ({ browser, baseURL }) => {
+  const many = Array.from({ length: 30 }, (_, i) => row('document', 100 + i, `Doc ${String(i).padStart(2, '0')}`, i + 1))
+  const server = makeServer({ mine: many, page: 24 })
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await expect(cards(page)).toHaveCount(24)
+  await page.getByRole('button', { name: 'Load more' }).click()
+  await expect(cards(page)).toHaveCount(30)
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0)
+  expect(server.calls.at(-1)).toContain('cursor=')
+  await ctx.close()
+})
+
+test('states: loading skeleton, empty (with a way forward), and a failed list with Try again', async ({ browser, baseURL }) => {
+  const server = makeServer({ mine: [] })
+  server.delay = 700
+  const { ctx, page } = await open(browser, baseURL, server)
+  await page.getByRole('button', { name: 'Artifacts', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Loading artifacts' })).toBeVisible()
+  await expect(page.getByText('No artifacts yet')).toBeVisible()
+  await shot(page, 'after-desktop-empty')
+  await expect(page.getByRole('button', { name: 'Start a chat' })).toBeVisible()
+  server.delay = 0
+  server.mine = [MINE[0]]
+  await page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Projects' }).click()
+  await expect(page.getByText('No artifacts in your projects yet.')).toBeVisible()
+  server.fail = { status: 500, error: 'internal_error' }
+  await page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Mine' }).click()
+  await expect(page.getByRole('alert')).toContainText('Could not load your artifacts.')
+  await shot(page, 'after-desktop-error')
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(cards(page)).toHaveCount(1)
+  await ctx.close()
+})
+
+test('delete: confirm names the artifact, Cancel and Escape keep it, confirm removes it with a toast; a 403 says who may', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  const del = page.getByRole('button', { name: 'Delete “Churn by cohort”' })
+  await del.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('alertdialog', { name: 'Delete this artifact?' })
+  await expect(dialog).toContainText('“Churn by cohort” is deleted for good')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await shot(page, 'after-desktop-delete-confirm')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(del).toBeFocused() // focus returns to the control that opened it
+  expect(server.deletes).toEqual([])
+
+  server.deleteFail = { status: 403, error: 'not_owner' }
+  await del.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByRole('alertdialog').getByRole('alert')).toContainText('Only whoever created the chat can delete this artifact.')
+  await expect(cards(page)).toHaveCount(6)
+  server.deleteFail = null
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(cards(page)).toHaveCount(5)
+  await expect(page.getByText('Artifact deleted')).toBeVisible()
+  expect(server.deletes).toEqual(['spreadsheet/12', 'spreadsheet/12'])
+  await ctx.close()
+})
+
+test('Open: a card opens its chat (hash), and the Back button returns to the chat', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await page.getByRole('button', { name: 'A fox reading a map', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/artifacts$/)
+  await expect(cards(page)).toHaveCount(6)
+  await page.getByRole('button', { name: 'Back to chat' }).click()
+  await expect(page).toHaveURL(/#\/chat/)
+  await ctx.close()
+})
+
+test('Open on a deck opens its chat AND its studio on top (the studio survives the chat change)', async ({ browser, baseURL }) => {
+  const server = makeServer({ mine: [row('deck', ids.deck, 'Recorded deck', 1, { sessionId: String(ids.s1) }), row('document', ids.doc, 'Recorded doc', 2, { sessionId: String(ids.s1) })] })
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await page.getByRole('button', { name: 'Recorded deck', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
+  await expect(page.locator('[data-studio="deck"]')).toBeVisible({ timeout: 15_000 })
+  await shot(page, 'after-desktop-open-deck')
+  await ctx.close()
+})
+
+test('keyboard only: the filters, the cards and the delete buttons are all reachable with Tab', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  const seen = new Set()
+  await page.getByRole('button', { name: 'Back to chat' }).focus()
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab')
+    seen.add(
+      await page.evaluate(() => {
+        const el = document.activeElement
+        const by = (el?.getAttribute('aria-labelledby') || '').split(' ').map((id) => document.getElementById(id)?.textContent || '').join(' ').trim()
+        return el?.getAttribute('aria-label') || by || el?.labels?.[0]?.textContent || el?.textContent?.trim().slice(0, 30) || ''
+      })
+    )
+  }
+  for (const want of ['Mine', 'Projects', 'Search artifacts by title', 'All', 'Decks', 'Q3 revenue review', 'Delete “Q3 revenue review”']) expect([...seen].some((s) => s === want || s.includes(want))).toBe(true)
+  await ctx.close()
+})
+
+for (const [name, variant] of [['desktop', DESKTOP], ['mobile', MOBILE]]) {
+  test(`axe: no WCAG 2 A/AA violation on the tab (${name}, dark), list and delete dialog`, async ({ browser, baseURL }) => {
+    const server = makeServer()
+    const { ctx, page } = await open(browser, baseURL, server, variant)
+    if (variant.mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    await page.getByRole('button', { name: 'Artifacts', exact: true }).click()
+    await expect(cards(page)).toHaveCount(6)
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
+    await shot(page, `after-${name}-list`)
+    let res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect(res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([])
+    await page.getByRole('button', { name: /^Delete/ }).first().focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alertdialog')).toBeVisible()
+    res = await new AxeBuilder({ page }).include('[role="alertdialog"]').withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(res.violations.map((v) => v.id)).toEqual([])
+    await ctx.close()
+  })
+}
+
+test('the tab has no horizontal overflow at 390 px and 1280x640', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  for (const [variant, size] of [[MOBILE, { width: 390, height: 600 }], [DESKTOP, { width: 1280, height: 640 }]]) {
+    const { ctx, page } = await open(browser, baseURL, server, variant)
+    await page.setViewportSize(size)
+    if (variant.mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    await page.getByRole('button', { name: 'Artifacts', exact: true }).click()
+    await expect(cards(page)).toHaveCount(6)
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(over).toBeLessThanOrEqual(0)
+    await ctx.close()
+  }
+})
+
+for (const [tag, locale, nav, heading] of [['pt-BR', 'pt-BR', 'Artefatos', 'Artefatos'], ['es', 'es-ES', 'Artefactos', 'Artefactos']]) {
+  test(`i18n: the tab speaks ${tag} (sidebar entry, title, filters, empty state)`, async ({ browser, baseURL }) => {
+    const server = makeServer({ mine: [] })
+    const ctx = await browser.newContext({ locale, timezoneId: 'UTC', colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
+    await ctx.addInitScript(() => localStorage.setItem('prism-theme', 'dark'))
+    const page = await ctx.newPage()
+    await server.install(page)
+    await page.goto(`${baseURL}/#/chat`)
+    await page.getByRole('button', { name: nav, exact: true }).click()
+    await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible()
+    await expect(page.getByRole('searchbox')).toBeVisible()
+    await expect(page.locator('main')).not.toContainText('artifacts.')
+    await shot(page, `after-${tag}-empty`)
+    await ctx.close()
+  })
+}

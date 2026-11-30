@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=f287c31c0ebf53d32afae4b9b2ca493407d06f0c status=current -->
+<!-- i18n: source=docs/operations.md source-hash=fdca150dd509d44652e357fc7b4b0a4ad3562fb2 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -601,6 +601,8 @@ construído**: segundos no volume atual. Se o razão for grande, faça o deploy 
 rollback é `node scripts/migrate.mjs down --to 0009`: remove a política e o índice e não toca nos dados.
 Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
 
+**`0026_artifact_audit` (aba Artefatos).** Uma política de INSERT em `admin_audit` (`aipa_artifact_audit_insert`) para que o dono de um artefato grave a linha `artifact.delete` da própria exclusão, na mesma transação da exclusão: só essa ação, só para um artefato que quem chama criou em um chat próprio, com detalhes limitados a 2 KB. Só DDL, sem dados e sem lock além da própria política. O rollback é `node scripts/migrate.mjs down --to <versão anterior>`: remove a política e mantém as linhas `artifact.delete` já gravadas (a tabela é só de inserção).
+
 **`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
 (sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam
 segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma política de INSERT em `admin_audit`
@@ -609,7 +611,7 @@ segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma políti
 0020, só o índice único por expressão; não adicione uma), então o `down` da 0020 se recusa enquanto essas linhas existirem.
 
 O alvo do rollback é 19 e ele desfaz **todas** as migrações aplicadas acima de 19, da mais nova para a mais antiga, cada uma na
-própria transação: não para na 0020. Hoje são `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+própria transação: não para na 0020. Hoje são `0026_artifact_audit`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
 no 2.0.0 inclui também qualquer migração posterior. A `0019_model_removed` e tudo abaixo ficam. As migrações mais novas são
 desfeitas **antes** de o runner chegar à 0020, então, se a 0020 se recusar depois, elas já se foram: confira a pré-condição antes e
 só comece o rollback quando ela valer.

@@ -10,7 +10,7 @@ const KEYS = [
   'artifacts.search.label', 'artifacts.search.placeholder',
   'artifacts.loading', 'artifacts.loadMore', 'artifacts.loadingMore', 'artifacts.count',
   'artifacts.empty', 'artifacts.emptyHint', 'artifacts.emptyFiltered', 'artifacts.emptyProjects', 'artifacts.newChat',
-  'artifacts.open', 'artifacts.openAria', 'artifacts.delete', 'artifacts.deleteAria',
+  'artifacts.delete', 'artifacts.deleteAria',
   'artifacts.confirm.title', 'artifacts.confirm.body', 'artifacts.confirm.cancel', 'artifacts.confirm.ok', 'artifacts.deleting', 'artifacts.deleted',
   'artifacts.by', 'artifacts.editedBy', 'artifacts.readOnly', 'artifacts.inProject', 'artifacts.untitled',
   'artifacts.error.list', 'artifacts.error.delete', 'artifacts.error.network', 'artifacts.error.notOwner', 'artifacts.error.gone', 'artifacts.retry',
