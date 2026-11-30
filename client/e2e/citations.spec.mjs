@@ -198,6 +198,7 @@ const RAW_STREAM = String.raw`(() => {
 const frame = (o) => [...new TextEncoder().encode('data: ' + JSON.stringify(o) + '\n\n')]
 
 test('live stream cut at every UTF-8 byte: never raw marker syntax, and the final text equals the reloaded message', async ({ browser }) => {
+  test.setTimeout(240_000) // ~650 two-frame waits plus the reload; a loaded runner needs the headroom
   const { ctx, page, errors, external } = await open(browser)
   await ctx.addInitScript(RAW_STREAM)
   // the authoritative reload after `done`: the persisted row (canonical content, numbered sources, the block)
@@ -220,16 +221,21 @@ test('live stream cut at every UTF-8 byte: never raw marker syntax, and the fina
   ]
   const bytes = events.flatMap(frame)
   expect(bytes.length).toBeGreaterThan(live.length) // multi-byte characters are in the stream
-  let sawChip = false
-  for (let i = 0; i < bytes.length; i++) {
-    const text = await page.evaluate(async ([b, wait]) => {
-      window.__raw.push([b])
-      if (wait) await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-      return document.querySelector('[data-msg-role="assistant"] .prose-chat')?.textContent ?? ''
-    }, [bytes[i], i % 6 === 0 || i === bytes.length - 1])
-    expect(text, `byte ${i}`).not.toMatch(/\[\[|\{\{|\[\?|\]\]/)
-    if (text.includes('3,3 p.p.')) sawChip = true
-  }
+  // the whole byte walk runs in the page: one round trip instead of ~3900, so CPU load on the runner cannot stretch
+  // it past the test timeout. Every byte is still read back (after a two-frame wait every 6th byte and at the end)
+  // and every reading is checked against the raw-syntax pattern.
+  const readings = await page.evaluate(async ([all, every]) => {
+    const out = []
+    for (let i = 0; i < all.length; i++) {
+      window.__raw.push([all[i]])
+      if (i % every === 0 || i === all.length - 1) await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      out.push(document.querySelector('[data-msg-role="assistant"] .prose-chat')?.textContent ?? '')
+    }
+    return out
+  }, [bytes, 6])
+  expect(readings).toHaveLength(bytes.length)
+  readings.forEach((text, i) => expect(text, `byte ${i}`).not.toMatch(/\[\[|\{\{|\[\?|\]\]/))
+  const sawChip = readings.some((text) => text.includes('3,3 p.p.'))
   expect(sawChip).toBe(true)
   await expect(prose(page).locator('button[data-cite-chip]')).toHaveText(['1', '2', '1']) // [[S1]] [[S2,S1]]
   // the server's final frame, then done: the client reloads the persisted message
