@@ -1,5 +1,5 @@
 // Portuguese (pt-BR) UI catalog — admin: organization admin tabs (admins, models, tools, MCP catalog, costs page).
-// Namespaces owned by this file: admins.*, models.*, toolsAdmin.*, mcpAdmin.*, costs.*, egress.*.
+// Namespaces owned by this file: admins.*, models.*, toolsAdmin.*, mcpAdmin.*, ucSkills.*, costs.*, egress.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/admin.ts'
 
@@ -163,6 +163,54 @@ const catalog: Record<keyof typeof en, string> = {
   'models.rates.source.manual': 'Preço manual',
   'models.rates.denied': 'O app não tem permissão para ler os preços de lista do AI Gateway. Informe os preços manualmente.',
   'models.rates.unavailable': 'Os preços de lista estão indisponíveis agora. O preenchimento manual continua funcionando.',
+
+  // Unity Catalog skills admin (SK1)
+  'ucSkills.title': 'Skills do Unity Catalog',
+  'ucSkills.hint': 'Escolha quais skills do Unity Catalog podem orientar o assistente. Liberar copia o texto da skill para o AI Prism; só quem também pode ler a skill no Unity Catalog consegue usá-la. Uma mudança na origem nunca vale até você revisá-la e liberar de novo.',
+  'ucSkills.resync': 'Ressincronizar',
+  'ucSkills.resync.running': 'Verificando…',
+  'ucSkills.resync.changed': '{n} skill(s) mudaram na origem. Revise antes de liberar de novo.',
+  'ucSkills.resync.same': 'Todas as skills liberadas ainda batem com a origem.',
+  'ucSkills.empty': 'Nenhuma origem ainda. Adicione um schema do Unity Catalog (catalog.schema) ou uma pasta de volume.',
+  'ucSkills.source.remove': 'Remover a origem {name}',
+  'ucSkills.source.none': 'Nenhuma pasta de skill encontrada nesta origem.',
+  'ucSkills.probe.not_found': 'A API de skills respondeu 404: a prévia de skills do Unity Catalog está desligada neste workspace, ou o schema não existe. As skills ainda são lidas dos arquivos; só o etag e a descrição vêm do SKILL.md.',
+  'ucSkills.probe.forbidden': 'O service principal do app não consegue ler a API de skills deste schema. As skills ainda são lidas com o seu acesso; a descrição vem do SKILL.md.',
+  'ucSkills.probe.unavailable': 'A API de skills não respondeu. As skills ainda são lidas com o seu acesso; a descrição vem do SKILL.md.',
+  'ucSkills.probe.no_credentials': 'O app não tem credenciais de service principal aqui, então a descrição vem do SKILL.md.',
+  'ucSkills.list.not_found': 'Esta origem não foi encontrada, ou você não a enxerga no Unity Catalog.',
+  'ucSkills.list.forbidden': 'Você não tem acesso para ler esta origem no Unity Catalog.',
+  'ucSkills.list.unavailable': 'Não foi possível listar esta origem agora.',
+  'ucSkills.state.new': 'Nova',
+  'ucSkills.state.released': 'Liberada',
+  'ucSkills.state.changed': 'Mudou na origem',
+  'ucSkills.state.unreleased': 'Removida',
+  'ucSkills.state.unavailable': 'Origem indisponível',
+  'ucSkills.state.missing': 'Não encontrada na origem',
+  'ucSkills.pinnedKept': 'A cópia fixada continua em uso.',
+  'ucSkills.removed.note': 'Esta origem foi removida da configuração, mas as skills liberadas dela continuam fixadas e em uso. Remova cada liberação para parar de usá-las.',
+  'ucSkills.review': 'Revisar mudanças',
+  'ucSkills.release': 'Liberar',
+  'ucSkills.unrelease': 'Remover liberação',
+  'ucSkills.diff.title': 'Mudanças desde a liberação',
+  'ucSkills.diff.heading': 'Mudanças em {name} desde a liberação',
+  'ucSkills.diff.add': 'adicionada',
+  'ucSkills.diff.del': 'removida',
+  'ucSkills.diff.same': 'sem mudança',
+  'ucSkills.diff.release': 'Liberar esta versão',
+  'ucSkills.add': 'Adicionar origem',
+  'ucSkills.add.label': 'Origem',
+  'ucSkills.add.placeholder': 'catalog.schema ou /Volumes/catalog/schema/volume',
+  'ucSkills.add.hint': 'Só Markdown é lido. Uma pasta scripts/ é ignorada e nunca executada; o corpo tem limite de 20.000 caracteres.',
+  'ucSkills.err.generic': 'Algo deu errado. Tente de novo.',
+  'ucSkills.err.invalid_sources': 'Essa origem não é válida. Use catalog.schema ou /Volumes/catalog/schema/volume.',
+  'ucSkills.err.invalid_source': 'Essa origem não está configurada.',
+  'ucSkills.err.bad_frontmatter': 'O SKILL.md precisa começar com um frontmatter que defina name e description.',
+  'ucSkills.err.too_large': 'O corpo da skill passa do limite de 20.000 caracteres.',
+  'ucSkills.err.not_found': 'A skill não foi encontrada na origem.',
+  'ucSkills.err.forbidden': 'Você não pode ler essa skill no Unity Catalog.',
+  'ucSkills.err.unavailable': 'A origem não respondeu. Tente de novo.',
+  'ucSkills.err.admin_required': 'Só administradores gerenciam skills do Unity Catalog.',
 
   // MCP catalog admin
   'mcpAdmin.title': 'Catálogo MCP',

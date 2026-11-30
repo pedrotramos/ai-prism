@@ -37,6 +37,8 @@
 //            agents and writes run bookkeeping; a BEFORE trigger (aip_agents_guard) enforces
 //            the approval rules for every writer. Also aiau_sched_insert on admin_audit.
 //
+//   ucskills (0025, SK1) uc_skill_releases: global read, write with the admin flag; the pinned text of each released UC skill.
+//
 // schema_migrations has no RLS (no user data; the app role can only SELECT it).
 // Kept equal to the lists in 0003_rls.{up,down}.sql (and 0007 for the tables it
 // creates) and to APP_TABLES (server/db/grants.js) by server/rls.test.js.
@@ -84,6 +86,10 @@ export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_stat
 // created with their policies and trigger by 0015_agents (W4-4a)
 export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
 
+// created with their policies by 0025_uc_skills (SK1): the admin's pinned releases of UC skills. Global family: every user
+// reads, a write needs the admin flag (the 0007 app_settings shape).
+export const RLS_0025_TABLES = Object.freeze(['uc_skill_releases'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -92,4 +98,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0005_TABLES,
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
+  ...RLS_0025_TABLES,
 ])

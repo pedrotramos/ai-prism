@@ -1,5 +1,5 @@
 // English UI catalog — admin: organization admin tabs (admins, models, tools, MCP catalog, costs page).
-// Namespaces owned by this file: admins.*, models.*, toolsAdmin.*, mcpAdmin.*, costs.*, egress.*.
+// Namespaces owned by this file: admins.*, models.*, toolsAdmin.*, mcpAdmin.*, ucSkills.*, costs.*, egress.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // tools admin
@@ -160,6 +160,54 @@ export default {
   'models.rates.source.manual': 'Manual price',
   'models.rates.denied': 'The app isn’t allowed to read list prices from the AI Gateway. Enter prices manually.',
   'models.rates.unavailable': 'List prices are unavailable right now. Manual entry keeps working.',
+
+  // Unity Catalog skills admin (SK1)
+  'ucSkills.title': 'Unity Catalog skills',
+  'ucSkills.hint': 'Choose which Unity Catalog skills may steer the assistant. A release copies the skill’s text into AI Prism; people can use it only if Unity Catalog also lets them read it. A change at the source never applies until you review it and release it again.',
+  'ucSkills.resync': 'Re-sync',
+  'ucSkills.resync.running': 'Checking…',
+  'ucSkills.resync.changed': '{n} skill(s) changed at the source. Review them before releasing again.',
+  'ucSkills.resync.same': 'Every released skill still matches its source.',
+  'ucSkills.empty': 'No source yet. Add a Unity Catalog schema (catalog.schema) or a volume folder.',
+  'ucSkills.source.remove': 'Remove source {name}',
+  'ucSkills.source.none': 'No skill folders found in this source.',
+  'ucSkills.probe.not_found': 'The skills API answered 404: the Unity Catalog skills preview is off in this workspace, or the schema does not exist. Skills are still read from the files; only the etag and description come from the SKILL.md.',
+  'ucSkills.probe.forbidden': 'The app’s service principal cannot read this schema’s skills API. Skills are still read with your own access; the description comes from the SKILL.md.',
+  'ucSkills.probe.unavailable': 'The skills API did not answer. Skills are still read with your own access; the description comes from the SKILL.md.',
+  'ucSkills.probe.no_credentials': 'The app has no service principal credentials here, so the description comes from the SKILL.md.',
+  'ucSkills.list.not_found': 'This source was not found, or you cannot see it in Unity Catalog.',
+  'ucSkills.list.forbidden': 'You do not have access to read this source in Unity Catalog.',
+  'ucSkills.list.unavailable': 'This source could not be listed right now.',
+  'ucSkills.state.new': 'New',
+  'ucSkills.state.released': 'Released',
+  'ucSkills.state.changed': 'Changed at source',
+  'ucSkills.state.unreleased': 'Unreleased',
+  'ucSkills.state.unavailable': 'Source unavailable',
+  'ucSkills.state.missing': 'Not found at source',
+  'ucSkills.pinnedKept': 'The pinned copy is still in use.',
+  'ucSkills.removed.note': 'This source was removed from the configuration, but its released skills are still pinned and in use. Remove each release to stop using it.',
+  'ucSkills.review': 'Review changes',
+  'ucSkills.release': 'Release',
+  'ucSkills.unrelease': 'Remove release',
+  'ucSkills.diff.title': 'Changes since the release',
+  'ucSkills.diff.heading': 'Changes in {name} since the release',
+  'ucSkills.diff.add': 'added',
+  'ucSkills.diff.del': 'removed',
+  'ucSkills.diff.same': 'unchanged',
+  'ucSkills.diff.release': 'Release this version',
+  'ucSkills.add': 'Add source',
+  'ucSkills.add.label': 'Source',
+  'ucSkills.add.placeholder': 'catalog.schema or /Volumes/catalog/schema/volume',
+  'ucSkills.add.hint': 'Only Markdown is read. A scripts/ folder is ignored and never run; bodies are capped at 20,000 characters.',
+  'ucSkills.err.generic': 'Something went wrong. Try again.',
+  'ucSkills.err.invalid_sources': 'That source is not valid. Use catalog.schema or /Volumes/catalog/schema/volume.',
+  'ucSkills.err.invalid_source': 'That source is not configured.',
+  'ucSkills.err.bad_frontmatter': 'SKILL.md must start with frontmatter that sets name and description.',
+  'ucSkills.err.too_large': 'The skill body is over the 20,000-character limit.',
+  'ucSkills.err.not_found': 'The skill was not found at the source.',
+  'ucSkills.err.forbidden': 'You cannot read that skill in Unity Catalog.',
+  'ucSkills.err.unavailable': 'The source did not answer. Try again.',
+  'ucSkills.err.admin_required': 'Only admins can manage Unity Catalog skills.',
 
   // MCP catalog admin
   'mcpAdmin.title': 'MCP catalog',
