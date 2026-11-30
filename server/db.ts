@@ -640,7 +640,7 @@ export async function activateVariant(userEmail: Ident, userToken: Ident, messag
 // for a regeneration): fetches every row, attaches tool-call traces, then
 // keeps only the active variant per slot — optionally cut off before a given
 // slot — ordered by slot position rather than row id (see note below).
-async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident, { beforeVariantGroup }: { beforeVariantGroup?: unknown } = {}) {
+export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident, { beforeVariantGroup }: { beforeVariantGroup?: unknown } = {}) {
   // ownership is enforced by joining chat_messages back to its parent session:
   // rows surface only when the session belongs to userEmail. Without this an
   // authenticated user could read another user's thread (messages + tool
