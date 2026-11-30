@@ -346,3 +346,18 @@ test('askGenieSeeded: a retry only on the structured type/status; an error whose
   )
   assert.equal(n, 1)
 })
+
+test('askGenieSeeded: a status-only 4xx is not a structured size/context rejection and must not retry', async () => {
+  const { d } = deps()
+  let n = 0
+  await assert.rejects(
+    askGenieSeeded({
+      ...ctx(d),
+      question: 'Q?',
+      existingConvId: null,
+      ask: async () => (n++, Promise.reject(Object.assign(new Error('permission denied'), { status: 403 }))),
+    }),
+    /permission denied/
+  )
+  assert.equal(n, 1, 'a status-only client error must not trigger a second Genie ask')
+})

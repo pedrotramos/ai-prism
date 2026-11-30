@@ -279,3 +279,30 @@ test('claim token: only the holder fills the claim; another caller\'s write, a l
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner-2', null, { replaces: 'winner' }) // Genie lost it: a replacement of the id that was read
   assert.deepEqual(await conv(), [{ conversation_id: 'winner-2', seed_source: 'aux' }])
 })
+
+test('claim: no token means a writer cannot fill even an empty-token claim with seed metadata', { skip: SKIP }, async () => {
+  const sp = `tokenless-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'tokenless-conversation', { source: 'aux', chars: 12 })
+  assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), null)
+  assert.deepEqual(
+    await q(`SELECT conversation_id, seed_source FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]),
+    [{ conversation_id: 'claim:', seed_source: null }],
+    'a claim created without a token is not writable without one'
+  )
+})
+
+test('claim: a stale lease cannot be taken over while the original request is still in its plain fallback ask', { skip: SKIP }, async () => {
+  const sp = `fallback-live-${stamp}`
+  let finishFallback = () => {}
+  const liveFallback = new Promise((resolve) => {
+    finishFallback = resolve
+  })
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T1' }), true)
+  const originalRequest = liveFallback // represents the unseeded retry after a late seeded size rejection
+  await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '7 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
+  const takeover = await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T2' })
+  finishFallback()
+  await originalRequest
+  assert.equal(takeover, false, 'an in-flight fallback must keep the first request as the only seed claimant')
+})
