@@ -16,3 +16,11 @@
   design system global). Se o padrão é excluído ou volta a ser pessoal, deixa de valer e todos caem no primeiro global,
   sem ficar sem design system. Em Configurações, a etiqueta dos globais passa a dizer "Compartilhado com todos" (antes
   "Padrão da organização", que não fazia sentido com vários) e o padrão aparece como "Padrão dos usuários".
+
+- **O dono de um design system global continua podendo editá-lo.** Quem criou um design system compartilhado com todos (e
+  não é mais administrador) agora edita logos, ativos e o próprio design system, e pode excluí-lo: a lista, as consultas e
+  as políticas de linha do banco (migração `0024_ds_owner_edits_global`) seguem a mesma regra, dono ou administrador. Só
+  administrador troca o escopo de um design system.
+- **Padrão sem estado velho.** Atribuir o padrão e tornar o design system pessoal (ou excluí-lo) ao mesmo tempo não deixa
+  mais um padrão fantasma que voltava a valer ao compartilhar de novo: as duas operações se serializam na linha do design
+  system.

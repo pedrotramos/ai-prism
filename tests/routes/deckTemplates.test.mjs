@@ -370,3 +370,14 @@ test('concurrent demotion cannot leave a stale default that revives when the DS 
   const revived = (await listOf(fresh('default-race-revived'))).defaultTemplateId ?? null
   assert.deepEqual([stored.length, promoted.status, revived], [0, 200, null])
 })
+
+test('a non-admin owner of a global DS may also replace its assets and delete it; a stranger still gets 403', { skip: SKIP }, async () => {
+  const id = await newDs(OWNER, 'global-owner-all')
+  await q(`UPDATE deck_templates SET scope = 'global' WHERE id = $1`, [id])
+  assert.equal((await call('PATCH', `/api/deck-templates/${id}`, OUTSIDER, RENAME())).status, 403)
+  assert.equal((await call('PATCH', `/api/deck-templates/${id}`, OWNER, RENAME())).status, 200)
+  assert.equal((await rowOf(id)).icon_assets.length, 1)
+  assert.equal((await call('DELETE', `/api/deck-templates/${id}`, OUTSIDER)).status, 403)
+  assert.equal((await call('DELETE', `/api/deck-templates/${id}`, OWNER)).status, 200)
+  assert.equal(await rowOf(id), undefined)
+})

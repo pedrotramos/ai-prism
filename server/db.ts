@@ -935,6 +935,8 @@ type Template = {
   isSelected: boolean
   /** the admin-chosen default among the global design systems (users with no selection start on it) */
   isDefault?: boolean
+  /** the caller owns the row (the owner keeps editing a global design system); never carries the owner's address */
+  isOwner?: boolean
 }
 
 /** The fields a route hands over to create or update a design system. */
@@ -1108,6 +1110,7 @@ export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { re
       r = await c.query(list, [userEmail])
     }
     const rows = r.rows.map(rowToTemplate) as Template[]
+    rows.forEach((t, i) => { t.isOwner = r.rows[i].user_email === userEmail })
     // the admin default only counts while it still points at a visible GLOBAL row: deleted or made personal, it is ignored
     const stored = (await c.query(`SELECT value FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])).rows[0]?.value
     const defaultId = typeof stored === 'string' || typeof stored === 'number' ? String(stored) : ''
@@ -1343,6 +1346,10 @@ export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, id: Id, scope: string, { admin = false }: { admin?: boolean } = {}) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    // The default is cleared before AND after the update: before, so this transaction holds the setting's lock before the row's
+    // (the order setDefaultDeckTemplate uses, no deadlock); after, because a setter that committed while the row update waited
+    // for its share lock is only visible to a later statement. Never leaves a stale default behind.
+    if (scope !== 'global') await dropDefaultIfIs(c, userEmail, id)
     // demoting a global row hands ownership to the acting admin so it doesn't
     // become an orphan visible to nobody
     const r = await c.query(
@@ -1359,6 +1366,8 @@ export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, i
 
 // Admin: the global design system users with no selection of their own start on. `null` clears it. Only a global row can be the
 // default (false otherwise). Written with its audit row in one transaction.
+class DefaultNoLongerGlobal extends Error {}
+
 export async function setDefaultDeckTemplate(userEmail: Ident, userToken: Ident, id: Id | null): Promise<boolean> {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
@@ -1375,9 +1384,18 @@ export async function setDefaultDeckTemplate(userEmail: Ident, userToken: Ident,
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
       [DEFAULT_DECK_TEMPLATE_KEY, String(id), actorHash(userEmail)]
     )
+    // Serialize with a concurrent demotion / deletion of the same row: take a share lock on it AFTER the write (same lock order
+    // as the demotion: the setting first, then the row). If the row stopped being global meanwhile, the write rolls back; if a
+    // demotion has not committed yet it waits for this transaction and then clears what it finds. Either way a demoted design
+    // system never keeps (or regains) the default.
+    const still = await c.query(`SELECT 1 FROM deck_templates WHERE id = $1 AND scope = 'global' FOR SHARE`, [String(id)])
+    if (!still.rows.length) throw new DefaultNoLongerGlobal()
     await recordAdminAction(c, userEmail, { action: 'template.default', target: `deck_template:${id}`, details: {} })
     return true
-  }, { admin: true })
+  }, { admin: true }).catch((e: unknown) => {
+    if (e instanceof DefaultNoLongerGlobal) return false
+    throw e
+  })
 }
 
 // ---- app admins (authz.js resolves owner/groups on top of these rows) -------

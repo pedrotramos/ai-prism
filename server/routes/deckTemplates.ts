@@ -86,10 +86,10 @@ export default function registerDeckTemplateRoutes(app: Express) {
         listDeckTemplates(authed(req).email, authed(req).token),
         isAdmin(authed(req).email, authed(req).token),
       ])
-      // visible non-global rows are always the caller's own; global rows are
-      // read-only unless the caller is an admin (server enforces on write too)
+      // visible non-global rows are always the caller's own; a global row is editable by its owner or an admin
+      // (the same rule the write queries and the row policies enforce)
       res.json({
-        templates: templates.map((t: Json) => ({ ...templateSummary(t), canEdit: t.scope !== 'global' || admin })),
+        templates: templates.map((t: Json) => ({ ...templateSummary(t), canEdit: t.scope !== 'global' || admin || t.isOwner === true })),
         isAdmin: admin,
         // the admin-chosen default among the global design systems (null when none, or when it no longer applies)
         defaultTemplateId: templates.find((t: Json) => t.isDefault)?.id ?? null,
