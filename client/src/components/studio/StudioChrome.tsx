@@ -265,15 +265,26 @@ interface StudioConfirmDialogProps {
   body: ReactNode
   actions: StudioConfirmAction[]
   onCancel: () => void
+  /**
+   * Where focus goes on close when the element that had it at open is gone or was never focusable: a button that was
+   * disabled by the very action that raised this dialog (a pending save) hands focus to <body> before the dialog opens.
+   * Applies to every way out (Escape, buttons, backdrop).
+   */
+  returnFocus?: () => Element | null | undefined
 }
 
-export function StudioConfirmDialog({ title, body, actions, onCancel }: StudioConfirmDialogProps) {
+export function StudioConfirmDialog({ title, body, actions, onCancel, returnFocus }: StudioConfirmDialogProps) {
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const bodyId = useId()
-  useModalDialog(ref, { onClose: onCancel, initialFocus: (el) => el.querySelector<HTMLElement>('[data-confirm-default]') })
+  useModalDialog(ref, { onClose: onCancel, returnFocus, initialFocus: (el) => el.querySelector<HTMLElement>('[data-confirm-default]') })
   return (
-    <div className="fixed inset-0 z-dialog grid place-items-center bg-scrim motion-safe:animate-fade-in" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
+    <div className="fixed inset-0 z-dialog grid place-items-center bg-scrim motion-safe:animate-fade-in" onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        // the browser's own mousedown focus change would run after the dialog returned focus and drop it on <body>
+        e.preventDefault()
+        onCancel()
+      }}>
       <div
         ref={ref}
         role="alertdialog"

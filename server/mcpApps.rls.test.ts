@@ -21,6 +21,7 @@ import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const MIGRATIONS = path.join(HERE, 'migrations')
+const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n).sort((a, b) => a - b)
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
@@ -202,8 +203,8 @@ test('AC8 0016 round trip on a fresh database: up, down, up (the other tool-call
   const regrant = () => as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await reopen()
   const down = await as(d.db, d.sp, (c) => migrateDown(c, { to: 15, log: quiet, ownerRole: d.owner }))
-  // newer migrations (0017 ds_logo_marks, 0018 message_sources, 0024 ds_owner_edits_global) revert first, newest first
-  assert.deepEqual(down.reverted, [24, 18, 17, 16])
+  // every migration from 0016 up (0017 ds_logo_marks, 0018 message_sources, 0021, 0024, ...) reverts, newest first
+  assert.deepEqual(down.reverted, MIGRATIONS_ABOVE(15).reverse())
   await as(d.db, SUPERUSER, async (c) => {
     assert.equal(await colExists(c), false)
     assert.equal(await checkExists(c), false)
@@ -236,7 +237,7 @@ test('AC8 0015 -> 0016 on a seeded database keeps every row; old rows read ui_re
   })
   await as(d.db, d.dep, (c) => prepareOwnerHandoff(c, { role: d.sp, owner: d.owner }))
   const up = await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
-  assert.deepEqual(up.applied, [16, 17, 18, 24]) // 0016 and the migrations after it
+  assert.deepEqual(up.applied, MIGRATIONS_ABOVE(15)) // 0016 and every migration after it
   await as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await as(d.db, SUPERUSER, async (c) => {
     const r = await c.query(`SELECT tc.ui_resource FROM chat_tool_calls tc JOIN chat_messages m ON m.id = tc.message_id WHERE m.session_id = $1`, [sessionId])
