@@ -624,15 +624,18 @@ export default function Sidebar({
           >
             <Icon.Close size={18} />
           </button>
-          {!railMode && (
+          {/* the one pin toggle, in the docked sidebar and in the auto-hide peek alike: pressed = docked.
+              Not offered when the window width forces the rail (nothing to dock). */}
+          {!isNarrow && (
             <button
               type="button"
               onClick={onToggleCollapse}
-              className={`ml-auto hidden min-[761px]:grid ${iconBtn}`}
-              aria-label={t('sidebar.collapse')}
-              title={t('sidebar.collapse')}
+              aria-pressed={!collapsed}
+              className={`ml-auto hidden min-[761px]:grid ${iconBtn} ${collapsed ? '' : 'bg-[var(--accent-soft)] !text-[var(--accent-text)]'}`}
+              aria-label={t('sidebar.pin')}
+              title={t('sidebar.pin')}
             >
-              <Icon.ChevronLeft size={16} />
+              <Icon.PanelLeft size={16} />
             </button>
           )}
         </div>

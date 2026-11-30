@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
+import { usePopoverFit } from './usePopoverFit.ts'
 import type { TFn } from '../lib/tFn.ts'
 
 // The composer's response-style picker (W1-3). It picks one of the six
@@ -25,6 +26,7 @@ export default function StylePicker({ value, onChange, onOpenSettings, disabled 
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const side = usePopoverFit(open, 'up', triggerRef, panelRef)
   const panelId = useId()
 
   const options = PERSONAS.map((id) => ({
@@ -95,7 +97,7 @@ export default function StylePicker({ value, onChange, onOpenSettings, disabled 
           role="menu"
           aria-label={t('composer.style.heading')}
           onKeyDown={onPanelKey}
-          className="fixed left-2 right-2 bottom-28 md:absolute md:left-auto md:right-0 md:bottom-full md:mb-2 md:w-72 z-dropdown max-h-[min(70vh,32rem)] overflow-y-auto rounded-card border border-border bg-raised shadow-overlay p-1.5 animate-fade-in"
+          className={`fixed left-2 right-2 bottom-28 ${side === 'up' ? 'md:bottom-full md:mb-2' : 'md:bottom-auto md:top-full md:mt-2'} md:absolute md:left-auto md:right-0 md:w-72 z-dropdown max-h-[min(70vh,32rem,calc(100dvh-7rem-var(--topbar-h)-0.5rem))] md:max-h-[min(var(--pop-max-h,70vh),32rem)] overflow-y-auto rounded-card border border-border bg-raised shadow-overlay p-1.5 animate-fade-in`}
         >
           <div className="px-3 pt-1.5 pb-1 text-caption font-semibold text-muted">{t('composer.style.heading')}</div>
           {options.map((o) => {

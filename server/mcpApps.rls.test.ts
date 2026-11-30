@@ -204,7 +204,7 @@ test('AC8 0016 round trip on a fresh database: up, down, up (the other tool-call
   const regrant = () => as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await reopen()
   const down = await as(d.db, d.sp, (c) => migrateDown(c, { to: 15, log: quiet, ownerRole: d.owner }))
-  // newer migrations (0017 ds_logo_marks, 0018 message_sources) revert first, newest first
+  // newer migrations (0017 ds_logo_marks, 0018 message_sources, 0024 ds_owner_edits_global) revert first, newest first
   assert.deepEqual(down.reverted, ABOVE_15().reverse())
   await as(d.db, SUPERUSER, async (c) => {
     assert.equal(await colExists(c), false)

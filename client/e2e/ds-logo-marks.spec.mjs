@@ -111,6 +111,10 @@ test('a design system the user cannot edit shows its logos read-only', async ({ 
   await expect(dialog.getByRole('button', { name: 'Mark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Unmark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Variant of the logo i1')).toHaveCount(0)
+  await expect(dialog.getByLabel('Label (optional)')).toHaveCount(0)
+  // the logo is still shown, as a plain image, and the header offers no way into the editing form
+  await expect(dialog.getByRole('img', { name: 'i1' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
   await ctx.close()
 })
 
@@ -198,4 +202,37 @@ test('a failed save on another design system does not leave stale optimistic mar
     releaseFirst()
     await ctx.close()
   }
+})
+
+// D90: several global design systems; the admin marks which one users with no selection start on.
+test('an admin picks the default among several global design systems; the badge and the request follow', async ({ browser }) => {
+  const g = (id, name, over = {}) => template({ id, name, scope: 'global', canEdit: true, isSelected: false, ...over })
+  const list = [g(31, 'Brand A', { isSelected: true }), g(32, 'Brand B'), template({ id: 33, name: 'Personal kit' })]
+  const { ctx, page, dialog, state } = await open(browser, list)
+  const puts = []
+  await page.route('**/api/deck-templates/default', (r) => {
+    puts.push(r.request().postDataJSON())
+    return r.fulfill({ json: { ok: true } })
+  })
+  const picker = dialog.getByRole('combobox', { name: 'Design system' })
+  await expect(picker.locator('option')).toHaveText(['Brand A — Shared with everyone', 'Brand B — Shared with everyone', 'Personal kit'])
+  const make = dialog.getByRole('button', { name: 'Make the default for users who have not chosen one' })
+  await make.click()
+  await expect.poll(() => puts.length).toBe(1)
+  expect(puts[0]).toEqual({ id: 31 })
+  await expect(picker.locator('option').first()).toHaveText('Brand A — Shared with everyone · Default for users')
+  const unset = dialog.getByRole('button', { name: /Default for users who have not chosen one \(click to remove\)/ })
+  await expect(unset).toHaveAttribute('aria-pressed', 'true')
+  // switching to the other global DS: its button is off; making it the default moves the badge
+  await picker.selectOption('32')
+  await dialog.getByRole('button', { name: 'Make the default for users who have not chosen one' }).click()
+  await expect.poll(() => puts.length).toBe(2)
+  expect(puts[1]).toEqual({ id: 32 })
+  await expect(picker.locator('option').nth(1)).toHaveText('Brand B — Shared with everyone · Default for users')
+  await expect(picker.locator('option').first()).toHaveText('Brand A — Shared with everyone')
+  // a personal design system has no default control
+  await picker.selectOption('33')
+  await expect(dialog.getByRole('button', { name: /Make the default for users/ })).toHaveCount(0)
+  void state
+  await ctx.close()
 })
