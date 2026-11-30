@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=7db965bd77502d20821b40b0f8e35135d26ac559 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=f287c31c0ebf53d32afae4b9b2ca493407d06f0c status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -599,18 +599,34 @@ Consultas de uma feature nova ficam em `server/db/<feature>.js`, usando `withTx`
 `CONCURRENTLY` (a migração roda numa transação), então **bloqueia os inserts do razão enquanto é
 construído**: segundos no volume atual. Se o razão for grande, faça o deploy numa janela tranquila. O
 rollback é `node scripts/migrate.mjs down --to 0009`: remove a política e o índice e não toca nos dados.
+Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
 
 **`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
 (sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam
 segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma política de INSERT em `admin_audit`
-(`aipa_project_audit_insert`) para que um membro grave as linhas `project.*` da própria mutação. Ordem do rollback, porque a chave
-antiga `(session_id, space_id)` não comporta as linhas de vários usuários para o mesmo space (a tabela não tem chave primária
-depois da 0020, só o índice único por expressão; não adicione uma):
+(`aipa_project_audit_insert`) para que um membro grave as linhas `project.*` da própria mutação. A chave primária antiga
+`(session_id, space_id)` não comporta as linhas de vários usuários para o mesmo space (a tabela não tem chave primária depois da
+0020, só o índice único por expressão; não adicione uma), então o `down` da 0020 se recusa enquanto essas linhas existirem.
 
-1. `node scripts/migrate.mjs down --to 19 --yes` se recusa enquanto essas linhas existirem, com um erro que nomeia o próximo passo. Nada é apagado. O alvo é 19, não 18: desfaz só a 0020, então a `0019_model_removed` e seus dados ficam.
-2. Como dono, fora do horário: `node scripts/migrate.mjs dedupe-genie-conversations`. Mantém uma linha por (conversa, space), a do criador da conversa primeiro, depois a atualizada mais recentemente; imprime só contagens e é idempotente. Pega um lock `ACCESS EXCLUSIVE` em `chat_genie_conversations` e `chat_sessions` até o commit. As linhas removidas são só ids de thread do Genie: o próximo turno daquele usuário abre uma nova conversa Genie.
-3. Rode o `down` de novo. As linhas `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).
-Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
+O alvo do rollback é 19 e ele desfaz **todas** as migrações aplicadas acima de 19, da mais nova para a mais antiga, cada uma na
+própria transação: não para na 0020. Hoje são `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+no 2.0.0 inclui também qualquer migração posterior. A `0019_model_removed` e tudo abaixo ficam. As migrações mais novas são
+desfeitas **antes** de o runner chegar à 0020, então, se a 0020 se recusar depois, elas já se foram: confira a pré-condição antes e
+só comece o rollback quando ela valer.
+
+1. Confira, só leitura, com a identidade que roda o `migrate.mjs` (o `down` da 0020 faz a mesma checagem):
+
+   ```sql
+   SELECT session_id, space_id, count(*) AS conversations
+     FROM ai_prism.chat_genie_conversations
+    GROUP BY session_id, space_id
+   HAVING count(*) > 1;
+   ```
+
+   Sem linhas: vá ao passo 3. Com linhas: faça o passo 2 antes.
+2. Como dono, fora do horário: `node scripts/migrate.mjs dedupe-genie-conversations`. Mantém uma linha por (conversa, space), a do criador da conversa primeiro, depois a atualizada mais recentemente; imprime só contagens e é idempotente (na dúvida, rode de novo). Pega um lock `ACCESS EXCLUSIVE` em `chat_genie_conversations` e `chat_sessions` até o commit. As linhas removidas são só ids de thread do Genie: o próximo turno daquele usuário abre uma nova conversa Genie.
+3. `node scripts/migrate.mjs down --to 19 --yes`. As linhas `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).
+4. Recuperação, só se o passo 3 ainda parar na 0020 (um segundo usuário gravou uma conversa Genie depois da checagem): as migrações mais novas que a 0020 já foram desfeitas e, sem a `0024_ds_owner_edits_global`, a guarda de escopo de design systems que ela instalou também se foi. Não deixe o banco assim: rode `node scripts/migrate.mjs up`, que as reaplica (a 0020 continua aplicada), e repita a partir do passo 1.
 
 ### 6.5 Tokens e Lakebase
 

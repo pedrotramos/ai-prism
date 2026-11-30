@@ -36,34 +36,63 @@ test('the refusal of the rollback names the owner command, and the command exist
   assert.match(fs.readFileSync(path.join(ROOT, 'scripts/migrate.mjs'), 'utf8'), /'dedupe-genie-conversations'/)
 })
 
-test('the 0020 rollback docs disclose later migrations that --to 19 also reverts', () => {
-  const laterMigrations = fs.readdirSync(MIGRATIONS)
-    .filter((name) => name.endsWith('.up.sql'))
-    .map((name) => ({ version: Number(name.slice(0, 4)), migration: name.slice(0, -7) }))
-    .filter(({ version }) => version > 20)
-    .map(({ migration }) => migration)
+// What the three runbooks must agree on, without a list that has to be edited each time a migration lands:
+//   - the migrations the section names (by their file name) are the same in every language, newest first, and every one above 19
+//     exists in server/migrations (so a rename or a removal is caught); the section says `--to 19` reverts every migration above 19,
+//     and names today's as an example, so a newer migration needs no doc edit;
+//   - the read-only precondition query is the same in every language and is the condition the 0020 `down` refuses on;
+//   - the order is: check, dedupe, down, recovery `up`: the dedupe comes BEFORE the rollback, because the runner reverts the newer
+//     migrations before it reaches 0020, so a refusal there would leave them reverted (SH1 QA r4).
+function section(file: string): string {
+  const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
+  const i = text.indexOf('**`0020_sharing_hardening`')
+  return text.slice(i, text.indexOf('\n### ', i))
+}
+/** The migration file names the section mentions after its title, in order of first appearance. */
+function namedMigrations(file: string): string[] {
+  const body = section(file)
+  const afterTitle = body.slice(body.indexOf('\n'))
+  return [...new Set([...afterTitle.matchAll(/`(\d{4}_[a-z0-9_]+)`/g)].map((m) => m[1]!))]
+}
+const version = (name: string) => Number(name.slice(0, 4))
+const existing = () => new Set(fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => f.slice(0, -7)))
 
+test('the 0020 runbook names the same migrations in every language, each above 19 exists, and 0020 is among them', () => {
+  const [en, ...others] = PAGES.map(namedMigrations)
+  assert.ok(en!.includes('0020_sharing_hardening'))
+  assert.ok(en!.some((n) => version(n) > 20), 'it names the later migrations --to 19 also reverts (today 0021, 0024)')
+  const above = en!.filter((n) => version(n) > 19)
+  assert.deepEqual(above, [...above].sort((a, b) => version(b) - version(a)), 'newest first, the order the runner reverts them')
+  for (const n of above) assert.ok(existing().has(n), `${n} exists in server/migrations`)
+  for (const [i, names] of others.entries()) assert.deepEqual(names, en, PAGES[i + 1])
+})
+
+test('the 0020 runbook states the --to 19 target in the revert sentence and has the same read-only precondition query in every language', () => {
+  const down = fs.readFileSync(path.join(ROOT, 'server/migrations/0020_sharing_hardening.down.sql'), 'utf8')
+  assert.match(down, /GROUP BY session_id, space_id HAVING count\(\*\) > 1/, 'the condition the down refuses on')
+  const queryOf = (file: string) => /```sql\n([\s\S]*?)```/.exec(section(file))?.[1]?.replace(/^ {3}/gm, '')
+  const en = queryOf(PAGES[0]!)
+  assert.ok(en && /FROM ai_prism\.chat_genie_conversations/.test(en) && /GROUP BY session_id, space_id/.test(en) && /HAVING count\(\*\) > 1/.test(en))
+  assert.ok(!/\b(UPDATE|DELETE|INSERT|ALTER|DROP|TRUNCATE)\b/i.test(en), 'read-only')
   for (const page of PAGES) {
-    const text = fs.readFileSync(path.join(ROOT, page), 'utf8')
-    const start = text.indexOf('**`0020_sharing_hardening`')
-    const end = text.indexOf('\n### ', start)
-    const section = text.slice(start, end < 0 ? undefined : end)
-    for (const migration of laterMigrations) {
-      assert.ok(section.includes(migration), `${page}: --to 19 also reverts ${migration}`)
-    }
+    assert.equal(queryOf(page), en, page)
+    assert.ok(section(page).includes('`--to 19`') || section(page).includes('--to 19 --yes'), `${page}: names the target`)
   }
 })
 
-test('the 0020 rollback docs dedupe Genie rows before rolling back later migrations', () => {
-  const hasLaterMigration = fs.readdirSync(MIGRATIONS)
-    .filter((name) => name.endsWith('.up.sql'))
-    .some((name) => Number(name.slice(0, 4)) > 20)
-  if (!hasLaterMigration) return
-
+test('the 0020 runbook order is check, dedupe, down, then the recovery up, in every language', () => {
   for (const page of PAGES) {
-    const commands = runbookCommands(page)
-    const dedupe = commands.indexOf('node scripts/migrate.mjs dedupe-genie-conversations')
-    const rollback = commands.findIndex((command) => command === 'node scripts/migrate.mjs down --to 19 --yes')
-    assert.ok(dedupe >= 0 && rollback >= 0 && dedupe < rollback, `${page}: dedupe before down avoids a partial later-migration rollback`)
+    const body = section(page)
+    const at = (needle: string) => body.indexOf(needle)
+    const query = at('```sql')
+    const dedupe = at('node scripts/migrate.mjs dedupe-genie-conversations')
+    const down = at('node scripts/migrate.mjs down --to 19 --yes')
+    const up = at('node scripts/migrate.mjs up')
+    assert.ok(query >= 0 && dedupe > query && down > dedupe && up > down, `${page}: check < dedupe < down < up`)
+    assert.deepEqual(runbookCommands(page), [
+      'node scripts/migrate.mjs dedupe-genie-conversations',
+      'node scripts/migrate.mjs down --to 19 --yes',
+      'node scripts/migrate.mjs up',
+    ], page)
   }
 })

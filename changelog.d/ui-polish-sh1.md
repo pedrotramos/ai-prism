@@ -34,6 +34,10 @@
 
 - **A migração `0020` tem rollback com condição.** O `down` recoloca a chave `(session_id, space_id)` em
   `chat_genie_conversations` e se recusa a rodar enquanto alguma conversa tiver linhas de vários usuários
-  para o mesmo space; rode `node scripts/migrate.mjs dedupe-genie-conversations` (o alvo do rollback é `down --to 19`, para a 0019 ficar) (como dono, fora do horário; mantém uma linha por conversa
-  e space, a do criador primeiro, e imprime só contagens) e rode o `down` de novo (`docs/operations.md`, §6.4). As linhas
-  `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).
+  para o mesmo space. `node scripts/migrate.mjs down --to 19 --yes` desfaz **todas** as migrações acima de 19, da
+  mais nova para a mais antiga, cada uma na própria transação (hoje `0024`, `0021` e `0020`), e as mais novas são
+  desfeitas antes de o runner chegar à `0020`: confira antes, com a consulta de só leitura do runbook, que não há
+  linhas duplicadas e, se houver, rode `node scripts/migrate.mjs dedupe-genie-conversations` (como dono, fora do
+  horário; mantém uma linha por conversa e space, a do criador primeiro, e imprime só contagens). Se o `down` parar
+  na `0020`, rode `node scripts/migrate.mjs up` para reaplicar as mais novas e recomece (`docs/operations.md`,
+  §6.4). As linhas `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).

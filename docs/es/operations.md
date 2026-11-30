@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=7db965bd77502d20821b40b0f8e35135d26ac559 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=f287c31c0ebf53d32afae4b9b2ca493407d06f0c status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -611,13 +611,29 @@ toca los datos. Solo `server/db/adminUsage.ts` lee el registro con la flag de ad
 **`0020_sharing_hardening` (endurecimiento de los proyectos, D84).** Cambia la clave de `chat_genie_conversations` a
 (sesión, space, usuario), añade las columnas de seed y los índices de la pestaña de artefactos (`CREATE INDEX` simple: tardan
 segundos y bloquean brevemente las escrituras en esas cuatro tablas) y una política de INSERT en `admin_audit`
-(`aipa_project_audit_insert`) para que un miembro escriba las filas `project.*` de su propia mutación. Orden del rollback, porque la
-clave antigua `(session_id, space_id)` no admite las filas de varios usuarios para el mismo space (la tabla no tiene clave primaria
-después de la 0020, solo el índice único por expresión; no añadas una):
+(`aipa_project_audit_insert`) para que un miembro escriba las filas `project.*` de su propia mutación. La clave primaria antigua
+`(session_id, space_id)` no admite las filas de varios usuarios para el mismo space (la tabla no tiene clave primaria después de la
+0020, solo el índice único por expresión; no añadas una), así que el `down` de la 0020 se niega mientras existan esas filas.
 
-1. `node scripts/migrate.mjs down --to 19 --yes` se niega mientras existan esas filas, con un error que nombra el siguiente paso. No se borra nada. El destino es 19, no 18: deshace solo la 0020, así que la `0019_model_removed` y sus datos se quedan.
-2. Como propietario, fuera de horario: `node scripts/migrate.mjs dedupe-genie-conversations`. Conserva una fila por (chat, space), primero la del creador del chat y, si no, la actualizada más recientemente; imprime solo conteos y es idempotente. Toma un lock `ACCESS EXCLUSIVE` en `chat_genie_conversations` y `chat_sessions` hasta el commit. Las filas que elimina son solo ids de hilo de Genie: el siguiente turno de ese usuario abre una conversación Genie nueva.
-3. Ejecuta el `down` otra vez. Las filas `project.*` ya escritas en `admin_audit` se quedan (la tabla es de solo inserción).
+El destino del rollback es 19 y deshace **todas** las migraciones aplicadas por encima de 19, de la más nueva a la más antigua, cada
+una en su propia transacción: no se detiene en la 0020. Hoy son `0024_ds_owner_edits_global`, `0021_artifact_concurrency` y
+`0020_sharing_hardening`; en 2.0.0 incluye también cualquier migración posterior. La `0019_model_removed` y todo lo anterior se
+quedan. Las migraciones más nuevas se deshacen **antes** de que el runner llegue a la 0020, así que, si la 0020 se niega después,
+ya no están: comprueba la precondición antes y empieza el rollback solo cuando se cumpla.
+
+1. Comprueba, solo lectura, con la identidad que ejecuta `migrate.mjs` (el `down` de la 0020 hace la misma comprobación):
+
+   ```sql
+   SELECT session_id, space_id, count(*) AS conversations
+     FROM ai_prism.chat_genie_conversations
+    GROUP BY session_id, space_id
+   HAVING count(*) > 1;
+   ```
+
+   Sin filas: pasa al paso 3. Con filas: haz antes el paso 2.
+2. Como propietario, fuera de horario: `node scripts/migrate.mjs dedupe-genie-conversations`. Conserva una fila por (chat, space), primero la del creador del chat y, si no, la actualizada más recientemente; imprime solo conteos y es idempotente (si dudas, ejecútalo otra vez). Toma un lock `ACCESS EXCLUSIVE` en `chat_genie_conversations` y `chat_sessions` hasta el commit. Las filas que elimina son solo ids de hilo de Genie: el siguiente turno de ese usuario abre una conversación Genie nueva.
+3. `node scripts/migrate.mjs down --to 19 --yes`. Las filas `project.*` ya escritas en `admin_audit` se quedan (la tabla es de solo inserción).
+4. Recuperación, solo si el paso 3 aún se detiene en la 0020 (un segundo usuario escribió una conversación Genie después de la comprobación): las migraciones más nuevas que la 0020 ya están deshechas y, sin la `0024_ds_owner_edits_global`, la guarda de alcance de design systems que instaló también se ha ido. No dejes la base así: ejecuta `node scripts/migrate.mjs up`, que las reaplica (la 0020 sigue aplicada), y repite desde el paso 1.
 
 ### 6.5 Tokens y Lakebase
 
