@@ -175,6 +175,7 @@ const EXPECTED_ROUTES = [
   'PUT /api/admin/tool-prices/:key [auth,requireAdmin,adminToolPriceHandler]',
   'PUT /api/admin/uc-skills/sources [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/web-search/engine [auth,requireAdmin,webSearchEnginePut]',
+  'PUT /api/deck-templates/default [auth,requireAdmin,<anonymous>]',
   'PUT /api/image-models/selected [auth,<anonymous>]',
   'PUT /api/skills/:id [auth,<anonymous>]',
 ]

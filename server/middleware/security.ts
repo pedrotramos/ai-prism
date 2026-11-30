@@ -239,6 +239,7 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/deck-templates/:id/select', 'default'),
   route('DELETE', '/api/deck-templates/:id', 'default'),
   route('POST', '/api/deck-templates/:id/scope', 'default'),
+  route('PUT', '/api/deck-templates/default', 'default'),
   // studios
   route('PATCH', '/api/decks/:id', 'studioMedia'),
   route('POST', '/api/decks/:id/tweak', 'studioMedia'),

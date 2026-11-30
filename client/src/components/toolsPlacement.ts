@@ -13,16 +13,18 @@ export interface FitInput {
   triggerTop: number
   triggerBottom: number
   viewportH: number
+  /** room the page keeps at the top that a popover must not cover (the app header); default 0 */
+  topInset?: number
 }
 export interface Fit {
   side: 'up' | 'down'
   maxHeight: number
 }
 
-export function toolsPopoverFit({ placement, triggerTop, triggerBottom, viewportH }: FitInput): Fit {
-  const above = triggerTop - EDGE_MARGIN_PX
+export function toolsPopoverFit({ placement, triggerTop, triggerBottom, viewportH, topInset = 0 }: FitInput): Fit {
+  const above = triggerTop - topInset - EDGE_MARGIN_PX
   const below = viewportH - triggerBottom - EDGE_MARGIN_PX
-  const cap = 0.7 * viewportH
+  const cap = 0.7 * (viewportH - topInset)
   let side = placement
   if (placement === 'up' && above < FLIP_BELOW_PX && below > above) side = 'down'
   const room = side === 'up' ? above : below

@@ -29,7 +29,7 @@ type Id = unknown // ids reach here as strings, numbers or untyped route params
 // any: a row of an ad-hoc query; each shaper reads its named columns
 type Row = Record<string, any>
 import { migrateUp } from './db/migrate.ts'
-import { principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
+import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
 
@@ -933,6 +933,10 @@ type Template = {
   hasReadme?: boolean
   previewCardHtml?: string
   isSelected: boolean
+  /** the admin-chosen default among the global design systems (users with no selection start on it) */
+  isDefault?: boolean
+  /** the caller owns the row (the owner keeps editing a global design system); never carries the owner's address */
+  isOwner?: boolean
 }
 
 /** The fields a route hands over to create or update a design system. */
@@ -1062,6 +1066,32 @@ export function templateSummary<T extends { dsCards?: unknown[]; fontAssets?: un
   }
 }
 
+// app_settings key (jsonb string): which global design system users with no selection of their own start on
+const DEFAULT_DECK_TEMPLATE_KEY = 'default_deck_template_id'
+
+// A design system that stops being global (made personal, or deleted) stops being the default too, so promoting it again
+// later never silently revives an old choice. Needs the admin flag on the transaction (app_settings and admin_audit are
+// admin-written): deleteDeckTemplate raises it around this call for an owner.
+//
+// ONE LOCK ORDER for every operation on the default (assign, demote, delete): the app_settings row FIRST, the design-system
+// row SECOND. Never the other way round, or an assignment and a deletion of the same design system deadlock (HTTP 500).
+// `lockDefaultSetting` takes the first lock; `dropDefaultIfIs` is the conditional clear (and its audit row).
+async function dropDefaultIfIs(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
+  const r = await c.query(`DELETE FROM app_settings WHERE key = $1 AND value = to_jsonb($2::text) RETURNING key`, [DEFAULT_DECK_TEMPLATE_KEY, String(id)])
+  if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null, because: `deck_template:${id}` } })
+}
+// Row lock on the setting when it exists (an absent row has nothing to lock, and a concurrent assignment's uncommitted insert is
+// invisible to the later clear, so that case cannot wait on anyone either).
+async function lockDefaultSetting(c: DbClient): Promise<void> {
+  await c.query(`SELECT 1 FROM app_settings WHERE key = $1 FOR UPDATE`, [DEFAULT_DECK_TEMPLATE_KEY])
+}
+// The default clear for a design system that leaves the global set: setting lock first, the clear before the row change (waits
+// for an in-flight assignment) and again after it (catches one that committed in between), both under the same lock order.
+async function clearDefaultFor(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
+  await dropDefaultIfIs(c, userEmail, id)
+  await lockDefaultSetting(c)
+}
+
 export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { renderAssets = false }: { renderAssets?: boolean } = {}): Promise<Template[]> {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const list = `${templateListSelect(renderAssets)}
@@ -1095,10 +1125,18 @@ export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { re
       )
       r = await c.query(list, [userEmail])
     }
-    const rows = r.rows.map(rowToTemplate)
-    // no selection row (fresh user with globals only, or their selection
-    // cascaded away with a deleted template) → first visible acts as selected
-    if (rows.length && !rows.some((t) => t.isSelected)) rows[0] = { ...(rows[0] as Template), isSelected: true }
+    const rows = r.rows.map(rowToTemplate) as Template[]
+    rows.forEach((t, i) => { t.isOwner = r.rows[i].user_email === userEmail })
+    // the admin default only counts while it still points at a visible GLOBAL row: deleted or made personal, it is ignored
+    const stored = (await c.query(`SELECT value FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])).rows[0]?.value
+    const defaultId = typeof stored === 'string' || typeof stored === 'number' ? String(stored) : ''
+    for (const t of rows) t.isDefault = !!defaultId && t.scope === 'global' && String(t.id) === defaultId
+    // no selection row (fresh user with globals only, or their selection cascaded away with a deleted template) → the
+    // admin default; with none, the first visible acts as selected. An explicit selection always wins (it is a row above).
+    if (rows.length && !rows.some((t) => t.isSelected)) {
+      const at = Math.max(0, rows.findIndex((t) => t.isDefault))
+      rows[at] = { ...(rows[at] as Template), isSelected: true }
+    }
     return rows
   })
 }
@@ -1308,13 +1346,28 @@ export async function selectDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id: Id, isAdmin = false) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    // who may delete: the owner, or an admin on a global row (the same WHERE as the DELETE; looked at without a lock)
+    const vis = await c.query(`SELECT scope FROM deck_templates WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3))`, [id, userEmail, isAdmin])
+    if (!vis.rows.length) return false
+    const global = vis.rows[0].scope === 'global'
+    // the default setting and its audit rows are admin-written: raise the flag for the setting work only, for an owner too
+    // (every successful deletion of the default design system clears and audits it, whoever deletes), then put it back
+    const flag = (on: boolean) => c.query(`SELECT set_config('app.is_admin', $1, true)`, [on ? 'on' : 'off'])
+    if (global) {
+      await flag(true)
+      await clearDefaultFor(c, userEmail, id) // setting first, then the row: the one lock order
+      await flag(isAdmin === true)
+    }
     const r = await c.query(
       `DELETE FROM deck_templates
        WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3)) RETURNING id, scope, name`,
       [id, userEmail, isAdmin]
     )
-    if (r.rows[0]?.scope === 'global' && isAdmin === true) {
+    if (r.rows[0]?.scope === 'global') {
+      await flag(true)
       await recordAdminAction(c, userEmail, { action: 'template.delete', target: `deck_template:${id}`, details: { name: r.rows[0].name || null } })
+      await dropDefaultIfIs(c, userEmail, id) // an assignment that committed between the two statements
+      await flag(isAdmin === true)
     }
     return r.rows.length > 0
   }, { admin: isAdmin === true })
@@ -1323,6 +1376,10 @@ export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, id: Id, scope: string, { admin = false }: { admin?: boolean } = {}) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    // The default is cleared before AND after the update, setting lock first (the one lock order, see dropDefaultIfIs): before,
+    // so this transaction waits for an in-flight assignment; after, because one that committed while the row update waited for
+    // its share lock is only visible to a later statement. Never leaves a stale default behind.
+    if (scope !== 'global') await clearDefaultFor(c, userEmail, id)
     // demoting a global row hands ownership to the acting admin so it doesn't
     // become an orphan visible to nobody
     const r = await c.query(
@@ -1332,8 +1389,43 @@ export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, i
       [scope, userEmail, id]
     )
     if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.scope', target: `deck_template:${id}`, details: { scope } })
+    if (r.rows.length && scope !== 'global') await dropDefaultIfIs(c, userEmail, id)
     return r.rows.length > 0
   }, { admin })
+}
+
+// Admin: the global design system users with no selection of their own start on. `null` clears it. Only a global row can be the
+// default (false otherwise). Written with its audit row in one transaction.
+class DefaultNoLongerGlobal extends Error {}
+
+export async function setDefaultDeckTemplate(userEmail: Ident, userToken: Ident, id: Id | null): Promise<boolean> {
+  invalidateSelectedTemplate()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    if (id === null) {
+      await c.query(`DELETE FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])
+      await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null } })
+      return true
+    }
+    if (!/^\d{1,18}$/.test(String(id))) return false
+    const ok = await c.query(`SELECT 1 FROM deck_templates WHERE id = $1 AND scope = 'global'`, [String(id)])
+    if (!ok.rows.length) return false
+    await c.query(
+      `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, to_jsonb($2::text), $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
+      [DEFAULT_DECK_TEMPLATE_KEY, String(id), actorHash(userEmail)]
+    )
+    // Serialize with a concurrent demotion / deletion of the same row: take a share lock on it AFTER the write (same lock order
+    // as the demotion: the setting first, then the row). If the row stopped being global meanwhile, the write rolls back; if a
+    // demotion has not committed yet it waits for this transaction and then clears what it finds. Either way a demoted design
+    // system never keeps (or regains) the default.
+    const still = await c.query(`SELECT 1 FROM deck_templates WHERE id = $1 AND scope = 'global' FOR SHARE`, [String(id)])
+    if (!still.rows.length) throw new DefaultNoLongerGlobal()
+    await recordAdminAction(c, userEmail, { action: 'template.default', target: `deck_template:${id}`, details: {} })
+    return true
+  }, { admin: true }).catch((e: unknown) => {
+    if (e instanceof DefaultNoLongerGlobal) return false
+    throw e
+  })
 }
 
 // ---- app admins (authz.js resolves owner/groups on top of these rows) -------
@@ -1840,7 +1932,7 @@ export function deckEditStatements(
   return [
     [touchSessionOfArtifact('chat_decks'), [deckId, userEmail]],
     [
-      `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(),
+      `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
               tweak_claim = NULL, tweak_claim_until = NULL
         WHERE id = $4 AND user_email = $5${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ''}
         RETURNING revision`,
@@ -1913,29 +2005,87 @@ export async function createSpreadsheet(userEmail: Ident, userToken: Ident, sess
 
 export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.spec, d.user_email <> $2 AS read_only
+    const r = await c.query(`SELECT d.id, d.title, d.spec, d.revision, d.updated_by, d.user_email <> $2 AS read_only
          FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
       sheetId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, ...(x.spec || {}), read_only: x.read_only === true }
+    return { id: String(x.id), title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true }
   })
 }
 
-// Resolves true when a row was written, false when none matched (the chat was swept by
-// the retention job, or the row is not the caller's): the route answers 404 for false.
-export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown) {
+/**
+ * The write behind updateSpreadsheet / updateDocument (SH4): one conditional UPDATE that bumps `revision`,
+ * records `updated_by = caller`, clears the AI-edit lease, and (with `baseRevision`) only matches that
+ * revision, so a save from a stale copy matches no row. `claim` fences an AI edit's own write by its lease
+ * token (same as decks, N6 QA r2).
+ */
+function artifactEditSql(table: string, sets: string, setParams: unknown[], id: Id, userEmail: Ident, baseRevision: number | null, claim: string | null): [string, unknown[]] {
+  const params: unknown[] = [...setParams, id, userEmail]
+  const idParam = '$' + (setParams.length + 1)
+  const mailParam = '$' + (setParams.length + 2)
+  let where = `id = ${idParam} AND user_email = ${mailParam}`
+  if (baseRevision != null) {
+    params.push(baseRevision)
+    where += ` AND revision = $${params.length}`
+  }
+  if (claim != null) {
+    params.push(claim)
+    where += ` AND tweak_claim = $${params.length}::uuid`
+  }
+  return [
+    `UPDATE ${table} SET ${sets}, revision = revision + 1, updated_at = NOW(), updated_by = ${mailParam}, tweak_claim = NULL, tweak_claim_until = NULL WHERE ${where} RETURNING revision`,
+    params,
+  ]
+}
+
+async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(touchSessionOfArtifact('chat_spreadsheets'), [sheetId, userEmail]) // see updateDeckSlides
-    const r = await c.query(
-      `UPDATE chat_spreadsheets SET title = $1, spec = $2, updated_at = NOW() WHERE id = $3 AND user_email = $4`,
-      [title, JSON.stringify(spec || {}), sheetId, userEmail]
-    )
-    return (r.rowCount as number) > 0
+    await c.query(touchSessionOfArtifact(table), [id, userEmail]) // see updateDeckSlides
+    const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim)
+    const r = await c.query(sql, params)
+    return r.rows.length ? { revision: Number((r.rows[0] as Row).revision) } : null
   })
 }
+
+/** How long an AI edit may hold a spreadsheet or a document before the lease lapses on its own (same as decks, 0014). */
+export const SPREADSHEET_TWEAK_LEASE_SECONDS = 120
+export const DOCUMENT_TWEAK_LEASE_SECONDS = 120
+
+async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, baseRevision: number | null, seconds: number) {
+  const claim = randomUUID()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE ${table} SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
+        WHERE id = $1 AND user_email = $2 AND ($5::int IS NULL OR revision = $5::int)
+          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
+        RETURNING revision`,
+      [id, userEmail, claim, String(seconds), baseRevision]
+    )
+    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
+  })
+}
+
+async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, claim: unknown) {
+  await withTx(userEmail, userToken, (c: DbClient) =>
+    c.query(`UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND user_email = $2 AND tweak_claim = $3`, [id, userEmail, claim])
+  )
+}
+
+/**
+ * Saves a spreadsheet. Returns { revision } (the new one) on success, or null when no row matched: the row
+ * is gone / not the caller's, or (with `baseRevision`) it moved on since the caller read it, or (with
+ * `claim`) the AI-edit lease was no longer the caller's. The route tells them apart by reading it again.
+ */
+export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown, baseRevision: number | null = null, claim: string | null = null) {
+  return editArtifact(userEmail, userToken, 'chat_spreadsheets', 'title = $1, spec = $2', [title, JSON.stringify(spec || {})], sheetId, baseRevision, claim)
+}
+/** Takes the AI-edit lease (see claimDeckTweak): one conditional UPDATE before the model call. */
+export const claimSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
+  claimArtifactTweak(userEmail, userToken, 'chat_spreadsheets', id, baseRevision, SPREADSHEET_TWEAK_LEASE_SECONDS)
+export const releaseSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, claim: unknown) => releaseArtifactTweak(userEmail, userToken, 'chat_spreadsheets', id, claim)
 
 // ---- documents (the model writes a `document` prism-block as markdown) —
 // mirrors the deck/spreadsheet helpers: persisted so the Document Studio can
@@ -1946,28 +2096,24 @@ export async function createDocument(userEmail: Ident, userToken: Ident, session
 
 export async function getDocument(userEmail: Ident, userToken: Ident, docId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.user_email <> $2 AS read_only
+    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.revision, d.updated_by, d.user_email <> $2 AS read_only
          FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
       docId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, markdown: x.markdown || '', read_only: x.read_only === true }
+    return { id: String(x.id), title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true }
   })
 }
 
-// Resolves true when a row was written, false when none matched (see updateSpreadsheet).
-export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null) {
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(touchSessionOfArtifact('chat_documents'), [docId, userEmail]) // see updateDeckSlides
-    const r = await c.query(
-      `UPDATE chat_documents SET title = $1, markdown = $2, updated_at = NOW() WHERE id = $3 AND user_email = $4`,
-      [title, markdown || '', docId, userEmail]
-    )
-    return (r.rowCount as number) > 0
-  })
+/** Saves a document; same contract as updateSpreadsheet. */
+export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null, baseRevision: number | null = null, claim: string | null = null) {
+  return editArtifact(userEmail, userToken, 'chat_documents', 'title = $1, markdown = $2', [title, markdown || ''], docId, baseRevision, claim)
 }
+export const claimDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
+  claimArtifactTweak(userEmail, userToken, 'chat_documents', id, baseRevision, DOCUMENT_TWEAK_LEASE_SECONDS)
+export const releaseDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, claim: unknown) => releaseArtifactTweak(userEmail, userToken, 'chat_documents', id, claim)
 
 // ---- generated images (bytes on a UC Volume; row keeps the path) — the binary
 // sibling of decks/spreadsheets. createImage stores the volume_path that the
