@@ -307,6 +307,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
   test('P5 AC3: an approved agent whose saved model was removed uses the app default', async () => {
     const models = await import('./models.ts')
     const previous = (await query(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL]))[0]
+    const auditFloor = String((await query(`SELECT COALESCE(MAX(id), 0)::text AS n FROM admin_audit`))[0]!.n) // undo the audit row the removal writes
     await db.removeModelOverride(OWNER, SP, MODEL, { hide: true }, { admin: true })
     models.invalidateUserModels()
     try {
@@ -363,6 +364,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
       } else {
         await query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL])
       }
+      await query(`DELETE FROM admin_audit WHERE id > $1::bigint AND action = 'model_endpoints.remove' AND target = $2`, [auditFloor, MODEL])
       models.invalidateUserModels()
     }
   })

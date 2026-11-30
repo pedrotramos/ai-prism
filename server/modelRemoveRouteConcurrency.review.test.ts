@@ -80,8 +80,12 @@ async function waitForDeleteTrigger(timeoutMs = 5000) {
   throw new Error('timed out waiting for the DELETE to reach the database trigger')
 }
 
+// High-water mark of admin_audit taken before a test mutates anything: restoreCatalog deletes every model_endpoints.* audit row written
+// after it, whatever its target (the restore route test writes one for a CURATED id, not only for the two temp ids A and B).
+let auditFloor = '0'
 async function saveCatalog() {
   await ensureSchema(ADMIN, 'tok')
+  auditFloor = String((await sql(`SELECT COALESCE(MAX(id), 0)::text AS n FROM admin_audit`))[0]!.n)
   return sql(`SELECT * FROM model_catalog_overrides`)
 }
 
@@ -97,8 +101,8 @@ async function restoreCatalog(saved: Record<string, unknown>[]) {
       [r.endpoint_id, r.enabled, r.display_name, r.blurb, r.sort_order, r.price_in, r.price_out, r.removed, r.updated_by, r.updated_at]
     )
   }
-  // the audit rows this file's mutations wrote (round 3: leave nothing behind)
-  await sql(`DELETE FROM admin_audit WHERE target = ANY($1::text[])`, [[A, B]])
+  // the audit rows this file's mutations wrote (leave nothing behind): every catalog audit row after the mark, plus any for A/B
+  await sql(`DELETE FROM admin_audit WHERE (id > $1::bigint AND action LIKE 'model_endpoints.%') OR target = ANY($2::text[])`, [auditFloor, [A, B]])
 }
 
 async function seedTwoModels() {

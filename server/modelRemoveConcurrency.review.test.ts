@@ -63,6 +63,10 @@ async function sql(text: string, params: unknown[] = []) {
 // audit rows the removals wrote for the two race ids are deleted (admin_audit is append-only for the app role, but this file connects
 // as the test superuser, like the other catalog tests).
 let saved: Record<string, unknown>[] | null = null
+let auditFloor: string | null = null // admin_audit high-water mark taken before the first write
+async function markAudit() {
+  auditFloor ??= String((await sql(`SELECT COALESCE(MAX(id), 0)::text AS n FROM admin_audit`))[0]!.n)
+}
 async function cleanup() {
   if (!saved) return
   await sql(`DELETE FROM model_catalog_overrides`)
@@ -73,8 +77,9 @@ async function cleanup() {
       [r.endpoint_id, r.enabled, r.display_name, r.blurb, r.sort_order, r.price_in, r.price_out, r.removed, r.updated_by, r.updated_at]
     )
   }
-  await sql(`DELETE FROM admin_audit WHERE target = ANY($1::text[])`, [[A, B]])
+  await sql(`DELETE FROM admin_audit WHERE (id > $1::bigint AND action LIKE 'model_endpoints.%') OR target = ANY($2::text[])`, [auditFloor ?? '0', [A, B]])
   saved = null
+  auditFloor = null
 }
 after(async () => {
   if (!SKIP) await cleanup()
@@ -82,6 +87,7 @@ after(async () => {
 
 test('concurrent removals cannot both remove the final offered chat model', { skip: SKIP }, async () => {
   await db.ensureSchema(ADMIN, 'tok')
+  await markAudit()
   saved = await sql(`SELECT * FROM model_catalog_overrides`)
   const curatedChat = MODELS.filter((m) => (m.modality || 'chat') === 'chat').map((m) => m.id)
   for (let round = 0; round < 15; round++) {
@@ -104,6 +110,7 @@ test('concurrent removals cannot both remove the final offered chat model', { sk
 
 test('a refused last-model removal writes nothing (no row change, no audit row)', { skip: SKIP }, async () => {
   await db.ensureSchema(ADMIN, 'tok')
+  await markAudit()
   saved ||= await sql(`SELECT * FROM model_catalog_overrides`)
   const curatedChat = MODELS.filter((m) => (m.modality || 'chat') === 'chat').map((m) => m.id)
   await sql(`DELETE FROM model_catalog_overrides`)
