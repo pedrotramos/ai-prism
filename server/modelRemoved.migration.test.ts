@@ -116,6 +116,8 @@ after(async () => {
 })
 
 
+// every migration above 0018 (0019 is this one; later ones may exist), ascending
+const ABOVE_18 = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > 18).sort((a, b) => a - b)
 const col = async (c: pg.Client) =>
   (await c.query(`SELECT data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'model_catalog_overrides' AND column_name = 'removed'`)).rows
 const sql = (name: string) => fs.readFileSync(path.join(MIGRATIONS, name), 'utf8')
@@ -128,12 +130,12 @@ test('0019: up adds removed (default false) and keeps rows unhidden; down drops 
     await h.raw.query(`INSERT INTO ai_prism.model_catalog_overrides (endpoint_id, enabled) VALUES ('m-kept', true)`)
     const before = await readSchemaCatalog(h.raw)
     const u = await migrateUp(h.raw, { log: quiet })
-    assert.deepEqual(u.applied, [19])
+    assert.deepEqual(u.applied, ABOVE_18())
     assert.deepEqual(await col(h.raw), [{ data_type: 'boolean', is_nullable: 'NO', column_default: 'false' }])
     assert.deepEqual((await h.raw.query(`SELECT removed FROM ai_prism.model_catalog_overrides WHERE endpoint_id = 'm-kept'`)).rows, [{ removed: false }])
     const up = await readSchemaCatalog(h.raw)
     const d = await migrateDown(h.raw, { to: 18, log: quiet })
-    assert.deepEqual(d.reverted, [19])
+    assert.deepEqual(d.reverted, [...ABOVE_18()].reverse())
     assert.deepEqual(await col(h.raw), [])
     assert.deepEqual(await readSchemaCatalog(h.raw), before, 'after down the schema equals a database that never had 0019')
     assert.equal((await h.raw.query(`SELECT 1 FROM ai_prism.model_catalog_overrides WHERE endpoint_id = 'm-kept'`)).rowCount, 1, 'down keeps the rows')

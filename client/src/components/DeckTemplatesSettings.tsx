@@ -5,7 +5,7 @@ import DeckTemplateInspector from './DeckTemplateInspector.tsx'
 import { effectiveLogoMarks, LOGO_VARIANTS } from '../../../shared/logoMarks.ts'
 import type { LogoMark, LogoVariant } from '../../../shared/logoMarks.ts'
 import type { DsTemplate } from './DeckTemplateInspector.tsx'
-import { getJSON, postJSON, patchJSON, del } from '../api.ts'
+import { getJSON, postJSON, patchJSON, putJSON, del } from '../api.ts'
 import { EMPTY_TEMPLATE, extractFromFiles, mergeTemplate, stripExt, rasterizeToPng } from '../lib/pptxMining.ts'
 import { useT } from '../lib/i18n.tsx'
 import { DS_FALLBACK } from '../lib/dsDefaults.ts'
@@ -44,6 +44,7 @@ interface TemplateRow extends DsTemplate {
   scope?: string
   canEdit?: boolean
   isSelected?: boolean
+  isDefault?: boolean
   hasDsCards?: boolean
   previewCardHtml?: string
 }
@@ -802,6 +803,16 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
     }
   }
 
+  // Admin: which global design system users with no selection of their own start on (click again to remove; server re-checks).
+  const setDefault = async (tpl: TemplateRow, on: boolean) => {
+    setTemplates((prev) => prev.map((x) => ({ ...x, isDefault: on && x.id === tpl.id })))
+    try {
+      await putJSON('/api/deck-templates/default', { id: on ? tpl.id : null })
+    } catch {
+      load()
+    }
+  }
+
   // Mark / unmark brand logos among the uploaded assets (owner, or admin on a global DS; the server re-checks).
   // `next` is the full list: an unmarked asset is simply absent, so the same call covers mark, unmark, variant and label.
   const [logoError, setLogoError] = useState('')
@@ -994,11 +1005,11 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                     const next = templates.find((x) => String(x.id) === ev.target.value)
                     if (next) select(next.id)
                   }}
-                  className="appearance-none max-w-[min(100%,22rem)] rounded-control border border-[var(--border)] bg-raised pl-3 pr-9 min-h-10 text-body font-medium text-[var(--text)] focus:border-[var(--accent)] disabled:opacity-60"
+                  className="appearance-none max-w-[min(100%,32rem)] rounded-control border border-[var(--border)] bg-raised pl-3 pr-9 min-h-10 text-body font-medium text-[var(--text)] focus:border-[var(--accent)] disabled:opacity-60"
                 >
                   {templates.map((x) => (
                     <option key={x.id} value={String(x.id)}>
-                      {(x.name || t('templates.unnamed')) + (x.scope === 'global' ? ` — ${t('templates.orgDefault')}` : '')}
+                      {(x.name || t('templates.unnamed')) + (x.scope === 'global' ? ` — ${t('templates.orgDefault')}` : '') + (x.isDefault ? ` · ${t('templates.defaultBadge')}` : '')}
                     </option>
                   ))}
                 </select>
@@ -1027,6 +1038,18 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                       aria-label={current.scope === 'global' ? t('templates.makePersonal') : t('templates.makeGlobal')}
                     >
                       <Icon.Globe2 size={15} />
+                    </button>
+                  )}
+                  {isAdmin && current.scope === 'global' && (
+                    <button
+                      type="button"
+                      onClick={() => setDefault(current, !current.isDefault)}
+                      aria-pressed={!!current.isDefault}
+                      className={`${iconBtn} ${current.isDefault ? '!text-[var(--accent-text)] !bg-[var(--accent-soft)]' : ''}`}
+                      title={current.isDefault ? t('templates.unsetDefault') : t('templates.setDefault')}
+                      aria-label={current.isDefault ? t('templates.unsetDefault') : t('templates.setDefault')}
+                    >
+                      <Icon.Star size={15} />
                     </button>
                   )}
                   {current.canEdit !== false && (
@@ -1150,7 +1173,7 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                             {current.scope === 'global' && (
                               <div className="flex items-center gap-1 mt-1 text-caption text-[var(--accent-text)]">
                                 <Icon.Globe2 size={12} className="shrink-0" />
-                                <span className="truncate">{t('templates.orgDefault')}</span>
+                                <span className="truncate">{t('templates.orgDefault')}{current.isDefault ? ` · ${t('templates.defaultBadge')}` : ''}</span>
                               </div>
                             )}
                             <div className="mt-1 text-caption text-[var(--muted)] truncate">
