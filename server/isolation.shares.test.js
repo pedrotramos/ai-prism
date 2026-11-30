@@ -51,6 +51,7 @@ const EDITOR = who('edit')
 const MANAGER = who('manage')
 const GROUPIE = who('groupie') // recipient through a group
 const OUTSIDER = who('outsider')
+const STRANGER = who('stranger') // never a recipient of anything
 const PM = who('pmanage') // project manage
 const PV = who('pview') // project view
 const GROUP = `analysts ${stamp}`
@@ -199,7 +200,21 @@ async function asIdentity(email, fn, { groups, admin = false, rawGroups } = {}) 
       admin ? 'on' : 'off',
       rawGroups ?? JSON.stringify(groups || []),
     ])
-    return await fn(app)
+    // every statement in a savepoint: a refused one (an assert.rejects) must not abort the rest of the transaction
+    const guarded = {
+      async query(sql, params) {
+        await app.query('SAVEPOINT sp')
+        try {
+          const r = await app.query(sql, params)
+          await app.query('RELEASE sp')
+          return r
+        } catch (e) {
+          await app.query('ROLLBACK TO sp')
+          throw e
+        }
+      },
+    }
+    return await fn(guarded)
   } finally {
     await app.query('ROLLBACK')
   }
@@ -279,12 +294,12 @@ test('the owner reads every share of hers, expired and revoked ones included; a 
 })
 
 test('no identity, a malformed group list and the admin flag open no share and no source', { skip: SKIP }, async () => {
-  for (const email of ['', 'nobody-here']) {
+  for (const [email, groups] of [['', [GROUP]], ['nobody-here', []]]) {
     await asIdentity(email, async (c) => {
       assert.equal(await count(c, `SELECT 1 FROM shares`), 0)
       assert.equal(await count(c, `SELECT 1 FROM share_recipients`), 0)
       assert.deepEqual(await visibleOf(c, fx.chat), NONE)
-    }, { groups: [GROUP], admin: true })
+    }, { groups, admin: true })
   }
   for (const bad of ['not json', '{"a":1}', '"x"', '[1,2]', 'null']) {
     await asIdentity(GROUPIE, async (c) => {
@@ -292,7 +307,7 @@ test('no identity, a malformed group list and the admin flag open no share and n
       assert.deepEqual(await visibleOf(c, fx.chat), NONE, bad)
     }, { rawGroups: bad })
   }
-  await asIdentity(OUTSIDER, async (c) => assert.equal(await count(c, `SELECT 1 FROM shares`), 0), { admin: true })
+  await asIdentity(STRANGER, async (c) => assert.equal(await count(c, `SELECT 1 FROM shares`), 0), { admin: true })
   // a group recipient needs the group in app.user_groups (SCIM failed → none)
   await asIdentity(GROUPIE, async (c) => assert.deepEqual(await visibleOf(c, fx.chat), NONE), { groups: [] })
   await asIdentity(GROUPIE, async (c) => assert.deepEqual(await visibleOf(c, fx.chat), LIVE_READ), { groups: [GROUP.toUpperCase()] })
@@ -615,16 +630,21 @@ test('the live set functions are computed once per statement, whatever the numbe
     const chat = await seedChat(OWNER, null, `many ${n}`)
     await seedShare({ chat, recipients: [['user', EDITOR, 'edit']] })
     for (let i = 0; i < n; i++) await q(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', 'm')`, [chat.s])
-    return asIdentity(EDITOR, async (c) => {
+    const read = async (c) => {
       await c.query(`SELECT pg_stat_clear_snapshot()`)
-      await c.query(`SELECT id FROM chat_messages WHERE session_id = $1 ORDER BY id`, [chat.s])
-      const r = await c.query(`SELECT funcname, calls::int AS calls FROM pg_stat_xact_user_functions WHERE funcname IN ('aip_my_live_session_ids', 'aip_share_rank', 'aip_share_valid')`)
+      // aip_share_valid runs once per SHARE inside the set function (it grows with the shares, not with the rows read): not compared
+      const r = await c.query(`SELECT funcname, calls::int AS calls FROM pg_stat_xact_user_functions WHERE funcname IN ('aip_my_live_session_ids', 'aip_share_rank')`)
       return Object.fromEntries(r.rows.map((x) => [x.funcname, x.calls]))
+    }
+    return asIdentity(EDITOR, async (c) => {
+      const before = await read(c)
+      await c.query(`SELECT id FROM chat_messages WHERE session_id = $1 ORDER BY id`, [chat.s])
+      const after = await read(c)
+      return { set: (after.aip_my_live_session_ids || 0) - (before.aip_my_live_session_ids || 0), rank: (after.aip_share_rank || 0) - (before.aip_share_rank || 0) }
     })
   }
   const few = await calls(5)
   const many = await calls(60)
-  assert.ok(few.aip_my_live_session_ids >= 1, 'the set function ran')
+  assert.deepEqual(few, { set: 1, rank: 0 }, 'the set function ran once for the statement and no per-row rank call')
   assert.deepEqual(many, few, 'the same calls at 5 and at 60 messages')
-  assert.ok((few.aip_share_rank ?? 0) === 0, 'no per-row rank call on a read')
 })
