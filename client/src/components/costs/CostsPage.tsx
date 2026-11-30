@@ -22,6 +22,7 @@ import {
   formatNumber,
   toCsv,
   csvFilename,
+  buildLabel,
   costsQuery,
   errorState,
   personKpis,
@@ -44,6 +45,10 @@ type CostRow = Record<string, unknown>
 interface CostsBody {
   code?: string
   tagKeys?: string[]
+  build?: { version?: string | null; commit?: string | null }
+  costTag?: string
+  lakebase?: string
+  infraAvailable?: boolean
   rows?: CostRow[]
   totals?: { usd?: number; dbus?: number }
 }
@@ -271,6 +276,13 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
                 </h1>
                 <p className="mt-1 text-body text-[var(--muted)] max-w-3xl">{t('costs.subtitle')}</p>
                 <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lag')}</p>
+                <p className="mt-1 text-label text-[var(--faint)]">{t('costs.estimateNote')}</p>
+                {meta?.infraAvailable === false && (
+                  <p role="status" data-testid="costs-infra-unavailable" className="mt-1 text-label text-[var(--warning)]">
+                    {t('costs.infraUnavailable')}
+                  </p>
+                )}
+                {(meta?.lakebase ?? 'tag') === 'tag' && <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lakebaseTagOnly')}</p>}
               </div>
 
               <fieldset className="flex flex-wrap items-end gap-3 min-w-0">
@@ -482,6 +494,12 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
 
               {/* after the admin check (meta) answered: a non-admin never asks the ledger endpoint */}
               {meta && <WebSearchCostTile period={period} />}
+              {meta && (buildLabel(meta.build) || meta.costTag) && (
+                <footer data-testid="costs-footer" className="text-label text-[var(--faint)] flex flex-col gap-0.5">
+                  {buildLabel(meta.build) && <p>{t('costs.build', { build: buildLabel(meta.build) })}</p>}
+                  {meta.costTag && <p>{t('costs.costTag', { tag: meta.costTag })}</p>}
+                </footer>
+              )}
             </>
           )}
         </div>
