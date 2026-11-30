@@ -33,6 +33,7 @@ interface GenieOneState {
   status?: string
   conversation_id: string
   response_id?: string
+  error?: string | { type?: string; error?: string }
 }
 interface GenieApiResponse {
   message?: string
@@ -361,6 +362,24 @@ export function parseMarkdownTableRows(markdown: unknown, maxRows = 2000): Query
  * Genie yields) so the caller can build real chart candidates from it too.
  * Returns { conversationId, resultText, queryRows }.
  */
+const GENIE_SIZE_ERROR_RE = /(EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION|LOCAL_CONTEXT_EXCEEDED_EXCEPTION|CONTEXT_EXCEEDED_EXCEPTION)/
+
+// The MCP layer flattens an error into text, so the async size/context type is read from the structured error or, failing that,
+// from the text. The error carries it as `errorType` (the seeded ask retries without its context on those; SH2).
+function genieOneError(message: string, text?: string, errorType?: string): Error {
+  const type = errorType || GENIE_SIZE_ERROR_RE.exec(String(text || ''))?.[1]
+  return Object.assign(new Error(message), type ? { errorType: type } : {})
+}
+
+// A terminal state other than COMPLETED is a failed ask, never a normal result: the model must not read it as an answer.
+function assertGenieOneNotFailed(state: GenieOneState, text: string): void {
+  const status = state.status
+  if (!status || !TERMINAL_STATES.has(status) || status === 'COMPLETED') return
+  const err = state.error
+  const type = typeof err === 'object' ? err?.type : undefined
+  throw genieOneError(`Genie One não conseguiu responder (status: ${status}).`, `${text || ''} ${typeof err === 'string' ? err : ''}`, type)
+}
+
 export async function askGenieOne(
   token: string,
   question: string,
@@ -373,7 +392,8 @@ export async function askGenieOne(
     ...(conversationId ? { conversation_id: conversationId } : {}),
   })
   let state = asked.structuredContent as GenieOneState | null
-  if (!state) throw new Error(asked.text || 'Genie One não respondeu.')
+  if (!state) throw genieOneError(asked.text || 'Genie One não respondeu.', asked.text)
+  assertGenieOneNotFailed(state, asked.text)
 
   let resultText = asked.text
   if (state.status === 'in_progress') {
@@ -386,9 +406,10 @@ export async function askGenieOne(
         conversation_id: state.conversation_id,
         response_id: state.response_id,
       })
-      if (!polled.structuredContent) throw new Error(polled.text || 'Genie One não respondeu.')
+      if (!polled.structuredContent) throw genieOneError(polled.text || 'Genie One não respondeu.', polled.text)
       state = polled.structuredContent as unknown as GenieOneState // SDK type is Record<string, unknown>
       resultText = polled.text
+      assertGenieOneNotFailed(state, polled.text)
     }
     if (state.status === 'in_progress') {
       throw new Error('Genie One demorou demais para responder.')

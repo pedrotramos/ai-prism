@@ -161,10 +161,12 @@ export async function setOwnedGenieConversation(
 ): Promise<number> {
   // 1) a linha do próprio chamador
   const own = await client.query(
-    `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW()
+    `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW(),
+            -- written once: the claim row of a seeded first call takes the record; a later write never replaces it
+            seed_source = COALESCE(g.seed_source, $5), seed_chars = COALESCE(g.seed_chars, $6)
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)
         AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
-    [sessionId, spaceId, userEmail, conversationId]
+    [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null]
   )
   if (own.rowCount) return own.rowCount
   // 2) a linha legada do criador (sem usuário) passa a levar o nome dele
@@ -200,11 +202,48 @@ export async function hasPriorGenieUse(client: Queryable, userEmail: unknown, se
   return r.rows[0]?.used === true
 }
 
+/**
+ * SH2: the right to seed the caller's FIRST conversation in (session, space). The row is reserved in shared storage BEFORE the
+ * auxiliary call, so two app instances (the turn lock is per process) never both seed: the claim is the conversation row itself with
+ * conversation_id '' (no migration; the readers skip it) and updated_at as its time. The one who inserts it wins; a claim older than
+ * `staleSeconds` (a crash between claim and answer) is taken over, so a lost claim never blocks the user for long. When the caller
+ * cannot reach the session at all there is nothing to contend over: true (the turn itself would 404).
+ */
+export async function claimGenieSeed(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, staleSeconds = 120): Promise<boolean> {
+  const won = await client.query(
+    `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email)
+     SELECT s.id, $2, '', lower($3::text) FROM chat_sessions s
+      WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
+     ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE SET updated_at = NOW()
+       WHERE chat_genie_conversations.conversation_id = '' AND chat_genie_conversations.updated_at < NOW() - make_interval(secs => $4::int)`,
+    [sessionId, spaceId, userEmail, staleSeconds]
+  )
+  if (won.rowCount) return true
+  const row = await client.query(
+    `SELECT 1 FROM chat_genie_conversations g
+       JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)`,
+    [sessionId, spaceId, userEmail]
+  )
+  return row.rowCount === 0
+}
+
+/** Gives the claim back (the ask failed or was cancelled): only a claim row, never a real conversation. */
+export async function releaseGenieSeedClaim(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown): Promise<void> {
+  await client.query(
+    `DELETE FROM chat_genie_conversations g
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = ''
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
+    [sessionId, spaceId, userEmail]
+  )
+}
+
 export async function getOwnedGenieConversationId(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown): Promise<string | null> {
   const r = await client.query(
     `SELECT g.conversation_id FROM chat_genie_conversations g
        JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
       WHERE g.session_id = $1 AND g.space_id = $2
+        AND g.conversation_id <> '' -- '' is the claim of a seeded first call that has not answered yet (claimGenieSeed), not a conversation
         AND (g.user_email = lower($3::text) OR (g.user_email IS NULL AND s.user_email = $3))
       ORDER BY g.user_email IS NULL LIMIT 1`,
     [sessionId, spaceId, userEmail]

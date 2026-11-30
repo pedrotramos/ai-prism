@@ -14,7 +14,7 @@
 // members are never passed in (the thread loader does not even select them), so they cannot leak.
 import { complete as llmComplete, AUX_FAST_MODEL } from './llm.ts'
 import { applyCompaction } from './compaction.ts'
-import { hasPriorGenieUse, listSeedThread, listCompactions } from './db.ts'
+import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, releaseGenieSeedClaim } from './db.ts'
 import { logger } from './log.ts'
 
 export const GENIE_SEED_MAX_CHARS = 2000
@@ -166,10 +166,41 @@ export interface SeedDeps {
   hasPriorGenieUse: (email: string, token: string, sessionId: string) => Promise<boolean>
   loadThread: (email: string, token: string, sessionId: string) => Promise<SeedMessage[]>
   listCompactions: (email: string, token: string, sessionId: string) => Promise<SeedCompaction[]>
+  /** true = this caller seeds; false = another call of the same (session, space, user) holds the claim and this one goes unseeded */
+  claim: (email: string, token: string, sessionId: string, spaceId: string) => Promise<boolean>
+  /** ends the claim: `failed` also gives the reserved row back, so the next first call can seed */
+  release: (email: string, token: string, sessionId: string, spaceId: string, failed: boolean) => Promise<void>
   complete: (token: string, model: string, messages: { role: string; content: string }[], opts: Record<string, unknown>) => Promise<{ text?: unknown } | string>
 }
 
+// The claim in this process (the unit that needs no database round trip, and the one the tests drive) plus the shared one in the
+// conversation row (the other app instances). A database failure never blocks the question: the seed is an extra.
+const inFlight = new Set<string>()
+const flightKey = (email: string, sessionId: string, spaceId: string) => `${norm(email)}\u0000${sessionId}\u0000${spaceId}`
+
+async function claimSeed(email: string, token: string, sessionId: string, spaceId: string): Promise<boolean> {
+  const key = flightKey(email, sessionId, spaceId)
+  if (inFlight.has(key)) return false
+  inFlight.add(key)
+  try {
+    if (await claimGenieSeed(email, token, sessionId, spaceId)) return true
+  } catch (e) {
+    logger.warn('genie_seed_claim_failed', { space: spaceId, err: e })
+    return true
+  }
+  inFlight.delete(key)
+  return false
+}
+
+async function releaseSeed(email: string, token: string, sessionId: string, spaceId: string, failed: boolean): Promise<void> {
+  inFlight.delete(flightKey(email, sessionId, spaceId))
+  if (!failed) return
+  await releaseGenieSeedClaim(email, token, sessionId, spaceId).catch((e) => logger.warn('genie_seed_release_failed', { space: spaceId, err: e }))
+}
+
 const realDeps = (): SeedDeps => ({
+  claim: claimSeed,
+  release: releaseSeed,
   env: process.env,
   hasPriorGenieUse: (e, t, s) => hasPriorGenieUse(e, t, s),
   loadThread: (e, t, s) => listSeedThread(e, t, s),
@@ -195,6 +226,9 @@ export async function genieSeed(
   // the turn's own prompt is already saved: it is the question, not history
   if (thread.length && thread[thread.length - 1]?.role === 'user') thread = thread.slice(0, -1)
   if (!thread.length) return null
+
+  // reserve the right to seed before any auxiliary call: exactly one concurrent first call seeds, the others send the plain question
+  if (!(await d.claim(req.email, req.token, sessionId, spaceId))) return null
 
   const compactions = await d.listCompactions(req.email, req.token, sessionId)
   const reused = compactionSeed(thread, compactions, req.email)
@@ -262,17 +296,39 @@ export async function askGenieSeeded<T>(opts: {
 }): Promise<{ value: T; seed: SeedOutcome | null }> {
   const { question, ask } = opts
   if (opts.existingConvId || !opts.sessionId) return { value: await ask(question), seed: null }
-  const seed = await genieSeed({ email: opts.email, token: opts.token }, opts.sessionId, opts.spaceId, { lang: opts.lang, ...opts.seedDeps }, opts.signal)
-  if (!seed) return { value: await ask(question), seed: null }
-  if (seed.source === 'skipped' || !seed.text) return { value: await ask(question), seed: { source: 'skipped', chars: 0, text: '' } }
-  const built = buildSeededQuestion(seed.text, question)
-  if (!built.seedChars) return { value: await ask(question), seed: { source: 'skipped', chars: 0, text: '' } }
+  const sessionId = opts.sessionId
+  const base = { ...realDeps(), ...opts.seedDeps }
+  // the claim this call holds on the first conversation of (session, space, user); given back when the call ends
+  let held = false
+  const deps: Partial<SeedDeps> = {
+    ...opts.seedDeps,
+    lang: opts.lang,
+    claim: async (...a) => (held = await base.claim(...a)),
+  }
+  let failed = true
   try {
-    return { value: await ask(built.text), seed: { source: seed.source, chars: built.seedChars, text: seed.text.slice(0, built.seedChars) } }
-  } catch (e) {
-    if (opts.signal?.aborted || !isSeedRejection(e)) throw e
-    const errorType = (e as { errorType?: string }).errorType
-    logger.warn('genie_seed_rejected', { space: opts.spaceId, chars: built.seedChars, errorType })
-    return { value: await ask(question), seed: { source: 'rejected', chars: built.seedChars, text: '' } }
+    const seed = await genieSeed({ email: opts.email, token: opts.token }, sessionId, opts.spaceId, deps, opts.signal)
+    let out: { value: T; seed: SeedOutcome | null }
+    if (!seed) out = { value: await ask(question), seed: null }
+    else if (seed.source === 'skipped' || !seed.text) out = { value: await ask(question), seed: { source: 'skipped', chars: 0, text: '' } }
+    else {
+      const built = buildSeededQuestion(seed.text, question)
+      if (!built.seedChars) out = { value: await ask(question), seed: { source: 'skipped', chars: 0, text: '' } }
+      else {
+        try {
+          out = { value: await ask(built.text), seed: { source: seed.source, chars: built.seedChars, text: seed.text.slice(0, built.seedChars) } }
+        } catch (e) {
+          if (opts.signal?.aborted || !isSeedRejection(e)) throw e
+          const errorType = (e as { errorType?: string }).errorType
+          logger.warn('genie_seed_rejected', { space: opts.spaceId, chars: built.seedChars, errorType })
+          out = { value: await ask(question), seed: { source: 'rejected', chars: built.seedChars, text: '' } }
+        }
+      }
+    }
+    failed = false
+    return out
+  } finally {
+    // success: the caller writes the conversation over the claim row. A failure or a cancel gives the reserved row back.
+    if (held) await base.release(opts.email, opts.token, sessionId, opts.spaceId, failed)
   }
 }

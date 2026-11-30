@@ -4,6 +4,8 @@ import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
+  claimGenieSeed as claimOwnedGenieSeed,
+  releaseGenieSeedClaim as releaseOwnedGenieSeedClaim,
   hasPriorGenieUse as hasOwnedPriorGenieUse,
   insertOwnedDeck,
   insertOwnedDocument,
@@ -126,6 +128,13 @@ export async function setGenieConversationId(
   await withTx(userEmail, userToken, async (c: DbClient) => {
     await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId, seed)
   })
+}
+
+export async function claimGenieSeed(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => claimOwnedGenieSeed(c, userEmail, sessionId, spaceId))
+}
+export async function releaseGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string): Promise<void> {
+  await withTx(userEmail, userToken, (c: DbClient) => releaseOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId))
 }
 
 // SH2 (the Genie context seed): did the chat already use Genie, and the thread the seed may be built from.

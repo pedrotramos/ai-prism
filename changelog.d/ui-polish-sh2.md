@@ -11,3 +11,7 @@
   (`arguments.contextSeed`). Se o Genie recusar a pergunta com contexto, ela é reenviada uma vez sem ele; se o modelo
   auxiliar falhar, vai a pergunta simples. O envio acontece uma vez por (chat, space, pessoa), nos três caminhos
   de turno. `GENIE_CONTEXT_SEED=off` desliga o recurso.
+- O primeiro uso reserva a conversa no banco antes da chamada ao modelo auxiliar, então duas instâncias do app nunca
+  enviam o contexto duas vezes; uma reserva abandonada por uma queda é retomada depois de 2 minutos, e uma chamada
+  que falha devolve a reserva. Uma falha terminal do Genie One agora é erro (não um resultado) e, se for de tamanho ou
+  contexto, a pergunta é reenviada sem o contexto.

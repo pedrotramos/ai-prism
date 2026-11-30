@@ -137,9 +137,11 @@ test('compactionSeed: not reusable without the sections, over the cap after trim
 
 const req = { email: V, token: 'tok' }
 function deps(o: Loose = {}) {
-  const calls: Loose = { complete: [], hasPrior: 0, thread: 0, compactions: 0 }
+  const calls: Loose = { complete: [], claims: 0, hasPrior: 0, thread: 0, compactions: 0 }
   const d = {
     env: {} as Loose,
+    claim: async () => (calls.claims++, o.claim ?? true),
+    release: async () => {},
     hasPriorGenieUse: async () => (calls.hasPrior++, o.prior ?? true),
     loadThread: async () => (calls.thread++, o.thread ?? thread()),
     listCompactions: async () => (calls.compactions++, o.compactions ?? []),
@@ -311,4 +313,17 @@ test('withContextSeed: the text that was sent is recorded as arguments.contextSe
   assert.deepEqual(withContextSeed({ question: 'Q' }, { source: 'rejected', chars: 3, text: '' }), { question: 'Q' })
   assert.deepEqual(withContextSeed({ question: 'Q' }, null), { question: 'Q' })
   assert.deepEqual(withContextSeed({ question: 'Q' }, undefined), { question: 'Q' })
+})
+
+test('askGenieSeeded: the claim is given back (failed) when the ask fails, and kept (not failed) when it answers; a lost claim goes plain', async () => {
+  const log: boolean[] = []
+  const mk = (o: Loose = {}) => ctx({ ...deps(o).d, release: async (_e: string, _t: string, _s: string, _p: string, failed: boolean) => void log.push(failed) })
+  await askGenieSeeded({ ...mk(), question: 'Q?', existingConvId: null, ask: async () => 'ok' })
+  await assert.rejects(askGenieSeeded({ ...mk(), question: 'Q?', existingConvId: null, ask: async () => Promise.reject(new Error('Genie demorou demais')) }), /demorou/)
+  assert.deepEqual(log, [false, true])
+  const asked: string[] = []
+  const lost = await askGenieSeeded({ ...mk({ claim: false }), question: 'Q?', existingConvId: null, ask: async (q: string) => (asked.push(q), 'ok') })
+  assert.deepEqual(asked, ['Q?'])
+  assert.equal(lost.seed, null)
+  assert.deepEqual(log, [false, true], 'nothing held, nothing released')
 })

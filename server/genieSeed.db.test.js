@@ -187,3 +187,54 @@ test('listCompactions exposes payloadFree', { skip: SKIP }, async () => {
   await db.insertCompaction(A, 'tok', s, { uptoMessageId: m, content: 'b', model: 'm', messages: 1 })
   assert.deepEqual((await db.listCompactions(A, 'tok', s)).map((k) => [k.content, k.payloadFree]), [['a', true], ['b', false]])
 })
+
+// ---- the first-call claim (QA r1: two app instances must not both seed) ----------------
+
+test('claim: exactly one of two concurrent first calls wins; the loser sees the winner\'s claim', { skip: SKIP }, async () => {
+  const sp = `claim-${stamp}`
+  const [a, b] = await Promise.all([db.claimGenieSeed(A, 'tok', fx.thread, sp), db.claimGenieSeed(A, 'tok', fx.thread, sp)])
+  assert.deepEqual([a, b].sort(), [false, true])
+  assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]))[0].n, 1)
+})
+
+test('claim: the reserved row is not a conversation (reads skip it) and the winner\'s answer fills it, with the seed record once', { skip: SKIP }, async () => {
+  const sp = `fill-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), null, 'a claim is not a conversation')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false)
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-w', { source: 'aux', chars: 40 })
+  assert.deepEqual(await q(`SELECT conversation_id, seed_source, seed_chars FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]), [{ conversation_id: 'conv-w', seed_source: 'aux', seed_chars: 40 }])
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'a real conversation is never claimed over')
+  assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'conv-w')
+})
+
+test('claim: released on failure so the next first call can seed; a release never removes a real conversation', { skip: SKIP }, async () => {
+  const sp = `rel-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'real')
+  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp)
+  assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'real')
+})
+
+test('claim: a claim left by a crash is taken over once stale, not before', { skip: SKIP }, async () => {
+  const sp = `stale-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'fresh')
+  await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '10 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true, 'stale: taken over')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'and fresh again')
+})
+
+test('claim: per user (a member\'s claim is his own) and IDOR (another user\'s chat id reserves nothing, a release removes nothing)', { skip: SKIP }, async () => {
+  const sp = `peruser-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.proj, sp), true)
+  assert.equal(await db.claimGenieSeed(B, 'tok', fx.proj, sp), true, 'B is a member: his own conversation')
+  assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.proj, sp]))[0].n, 2)
+  const sp2 = `idor-claim-${stamp}`
+  await db.claimGenieSeed(C, 'tok', fx.thread, sp2)
+  assert.deepEqual(await q(`SELECT 1 FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp2]), [], 'an outsider reserves nothing')
+  await db.releaseGenieSeedClaim(C, 'tok', fx.proj, sp)
+  assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.proj, sp]))[0].n, 2, 'an outsider releases nothing')
+})
