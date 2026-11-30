@@ -30,6 +30,7 @@ import { putImageDataUrl, deleteImageFile } from './imageStore.ts'
 import { fetchWebPage, urlInPriorContext, urlInUserText, looksLikeCredentialUrl, type UrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
 import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webSearch/index.ts'
+import { webSearchEngine } from './webSearchEngine.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
 import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
 
@@ -1103,6 +1104,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       email: ctx.email,
       signal: ctx.signal,
       callId: ctx.toolCallId as string | null | undefined,
+      env: await webSearchEngine.env(ctx.email as string, token as string),
     })
     return { resultText: renderWebSearchForModel(result), chartCandidates: [], sources: webSearchSourceSeeds(result) }
   }
