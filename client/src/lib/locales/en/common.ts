@@ -85,6 +85,8 @@ export default {
   'tools.webSearchDesc': 'Looks up current information on the public web and cites the pages',
   'tools.webSearchDisable': 'Disable Web Search',
   'tools.webSearchEnable': 'Enable Web Search',
+  'tools.webSearchUnavailable': "Web Search is unavailable right now",
+  'tools.webSearchUnavailableDesc': "The selected search engine is not responding. It is checked again automatically; ask an admin if this persists.",
   'tools.noToolCalling': "This model doesn't support tool calling.",
   'tools.addHeading': 'Add tools',
   'tools.catGenieSpaces': 'Genie Agents',
