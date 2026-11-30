@@ -220,6 +220,16 @@ test('global DS: a non-admin gets 403 on every write and canEdit=false; the exis
   }
 })
 
+test('a non-admin owner keeps edit access after their personal DS is made global', { skip: SKIP }, async () => {
+  const id = await newDs(OWNER, 'global-owner')
+  // Stage a global row retaining its owner: the API's admin scope route cannot
+  // promote another user's personal row under the current RLS policy.
+  await q(`UPDATE deck_templates SET scope = 'global' WHERE id = $1`, [id])
+  const canEdit = await canEditOf(OWNER, id)
+  const write = await call('PATCH', `/api/deck-templates/${id}/logos`, OWNER, MARK)
+  assert.deepEqual([canEdit, write.status, (await logosOf(id))?.length], [true, 200, 1])
+})
+
 test('the scope switch (publishing a DS org-wide) is admin only', { skip: SKIP }, async () => {
   const id = await newDs(OWNER, 'scope')
   assert.equal((await call('POST', `/api/deck-templates/${id}/scope`, OWNER, { scope: 'global' })).status, 403)
@@ -319,4 +329,44 @@ test('default DS: the admin can clear it (id null) and a stray stored id is igno
   await q(`INSERT INTO app_settings (key, value) VALUES ('default_deck_template_id', '"not-an-id"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
   assert.equal((await listOf(fresh('stray'))).defaultTemplateId ?? null, null)
   await q(`DELETE FROM app_settings WHERE key = 'default_deck_template_id'`)
+})
+
+test('concurrent demotion cannot leave a stale default that revives when the DS is re-shared', { skip: SKIP }, async () => {
+  const g = await publish('default-race')
+  const lockA = 17381
+  const lockB = 441
+  await q(`DELETE FROM app_settings WHERE key = 'default_deck_template_id'`)
+  await q(`CREATE OR REPLACE FUNCTION ai_prism.p4_test_lock_default() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.key = 'default_deck_template_id' THEN PERFORM pg_advisory_xact_lock(${lockA}, ${lockB}); END IF;
+      RETURN NEW;
+    END
+  $$`)
+  await q(`CREATE TRIGGER p4_test_lock_default BEFORE INSERT ON ai_prism.app_settings
+    FOR EACH ROW EXECUTE FUNCTION ai_prism.p4_test_lock_default()`)
+  await raw.query('SELECT pg_advisory_lock($1, $2)', [lockA, lockB])
+  let setting
+  try {
+    setting = setDefault(ADMIN, g)
+    const blocked = async () =>
+      (await q(`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND usename = $1
+          AND wait_event_type = 'Lock' AND query ILIKE '%INSERT INTO app_settings%'
+        LIMIT 1`, [APP_ROLE])).length > 0
+    const until = Date.now() + 5_000
+    while (!(await blocked())) {
+      if (Date.now() >= until) throw new Error('setDefault did not reach the guarded insert')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal((await call('POST', `/api/deck-templates/${g}/scope`, ADMIN, { scope: 'user' })).status, 200)
+  } finally {
+    await raw.query('SELECT pg_advisory_unlock($1, $2)', [lockA, lockB])
+    await setting?.catch(() => {})
+    await q(`DROP TRIGGER IF EXISTS p4_test_lock_default ON ai_prism.app_settings`)
+    await q(`DROP FUNCTION IF EXISTS ai_prism.p4_test_lock_default()`)
+  }
+  const stored = await q(`SELECT value FROM app_settings WHERE key = 'default_deck_template_id'`)
+  const promoted = await call('POST', `/api/deck-templates/${g}/scope`, ADMIN, { scope: 'global' })
+  const revived = (await listOf(fresh('default-race-revived'))).defaultTemplateId ?? null
+  assert.deepEqual([stored.length, promoted.status, revived], [0, 200, null])
 })
