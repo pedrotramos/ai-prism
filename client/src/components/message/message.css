@@ -657,3 +657,29 @@
     display: none;
   }
 }
+
+/* ---------- Tool results: <details>/<summary> as native collapsibles ---------- */
+.prose-chat .result-details {
+  margin: 0.5em 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+}
+.prose-chat .result-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.625rem;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+.prose-chat .result-details > summary::-webkit-details-marker {
+  display: none;
+}
+.prose-chat .result-details[open] > summary .result-details-chevron {
+  transform: rotate(90deg);
+}
+.prose-chat .result-details-body {
+  padding: 0 0.625rem 0.5rem;
+}

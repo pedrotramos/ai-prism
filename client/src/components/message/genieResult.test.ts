@@ -49,7 +49,7 @@ test('attributes on details/summary are dropped', () => {
   assert.equal((tree[0] as { summary: string }).summary, 'S')
 })
 
-test('an unknown tag is removed but its text stays; generic types in prose stay', () => {
+test('known HTML tags are removed (text stays); non-HTML angle text stays literal', () => {
   const tree = parseToolResult('<foo-bar>x</foo-bar> and List<String> and <b>bold</b>')
   assert.deepEqual(tree, [md('<foo-bar>x</foo-bar> and List<String> and bold')])
 })
