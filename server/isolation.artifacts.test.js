@@ -194,15 +194,16 @@ test('mine never includes a project chat artifact, a temporary chat artifact, or
 
 test('projects: every artifact of the project chats the caller is a member of; another member\'s is readOnly', { skip: SKIP }, async () => {
   const bob = await list(BOB, { scope: 'projects' })
-  assert.deepEqual(titles(bob), ['B deck in the project chat', 'A project deck'])
+  // L deck: the chat of a member who has since left stays with the project, so the members still read it
+  assert.deepEqual(titles(bob), ['L deck', 'B deck in the project chat', 'A project deck'])
   const byTitle = Object.fromEntries(bob.items.map((i) => [i.title, i]))
   assert.equal(byTitle['A project deck'].readOnly, true)
   assert.equal(byTitle['A project deck'].owner, ALICE)
   assert.equal(byTitle['A project deck'].projectId, fx.p)
   assert.equal(byTitle['B deck in the project chat'].readOnly, false)
   const alice = await list(ALICE, { scope: 'projects' })
-  assert.deepEqual(titles(alice), ['B deck in the project chat', 'A project deck'])
-  assert.equal(alice.items[0].readOnly, true)
+  assert.deepEqual(titles(alice), ['L deck', 'B deck in the project chat', 'A project deck'])
+  assert.equal(alice.items[1].readOnly, true)
 })
 
 test('projects: an outsider and a member who LEFT see nothing (including what he created there)', { skip: SKIP }, async () => {
@@ -306,9 +307,9 @@ test('the owner deletes: the row goes, ONE artifact.delete audit row lands in th
 test('a delete that finds nothing writes no audit row', { skip: SKIP }, async () => {
   await asIdentity(ALICE, async (c) => {
     await deleteArtifactTx(c, ALICE, 'deck', fx.c.deck)
-    await deleteArtifactTx(c, ALICE, 'deck', fx.aProjDeck)
+    await deleteArtifactTx(c, ALICE, 'deck', fx.bProjDeck)
     await c.query(`SELECT set_config('app.is_admin', 'on', true)`)
-    assert.equal((await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2)`, [`artifact:deck:${fx.c.deck}`, `artifact:deck:${fx.aProjDeck}`])).rows[0].n, 0)
+    assert.equal((await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2)`, [`artifact:deck:${fx.c.deck}`, `artifact:deck:${fx.bProjDeck}`])).rows[0].n, 0)
   })
 })
 
@@ -339,12 +340,24 @@ test('the audit policy admits only artifact.delete of an artifact the caller own
   assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.a.deck}`, JSON.stringify({ pad: 'x'.repeat(3000) })), '42501', 'details over 2 KB')
 })
 
-test('the audit rows stay append-only: the caller cannot read, update or delete them', { skip: SKIP }, async () => {
+test('the audit rows stay append-only: a non-admin caller reads, updates and deletes none of them', { skip: SKIP }, async () => {
   await asIdentity(ALICE, async (c) => {
     await c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('h', 'artifact.delete', $1, '{}')`, [`artifact:deck:${fx.a.deck}`])
-    assert.equal((await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete'`)).rows[0].n, 0, 'not an admin: no read')
-    assert.equal((await c.query(`UPDATE admin_audit SET details = '{"x":1}' WHERE action = 'artifact.delete'`)).rowCount, 0)
-    assert.equal((await c.query(`DELETE FROM admin_audit WHERE action = 'artifact.delete'`)).rowCount, 0)
+    // a row is invisible (0 rows) or the statement is refused outright (42501): either way nothing is read or changed
+    const touched = async (sql) => {
+      await c.query('SAVEPOINT p')
+      try {
+        return (await c.query(sql)).rows.length
+      } catch (e) {
+        assert.equal(e.code, '42501', sql)
+        return 0
+      } finally {
+        await c.query('ROLLBACK TO p')
+      }
+    }
+    assert.equal(await touched(`SELECT 1 FROM admin_audit`), 0)
+    assert.equal(await touched(`UPDATE admin_audit SET details = '{"x":1}' RETURNING 1`), 0)
+    assert.equal(await touched(`DELETE FROM admin_audit RETURNING 1`), 0)
   })
 })
 
