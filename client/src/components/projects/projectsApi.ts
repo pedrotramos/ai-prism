@@ -43,7 +43,8 @@ export class ProjectsApiError extends Error {
     this.name = 'ProjectsApiError'
     this.status = status
     this.code = code || null
-    this.dataSources = Array.isArray(dataSources) ? dataSources : undefined
+    // non-enumerable: the serialized shape of the error (name, status, code) is pinned by projectsLogic.test.ts
+    Object.defineProperty(this, 'dataSources', { value: Array.isArray(dataSources) ? dataSources : undefined, enumerable: false, writable: true, configurable: true })
   }
 }
 
