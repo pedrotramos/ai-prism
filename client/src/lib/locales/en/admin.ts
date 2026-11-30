@@ -233,6 +233,7 @@ export default {
   'costs.costTag': 'Cost tag {tag} (ai_prism_app). Another install with a different tag is not included.',
   'costs.estimateNote': 'The AI part is an estimate at list price: this install\'s share of each endpoint\'s tokens that day × the endpoint\'s list-price cost. Invoice discounts are not applied.',
   'costs.lakebaseTagOnly': 'Lakebase compute is counted only where it carries the cost tag; untagged Lakebase is excluded, so this total can be lower than the real Lakebase cost.',
+  'costs.infraUnavailable': 'Infrastructure cost is not shown: this app does not know its workspace id (DATABRICKS_WORKSPACE_ID), and the billing table covers the whole account. AI model cost is still shown.',
   'costs.back': 'Back to conversation',
   'costs.period': 'Period',
   'costs.last7': 'Last 7 days',

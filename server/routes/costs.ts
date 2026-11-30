@@ -13,6 +13,7 @@ import type { Express, RequestHandler } from 'express'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import { withLakebaseProject } from '../lakebaseProject.ts'
+import type { LakebaseIds } from '../lakebaseProject.ts'
 import { BREAKDOWNS, MAX_PERIOD_DAYS, buildInfo, costScope, parsePeriod, queryCosts, classifyCostsError } from '../costs.ts'
 import { execStatement } from '../warehouse.ts'
 import { logger } from '../log.ts'
@@ -23,7 +24,7 @@ interface CostRouteDeps {
   exec?: typeof execStatement
   env?: Record<string, string | undefined>
   now?: () => Date
-  resolveLakebase?: (env: Record<string, string | undefined>) => Promise<string | null>
+  resolveLakebase?: (env: Record<string, string | undefined>) => Promise<LakebaseIds>
 }
 
 // an upstream error may echo request details; the caller's token never reaches a log line
@@ -52,6 +53,8 @@ export default function registerCostRoutes(app: Express, deps: CostRouteDeps = {
       costTag: scope.appTag,
       // how Lakebase compute is identified: 'project' (Autoscaling UID), 'instance' (Provisioned id) or 'tag' (tagged rows only)
       lakebase: scope.lakebase,
+      // false: no valid DATABRICKS_WORKSPACE_ID, so infrastructure is not read (fail closed)
+      infraAvailable: scope.infraAvailable,
     })
   })
 

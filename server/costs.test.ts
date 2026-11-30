@@ -349,7 +349,7 @@ test('lakebase: Autoscaling project attribution is scoped to this workspace and 
   const q = buildCostQuery(
     'resource',
     { from: '2026-10-01', to: '2026-10-31' },
-    costScope({ DATABRICKS_WORKSPACE_ID: workspaceId, AI_PRISM_LAKEBASE_PROJECT_ID: projectId })
+    costScope({ DATABRICKS_WORKSPACE_ID: workspaceId, AI_PRISM_LAKEBASE_PROJECT_ID: projectId, AI_PRISM_LAKEBASE_BRANCH_ID: 'br-shiny-bird-d1tlcpc9' })
   )
   const infra = q.statement.slice(q.statement.indexOf('infra AS ('), q.statement.indexOf('\nSELECT'))
   const params = paramMap(q.parameters)
@@ -386,7 +386,7 @@ function topLevelConjuncts(where: string): string[] {
 }
 
 test('infra WHERE: the workspace filter is a top-level AND around the whole OR group (tag, app, instance, project)', () => {
-  const scope = costScope({ DATABRICKS_WORKSPACE_ID: '1', AI_PRISM_LAKEBASE_PROJECT_ID: 'uid-1', AI_PRISM_LAKEBASE_INSTANCE_ID: 'inst-1' })
+  const scope = costScope({ DATABRICKS_WORKSPACE_ID: '1', AI_PRISM_LAKEBASE_PROJECT_ID: 'uid-1', AI_PRISM_LAKEBASE_BRANCH_ID: 'br-1', AI_PRISM_LAKEBASE_INSTANCE_ID: 'inst-1' })
   const sql = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, scope).statement
   const infra = sql.slice(sql.indexOf('infra AS ('), sql.indexOf('\nSELECT'))
   const where = infra.slice(infra.indexOf('WHERE')).replace(/\n\)\s*$/, '')
@@ -407,7 +407,13 @@ test('infra WHERE: the workspace filter is a top-level AND around the whole OR g
 test('lakebase scope: project beats instance beats tag-only', () => {
   assert.equal(costScope({}).lakebase, 'tag')
   assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i' }).lakebase, 'instance')
-  assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i', AI_PRISM_LAKEBASE_PROJECT_ID: 'p' }).lakebase, 'project')
+  assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i', AI_PRISM_LAKEBASE_PROJECT_ID: 'p', AI_PRISM_LAKEBASE_BRANCH_ID: 'b' }).lakebase, 'project')
+  // a project UID without the branch never matches project-wide: fail closed
+  const half = costScope({ AI_PRISM_LAKEBASE_PROJECT_ID: 'p' })
+  assert.equal(half.lakebase, 'tag')
+  assert.equal(half.lakebaseProjectId, null)
+  assert.ok(!buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, half).statement.includes('project_id'))
+  assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i', AI_PRISM_LAKEBASE_PROJECT_ID: 'p' }).lakebase, 'instance')
 })
 
 test('lakebase: Autoscaling attribution is limited to the attached branch within a shared project', () => {
@@ -429,4 +435,30 @@ test('lakebase: Autoscaling attribution is limited to the attached branch within
   )
   assert.deepEqual(params.lakebase_branch_id, { name: 'lakebase_branch_id', value: 'br-preview', type: 'STRING' })
   assert.ok(!q.statement.includes('br-preview'))
+})
+
+test('workspace id missing or invalid: infra is closed (constant false, no workspace parameter), the AI part is untouched', () => {
+  for (const env of [{}, { DATABRICKS_WORKSPACE_ID: '' }, { DATABRICKS_WORKSPACE_ID: "1' OR '1'='1" }]) {
+    const scope = costScope(env)
+    assert.equal(scope.infraAvailable, false)
+    for (const by of ['resource', 'tag']) {
+      const q = buildCostQuery(by, { from: '2026-10-01', to: '2026-10-31', tagKey: 'ai_prism_app' }, scope)
+      const infra = q.statement.slice(q.statement.indexOf('infra AS ('), q.statement.indexOf('\nSELECT'))
+      assert.match(infra, /AND 1 = 0/)
+      assert.ok(!paramMap(q.parameters).workspace_id)
+      assert.match(q.statement, /endpoint_usage/)
+    }
+  }
+  assert.equal(costScope({ DATABRICKS_WORKSPACE_ID: '7474653156926430' }).infraAvailable, true)
+  const q = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, costScope({ DATABRICKS_WORKSPACE_ID: '7474653156926430' }))
+  assert.ok(!/AND 1 = 0/.test(q.statement))
+})
+
+test('lakebase branch: the Autoscaling arm needs project AND branch; the branch is a bound parameter inside the LAKEBASE arm', () => {
+  const scope = costScope({ DATABRICKS_WORKSPACE_ID: '1', AI_PRISM_LAKEBASE_PROJECT_ID: 'p-uid', AI_PRISM_LAKEBASE_BRANCH_ID: 'br-prev' })
+  const sql = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, scope).statement
+  assert.match(sql, /\(u\.billing_origin_product = 'LAKEBASE' AND u\.usage_metadata\.project_id = :lakebase_project_id AND u\.usage_metadata\.branch_id = :lakebase_branch_id\)/)
+  assert.ok(!sql.includes('br-prev'))
+  const onlyBranch = costScope({ AI_PRISM_LAKEBASE_BRANCH_ID: 'br-prev' })
+  assert.equal(onlyBranch.lakebaseBranchId, null)
 })

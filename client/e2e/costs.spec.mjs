@@ -363,3 +363,19 @@ test('the untagged-Lakebase caveat is hidden only when Lakebase is identified (p
     await ctx.close()
   }
 })
+
+test('without a workspace id the page says infrastructure is not shown (fail closed)', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeCosts(page)
+  await page.route('**/api/costs/meta', (route) => route.fulfill({ json: { ...META, infraAvailable: false } }))
+  await page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+  const main = page.getByRole('main')
+  await expect(main.getByTestId('costs-infra-unavailable')).toContainText('Infrastructure cost is not shown')
+  await ctx.close()
+  const ok = await open(browser)
+  await routeCosts(ok.page)
+  await ok.page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+  await expect(ok.page.getByTestId('costs-footer')).toBeVisible()
+  await expect(ok.page.getByTestId('costs-infra-unavailable')).toHaveCount(0)
+  await ok.ctx.close()
+})

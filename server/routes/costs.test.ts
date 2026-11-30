@@ -32,7 +32,7 @@ function fakeRequireAdmin(req: Request, res: Response, next: NextFunction) {
   res.status(403).json({ error: 'admin_required', code: 'admin_required' })
 }
 
-async function serve({ exec, env = {}, resolveLakebase }: { exec?: Exec; env?: Record<string, string>; resolveLakebase?: () => Promise<string | null> } = {}) {
+async function serve({ exec, env = {}, resolveLakebase }: { exec?: Exec; env?: Record<string, string>; resolveLakebase?: () => Promise<{ project: string | null; branch: string | null }> } = {}) {
   const app = express()
   registerCostRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, exec, env, resolveLakebase, now: () => new Date('2026-11-18T12:00:00Z') })
   const server = app.listen(0, '127.0.0.1')
@@ -179,30 +179,55 @@ test('meta: build commit, the per-install cost tag and the lakebase scope come f
 })
 
 test('meta: lakebase is "project" only when the project UID is actually identified (env or resolved), never from a mere instance-less config', async () => {
-  const a = await serve({ env: { AI_PRISM_LAKEBASE_PROJECT_ID: 'f907969c-f838-48f8-9fc9-d55ce45019a6' } })
-  const b = await serve({ resolveLakebase: async () => 'uid-resolved-1' })
-  const c = await serve({ resolveLakebase: async () => null })
+  const a = await serve({ env: { AI_PRISM_LAKEBASE_PROJECT_ID: 'f907969c-f838-48f8-9fc9-d55ce45019a6', AI_PRISM_LAKEBASE_BRANCH_ID: 'br-shiny-bird-d1tlcpc9' } })
+  const b = await serve({ resolveLakebase: async () => ({ project: 'uid-resolved-1', branch: 'br-resolved-1' }) })
+  const c = await serve({ resolveLakebase: async () => ({ project: null, branch: null }) })
+  const d = await serve({ resolveLakebase: async () => ({ project: 'uid-only', branch: null }) })
   try {
     assert.equal((await (await a.get('/api/costs/meta')).json()).lakebase, 'project')
     assert.equal((await (await b.get('/api/costs/meta')).json()).lakebase, 'project')
     assert.equal((await (await c.get('/api/costs/meta')).json()).lakebase, 'tag', 'lookup failed: the caveat must stay')
+    assert.equal((await (await d.get('/api/costs/meta')).json()).lakebase, 'tag', 'project without branch: fail closed, caveat stays')
   } finally {
     await a.close()
     await b.close()
     await c.close()
+    await d.close()
   }
 })
 
 test('costs: the resolved project UID reaches the statement as a bound parameter, with the workspace', async () => {
   const calls: ExecCall[] = []
-  const s = await serve({ exec: okExec(calls), env: { DATABRICKS_WORKSPACE_ID: '123' }, resolveLakebase: async () => 'uid-resolved-1' })
+  const s = await serve({ exec: okExec(calls), env: { DATABRICKS_WORKSPACE_ID: '123' }, resolveLakebase: async () => ({ project: 'uid-resolved-1', branch: 'br-resolved-1' }) })
   try {
     await s.get('/api/costs?by=resource&from=2026-10-01&to=2026-10-31')
     const params = calls[0]!.parameters as { name: string; value: string }[]
     assert.equal(params.find((p) => p.name === 'lakebase_project_id')?.value, 'uid-resolved-1')
+    assert.equal(params.find((p) => p.name === 'lakebase_branch_id')?.value, 'br-resolved-1')
     assert.equal(params.find((p) => p.name === 'workspace_id')?.value, '123')
     assert.ok(!calls[0]!.statement.includes('uid-resolved-1'))
   } finally {
     await s.close()
+  }
+})
+
+test('meta and costs: without a valid workspace id infra is unavailable and the account-wide infra rows are never read', async () => {
+  const calls: ExecCall[] = []
+  const s = await serve({ exec: okExec(calls), env: { DATABRICKS_WORKSPACE_ID: 'not-a-number' } })
+  try {
+    assert.equal((await (await s.get('/api/costs/meta')).json()).infraAvailable, false)
+    const body = await (await s.get('/api/costs?by=resource&from=2026-10-01&to=2026-10-31')).json()
+    assert.equal(body.infraAvailable, false)
+    const st = calls[0]!.statement
+    assert.match(st, /AND 1 = 0/)
+    assert.ok(!(calls[0]!.parameters as { name: string }[]).some((p) => p.name === 'workspace_id'))
+  } finally {
+    await s.close()
+  }
+  const ok = await serve({ env: { DATABRICKS_WORKSPACE_ID: '123' } })
+  try {
+    assert.equal((await (await ok.get('/api/costs/meta')).json()).infraAvailable, true)
+  } finally {
+    await ok.close()
   }
 })

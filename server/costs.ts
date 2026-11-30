@@ -20,7 +20,8 @@
 import { execStatement } from './warehouse.ts'
 import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION, isValidTagValue } from './resourceTags.ts'
 import { APP_VERSION } from './version.ts'
-import { resolveLakebaseProjectId, withLakebaseProject } from './lakebaseProject.ts'
+import { resolveLakebaseIds, withLakebaseProject } from './lakebaseProject.ts'
+import type { LakebaseIds } from './lakebaseProject.ts'
 
 export const BREAKDOWNS = ['resource', 'model', 'person', 'tag']
 export const DEFAULT_PERIOD_DAYS = 30
@@ -77,18 +78,27 @@ export function costScope(env: Record<string, string | undefined> = process.env)
   // (usage_metadata.project_id), and the project rows are usually untagged
   const rawProject = (env.AI_PRISM_LAKEBASE_PROJECT_ID || '').trim()
   const lakebaseProjectId = rawProject && isValidTagValue(rawProject) ? rawProject : null
-  // system.billing.usage is account-wide: every row must belong to this workspace
+  // Preview and live installs share one Lakebase project, each on its own branch:
+  // the project UID alone would charge one install with the other's compute
+  const rawBranch = (env.AI_PRISM_LAKEBASE_BRANCH_ID || '').trim()
+  const lakebaseBranchId = rawBranch && isValidTagValue(rawBranch) ? rawBranch : null
+  // Both ids, or no Autoscaling match at all (never project-wide)
+  const autoscaling = lakebaseProjectId !== null && lakebaseBranchId !== null
+  // system.billing.usage is account-wide: every row must belong to this workspace.
+  // Without a valid id the infra query is not run (infraAvailable=false), never unscoped.
   const rawWs = (env.DATABRICKS_WORKSPACE_ID || '').trim()
   const workspaceId = /^\d{1,20}$/.test(rawWs) ? rawWs : null
   return {
     application: USAGE_APPLICATION,
     appTag,
     dbInstance,
-    lakebaseProjectId,
+    lakebaseProjectId: autoscaling ? lakebaseProjectId : null,
+    lakebaseBranchId: autoscaling ? lakebaseBranchId : null,
     workspaceId,
+    infraAvailable: workspaceId !== null,
     lakebaseByInstance: dbInstance !== null,
-    /** how Lakebase compute is identified: project UID (Autoscaling), instance id (Provisioned), or tag only */
-    lakebase: (lakebaseProjectId ? 'project' : dbInstance ? 'instance' : 'tag') as 'project' | 'instance' | 'tag',
+    /** how Lakebase is identified: project+branch UIDs (Autoscaling), instance id (Provisioned), or tag only */
+    lakebase: (autoscaling ? 'project' : dbInstance ? 'instance' : 'tag') as 'project' | 'instance' | 'tag',
     appName: env.DATABRICKS_APP_NAME || appTag,
     // operator tags first (the useful ones to group by), the built-in last
     tagKeys: [...Object.keys(tags).filter((k) => k !== APP_TAG_KEY), APP_TAG_KEY],
@@ -161,7 +171,7 @@ ai AS (
 // Infrastructure billed to this installation. Model Serving is left to the AI
 // allocation above so it is priced once.
 type InfraOpts = { instance: boolean; project: boolean; workspace: boolean }
-const NO_INFRA_OPTS: InfraOpts = { instance: false, project: false, workspace: false }
+const NO_INFRA_OPTS: InfraOpts = { instance: false, project: false, workspace: true }
 const infraCte = (tagExpr = 'CAST(NULL AS STRING)', o: InfraOpts = NO_INFRA_OPTS) => `infra AS (
   SELECT
     u.billing_origin_product AS product,
@@ -182,13 +192,18 @@ const infraCte = (tagExpr = 'CAST(NULL AS STRING)', o: InfraOpts = NO_INFRA_OPTS
       AND lp.price_start_time <= u.usage_start_time
       AND (lp.price_end_time IS NULL OR lp.price_end_time > u.usage_start_time)
   WHERE u.usage_date BETWEEN :from AND :to
-    AND u.billing_origin_product <> 'MODEL_SERVING'${o.workspace ? '\n    AND u.workspace_id = :workspace_id' : ''}
+    AND u.billing_origin_product <> 'MODEL_SERVING'${
+      o.workspace
+        ? '\n    AND u.workspace_id = :workspace_id'
+        : // no workspace id: the account-wide table is never read for infra (constant false, folded away by the planner)
+          '\n    AND 1 = 0'
+    }
     AND (
       u.custom_tags['${APP_TAG_KEY}'] = :app_tag
       OR (u.billing_origin_product = 'APPS' AND u.usage_metadata.app_name = :app_name)${
         o.instance ? '\n      OR u.usage_metadata.database_instance_id = :db_instance' : ''
       }${
-        o.project ? "\n      OR (u.billing_origin_product = 'LAKEBASE' AND u.usage_metadata.project_id = :lakebase_project_id)" : ''
+        o.project ? "\n      OR (u.billing_origin_product = 'LAKEBASE' AND u.usage_metadata.project_id = :lakebase_project_id AND u.usage_metadata.branch_id = :lakebase_branch_id)" : ''
       }
     )
 )`
@@ -272,7 +287,7 @@ export function buildCostQuery(by: unknown, { from, to, tagKey }: { from?: strin
     // only a tag this installation actually sets can be grouped by
     if (typeof key !== 'string' || !scope.tagKeys.includes(key)) throw new CostsError(400, 'bad_tag')
   }
-  const statement = q.statement({ instance: scope.lakebaseByInstance, project: scope.lakebaseProjectId !== null, workspace: scope.workspaceId !== null })
+  const statement = q.statement({ instance: scope.lakebaseByInstance, project: scope.lakebaseProjectId !== null && scope.lakebaseBranchId !== null, workspace: scope.workspaceId !== null })
   const all = {
     from: { value: from, type: 'DATE' },
     to: { value: to, type: 'DATE' },
@@ -282,6 +297,7 @@ export function buildCostQuery(by: unknown, { from, to, tagKey }: { from?: strin
     tag_key: { value: key, type: 'STRING' },
     db_instance: { value: scope.dbInstance, type: 'STRING' },
     lakebase_project_id: { value: scope.lakebaseProjectId, type: 'STRING' },
+    lakebase_branch_id: { value: scope.lakebaseBranchId, type: 'STRING' },
     workspace_id: { value: scope.workspaceId, type: 'STRING' },
   }
   const used = new Set([...statement.matchAll(/(?<![:\w]):([a-z_]+)/g)].map((m) => m[1]))
@@ -347,7 +363,7 @@ export async function queryCosts({
   env = process.env,
   exec = execStatement,
   now = new Date(),
-  resolveLakebase = resolveLakebaseProjectId,
+  resolveLakebase = resolveLakebaseIds,
 }: {
   token: string
   by: unknown
@@ -355,10 +371,11 @@ export async function queryCosts({
   env?: Record<string, string | undefined>
   exec?: typeof execStatement
   now?: Date
-  resolveLakebase?: (env: Record<string, string | undefined>) => Promise<string | null>
+  resolveLakebase?: (env: Record<string, string | undefined>) => Promise<LakebaseIds>
 }) {
   const period = parsePeriod(query, now)
-  const { statement, parameters, columns, tagKey } = buildCostQuery(by, { ...period, tagKey: query.tag }, costScope(await withLakebaseProject(env, resolveLakebase)))
+  const scope = costScope(await withLakebaseProject(env, resolveLakebase))
+  const { statement, parameters, columns, tagKey } = buildCostQuery(by, { ...period, tagKey: query.tag }, scope)
   const res = await exec(token, statement, parameters, { timeoutMs: QUERY_TIMEOUT_MS })
   const idx = new Map((res.columns || []).map((c, i): [string, number] => [c, i]))
   const rows = (res.rows || []).map((r) => {
@@ -375,5 +392,6 @@ export async function queryCosts({
     // numeric columns hold numbers (toNumber above)
     totals[k] = Math.round(rows.reduce((a, r) => a + ((r[k] as number | null) || 0), 0) * 1e6) / 1e6
   }
-  return { by, period, currency: 'USD', ...(tagKey ? { tagKey } : {}), columns, rows, totals }
+  // infraAvailable=false: no valid workspace id, so infra rows were NOT read (not zero cost)
+  return { by, period, currency: 'USD', ...(tagKey ? { tagKey } : {}), infraAvailable: scope.infraAvailable, columns, rows, totals }
 }

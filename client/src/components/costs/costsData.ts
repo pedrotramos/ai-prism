@@ -186,6 +186,7 @@ export const COSTS_I18N_KEYS = [
   'costs.costTag',
   'costs.estimateNote',
   'costs.lakebaseTagOnly',
+  'costs.infraUnavailable',
   ...['empty', 'error', 'noAccess', 'notAdmin', 'noWarehouse'].flatMap((s) => [`costs.${s}.title`, `costs.${s}.hint`]),
   ...[...new Set(Object.values(COLUMNS).flat())].map((c) => `costs.col.${c}`),
   ...KNOWN_PRODUCTS.map((p) => `costs.product.${p}`),

@@ -48,6 +48,7 @@ interface CostsBody {
   build?: { version?: string | null; commit?: string | null }
   costTag?: string
   lakebase?: string
+  infraAvailable?: boolean
   rows?: CostRow[]
   totals?: { usd?: number; dbus?: number }
 }
@@ -276,6 +277,11 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
                 <p className="mt-1 text-body text-[var(--muted)] max-w-3xl">{t('costs.subtitle')}</p>
                 <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lag')}</p>
                 <p className="mt-1 text-label text-[var(--faint)]">{t('costs.estimateNote')}</p>
+                {meta?.infraAvailable === false && (
+                  <p role="status" data-testid="costs-infra-unavailable" className="mt-1 text-label text-[var(--warning)]">
+                    {t('costs.infraUnavailable')}
+                  </p>
+                )}
                 {(meta?.lakebase ?? 'tag') === 'tag' && <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lakebaseTagOnly')}</p>}
               </div>
 

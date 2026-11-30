@@ -236,6 +236,7 @@ const catalog: Record<keyof typeof en, string> = {
   'costs.costTag': 'Tag de custo {tag} (ai_prism_app). Outra instalação com tag diferente não entra.',
   'costs.estimateNote': 'A parte de IA é uma estimativa a preço de lista: a fatia desta instalação nos tokens de cada endpoint no dia × o custo de lista do endpoint. Descontos da fatura não são aplicados.',
   'costs.lakebaseTagOnly': 'O compute do Lakebase só é contado quando tem a tag de custo; Lakebase sem tag fica de fora, então este total pode ser menor que o custo real do Lakebase.',
+  'costs.infraUnavailable': 'O custo de infraestrutura não é exibido: o app não conhece o id do workspace (DATABRICKS_WORKSPACE_ID) e a tabela de cobrança abrange a conta inteira. O custo dos modelos de IA continua exibido.',
   'costs.back': 'Voltar para a conversa',
   'costs.period': 'Período',
   'costs.last7': 'Últimos 7 dias',
