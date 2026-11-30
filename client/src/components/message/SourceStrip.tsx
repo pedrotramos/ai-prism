@@ -70,6 +70,11 @@ function Carousel({ items, label }: { items: ClientSource[]; label?: string }) {
     ro?.observe(el)
     return () => ro?.disconnect()
   }, [measure, items.length])
+  // the fit tier resizes the cards without resizing the list box, so the ResizeObserver stays quiet:
+  // measure again once the new tier is laid out, or a row that now scrolls would render no buttons
+  useLayoutEffect(() => {
+    measure()
+  }, [fit, measure])
   const page = (dir: 1 | -1) => {
     const el = listRef.current
     if (!el) return
