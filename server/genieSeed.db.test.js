@@ -238,3 +238,21 @@ test('claim: per user (a member\'s claim is his own) and IDOR (another user\'s c
   await db.releaseGenieSeedClaim(C, 'tok', fx.proj, sp)
   assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.proj, sp]))[0].n, 2, 'an outsider releases nothing')
 })
+
+
+test('claim: a stale takeover cannot steal a claim while its first ask is still live', { skip: SKIP }, async () => {
+  const sp = `live-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  // Model an ask that is still in flight after the 120-second lease window.
+  await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '3 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'the live winner must remain the only one allowed to seed')
+})
+
+test('claim: the unseeded loser cannot replace the winning seeded conversation id', { skip: SKIP }, async () => {
+  const sp = `loser-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true, 'seeded winner')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'plain loser')
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner-seeded-conversation', { source: 'aux', chars: 40 })
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'loser-plain-conversation')
+  assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'winner-seeded-conversation')
+})

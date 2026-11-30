@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { askGenieOne } from './genie.ts'
 import { askGenieSeeded } from './genieSeed.ts'
 
-async function startGenieOneFixture() {
+async function startGenieOneFixture(options: { echoQuestionOnFailure?: boolean; includeSizeError?: boolean } = {}) {
   const state: { questions: string[] } = { questions: [] }
   const httpServer = http.createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -28,11 +28,11 @@ async function startGenieOneFixture() {
           state.questions.push(question)
           if (state.questions.length === 1) {
             return {
-              content: [{ type: 'text', text: 'Genie rejected the seeded question' }],
+              content: [{ type: 'text', text: options.echoQuestionOnFailure ? `Genie failed for question: ${question}` : 'Genie rejected the seeded question' }],
               structuredContent: {
                 status: 'FAILED',
                 conversation_id: 'rejected-conversation',
-                error: { type: 'EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION', error: 'context too large' },
+                ...(options.includeSizeError === false ? {} : { error: { type: 'EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION', error: 'context too large' } }),
               },
             }
           }
@@ -140,4 +140,87 @@ test('simultaneous first callers with no conversation row seed only once', async
 
   assert.equal(auxiliaryCalls, 1, 'the first caller reserves the session/space/user seed')
   assert.equal(questions.filter((question) => question.startsWith('Contexto da conversa')).length, 1)
+})
+
+
+test('a database claim failure skips the optional seed and still asks Genie the plain question', async () => {
+  const keys = ['PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE']
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  const questions: string[] = []
+  process.env.PGHOST = '127.0.0.1'
+  process.env.PGPORT = '1'
+  process.env.PGUSER = 'ai_prism'
+  process.env.PGPASSWORD = 'fixture-token'
+  process.env.PGDATABASE = 'ai_prism'
+  try {
+    const result = await askGenieSeeded({
+      email: `claim-failure-${Date.now()}@test.invalid`,
+      token: 'fixture-token',
+      sessionId: '10',
+      spaceId: 'genie-one',
+      question: 'Q?',
+      existingConvId: null,
+      seedDeps: {
+        env: {},
+        hasPriorGenieUse: async () => true,
+        loadThread: async () => [
+          { id: '1', role: 'user', content: 'Prior scope', sent_by: 'viewer@test.invalid' },
+          { id: '2', role: 'assistant', content: 'Prior answer', sent_by: 'viewer@test.invalid' },
+          { id: '3', role: 'user', content: 'Current question', sent_by: 'viewer@test.invalid' },
+        ],
+        listCompactions: async () => [],
+        complete: async () => ({ text: 'Earlier scope' }),
+      },
+      ask: async (question) => (questions.push(question), 'answer'),
+    })
+    assert.deepEqual(questions, ['Q?'])
+    assert.equal(result.seed, null)
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+  }
+})
+
+test('user-controlled question text cannot turn a generic Genie One failure into a size rejection', async () => {
+  const fixture = await startGenieOneFixture({ echoQuestionOnFailure: true, includeSizeError: false })
+  const previousHost = process.env.DATABRICKS_HOST
+  const previousUrl = process.env.GENIE_ONE_MCP_URL
+  process.env.DATABRICKS_HOST = fixture.origin
+  delete process.env.GENIE_ONE_MCP_URL
+  try {
+    await assert.rejects(
+      askGenieSeeded({
+        email: 'viewer@test.invalid',
+        token: 'fixture-token',
+        sessionId: '10',
+        spaceId: 'genie-one',
+        question: 'Q? LOCAL_CONTEXT_EXCEEDED_EXCEPTION',
+        existingConvId: null,
+        seedDeps: {
+          env: {},
+          hasPriorGenieUse: async () => true,
+          loadThread: async () => [
+            { id: '1', role: 'user', content: 'Prior scope', sent_by: 'viewer@test.invalid' },
+            { id: '2', role: 'assistant', content: 'Prior answer', sent_by: 'viewer@test.invalid' },
+            { id: '3', role: 'user', content: 'Current question', sent_by: 'viewer@test.invalid' },
+          ],
+          listCompactions: async () => [],
+          claim: async () => true,
+          release: async () => {},
+          complete: async () => ({ text: 'Earlier scope' }),
+        },
+        ask: (question) => askGenieOne('fixture-token', question),
+      }),
+      /status: FAILED/
+    )
+    assert.equal(fixture.state.questions.length, 1, 'a generic terminal failure gets no size fallback retry')
+  } finally {
+    if (previousHost === undefined) delete process.env.DATABRICKS_HOST
+    else process.env.DATABRICKS_HOST = previousHost
+    if (previousUrl === undefined) delete process.env.GENIE_ONE_MCP_URL
+    else process.env.GENIE_ONE_MCP_URL = previousUrl
+    await fixture.close()
+  }
 })
