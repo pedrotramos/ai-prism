@@ -64,6 +64,7 @@ export default {
   'reasoning.viewSql': 'View generated SQL',
   'reasoning.viewCode': 'View code',
   'reasoning.viewDetails': 'View details',
+  'reasoning.payloadHidden': 'Run by another participant of this chat. Its details are visible only to them.',
   'reasoning.hide': 'Hide',
 
   // loading chips (per artifact kind)

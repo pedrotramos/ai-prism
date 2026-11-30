@@ -7,7 +7,9 @@
 //   PATCH  /api/projects/:id                               manage+: name / description / instructions
 //   DELETE /api/projects/:id                               owner: the project AND its chats
 //   GET    /api/projects/:id/members                       members
-//   POST   /api/projects/:id/members                       manage+: { kind: user|group, principal, role } → 201
+//   POST   /api/projects/:id/members                       manage+: { kind: user|group, principal, role } → 201 (the principal is resolved through
+//                                                          SCIM with the caller's token: unknown → 400 invalid_recipient, SCIM down → 503
+//                                                          scim_unavailable + Retry-After, token may not filter SCIM → 201 with unverified: true)
 //   PATCH  /api/projects/:id/members/:kind/:principal      manage+: { role } (owner rows: owner)
 //   DELETE /api/projects/:id/members/:kind/:principal      manage+, or the member herself (leave)
 //   GET    /api/projects/:id/files                         members: the list (no content) + what a chat reads of each (context)
@@ -15,8 +17,12 @@
 //   POST   /api/projects/:id/files                         manage+: multipart `files` (PROJECT_FILE_LIMITS) → 201
 //   DELETE /api/projects/:id/files/:fileId                 manage+
 //   GET    /api/projects/:id/sessions                      members: the project's chats
-//   POST   /api/projects/:id/sessions                      view+: { sessionId } moves the caller's own chat in
+//   POST   /api/projects/:id/sessions                      view+: { sessionId, acknowledge? } moves the caller's own chat in (409
+//                                                          acknowledgment_required with its dataSources while it holds OBO data)
 //   DELETE /api/projects/:id/sessions/:sessionId           the chat's creator with manage+: back to personal
+//
+// Member, role and chat changes write a project.* row to admin_audit (D84); sharing.projects = 'off' (admin) refuses a new member
+// and a move in with 403 sharing_disabled.
 //
 // Statuses: 404 for a non-member (app admins included: no implicit access, and
 // a project's existence never leaks), 403 for a member whose role is too low,
@@ -28,7 +34,8 @@ import { authed } from './authed.ts'
 import type { Express, Request, Response } from 'express'
 import path from 'node:path'
 import * as projects from '../db/projects.ts'
-import { normalizePrincipal, PROJECT_ROLES } from '../access.ts'
+import { decide, normalizePrincipal, PROJECT_ROLES } from '../access.ts'
+import { ScimUnavailableError, validatePrincipal } from '../principal.ts'
 import { auth } from '../middleware/auth.ts'
 import { deleteImageFiles } from '../imageStore.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
@@ -42,8 +49,8 @@ const ID_RE = /^[0-9]{1,18}$/
 const LIMITS: Record<string, number> = { name: 200, description: 2000, instructions: 20000 }
 
 function send(res: Response, result: unknown, okStatus = 200) {
-  const refused = result as { status?: number; error?: string } | null | undefined
-  if (refused && refused.status) return res.status(refused.status).json({ error: refused.error })
+  const refused = result as { status?: number; error?: string; extra?: Record<string, unknown> } | null | undefined
+  if (refused && refused.status) return res.status(refused.status).json({ error: refused.error, ...(refused.extra || {}) })
   return res.status(okStatus).json(result)
 }
 
@@ -194,11 +201,25 @@ export default function registerProjectRoutes(app: Express) {
       const b = req.body || {}
       const principal = normalizePrincipal(b.kind, b.principal)
       const bad = !principal ? 'invalid_principal' : !PROJECT_ROLES.includes(b.role) ? 'invalid_role' : null
-      if (bad) {
-        const role = await projects.getProjectRole(authed(req).email, authed(req).token, (req.params.id as string))
-        return role ? res.status(400).json({ error: bad }) : res.status(404).json({ error: 'project_not_found' })
+      const projectId = req.params.id as string
+      const role = await projects.getProjectRole(authed(req).email, authed(req).token, projectId)
+      if (bad) return role ? res.status(400).json({ error: bad }) : res.status(404).json({ error: 'project_not_found' })
+      // SCIM is asked only of someone who may add members at all: a non-member learns nothing, a viewer is refused first
+      const status = decide(role, 'manageMembers')
+      if (status !== 200) return res.status(status).json({ error: status === 404 ? 'project_not_found' : 'forbidden' })
+      let verdict: string
+      try {
+        verdict = await validatePrincipal(b.kind, principal, authed(req).token)
+      } catch (e) {
+        if (!(e instanceof ScimUnavailableError)) throw e
+        logger.warn('projects: member principal could not be verified (SCIM unavailable); refused (fail closed)', { err: e })
+        res.setHeader('Retry-After', '5')
+        return res.status(503).json({ error: 'scim_unavailable', retryable: true })
       }
-      send(res, await projects.addMember(authed(req).email, authed(req).token, (req.params.id as string), { kind: b.kind, principal: principal as string, role: b.role }), 201)
+      if (verdict === 'invalid') return res.status(400).json({ error: 'invalid_recipient' })
+      const result = await projects.addMember(authed(req).email, authed(req).token, projectId, { kind: b.kind, principal: verdict === 'unverified' ? (principal as string) : verdict, role: b.role })
+      const refused = (result as { status?: number }).status
+      send(res, !refused && verdict === 'unverified' ? { ...(result as object), unverified: true } : result, 201)
     } catch (e) {
       fail(res, e, 'member add')
     }
@@ -305,7 +326,7 @@ export default function registerProjectRoutes(app: Express) {
         const role = await projects.getProjectRole(authed(req).email, authed(req).token, (req.params.id as string))
         return role ? res.status(400).json({ error: 'invalid_session_id' }) : res.status(404).json({ error: 'project_not_found' })
       }
-      send(res, await projects.attachSession(authed(req).email, authed(req).token, (req.params.id as string), sid))
+      send(res, await projects.attachSession(authed(req).email, authed(req).token, (req.params.id as string), sid, { acknowledge: req.body?.acknowledge === true }))
     } catch (e) {
       fail(res, e, 'session attach')
     }

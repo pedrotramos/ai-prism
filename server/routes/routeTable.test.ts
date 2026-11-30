@@ -102,6 +102,7 @@ const EXPECTED_ROUTES = [
   'GET /api/sessions [auth,<anonymous>]',
   'GET /api/sessions/:id [auth,<anonymous>]',
   'GET /api/sessions/:id/messages [auth,<anonymous>]',
+  'GET /api/shares/preview [auth,<anonymous>]',
   'GET /api/skills [auth,<anonymous>]',
   'GET /api/skills/:id [auth,<anonymous>]',
   'GET /api/spreadsheets/:id [auth,<anonymous>]',

@@ -597,6 +597,31 @@ seconds at current volume. If the ledger is large, deploy in a quiet window. Rol
 `node scripts/migrate.mjs down --to 0009`: it drops the policy and the index and touches no data.
 Only `server/db/adminUsage.ts` reads the ledger with the admin flag, and it returns aggregates.
 
+**`0020_sharing_hardening` (project hardening, D84).** It keys `chat_genie_conversations` by (session, space, user), adds the
+seed columns and the Artifacts-tab indexes (plain `CREATE INDEX`: they build in seconds and briefly block writes to those four
+tables), and one INSERT policy on `admin_audit` (`aipa_project_audit_insert`) so a member can append the `project.*` rows of their
+own mutation. The old primary key `(session_id, space_id)` cannot hold the rows of several users for one space (the table has no
+primary key after 0020, only the expression unique index; do not add one), so the 0020 `down` refuses while such rows exist.
+
+The rollback target is 19 and it reverts **every** applied migration above 19, newest first, each in its own transaction: it does
+not stop at 0020. Today that is `0024_ds_owner_edits_global`, `0021_artifact_concurrency` and `0020_sharing_hardening`; in 2.0.0 it
+also includes any later one. `0019_model_removed` and everything below stay. The newer migrations are reverted **before** the runner
+reaches 0020, so if 0020 then refuses they are already gone: check the precondition first and start the rollback only when it holds.
+
+1. Check, read-only, as the identity that runs `migrate.mjs` (the 0020 `down` runs the same check):
+
+   ```sql
+   SELECT session_id, space_id, count(*) AS conversations
+     FROM ai_prism.chat_genie_conversations
+    GROUP BY session_id, space_id
+   HAVING count(*) > 1;
+   ```
+
+   No rows: go to step 3. Rows: do step 2 first.
+2. As the owner, off-hours: `node scripts/migrate.mjs dedupe-genie-conversations`. It keeps one row per (chat, space), the chat creator's first, then the most recently updated; it prints counts only and is idempotent (when unsure, run it again). It takes an `ACCESS EXCLUSIVE` lock on `chat_genie_conversations` and `chat_sessions` until it commits. The rows it removes are only Genie thread ids: the next turn of that user starts a new Genie conversation.
+3. `node scripts/migrate.mjs down --to 19 --yes`. The `project.*` rows already written to `admin_audit` stay (the table is append-only).
+4. Recovery, only if step 3 still stops at 0020 (a second user wrote a Genie conversation after the check): the migrations newer than 0020 are already reverted, and with `0024_ds_owner_edits_global` gone the design-system scope guard it installed is gone too. Do not leave the database like that: run `node scripts/migrate.mjs up`, which re-applies them (0020 is still applied), then repeat from step 1.
+
 ### 6.5 Tokens and Lakebase
 
 | Symptom (log or response) | Likely cause | Action |

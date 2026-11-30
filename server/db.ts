@@ -31,6 +31,7 @@ type Row = Record<string, any>
 import { migrateUp } from './db/migrate.ts'
 import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
+import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
@@ -646,7 +647,8 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.sent_by
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.sent_by,
+            s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
      WHERE m.session_id = $1 ORDER BY m.id ASC`,
@@ -654,6 +656,9 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
   )
   const ids = r.rows.map((x: Row) => x.id)
   const toolsByMessage = new Map<unknown, unknown[]>()
+  // D84 (author-only, server/toolPayloads.ts): the raw payload (arguments and result) of a tool call is returned only for the
+  // turns the CALLER sent; the call itself (name, label, status) is still listed.
+  const authorOf = new Map<unknown, string>(r.rows.map((x: Row) => [x.id, authorOfMessage(x)]))
   if (ids.length) {
     const tr = await c.query(
       // MCP Apps: the HTML is never selected here, only whether there is an App, its service and the domains it declared
@@ -662,14 +667,17 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
        FROM chat_tool_calls WHERE message_id = ANY($1) ORDER BY message_id, seq ASC`,
       [ids]
     )
+    const hiddenFor = await payloadHiddenFor(c, userEmail, new Set(tr.rows.map((t: Row) => t.message_id)), authorOf)
     for (const t of tr.rows) {
       const list = toolsByMessage.get(t.message_id) || []
+      const hidden = hiddenFor(t.message_id)
       list.push({
         id: t.call_id,
         name: t.tool_name,
         label: t.tool_label,
-        args: t.arguments,
-        result: t.result,
+        args: hidden ? null : t.arguments,
+        result: hidden ? null : t.result,
+        ...(hidden ? { payloadHidden: true } : {}),
         status: t.status,
         durationMs: t.duration_ms,
         hasUi: t.has_ui === true,
@@ -679,7 +687,11 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
     }
   }
 
+  // a chat other people read: in a project, or with more than one author. A summary of it is replayed to everyone, so compaction
+  // never carries a payload (server/compaction.ts); `shared` tells it so
+  const sharedChat = r.rows.some((x: Row) => x.session_project != null) || new Set(authorOf.values()).size > 1
   const toShape = (x: Row) => ({
+    ...(sharedChat ? { shared: true } : {}),
     id: String(x.id),
     role: x.role,
     content: x.content,
@@ -737,6 +749,10 @@ export async function listCompactions(userEmail: Ident, userToken: Ident, sessio
        FROM chat_compactions k
        JOIN chat_sessions s ON s.id = k.session_id AND ${sessionAccessSql('s', '$2')}
        WHERE k.session_id = $1
+         -- D84: a summary made while the chat was personal carries its owner's raw tool results (payload_free = false, and every
+         -- row from before 0020). Once the chat is in a project it is read by nobody: not as a divider (the messages API), not in a
+         -- replay, and not folded into the next summary. It stays stored; the next compaction is payload-free.
+         AND (k.payload_free OR s.project_id IS NULL)
        ORDER BY k.id ASC`,
       [sessionId, userEmail]
     )
@@ -769,8 +785,10 @@ export async function insertCompaction(
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `INSERT INTO chat_compactions
-         (session_id, upto_message_id, content, model, auto, messages, tokens_before, tokens_after, instructions, prompt_tokens, completion_tokens)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+         (session_id, upto_message_id, content, model, auto, messages, tokens_before, tokens_after, instructions, prompt_tokens, completion_tokens, payload_free)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+              -- built from a shared thread (compaction.ts sets it), or the chat is in a project now: either way no payload went in
+              ($13::boolean OR EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = $1 AND ps.project_id IS NOT NULL))
        WHERE EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$12')})
          AND EXISTS (SELECT 1 FROM chat_messages WHERE id = $2 AND session_id = $1)
        RETURNING id, created_at`,
@@ -787,6 +805,7 @@ export async function insertCompaction(
         row.promptTokens ?? null,
         row.completionTokens ?? null,
         userEmail,
+        row.payloadFree === true,
       ]
     )
     if (!r.rows[0]) throw new Error('compaction: sessão ou mensagem não encontrada')

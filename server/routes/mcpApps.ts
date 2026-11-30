@@ -117,7 +117,15 @@ export default function registerMcpAppsRoutes(app: Express, deps: McpAppsRouteDe
   const rowOf = async (req: Request, res: Response) => {
     const id = String(req.params.toolCallId || '')
     const row = ID.test(id) ? await db.getUiToolCall(who(req).email, who(req).token, id) : null
-    if (!row) sendCode(res, 404, 'not_found')
+    if (!row) {
+      sendCode(res, 404, 'not_found')
+      return row
+    }
+    // D84: another participant's App is not served (the stored View HTML can embed the result, and its tool calls would run on it)
+    if (row.payloadHidden) {
+      sendCode(res, 403, 'payload_author_only')
+      return null
+    }
     return row
   }
 

@@ -11,6 +11,8 @@
 //                                            role (the deploy's cleanup before publishing)
 //   node scripts/migrate.mjs grants [--role R]   least-privilege grants of the app role on
 //                                            the ai_prism schema; idempotent (step 3)
+//   node scripts/migrate.mjs dedupe-genie-conversations  owner command before rolling 0020 back: keeps one Genie
+//                                            conversation per (chat, space); counts only; idempotent
 //   node scripts/migrate.mjs backfill-usage      one-time copy of pre-ledger history into
 //                                            usage_ledger (W2-1 data migration, as the
 //                                            owner: it reads every user's rows); idempotent
@@ -40,8 +42,8 @@ import { migrateDown, migrateUp, migrationStatus } from '../server/db/migrate.ts
 import { pgSslOptions } from '../server/db/pool.ts'
 
 const USAGE =
-  'usage: node scripts/migrate.mjs status | up [--role R] | down --to N --yes | prepare [--role R] | grants [--role R] | close [--role R] | backfill-usage'
-const COMMANDS = ['status', 'up', 'down', 'prepare', 'grants', 'close', 'backfill-usage']
+  'usage: node scripts/migrate.mjs status | up [--role R] | down --to N --yes | prepare [--role R] | grants [--role R] | close [--role R] | backfill-usage | dedupe-genie-conversations'
+const COMMANDS = ['status', 'up', 'down', 'prepare', 'grants', 'close', 'backfill-usage', 'dedupe-genie-conversations']
 
 function parse(argv) {
   const [cmd, ...rest] = argv
@@ -128,6 +130,12 @@ async function main() {
           ? 'backfill-usage: already done (0 rows; the ledger holds backfilled rows)'
           : `backfill-usage: ${r.inserted} rows reconstructed from the pre-ledger history`
       )
+      return 0
+    }
+    if (args.cmd === 'dedupe-genie-conversations') {
+      const { dedupeGenieConversations } = await import('../server/db/dedupeGenie.ts')
+      console.warn('dedupe-genie-conversations: locks chat_genie_conversations and chat_sessions (ACCESS EXCLUSIVE) until it commits. Run it off-hours, right before the rollback.')
+      await dedupeGenieConversations(client, { owner, log: console })
       return 0
     }
     if (args.cmd === 'close') {

@@ -12,6 +12,8 @@ export interface StepToolCall extends ToolCallState {
   name?: string
   label?: string
   args?: Record<string, unknown> | null
+  /** D84: another member's call in a shared chat; the server sends no arguments or result */
+  payloadHidden?: boolean
 }
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -79,6 +81,7 @@ function Step({ tc }: { tc: StepToolCall }) {
         </div>
         {failed && view.reason && <p className="text-caption text-danger mt-0.5 break-words">{view.reason}</p>}
         {question && <p className="mt-0.5 text-body text-muted line-clamp-3 break-words">{question}</p>}
+        {tc.payloadHidden && <p className="text-caption text-muted mt-0.5 break-words">{t('reasoning.payloadHidden')}</p>}
         {hasReveal && (
           <button
             type="button"

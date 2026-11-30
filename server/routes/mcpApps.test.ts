@@ -54,8 +54,9 @@ function makeDb() {
     calls,
     rows,
     enabled: true,
+    sharedToolPayloadsAll: false,
     seed(id: string, owner: string, ui: ReturnType<typeof record> | null = record(), members: string[] = []) {
-      rows.set(id, { owner, members, row: { id, sessionId: '7', callId: 'call_1', toolName: 'mcp_chart__show_chart', args: { series: 'a' }, result: 'chart ready', status: 'ok', ui } as UiToolCall })
+      rows.set(id, { owner, members, row: { id, sessionId: '7', callId: 'call_1', toolName: 'mcp_chart__show_chart', args: { series: 'a' }, result: 'chart ready', status: 'ok', ui, payloadHidden: false } as UiToolCall })
     },
     async readMcpAppsSetting(email: string) {
       calls.push(`read:${email}`)
@@ -69,7 +70,10 @@ function makeDb() {
       calls.push(`get:${email}:${id}`)
       const r = rows.get(id)
       if (!r || !r.row.ui) return null
-      return r.owner === email || r.members.includes(email) ? r.row : null
+      if (!(r.owner === email || r.members.includes(email))) return null
+      // the same rule as GET_UI_TOOL_CALL_SQL: a member who is not the author gets no payload and the flag (unless the policy says 'all')
+      const hidden = r.owner !== email && !db.sharedToolPayloadsAll
+      return hidden ? { ...r.row, args: null, result: null, payloadHidden: true } : { ...r.row, payloadHidden: false }
     },
   }
   return db
@@ -256,7 +260,7 @@ test('AC4 a request without Sec-Fetch-Dest: iframe is a 400, a navigation or a s
 
 // ---- AC8 -------------------------------------------------------------------------------------------------------
 
-test('AC8 user B gets 404 on A\'s view and context, identical to an id that does not exist; a project member can read both', async () => {
+test('AC8 user B gets 404 on A\'s view and context, identical to an id that does not exist; a project member gets 403 payload_author_only on both', async () => {
   const db = makeDb()
   db.seed('11', A, record(), [MEMBER])
   const s = await serve({ db })
@@ -269,12 +273,46 @@ test('AC8 user B gets 404 on A\'s view and context, identical to an id that does
       assert.deepEqual(theirs.body, missing.body)
       const mine = await s.call('GET', p, A, undefined, IFRAME)
       assert.equal(mine.status, 200, p)
+      // a project member is not the author: the App is not served (D84), a different answer from "does not exist"
       const member = await s.call('GET', p, MEMBER, undefined, IFRAME)
-      assert.equal(member.status, 200, p)
+      assert.equal(member.status, 403, p)
+      assert.equal(member.body.code, 'payload_author_only')
     }
     const post = await s.call('POST', '/api/mcp-apps/11/tools/call', B, { name: 'refresh_data', arguments: {} })
     assert.equal(post.status, 404)
     assert.deepEqual(s.calls, [], 'B reached no service')
+  } finally {
+    await s.close()
+  }
+})
+
+test('D84 author-only: another participant\'s App is not served: view, context and tools/call answer 403 payload_author_only', async () => {
+  const db = makeDb()
+  db.seed('11', A, record(), [MEMBER])
+  const row = db.rows.get('11')!.row
+  row.args = { ownerOnly: 'MCP-ARGS-CANARY' }
+  row.result = 'MCP-RESULT-CANARY'
+  const s = await serve({ db })
+  try {
+    const author = await s.call('GET', '/api/mcp-apps/11/context', A)
+    assert.equal(author.status, 200)
+    assert.match(author.text, /MCP-ARGS-CANARY/)
+    assert.match(author.text, /MCP-RESULT-CANARY/)
+    const iframe = { 'sec-fetch-dest': 'iframe' }
+    for (const [method, path, body, headers] of [
+      ['GET', '/api/mcp-apps/11/context', undefined, undefined],
+      ['GET', '/api/mcp-apps/view/11', undefined, iframe],
+      ['POST', '/api/mcp-apps/11/tools/call', { name: 'show_chart', arguments: {} }, undefined],
+    ] as const) {
+      const member = await s.call(method, path, MEMBER, body, headers)
+      assert.equal(member.status, 403, `${method} ${path}`)
+      assert.match(member.text, /payload_author_only/)
+      assert.doesNotMatch(member.text, /MCP-ARGS-CANARY|MCP-RESULT-CANARY/)
+    }
+    assert.equal((await s.call('GET', '/api/mcp-apps/11/context', B)).status, 404, 'an outsider still gets the same 404')
+    // sharedToolPayloads = 'all' lifts the rule
+    db.sharedToolPayloadsAll = true
+    assert.equal((await s.call('GET', '/api/mcp-apps/11/context', MEMBER)).status, 200)
   } finally {
     await s.close()
   }
@@ -452,6 +490,7 @@ test('a View call is rate limited per user: past the limit 429, another user is 
   const fx = await startMcpAppServer()
   const db = makeDb()
   db.seed('11', A, record(), [B])
+  db.sharedToolPayloadsAll = true // B is not the author: the admin policy 'all' lets him use the App, so only the rate limit is under test
   const s = await serve({ db, fx, rate: 3 })
   try {
     const codes: number[] = []
