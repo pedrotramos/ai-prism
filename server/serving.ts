@@ -512,9 +512,12 @@ function buildEnabledByModality(rawOverrides: ModelOverrides | null | undefined,
   // the fresh-install fallback mirrors the seed: curated defaults only, never
   // the previous generation kept around as `defaultOn:false`
   const curatedAll = MODELS.filter((m) => (m.modality || 'chat') === modality && m.defaultOn !== false)
-  // a removed (hidden) model is skipped by the fallback too, unless that would leave the picker empty
-  const curatedKept = curatedAll.filter((m) => !overrides[m.id]?.removed)
-  const curatedOfModality = curatedKept.length ? curatedKept : curatedAll
+  // Fallback when nothing is enabled: a removed id is NEVER offered. Curated defaults first, then the rest of the curated
+  // list of this modality (previous generation); if an admin removed all of those too the list is empty (the remove route
+  // refuses to take the last chat model, so this only happens if the catalog was emptied outside it).
+  const isKept = (m: (typeof MODELS)[number]) => !overrides[m.id]?.removed
+  const curatedKept = curatedAll.filter(isKept)
+  const curatedOfModality = curatedKept.length ? curatedKept : MODELS.filter((m) => (m.modality || 'chat') === modality && isKept(m))
   const hasAny = overrides && Object.keys(overrides).length > 0
   if (!hasAny) return curatedOfModality
   const enabled = Object.values(overrides)

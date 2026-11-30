@@ -106,3 +106,11 @@ test('if every curated default is removed, preserve a non-removed picker fallbac
   assert.ok(list.length > 0, 'the picker has a fallback')
   assert.ok(list.every((m) => !removed[m.id]?.removed), 'a removed id is never offered again')
 })
+
+test('empty-catalog behaviour: defaults removed → previous generation; every curated chat model removed → empty, never a removed id', () => {
+  const chat = MODELS.filter((m) => (m.modality || 'chat') === 'chat')
+  const rm = (list: typeof chat) => Object.fromEntries(list.map((m) => [m.id, ov(m.id, null, null, { enabled: false, removed: true })]))
+  const defaultsGone = buildUserModels(rm(chat.filter((m) => m.defaultOn !== false)))
+  assert.ok(defaultsGone.length > 0 && defaultsGone.every((m) => MODELS.find((x) => x.id === m.id)!.defaultOn === false))
+  assert.deepEqual(buildUserModels(rm(chat)), [])
+})

@@ -7,7 +7,7 @@ import { cleanStoredSlides } from '../sanitizeDsHtml.ts'
 import { sanitizeHtmlDeck, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../blocks.ts'
 import { buildDsStyleContract } from '../deckHtmlPolicy.ts'
 import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
-import { resolveModelId } from '../models.ts'
+import { getUserModels, resolveModelId } from '../models.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
 import { attachImagesToLastUserTurn } from '../turn.ts'
@@ -279,6 +279,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       const deckIsHtml =
         deck.meta?.format === 'html' || (workSlides.length && workSlides.every((s: ClientSlide) => typeof s === 'string' || (s && typeof s === 'object' && typeof s.html === 'string')))
       if (deckIsHtml) {
+        await getUserModels(authed(req)) // refresh the catalog first: a model removed since the last turn must not be sent on
         const model = resolveModelId(req.body?.model)
         const readHtml = (s: ClientSlide) => (typeof s === 'string' ? s : s?.html || '')
         const htmlOuter = typeof sel?.htmlOuter === 'string' ? sel.htmlOuter : null

@@ -11,10 +11,12 @@ import type { AddressInfo } from 'node:net'
 import { authed } from './authed.ts'
 import registerModelRoutes from './models.ts'
 import { pickModelId } from '../models.ts'
+import { MODELS } from '../llm.ts'
 
 const ADMIN = 'admin@example.com'
 const CURATED = 'databricks-claude-sonnet-5-5'
 
+let overrides: Record<string, unknown> = {}
 async function serve() {
   const calls: { fn: string; id: string; hide?: boolean; admin?: boolean }[] = []
   const deps = {
@@ -29,6 +31,7 @@ async function serve() {
       if (authed(req).email === ADMIN) { authed(req).isAdmin = true; return next() }
       res.status(403).json({ error: 'admin_required', code: 'admin_required' })
     },
+    listModelOverrides: async () => overrides,
     removeModelOverride: async (_e: string, _t: string, id: string, o: { hide: boolean }, a: { admin?: boolean }) => { calls.push({ fn: 'remove', id, hide: o.hide, admin: a.admin }) },
     restoreModelOverride: async (_e: string, _t: string, id: string, o: { admin?: boolean }) => { calls.push({ fn: 'restore', id, admin: o.admin }) },
   }
@@ -87,4 +90,25 @@ test('a reference to a removed model id falls back to the app default (first ena
   assert.equal(pickModelId(list, 'removed-model', 'fallback'), 'a-default')
   assert.equal(pickModelId(list, undefined, 'fallback'), 'a-default')
   assert.equal(pickModelId([], 'removed-model', 'fallback'), 'fallback')
+})
+
+test('the last chat model the catalog offers cannot be removed (409); an image model can', async () => {
+  // every curated chat model is removed, so the only thing offered is the one custom model
+  const allCuratedRemoved = Object.fromEntries(
+    MODELS.filter((m) => (m.modality || 'chat') === 'chat').map((m) => [m.id, { endpointId: m.id, enabled: false, removed: true }])
+  )
+  const only = 'acme-only'
+  overrides = { ...allCuratedRemoved, [only]: { endpointId: only, enabled: true } }
+  const s = await serve()
+  try {
+    const r = await s.del(only, ADMIN)
+    assert.equal(r.status, 409)
+    assert.equal(((await r.json()) as { code: string }).code, 'last_model')
+    assert.deepEqual(s.calls, [])
+    // with another model still enabled the same removal goes through
+    overrides = { ...overrides, 'acme-two': { endpointId: 'acme-two', enabled: true } }
+    assert.equal((await s.del(only, ADMIN)).status, 200)
+    // an image model never counts: the chat picker is unaffected
+    assert.equal((await s.del('databricks-gemini-3-1-flash-image', ADMIN)).status, 200)
+  } finally { overrides = {}; await s.close() }
 })
