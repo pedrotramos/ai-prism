@@ -182,7 +182,6 @@ const catalog: Record<keyof typeof en, string> = {
   'ucSkills.state.missing': 'No encontrada en el origen',
   'ucSkills.pinnedKept': 'La copia fijada sigue en uso.',
   'ucSkills.removed.note': 'Este origen se quitó de la configuración, pero sus skills liberadas siguen fijadas y en uso. Quite cada liberación para dejar de usarlas.',
-  'ucSkills.err.source_has_releases': 'Este origen aún tiene skills liberadas. Quite primero sus liberaciones y luego quite el origen.',
   'ucSkills.review': 'Revisar cambios',
   'ucSkills.release': 'Liberar',
   'ucSkills.unrelease': 'Quitar liberación',

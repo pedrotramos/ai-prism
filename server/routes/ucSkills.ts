@@ -24,7 +24,6 @@ import {
   releaseSkill,
   unreleaseSkill,
   writeSources,
-  SourceHasReleasesError,
 } from '../db/ucSkills.ts'
 import type { ReleaseRow } from '../db/ucSkills.ts'
 
@@ -61,7 +60,6 @@ export default function registerUcSkillsRoutes(app: Express, deps: UcSkillsRoute
 
   // answers a failure without echoing a message (it could name a path or carry upstream text)
   const fail = (res: Response, e: unknown) => {
-    if (e instanceof SourceHasReleasesError) return res.status(409).json({ error: e.code, code: e.code, sources: e.sources })
     if (e instanceof SourceError) return res.status(STATUS_FOR[e.code] || 502).json({ error: e.code, code: e.code })
     logger.warn('uc-skills route failed', { err: e })
     return res.status(500).json({ error: 'internal_error', code: 'internal_error' })

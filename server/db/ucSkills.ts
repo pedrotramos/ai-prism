@@ -86,30 +86,12 @@ export async function readSourcesTx(c: DbClient): Promise<string[]> {
   return Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string') : []
 }
 
-/** Thrown by writeSourcesTx when a source being dropped still has active pinned releases (the route answers 409). */
-export class SourceHasReleasesError extends Error {
-  code = 'source_has_releases' as const
-  sources: string[]
-  constructor(sources: string[]) {
-    super('source_has_releases')
-    this.name = 'SourceHasReleasesError'
-    this.sources = sources
-  }
-}
-
 /**
- * Stores the source list. A source that is being REMOVED while it still has an active release (released or changed) is
- * refused: the pinned copy keeps steering the model whether or not its source is configured, so dropping the source would
- * look like switching the skill off when it does not. The admin un-releases first (that never needs the source) and then
- * removes it. The check runs in the same transaction as the write, so a release made meanwhile cannot slip past it.
+ * Stores the source list. Removing a source never touches its releases: an active pin keeps steering the model until the admin
+ * withdraws it, and the admin card lists such pins under "source removed from the configuration" with the withdraw action
+ * (withdrawing never needs the source).
  */
 export async function writeSourcesTx(c: DbClient, adminEmail: string, sources: readonly string[]): Promise<void> {
-  const current = await readSourcesTx(c)
-  const dropped = current.filter((s) => !sources.includes(s))
-  if (dropped.length) {
-    const r = await c.query(`SELECT DISTINCT source_uri FROM uc_skill_releases WHERE source_uri = ANY($1::text[]) AND status <> 'unreleased'`, [dropped])
-    if (r.rows.length) throw new SourceHasReleasesError(r.rows.map((x: { source_uri: string }) => x.source_uri))
-  }
   await c.query(
     `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, $2::jsonb, $3, NOW())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,

@@ -129,13 +129,3 @@ test('admin: a removed source with an active pin shows "removed from the configu
   await expect(region.getByRole('listitem').filter({ hasText: 'sales-review' }).getByText('The pinned copy is still in use.')).toBeVisible()
   await ctx.close()
 })
-
-test('admin: removing a source that still has releases shows the server refusal in plain words', async ({ browser, baseURL }) => {
-  const { ctx, page } = await open(browser)
-  await page.route('**/api/admin/uc-skills/sources', (r) => r.fulfill({ status: 409, json: { error: 'source_has_releases', code: 'source_has_releases' } }))
-  const dialog = await openSkills(page, baseURL)
-  const region = dialog.getByRole('region', { name: 'Unity Catalog skills' })
-  await region.getByRole('button', { name: /Remove source/ }).click()
-  await expect(region.getByRole('alert')).toContainText('Remove their releases first')
-  await ctx.close()
-})

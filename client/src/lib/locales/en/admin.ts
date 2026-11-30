@@ -179,7 +179,6 @@ export default {
   'ucSkills.state.missing': 'Not found at source',
   'ucSkills.pinnedKept': 'The pinned copy is still in use.',
   'ucSkills.removed.note': 'This source was removed from the configuration, but its released skills are still pinned and in use. Remove each release to stop using it.',
-  'ucSkills.err.source_has_releases': 'This source still has released skills. Remove their releases first, then remove the source.',
   'ucSkills.review': 'Review changes',
   'ucSkills.release': 'Release',
   'ucSkills.unrelease': 'Remove release',
