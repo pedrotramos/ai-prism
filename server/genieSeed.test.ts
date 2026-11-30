@@ -137,10 +137,11 @@ test('compactionSeed: not reusable without the sections, over the cap after trim
 
 const req = { email: V, token: 'tok' }
 function deps(o: Loose = {}) {
-  const calls: Loose = { complete: [], claims: 0, hasPrior: 0, thread: 0, compactions: 0 }
+  const calls: Loose = { complete: [], claims: 0, renews: 0, hasPrior: 0, thread: 0, compactions: 0 }
   const d = {
     env: {} as Loose,
     claim: async () => (calls.claims++, o.claim ?? true),
+    renew: async () => (calls.renews++, true),
     release: async () => {},
     hasPriorGenieUse: async () => (calls.hasPrior++, o.prior ?? true),
     loadThread: async () => (calls.thread++, o.thread ?? thread()),
@@ -297,10 +298,8 @@ test('askGenieSeeded: an unrelated error (or an abort) is not retried', async ()
   assert.equal(n, 1)
 })
 
-test('isSeedRejection: a 4xx at start, the three async size/context error types; not a timeout, a 5xx or an abort', () => {
-  assert.equal(isSeedRejection(Object.assign(new Error('x'), { status: 400 })), true)
-  assert.equal(isSeedRejection(Object.assign(new Error('x'), { status: 422 })), true)
-  assert.equal(isSeedRejection(Object.assign(new Error('x'), { status: 500 })), false)
+test('isSeedRejection: only the three structured size/context error types; never a status alone, a timeout, a 5xx or an abort', () => {
+  for (const status of [400, 403, 404, 422, 500]) assert.equal(isSeedRejection(Object.assign(new Error('x'), { status })), false, String(status))
   for (const t of ['EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION', 'CONTEXT_EXCEEDED_EXCEPTION', 'LOCAL_CONTEXT_EXCEEDED_EXCEPTION']) {
     assert.equal(isSeedRejection(Object.assign(new Error('x'), { errorType: t })), true, t)
   }
@@ -360,4 +359,27 @@ test('askGenieSeeded: a status-only 4xx is not a structured size/context rejecti
     /permission denied/
   )
   assert.equal(n, 1, 'a status-only client error must not trigger a second Genie ask')
+})
+
+test('askGenieSeeded: the claim is renewed before the seeded ask and again before the plain fallback ask; a lost claim goes plain, a renew error fails closed', async () => {
+  const { d, calls } = deps()
+  const asked: string[] = []
+  await askGenieSeeded({
+    ...ctx(d), question: 'Q?', existingConvId: null,
+    ask: async (q: string) => {
+      asked.push(q)
+      if (q.startsWith(GENIE_SEED_HEADER)) throw Object.assign(new Error('x'), { errorType: 'CONTEXT_EXCEEDED_EXCEPTION' })
+      return 'ok'
+    },
+  })
+  assert.equal(asked.length, 2)
+  assert.equal(calls.renews, 2, 'one renew per ask')
+  const lost = deps()
+  const plain: string[] = []
+  const r = await askGenieSeeded({ ...ctx({ ...lost.d, renew: async () => false }), question: 'Q?', existingConvId: null, ask: async (q: string) => (plain.push(q), 'ok') })
+  assert.deepEqual(plain, ['Q?'])
+  assert.equal(r.seed, null)
+  const broken: string[] = []
+  await askGenieSeeded({ ...ctx({ ...lost.d, renew: async () => Promise.reject(new Error('db down')) }), question: 'Q?', existingConvId: null, ask: async (q: string) => (broken.push(q), 'ok') })
+  assert.deepEqual(broken, ['Q?'])
 })

@@ -14,7 +14,7 @@
 // members are never passed in (the thread loader does not even select them), so they cannot leak.
 import { complete as llmComplete, AUX_FAST_MODEL } from './llm.ts'
 import { applyCompaction } from './compaction.ts'
-import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, releaseGenieSeedClaim } from './db.ts'
+import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, renewGenieSeedClaim, releaseGenieSeedClaim } from './db.ts'
 import { logger } from './log.ts'
 import { randomUUID } from 'node:crypto'
 
@@ -169,6 +169,8 @@ export interface SeedDeps {
   listCompactions: (email: string, token: string, sessionId: string) => Promise<SeedCompaction[]>
   /** true = this caller seeds; false = another call of the same (session, space, user) holds the claim and this one goes unseeded */
   claim: (email: string, token: string, sessionId: string, spaceId: string) => Promise<boolean>
+  /** renews the held claim before each Genie ask, so every ask has a full lease; false = the claim is no longer this caller's */
+  renew: (email: string, token: string, sessionId: string, spaceId: string) => Promise<boolean>
   /** ends the claim: `failed` also gives the reserved row back, so the next first call can seed */
   release: (email: string, token: string, sessionId: string, spaceId: string, failed: boolean) => Promise<void>
   complete: (token: string, model: string, messages: { role: string; content: string }[], opts: Record<string, unknown>) => Promise<{ text?: unknown } | string>
@@ -200,17 +202,25 @@ async function claimSeed(email: string, token: string, sessionId: string, spaceI
   return false
 }
 
+// No token held means the claim was not made through claimSeed (an injected one): nothing to renew.
+async function renewSeed(email: string, token: string, sessionId: string, spaceId: string): Promise<boolean> {
+  const claimToken = heldTokens.get(flightKey(email, sessionId, spaceId))
+  return claimToken ? renewGenieSeedClaim(email, token, sessionId, spaceId, claimToken) : true
+}
+
 async function releaseSeed(email: string, token: string, sessionId: string, spaceId: string, failed: boolean): Promise<void> {
   const key = flightKey(email, sessionId, spaceId)
-  const claimToken = heldTokens.get(key) ?? null
+  const claimToken = heldTokens.get(key)
   inFlight.delete(key)
   heldTokens.delete(key)
   if (!failed) return
+  if (!claimToken) return
   await releaseGenieSeedClaim(email, token, sessionId, spaceId, claimToken).catch((e) => logger.warn('genie_seed_release_failed', { space: spaceId, err: e }))
 }
 
 const realDeps = (): SeedDeps => ({
   claim: claimSeed,
+  renew: renewSeed,
   release: releaseSeed,
   env: process.env,
   hasPriorGenieUse: (e, t, s) => hasPriorGenieUse(e, t, s),
@@ -275,11 +285,10 @@ export async function genieSeed(
 
 const SIZE_ERROR_TYPES = new Set(['EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION', 'CONTEXT_EXCEEDED_EXCEPTION', 'LOCAL_CONTEXT_EXCEEDED_EXCEPTION'])
 
-/** Genie refused the seeded question: a 4xx at start, or an asynchronous size/context error type. Never a timeout, a 5xx or an abort. */
+/** Genie refused the seeded question: only its STRUCTURED size/context error type (D105). A status alone (a 403, a 404...) is an ordinary error. */
 export function isSeedRejection(e: unknown): boolean {
-  const err = e as { name?: string; status?: number; errorType?: string } | null
+  const err = e as { name?: string; errorType?: string } | null
   if (!err || err.name === 'AbortError') return false
-  if (typeof err.status === 'number' && err.status >= 400 && err.status < 500) return true
   return typeof err.errorType === 'string' && SIZE_ERROR_TYPES.has(err.errorType)
 }
 
@@ -316,6 +325,8 @@ export async function askGenieSeeded<T>(opts: {
     lang: opts.lang,
     claim: async (...a) => (held = await base.claim(...a)),
   }
+  // each Genie ask the holder makes starts a fresh lease; any error (database down) means "not renewed": fail closed
+  const renew = () => base.renew(opts.email, opts.token, sessionId, opts.spaceId).catch(() => false)
   let failed = true
   try {
     // fail closed: any database error while claiming or reading the thread means no summary is sent (the plain question still goes)
@@ -330,6 +341,7 @@ export async function askGenieSeeded<T>(opts: {
     else {
       const built = buildSeededQuestion(seed.text, question)
       if (!built.seedChars) out = { value: await ask(question), seed: { source: 'skipped', chars: 0, text: '' } }
+      else if (!(await renew())) out = { value: await ask(question), seed: null } // the claim is no longer ours: no seed
       else {
         try {
           out = { value: await ask(built.text), seed: { source: seed.source, chars: built.seedChars, text: seed.text.slice(0, built.seedChars) } }
@@ -337,6 +349,7 @@ export async function askGenieSeeded<T>(opts: {
           if (opts.signal?.aborted || !isSeedRejection(e)) throw e
           const errorType = (e as { errorType?: string }).errorType
           logger.warn('genie_seed_rejected', { space: opts.spaceId, chars: built.seedChars, errorType })
+          await renew() // the plain retry is a second ask: it gets a full lease of its own (a lost claim only means the final write is refused)
           out = { value: await ask(question), seed: { source: 'rejected', chars: built.seedChars, text: '' } }
         }
       }

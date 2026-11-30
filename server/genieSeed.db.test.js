@@ -192,68 +192,67 @@ test('listCompactions exposes payloadFree', { skip: SKIP }, async () => {
 
 test('claim: exactly one of two concurrent first calls wins; the loser sees the winner\'s claim', { skip: SKIP }, async () => {
   const sp = `claim-${stamp}`
-  const [a, b] = await Promise.all([db.claimGenieSeed(A, 'tok', fx.thread, sp), db.claimGenieSeed(A, 'tok', fx.thread, sp)])
+  const [a, b] = await Promise.all([db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T1' }), db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T2' })])
   assert.deepEqual([a, b].sort(), [false, true])
   assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]))[0].n, 1)
 })
 
 test('claim: the reserved row is not a conversation (reads skip it) and the winner\'s answer fills it, with the seed record once', { skip: SKIP }, async () => {
   const sp = `fill-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T3' }), true)
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), null, 'a claim is not a conversation')
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false)
-  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-w', { source: 'aux', chars: 40 })
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T4' }), false)
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-w', { source: 'aux', chars: 40 }, { claimToken: 'T3' })
   assert.deepEqual(await q(`SELECT conversation_id, seed_source, seed_chars FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]), [{ conversation_id: 'conv-w', seed_source: 'aux', seed_chars: 40 }])
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'a real conversation is never claimed over')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T5' }), false, 'a real conversation is never claimed over')
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'conv-w')
 })
 
 test('claim: released on failure so the next first call can seed; a release never removes a real conversation', { skip: SKIP }, async () => {
   const sp = `rel-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
-  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T6' }), true)
+  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp, 'T6')
   assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'R' }), true)
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'real', null, { claimToken: 'R' })
   await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp, 'R')
-  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp)
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'real')
 })
 
 test('claim: a claim left by a crash is taken over once stale, not before', { skip: SKIP }, async () => {
   const sp = `stale-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'fresh')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T7' }), true)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T8' }), false, 'fresh')
   await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '10 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true, 'stale: taken over')
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'and fresh again')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T9' }), true, 'stale: taken over')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T10' }), false, 'and fresh again')
 })
 
 test('claim: per user (a member\'s claim is his own) and IDOR (another user\'s chat id reserves nothing, a release removes nothing)', { skip: SKIP }, async () => {
   const sp = `peruser-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.proj, sp), true)
-  assert.equal(await db.claimGenieSeed(B, 'tok', fx.proj, sp), true, 'B is a member: his own conversation')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.proj, sp, { claimToken: 'T11' }), true)
+  assert.equal(await db.claimGenieSeed(B, 'tok', fx.proj, sp, { claimToken: 'T12' }), true, 'B is a member: his own conversation')
   assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.proj, sp]))[0].n, 2)
   const sp2 = `idor-claim-${stamp}`
-  await db.claimGenieSeed(C, 'tok', fx.thread, sp2)
+  await db.claimGenieSeed(C, 'tok', fx.thread, sp2, { claimToken: 'T13' })
   assert.deepEqual(await q(`SELECT 1 FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp2]), [], 'an outsider reserves nothing')
-  await db.releaseGenieSeedClaim(C, 'tok', fx.proj, sp)
+  await db.releaseGenieSeedClaim(C, 'tok', fx.proj, sp, 'T11')
   assert.equal((await q(`SELECT count(*)::int n FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.proj, sp]))[0].n, 2, 'an outsider releases nothing')
 })
 
 
 test('claim: a stale takeover cannot steal a claim while its first ask is still live', { skip: SKIP }, async () => {
   const sp = `live-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T14' }), true)
   // Model an ask that is still in flight after the 120-second lease window.
   await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '3 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'the live winner must remain the only one allowed to seed')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T15' }), false, 'the live winner must remain the only one allowed to seed')
 })
 
 test('claim: the unseeded loser cannot replace the winning seeded conversation id', { skip: SKIP }, async () => {
   const sp = `loser-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true, 'seeded winner')
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), false, 'plain loser')
-  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner-seeded-conversation', { source: 'aux', chars: 40 })
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T16' }), true, 'seeded winner')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T17' }), false, 'plain loser')
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner-seeded-conversation', { source: 'aux', chars: 40 }, { claimToken: 'T16' })
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'loser-plain-conversation')
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'winner-seeded-conversation')
 })
@@ -280,29 +279,47 @@ test('claim token: only the holder fills the claim; another caller\'s write, a l
   assert.deepEqual(await conv(), [{ conversation_id: 'winner-2', seed_source: 'aux' }])
 })
 
-test('claim: no token means a writer cannot fill even an empty-token claim with seed metadata', { skip: SKIP }, async () => {
+test('claim: no token means a writer cannot fill a claim with seed metadata', { skip: SKIP }, async () => {
   const sp = `tokenless-${stamp}`
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T18' }), true)
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'tokenless-conversation', { source: 'aux', chars: 12 })
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), null)
   assert.deepEqual(
     await q(`SELECT conversation_id, seed_source FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]),
-    [{ conversation_id: 'claim:', seed_source: null }],
-    'a claim created without a token is not writable without one'
+    [{ conversation_id: 'claim:T18', seed_source: null }],
+    'a claim is not writable without its token'
   )
 })
 
-test('claim: a stale lease cannot be taken over while the original request is still in its plain fallback ask', { skip: SKIP }, async () => {
+// QA r3 probe 3, adapted to the D107 protocol: the holder renews its claim right before the plain fallback ask, so that ask has a lease of its
+// own. (As first written the probe aged the row 7 minutes with no renew in between; the renew is exactly what the protocol adds.)
+test('claim: a stale lease cannot be taken over while the original request is still in its plain fallback ask (renewed before the fallback)', { skip: SKIP }, async () => {
   const sp = `fallback-live-${stamp}`
-  let finishFallback = () => {}
-  const liveFallback = new Promise((resolve) => {
-    finishFallback = resolve
-  })
+  const age = (secs) => q(`UPDATE chat_genie_conversations SET updated_at = updated_at - make_interval(secs => $3::int) WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp, secs])
   assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T1' }), true)
-  const originalRequest = liveFallback // represents the unseeded retry after a late seeded size rejection
-  await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '7 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
-  const takeover = await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T2' })
-  finishFallback()
-  await originalRequest
-  assert.equal(takeover, false, 'an in-flight fallback must keep the first request as the only seed claimant')
+  await age(299) // the seeded ask ran to just under Genie's deadline, then answered with a size rejection
+  assert.equal(await db.renewGenieSeedClaim(A, 'tok', fx.thread, sp, 'T1'), true, 'renewed right before the fallback ask')
+  await age(299) // the fallback ask runs as long as Genie allows
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T2' }), false, 'an in-flight fallback keeps the first request as the only seed claimant')
+  // without the renew the same timeline would let a second instance in (why the renew exists)
+  const sp2 = `fallback-norenew-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp2, { claimToken: 'U1' }), true)
+  await q(`UPDATE chat_genie_conversations SET updated_at = updated_at - interval '598 seconds' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp2])
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp2, { claimToken: 'U2' }), true)
+})
+
+test('claim: renew is the holder\'s only: another token, a taken-over claim, a real conversation or an outsider renew nothing', { skip: SKIP }, async () => {
+  const sp = `renew-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'H1' }), true)
+  assert.equal(await db.renewGenieSeedClaim(A, 'tok', fx.thread, sp, 'H-other'), false)
+  const stamp0 = () => q(`SELECT updated_at FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp]).then((r) => String(r[0].updated_at))
+  const before = await stamp0()
+  await db.renewGenieSeedClaim(C, 'tok', fx.thread, sp, 'H1') // an outsider reaches no row: it touches nothing
+  assert.equal(await stamp0(), before)
+  await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '10 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'H2' }), true)
+  assert.equal(await db.renewGenieSeedClaim(A, 'tok', fx.thread, sp, 'H1'), false, 'the late first holder lost it')
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'done', null, { claimToken: 'H2' })
+  assert.equal(await db.renewGenieSeedClaim(A, 'tok', fx.thread, sp, 'H2'), false, 'a real conversation')
+  await assert.rejects(db.claimGenieSeed(A, 'tok', fx.thread, `${sp}-x`, {}), /token/, 'a claim without a token is refused')
 })

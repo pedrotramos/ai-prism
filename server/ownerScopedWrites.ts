@@ -162,7 +162,7 @@ export async function setOwnedGenieConversation(
   opts: { claimToken?: string | null; replaces?: string | null } = {}
 ): Promise<number> {
   // 1) a linha do próprio chamador. Quem escreve é: o dono da reserva (token), ou quem substitui a conversa que leu (`replaces`), ou
-  //    quem escreve numa linha sem registro de seed e sem reserva. Nunca uma chamada sem reserva sobre a conversa que a vencedora
+  //    quem escreve numa linha sem registro de seed e sem reserva. Uma reserva só é preenchida por quem tem o token dela. Nunca uma chamada sem reserva sobre a conversa que a vencedora
   //    semeou, nem sobre a reserva de outra (a perdedora não guarda a própria conversa Genie: a resposta dela vale, a linha não muda).
   const own = await client.query(
     `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW(),
@@ -171,8 +171,7 @@ export async function setOwnedGenieConversation(
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)
         AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})
         AND (
-          (g.conversation_id LIKE 'claim:%' AND (g.conversation_id = 'claim:' || $7::text
-               OR ($7::text IS NULL AND g.conversation_id = 'claim:' AND $5::text IS NOT NULL)))
+          (g.conversation_id LIKE 'claim:%' AND g.conversation_id = 'claim:' || $7::text)
           OR (g.conversation_id NOT LIKE 'claim:%' AND (g.seed_source IS NULL OR g.conversation_id = $8::text))
         )`,
     [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null, opts.claimToken ?? null, opts.replaces ?? null]
@@ -224,14 +223,15 @@ export async function claimGenieSeed(
   userEmail: unknown,
   sessionId: unknown,
   spaceId: unknown,
-  { claimToken = null, leaseSeconds = 360 }: { claimToken?: string | null; leaseSeconds?: number } = {}
+  { claimToken, leaseSeconds = 360 }: { claimToken: string; leaseSeconds?: number }
 ): Promise<boolean> {
+  if (!claimToken) throw new Error('claimGenieSeed: a claim token is required')
   const won = await client.query(
     `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email)
-     SELECT s.id, $2, 'claim:' || coalesce($4::text, ''), lower($3::text) FROM chat_sessions s
+     SELECT s.id, $2, 'claim:' || $4::text, lower($3::text) FROM chat_sessions s
       WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
      ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE
-       SET conversation_id = 'claim:' || coalesce($4::text, ''), updated_at = NOW()
+       SET conversation_id = 'claim:' || $4::text, updated_at = NOW()
        WHERE chat_genie_conversations.conversation_id LIKE 'claim:%'
          AND chat_genie_conversations.updated_at < NOW() - make_interval(secs => $5::int)`,
     [sessionId, spaceId, userEmail, claimToken, leaseSeconds]
@@ -246,11 +246,35 @@ export async function claimGenieSeed(
   return row.rowCount === 0
 }
 
+/**
+ * Renews the caller's own claim (updated_at = now) so each Genie ask the holder makes (the seeded one, then the plain fallback) has a
+ * full lease of its own. False when the claim is no longer the caller's (taken over after a stale lease): the caller then asks plain.
+ */
+export async function renewGenieSeedClaim(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, claimToken: string): Promise<boolean> {
+  if (!claimToken) return false
+  const r = await client.query(
+    `UPDATE chat_genie_conversations g SET updated_at = NOW()
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = 'claim:' || $4::text
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
+    [sessionId, spaceId, userEmail, claimToken]
+  )
+  if (r.rowCount) return true
+  // no row of the caller's at all (the session is not reachable, the same case claimGenieSeed answers true for): nothing to protect.
+  // A row that is not this claim (taken over, or already a conversation) is a lost claim.
+  const row = await client.query(
+    `SELECT 1 FROM chat_genie_conversations g
+       JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)`,
+    [sessionId, spaceId, userEmail]
+  )
+  return row.rowCount === 0
+}
+
 /** Gives the claim back (the ask failed or was cancelled): only THIS caller's claim row (its token), never a real conversation. */
-export async function releaseGenieSeedClaim(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, claimToken: string | null = null): Promise<void> {
+export async function releaseGenieSeedClaim(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, claimToken: string): Promise<void> {
   await client.query(
     `DELETE FROM chat_genie_conversations g
-      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = 'claim:' || coalesce($4::text, '')
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = 'claim:' || $4::text
         AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
     [sessionId, spaceId, userEmail, claimToken]
   )

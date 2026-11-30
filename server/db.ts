@@ -6,6 +6,7 @@ import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
   claimGenieSeed as claimOwnedGenieSeed,
+  renewGenieSeedClaim as renewOwnedGenieSeedClaim,
   releaseGenieSeedClaim as releaseOwnedGenieSeedClaim,
   hasPriorGenieUse as hasOwnedPriorGenieUse,
   insertOwnedDeck,
@@ -132,10 +133,13 @@ export async function setGenieConversationId(
   })
 }
 
-export async function claimGenieSeed(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, opts: { claimToken?: string | null } = {}): Promise<boolean> {
-  return withTx(userEmail, userToken, (c: DbClient) => claimOwnedGenieSeed(c, userEmail, sessionId, spaceId, { claimToken: opts.claimToken ?? null, leaseSeconds: GENIE_CLAIM_LEASE_SECONDS }))
+export async function claimGenieSeed(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, opts: { claimToken: string }): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => claimOwnedGenieSeed(c, userEmail, sessionId, spaceId, { claimToken: opts.claimToken, leaseSeconds: GENIE_CLAIM_LEASE_SECONDS }))
 }
-export async function releaseGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, claimToken: string | null = null): Promise<void> {
+export async function renewGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, claimToken: string): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => renewOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId, claimToken))
+}
+export async function releaseGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, claimToken: string): Promise<void> {
   await withTx(userEmail, userToken, (c: DbClient) => releaseOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId, claimToken))
 }
 
