@@ -145,6 +145,9 @@ export const Terminal = (p: IconProps) => (
 export const ChevronRight = (p: IconProps) => (
   <svg {...s(p)}><path d="m9 6 6 6-6 6" /></svg>
 )
+export const PanelLeft = (p: IconProps) => (
+  <svg {...s(p)}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
+)
 export const ChevronLeft = (p: IconProps) => (
   <svg {...s(p)}><path d="m15 6-6 6 6 6" /></svg>
 )

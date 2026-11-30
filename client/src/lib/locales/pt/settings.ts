@@ -280,7 +280,6 @@ const catalog: Record<keyof typeof en, string> = {
   'templateInspector.loadingShort': 'carregando…',
   // W2-7: settings / admin surface
   'settings.group.personal': 'Sua conta',
-  'settings.adminBadge': 'Admin',
   'personal.intro': "Valem para todas as suas conversas.",
   'personal.defaults.title': 'Padrões para novas conversas',
   'personal.defaults.model.title': 'Modelo',

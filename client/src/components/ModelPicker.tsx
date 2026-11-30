@@ -5,6 +5,7 @@ import { ProviderMark } from './ProviderMark.tsx'
 import { costTier } from './composer/modelCost.ts'
 import { useT } from '../lib/i18n.tsx'
 import { modelBlurb } from '../lib/modelBlurb.ts'
+import { usePopoverFit } from './usePopoverFit.ts'
 import { EFFORT_CHOICES, effortLevelsOf, useReasoningEffort, setReasoningEffort } from '../lib/reasoningEffort.ts'
 
 import { splitCatalog, filterModels, groupByProvider, visionBadgeMode, showsVisionBadge } from '../app/modelGroups.ts'
@@ -69,6 +70,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
+  const side = usePopoverFit(open, placement, triggerRef, panelRef)
   const effortName = useId()
   const effort = useReasoningEffort()
   const current = models.find((m: PickerModel) => m.id === value) || models[0]
@@ -225,7 +227,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
           role="dialog"
           aria-label={t('modelPicker.heading')}
           onKeyDown={onPanelKey}
-          className={`fixed left-2 right-2 ${placement === 'up' ? 'bottom-28 md:bottom-full md:mb-2 md:right-0 md:left-auto' : 'top-14 md:top-auto md:mt-2 md:left-0 md:right-auto'} md:absolute md:w-[380px] z-dropdown max-h-[70vh] overflow-y-auto rounded-card border border-border bg-raised shadow-overlay p-1.5 animate-fade-in`}
+          className={`fixed left-2 right-2 bottom-28 ${side === 'up' ? 'md:bottom-full md:mb-2' : 'md:bottom-auto md:top-full md:mt-2'} md:absolute md:right-0 md:left-auto md:w-[380px] z-dropdown max-h-[min(70vh,calc(100dvh-7rem-var(--topbar-h)-0.5rem))] md:max-h-[var(--pop-max-h,70vh)] overflow-y-auto rounded-card border border-border bg-raised shadow-overlay p-1.5 animate-fade-in`}
         >
           <div className="px-3 pt-1.5 pb-1 text-label font-semibold text-[var(--text)]">{t('modelPicker.heading')}</div>
           {!searching && moreCount > 0 && <div className={groupLabel}>{t('modelPicker.recommended')}</div>}

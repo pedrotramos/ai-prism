@@ -277,7 +277,6 @@ export default {
   'templateInspector.loadingShort': 'loading…',
   // W2-7: settings / admin surface
   'settings.group.personal': 'Your account',
-  'settings.adminBadge': 'Admin',
   'personal.intro': "These apply to all your chats.",
   'personal.defaults.title': 'Defaults for new chats',
   'personal.defaults.model.title': 'Model',
