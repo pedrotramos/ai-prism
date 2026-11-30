@@ -31,10 +31,14 @@ export async function artifactRequest<T = unknown>(kind: ArtifactKind, method: s
   throw err
 }
 
-/** A pending decision after a stale write: `source` says what was refused (a save, or an AI edit). */
+/**
+ * A pending decision after a stale write: `source` says what was refused: a hand-edit `save` (the user's own
+ * text, so "keep mine" is a deliberate choice), an accepted AI `preview` (built on the stale base, so
+ * overwriting could drop someone else's newer save), or an AI edit (`tweak`).
+ */
 export interface ConflictState<T> {
   current: T
-  source: 'save' | 'tweak'
+  source: 'save' | 'preview' | 'tweak'
   open: boolean
 }
 
@@ -56,7 +60,7 @@ export function useArtifactConcurrency<T extends { revision?: number }>() {
     revisionRef.current = Number.isInteger(a?.revision) ? (a!.revision as number) : null
   }
   /** Sorts a request error: true when it was a conflict or a busy answer (handled here). */
-  const handle = (err: unknown, source: 'save' | 'tweak'): boolean => {
+  const handle = (err: unknown, source: ConflictState<T>['source']): boolean => {
     const e = err as ArtifactRequestError
     if (e?.conflict) {
       setConflict({ current: e.conflict as T, source, open: true })
@@ -74,14 +78,14 @@ export function useArtifactConcurrency<T extends { revision?: number }>() {
 interface DialogsProps<T> {
   conflict: ConflictState<T> | null
   busy: boolean
-  text: { conflictTitle: string; conflictBody: string; reload: string; overwrite: string; busyTitle: string; busyBody: string; busyOk: string }
+  text: { conflictTitle: string; conflictBody: string; reload: string; overwrite?: string; busyTitle: string; busyBody: string; busyOk: string }
   onReload: () => void
-  onOverwrite: () => void
+  onOverwrite?: () => void
   onCloseConflict: () => void
   onCloseBusy: () => void
 }
 
-/** The two dialogs. A refused AI edit offers only "reload" (the edit runs on the saved copy, so there is nothing of the user's to keep). */
+/** The two dialogs. "Keep mine and overwrite" is offered only for a hand-edit save; a refused AI edit or an AI preview that cannot be saved offers only "reload". */
 export function ArtifactConcurrencyDialogs<T>({ conflict, busy, text, onReload, onOverwrite, onCloseConflict, onCloseBusy }: DialogsProps<T>) {
   return (
     <>
@@ -100,7 +104,7 @@ export function ArtifactConcurrencyDialogs<T>({ conflict, busy, text, onReload, 
           onCancel={onCloseConflict}
           actions={[
             { id: 'reload', label: text.reload, tone: 'primary', default: true, onClick: onReload },
-            ...(conflict.source === 'save' ? [{ id: 'overwrite', label: text.overwrite, tone: 'danger' as const, onClick: onOverwrite }] : []),
+            ...(conflict.source === 'save' && text.overwrite ? [{ id: 'overwrite', label: text.overwrite, tone: 'danger' as const, onClick: () => onOverwrite?.() }] : []),
           ]}
         />
       )}

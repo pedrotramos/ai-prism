@@ -300,7 +300,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
       setTweakPreview(null)
       return true
     } catch (e) {
-      if (cc.handle(e, 'save')) throw new Error(t('docStudio.conflict.title'))
+      if (cc.handle(e, 'preview')) throw new Error(t('docStudio.conflict.title'))
       throw e
     } finally {
       setSaving(false)
@@ -341,13 +341,13 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
     setEditing(false)
     save.reset()
   }
-  // Keep mine: re-send what is on screen on top of theirs, explicitly, with the new base.
+  // Keep mine (a hand-edit save only): re-send the draft on top of theirs, explicitly, with the new base.
   const conflictOverwrite = () => {
     const c = cc.conflictRef.current
     if (!c) return
     cc.adopt(c.current)
     cc.setConflict(null)
-    save.run(state.current.editing ? writeDraft : writePreview)
+    save.run(writeDraft)
   }
   // studio/StudioChrome is still JS: its retryRef infers `null`, so widen it here
   ;(save.retryRef as { current: (() => Promise<boolean>) | null }).current = () => {
@@ -603,7 +603,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
         busy={cc.busy}
         text={{
           conflictTitle: t('docStudio.conflict.title'),
-          conflictBody: cc.conflict?.source === 'tweak' ? t('docStudio.conflict.bodyTweak') : t('docStudio.conflict.body'),
+          conflictBody: cc.conflict?.source === 'tweak' ? t('docStudio.conflict.bodyTweak') : cc.conflict?.source === 'preview' ? t('docStudio.conflict.bodyPreview') : t('docStudio.conflict.body'),
           reload: t('docStudio.conflict.reload'),
           overwrite: t('docStudio.conflict.overwrite'),
           busyTitle: t('docStudio.busy.title'),

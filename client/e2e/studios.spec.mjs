@@ -909,6 +909,35 @@ test('spreadsheet: accepting an AI preview after a stale save conflict offers on
   }
 })
 
+test('document: a stale AI preview offers only reload; a stale hand-edit save still offers keep mine (SH4 AC6)', async ({ browser, baseURL }) => {
+  const { ctx, page, state } = await open(browser, DESKTOP)
+  const theirs = { ...state.doc, title: 'Saved by another editor', revision: 4 }
+  await ctx.route(`**/api/documents/${ids.doc}`, (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { document: { ...state.doc, revision: 3 } } })
+    return route.fulfill({ status: 409, json: { error: 'document_conflict', code: 'document_conflict', revision: 4, document: theirs } })
+  })
+  await ctx.route(`**/api/documents/${ids.doc}/tweak`, (route) => route.fulfill({ json: { document: { ...state.doc, markdown: 'AI draft', revision: 3 }, model: 'm' } }))
+  const root = await openStudio(page, baseURL, 'doc')
+  const panel = root.locator('[data-studio-ai-panel]')
+  await panel.getByRole('textbox').fill('Rewrite this document')
+  await panel.getByRole('button', { name: /Apply/ }).click()
+  await panel.getByRole('button', { name: 'Accept & save' }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('This document was changed elsewhere')
+  await expect(dialog.getByRole('button', { name: 'Reload the saved version' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Keep mine and overwrite' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Reload the saved version' }).click()
+  await expect(dialog).toHaveCount(0)
+  // a hand edit is the user's own text: keeping it is still a deliberate choice
+  await root.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = root.locator('[contenteditable="true"], textarea').first()
+  await editor.click()
+  await page.keyboard.type(' more')
+  await root.getByRole('button', { name: /^Save$/ }).first().click()
+  await expect(page.getByRole('alertdialog').getByRole('button', { name: 'Keep mine and overwrite' })).toBeVisible()
+  await ctx.close()
+})
+
 for (const [lang, title, reload, openLabel, notesLabel] of [
   ['pt-BR', 'Este deck foi alterado em outro lugar', 'Recarregar a versão salva', 'Abrir no Estúdio de Slides', 'Notas do apresentador'],
   ['es', 'Este deck se cambió en otro lugar', 'Recargar la versión guardada', 'Abrir en el Estudio de Diapositivas', 'Notas del orador'],

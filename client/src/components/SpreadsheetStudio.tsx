@@ -867,13 +867,14 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
       setTweakPreview(null)
       return true
     } catch (err) {
-      if (cc.handle(err, 'save')) throw new Error(t('sheetStudio.conflict.title'))
+      if (cc.handle(err, 'preview')) throw new Error(t('sheetStudio.conflict.title'))
       throw err
     } finally {
       setSaving(false)
     }
   }
-  // 409 spreadsheet_conflict: someone saved first. Reload theirs: take the server's workbook (the pending AI edit is dropped).
+  // 409 spreadsheet_conflict: someone saved first. The only way out is reload: the pending AI edit was built on the stale
+  // workbook, so writing it on top of theirs could drop their newer save.
   const conflictReload = () => {
     const c = cc.conflictRef.current
     if (!c) return
@@ -884,14 +885,6 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     setTweakCost(null)
     setSel(null)
     save.reset()
-  }
-  // Keep mine: re-send the accepted AI edit on top of theirs, explicitly, with the new base.
-  const conflictOverwrite = () => {
-    const c = cc.conflictRef.current
-    if (!c) return
-    cc.adopt(c.current)
-    cc.setConflict(null)
-    save.run(writeAccepted)
   }
   // studio/StudioChrome is still JS: its retryRef infers `null`, so widen it here
   ;(save.retryRef as { current: (() => Promise<boolean>) | null }).current = () => (live.current.tweakPreview ? writeAccepted() : Promise.resolve(true))
@@ -1238,13 +1231,11 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
           conflictTitle: t('sheetStudio.conflict.title'),
           conflictBody: cc.conflict?.source === 'tweak' ? t('sheetStudio.conflict.bodyTweak') : t('sheetStudio.conflict.body'),
           reload: t('sheetStudio.conflict.reload'),
-          overwrite: t('sheetStudio.conflict.overwrite'),
           busyTitle: t('sheetStudio.busy.title'),
           busyBody: t('sheetStudio.busy.body'),
           busyOk: t('sheetStudio.busy.ok'),
         }}
         onReload={conflictReload}
-        onOverwrite={conflictOverwrite}
         onCloseConflict={() => cc.conflict && cc.setConflict({ ...cc.conflict, open: false })}
         onCloseBusy={() => cc.setBusy(false)}
       />
