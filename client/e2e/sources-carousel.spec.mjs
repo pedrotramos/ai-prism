@@ -160,3 +160,50 @@ test('the +N consulted disclosure still works (uncited sources stay behind it)',
   await expect(strip.locator('button[data-source-card]')).toHaveCount(6)
   await ctx.close()
 })
+
+for (const variant of [
+  { name: 'desktop-dark', theme: 'dark', mobile: false },
+  { name: 'mobile-light', theme: 'light', mobile: true },
+]) {
+  test(`visible navigation buttons do not cover card titles (${variant.name})`, async ({ browser }) => {
+    const { ctx, strip } = await open(browser, 8, variant)
+    const coversTitle = await strip.locator('[data-src-carousel]').evaluate((root) => {
+      const list = root.querySelector('[role="list"]')
+      const listRect = list.getBoundingClientRect()
+      const titles = [...list.querySelectorAll('.src-title')]
+      return [...root.querySelectorAll('.src-nav')]
+        .filter((button) => getComputedStyle(button).visibility !== 'hidden')
+        .some((button) => {
+          const nav = button.getBoundingClientRect()
+          return titles.some((title) => {
+            const text = title.getBoundingClientRect()
+            const left = Math.max(listRect.left, nav.left, text.left)
+            const right = Math.min(listRect.right, nav.right, text.right)
+            const top = Math.max(listRect.top, nav.top, text.top)
+            const bottom = Math.min(listRect.bottom, nav.bottom, text.bottom)
+            return right > left && bottom > top
+          })
+        })
+    })
+    expect(coversTitle).toBe(false)
+    await ctx.close()
+  })
+}
+
+test('narrow message columns reduce the number of full cards', async ({ browser }) => {
+  for (const { width, expectedFull } of [
+    { width: 600, expectedFull: 2 },
+    { width: 480, expectedFull: 1 },
+  ]) {
+    const { ctx, strip } = await open(browser, 8, { theme: 'dark', mobile: false })
+    await strip.locator('[data-src-carousel]').evaluate((root, columnWidth) => {
+      root.style.width = `${columnWidth}px`
+    }, width)
+    const g = await geometry(strip)
+    const full = g.items.filter((item) => item.visible > 0.99).length
+    expect(full, `column width ${width}px`).toBe(expectedFull)
+    expect(g.items[full].visible).toBeGreaterThan(0.2)
+    expect(g.items[full].visible).toBeLessThan(0.5)
+    await ctx.close()
+  }
+})
