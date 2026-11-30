@@ -274,3 +274,21 @@ test('AC8 RLS: the read the routes run returns the owner and a project member th
     assert.equal((await c.query(`UPDATE chat_tool_calls SET ui_resource = NULL WHERE id = $1`, [personal])).rowCount, 0)
   })
 })
+
+test('D84 author-only also hides MCP App arguments and results from a project viewer', { skip: SKIP }, async () => {
+  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const d = await shared()
+  const id = await seedCall(d, A, { project: true })
+  const args = { ownerOnly: 'MCP-ARGS-CANARY' }
+  const result = 'MCP-RESULT-CANARY'
+  await as(d.db, SUPERUSER, (c) =>
+    c.query(`UPDATE chat_tool_calls SET arguments = $2::jsonb, result = $3 WHERE id = $1`, [id, JSON.stringify(args), result])
+  )
+  const read = (who: Who) => asApp(d, who, async (c) => (await c.query(GET_UI_TOOL_CALL_SQL, [id, who.email ?? ''])).rows[0])
+
+  assert.deepEqual((await read({ email: A })).arguments, args, 'the author keeps the payload')
+  assert.equal(await read({ email: B }), undefined, 'an outsider does not get the row')
+  const member = await read({ email: MEMBER })
+  assert.equal(member.arguments ?? null, null, 'a project member must not get the raw arguments')
+  assert.equal(member.result ?? null, null, 'a project member must not get the raw result')
+})

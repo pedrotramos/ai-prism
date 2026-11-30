@@ -58,6 +58,25 @@ test('a token that may not filter SCIM (401/403/404) gives unverified; the princ
   }
 })
 
+test('D84 typo safety: after caller SCIM is denied, a service-principal no-match keeps the principal invalid', async () => {
+  const calls: Call[] = []
+  const fetchImpl = (async (url: string, init?: { headers?: Record<string, string> }) => {
+    const auth = init?.headers?.authorization ?? null
+    calls.push({ url, auth })
+    if (auth === 'Bearer obo-token') return new Response('{}', { status: 403 })
+    if (auth === 'Bearer app-token') return new Response('{"totalResults":0,"Resources":[]}', { status: 200 })
+    return new Response('{}', { status: 500 })
+  }) as unknown as typeof fetch
+  const deps = {
+    fetchImpl,
+    host: () => 'https://ws.test',
+    servicePrincipalToken: 'app-token',
+  } as Parameters<typeof validatePrincipal>[3]
+
+  assert.equal(await validatePrincipal('user', 'typo@corp.test', 'obo-token', deps), 'invalid')
+  assert.deepEqual(calls.map((c) => c.auth), ['Bearer obo-token', 'Bearer app-token'])
+})
+
 test('no workspace host or no token: unverified (local dev); nothing is called', async () => {
   const f = fake(200, {})
   assert.equal(await validatePrincipal('user', 'ana@corp.test', 't', { fetchImpl: f.fetchImpl, host: () => '' }), 'unverified')

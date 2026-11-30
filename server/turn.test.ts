@@ -471,6 +471,49 @@ describe('turn routes', { skip: SKIP }, () => {
     assert.equal(r.body?.session, undefined)
   })
 
+  test('D84 author-only: model history includes a clear recap when a member payload is hidden', async () => {
+    const sessionId = await newSession(`seed model history (${RUN})`)
+    const assistantId = await lastAssistantId(sessionId)
+    const projectRes = await fetch(
+      `${base}/api/projects`,
+      as(USER, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: `history-${RUN}` }),
+      })
+    )
+    assert.equal(projectRes.status, 201)
+    const project = (await projectRes.json()).project
+    try {
+      await query(`INSERT INTO project_members (project_id, kind, principal, role) VALUES ($1, 'user', $2, 'view')`, [project.id, OTHER])
+      const attached = await fetch(
+        `${base}/api/projects/${project.id}/sessions`,
+        as(USER, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId }),
+        })
+      )
+      assert.equal(attached.status, 200, await attached.text())
+      await query(
+        `INSERT INTO chat_tool_calls (message_id, seq, call_id, tool_name, arguments, result, status)
+         VALUES ($1, 0, $2, 'uc__main__sales__private', $3::jsonb, $4, 'ok')`,
+        [assistantId, `recap-${RUN}`, JSON.stringify({ ownerOnly: `ARGS-${RUN}` }), `RESULT-${RUN}`]
+      )
+
+      const marker = `member-history-${RUN}`
+      const response = await chat(OTHER, { prompt: `follow up ${marker}`, sessionId })
+      assert.equal(response.status, 200)
+      const round = roundsFor(marker).at(-1)
+      assert.ok(round, 'the member turn reached the model')
+      const replay = JSON.stringify(round.body.messages)
+      assert.match(replay, /run by another member of this chat; its arguments and result are not available to this user/)
+      assert.doesNotMatch(replay, new RegExp(`ARGS-${RUN}|RESULT-${RUN}`))
+    } finally {
+      await fetch(`${base}/api/projects/${project.id}`, as(USER, { method: 'DELETE' })).catch(() => {})
+    }
+  })
+
   // ------------------------------------------------------------ AC5: registry
 
   test('context providers run after the skills, with req, sessionId and history', async () => {

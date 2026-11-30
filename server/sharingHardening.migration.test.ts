@@ -276,3 +276,28 @@ test('aips_audit_insert: a signed-in user appends project.* rows with a project 
     await h.close()
   }
 })
+
+test('D84 audit integrity: a project member or outsider cannot forge a project audit row', { skip: SKIP }, async () => {
+  const h = await open()
+  try {
+    const attempt = async (email: string) => {
+      try {
+        await asIdentity(h.app, email, async (c) => {
+          await c.query(
+            `INSERT INTO admin_audit (actor_hash, action, target, details)
+             VALUES ('forged-actor-hash', 'project.member_remove', 'project:999999',
+                     '{"kind":"member","count":999,"email":"victim@example.test"}'::jsonb)`
+          )
+        })
+        return 'accepted'
+      } catch (e) {
+        if (/row-level security/.test((e as Error).message)) return 'denied'
+        throw e
+      }
+    }
+
+    assert.deepEqual([await attempt(ANA), await attempt(BEA)], ['denied', 'denied'])
+  } finally {
+    await h.close()
+  }
+})

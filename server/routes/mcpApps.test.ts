@@ -280,6 +280,28 @@ test('AC8 user B gets 404 on A\'s view and context, identical to an id that does
   }
 })
 
+test('D84 author-only: a project viewer gets the MCP App view without another member\'s raw payload', async () => {
+  const db = makeDb()
+  db.seed('11', A, record(), [MEMBER])
+  const row = db.rows.get('11')!.row
+  row.args = { ownerOnly: 'MCP-ARGS-CANARY' }
+  row.result = 'MCP-RESULT-CANARY'
+  const s = await serve({ db })
+  try {
+    const author = await s.call('GET', '/api/mcp-apps/11/context', A)
+    const member = await s.call('GET', '/api/mcp-apps/11/context', MEMBER)
+    const outsider = await s.call('GET', '/api/mcp-apps/11/context', B)
+    assert.equal(author.status, 200)
+    assert.match(author.text, /MCP-ARGS-CANARY|MCP-RESULT-CANARY/)
+    assert.equal(member.status, 200)
+    assert.doesNotMatch(member.text, /MCP-ARGS-CANARY|MCP-RESULT-CANARY/)
+    assert.equal(outsider.status, 404)
+    assert.doesNotMatch(outsider.text, /MCP-ARGS-CANARY|MCP-RESULT-CANARY/)
+  } finally {
+    await s.close()
+  }
+})
+
 test('a row with no UI resource is a 404, and a non-numeric id never reaches the database', async () => {
   const db = makeDb()
   db.seed('12', A, null)
