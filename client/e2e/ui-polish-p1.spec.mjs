@@ -1,0 +1,87 @@
+// UI polish r3, P1 (items 3, 7, 11, 12): the sidebar pin toggle, no redundant Admin chip in Settings,
+// no cost chip in the chat header, and composer menus that stay fully inside the viewport.
+import { test, expect } from '@playwright/test'
+import { newVariantContext, SCREENS, loadFixtures } from './lib.mjs'
+
+const { ids } = loadFixtures()
+const DESKTOP = { theme: 'dark', mobile: false }
+const MOBILE = { theme: 'dark', mobile: true }
+
+async function open(browser, variant = DESKTOP, viewport) {
+  const ctx = await newVariantContext(browser, variant)
+  const page = await ctx.newPage()
+  if (viewport) await page.setViewportSize(viewport)
+  return { ctx, page }
+}
+
+test('item 3: one pin toggle (aria-pressed) in the pinned sidebar and in the auto-hide peek; persisted', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await SCREENS.welcome(page, baseURL, ids)
+  const pin = page.getByRole('button', { name: 'Pin sidebar' })
+  await expect(pin).toHaveAttribute('aria-pressed', 'true')
+  await pin.click() // unpin: the sidebar becomes the auto-hide rail
+  expect(await page.evaluate(() => localStorage.getItem('prism-sidebar-collapsed'))).toBe('1')
+  await page.getByRole('button', { name: 'Expand sidebar' }).hover() // peek
+  const peekPin = page.getByRole('button', { name: 'Pin sidebar' })
+  await expect(peekPin).toBeVisible()
+  await expect(peekPin).toHaveAttribute('aria-pressed', 'false')
+  await peekPin.focus()
+  await page.keyboard.press('Enter') // keyboard reachable: re-pin
+  await expect(page.getByRole('button', { name: 'Pin sidebar' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('prism-sidebar-collapsed'))).toBe('0')
+  await ctx.close()
+})
+
+test('item 7: the Admin group is a header with a shield and no second "Admin" chip', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await SCREENS.welcome(page, baseURL, ids)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const group = page.getByRole('group', { name: 'Admin' })
+  await expect(group).toBeVisible()
+  await expect(group.locator('[id$="-g-admin"]')).toHaveText('Admin') // the label only, no chip repeating it
+  await expect(group.locator('[id$="-g-admin"] span')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('item 11: the chat header has no cost chip; the sidebar keeps the month spend', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await SCREENS['chat-rich'](page, baseURL, ids)
+  await expect(page.locator('main header button[title^="Cost meter"]')).toHaveCount(0)
+  await expect(page.locator('main header').getByText('this chat')).toHaveCount(0)
+  await expect(page.getByTestId('sidebar-spend')).toBeVisible()
+  await ctx.close()
+})
+
+const VIEWPORTS = [
+  { name: 'desktop 1440x900', variant: DESKTOP, size: { width: 1440, height: 900 } },
+  { name: 'desktop 1280x640', variant: DESKTOP, size: { width: 1280, height: 640 } },
+  { name: 'mobile 390x844', variant: MOBILE, size: { width: 390, height: 844 } },
+  { name: 'mobile 390x600', variant: MOBILE, size: { width: 390, height: 600 } },
+]
+const MENUS = [
+  { name: 'tools', trigger: (p) => p.locator('[data-composer] button[title="Tools"]').first(), panel: (p) => p.getByRole('dialog', { name: /tools/i }).first() },
+  { name: 'style', trigger: (p) => p.locator('[data-composer] button[aria-haspopup="menu"]').first(), panel: (p) => p.getByRole('menu').first() },
+  { name: 'model', trigger: (p) => p.locator('[data-composer] button[aria-label^="Model:"]').first(), panel: (p) => p.getByRole('dialog', { name: /model/i }).first() },
+]
+for (const screen of ['welcome', 'chat-rich']) {
+  for (const vp of VIEWPORTS) {
+    for (const menu of MENUS) {
+      test(`item 12: ${menu.name} menu stays inside the viewport (${screen}, ${vp.name})`, async ({ browser, baseURL }) => {
+        const { ctx, page } = await open(browser, vp.variant, vp.size)
+        await SCREENS[screen](page, baseURL, ids)
+        await menu.trigger(page).click()
+        const panel = menu.panel(page)
+        await expect(panel).toBeVisible()
+        await page.waitForTimeout(300) // fade-in
+        const b = await panel.boundingBox()
+        const headerBottom = await page.evaluate(() => document.querySelector('main header')?.getBoundingClientRect().bottom ?? 0)
+        expect(b.y, 'top edge below the app header').toBeGreaterThanOrEqual(headerBottom - 0.5)
+        expect(b.y + b.height, 'bottom edge inside the viewport').toBeLessThanOrEqual(vp.size.height + 0.5)
+        expect(b.x).toBeGreaterThanOrEqual(-0.5)
+        expect(b.x + b.width).toBeLessThanOrEqual(vp.size.width + 0.5)
+        await ctx.close()
+      })
+    }
+  }
+}
