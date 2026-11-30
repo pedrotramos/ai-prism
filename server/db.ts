@@ -1070,10 +1070,26 @@ export function templateSummary<T extends { dsCards?: unknown[]; fontAssets?: un
 const DEFAULT_DECK_TEMPLATE_KEY = 'default_deck_template_id'
 
 // A design system that stops being global (made personal, or deleted) stops being the default too, so promoting it again
-// later never silently revives an old choice. Runs inside the caller's admin transaction.
+// later never silently revives an old choice. Needs the admin flag on the transaction (app_settings and admin_audit are
+// admin-written): deleteDeckTemplate raises it around this call for an owner.
+//
+// ONE LOCK ORDER for every operation on the default (assign, demote, delete): the app_settings row FIRST, the design-system
+// row SECOND. Never the other way round, or an assignment and a deletion of the same design system deadlock (HTTP 500).
+// `lockDefaultSetting` takes the first lock; `dropDefaultIfIs` is the conditional clear (and its audit row).
 async function dropDefaultIfIs(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
   const r = await c.query(`DELETE FROM app_settings WHERE key = $1 AND value = to_jsonb($2::text) RETURNING key`, [DEFAULT_DECK_TEMPLATE_KEY, String(id)])
   if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null, because: `deck_template:${id}` } })
+}
+// Row lock on the setting when it exists (an absent row has nothing to lock, and a concurrent assignment's uncommitted insert is
+// invisible to the later clear, so that case cannot wait on anyone either).
+async function lockDefaultSetting(c: DbClient): Promise<void> {
+  await c.query(`SELECT 1 FROM app_settings WHERE key = $1 FOR UPDATE`, [DEFAULT_DECK_TEMPLATE_KEY])
+}
+// The default clear for a design system that leaves the global set: setting lock first, the clear before the row change (waits
+// for an in-flight assignment) and again after it (catches one that committed in between), both under the same lock order.
+async function clearDefaultFor(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
+  await dropDefaultIfIs(c, userEmail, id)
+  await lockDefaultSetting(c)
 }
 
 export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { renderAssets = false }: { renderAssets?: boolean } = {}): Promise<Template[]> {
@@ -1330,14 +1346,28 @@ export async function selectDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id: Id, isAdmin = false) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    // who may delete: the owner, or an admin on a global row (the same WHERE as the DELETE; looked at without a lock)
+    const vis = await c.query(`SELECT scope FROM deck_templates WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3))`, [id, userEmail, isAdmin])
+    if (!vis.rows.length) return false
+    const global = vis.rows[0].scope === 'global'
+    // the default setting and its audit rows are admin-written: raise the flag for the setting work only, for an owner too
+    // (every successful deletion of the default design system clears and audits it, whoever deletes), then put it back
+    const flag = (on: boolean) => c.query(`SELECT set_config('app.is_admin', $1, true)`, [on ? 'on' : 'off'])
+    if (global) {
+      await flag(true)
+      await clearDefaultFor(c, userEmail, id) // setting first, then the row: the one lock order
+      await flag(isAdmin === true)
+    }
     const r = await c.query(
       `DELETE FROM deck_templates
        WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3)) RETURNING id, scope, name`,
       [id, userEmail, isAdmin]
     )
-    if (r.rows[0]?.scope === 'global' && isAdmin === true) {
+    if (r.rows[0]?.scope === 'global') {
+      await flag(true)
       await recordAdminAction(c, userEmail, { action: 'template.delete', target: `deck_template:${id}`, details: { name: r.rows[0].name || null } })
-      await dropDefaultIfIs(c, userEmail, id)
+      await dropDefaultIfIs(c, userEmail, id) // an assignment that committed between the two statements
+      await flag(isAdmin === true)
     }
     return r.rows.length > 0
   }, { admin: isAdmin === true })
@@ -1346,10 +1376,10 @@ export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, id: Id, scope: string, { admin = false }: { admin?: boolean } = {}) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    // The default is cleared before AND after the update: before, so this transaction holds the setting's lock before the row's
-    // (the order setDefaultDeckTemplate uses, no deadlock); after, because a setter that committed while the row update waited
-    // for its share lock is only visible to a later statement. Never leaves a stale default behind.
-    if (scope !== 'global') await dropDefaultIfIs(c, userEmail, id)
+    // The default is cleared before AND after the update, setting lock first (the one lock order, see dropDefaultIfIs): before,
+    // so this transaction waits for an in-flight assignment; after, because one that committed while the row update waited for
+    // its share lock is only visible to a later statement. Never leaves a stale default behind.
+    if (scope !== 'global') await clearDefaultFor(c, userEmail, id)
     // demoting a global row hands ownership to the acting admin so it doesn't
     // become an orphan visible to nobody
     const r = await c.query(

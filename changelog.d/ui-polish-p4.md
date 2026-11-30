@@ -24,3 +24,8 @@
 - **Padrão sem estado velho.** Atribuir o padrão e tornar o design system pessoal (ou excluí-lo) ao mesmo tempo não deixa
   mais um padrão fantasma que voltava a valer ao compartilhar de novo: as duas operações se serializam na linha do design
   system.
+
+- **Excluir o design system padrão sempre limpa e audita o padrão, e atribuir × excluir não dá mais deadlock.** Antes, só a
+  exclusão feita por um administrador limpava o padrão; agora a do dono (não administrador) de um design system global
+  também limpa e registra a auditoria. Atribuir, tornar pessoal e excluir seguem uma única ordem de bloqueio (primeiro a
+  linha de `app_settings`, depois a do design system), então operações simultâneas se serializam em vez de falhar com 500.
