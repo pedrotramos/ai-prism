@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=f287c31c0ebf53d32afae4b9b2ca493407d06f0c status=current -->
+<!-- i18n: source=docs/operations.md source-hash=cc225d0c39ca4303fe13a36a32b4e42ae045e4f0 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -601,6 +601,8 @@ construído**: segundos no volume atual. Se o razão for grande, faça o deploy 
 rollback é `node scripts/migrate.mjs down --to 0009`: remove a política e o índice e não toca nos dados.
 Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
 
+**`0026_shares` (núcleo de compartilhamento e snapshot).** Ela cria `shares` e `share_recipients`, seis funções `aip_*`, as políticas `aips_*`, quatro gatilhos, a trava restritiva de exclusão de artefatos e uma política de INSERT em `admin_audit` (`aipa_share_audit_insert`), e troca o corpo de `aipj_session_guard`. O `down` remove tudo isso, **apaga todos os compartilhamentos e todos os snapshots** (e com eles qualquer acesso ao vivo, quando o modo ao vivo existir) e devolve `aipj_session_guard` ao corpo da 0005; as linhas `share.*` já gravadas em `admin_audit` ficam. As cópias dos destinatários ("Fazer minha cópia") ficam, porque são conversas comuns. Nada mais precisa ser feito antes: `migrate.mjs down --to 25` (ou um alvo menor) a desfaz primeiro.
+
 **`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
 (sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam
 segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma política de INSERT em `admin_audit`
@@ -609,7 +611,7 @@ segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma políti
 0020, só o índice único por expressão; não adicione uma), então o `down` da 0020 se recusa enquanto essas linhas existirem.
 
 O alvo do rollback é 19 e ele desfaz **todas** as migrações aplicadas acima de 19, da mais nova para a mais antiga, cada uma na
-própria transação: não para na 0020. Hoje são `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+própria transação: não para na 0020. Hoje são `0026_shares`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
 no 2.0.0 inclui também qualquer migração posterior. A `0019_model_removed` e tudo abaixo ficam. As migrações mais novas são
 desfeitas **antes** de o runner chegar à 0020, então, se a 0020 se recusar depois, elas já se foram: confira a pré-condição antes e
 só comece o rollback quando ela valer.

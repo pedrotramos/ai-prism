@@ -597,6 +597,8 @@ seconds at current volume. If the ledger is large, deploy in a quiet window. Rol
 `node scripts/migrate.mjs down --to 0009`: it drops the policy and the index and touches no data.
 Only `server/db/adminUsage.ts` reads the ledger with the admin flag, and it returns aggregates.
 
+**`0026_shares` (shares core and snapshot).** It creates `shares` and `share_recipients`, six `aip_*` functions, the `aips_*` policies, four triggers, the restrictive artifact delete gate and one INSERT policy on `admin_audit` (`aipa_share_audit_insert`), and replaces the body of `aipj_session_guard`. Its `down` drops all of that, **deletes every share and every snapshot** (and with them every live grant, once live mode exists) and restores `aipj_session_guard` to its 0005 body; the `share.*` rows already in `admin_audit` stay. Recipients' own copies ("Fazer minha cópia") stay, because they are ordinary chats. Nothing else needs doing before it: `migrate.mjs down --to 25` (or any lower target) reverts it first.
+
 **`0020_sharing_hardening` (project hardening, D84).** It keys `chat_genie_conversations` by (session, space, user), adds the
 seed columns and the Artifacts-tab indexes (plain `CREATE INDEX`: they build in seconds and briefly block writes to those four
 tables), and one INSERT policy on `admin_audit` (`aipa_project_audit_insert`) so a member can append the `project.*` rows of their
@@ -604,7 +606,7 @@ own mutation. The old primary key `(session_id, space_id)` cannot hold the rows 
 primary key after 0020, only the expression unique index; do not add one), so the 0020 `down` refuses while such rows exist.
 
 The rollback target is 19 and it reverts **every** applied migration above 19, newest first, each in its own transaction: it does
-not stop at 0020. Today that is `0024_ds_owner_edits_global`, `0021_artifact_concurrency` and `0020_sharing_hardening`; in 2.0.0 it
+not stop at 0020. Today that is `0026_shares`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` and `0020_sharing_hardening`; in 2.0.0 it
 also includes any later one. `0019_model_removed` and everything below stay. The newer migrations are reverted **before** the runner
 reaches 0020, so if 0020 then refuses they are already gone: check the precondition first and start the rollback only when it holds.
 
