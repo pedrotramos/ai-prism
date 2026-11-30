@@ -46,6 +46,7 @@ const shot = async (page, name) => {
 test('remove: the panel has Remove, a confirm names the consequence, and a custom model is deleted', async ({ browser }) => {
   const { ctx, page, dialog, calls, dialogs } = await setup(browser)
   await dialog.getByRole('button', { name: 'Edit Acme LLM', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Remove Acme LLM', exact: true }).scrollIntoViewIfNeeded()
   await shot(page, '9-models-after-panel')
   await dialog.getByRole('button', { name: 'Remove Acme LLM', exact: true }).click()
   await expect.poll(() => calls.length).toBe(1)

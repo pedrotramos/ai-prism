@@ -29,7 +29,7 @@ async function serve() {
       if (authed(req).email === ADMIN) { authed(req).isAdmin = true; return next() }
       res.status(403).json({ error: 'admin_required', code: 'admin_required' })
     },
-    removeModelOverride: async (_e: string, _t: string, id: string, o: { hide: boolean; admin?: boolean }) => { calls.push({ fn: 'remove', id, hide: o.hide, admin: o.admin }) },
+    removeModelOverride: async (_e: string, _t: string, id: string, o: { hide: boolean }, a: { admin?: boolean }) => { calls.push({ fn: 'remove', id, hide: o.hide, admin: a.admin }) },
     restoreModelOverride: async (_e: string, _t: string, id: string, o: { admin?: boolean }) => { calls.push({ fn: 'restore', id, admin: o.admin }) },
   }
   const app = express()
@@ -38,7 +38,7 @@ async function serve() {
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const hdr = (email?: string) => (email ? { 'x-test-email': email } : {})
+  const hdr = (email?: string): Record<string, string> => (email ? { 'x-test-email': email } : {})
   return {
     calls,
     del: (id: string, email?: string) => fetch(`${base}/api/admin/model-endpoints/${encodeURIComponent(id)}`, { method: 'DELETE', headers: hdr(email) }),

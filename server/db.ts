@@ -1375,7 +1375,7 @@ export async function removeAppAdmin(userEmail: Ident, userToken: Ident, princip
 export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
-      `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, updated_by, updated_at
+      `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, removed, updated_by, updated_at
          FROM model_catalog_overrides`
     )
     const map: Record<string, unknown> = {}
@@ -1388,6 +1388,7 @@ export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
         sortOrder: x.sort_order,
         priceIn: x.price_in,
         priceOut: x.price_out,
+        removed: !!x.removed,
         updatedBy: x.updated_by || '',
         updatedAt: x.updated_at,
       }
@@ -1421,6 +1422,7 @@ export async function upsertModelOverride(
          sort_order = EXCLUDED.sort_order,
          price_in = EXCLUDED.price_in,
          price_out = EXCLUDED.price_out,
+         removed = false,
          updated_by = EXCLUDED.updated_by,
          updated_at = NOW()`,
       [endpointId, !!enabled, displayName || null, blurb || null, sortOrder ?? null, priceIn ?? null, priceOut ?? null, userEmail]
@@ -1430,6 +1432,38 @@ export async function upsertModelOverride(
       target: endpointId,
       details: { enabled: !!enabled, sortOrder: sortOrder ?? null, priceIn: priceIn ?? null, priceOut: priceOut ?? null },
     })
+  }, { admin })
+}
+
+// Removes a model from the catalog (admin only). A custom model (`hide: false`) loses its override row; a curated one
+// (`hide: true`) cannot be deleted, so it is kept as a hidden row (removed = true, enabled = false) that the catalog skips until
+// restoreModelOverride. Hiding is an upsert, so the table's admin-only policy refuses a non-admin with 42501 either way.
+export async function removeModelOverride(userEmail: Ident, userToken: Ident, endpointId: string, { hide }: { hide: boolean }, { admin = false }: { admin?: boolean } = {}) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (hide) {
+      await c.query(
+        `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+           VALUES ($1, FALSE, TRUE, $2, NOW())
+         ON CONFLICT (endpoint_id) DO UPDATE SET enabled = FALSE, removed = TRUE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [endpointId, userEmail]
+      )
+    } else {
+      await c.query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [endpointId])
+    }
+    await recordAdminAction(c, userEmail, { action: 'model_endpoints.remove', target: endpointId, details: { hide } })
+  }, { admin })
+}
+
+// Brings a hidden curated model back to the catalog (not enabled: adding it again is the admin's call).
+export async function restoreModelOverride(userEmail: Ident, userToken: Ident, endpointId: string, { admin = false }: { admin?: boolean } = {}) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    await c.query(
+      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+         VALUES ($1, FALSE, FALSE, $2, NOW())
+       ON CONFLICT (endpoint_id) DO UPDATE SET removed = FALSE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [endpointId, userEmail]
+    )
+    await recordAdminAction(c, userEmail, { action: 'model_endpoints.restore', target: endpointId, details: {} })
   }, { admin })
 }
 

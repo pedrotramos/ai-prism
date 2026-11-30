@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
-import { getJSON, putJSON } from '../api.ts'
+import { getJSON, putJSON, del, postJSON } from '../api.ts'
 import { rateDiffRows, prefillFromRates } from '../lib/listRates.ts'
 import type { RateSuggestion } from '../lib/listRates.ts'
 import { priceSourceOf } from '../lib/dsSettings.ts'
@@ -60,6 +60,7 @@ interface Endpoint {
   inferredPriceOut?: number | null
   curated?: boolean
   discovered?: boolean
+  removed?: boolean // a built-in model an admin removed: hidden, restorable
 }
 
 type PriceKey = 'priceIn' | 'priceOut'
@@ -110,6 +111,7 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
   const [rowStatus, setRowStatus] = useState<Record<string, RowStatus>>({}) // { [id]: { state, error } } explicit saved / error
   const [kept, setKept] = useState<Set<string>>(() => new Set()) // models switched off in this visit stay listed, so the switch can undo it
   const [recOpen, setRecOpen] = useState(false)
+  const [removedOpen, setRemovedOpen] = useState(false) // the "Removed models" list (restore)
   // AI Gateway list prices: suggestions only, nothing is stored until the admin accepts a row
   const [rates, setRates] = useState<RateSuggestion[] | null>(null)
   const [noRate, setNoRate] = useState<string[]>([]) // models the gateway has no list price for (manual)
@@ -291,6 +293,41 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
     })
   }
 
+  // Remove a model from the catalog, behind a confirm that says what happens (a custom model is deleted, a built-in one is hidden
+  // and restorable below). Users stop seeing it at once; chats that named it fall back to the default model server-side.
+  const removeModel = async (ep: Endpoint) => {
+    if (!window.confirm(t(ep.curated ? 'models.removeConfirmCurated' : 'models.removeConfirmCustom', { name: ep.displayName }))) return
+    setSavingId(ep.id)
+    try {
+      await del(`/api/admin/model-endpoints/${encodeURIComponent(ep.id)}`)
+      setExpanded(null)
+      setKept((k) => {
+        const n = new Set(k)
+        n.delete(ep.id)
+        return n
+      })
+      await load()
+      onModelsChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSavingId(null)
+    }
+  }
+
+  const restoreModel = async (ep: Endpoint) => {
+    setSavingId(ep.id)
+    try {
+      await postJSON(`/api/admin/model-endpoints/${encodeURIComponent(ep.id)}/restore`, {})
+      await load()
+      onModelsChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSavingId(null)
+    }
+  }
+
   // Reorder enabled models. Index 0 is first in the picker AND the default model
   // for new chats. Optimistically reorder the local list, then persist the new
   // order (a single PUT that assigns sequential sort_order server-side).
@@ -325,11 +362,13 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
     return <div className="text-body text-[var(--muted)]">{t('models.loading')}</div>
   }
 
-  const enabled = endpoints.filter((e) => e.enabled)
-  const shown = endpoints.filter((e) => e.enabled || kept.has(e.id))
+  const live = endpoints.filter((e) => !e.removed) // a removed model is out of every list below except "Removed models"
+  const removedList = endpoints.filter((e) => e.removed)
+  const enabled = live.filter((e) => e.enabled)
+  const shown = live.filter((e) => e.enabled || kept.has(e.id))
   const chatModels = enabled.filter((x) => x.modality !== 'image')
   const q = query.trim().toLowerCase()
-  const available = endpoints
+  const available = live
     .filter((e) => !e.enabled && !kept.has(e.id))
     .filter((e) => !q || (e.displayName || '').toLowerCase().includes(q) || (e.id || '').toLowerCase().includes(q))
   // only endpoints this workspace actually serves — recommending one the
@@ -660,6 +699,17 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
                         </p>
                       </div>
                     )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingId === ep.id}
+                        onClick={() => removeModel(ep)}
+                        aria-label={t('models.removeNamed', { name: ep.displayName })}
+                        className="inline-flex items-center gap-1.5 rounded-control border border-[var(--border)] bg-raised text-[var(--danger)] hover:bg-[var(--surface-3)] disabled:opacity-50 text-label font-semibold px-3 min-h-9 transition duration-fast"
+                      >
+                        <Icon.Trash size={14} /> {t('models.removeNamed', { name: ep.displayName })}
+                      </button>
+                    </div>
                   </div>
                 )}
               </li>
@@ -667,6 +717,32 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
           })}
         </ul>
       </div>
+
+      {/* ---- Removed (hidden) built-in models: restore puts one back in the Add list ---- */}
+      {removedList.length > 0 && (
+        <div className="space-y-2">
+          <button type="button" aria-expanded={removedOpen} onClick={() => setRemovedOpen((o) => !o)} className={quietBtn}>
+            {t('models.removed.toggle', { count: removedList.length })}
+          </button>
+          {removedOpen && (
+            <div className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-2">
+              <p className="text-caption text-[var(--muted)] leading-relaxed">{t('models.removed.hint')}</p>
+              {removedList.map((ep) => (
+                <div key={ep.id} className="flex items-center gap-2.5 rounded-control border border-[var(--border)] px-2.5 py-2">
+                  <ModelTile ep={ep} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-body font-medium truncate">{ep.displayName}</div>
+                    <div className="text-caption text-[var(--muted)] font-mono truncate">{ep.id}</div>
+                  </div>
+                  <button type="button" disabled={savingId === ep.id} onClick={() => restoreModel(ep)} aria-label={t('models.restoreNamed', { name: ep.displayName })} className={quietBtn}>
+                    <Icon.Undo size={13} /> {t('models.restore')}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

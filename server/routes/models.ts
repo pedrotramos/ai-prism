@@ -6,6 +6,8 @@ import {
   listModelOverrides,
   upsertModelOverride,
   reorderModelOverrides,
+  removeModelOverride as db_removeModelOverride,
+  restoreModelOverride as db_restoreModelOverride,
   seedModelOverridesIfEmpty,
   getSelectedImageModel,
   setSelectedImageModel,
@@ -37,6 +39,8 @@ interface ModelRouteDeps {
   adminCatalog?: (req: Parameters<RequestHandler>[0]) => Promise<AdminCatalogRow[]>
   appToken?: typeof appServiceToken
   fetchRates?: typeof fetchListRatesDetailed
+  removeModelOverride?: typeof db_removeModelOverride
+  restoreModelOverride?: typeof db_restoreModelOverride
 }
 
 interface AdminCatalogRow {
@@ -59,6 +63,8 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     requireAdmin = realRequireAdmin,
     appToken = appServiceToken,
     fetchRates = fetchListRatesDetailed,
+    removeModelOverride = db_removeModelOverride,
+    restoreModelOverride = db_restoreModelOverride,
   } = deps
   // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
   // Stale seeded prices are blanked in memory only, like reconcileSeededPrices would persist.
@@ -234,6 +240,32 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
         priceOut: price(b.priceOut),
       }, { admin: authed(req).isAdmin === true })
       invalidateUserModels() // force refresh so users see the change quickly
+      res.json({ ok: true })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  // Remove a model from the catalog (item 9). A custom model's override row is deleted; a curated one cannot be (the catalog
+  // unions the curated list back in), so it is hidden and can be restored below. Users never see either: the user list is
+  // rebuilt, and a chat/agent/default that still names the id falls back to the app default (pickModelId).
+  app.delete('/api/admin/model-endpoints/:endpointId', auth, requireAdmin, async (req, res) => {
+    try {
+      const endpointId = decodeURIComponent((req.params.endpointId as string))
+      const hide = MODELS.some((m) => m.id === endpointId)
+      await removeModelOverride(authed(req).email, authed(req).token, endpointId, { hide }, { admin: authed(req).isAdmin === true })
+      invalidateUserModels()
+      res.json({ ok: true, mode: hide ? 'hidden' : 'deleted' })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  app.post('/api/admin/model-endpoints/:endpointId/restore', auth, requireAdmin, async (req, res) => {
+    try {
+      const endpointId = decodeURIComponent((req.params.endpointId as string))
+      await restoreModelOverride(authed(req).email, authed(req).token, endpointId, { admin: authed(req).isAdmin === true })
+      invalidateUserModels()
       res.json({ ok: true })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
