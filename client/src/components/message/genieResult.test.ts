@@ -78,7 +78,7 @@ const scannedFor = (unit: string, n: number): number => {
   return stats.scanned
 }
 
-for (const unit of ['<a', '<!--', '<script', '`a', '<details><summary>', '<a x="1" <a ']) {
+for (const unit of ['<a', '<!--', '<script', '`a', '<details><summary>', '<a x="1" <a ', '<w a b c=1 ', '<w a ', '<w a="', '`a` `']) {
   test(`parsing ${JSON.stringify(unit)} repeated is linear in operations`, () => {
     const n = 4096
     const s1 = scannedFor(unit, n)
@@ -102,4 +102,8 @@ test('deeply nested details do not nest without bound', () => {
 
 test('an unclosed script swallows the rest instead of showing as text', () => {
   assert.deepEqual(parseToolResult('ok <script>alert(1)'), [md('ok')])
+})
+
+test('boolean, multiple and self-closing attributes are stripped; bare generics stay', () => {
+  assert.deepEqual(parseToolResult('<Widget disabled onclick="alert(1)">safe</Widget> <Box a b/> List<String> <Tag/>'), [md('safe  List<String>')])
 })
