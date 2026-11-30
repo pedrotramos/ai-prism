@@ -749,6 +749,10 @@ export async function listCompactions(userEmail: Ident, userToken: Ident, sessio
        FROM chat_compactions k
        JOIN chat_sessions s ON s.id = k.session_id AND ${sessionAccessSql('s', '$2')}
        WHERE k.session_id = $1
+         -- D84: a summary made while the chat was personal carries its owner's raw tool results (payload_free = false, and every
+         -- row from before 0020). Once the chat is in a project it is read by nobody: not as a divider (the messages API), not in a
+         -- replay, and not folded into the next summary. It stays stored; the next compaction is payload-free.
+         AND (k.payload_free OR s.project_id IS NULL)
        ORDER BY k.id ASC`,
       [sessionId, userEmail]
     )
@@ -781,8 +785,10 @@ export async function insertCompaction(
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `INSERT INTO chat_compactions
-         (session_id, upto_message_id, content, model, auto, messages, tokens_before, tokens_after, instructions, prompt_tokens, completion_tokens)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+         (session_id, upto_message_id, content, model, auto, messages, tokens_before, tokens_after, instructions, prompt_tokens, completion_tokens, payload_free)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+              -- built from a shared thread (compaction.ts sets it), or the chat is in a project now: either way no payload went in
+              ($13::boolean OR EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = $1 AND ps.project_id IS NOT NULL))
        WHERE EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$12')})
          AND EXISTS (SELECT 1 FROM chat_messages WHERE id = $2 AND session_id = $1)
        RETURNING id, created_at`,
@@ -799,6 +805,7 @@ export async function insertCompaction(
         row.promptTokens ?? null,
         row.completionTokens ?? null,
         userEmail,
+        row.payloadFree === true,
       ]
     )
     if (!r.rows[0]) throw new Error('compaction: sessão ou mensagem não encontrada')

@@ -603,7 +603,7 @@ tables), and one INSERT policy on `admin_audit` (`aipa_project_audit_insert`) so
 own mutation. Rollback order, because the old primary key `(session_id, space_id)` cannot hold the rows of several users for one space
 (the table has no primary key after 0020, only the expression unique index; do not add one):
 
-1. `node scripts/migrate.mjs down --to 18 --yes` refuses while such rows exist, with an error that names the next step. Nothing is deleted.
+1. `node scripts/migrate.mjs down --to 19 --yes` refuses while such rows exist, with an error that names the next step. Nothing is deleted. The target is 19, not 18: it undoes 0020 only, so `0019_model_removed` and its data stay.
 2. As the owner, off-hours: `node scripts/migrate.mjs dedupe-genie-conversations`. It keeps one row per (chat, space), the chat creator's first, then the most recently updated; it prints counts only and is idempotent. It takes an `ACCESS EXCLUSIVE` lock on `chat_genie_conversations` and `chat_sessions` until it commits. The rows it removes are only Genie thread ids: the next turn of that user starts a new Genie conversation.
 3. Run the `down` again. The `project.*` rows already written to `admin_audit` stay (the table is append-only).
 

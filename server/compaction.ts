@@ -307,6 +307,8 @@ export async function compactConversation(
     instructions,
     promptTokens: usage?.prompt_tokens ?? null,
     completionTokens: usage?.completion_tokens ?? null,
+    // the input carried no tool payload when any covered message came from a shared thread (callsFor withheld them)
+    payloadFree: covered.some((m) => m.shared === true),
   })
 }
 

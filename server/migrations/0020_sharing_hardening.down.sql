@@ -5,6 +5,7 @@
 -- here, because after 0003 a migration never touches rows. The owner command is `node scripts/migrate.mjs dedupe-genie-conversations`
 -- (server/db/dedupeGenie.ts): it keeps one row per (session, space), the chat creator's first; docs/operations.md has the order. The project.* rows already written to admin_audit stay (append-only).
 -- Idempotent.
+ALTER TABLE IF EXISTS ai_prism.chat_compactions DROP COLUMN IF EXISTS payload_free;
 DROP POLICY IF EXISTS aipa_project_audit_insert ON ai_prism.admin_audit;
 DROP POLICY IF EXISTS aips_audit_insert ON ai_prism.admin_audit;
 DROP INDEX IF EXISTS ai_prism.idx_chat_images_user_created;

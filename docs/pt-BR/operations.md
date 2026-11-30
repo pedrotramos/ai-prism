@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=1f6e7f20af376a500662dd1d1ff0b3209ed6adb5 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7db965bd77502d20821b40b0f8e35135d26ac559 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -607,7 +607,7 @@ segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma políti
 antiga `(session_id, space_id)` não comporta as linhas de vários usuários para o mesmo space (a tabela não tem chave primária
 depois da 0020, só o índice único por expressão; não adicione uma):
 
-1. `node scripts/migrate.mjs down --to 18 --yes` se recusa enquanto essas linhas existirem, com um erro que nomeia o próximo passo. Nada é apagado.
+1. `node scripts/migrate.mjs down --to 19 --yes` se recusa enquanto essas linhas existirem, com um erro que nomeia o próximo passo. Nada é apagado. O alvo é 19, não 18: desfaz só a 0020, então a `0019_model_removed` e seus dados ficam.
 2. Como dono, fora do horário: `node scripts/migrate.mjs dedupe-genie-conversations`. Mantém uma linha por (conversa, space), a do criador da conversa primeiro, depois a atualizada mais recentemente; imprime só contagens e é idempotente. Pega um lock `ACCESS EXCLUSIVE` em `chat_genie_conversations` e `chat_sessions` até o commit. As linhas removidas são só ids de thread do Genie: o próximo turno daquele usuário abre uma nova conversa Genie.
 3. Rode o `down` de novo. As linhas `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).
 Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.

@@ -554,3 +554,72 @@ test('C4: messages of a shared chat are marked `shared` (compaction withholds th
   const personal = await db.listMessages(A, 'tok', fx.personal)
   assert.ok(personal.length > 0 && personal.every((m) => m.shared === undefined))
 })
+
+// ---- round 2: a summary made while the chat was personal --------------------------------------------------------------------
+
+const STALE = 'STALE-SUMMARY-CANARY'
+const dividers = (body) => (body.messages || []).filter((m) => m.type === 'compaction' || m.role === 'compaction' || m.compaction)
+
+test('R2: a compaction made while personal is read by its owner, by nobody once the chat is in a project (A, B, C), and comes back on detach', { skip: SKIP }, async () => {
+  const s = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'summarised', 'm') RETURNING id`, [A]))[0].id)
+  const m1 = await addMessage(s, 'user', 'primeira', A)
+  const m2 = await addMessage(s, 'assistant', 'resposta', A)
+  // what the app stored before the chat was shared: false by default, like every row from before the column existed
+  await q(`INSERT INTO chat_compactions (session_id, upto_message_id, content, model, messages) VALUES ($1, $2, $3, 'm', 2)`, [s, m2, `Resumo: ${STALE} 1234`])
+  assert.equal((await q(`SELECT payload_free FROM chat_compactions WHERE session_id = $1`, [s]))[0].payload_free, false, 'a legacy row is payload-bearing')
+  assert.equal((await db.listCompactions(A, 'tok', s)).length, 1, 'the owner of a personal chat reads it')
+  assert.match(JSON.stringify((await call('GET', `/api/sessions/${s}/messages`, A)).body), new RegExp(STALE))
+
+  assert.equal((await call('POST', `/api/projects/${fx.p}/sessions`, A, { sessionId: s, acknowledge: true })).status, 200)
+  const seen = async (who) => {
+    const r = await call('GET', `/api/sessions/${s}/messages`, who)
+    return { status: r.status, leaks: r.text.includes(STALE), list: r.status === 200 ? (await db.listCompactions(who, 'tok', s)).length : null }
+  }
+  assert.deepEqual(await seen(B), { status: 200, leaks: false, list: 0 }, 'a member')
+  assert.deepEqual(await seen(A), { status: 200, leaks: false, list: 0 }, 'the owner too: the summary would be folded into the next one')
+  const outsider = await call('GET', `/api/sessions/${s}/messages`, C)
+  assert.deepEqual([outsider.body.messages, outsider.text.includes(STALE)], [[], false], 'an outsider reads nothing')
+  assert.equal((await q(`SELECT count(*)::int n FROM chat_compactions WHERE session_id = $1`, [s]))[0].n, 1, 'stored, not deleted')
+
+  // detach: it is the creator's personal chat again, and the summary he made is his again
+  assert.equal((await call('DELETE', `/api/projects/${fx.p}/sessions/${s}`, A)).status, 200)
+  assert.equal((await db.listCompactions(A, 'tok', s)).length, 1)
+  assert.deepEqual((await call('GET', `/api/sessions/${s}/messages`, B)).body.messages, [], 'a former member reads nothing')
+  void m1
+})
+
+test('R2: the next compaction in the project chat is written payload-free and is read by every member; a stale one is not folded into it', { skip: SKIP }, async () => {
+  const s = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'then shared', 'm') RETURNING id`, [A]))[0].id)
+  await addMessage(s, 'user', 'primeira', A)
+  const m2 = await addMessage(s, 'assistant', 'resposta', A)
+  const m3 = await addMessage(s, 'user', 'segunda', A)
+  const m4 = await addMessage(s, 'assistant', 'outra', B)
+  await q(`INSERT INTO chat_compactions (session_id, upto_message_id, content, model, messages) VALUES ($1, $2, $3, 'm', 2)`, [s, m2, `antigo: ${STALE}`])
+  assert.equal((await call('POST', `/api/projects/${fx.p}/sessions`, A, { sessionId: s, acknowledge: true })).status, 200)
+
+  // the replay builder sees no stale summary: it has nothing to fold into the new one
+  const { prepareCompactedReplay } = await import('./compaction.ts')
+  const history = await db.listMessages(A, 'tok', s)
+  assert.ok(history.every((m) => m.shared === true))
+  let previousSeen = 'untouched'
+  await prepareCompactedReplay(
+    { email: A, token: 'tok' },
+    { sessionId: s, model: 'm', history, maxMessages: 1, send() {}, compact: async (_r, args) => { previousSeen = args.previous ?? null; throw new Error('stop') } }
+  ).catch(() => {})
+  assert.ok(previousSeen === null || previousSeen === 'untouched', 'no stale previous summary reaches the summariser')
+
+  // a compaction saved in the project chat is payload-free whatever the caller says, and members read it
+  await db.insertCompaction(A, 'tok', s, { uptoMessageId: m3, content: 'resumo sem payload', model: 'm', messages: 3, payloadFree: false })
+  assert.deepEqual((await q(`SELECT payload_free FROM chat_compactions WHERE session_id = $1 ORDER BY id`, [s])).map((r) => r.payload_free), [false, true])
+  for (const who of [A, B]) assert.deepEqual((await db.listCompactions(who, 'tok', s)).map((k) => k.content), ['resumo sem payload'], who)
+  assert.deepEqual((await call('GET', `/api/sessions/${s}/messages`, C)).body.messages, [])
+  void m4
+})
+
+test('R2: a compaction built from a shared thread is stored payload-free, also for a chat that is still personal (live shares to come)', { skip: SKIP }, async () => {
+  const s = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'personal', 'm') RETURNING id`, [A]))[0].id)
+  const m = await addMessage(s, 'assistant', 'x', A)
+  await db.insertCompaction(A, 'tok', s, { uptoMessageId: m, content: 'built from a shared thread', model: 'm', messages: 1, payloadFree: true })
+  await db.insertCompaction(A, 'tok', s, { uptoMessageId: m, content: 'built from a personal thread', model: 'm', messages: 1 })
+  assert.deepEqual((await q(`SELECT payload_free FROM chat_compactions WHERE session_id = $1 ORDER BY id`, [s])).map((r) => r.payload_free), [true, false])
+})

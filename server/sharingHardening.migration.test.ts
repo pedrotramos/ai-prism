@@ -151,7 +151,7 @@ test('0020 exists, up adds the Genie user key, the seed columns and the Artifact
   try {
     const { migrateDown, migrateUp } = await import('./db/migrate.ts')
     const up = await snapshot(h.raw)
-    for (const col of ['chat_genie_conversations.user_email', 'chat_genie_conversations.seed_chars', 'chat_genie_conversations.seed_source']) {
+    for (const col of ['chat_genie_conversations.user_email', 'chat_genie_conversations.seed_chars', 'chat_genie_conversations.seed_source', 'chat_compactions.payload_free']) {
       assert.ok(up.catalog.columns.some((c: string) => c.startsWith(col)), col)
     }
     for (const ix of ['chat_genie_conversations_user_key', 'idx_chat_decks_user_updated', 'idx_chat_spreadsheets_user_updated', 'idx_chat_documents_user_updated', 'idx_chat_images_user_created']) {

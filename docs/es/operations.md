@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=1f6e7f20af376a500662dd1d1ff0b3209ed6adb5 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7db965bd77502d20821b40b0f8e35135d26ac559 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -615,7 +615,7 @@ segundos y bloquean brevemente las escrituras en esas cuatro tablas) y una polí
 clave antigua `(session_id, space_id)` no admite las filas de varios usuarios para el mismo space (la tabla no tiene clave primaria
 después de la 0020, solo el índice único por expresión; no añadas una):
 
-1. `node scripts/migrate.mjs down --to 18 --yes` se niega mientras existan esas filas, con un error que nombra el siguiente paso. No se borra nada.
+1. `node scripts/migrate.mjs down --to 19 --yes` se niega mientras existan esas filas, con un error que nombra el siguiente paso. No se borra nada. El destino es 19, no 18: deshace solo la 0020, así que la `0019_model_removed` y sus datos se quedan.
 2. Como propietario, fuera de horario: `node scripts/migrate.mjs dedupe-genie-conversations`. Conserva una fila por (chat, space), primero la del creador del chat y, si no, la actualizada más recientemente; imprime solo conteos y es idempotente. Toma un lock `ACCESS EXCLUSIVE` en `chat_genie_conversations` y `chat_sessions` hasta el commit. Las filas que elimina son solo ids de hilo de Genie: el siguiente turno de ese usuario abre una conversación Genie nueva.
 3. Ejecuta el `down` otra vez. Las filas `project.*` ya escritas en `admin_audit` se quedan (la tabla es de solo inserción).
 

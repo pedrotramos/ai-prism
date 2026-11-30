@@ -21,7 +21,7 @@
   compartilhada não leva argumentos nem resultados); a política de auditoria (`aipa_project_audit_insert`) só aceita
   `project:<id>` de um projeto de que quem grava é membro, com `details` de até 2 KB; a validação do SCIM repete a
   consulta exata com o service principal do app quando o token do usuário é negado; a divulgação conta todas as
-  variantes de uma resposta; e `app_settings['sharing']` ganha `allowCopy` (padrão ligado). Modelo de ameaças (TB9)
+  variantes de uma resposta; um resumo de compactação feito quando a conversa ainda era pessoal (leva os resultados brutos do dono) deixa de ser lido, como divisor ou no replay do modelo, assim que a conversa entra num projeto (`chat_compactions.payload_free`; a próxima compactação é sem payload); e `app_settings['sharing']` ganha `allowCopy` (padrão ligado). Modelo de ameaças (TB9)
   atualizado em EN, pt-BR e es.
 
 ### Added
@@ -34,6 +34,6 @@
 
 - **A migração `0020` tem rollback com condição.** O `down` recoloca a chave `(session_id, space_id)` em
   `chat_genie_conversations` e se recusa a rodar enquanto alguma conversa tiver linhas de vários usuários
-  para o mesmo space; rode `node scripts/migrate.mjs dedupe-genie-conversations` (como dono, fora do horário; mantém uma linha por conversa
+  para o mesmo space; rode `node scripts/migrate.mjs dedupe-genie-conversations` (o alvo do rollback é `down --to 19`, para a 0019 ficar) (como dono, fora do horário; mantém uma linha por conversa
   e space, a do criador primeiro, e imprime só contagens) e rode o `down` de novo (`docs/operations.md`, §6.4). As linhas
   `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).

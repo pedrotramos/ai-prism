@@ -11,6 +11,12 @@
 --      migration has user_email NULL and belongs to the chat's creator (the app reads it that way).
 --   2. chat_genie_conversations.seed_chars / seed_source: where the Genie context seed (a later PR) records what it sent; nullable,
 --      written once.
+--   2b. chat_compactions.payload_free: a stored summary is replayed into every reader's later turns and shown as a divider, and one made
+--      while the chat was personal carries the owner's raw tool results (the recap folded into it). `payload_free` is false by default,
+--      so every row written before this migration (all of them built with payloads) counts as payload-bearing. New rows are written
+--      true when the chat was shared at summary time (server/compaction.ts, server/db.ts insertCompaction). In a chat that is in a
+--      project only payload-free summaries are read (listCompactions): a payload-bearing one stays stored (a detach back to personal
+--      shows it again) and the next compaction folds the whole chat into a payload-free summary.
 --   3. The Artifacts-tab indexes: (user_email, updated_at DESC) on decks, spreadsheets and documents; (user_email, created_at DESC)
 --      on images.
 --   4. aipa_project_audit_insert: a signed-in user may append the project.* audit rows of his own mutation (member add / role / remove,
@@ -24,6 +30,8 @@
 ALTER TABLE ai_prism.chat_genie_conversations ADD COLUMN IF NOT EXISTS user_email TEXT;
 ALTER TABLE ai_prism.chat_genie_conversations ADD COLUMN IF NOT EXISTS seed_chars INTEGER;
 ALTER TABLE ai_prism.chat_genie_conversations ADD COLUMN IF NOT EXISTS seed_source TEXT;
+
+ALTER TABLE ai_prism.chat_compactions ADD COLUMN IF NOT EXISTS payload_free BOOLEAN NOT NULL DEFAULT false;
 
 DO $mig$
 BEGIN
