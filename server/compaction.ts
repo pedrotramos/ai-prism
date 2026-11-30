@@ -15,7 +15,7 @@
 // command), and the pure helpers used by both.
 import { completeWithUsage } from './llm.ts'
 import { insertCompaction, listCompactions } from './db.ts'
-import { buildToolRecap } from './toolRecap.ts'
+import { buildToolRecap, withheldCalls } from './toolRecap.ts'
 import { logger } from './log.ts'
 
 export const COMPACTION_TYPE = 'compaction'
@@ -27,6 +27,8 @@ interface ChatMessage {
   content?: unknown
   blocks?: { type?: string; title?: string; name?: string; spec?: { title?: string }; deck?: { title?: string } }[] | null
   tool_calls?: Parameters<typeof buildToolRecap>[0]
+  /** set by db.listMessages for a chat other people read (a project, or more than one author) */
+  shared?: boolean
   [key: string]: unknown
 }
 // A saved compaction (insertCompaction / listCompactions rows, camelCase).
@@ -114,6 +116,11 @@ const SUMMARY_SYSTEM =
 // conversation instead of summarizing it; such a reply is retried once
 const MIN_SUMMARY_CHARS = 200
 
+// D84: a summary is stored once and replayed into EVERY participant's later turns, so the recap folded into it never carries a payload
+// when the chat is shared: the calls are listed (name, label, status) and their arguments and results are withheld. A personal
+// single-author chat keeps the full recap.
+const callsFor = (m: ChatMessage) => (m.shared ? withheldCalls(m.tool_calls) : m.tool_calls)
+
 const contentText = (c: unknown): string =>
   typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: unknown) => (typeof p === 'string' ? p : (p as { text?: string } | null)?.text || '')).join('') : ''
 
@@ -123,7 +130,7 @@ export function estimateTokens(messages: ChatMessage[] | null | undefined): numb
   let chars = 0
   for (const m of messages || []) {
     const content = contentText(m?.content)
-    const recap = m?.role === 'assistant' ? buildToolRecap(m.tool_calls, m.id) : ''
+    const recap = m?.role === 'assistant' ? buildToolRecap(callsFor(m), m.id) : ''
     chars += content.length + recap.length + (content && recap ? 2 : 0) + 16
   }
   return Math.ceil(chars / 3.5)
@@ -187,7 +194,7 @@ function messageText(m: ChatMessage, maxChars: number): string {
     .replace(/\{\{toolcall:[^}]+\}\}/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  const recap = m.role === 'assistant' ? buildToolRecap(m.tool_calls, m.id) : ''
+  const recap = m.role === 'assistant' ? buildToolRecap(callsFor(m), m.id) : ''
   if (!recap) return text.length > maxChars ? text.slice(0, maxChars) + ' […]' : text
   const separator = text ? '\n\n' : ''
   const bodyBudget = maxChars - recap.length - separator.length

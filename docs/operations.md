@@ -597,6 +597,16 @@ seconds at current volume. If the ledger is large, deploy in a quiet window. Rol
 `node scripts/migrate.mjs down --to 0009`: it drops the policy and the index and touches no data.
 Only `server/db/adminUsage.ts` reads the ledger with the admin flag, and it returns aggregates.
 
+**`0020_sharing_hardening` (project hardening, D84).** It keys `chat_genie_conversations` by (session, space, user), adds the
+seed columns and the Artifacts-tab indexes (plain `CREATE INDEX`: they build in seconds and briefly block writes to those four
+tables), and one INSERT policy on `admin_audit` (`aipa_project_audit_insert`) so a member can append the `project.*` rows of their
+own mutation. Rollback order, because the old primary key `(session_id, space_id)` cannot hold the rows of several users for one space
+(the table has no primary key after 0020, only the expression unique index; do not add one):
+
+1. `node scripts/migrate.mjs down --to 18 --yes` refuses while such rows exist, with an error that names the next step. Nothing is deleted.
+2. As the owner, off-hours: `node scripts/migrate.mjs dedupe-genie-conversations`. It keeps one row per (chat, space), the chat creator's first, then the most recently updated; it prints counts only and is idempotent. It takes an `ACCESS EXCLUSIVE` lock on `chat_genie_conversations` and `chat_sessions` until it commits. The rows it removes are only Genie thread ids: the next turn of that user starts a new Genie conversation.
+3. Run the `down` again. The `project.*` rows already written to `admin_audit` stay (the table is append-only).
+
 ### 6.5 Tokens and Lakebase
 
 | Symptom (log or response) | Likely cause | Action |

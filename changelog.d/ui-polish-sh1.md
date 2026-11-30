@@ -15,7 +15,14 @@
   conversa gravam `project.member_add|member_role|member_remove|session_attach|session_detach` em
   `admin_audit` (sem e-mail nem conteúdo); e a chave `app_settings['sharing']` (`PUT /api/admin/settings`,
   `{ sharing: { projects: 'off' } }`) recusa novos membros e novas conversas em projetos com 403
-  `sharing_disabled`, sem tirar quem já está. Modelo de ameaças (TB9) atualizado em EN, pt-BR e es.
+  `sharing_disabled`, sem tirar quem já está. Revisão r1: o mesmo
+  critério "só o autor" vale para a View e o contexto do MCP Apps (403 `payload_author_only`), para o recap enviado
+  ao modelo (sempre emitido: "executado por outro participante") e para a compactação (resumo de conversa
+  compartilhada não leva argumentos nem resultados); a política de auditoria (`aipa_project_audit_insert`) só aceita
+  `project:<id>` de um projeto de que quem grava é membro, com `details` de até 2 KB; a validação do SCIM repete a
+  consulta exata com o service principal do app quando o token do usuário é negado; a divulgação conta todas as
+  variantes de uma resposta; e `app_settings['sharing']` ganha `allowCopy` (padrão ligado). Modelo de ameaças (TB9)
+  atualizado em EN, pt-BR e es.
 
 ### Added
 
@@ -27,5 +34,6 @@
 
 - **A migração `0020` tem rollback com condição.** O `down` recoloca a chave `(session_id, space_id)` em
   `chat_genie_conversations` e se recusa a rodar enquanto alguma conversa tiver linhas de vários usuários
-  para o mesmo space; resolva com um comando de dono (manter uma linha por par) e rode de novo. As linhas
+  para o mesmo space; rode `node scripts/migrate.mjs dedupe-genie-conversations` (como dono, fora do horário; mantém uma linha por conversa
+  e space, a do criador primeiro, e imprime só contagens) e rode o `down` de novo (`docs/operations.md`, §6.4). As linhas
   `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).

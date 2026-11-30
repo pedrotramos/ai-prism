@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=724d20cdc8980277aa35d56c21c50f5601a110b4 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=1f6e7f20af376a500662dd1d1ff0b3209ed6adb5 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -599,6 +599,17 @@ Consultas de uma feature nova ficam em `server/db/<feature>.js`, usando `withTx`
 `CONCURRENTLY` (a migração roda numa transação), então **bloqueia os inserts do razão enquanto é
 construído**: segundos no volume atual. Se o razão for grande, faça o deploy numa janela tranquila. O
 rollback é `node scripts/migrate.mjs down --to 0009`: remove a política e o índice e não toca nos dados.
+
+**`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
+(sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam
+segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma política de INSERT em `admin_audit`
+(`aipa_project_audit_insert`) para que um membro grave as linhas `project.*` da própria mutação. Ordem do rollback, porque a chave
+antiga `(session_id, space_id)` não comporta as linhas de vários usuários para o mesmo space (a tabela não tem chave primária
+depois da 0020, só o índice único por expressão; não adicione uma):
+
+1. `node scripts/migrate.mjs down --to 18 --yes` se recusa enquanto essas linhas existirem, com um erro que nomeia o próximo passo. Nada é apagado.
+2. Como dono, fora do horário: `node scripts/migrate.mjs dedupe-genie-conversations`. Mantém uma linha por (conversa, space), a do criador da conversa primeiro, depois a atualizada mais recentemente; imprime só contagens e é idempotente. Pega um lock `ACCESS EXCLUSIVE` em `chat_genie_conversations` e `chat_sessions` até o commit. As linhas removidas são só ids de thread do Genie: o próximo turno daquele usuário abre uma nova conversa Genie.
+3. Rode o `down` de novo. As linhas `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).
 Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
 
 ### 6.5 Tokens e Lakebase

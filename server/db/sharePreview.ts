@@ -20,18 +20,30 @@ type Id = unknown
 export async function sessionDataSources(c: DbClient, userEmail: Ident, sessionId: Id): Promise<DataSource[] | null> {
   const own = await c.query(`SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${ownSessionSql('s', '$2')}`, [sessionId, userEmail])
   if (!own.rows.length) return null
+  // EVERY variant, not only the active one: the version carousel sends each sibling (with its tool calls) to whoever reads the
+  // chat, so data fetched in a regenerated-away variant is exposed too and must be disclosed (C5). A slot (variant_group) is ONE
+  // answer: its variants are merged before counting, so a source counts once per slot, not once per row.
   const r = await c.query(
-    `SELECT m.sources,
+    `SELECT coalesce(m.variant_group, m.id) AS slot, m.sources,
             CASE WHEN m.sources IS NULL THEN
               (SELECT jsonb_agg(jsonb_build_object('name', tc.tool_name, 'label', tc.tool_label) ORDER BY tc.seq)
                  FROM chat_tool_calls tc WHERE tc.message_id = m.id)
             END AS tools
        FROM chat_messages m
-      WHERE m.session_id = $1 AND m.active
+      WHERE m.session_id = $1
       ORDER BY m.id`,
     [sessionId]
   )
-  return summarizeDataSources(r.rows.map((x: { sources: unknown; tools: unknown }) => ({ sources: x.sources as never, tool_calls: x.tools as never })))
+  const slots = new Map<string, { sources: unknown[]; tool_calls: unknown[] }>()
+  for (const x of r.rows as { slot: unknown; sources: unknown; tools: unknown }[]) {
+    const key = String(x.slot)
+    const slot = slots.get(key) || { sources: [], tool_calls: [] }
+    if (Array.isArray(x.sources)) slot.sources.push(...x.sources)
+    if (Array.isArray(x.tools)) slot.tool_calls.push(...x.tools)
+    slots.set(key, slot)
+  }
+  // a variant with sources reads from them, one without from the names of its tool calls (the two never double-count a variant)
+  return summarizeDataSources([...slots.values()].flatMap((x) => [x.sources.length ? { sources: x.sources } : null, x.tool_calls.length ? { tool_calls: x.tool_calls } : null].filter(Boolean)) as never)
 }
 
 export interface SharePreview {

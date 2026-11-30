@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=724d20cdc8980277aa35d56c21c50f5601a110b4 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=1f6e7f20af376a500662dd1d1ff0b3209ed6adb5 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -607,6 +607,17 @@ Las consultas de una feature nueva van en `server/db/<feature>.js`, usando `with
 mientras se construye**: segundos al volumen actual. Si el registro es grande, despliega en una ventana
 tranquila. El rollback es `node scripts/migrate.mjs down --to 0009`: elimina la política y el índice y no
 toca los datos. Solo `server/db/adminUsage.ts` lee el registro con la flag de admin, y devuelve agregados.
+
+**`0020_sharing_hardening` (endurecimiento de los proyectos, D84).** Cambia la clave de `chat_genie_conversations` a
+(sesión, space, usuario), añade las columnas de seed y los índices de la pestaña de artefactos (`CREATE INDEX` simple: tardan
+segundos y bloquean brevemente las escrituras en esas cuatro tablas) y una política de INSERT en `admin_audit`
+(`aipa_project_audit_insert`) para que un miembro escriba las filas `project.*` de su propia mutación. Orden del rollback, porque la
+clave antigua `(session_id, space_id)` no admite las filas de varios usuarios para el mismo space (la tabla no tiene clave primaria
+después de la 0020, solo el índice único por expresión; no añadas una):
+
+1. `node scripts/migrate.mjs down --to 18 --yes` se niega mientras existan esas filas, con un error que nombra el siguiente paso. No se borra nada.
+2. Como propietario, fuera de horario: `node scripts/migrate.mjs dedupe-genie-conversations`. Conserva una fila por (chat, space), primero la del creador del chat y, si no, la actualizada más recientemente; imprime solo conteos y es idempotente. Toma un lock `ACCESS EXCLUSIVE` en `chat_genie_conversations` y `chat_sessions` hasta el commit. Las filas que elimina son solo ids de hilo de Genie: el siguiente turno de ese usuario abre una conversación Genie nueva.
+3. Ejecuta el `down` otra vez. Las filas `project.*` ya escritas en `admin_audit` se quedan (la tabla es de solo inserción).
 
 ### 6.5 Tokens y Lakebase
 

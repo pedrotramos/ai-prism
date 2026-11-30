@@ -212,17 +212,37 @@ test('Genie conversations are per (session, space, user): two users coexist, one
   }
 })
 
-test('down refuses while a chat holds several users\' Genie rows for one space, and runs once they are resolved', { skip: SKIP }, async () => {
+test('down refuses while a chat holds several users\' Genie rows, naming the owner command; the command dedupes (creator first), down runs, up runs again', { skip: SKIP }, async () => {
   const h = await open()
   try {
-    const { migrateDown } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const { dedupeGenieConversations } = await import('./db/dedupeGenie.ts')
     const s = (await h.raw.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [ANA])).rows[0].id
-    await h.raw.query(`INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email) VALUES ($1, 'sp', 'ana', $2), ($1, 'sp', 'bea', $3)`, [s, ANA, BEA])
-    await assert.rejects(migrateDown(h.raw, { to: 18, log: quiet }), /several users|0020 down/)
-    await h.raw.query(`DELETE FROM chat_genie_conversations WHERE user_email = $1`, [BEA])
+    const s2 = (await h.raw.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [ANA])).rows[0].id
+    // chat 1: the creator's row is the OLDER one; chat 2: nobody is the creator's, the newest wins
+    await h.raw.query(`INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email, updated_at) VALUES ($1, 'sp', 'ana', $2, now() - interval '2 days'), ($1, 'sp', 'bea', $3, now())`, [s, ANA, BEA])
+    await h.raw.query(`INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email, updated_at) VALUES ($1, 'sp', 'old', $2, now() - interval '2 days'), ($1, 'sp', 'new', $3, now())`, [s2, `x-${BEA}`, `y-${BEA}`])
+    await h.raw.query(`INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id) VALUES ($1, 'other-space', 'legacy-alone')`, [s])
+    await assert.rejects(migrateDown(h.raw, { to: 18, log: quiet }), /dedupe-genie-conversations/)
+    assert.equal((await h.raw.query(`SELECT count(*)::int n FROM chat_genie_conversations`)).rows[0].n, 5, 'a refused rollback deletes nothing')
+
+    // the command refuses without owner rights (the app role does not own the tables) and changes nothing
+    await assert.rejects(dedupeGenieConversations(h.app, { log: { log() {} } }), /does not own/)
+    assert.equal((await h.raw.query(`SELECT count(*)::int n FROM chat_genie_conversations`)).rows[0].n, 5)
+
+    const r = await dedupeGenieConversations(h.raw, { log: { log() {} } })
+    assert.deepEqual(r, { groups: 2, removed: 2 })
+    const kept = (await h.raw.query(`SELECT session_id::text, space_id, conversation_id FROM chat_genie_conversations ORDER BY conversation_id`)).rows
+    assert.deepEqual(kept.map((x) => x.conversation_id), ['ana', 'legacy-alone', 'new'])
+    // FORCE row level security is back on both tables
+    const force = (await h.raw.query(`SELECT relname, relforcerowsecurity FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname IN ('chat_genie_conversations', 'chat_sessions') ORDER BY 1`)).rows
+    assert.deepEqual(force.map((x) => x.relforcerowsecurity), [true, true])
+    assert.deepEqual(await dedupeGenieConversations(h.raw, { log: { log() {} } }), { groups: 0, removed: 0 }, 'idempotent')
+
     const d = await migrateDown(h.raw, { to: 18, log: quiet })
     assert.ok(d.reverted.includes(20))
-    assert.equal((await h.raw.query(`SELECT conversation_id FROM chat_genie_conversations WHERE session_id = $1`, [s])).rows[0].conversation_id, 'ana')
+    const u = await migrateUp(h.raw, { log: quiet })
+    assert.ok(u.applied.includes(20))
   } finally {
     await h.close()
   }

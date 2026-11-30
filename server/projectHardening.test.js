@@ -528,3 +528,29 @@ test('AC6: with projects = off, adding a member and moving a chat in are 403 sha
   }
   assert.equal((await call('POST', `/api/projects/${fx.p}/members`, A, { kind: 'user', principal: D, role: 'view' })).status, 201)
 })
+
+test('C5: the disclosure counts every variant of an answer, not only the active one; a move then needs the acknowledgment', { skip: SKIP }, async () => {
+  const s = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'regenerated', 'm') RETURNING id`, [A]))[0].id)
+  // the active variant used only the web; the regenerated-away one read a governed table
+  const keep = await addMessage(s, 'assistant', 'v2', A, { sources: SRC_WEB })
+  const old = await addMessage(s, 'assistant', 'v1', A, { sources: SRC_TABLE })
+  await q(`UPDATE chat_messages SET variant_group = $1, active = (id = $1) WHERE id IN ($1, $2)`, [keep, old])
+  const r = await call('GET', `/api/shares/preview?sessionId=${s}`, A)
+  assert.equal(r.body.requiresAcknowledgment, true)
+  assert.ok(r.body.dataSources.some((d) => d.label === 'main.sales.vendas'))
+  assert.equal((await call('POST', `/api/projects/${fx.p}/sessions`, A, { sessionId: s })).status, 409)
+  // two variants of one slot with the same source count it ONCE
+  const s2 = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'twice', 'm') RETURNING id`, [A]))[0].id)
+  const a = await addMessage(s2, 'assistant', 'v1', A, { sources: SRC_TABLE })
+  const b = await addMessage(s2, 'assistant', 'v2', A, { sources: SRC_TABLE })
+  await q(`UPDATE chat_messages SET variant_group = $1, active = (id = $2) WHERE id IN ($1, $2)`, [a, b])
+  const twice = await call('GET', `/api/shares/preview?sessionId=${s2}`, A)
+  assert.equal(twice.body.dataSources.find((d) => d.kind === 'uc-table').count, 1)
+})
+
+test('C4: messages of a shared chat are marked `shared` (compaction withholds their payloads); a personal single-author chat is not', { skip: SKIP }, async () => {
+  const shared = await db.listMessages(A, 'tok', fx.shared)
+  assert.ok(shared.length > 0 && shared.every((m) => m.shared === true))
+  const personal = await db.listMessages(A, 'tok', fx.personal)
+  assert.ok(personal.length > 0 && personal.every((m) => m.shared === undefined))
+})

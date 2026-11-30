@@ -249,13 +249,21 @@ function buildToolRecapUncached(toolCalls: ToolCall[]): string {
   return wrap(included, omitted)
 }
 
+/** The same calls with every payload withheld: what a summary of a shared chat may carry (D84). */
+export function withheldCalls(toolCalls: ToolCall[] | null | undefined): ToolCall[] | null | undefined {
+  if (!Array.isArray(toolCalls)) return toolCalls
+  return toolCalls.map((c) => ({ ...c, args: null, result: null, payloadHidden: true, app: undefined }))
+}
+
 export function buildToolRecap(toolCalls: ToolCall[] | null | undefined, messageId: MessageId = null): string {
   if (!Array.isArray(toolCalls) || !toolCalls.length) return ''
   const lastCall = toolCalls.at(-1)
   const contextStamp = toolCalls.map((c) => c?.app?.modelContext?.updatedAt || '').join(',')
+  // the view matters: the same message recapped for its author (payload) and for another participant (payloadHidden) are two texts
+  const viewStamp = toolCalls.map((c) => (c?.payloadHidden ? 'h' : 'v')).join('')
   const key = messageId == null || messageId === ''
     ? null
-    : `${messageId}:${toolCalls.length}:${lastCall?.id ?? ''}:${lastCall?.status ?? ''}:${contextStamp}`
+    : `${messageId}:${toolCalls.length}:${lastCall?.id ?? ''}:${lastCall?.status ?? ''}:${contextStamp}:${viewStamp}`
   if (key !== null && recapCache.has(key)) {
     const cached = recapCache.get(key)! // has(key) just returned true
     recapCache.delete(key)

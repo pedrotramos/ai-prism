@@ -15,6 +15,7 @@ test('the key and the defaults match the design', () => {
     chats: 'on',
     artifacts: 'on',
     maxRole: 'manage',
+    allowCopy: true,
     toolPayloads: 'never',
     sharedToolPayloads: 'author_only',
     recipients: 'users_and_groups',
@@ -26,7 +27,7 @@ test('normalizeSharing: absent, wrong type or invalid values read as the default
   assert.deepEqual(normalizeSharing(undefined), SHARING_DEFAULTS)
   assert.deepEqual(normalizeSharing('on'), SHARING_DEFAULTS)
   assert.deepEqual(normalizeSharing([]), SHARING_DEFAULTS)
-  const n = normalizeSharing({ projects: 'maybe', sharedToolPayloads: 'everyone', maxExpiryDays: 9999, maxRole: 'root', extra: 1 })
+  const n = normalizeSharing({ projects: 'maybe', sharedToolPayloads: 'everyone', maxExpiryDays: 9999, maxRole: 'root', allowCopy: 'no', extra: 1 })
   assert.deepEqual(n, SHARING_DEFAULTS)
 })
 
@@ -42,7 +43,7 @@ test('normalizeSharing keeps the valid keys and ignores unknown ones', () => {
 test('validateSharingPatch: partial objects, strict values, no unknown keys', () => {
   assert.deepEqual(validateSharingPatch({ projects: 'off' }), { patch: { projects: 'off' } })
   assert.deepEqual(validateSharingPatch({ sharedToolPayloads: 'all', maxExpiryDays: 365 }), { patch: { sharedToolPayloads: 'all', maxExpiryDays: 365 } })
-  for (const bad of [null, [], 'x', {}, { projects: 'maybe' }, { maxExpiryDays: 0 }, { maxExpiryDays: 366 }, { maxExpiryDays: 1.5 }, { nope: 'on' }, { maxRole: 'owner' }]) {
+  for (const bad of [null, [], 'x', {}, { projects: 'maybe' }, { maxExpiryDays: 0 }, { maxExpiryDays: 366 }, { maxExpiryDays: 1.5 }, { nope: 'on' }, { maxRole: 'owner' }, { allowCopy: 'false' }, { allowCopy: 0 }, { allowCopy: null }]) {
     assert.ok('error' in validateSharingPatch(bad), JSON.stringify(bad))
   }
 })
@@ -50,4 +51,12 @@ test('validateSharingPatch: partial objects, strict values, no unknown keys', ()
 test('mergeSharing applies a patch over the stored value', () => {
   assert.equal(mergeSharing({ projects: 'off' }, { sharedToolPayloads: 'all' }).projects, 'off')
   assert.equal(mergeSharing(undefined, { projects: 'off' }).snapshot, 'on')
+})
+
+test('allowCopy: a boolean, default true; a missing or non-boolean stored value reads as true; false is kept', () => {
+  assert.equal(normalizeSharing({}).allowCopy, true)
+  assert.equal(normalizeSharing({ allowCopy: 'false' }).allowCopy, true)
+  assert.equal(normalizeSharing({ allowCopy: false }).allowCopy, false)
+  assert.deepEqual(validateSharingPatch({ allowCopy: false }), { patch: { allowCopy: false } })
+  assert.equal(mergeSharing({ allowCopy: false }, { projects: 'off' }).allowCopy, false)
 })

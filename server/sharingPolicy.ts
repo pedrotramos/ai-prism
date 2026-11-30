@@ -15,6 +15,8 @@ export interface SharingPolicy {
   chats: 'on' | 'off'
   artifacts: 'on' | 'off'
   maxRole: 'view' | 'edit' | 'manage'
+  /** "Fazer minha cópia" in both modes; stored now, enforced by the share routes (SH5) */
+  allowCopy: boolean
   toolPayloads: 'never' | 'owner_choice'
   sharedToolPayloads: 'author_only' | 'all'
   recipients: 'users_and_groups' | 'users_only'
@@ -28,6 +30,7 @@ export const SHARING_DEFAULTS: Readonly<SharingPolicy> = Object.freeze({
   chats: 'on',
   artifacts: 'on',
   maxRole: 'manage',
+  allowCopy: true,
   toolPayloads: 'never',
   sharedToolPayloads: 'author_only',
   recipients: 'users_and_groups',
@@ -59,6 +62,7 @@ export function normalizeSharing(raw: unknown): SharingPolicy {
     if (typeof v === 'string' && allowed.includes(v)) out[k] = v
   }
   if (validExpiry(raw.maxExpiryDays)) out.maxExpiryDays = raw.maxExpiryDays
+  if (typeof raw.allowCopy === 'boolean') out.allowCopy = raw.allowCopy
   return out as unknown as SharingPolicy
 }
 
@@ -67,7 +71,10 @@ export function validateSharingPatch(body: unknown): { patch: Partial<SharingPol
   if (!isObj(body)) return { error: 'sharing must be an object' }
   const patch: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(body)) {
-    if (k === 'maxExpiryDays') {
+    if (k === 'allowCopy') {
+      if (typeof v !== 'boolean') return { error: 'sharing.allowCopy must be true or false' }
+      patch[k] = v
+    } else if (k === 'maxExpiryDays') {
       if (!validExpiry(v)) return { error: `sharing.maxExpiryDays must be an integer 1..${MAX_EXPIRY_DAYS}` }
       patch[k] = v
     } else if (k in ENUMS) {
