@@ -216,6 +216,7 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'POST /api/admin/web-search/verify': null, // probe: one search against the named chain entry; writes a usage row only, no setting
   'PUT /api/admin/tool-policy/:key': 'tool_policy.set',
   'POST /api/deck-templates/:id/scope': 'template.scope',
+  'PUT /api/deck-templates/default': 'template.default',
   'PATCH /api/deck-templates/:id': ['template.update'], // only when the row is global
   'PATCH /api/deck-templates/:id/logos': ['template.update'], // only when the row is global
   'DELETE /api/deck-templates/:id': ['template.delete'], // only when the row is global
