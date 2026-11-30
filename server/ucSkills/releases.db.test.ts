@@ -1,4 +1,4 @@
-// SK1: migration 0024 (ai_prism.uc_skill_releases) and the admin routes against a scratch Postgres, under the app role (RLS on).
+// SK1: migration 0025 (ai_prism.uc_skill_releases) and the admin routes against a scratch Postgres, under the app role (RLS on).
 // Proves: every user reads the releases, only an admin writes, each mutation writes its admin_audit row in the SAME transaction,
 // a change at the source flips a release to 'changed' while the PINNED body stays, and a re-release replaces the pin.
 // No Postgres with pgvector -> skipped.
@@ -141,10 +141,10 @@ async function serve(email: string, admin: boolean) {
 const SOURCE = 'uc-skills:main.skills'
 const audit = async (action: string) => (await superuser(`SELECT target, details FROM ai_prism.admin_audit WHERE action = $1 ORDER BY id`, [action], DB)).rows
 
-test('migration 0024: uc_skill_releases exists with RLS forced; the down migration drops it', { skip: SKIP }, async () => {
+test('migration 0025: uc_skill_releases exists with RLS forced; the down migration drops it', { skip: SKIP }, async () => {
   const r = await superuser(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'ai_prism.uc_skill_releases'::regclass`, [], DB)
   assert.deepEqual(r.rows[0], { relrowsecurity: true, relforcerowsecurity: true })
-  const down = fs.readFileSync(path.join(REPO, 'server', 'migrations', '0024_uc_skills.down.sql'), 'utf8')
+  const down = fs.readFileSync(path.join(REPO, 'server', 'migrations', '0025_uc_skills.down.sql'), 'utf8')
   assert.match(down, /DROP TABLE IF EXISTS ai_prism\.uc_skill_releases/)
 })
 

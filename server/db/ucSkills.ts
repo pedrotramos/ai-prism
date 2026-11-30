@@ -1,4 +1,4 @@
-// The admin's releases of Unity Catalog skills (SK1, migration 0024) and the source list they come from.
+// The admin's releases of Unity Catalog skills (SK1, migration 0025) and the source list they come from.
 //
 // uc_skill_releases: every user may read it (RLS aip_read), a write needs the admin flag. Each mutation writes its admin_audit
 // row in the SAME transaction (recordAdminAction), so a release can never exist without its trail, nor the reverse. The audit

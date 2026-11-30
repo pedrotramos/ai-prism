@@ -1,4 +1,4 @@
--- 0024_uc_skills (ui-polish-r3 SK1): the admin's releases of Unity Catalog skills, pinned in Lakebase.
+-- 0025_uc_skills (ui-polish-r3 SK1): the admin's releases of Unity Catalog skills, pinned in Lakebase.
 --
 -- Why: a skill's body is an instruction to the model, so whoever can write it can steer every user's answers. Databricks keeps no
 -- readable versions of a UC skill, so the APPROVED text is ours: an admin releases a skill, the app copies SKILL.md here with its
@@ -15,7 +15,7 @@
 -- come with the user side (SK2), not here.
 --
 -- Policy names use the aip_ prefix like app_settings; 0003's 'aip\_%' drop loop only walks its own table list, so it never
--- touches this table. DDL only; idempotent. Down: 0024_uc_skills.down.sql.
+-- touches this table. DDL only; idempotent. Down: 0025_uc_skills.down.sql.
 
 CREATE TABLE IF NOT EXISTS ai_prism.uc_skill_releases (
   id BIGSERIAL PRIMARY KEY,
