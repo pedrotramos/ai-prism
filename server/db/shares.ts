@@ -1,0 +1,668 @@
+// Shares: the queries and the transactions behind the share routes (ui-polish-r3 SH5, design §2). Every function runs in ONE withTx as the
+// caller, so row-level security (migration 0026) decides what she can see; the checks below repeat the rules for a clean HTTP status.
+//
+// A refusal is a value, { status, error, extra? }, never a throw: the route turns it into the response (the server/db/projects.ts shape).
+// Mutations write their share.* audit row in their own transaction (counts and kinds only).
+import { randomUUID } from 'node:crypto'
+import { withTx } from './pool.ts'
+import type { DbClient, Ident } from './pool.ts'
+import { recordAdminAction } from '../audit.ts'
+import { MODELS } from '../llm.ts'
+import { dataSourcesOfSession } from './sharePreview.ts'
+import type { DataSource } from '../dataSources.ts'
+import { readSharingPolicy } from '../sharingPolicy.ts'
+import type { SharingPolicy } from '../sharingPolicy.ts'
+import { canGrant, newShareToken, normalizeRoleFor, OWNER_RANK, requireRank, roleRank, SHARE_ROLES } from '../shareAccess.ts'
+import type { ShareMode, ShareRole } from '../shareAccess.ts'
+import { acknowledgmentKeys, buildSnapshot, publicSnapshot, SHARE_SNAPSHOT_MAX_BYTES, SnapshotTooLargeError } from '../shareSnapshot.ts'
+import type { ArtifactInput, ShareSnapshot, ThreadMessage } from '../shareSnapshot.ts'
+import { fetchActiveMessages } from '../db.ts'
+import {
+  insertOwnedDeck,
+  insertOwnedDocument,
+  insertOwnedImage,
+  insertOwnedMessage,
+  insertOwnedSpreadsheet,
+  insertOwnedToolCalls,
+} from '../ownerScopedWrites.ts'
+
+type Id = unknown
+type Row = Record<string, any> // any: pg rows are untyped
+export interface Refusal {
+  status: number
+  error: string
+  extra?: Record<string, unknown>
+}
+const refuse = (status: number, error: string, extra?: Record<string, unknown>): Refusal => (extra ? { status, error, extra } : { status, error })
+export const isRefusal = (v: unknown): v is Refusal => !!v && typeof v === 'object' && typeof (v as Refusal).status === 'number' && typeof (v as Refusal).error === 'string'
+
+export const ARTIFACT_KINDS = Object.freeze(['deck', 'spreadsheet', 'document', 'image'] as const)
+export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
+const TABLE: Record<ArtifactKind, string> = { deck: 'chat_decks', spreadsheet: 'chat_spreadsheets', document: 'chat_documents', image: 'chat_images' }
+const BLOCK_ID: Record<ArtifactKind, string> = { deck: 'deckId', spreadsheet: 'spreadsheetId', document: 'documentId', image: 'imageId' }
+
+export const MAX_RECIPIENTS_PER_SHARE = 200
+export const DEFAULT_EXPIRY_DAYS = 30
+const TITLE_MAX = 300
+
+export type SourceInput = { kind: 'chat'; sessionId: string } | { kind: 'artifact'; artifactKind: ArtifactKind; artifactId: string }
+export interface Source {
+  input: SourceInput
+  sessionId: string
+  title: string
+  inProject: boolean
+  ephemeral: boolean
+}
+export interface RecipientInput {
+  kind: 'user' | 'group'
+  principal: string
+  role: ShareRole
+}
+
+const me = (email: Ident): string => String(email ?? '').trim().toLowerCase()
+const keyed = (d: DataSource): DataSource & { key: string } => ({ ...d, key: `${d.kind}:${d.label}` })
+
+// ---- the source ---------------------------------------------------------------------------------------------------
+
+/**
+ * The source the caller may share, or a refusal: 404 source_not_found (it is not hers to see, or it does not exist), 403 not_owner
+ * (a member of the project it is in, below manage), 409 ephemeral_chat. Her own chat, or a project chat of a project she manages
+ * (snapshot only: the live case is refused by the caller of this function).
+ */
+export async function resolveSource(c: DbClient, email: Ident, input: SourceInput): Promise<Source | Refusal> {
+  const notFound = refuse(404, 'source_not_found')
+  let sessionId: string
+  let artifactTitle: string | null = null
+  if (input.kind === 'artifact') {
+    const r = await c.query(`SELECT t.session_id, ${input.artifactKind === 'image' ? `coalesce(nullif(t.prompt, ''), 'Imagem')` : 't.title'} AS title FROM ${TABLE[input.artifactKind]} t WHERE t.id = $1`, [input.artifactId])
+    if (!r.rows.length) return notFound
+    sessionId = String(r.rows[0].session_id)
+    artifactTitle = String(r.rows[0].title ?? '')
+  } else {
+    sessionId = input.sessionId
+  }
+  const s = await c.query(
+    `SELECT s.id, s.title, s.user_email, s.project_id, s.ephemeral,
+            CASE WHEN s.project_id IS NOT NULL THEN ai_prism.aip_project_rank(s.project_id) END AS prank
+       FROM chat_sessions s WHERE s.id = $1`,
+    [sessionId]
+  )
+  const x = s.rows[0]
+  if (!x) return notFound
+  const inProject = x.project_id != null
+  if (!inProject && me(x.user_email) !== me(email)) return notFound
+  if (inProject && Number(x.prank || 0) < 2) return Number(x.prank || 0) >= 1 ? refuse(403, 'not_owner') : notFound
+  if (x.ephemeral === true) return refuse(409, 'ephemeral_chat')
+  const title = (artifactTitle ?? String(x.title ?? '')).trim() || 'Sem título'
+  return { input, sessionId, title: title.slice(0, TITLE_MAX), inProject, ephemeral: false }
+}
+
+/** The artifacts of a chat (or the one artifact) the caller may share, in the snapshot's input shape. */
+async function loadArtifacts(c: DbClient, source: Source): Promise<ArtifactInput[]> {
+  const want = (kind: ArtifactKind): string | null => (source.input.kind === 'artifact' ? (source.input.artifactKind === kind ? source.input.artifactId : null) : '')
+  const out: ArtifactInput[] = []
+  const filter = (kind: ArtifactKind) => {
+    const w = want(kind)
+    return w === null ? null : w === '' ? { sql: `session_id = $1`, params: [source.sessionId] } : { sql: `id = $1 AND session_id = $2`, params: [w, source.sessionId] }
+  }
+  const decks = filter('deck')
+  if (decks) for (const x of (await c.query(`SELECT id, title, slides, meta FROM chat_decks WHERE ${decks.sql} ORDER BY id`, decks.params)).rows) out.push({ kind: 'deck', id: String(x.id), title: x.title, body: { slides: x.slides || [], meta: x.meta || {} } })
+  const sheets = filter('spreadsheet')
+  if (sheets) for (const x of (await c.query(`SELECT id, title, spec FROM chat_spreadsheets WHERE ${sheets.sql} ORDER BY id`, sheets.params)).rows) out.push({ kind: 'spreadsheet', id: String(x.id), title: x.title, body: { spec: x.spec || {} } })
+  const docs = filter('document')
+  if (docs) for (const x of (await c.query(`SELECT id, title, markdown FROM chat_documents WHERE ${docs.sql} ORDER BY id`, docs.params)).rows) out.push({ kind: 'document', id: String(x.id), title: x.title, body: { markdown: x.markdown || '' } })
+  const imgs = filter('image')
+  if (imgs) {
+    for (const x of (await c.query(`SELECT id, prompt, model, volume_path, content_type FROM chat_images WHERE ${imgs.sql} ORDER BY id`, imgs.params)).rows) {
+      out.push({ kind: 'image', id: String(x.id), title: String(x.prompt || 'Imagem').slice(0, TITLE_MAX), body: { prompt: x.prompt ?? null, model: x.model ?? null, contentType: x.content_type }, file: { volumePath: x.volume_path, contentType: x.content_type || 'image/png' } })
+    }
+  }
+  return out
+}
+
+// ---- preview ------------------------------------------------------------------------------------------------------
+
+export interface SharePreviewResult {
+  dataSources: (DataSource & { key: string })[]
+  requiresAcknowledgment: boolean
+  sharedToolPayloads: SharingPolicy['sharedToolPayloads']
+  toolPayloadsPresent: boolean
+  snapshotBytes: number | null
+  existingShares: ShareSummary[]
+}
+
+/** What sharing this source would send: the data sources (with their acknowledgment keys), the size, and the shares that already exist. */
+export async function previewShare(email: Ident, token: Ident, input: SourceInput): Promise<SharePreviewResult | Refusal> {
+  return withTx(email, token, async (c) => {
+    const source = await resolveSource(c, email, input)
+    if (isRefusal(source)) return source
+    const policy = await readSharingPolicy(c)
+    const dataSources = (await dataSourcesOfSession(c, source.sessionId)).map(keyed)
+    const messages = source.input.kind === 'chat' ? ((await fetchActiveMessages(c, source.sessionId, email)) as ThreadMessage[]) : []
+    const artifacts = await loadArtifacts(c, source)
+    let snapshotBytes: number | null = null
+    try {
+      snapshotBytes = buildSnapshot({ sharer: me(email), messages, artifacts, includeToolPayloads: false, payloadsAllowed: false, maxBytes: Number.MAX_SAFE_INTEGER }).bytes
+    } catch {
+      snapshotBytes = null
+    }
+    const toolPayloadsPresent = messages.some((m) => Array.isArray(m.tool_calls) && m.tool_calls.length > 0)
+    const existing = await listShares(c, email, { direction: 'out', sourceSession: source.sessionId, artifact: source.input.kind === 'artifact' ? source.input : null, limit: 50 })
+    return {
+      dataSources,
+      requiresAcknowledgment: dataSources.some((d) => d.obo),
+      sharedToolPayloads: policy.sharedToolPayloads,
+      toolPayloadsPresent,
+      snapshotBytes,
+      existingShares: existing.items,
+    }
+  })
+}
+
+// ---- create -------------------------------------------------------------------------------------------------------
+
+export interface CreateInput {
+  mode: ShareMode
+  source: SourceInput
+  recipients: RecipientInput[]
+  expiresInDays: number | undefined
+  includeToolPayloads: boolean
+  acknowledgedSources: string[]
+  maxSnapshotBytes?: number
+}
+
+/** The checks that need the database and decide a refusal before any recipient is looked up in SCIM. */
+export async function authorizeCreate(email: Ident, token: Ident, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'>): Promise<{ policy: SharingPolicy } | Refusal> {
+  return withTx(email, token, async (c) => {
+    const source = await resolveSource(c, email, input.source)
+    if (isRefusal(source)) return source
+    // D88: people join a project chat through the project, never through a live share of it
+    if (input.mode === 'live' && source.inProject) return refuse(409, 'use_project_membership')
+    const policy = await readSharingPolicy(c)
+    return gate(policy, input) ?? { policy }
+  })
+}
+
+/**
+ * The admin policy for a create. Live is refused whatever the policy says: its routes (rank checks on every session path, turn
+ * admission, artifact edits) ship in a later PR, and a live share before them would be a grant the app does not enforce.
+ */
+function gate(policy: SharingPolicy, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'>): Refusal | null {
+  if (input.mode === 'live') return refuse(403, 'sharing_disabled')
+  if (policy[input.mode] !== 'on') return refuse(403, 'sharing_disabled')
+  if ((input.source.kind === 'chat' ? policy.chats : policy.artifacts) !== 'on') return refuse(403, 'sharing_disabled')
+  if (input.includeToolPayloads && policy.toolPayloads !== 'owner_choice') return refuse(403, 'sharing_disabled')
+  return null
+}
+
+export interface CreatedShare {
+  token: string
+  url: string
+  mode: ShareMode
+  expiresAt: string
+  dataSources: (DataSource & { key: string })[]
+}
+
+export async function createShare(email: Ident, userToken: Ident, input: CreateInput): Promise<CreatedShare | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const source = await resolveSource(c, email, input.source)
+    if (isRefusal(source)) return source
+    if (input.mode === 'live' && source.inProject) return refuse(409, 'use_project_membership')
+    const policy = await readSharingPolicy(c)
+    const gated = gate(policy, input)
+    if (gated) return gated
+    const days = input.expiresInDays ?? Math.min(DEFAULT_EXPIRY_DAYS, policy.maxExpiryDays)
+    if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
+    if (input.recipients.some((r) => r.kind === 'group') && policy.recipients === 'users_only') return refuse(400, 'invalid_recipient')
+
+    const dataSources = (await dataSourcesOfSession(c, source.sessionId)).map(keyed)
+    const have = new Set(acknowledgmentKeys(dataSources))
+    const said = new Set(input.acknowledgedSources)
+    if (have.size !== said.size || [...have].some((k) => !said.has(k))) return refuse(400, 'sources_changed', { dataSources })
+
+    const messages = source.input.kind === 'chat' ? ((await fetchActiveMessages(c, source.sessionId, email)) as ThreadMessage[]) : []
+    const artifacts = await loadArtifacts(c, source)
+    let built
+    try {
+      built = buildSnapshot({
+        sharer: me(email),
+        messages,
+        artifacts,
+        includeToolPayloads: input.includeToolPayloads,
+        payloadsAllowed: policy.toolPayloads === 'owner_choice',
+        maxBytes: input.maxSnapshotBytes ?? SHARE_SNAPSHOT_MAX_BYTES,
+      })
+    } catch (e) {
+      if (e instanceof SnapshotTooLargeError) return refuse(400, 'snapshot_too_large')
+      throw e
+    }
+
+    let row: Row | undefined
+    for (let attempt = 0; attempt < 3 && !row; attempt++) {
+      const r = await c.query(
+        `INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, include_tool_payloads, data_sources, snapshot, snapshot_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, lower($8::text), now() + ($9::int * interval '1 day'), $10, $11::jsonb, $12::jsonb, $13)
+         ON CONFLICT (token) DO NOTHING
+         RETURNING id, token, expires_at`,
+        [
+          newShareToken(),
+          input.mode,
+          source.input.kind,
+          source.sessionId,
+          source.input.kind === 'artifact' ? source.input.artifactKind : null,
+          source.input.kind === 'artifact' ? source.input.artifactId : null,
+          source.title,
+          email,
+          days,
+          input.includeToolPayloads,
+          JSON.stringify(dataSources.map(({ kind, label, obo, count }) => ({ kind, label, obo, count }))),
+          JSON.stringify(built.snapshot),
+          built.bytes,
+        ]
+      )
+      row = r.rows[0]
+    }
+    if (!row) throw new Error('could not allocate a share token')
+    for (const r of input.recipients) {
+      await c.query(
+        `INSERT INTO share_recipients (share_id, kind, principal, role, added_by) VALUES ($1, $2, $3, $4, lower($5::text)) ON CONFLICT DO NOTHING`,
+        [row.id, r.kind, r.principal, normalizeRoleFor({ kind: source.input.kind, artifactKind: source.input.kind === 'artifact' ? source.input.artifactKind : null }, r.role), email]
+      )
+    }
+    const roles = { view: 0, edit: 0, manage: 0 }
+    for (const r of input.recipients) roles[r.role]++
+    await recordAdminAction(c, email, {
+      action: 'share.create',
+      target: `share:${row.id}`,
+      details: {
+        mode: input.mode,
+        kind: source.input.kind,
+        ...(source.input.kind === 'artifact' ? { artifactKind: source.input.artifactKind } : {}),
+        recipients: input.recipients.length,
+        roles,
+        sourceKinds: [...new Set(dataSources.map((d) => d.kind))],
+        includeToolPayloads: input.includeToolPayloads,
+        expiresInDays: days,
+      },
+    })
+    return { token: row.token, url: `/#/s/${row.token}`, mode: input.mode, expiresAt: new Date(row.expires_at).toISOString(), dataSources }
+  })
+}
+
+// ---- read ---------------------------------------------------------------------------------------------------------
+
+export interface LoadedShare {
+  id: string
+  token: string
+  mode: ShareMode
+  kind: 'chat' | 'artifact'
+  sessionId: string
+  artifactKind: ArtifactKind | null
+  artifactId: string | null
+  title: string
+  owner: string
+  createdAt: Date
+  expiresAt: Date
+  revokedAt: Date | null
+  snapshot: ShareSnapshot | null
+  /** 4 owner, 1-3 recipient */
+  rank: number
+  valid: boolean
+}
+
+/** The share behind `shareToken` as the caller sees it (row-level security: hers, or one she is a valid recipient of), or null. */
+export async function loadShare(c: DbClient, email: Ident, shareToken: string): Promise<LoadedShare | null> {
+  const r = await c.query(
+    `SELECT s.id, s.token, s.mode, s.kind, s.session_id, s.artifact_kind, s.artifact_id, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at, s.snapshot,
+            CASE WHEN s.created_by = lower($2::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 0) END AS rank,
+            (s.revoked_at IS NULL AND s.expires_at > now()) AS live_window
+       FROM shares s WHERE s.token = $1`,
+    [shareToken, email]
+  )
+  const x = r.rows[0]
+  if (!x || !Number(x.rank)) return null
+  return {
+    id: String(x.id),
+    token: x.token,
+    mode: x.mode,
+    kind: x.kind,
+    sessionId: String(x.session_id),
+    artifactKind: x.artifact_kind ?? null,
+    artifactId: x.artifact_id != null ? String(x.artifact_id) : null,
+    title: x.title,
+    owner: x.created_by,
+    createdAt: x.created_at,
+    expiresAt: x.expires_at,
+    revokedAt: x.revoked_at ?? null,
+    snapshot: x.snapshot ?? null,
+    rank: Number(x.rank),
+    valid: x.live_window === true,
+  }
+}
+
+/** A share is readable now when it is in its window and its mode and kind are switched on (the owner's own link included). */
+export function readable(s: LoadedShare, policy: SharingPolicy): boolean {
+  return s.valid && policy[s.mode] === 'on' && (s.kind === 'chat' ? policy.chats : policy.artifacts) === 'on'
+}
+
+const roleName = (rank: number): ShareRole | 'owner' => (rank >= OWNER_RANK ? 'owner' : (SHARE_ROLES[rank - 1] ?? 'view'))
+
+/** GET /api/shares/:token: the share as its recipient (or its owner) opens it, or null for every way of not being able to. */
+export async function readShare(email: Ident, token: Ident, shareToken: string) {
+  return withTx(email, token, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s) return null
+    if (!readable(s, await readSharingPolicy(c))) return null
+    if (s.mode === 'snapshot') {
+      return {
+        id: s.id,
+        isOwner: s.rank >= OWNER_RANK,
+        body: { mode: 'snapshot', kind: s.kind, title: s.title, owner: s.owner, createdAt: s.createdAt, expiresAt: s.expiresAt, myRole: roleName(s.rank), snapshot: publicSnapshot(s.snapshot) },
+      }
+    }
+    return {
+      id: s.id,
+      isOwner: s.rank >= OWNER_RANK,
+      body: { mode: 'live', kind: s.kind, myRole: roleName(s.rank), ...(s.kind === 'chat' ? { sessionId: s.sessionId } : { artifact: { kind: s.artifactKind, id: s.artifactId } }) },
+    }
+  })
+}
+
+/** The volume file of an image a snapshot lists, for a reader who may read the share; null for everything else. */
+export async function readShareImage(email: Ident, token: Ident, shareToken: string, imageId: string, fileOf: (snapshot: unknown, id: string) => { volumePath: string; contentType: string } | null) {
+  return withTx(email, token, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s || s.mode !== 'snapshot' || !readable(s, await readSharingPolicy(c))) return null
+    return fileOf(s.snapshot, imageId)
+  })
+}
+
+// ---- list ---------------------------------------------------------------------------------------------------------
+
+export interface ShareSummary {
+  token: string
+  mode: ShareMode
+  kind: 'chat' | 'artifact'
+  title: string
+  owner: string
+  createdAt: Date
+  expiresAt: Date
+  revokedAt: Date | null
+  recipients: number
+  myRole: ShareRole | 'owner'
+  lastViewedAt: Date | null
+}
+
+export const LIST_LIMIT = { default: 20, max: 50 }
+
+interface ListOpts {
+  direction: 'out' | 'in'
+  sourceKind?: 'chat' | 'artifact' | null
+  cursor?: { at: string; id: string } | null
+  limit?: number
+  sourceSession?: string | null
+  artifact?: { artifactKind: ArtifactKind; artifactId: string } | null
+}
+
+export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promise<{ items: ShareSummary[]; nextCursor: string | null }> {
+  const limit = Math.min(Math.max(o.limit ?? LIST_LIMIT.default, 1), LIST_LIMIT.max)
+  const params: unknown[] = [email]
+  const where: string[] = [o.direction === 'out' ? `s.created_by = lower($1::text)` : `s.created_by <> lower($1::text)`]
+  if (o.sourceKind) where.push(`s.kind = $${params.push(o.sourceKind)}`)
+  if (o.sourceSession) where.push(`s.session_id = $${params.push(o.sourceSession)}`)
+  if (o.artifact) where.push(`s.artifact_kind = $${params.push(o.artifact.artifactKind)} AND s.artifact_id = $${params.push(o.artifact.artifactId)}`)
+  if (o.cursor) where.push(`(s.created_at, s.id) < ($${params.push(o.cursor.at)}::timestamptz, $${params.push(o.cursor.id)}::bigint)`)
+  params.push(limit + 1)
+  const r = await c.query(
+    `SELECT s.id, s.token, s.mode, s.kind, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at,
+            to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_key,
+            (SELECT count(*)::int FROM share_recipients r WHERE r.share_id = s.id) AS recipients,
+            CASE WHEN s.created_by = lower($1::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 1) END AS rank
+       FROM shares s WHERE ${where.join(' AND ')}
+      ORDER BY s.created_at DESC, s.id DESC LIMIT $${params.length}`,
+    params
+  )
+  const page = r.rows.slice(0, limit)
+  const last = page[page.length - 1]
+  return {
+    items: page.map((x: Row) => ({
+      token: x.token,
+      mode: x.mode,
+      kind: x.kind,
+      title: x.title,
+      owner: x.created_by,
+      createdAt: x.created_at,
+      expiresAt: x.expires_at,
+      revokedAt: x.revoked_at ?? null,
+      recipients: x.recipients,
+      myRole: roleName(Number(x.rank)),
+      lastViewedAt: null,
+    })),
+    nextCursor: r.rows.length > limit && last ? Buffer.from(JSON.stringify({ at: last.created_key, id: String(last.id) })).toString('base64url') : null,
+  }
+}
+
+export async function listMyShares(email: Ident, token: Ident, o: ListOpts) {
+  return withTx(email, token, (c) => listShares(c, email, o))
+}
+
+// ---- expiry and revoke --------------------------------------------------------------------------------------------
+
+/** Owner only (403 not_owner for a recipient, 404 for a stranger). The window restarts from now; a revoked share stays revoked. */
+export async function setExpiry(email: Ident, userToken: Ident, shareToken: string, days: number): Promise<{ expiresAt: string } | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s) return refuse(404, 'share_not_found')
+    const status = requireRank(s.rank, OWNER_RANK)
+    if (status === 403) return refuse(403, 'not_owner')
+    if (s.revokedAt) return refuse(404, 'share_not_found')
+    const policy = await readSharingPolicy(c)
+    if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
+    const r = await c.query(`UPDATE shares SET expires_at = now() + ($2::int * interval '1 day') WHERE id = $1 AND revoked_at IS NULL RETURNING expires_at`, [s.id, days])
+    if (!r.rows.length) return refuse(404, 'share_not_found')
+    await recordAdminAction(c, email, { action: 'share.expiry_change', target: `share:${s.id}`, details: { by: 'owner' } })
+    return { expiresAt: new Date(r.rows[0].expires_at).toISOString() }
+  })
+}
+
+/** Owner only, idempotent: a share already revoked answers the same. The row stays for the retention sweep (7 days). */
+export async function revokeShare(email: Ident, userToken: Ident, shareToken: string): Promise<{ revoked: true } | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s) return refuse(404, 'share_not_found')
+    if (requireRank(s.rank, OWNER_RANK) === 403) return refuse(403, 'not_owner')
+    const r = await c.query(`UPDATE shares SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING id`, [s.id])
+    if (r.rows.length) await recordAdminAction(c, email, { action: 'share.revoke', target: `share:${s.id}`, details: { by: 'owner' } })
+    return { revoked: true }
+  })
+}
+
+// ---- recipients ---------------------------------------------------------------------------------------------------
+
+export async function listRecipients(email: Ident, userToken: Ident, shareToken: string) {
+  return withTx(email, userToken, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s) return refuse(404, 'share_not_found')
+    const r = await c.query(`SELECT kind, principal, role, added_by, added_at FROM share_recipients WHERE share_id = $1 ORDER BY added_at, principal`, [s.id])
+    return r.rows.map((x: Row) => ({ kind: x.kind, principal: x.principal, role: x.role, addedBy: x.added_by, addedAt: x.added_at }))
+  })
+}
+
+/** The rank behind a recipient write, as a refusal or the loaded share. */
+async function writableRoster(c: DbClient, email: Ident, shareToken: string, role: unknown, need: 'add' | 'patch'): Promise<LoadedShare | Refusal> {
+  const s = await loadShare(c, email, shareToken)
+  if (!s) return refuse(404, 'share_not_found')
+  // D87: a snapshot has no role but view, whoever asks, so a wrong role is a 400 before any question of who may write
+  if (s.mode === 'snapshot' && (need === 'patch' || role !== 'view')) return refuse(400, 'invalid_role')
+  if (!roleRank(role)) return refuse(400, 'invalid_role')
+  if (!canGrant(s.mode, s.rank, role)) return refuse(403, s.mode === 'snapshot' || s.rank < 3 ? 'not_owner' : 'role_not_allowed')
+  const policy = await readSharingPolicy(c)
+  if (!readable(s, policy) && s.rank < OWNER_RANK) return refuse(404, 'share_not_found')
+  return s
+}
+
+export async function addRecipient(email: Ident, userToken: Ident, shareToken: string, r: RecipientInput): Promise<{ added: boolean } | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const s = await writableRoster(c, email, shareToken, r.role, 'add')
+    if (isRefusal(s)) return s
+    if (r.kind === 'user' && r.principal === me(s.owner)) return refuse(400, 'invalid_recipient')
+    if ((await readSharingPolicy(c)).recipients === 'users_only' && r.kind === 'group') return refuse(400, 'invalid_recipient')
+    const n = await c.query(`SELECT count(*)::int AS n FROM share_recipients WHERE share_id = $1`, [s.id])
+    if (n.rows[0].n >= MAX_RECIPIENTS_PER_SHARE) return refuse(409, 'too_many_recipients')
+    const role = normalizeRoleFor({ kind: s.kind, artifactKind: s.artifactKind }, r.role)
+    const ins = await c.query(
+      `INSERT INTO share_recipients (share_id, kind, principal, role, added_by) VALUES ($1, $2, $3, $4, lower($5::text)) ON CONFLICT DO NOTHING RETURNING principal`,
+      [s.id, r.kind, r.principal, role, email]
+    )
+    if (!ins.rows.length) return { added: false }
+    await recordAdminAction(c, email, { action: 'share.recipient_add', target: `share:${s.id}`, details: { role, byRole: roleName(s.rank) } })
+    return { added: true }
+  })
+}
+
+export async function setRecipientRole(email: Ident, userToken: Ident, shareToken: string, kind: string, principal: string, role: ShareRole): Promise<{ kind: string; principal: string; role: ShareRole } | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const s = await writableRoster(c, email, shareToken, role, 'patch')
+    if (isRefusal(s)) return s
+    const r = await c.query(`UPDATE share_recipients SET role = $4 WHERE share_id = $1 AND kind = $2 AND principal = $3 RETURNING role`, [s.id, kind, principal, normalizeRoleFor({ kind: s.kind, artifactKind: s.artifactKind }, role)])
+    if (!r.rows.length) return refuse(404, 'recipient_not_found')
+    await recordAdminAction(c, email, { action: 'share.recipient_role', target: `share:${s.id}`, details: { role: r.rows[0].role, byRole: roleName(s.rank) } })
+    return { kind, principal, role: r.rows[0].role }
+  })
+}
+
+/** The owner removes anyone, a live manager anyone below the owner, a recipient only herself (leaving). */
+export async function removeRecipient(email: Ident, userToken: Ident, shareToken: string, kind: string, principal: string): Promise<{ removed: true } | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s) return refuse(404, 'share_not_found')
+    const self = kind === 'user' && principal === me(email)
+    const mayRemoveOthers = s.rank >= OWNER_RANK || (s.mode === 'live' && s.rank >= 3)
+    if (!self && !mayRemoveOthers) return refuse(403, s.mode === 'snapshot' ? 'not_owner' : 'role_not_allowed')
+    const exists = await c.query(`SELECT 1 FROM share_recipients WHERE share_id = $1 AND kind = $2 AND principal = $3`, [s.id, kind, principal])
+    if (!exists.rows.length) return refuse(404, 'recipient_not_found')
+    // audited BEFORE the delete: once her own row is gone she can no longer see the share the trail names
+    if (self && s.rank < OWNER_RANK) await recordAdminAction(c, email, { action: 'share.leave', target: `share:${s.id}`, details: {} })
+    else await recordAdminAction(c, email, { action: 'share.recipient_remove', target: `share:${s.id}`, details: { byRole: roleName(s.rank) } })
+    await c.query(`DELETE FROM share_recipients WHERE share_id = $1 AND kind = $2 AND principal = $3`, [s.id, kind, principal])
+    return { removed: true }
+  })
+}
+
+/** The id of a share the caller can see (hers, or one she is a valid recipient of), or null: names the share in a denial row. */
+export async function readShareId(email: Ident, userToken: Ident, shareToken: string): Promise<string | null> {
+  return withTx(email, userToken, async (c) => (await loadShare(c, email, shareToken))?.id ?? null)
+}
+
+/** The role-and-rank check of an add, before anybody is looked up in SCIM: ok, or the refusal the add itself would give. */
+export async function checkRecipientWrite(email: Ident, userToken: Ident, shareToken: string, role: unknown): Promise<{ ok: true } | Refusal> {
+  return withTx(email, userToken, async (c) => {
+    const s = await writableRoster(c, email, shareToken, role, 'add')
+    return isRefusal(s) ? s : { ok: true as const }
+  })
+}
+
+// ---- fork ---------------------------------------------------------------------------------------------------------
+
+export interface ForkDeps {
+  /** Copies one image file into the forker's own storage; the volume file of the share is never shared with the copy. */
+  copyImage: (token: Ident, email: Ident, file: { volumePath: string; contentType: string }) => Promise<{ volumePath: string; contentType: string }>
+}
+
+const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? MODELS[0])?.id ?? 'databricks-claude-sonnet-5-5'
+
+/**
+ * "Fazer minha cópia" (rank >= 1, both modes): a NEW personal chat the caller owns, with her own copy of the messages and artifacts of the
+ * share. Every row is hers (sent_by is stamped from her identity), tool calls keep their name, label and status and carry no payload,
+ * and the block ids are remapped to her artifacts. The share is untouched; the copy survives its revoke.
+ */
+export async function forkShare(email: Ident, userToken: Ident, shareToken: string, deps: ForkDeps): Promise<{ sessionId: string } | { artifact: { kind: ArtifactKind; id: string } } | Refusal> {
+  // the files are copied first, outside the transaction (a slow volume write must not hold a connection): the share is read, its images copied
+  const peek = await withTx(email, userToken, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s) return null
+    const policy = await readSharingPolicy(c)
+    return { s, policy, ok: readable(s, policy) }
+  })
+  if (!peek || !peek.ok) return refuse(404, 'share_not_found')
+  if (!peek.policy.allowCopy) return refuse(403, 'copy_disabled')
+  const snap = peek.s.snapshot
+  if (peek.s.mode !== 'snapshot' || !snap) return refuse(404, 'share_not_found') // live copies arrive with live mode
+  const copied = new Map<string, { volumePath: string; contentType: string } | null>()
+  for (const id of snap.images ?? []) {
+    const file = snap._imageFiles && Object.hasOwn(snap._imageFiles, id) ? snap._imageFiles[id] : null
+    if (!file) {
+      copied.set(id, null)
+      continue
+    }
+    try {
+      copied.set(id, await deps.copyImage(userToken, email, file))
+    } catch {
+      copied.set(id, null) // a copy without that image is better than no copy
+    }
+  }
+  return withTx(email, userToken, async (c) => {
+    const s = await loadShare(c, email, shareToken)
+    if (!s || !readable(s, await readSharingPolicy(c))) return refuse(404, 'share_not_found')
+    const sn = s.snapshot
+    if (s.mode !== 'snapshot' || !sn) return refuse(404, 'share_not_found')
+    const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, s.title.slice(0, TITLE_MAX), chatModel()])
+    const sid = String(created.rows[0].id)
+    const idMap = new Map<string, string>() // `${kind}:${oldId}` → new id
+    for (const a of sn.artifacts ?? []) {
+      const body = (a.body ?? {}) as Row
+      let nid: string | null = null
+      if (a.kind === 'deck') nid = await insertOwnedDeck(c, email, sid, a.title, body.slides ?? [], body.meta ?? {})
+      else if (a.kind === 'spreadsheet') nid = await insertOwnedSpreadsheet(c, email, sid, a.title, body.spec ?? {})
+      else if (a.kind === 'document') nid = await insertOwnedDocument(c, email, sid, a.title, body.markdown ?? '')
+      else if (a.kind === 'image') {
+        const file = copied.get(a.id)
+        if (file) nid = await insertOwnedImage(c, email, sid, { prompt: body.prompt, model: body.model, volumePath: file.volumePath, contentType: file.contentType })
+      }
+      if (nid) idMap.set(`${a.kind}:${a.id}`, nid)
+    }
+    const remap = (blocks: unknown): unknown => {
+      if (!Array.isArray(blocks)) return blocks ?? null
+      const out: unknown[] = []
+      for (const b of blocks) {
+        if (!b || typeof b !== 'object') {
+          out.push(b)
+          continue
+        }
+        const next: Row = { ...(b as Row) }
+        let dropped = false
+        for (const kind of ARTIFACT_KINDS) {
+          const field = BLOCK_ID[kind]
+          if (next[field] != null) {
+            const mapped = idMap.get(`${kind}:${String(next[field])}`)
+            if (mapped) next[field] = mapped
+            else dropped = true // an artifact that could not be copied: the block would point at someone else's row
+          }
+        }
+        if (!dropped) out.push(next)
+      }
+      return out.length ? out : null
+    }
+    for (const m of sn.messages ?? []) {
+      const row = await insertOwnedMessage(c, email, {
+        sessionId: sid,
+        role: m.role,
+        content: m.content,
+        blocks: remap(m.blocks),
+        sources: m.sources?.length ? m.sources : null,
+      })
+      if (m.toolCalls?.length) {
+        await insertOwnedToolCalls(c, email, row.id, m.toolCalls.map((t) => ({ name: t.name, label: t.label ?? undefined, args: {}, result: null, status: t.status ?? 'ok', durationMs: t.durationMs ?? undefined })))
+      }
+    }
+    await recordAdminAction(c, email, { action: 'share.fork', target: `share:${s.id}`, details: {} })
+    if (s.kind === 'artifact' && s.artifactKind && s.artifactId) {
+      const nid = idMap.get(`${s.artifactKind}:${s.artifactId}`)
+      if (nid) return { artifact: { kind: s.artifactKind, id: nid } }
+    }
+    return { sessionId: sid }
+  })
+}
+
+// kept for the route's image copy default
+export const newImagePath = (email: Ident, contentType: string): string => `${encodeURIComponent(String(email || 'anon'))}/${randomUUID()}.${(contentType.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png'}`

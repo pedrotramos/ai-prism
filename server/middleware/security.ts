@@ -258,6 +258,14 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/projects/:id/files/:fileId', 'default'),
   route('POST', '/api/projects/:id/sessions', 'default'),
   route('DELETE', '/api/projects/:id/sessions/:sessionId', 'default'),
+  // shares (ui-polish-r3 SH5): small JSON (a recipient list of up to 50, a role, an expiry, the acknowledged data-source keys)
+  route('POST', '/api/shares', 'default'),
+  route('PATCH', '/api/shares/:token', 'default'),
+  route('DELETE', '/api/shares/:token', 'default'),
+  route('POST', '/api/shares/:token/recipients', 'default'),
+  route('PATCH', '/api/shares/:token/recipients/:kind/:principal', 'default'),
+  route('DELETE', '/api/shares/:token/recipients/:kind/:principal', 'default'),
+  route('POST', '/api/shares/:token/fork', 'default'),
   // scheduled agents (W4-4d): a definition is ≤ 8000 + 4000 characters of text plus a few fields, well inside 1 MB
   route('POST', '/api/agents', 'default'),
   route('POST', '/api/agents/schedule-preview', 'default'),
