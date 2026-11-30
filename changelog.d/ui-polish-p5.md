@@ -13,3 +13,7 @@
   no modelo padrão do app (como os chats), em vez de falhar com `model_not_allowed`; a edição de decks atualiza o catálogo antes
   de resolver o modelo; e, se o administrador remover todos os padrões curados, o seletor cai para os curados restantes (geração
   anterior), nunca para um id removido. Remover o último modelo de chat do catálogo é recusado (409 `last_model`).
+
+- **Remover o último modelo de chat é seguro mesmo com dois administradores ao mesmo tempo.** A verificação "o catálogo ainda
+  oferece um modelo de chat" agora roda dentro da própria transação da remoção, sob um lock consultivo transacional que
+  serializa as remoções: de duas remoções simultâneas dos dois últimos modelos, uma conclui e a outra recebe 409 `last_model`.

@@ -31,8 +31,15 @@ async function serve() {
       if (authed(req).email === ADMIN) { authed(req).isAdmin = true; return next() }
       res.status(403).json({ error: 'admin_required', code: 'admin_required' })
     },
-    listModelOverrides: async () => overrides,
-    removeModelOverride: async (_e: string, _t: string, id: string, o: { hide: boolean }, a: { admin?: boolean }) => { calls.push({ fn: 'remove', id, hide: o.hide, admin: a.admin }) },
+    removeModelOverride: async (_e: string, _t: string, id: string, o: { hide: boolean; remainsOffered?: (after: Record<string, unknown>) => boolean }, a: { admin?: boolean }) => {
+      // what db.removeModelOverride does inside its transaction: apply the removal to the catalog, run the guard, refuse with last_model
+      if (o.remainsOffered) {
+        const after = { ...overrides }
+        if (o.hide) after[id] = { endpointId: id, enabled: false, removed: true }
+        else delete after[id]
+        if (!o.remainsOffered(after)) throw Object.assign(new Error('last_model'), { code: 'last_model' })
+      }
+      calls.push({ fn: 'remove', id, hide: o.hide, admin: a.admin }) },
     restoreModelOverride: async (_e: string, _t: string, id: string, o: { admin?: boolean }) => { calls.push({ fn: 'restore', id, admin: o.admin }) },
   }
   const app = express()

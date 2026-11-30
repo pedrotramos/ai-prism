@@ -41,7 +41,6 @@ interface ModelRouteDeps {
   appToken?: typeof appServiceToken
   fetchRates?: typeof fetchListRatesDetailed
   removeModelOverride?: typeof db_removeModelOverride
-  listModelOverrides?: typeof listModelOverrides
   restoreModelOverride?: typeof db_restoreModelOverride
 }
 
@@ -66,7 +65,6 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     appToken = appServiceToken,
     fetchRates = fetchListRatesDetailed,
     removeModelOverride = db_removeModelOverride,
-    listModelOverrides: listOverrides = listModelOverrides,
     restoreModelOverride = db_restoreModelOverride,
   } = deps
   // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
@@ -261,20 +259,15 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       const endpointId = decodeURIComponent((req.params.endpointId as string))
       const hide = MODELS.some((m) => m.id === endpointId)
       // The org always keeps a chat model: removing the last one the catalog offers is refused (409), so the picker is never
-      // empty and a removed id is never re-offered as a fallback.
+      // empty and a removed id is never re-offered as a fallback. The check runs in the removal's own transaction, under a lock
+      // (db.removeModelOverride), so concurrent removals cannot both pass it. An image model never counts toward the chat picker.
       const modality = MODELS.find((m) => m.id === endpointId)?.modality || deriveModality(endpointId)
-      if (modality !== 'image') {
-        const current = (await listOverrides(authed(req).email, authed(req).token)) as Record<string, any>
-        const after = { ...current }
-        if (hide) after[endpointId] = { ...after[endpointId], endpointId, enabled: false, removed: true }
-        else delete after[endpointId]
-        const offered = buildUserModels(after).filter((m) => m.id !== endpointId)
-        if (!offered.length) return res.status(409).json({ error: 'last_model', code: 'last_model' })
-      }
-      await removeModelOverride(authed(req).email, authed(req).token, endpointId, { hide }, { admin: authed(req).isAdmin === true })
+      const remainsOffered = modality === 'image' ? undefined : (after: Record<string, any>) => buildUserModels(after).length > 0
+      await removeModelOverride(authed(req).email, authed(req).token, endpointId, { hide, remainsOffered }, { admin: authed(req).isAdmin === true })
       invalidateUserModels()
       res.json({ ok: true, mode: hide ? 'hidden' : 'deleted' })
     } catch (e) {
+      if ((e as { code?: string }).code === 'last_model') return res.status(409).json({ error: 'last_model', code: 'last_model' })
       res.status(500).json({ error: (e as Error).message })
     }
   })

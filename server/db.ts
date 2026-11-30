@@ -1373,12 +1373,16 @@ export async function removeAppAdmin(userEmail: Ident, userToken: Ident, princip
 
 // ---- admin-curated model catalog overrides ------------------------------
 export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
-  return withTx(userEmail, userToken, async (c: DbClient) => {
+  return withTx(userEmail, userToken, (c: DbClient) => readModelOverrides(c))
+}
+
+async function readModelOverrides(c: DbClient) {
+  {
     const r = await c.query(
       `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, removed, updated_by, updated_at
          FROM model_catalog_overrides`
     )
-    const map: Record<string, unknown> = {}
+    const map: Record<string, any> = {}
     for (const x of r.rows) {
       map[x.endpoint_id] = {
         endpointId: x.endpoint_id,
@@ -1394,7 +1398,7 @@ export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
       }
     }
     return map
-  })
+  }
 }
 
 export async function upsertModelOverride(
@@ -1438,8 +1442,25 @@ export async function upsertModelOverride(
 // Removes a model from the catalog (admin only). A custom model (`hide: false`) loses its override row; a curated one
 // (`hide: true`) cannot be deleted, so it is kept as a hidden row (removed = true, enabled = false) that the catalog skips until
 // restoreModelOverride. Hiding is an upsert, so the table's admin-only policy refuses a non-admin with 42501 either way.
-export async function removeModelOverride(userEmail: Ident, userToken: Ident, endpointId: string, { hide }: { hide: boolean }, { admin = false }: { admin?: boolean } = {}) {
+//
+// `remainsOffered` is the "the org keeps a chat model" guard. It runs INSIDE the transaction, after a transaction-scoped advisory
+// lock that serializes every removal, on the catalog as it is under that lock (with this removal applied): two admins removing the
+// last two models at once cannot both pass it, the second one sees the first one's commit and is refused with code 'last_model'.
+export async function removeModelOverride(
+  userEmail: Ident,
+  userToken: Ident,
+  endpointId: string,
+  { hide, remainsOffered }: { hide: boolean; remainsOffered?: (after: Record<string, any>) => boolean },
+  { admin = false }: { admin?: boolean } = {}
+) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (remainsOffered) {
+      await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('ai_prism.model_catalog_overrides.remove', 0))`)
+      const after = await readModelOverrides(c)
+      if (hide) after[endpointId] = { ...after[endpointId], endpointId, enabled: false, removed: true }
+      else delete after[endpointId]
+      if (!remainsOffered(after)) throw Object.assign(new Error('last_model'), { code: 'last_model' })
+    }
     if (hide) {
       await c.query(
         `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
