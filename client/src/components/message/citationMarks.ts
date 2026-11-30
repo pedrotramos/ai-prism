@@ -73,7 +73,8 @@ export function splitMarks(text: string): MarkPart[] {
 // The hold-back follows the grammar of shared/citations (no fixed length): a tail is held while it is still a
 // prefix of a marker the parser would accept, however long (any number of ids, a value up to UNC_VALUE_MAX).
 // Anything that cannot become a marker (prose after `[[`) is shown at once.
-const LIVE_CITE_TAIL = /^\[\[[ \t]*(?:[Ss]\d{0,3}[ \t]*,?[ \t]*)*\]?$/
+// ids are joined by commas, as in CITE_RE: `[[S1S1` can never become a mark, so it is shown, not held
+const LIVE_CITE_TAIL = /^\[\[[ \t]*(?:(?:[Ss]\d+[ \t]*,[ \t]*)*(?:[Ss]\d*|[Ss]\d+[ \t]*\]?)?)$/
 const LIVE_UNC_TAIL = new RegExp(`^\\[\\[\\?(?:u\\d{0,2}(?:\\|[^\\]|\\n\`*_~<>\\\\]{0,${UNC_VALUE_MAX}}\\]?)?)?$`)
 const CANON_CITE_TAIL = /^\{\{(?:c(?:i(?:t(?:e(?::[\d,]*)?)?)?)?)?\}?$/
 const CANON_UNC_TAIL = new RegExp(`^\\{\\{(?:u(?:n(?:c(?::(?:u\\d{0,2}(?:\\|[^}|\\n]{0,${UNC_VALUE_MAX}}\\}?)?)?)?)?)?)?\\}?$`)
@@ -86,11 +87,11 @@ const isMarkerPrefix = (tail: string): boolean =>
  * so the reader never sees raw syntax. A tail inside open code is code and stays.
  */
 export function holdBackPartialMark(text: string): string {
-  if (!text || (!text.endsWith('[') && !text.includes('[[') && !text.includes('{{'))) return text
+  if (!text || (!text.endsWith('[') && !text.endsWith('{') && !text.includes('[[') && !text.includes('{{'))) return text
   let start = -1
   const live = text.lastIndexOf('[[')
   if (live !== -1 && isMarkerPrefix(text.slice(live))) start = live
-  else if (text.endsWith('[') && !text.endsWith('[[')) start = text.length - 1
+  else if ((text.endsWith('[') && !text.endsWith('[[')) || (text.endsWith('{') && !text.endsWith('{{'))) start = text.length - 1
   if (start < 0) {
     const canon = text.lastIndexOf('{{')
     if (canon !== -1 && isMarkerPrefix(text.slice(canon))) start = canon
