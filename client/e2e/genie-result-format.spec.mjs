@@ -27,6 +27,8 @@ const RESULT = [
   '',
   '<script>window.__pwned = 1</script><img src=x onerror="window.__pwned = 2">',
   '',
+  '<widget-card onclick="window.__pwned = 3">card text</widget-card> <details><summary>Title</details></summary>',
+  '',
   '| region | total |',
   '|---|---|',
   '| north | 10 |',
@@ -59,13 +61,19 @@ test('expanded Genie result renders collapsibles, not literal tags', async ({ br
   await expect(outer.locator('> summary')).toHaveText("Genie's reasoning")
   await outer.locator('> summary').click()
   await expect(outer).toHaveJSProperty('open', true)
-  await expect(row.locator('details.result-details')).toHaveCount(2)
+  await expect(row.locator('details.result-details')).toHaveCount(3)
   await row.locator('details.result-details').nth(1).locator('> summary').click()
   await expect(row.getByText('first item')).toBeVisible()
   await expect(row.locator('.table-scroll')).toContainText('north')
   if (shot) await page.screenshot({ path: `${shot}-expanded.png` })
+  // keyboard: Enter on a summary toggles it
+  const last = row.locator('details.result-details').last()
+  await last.locator('> summary').focus()
+  const was = await last.evaluate((d) => d.open)
+  await page.keyboard.press('Enter')
+  expect(await last.evaluate((d) => d.open)).toBe(!was)
   const text = await row.innerText()
-  for (const bad of ['<details>', '<summary>', '</details>', '<!--', '<script', 'onerror']) expect(text).not.toContain(bad)
+  for (const bad of ['<details>', '<summary>', '</details>', '<!--', '<script', 'onerror', 'widget-card', 'onclick']) expect(text).not.toContain(bad)
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
   expect(errors).toEqual([])
   await ctx.close()

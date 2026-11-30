@@ -660,15 +660,15 @@
 
 /* ---------- Tool results: <details>/<summary> as native collapsibles ---------- */
 .prose-chat .result-details {
-  margin: 0.5em 0;
+  margin: var(--space-2) 0;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-control);
 }
 .prose-chat .result-details > summary {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.625rem;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
   cursor: pointer;
   list-style: none;
   color: var(--muted);
@@ -681,5 +681,5 @@
   transform: rotate(90deg);
 }
 .prose-chat .result-details-body {
-  padding: 0 0.625rem 0.5rem;
+  padding: 0 var(--space-3) var(--space-2);
 }

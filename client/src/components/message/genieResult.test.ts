@@ -51,7 +51,7 @@ test('attributes on details/summary are dropped', () => {
 
 test('known HTML tags are removed (text stays); non-HTML angle text stays literal', () => {
   const tree = parseToolResult('<foo-bar>x</foo-bar> and List<String> and <b>bold</b>')
-  assert.deepEqual(tree, [md('<foo-bar>x</foo-bar> and List<String> and bold')])
+  assert.deepEqual(tree, [md('x and List<String> and bold')])
 })
 
 test('code is left alone', () => {
@@ -98,4 +98,8 @@ test('deeply nested details do not nest without bound', () => {
     cur = (cur as { children: unknown[] }).children[0]
   }
   assert.ok(depth <= 16, `depth ${depth}`)
+})
+
+test('an unclosed script swallows the rest instead of showing as text', () => {
+  assert.deepEqual(parseToolResult('ok <script>alert(1)'), [md('ok')])
 })
