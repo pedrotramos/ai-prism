@@ -68,3 +68,34 @@ test('unclosed details close at the end; a stray close tag is ignored', () => {
 test('non-strings give an empty tree', () => {
   assert.deepEqual(parseToolResult(null), [])
 })
+
+// Operation counts, not wall time: `stats.scanned` is the number of characters
+// the parser's searches walked. Linear parsing keeps it within a small constant
+// of the input length and doubling the input about doubles it.
+const scannedFor = (unit: string, n: number): number => {
+  const stats = { scanned: 0 }
+  parseToolResult(unit.repeat(n), stats)
+  return stats.scanned
+}
+
+for (const unit of ['<a', '<!--', '<script', '`a', '<details><summary>', '<a x="1" <a ']) {
+  test(`parsing ${JSON.stringify(unit)} repeated is linear in operations`, () => {
+    const n = 4096
+    const s1 = scannedFor(unit, n)
+    const s2 = scannedFor(unit, 2 * n)
+    assert.ok(s1 > 0 || unit === '<details><summary>', 'the counter is wired')
+    assert.ok(s2 <= 2.5 * Math.max(s1, 1), `doubling ${unit}: ${s1} -> ${s2}`)
+    assert.ok(s2 <= 8 * unit.length * n, `${s2} scanned for ${unit.length * 2 * n} chars`)
+  })
+}
+
+test('deeply nested details do not nest without bound', () => {
+  const tree = parseToolResult('<details><summary>s</summary>'.repeat(5000) + 'x' + '</details>'.repeat(5000))
+  let depth = 0
+  let cur: unknown = tree[0]
+  while (cur && (cur as { type: string }).type === 'details') {
+    depth++
+    cur = (cur as { children: unknown[] }).children[0]
+  }
+  assert.ok(depth <= 16, `depth ${depth}`)
+})
