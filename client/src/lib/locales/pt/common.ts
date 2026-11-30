@@ -89,6 +89,8 @@ const catalog: Record<keyof typeof en, string> = {
   'tools.webSearchDesc': 'Consulta informações atuais na web pública e cita as páginas',
   'tools.webSearchDisable': 'Desabilitar Busca na web',
   'tools.webSearchEnable': 'Habilitar Busca na web',
+  'tools.webSearchUnavailable': "A Busca na web está indisponível no momento",
+  'tools.webSearchUnavailableDesc': "O motor de busca selecionado não está respondendo. Ele é verificado de novo automaticamente; fale com um admin se persistir.",
   'tools.noToolCalling': 'Este modelo não suporta tool calling.',
   'tools.addHeading': 'Adicionar tools',
   'tools.catGenieSpaces': 'Genie Agents',
