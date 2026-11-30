@@ -223,7 +223,7 @@ test('0017 + 0018 together: down to 16 reverts both (newest first) and up re-app
     const { migrateDown, migrateUp } = await import('./db/migrate.ts')
     const up = await snapshot(h.raw)
     const d = await migrateDown(h.raw, { to: 16, log: quiet })
-    assert.deepEqual(d.reverted, [18, 17])
+    assert.deepEqual(d.reverted.filter((v: number) => v <= 18), [18, 17]) // later migrations (0021+) revert first
     const reference = await open(migrationsUpTo(16))
     try {
       assert.deepEqual(await snapshot(h.raw), await snapshot(reference.raw), 'the schema equals a database at 0016')
@@ -231,7 +231,7 @@ test('0017 + 0018 together: down to 16 reverts both (newest first) and up re-app
       await reference.close()
     }
     const u = await migrateUp(h.raw, { log: quiet })
-    assert.deepEqual(u.applied, [17, 18])
+    assert.deepEqual(u.applied.filter((v: number) => v <= 18), [17, 18])
     assert.deepEqual(await snapshot(h.raw), up)
   } finally {
     await h.close()
