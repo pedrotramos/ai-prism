@@ -311,13 +311,14 @@ export interface LoadedShare {
 }
 
 /** The share behind `shareToken` as the caller sees it (row-level security: hers, or one she is a valid recipient of), or null. */
-export async function loadShare(c: DbClient, email: Ident, shareToken: string): Promise<LoadedShare | null> {
+export async function loadShare(c: DbClient, email: Ident, shareToken: string, { snapshot = false }: { snapshot?: boolean } = {}): Promise<LoadedShare | null> {
   const r = await c.query(
-    `SELECT s.id, s.token, s.mode, s.kind, s.session_id, s.artifact_kind, s.artifact_id, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at, s.snapshot,
+    `SELECT s.id, s.token, s.mode, s.kind, s.session_id, s.artifact_kind, s.artifact_id, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at,
+            CASE WHEN $3::boolean THEN s.snapshot END AS snapshot,
             CASE WHEN s.created_by = lower($2::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 0) END AS rank,
             (s.revoked_at IS NULL AND s.expires_at > now()) AS live_window
        FROM shares s WHERE s.token = $1`,
-    [shareToken, email]
+    [shareToken, email, snapshot]
   )
   const x = r.rows[0]
   if (!x || !Number(x.rank)) return null
@@ -350,7 +351,7 @@ const roleName = (rank: number): ShareRole | 'owner' => (rank >= OWNER_RANK ? 'o
 /** GET /api/shares/:token: the share as its recipient (or its owner) opens it, or null for every way of not being able to. */
 export async function readShare(email: Ident, token: Ident, shareToken: string) {
   return withTx(email, token, async (c) => {
-    const s = await loadShare(c, email, shareToken)
+    const s = await loadShare(c, email, shareToken, { snapshot: true })
     if (!s) return null
     if (!readable(s, await readSharingPolicy(c))) return null
     if (s.mode === 'snapshot') {
@@ -371,7 +372,7 @@ export async function readShare(email: Ident, token: Ident, shareToken: string) 
 /** The volume file of an image a snapshot lists, for a reader who may read the share; null for everything else. */
 export async function readShareImage(email: Ident, token: Ident, shareToken: string, imageId: string, fileOf: (snapshot: unknown, id: string) => { volumePath: string; contentType: string } | null) {
   return withTx(email, token, async (c) => {
-    const s = await loadShare(c, email, shareToken)
+    const s = await loadShare(c, email, shareToken, { snapshot: true })
     if (!s || s.mode !== 'snapshot' || !readable(s, await readSharingPolicy(c))) return null
     return fileOf(s.snapshot, imageId)
   })
@@ -579,7 +580,7 @@ const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? M
 export async function forkShare(email: Ident, userToken: Ident, shareToken: string, deps: ForkDeps): Promise<{ sessionId: string } | { artifact: { kind: ArtifactKind; id: string } } | Refusal> {
   // the files are copied first, outside the transaction (a slow volume write must not hold a connection): the share is read, its images copied
   const peek = await withTx(email, userToken, async (c) => {
-    const s = await loadShare(c, email, shareToken)
+    const s = await loadShare(c, email, shareToken, { snapshot: true })
     if (!s) return null
     const policy = await readSharingPolicy(c)
     return { s, policy, ok: readable(s, policy) }
@@ -602,7 +603,7 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
     }
   }
   return withTx(email, userToken, async (c) => {
-    const s = await loadShare(c, email, shareToken)
+    const s = await loadShare(c, email, shareToken, { snapshot: true })
     if (!s || !readable(s, await readSharingPolicy(c))) return refuse(404, 'share_not_found')
     const sn = s.snapshot
     if (s.mode !== 'snapshot' || !sn) return refuse(404, 'share_not_found')
