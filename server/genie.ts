@@ -36,7 +36,8 @@ interface GenieOneState {
 }
 interface GenieApiResponse {
   message?: string
-  error?: string
+  // the HTTP error body carries a string; a FAILED message carries { type, error } (type: EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION, ...)
+  error?: string | { type?: string; error?: string; message?: string }
   spaces?: GenieSpace[]
   next_page_token?: string | null
   conversation_id?: string
@@ -63,8 +64,10 @@ async function apiFetch(path: string, opts: RequestInit, token: string): Promise
   })
   const json: GenieApiResponse = await res.json().catch(() => ({}))
   if (!res.ok) {
-    const msg = json?.message || json?.error || `HTTP ${res.status}`
-    throw new Error(`Genie API: ${msg}`)
+    const raw = json?.error
+    const msg = json?.message || (typeof raw === 'string' ? raw : raw?.error || raw?.message) || `HTTP ${res.status}`
+    // `status` lets the seeded ask tell a refused question (4xx) from an outage (SH2)
+    throw Object.assign(new Error(`Genie API: ${msg}`), { status: res.status })
   }
   return json
 }
@@ -227,7 +230,8 @@ export async function askGenie(
 
   const msg = await pollMessage(token, spaceId, convId, messageId, Date.now() + GENIE_DEADLINE_MS, onProgress)
   if (msg.status !== 'COMPLETED') {
-    throw new Error(`Genie não conseguiu responder (status: ${msg.status}).`)
+    const errorType = typeof msg.error === 'object' ? msg.error?.type : undefined
+    throw Object.assign(new Error(`Genie não conseguiu responder (status: ${msg.status}).`), errorType ? { errorType } : {})
   }
 
   const texts: string[] = []

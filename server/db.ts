@@ -4,6 +4,7 @@ import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
+  hasPriorGenieUse as hasOwnedPriorGenieUse,
   insertOwnedDeck,
   insertOwnedDocument,
   insertOwnedImage,
@@ -114,9 +115,45 @@ export async function getGenieConversationId(userEmail: Ident, userToken: Ident,
   return withTx(userEmail, userToken, async (c: DbClient) => getOwnedGenieConversationId(c, userEmail, sessionId, spaceId))
 }
 
-export async function setGenieConversationId(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, conversationId: string) {
+export async function setGenieConversationId(
+  userEmail: Ident,
+  userToken: Ident,
+  sessionId: Id,
+  spaceId: string,
+  conversationId: string,
+  seed?: { source: string; chars: number } | null
+) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
-    await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId)
+    await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId, seed)
+  })
+}
+
+// SH2 (the Genie context seed): did the chat already use Genie, and the thread the seed may be built from.
+export async function hasPriorGenieUse(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => hasOwnedPriorGenieUse(c, userEmail, sessionId))
+}
+
+/**
+ * The thread as the Genie seed may see it: role, content, blocks (for the labels) and the author, nothing else. No tool call, no
+ * chart candidates, no sources, no reasoning, no attachments are selected or returned. A message with no author (before 0009) is
+ * the chat creator's. A chat the caller may not use reads empty.
+ */
+export async function listSeedThread(userEmail: Ident, userToken: Ident, sessionId: Id) {
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(
+      `SELECT m.id, m.role, m.content, m.blocks, m.variant_group, m.active, m.sent_by, s.user_email AS session_owner
+         FROM chat_messages m
+         JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
+        WHERE m.session_id = $1 AND m.active ORDER BY COALESCE(m.variant_group, m.id) ASC, m.id ASC`,
+      [sessionId, userEmail]
+    )
+    return r.rows.map((x: Row) => ({
+      id: String(x.id),
+      role: x.role,
+      content: x.content,
+      blocks: x.blocks || null,
+      sent_by: String(x.sent_by ?? x.session_owner).trim().toLowerCase(),
+    }))
   })
 }
 
@@ -745,7 +782,7 @@ export async function listCompactions(userEmail: Ident, userToken: Ident, sessio
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `SELECT k.id, k.upto_message_id, k.content, k.model, k.auto, k.messages, k.tokens_before,
-              k.tokens_after, k.instructions, k.prompt_tokens, k.completion_tokens, k.created_at
+              k.tokens_after, k.instructions, k.prompt_tokens, k.completion_tokens, k.created_at, k.payload_free
        FROM chat_compactions k
        JOIN chat_sessions s ON s.id = k.session_id AND ${sessionAccessSql('s', '$2')}
        WHERE k.session_id = $1
@@ -769,6 +806,7 @@ export async function listCompactions(userEmail: Ident, userToken: Ident, sessio
       promptTokens: x.prompt_tokens,
       completionTokens: x.completion_tokens,
       created_at: x.created_at,
+      payloadFree: x.payload_free === true,
     }))
   })
 }

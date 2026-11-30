@@ -14,6 +14,7 @@ import { execStatement, warehouseId } from './warehouse.ts'
 import { withToolSpan } from './telemetry.ts'
 import { askGenie, askGenieOne } from './genie.ts'
 import { getGenieConversationId, setGenieConversationId } from './db.ts'
+import { askGenieSeeded } from './genieSeed.ts'
 import { chartCandidatesFromRows } from './analysis.ts'
 import { listMcpServerCached, callMcpTool } from './mcpClient.ts'
 import { fetchUiResource, isModelVisible, toolUiMeta, uiHostsFromEnv, MCP_APPS_LIMITS } from './mcpApps.ts'
@@ -1043,19 +1044,18 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     const { spaceId, title } = resolver.ref
     const { sessionId, email, onProgress } = ctx
     const existingConvId = sessionId ? await getGenieConversationId(email, token, sessionId, spaceId) : null
-    const { conversationId, resultText, queryRows } = await askGenie(
-      token,
-      spaceId,
-      args.question || '',
-      existingConvId,
-      onProgress
-    )
+    // a conversation that starts now in a chat that already used Genie gets a short context with the question (SH2); one that exists never does
+    const { value: asked, seed } = await askGenieSeeded({
+      email: email as string, token, sessionId, spaceId, lang: ctx.lang, signal: ctx.signal, question: args.question || '', existingConvId,
+      ask: (message) => askGenie(token, spaceId, message, existingConvId, onProgress),
+    })
+    const { conversationId, resultText, queryRows } = asked
     // a cancelled turn records nothing, not even the Genie conversation to continue
     if (sessionId && conversationId !== existingConvId && !ctx.signal?.aborted) {
-      await setGenieConversationId(email, token, sessionId, spaceId, conversationId)
+      await setGenieConversationId(email, token, sessionId, spaceId, conversationId, seed)
     }
     const chartCandidates = queryRows.length >= 2 ? chartCandidatesFromRows(title, queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title, resultText, rowCount: queryRows.length }) }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title, resultText, rowCount: queryRows.length }), ...(seed?.text ? { contextSeed: seed.text } : {}) }
   }
 
   if (resolver.kind === 'genie-one') {
@@ -1063,20 +1063,19 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     const existingConvId = sessionId
       ? await getGenieConversationId(email, token, sessionId, GENIE_ONE_SPACE_ID)
       : null
-    const { conversationId, resultText, queryRows } = await askGenieOne(
-      token,
-      args.question || '',
-      existingConvId,
-      onProgress
-    )
+    const { value: asked, seed } = await askGenieSeeded({
+      email: email as string, token, sessionId, spaceId: GENIE_ONE_SPACE_ID, lang: ctx.lang, signal: ctx.signal, question: args.question || '', existingConvId,
+      ask: (message) => askGenieOne(token, message, existingConvId, onProgress),
+    })
+    const { conversationId, resultText, queryRows } = asked
     if (sessionId && conversationId !== existingConvId && !ctx.signal?.aborted) {
-      await setGenieConversationId(email, token, sessionId, GENIE_ONE_SPACE_ID, conversationId)
+      await setGenieConversationId(email, token, sessionId, GENIE_ONE_SPACE_ID, conversationId, seed)
     }
     // Genie One returns tabular results as a markdown table inside resultText;
     // askGenieOne recovers it as rows so we can build the same deterministic
     // chart candidates a per-space Genie query or a spreadsheet upload would.
     const chartCandidates = queryRows?.length >= 2 ? chartCandidatesFromRows('Genie One', queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }) }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }), ...(seed?.text ? { contextSeed: seed.text } : {}) }
   }
 
   if (resolver.kind === 'vector-search') {

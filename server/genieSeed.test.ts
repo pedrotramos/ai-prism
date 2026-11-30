@@ -186,7 +186,8 @@ test('genieSeed: the auxiliary call uses the viewer\'s token, genie_seed as usag
   assert.ok(c.opts.signal instanceof AbortSignal, 'a 3 s budget')
   const sent = JSON.stringify(c.messages)
   for (const k of CANARIES) assert.ok(!sent.includes(k), `${k} was sent to the model`)
-  assert.match(sent, /Agora só o Sul/)
+  assert.match(sent, /Vendas por região em 2024/)
+  assert.doesNotMatch(sent, /Agora só o Sul/, 'the turn\'s own prompt is the question, not history')
   assert.match(c.messages[0].content, /1[.,]?200/, 'the prompt states the cap')
 })
 

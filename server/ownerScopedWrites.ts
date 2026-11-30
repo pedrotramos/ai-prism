@@ -150,7 +150,15 @@ export async function setOwnedSkillEmbedding(client: Queryable, userEmail: unkno
  */
 
 /** Grava a conversa Genie do chamador (sem a sessão, nada). Retorna as linhas gravadas. */
-export async function setOwnedGenieConversation(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, conversationId: unknown): Promise<number> {
+export async function setOwnedGenieConversation(
+  client: Queryable,
+  userEmail: unknown,
+  sessionId: unknown,
+  spaceId: unknown,
+  conversationId: unknown,
+  // SH2: what the context seed sent, recorded ONCE with the row it started (an update or a legacy row never takes it)
+  seed?: { source?: unknown; chars?: unknown } | null
+): Promise<number> {
   // 1) a linha do próprio chamador
   const own = await client.query(
     `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW()
@@ -169,13 +177,27 @@ export async function setOwnedGenieConversation(client: Queryable, userEmail: un
   if (legacy.rowCount) return legacy.rowCount
   // 3) a primeira conversa deste usuário neste space (uma corrida com outra chamada dele cai no ON CONFLICT)
   const result = await client.query(
-    `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email)
-     SELECT s.id, $2, $4, lower($3::text) FROM chat_sessions s
+    `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email, seed_source, seed_chars)
+     SELECT s.id, $2, $4, lower($3::text), $5, $6 FROM chat_sessions s
       WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
      ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE SET conversation_id = $4, updated_at = NOW()`,
-    [sessionId, spaceId, userEmail, conversationId]
+    [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null]
   )
   return result.rowCount || 0
+}
+
+/** Did the chat already use Genie (a completed `genie__*` or `ask_genie_one` call), by anyone, in any space? Only for a chat the caller may use. */
+export async function hasPriorGenieUse(client: Queryable, userEmail: unknown, sessionId: unknown): Promise<boolean> {
+  const r = await client.query(
+    `SELECT EXISTS (
+       SELECT 1 FROM chat_tool_calls t
+         JOIN chat_messages m ON m.id = t.message_id
+         JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
+        WHERE m.session_id = $1 AND t.status = 'ok' AND (left(t.tool_name, 7) = 'genie__' OR t.tool_name = 'ask_genie_one')
+     ) AS used`,
+    [sessionId, userEmail]
+  )
+  return r.rows[0]?.used === true
 }
 
 export async function getOwnedGenieConversationId(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown): Promise<string | null> {
