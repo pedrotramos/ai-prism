@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as Icon from './Icons.tsx'
+import UcSkillsAdminCard from './UcSkillsAdminCard.tsx'
 import { getJSON, postJSON, putJSON, del, postForm } from '../api.ts'
 import { useT } from '../lib/i18n.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
@@ -229,6 +230,8 @@ export default function SkillsTab({ open, isAdmin, onCreateWithClaude }: SkillsT
           </div>
         ))}
       </div>
+
+      {isAdmin && <UcSkillsAdminCard open={open} />}
 
       {editor && (
         <SkillEditorModal

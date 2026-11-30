@@ -371,6 +371,9 @@ resources:
                                       #   (/ai-gateway/mcp-services/<catalog>.<schema>.<service>).
         - mcp.external                # (legado) proxy /api/2.0/mcp/external/<connection>
         - files.files                 # UC Volume read/write for generated images (Files API)
+        - files                       # UC skills: list /Skills/<catalog>/<schema>/ and read SKILL.md through the Files API with the
+                                      #   user's own token (current scope name; the UC skills metadata API accepts no OBO scope,
+                                      #   measured in the S0 spike). Each user re-consents once after this lands.
       resources:
         - name: sql-warehouse
           sql_warehouse:
