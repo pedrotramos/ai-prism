@@ -103,3 +103,16 @@ test('admin: when the source cannot be listed, the pinned release is still liste
   await expect(pinned.getByRole('button', { name: 'Remove release' })).toBeVisible()
   await ctx.close()
 })
+
+test('admin: an active pinned release remains manageable after its source is removed from configured sources', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await page.unroute('**/api/admin/uc-skills')
+  await page.route('**/api/admin/uc-skills', (r) => r.fulfill({ json: { sources: [], releases: [release()], probes: {} } }))
+  const dialog = await openSkills(page, baseURL)
+  const region = dialog.getByRole('region', { name: 'Unity Catalog skills' })
+  const pinned = region.getByRole('listitem').filter({ hasText: 'sales-review' })
+  await expect(pinned).toBeVisible()
+  await expect(pinned.getByText('Source unavailable')).toBeVisible()
+  await expect(pinned.getByRole('button', { name: 'Remove release' })).toBeVisible()
+  await ctx.close()
+})
