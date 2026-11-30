@@ -299,7 +299,7 @@ test('every admin mutation route is classified for the audit trail (a new one fa
   }
   // the six families of the design row, plus settings, each name at least one route
   const actions = Object.values(audit.ADMIN_MUTATION_ROUTES).flat().filter(Boolean)
-  for (const family of ['admins.', 'mcp_catalog.', 'tool_policy.', 'template.', 'model_endpoints.', 'settings.']) {
+  for (const family of ['admins.', 'mcp_catalog.', 'tool_policy.', 'template.', 'model_endpoints.', 'settings.', 'uc_skill.', 'uc_skills.']) {
     assert.ok(actions.some((a) => a.startsWith(family)), `no route audits ${family}*`)
   }
   assert.equal(audit.ADMIN_MUTATION_ROUTES['POST /api/admin/mcp-catalog/inspect'], null, 'inspect is read-only (no audit)')
