@@ -459,7 +459,8 @@ export async function searchExternalMcpConnections(
     .filter((e) => !e.hidden)
     .map((e): SearchItem => ({ kind: 'mcp-external', connectionName: e.connectionName, displayName: e.displayName, comment: e.comment }))
   const byName = normalizeServiceName(query)
-  if (byName && !all.some((e) => e.connectionName === byName)) {
+  // the managed web search is the native engine's backend, never a connectable MCP (not even typed by name)
+  if (byName && byName !== MANAGED_WEB_SEARCH_SERVICE && !all.some((e) => e.connectionName === byName)) {
     const admission = await admitMcpConnection(token, userEmail, byName, { catalog: all, classify: deps.classify })
     const candidate: SearchItem = { kind: 'mcp-external', connectionName: byName, comment: 'MCP Service do catálogo (conectar por nome).' }
     if (!admission.ok) {
@@ -496,7 +497,7 @@ export async function listMcpServicesViaSp(): Promise<{ connectionName: string; 
       const d = await res.json()
       for (const s of d.mcp_services || []) {
         const name = normalizeServiceName(s.name)
-        if (name) items.push({ connectionName: name, comment: s.comment || '' })
+        if (name && name !== MANAGED_WEB_SEARCH_SERVICE) items.push({ connectionName: name, comment: s.comment || '' })
       }
       pageToken = d.next_page_token || ''
       if (!pageToken) break

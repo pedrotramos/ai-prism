@@ -144,3 +144,19 @@ test('PUT engine: non-admin 403 and nothing written; unknown service or bad body
     assert.deepEqual(s.state.writes, [])
   } finally { await s.close() }
 })
+
+test('webSearchForTurn flags `unavailable` only for a cached, unexpired failure of a configured candidate', () => {
+  resetAvailability()
+  const env = engineEnv(TAVILY, {})
+  const cand = resolveWebSearchBackend(env).chain[0]!
+  markCandidate('u@x.com', cand, 'down', { code: 'unavailable' })
+  const d = webSearchForTurn({ email: 'u@x.com', env })
+  assert.equal(d.registered, false)
+  assert.equal(d.unavailable, true)
+  // never probed, policy off, or kill-switch: no notice
+  resetAvailability()
+  assert.equal(webSearchForTurn({ email: 'u@x.com', env: {} }).unavailable, false)
+  markCandidate('u@x.com', cand, 'down', { code: 'unavailable' })
+  assert.equal(webSearchForTurn({ email: 'u@x.com', env, toolPolicy: { 'web-search': false } }).unavailable, false)
+  assert.equal(webSearchForTurn({ email: 'u@x.com', env: { ...env, WEB_SEARCH_DISABLED: '1' } }).unavailable, false)
+})

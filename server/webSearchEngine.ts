@@ -23,12 +23,14 @@ export interface WebSearchEngineDeps {
 
 export function createWebSearchEngine({ read, now = Date.now, ttlMs = TTL_MS }: WebSearchEngineDeps) {
   let cache: { value: string; ts: number } | null = null
+  let gen = 0 // bumped by invalidate(): a read that started before it never writes the cache
   return {
     async current(email: string, token: string | null): Promise<string> {
       if (cache && now() - cache.ts < ttlMs) return cache.value
+      const myGen = gen
       try {
         const value = (await read(email, token)) || NATIVE_ENGINE
-        cache = { value, ts: now() }
+        if (myGen === gen) cache = { value, ts: now() }
         return value
       } catch {
         return cache?.value || NATIVE_ENGINE
@@ -39,6 +41,7 @@ export function createWebSearchEngine({ read, now = Date.now, ttlMs = TTL_MS }: 
       return engineEnv(await this.current(email, token), base)
     },
     invalidate(): void {
+      gen++
       cache = null
     },
   }

@@ -138,10 +138,13 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       const policy = await getToolPolicy(authed(req).email, authed(req).token).catch(() => ({}))
       // whether this user's turns can offer web search right now (cached state, never awaits a probe): the tools menu lists it only then
       let webSearch = false
+      let webSearchUnavailable = false
       try {
-        webSearch = webSearchForTurn({ token: authed(req).token, email: authed(req).email, toolPolicy: policy, env: wsEnv }).registered
+        const ws = webSearchForTurn({ token: authed(req).token, email: authed(req).email, toolPolicy: policy, env: wsEnv })
+        webSearch = ws.registered
+        webSearchUnavailable = !!ws.unavailable
       } catch { /* unavailable */ }
-      res.json({ policy, keys: TOOL_GROUP_KEYS, webSearch })
+      res.json({ policy, keys: TOOL_GROUP_KEYS, webSearch, ...(webSearchUnavailable ? { webSearchUnavailable: true } : {}) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
