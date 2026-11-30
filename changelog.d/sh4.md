@@ -6,8 +6,9 @@
   e a edição com IA dizem em qual revisão se basearam; uma base antiga responde 409 `spreadsheet_conflict` /
   `document_conflict` com a versão atual, e uma segunda edição com IA simultânea responde 409
   `spreadsheet_busy` / `document_busy` antes de qualquer chamada ao modelo (a reserva dura 120 s, como nos
-  decks). Os estúdios mostram o diálogo "foi alterado em outro lugar" (recarregar a versão salva ou manter a
-  minha e sobrescrever) e o aviso de edição em andamento, em pt-BR, en e es. Abas abertas antes do deploy
+  decks). Os estúdios mostram o diálogo "foi alterado em outro lugar" (recarregar a versão salva; "manter a minha e
+  sobrescrever" só aparece para uma edição manual salva, nunca para uma prévia de IA feita sobre a versão antiga)
+  e o aviso de edição em andamento, em pt-BR, en e es. Abas abertas antes do deploy
   continuam salvando (sem revisão base, só com um aviso no log).
 - **Quem editou por último fica registrado.** Decks, planilhas e documentos guardam `updated_by` (o e-mail de
   quem gravou) a cada escrita. Migração `0021_artifact_concurrency` (só DDL, com down): colunas `revision`,
