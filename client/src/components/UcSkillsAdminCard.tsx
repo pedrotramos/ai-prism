@@ -160,9 +160,10 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
 
   if (sources === null) return null
 
-  // Active pinned releases whose source is no longer in the configured list (removing a source with pins is refused by the
-  // server, so this is the leftover of an older list or a concurrent edit). They keep steering the model, so they are always
-  // listed, grouped by source, with the remove action.
+  // Active pinned releases whose source is no longer in the configured list. Removing a source succeeds even while it has
+  // pins, so this is a normal state: the pinned copy keeps steering the model until the admin withdraws it. These pins stay
+  // visible, grouped by source under "source removed from the configuration", with the remove-release action (which never
+  // needs the source).
   const removedGroups = new Map<string, PinnedRelease[]>()
   for (const p of pinned) {
     if (p.status === 'unreleased' || sources.includes(p.source)) continue
