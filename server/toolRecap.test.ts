@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildToolRecap, appendToolRecap, TOOL_RECAP_TURN_MAX_CHARS } from './toolRecap.ts'
+import { buildToolRecap, appendToolRecap, buildHiddenPayloadNotice, appendHiddenPayloadNotice, TOOL_RECAP_TURN_MAX_CHARS } from './toolRecap.ts'
 
 const call = (over = {}) => ({
   id: 'c1',
@@ -68,7 +68,21 @@ test('appendToolRecap keeps the assistant text and adds the record after it', ()
 test('D84: a tool call of another member (payloadHidden) is recapped as unavailable, not as "no recorded result"', () => {
   const recap = buildToolRecap([{ id: 'c1', name: 'genie__x', label: 'Vendas', args: null, result: null, status: 'ok', payloadHidden: true }], 'm1')
   assert.match(recap, /genie__x \(Vendas\) \[ok\]/)
-  assert.match(recap, /another member of this chat/)
+  assert.match(recap, /another participant of this chat/)
   assert.ok(!recap.includes('no recorded result'))
   assert.ok(!recap.includes('args:'))
+})
+
+test('D84: the hidden-payload notice is built without TOOL_RECAP: only calls of another participant, never a payload', () => {
+  const calls = [
+    { id: 'a', name: 'genie__x', label: 'Vendas', args: null, result: null, status: 'ok', payloadHidden: true },
+    { id: 'b', name: 'genie__y', label: 'Mine', args: { q: 'MINE-ARG' }, result: 'MINE-RESULT', status: 'ok' },
+  ]
+  const notice = buildHiddenPayloadNotice(calls)
+  assert.match(notice, /genie__x \(Vendas\)/)
+  assert.match(notice, /another participant of this chat/)
+  assert.ok(!notice.includes('genie__y') && !notice.includes('MINE-'))
+  assert.equal(buildHiddenPayloadNotice([calls[1]!]), '')
+  assert.equal(appendHiddenPayloadNotice('texto', 'user', calls), 'texto')
+  assert.match(appendHiddenPayloadNotice('texto', 'assistant', calls) as string, /^texto\n\n---/)
 })

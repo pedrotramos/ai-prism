@@ -13,12 +13,14 @@
 --      written once.
 --   3. The Artifacts-tab indexes: (user_email, updated_at DESC) on decks, spreadsheets and documents; (user_email, created_at DESC)
 --      on images.
---   4. aips_audit_insert: a signed-in user may append the project.* audit rows of his own mutation (member add / role / remove,
---      chat attach / detach) to admin_audit, in the transaction of that mutation. Only those five actions, only a project target,
---      only an identified caller; admins still read, nobody updates or deletes (append-only).
+--   4. aipa_project_audit_insert: a signed-in user may append the project.* audit rows of his own mutation (member add / role / remove,
+--      chat attach / detach) to admin_audit, in the transaction of that mutation: only those five actions, only for a project he is a
+--      member of, details capped at 2 KB; admins still read, nobody updates or deletes (append-only).
 --
 -- DDL only (after 0003 a migration never touches rows), idempotent, no CREATE INDEX CONCURRENTLY.
--- Policy prefix aips_: neither 0003 ('aip\_%') nor 0007 ('aipr\_%') nor 0008 ('aipj\_%') drops it.
+-- Policy prefix aipa_: neither 0003 ('aip\_%') nor 0007 ('aipr\_%') nor 0008 ('aipj\_%') drops it.
+-- chat_genie_conversations has NO primary key after this migration, only the expression unique index (valid for ON CONFLICT
+-- inference); do not 'restore' one.
 ALTER TABLE ai_prism.chat_genie_conversations ADD COLUMN IF NOT EXISTS user_email TEXT;
 ALTER TABLE ai_prism.chat_genie_conversations ADD COLUMN IF NOT EXISTS seed_chars INTEGER;
 ALTER TABLE ai_prism.chat_genie_conversations ADD COLUMN IF NOT EXISTS seed_source TEXT;
@@ -50,10 +52,23 @@ CREATE INDEX IF NOT EXISTS idx_chat_spreadsheets_user_updated ON ai_prism.chat_s
 CREATE INDEX IF NOT EXISTS idx_chat_documents_user_updated ON ai_prism.chat_documents (user_email, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_images_user_created ON ai_prism.chat_images (user_email, created_at DESC);
 
+-- The policy is in the admin_audit family (aipa_, like 0010's aipa_admin_read), NOT aips_: the share tables of a later migration own
+-- 'aips\_%' and a bulk drop of that pattern (the 0005 / 0008 way) must never take this policy with it.
+-- WITH CHECK, all of it:
+--   * an identified caller and one of the five actions;
+--   * a STRICT target 'project:<digits>' that the caller is a member of NOW (the membership set, ADR 0016, inside a CASE so the
+--     bigint cast never runs on a malformed target); the leave of a member is audited BEFORE his row is deleted, in the same
+--     transaction, so no exception is needed for it;
+--   * details of at most 2048 bytes: the policy cannot read content, but it can stop the trail being stuffed.
+-- Known residual: actor_hash is an HMAC with an app-held key and cannot be checked in the database; the app is the only writer.
 DROP POLICY IF EXISTS aips_audit_insert ON ai_prism.admin_audit;
-CREATE POLICY aips_audit_insert ON ai_prism.admin_audit FOR INSERT
+DROP POLICY IF EXISTS aipa_project_audit_insert ON ai_prism.admin_audit;
+CREATE POLICY aipa_project_audit_insert ON ai_prism.admin_audit FOR INSERT
   WITH CHECK (
     NULLIF(current_setting('app.user_email', true), '') IS NOT NULL
     AND action IN ('project.member_add', 'project.member_role', 'project.member_remove', 'project.session_attach', 'project.session_detach')
-    AND target LIKE 'project:%'
+    AND pg_column_size(details) <= 2048
+    AND CASE WHEN target ~ '^project:[0-9]{1,18}$'
+             THEN substring(target from 9)::bigint = ANY ((SELECT ai_prism.aip_my_project_ids())::bigint[])
+             ELSE false END
   );

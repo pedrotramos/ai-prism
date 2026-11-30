@@ -43,6 +43,7 @@ interface MessageToolCall {
   hasUi?: boolean
   uiServiceName?: string
   uiToolCallId?: string
+  payloadHidden?: boolean
   uiCsp?: { connectDomains?: string[]; resourceDomains?: string[]; frameDomains?: string[] }
 }
 

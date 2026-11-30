@@ -4,6 +4,7 @@
 -- this file REFUSES to run until those rows are resolved by an owner command (keep one per (session, space)); nothing is deleted
 -- here, because after 0003 a migration never touches rows. The project.* rows already written to admin_audit stay (append-only).
 -- Idempotent.
+DROP POLICY IF EXISTS aipa_project_audit_insert ON ai_prism.admin_audit;
 DROP POLICY IF EXISTS aips_audit_insert ON ai_prism.admin_audit;
 DROP INDEX IF EXISTS ai_prism.idx_chat_images_user_created;
 DROP INDEX IF EXISTS ai_prism.idx_chat_documents_user_updated;

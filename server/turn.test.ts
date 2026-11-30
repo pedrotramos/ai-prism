@@ -507,7 +507,7 @@ describe('turn routes', { skip: SKIP }, () => {
       const round = roundsFor(marker).at(-1)
       assert.ok(round, 'the member turn reached the model')
       const replay = JSON.stringify(round.body.messages)
-      assert.match(replay, /run by another member of this chat; its arguments and result are not available to this user/)
+      assert.match(replay, /run by another participant of this chat; its arguments and result are not available to this user/)
       assert.doesNotMatch(replay, new RegExp(`ARGS-${RUN}|RESULT-${RUN}`))
     } finally {
       await fetch(`${base}/api/projects/${project.id}`, as(USER, { method: 'DELETE' })).catch(() => {})

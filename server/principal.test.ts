@@ -16,7 +16,7 @@ function fake(status: number, body: unknown, calls: Call[] = []) {
   }) as unknown as typeof fetch
   return { fetchImpl, calls }
 }
-const opts = (f: ReturnType<typeof fake>) => ({ fetchImpl: f.fetchImpl, host: () => 'https://ws.test' })
+const opts = (f: ReturnType<typeof fake>) => ({ fetchImpl: f.fetchImpl, host: () => 'https://ws.test', servicePrincipalToken: null })
 
 test('a user found in SCIM comes back normalized, and the call carries the CALLER token and an escaped filter', async () => {
   const f = fake(200, { totalResults: 1, Resources: [{ userName: 'ana@corp.test' }] })
@@ -25,7 +25,7 @@ test('a user found in SCIM comes back normalized, and the call carries the CALLE
   assert.equal(f.calls[0]!.auth, 'Bearer tok-ana')
   const u = new URL(f.calls[0]!.url)
   assert.equal(u.pathname, '/api/2.0/preview/scim/v2/Users')
-  assert.equal(u.searchParams.get('filter'), 'userName eq "ana@corp.test"')
+  assert.equal(u.searchParams.get('filter'), 'userName eq "Ana@Corp.Test"', 'the name as typed (trimmed): SCIM decides about case')
 })
 
 test('a group found in SCIM is normalized (lowercase), filtered by displayName', async () => {
@@ -33,7 +33,7 @@ test('a group found in SCIM is normalized (lowercase), filtered by displayName',
   assert.equal(await validatePrincipal('group', 'Data Team', 'tok', opts(f)), 'data team')
   const u = new URL(f.calls[0]!.url)
   assert.equal(u.pathname, '/api/2.0/preview/scim/v2/Groups')
-  assert.equal(u.searchParams.get('filter'), 'displayName eq "data team"')
+  assert.equal(u.searchParams.get('filter'), 'displayName eq "Data Team"')
 })
 
 test('an unknown principal (no match) is invalid; so is a Resources entry that is not the principal asked for', async () => {
@@ -52,7 +52,7 @@ test('syntactically invalid principals are invalid without any SCIM call', async
   assert.equal(f.calls.length, 0)
 })
 
-test('a token that may not filter SCIM (401/403/404) gives unverified; the principal is still syntax-checked', async () => {
+test('neither the token nor the app may filter SCIM (401/403/404 both): unverified; the principal is still syntax-checked', async () => {
   for (const status of [401, 403, 404]) {
     assert.equal(await validatePrincipal('user', 'ana@corp.test', 't', opts(fake(status, {}))), 'unverified', String(status))
   }
@@ -91,4 +91,31 @@ test('a SCIM outage fails closed: 5xx, a malformed body, a network error and a t
   await assert.rejects(validatePrincipal('user', 'ana@corp.test', 't', boom), ScimUnavailableError)
   const hang = { fetchImpl: ((_u: string, init?: { signal?: AbortSignal }) => new Promise((_r, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted'))))) as unknown as typeof fetch, host: () => 'https://ws.test', timeoutMs: 20 }
   await assert.rejects(validatePrincipal('user', 'ana@corp.test', 't', hang), ScimUnavailableError)
+})
+
+test('C2: a user token denied by SCIM is retried with the app, same exact filter; the app\'s answer decides (found, none, or still denied)', async () => {
+  const run = async (appStatus: number, appBody: unknown) => {
+    const calls: Call[] = []
+    const fetchImpl = (async (url: string, init?: { headers?: Record<string, string> }) => {
+      const auth = init?.headers?.authorization ?? null
+      calls.push({ url, auth })
+      if (auth === 'Bearer obo') return new Response('{}', { status: 403 })
+      return new Response(JSON.stringify(appBody), { status: appStatus })
+    }) as unknown as typeof fetch
+    const verdict = await validatePrincipal('group', 'Data Team', 'obo', { fetchImpl, host: () => 'https://ws.test', servicePrincipalToken: 'app', log: { info() {}, warn() {} } })
+    return { verdict, calls }
+  }
+  const found = await run(200, { Resources: [{ displayName: 'DATA TEAM' }] })
+  assert.equal(found.verdict, 'data team', 'case-insensitive compare, stored lowercase')
+  assert.equal(found.calls.length, 2)
+  assert.equal(found.calls[1]!.url, found.calls[0]!.url, 'the same exact lookup')
+  assert.equal((await run(200, { Resources: [] })).verdict, 'invalid')
+  assert.equal((await run(403, {})).verdict, 'unverified')
+  await assert.rejects(run(500, {}), ScimUnavailableError)
+})
+
+test('C2: a service-principal token can be a function (lazy); with no app identity the verdict is unverified after ONE call', async () => {
+  const f = fake(403, {})
+  assert.equal(await validatePrincipal('user', 'ana@corp.test', 't', { fetchImpl: f.fetchImpl, host: () => 'https://ws.test', servicePrincipalToken: async () => null, log: { info() {}, warn() {} } }), 'unverified')
+  assert.equal(f.calls.length, 1)
 })

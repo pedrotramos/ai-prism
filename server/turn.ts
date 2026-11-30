@@ -59,7 +59,7 @@ import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { knownArtifacts } from './artifactTools.ts'
 import { getMcpCatalog, getHiddenMcpNames } from './externalMcp.ts'
 import { prepareCompactedReplay, compactionContext, compactConversation } from './compaction.ts'
-import { appendToolRecap } from './toolRecap.ts'
+import { appendHiddenPayloadNotice, appendToolRecap } from './toolRecap.ts'
 import { TOOL_SOURCE_ROUTING_POLICY, toolSourceRoutingEnabled, turnToolBudgetMs } from './toolRouting.ts'
 import { getUserModels, resolveModelId } from './models.ts'
 import { auth } from './middleware/auth.ts'
@@ -171,7 +171,8 @@ function pushWindowedHistory(apiMessages: Loose, history: Loose, retrieved: Loos
     const content = stripBlockPlaceholders(m.content)
     apiMessages.push({
       role: m.role,
-      content: TOOL_RECAP_ENABLED ? appendToolRecap(content, m.role, m.tool_calls, m.id) : content,
+      // the full recap is opt-in (TOOL_RECAP=on); the notice for another participant's hidden payloads (D84) never is
+      content: TOOL_RECAP_ENABLED ? appendToolRecap(content, m.role, m.tool_calls, m.id) : appendHiddenPayloadNotice(content, m.role, m.tool_calls),
     })
   }
 }

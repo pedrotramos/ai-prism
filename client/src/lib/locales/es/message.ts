@@ -67,7 +67,7 @@ const catalog: Record<keyof typeof en, string> = {
   'reasoning.viewSql': 'Ver SQL generado',
   'reasoning.viewCode': 'Ver código',
   'reasoning.viewDetails': 'Ver detalles',
-  'reasoning.payloadHidden': 'Ejecutado por otro miembro de este chat. Los detalles solo los ve esa persona.',
+  'reasoning.payloadHidden': 'Ejecutado por otro participante de este chat. Los detalles solo los ve esa persona.',
   'reasoning.hide': 'Ocultar',
 
   // loading chips (per artifact kind)

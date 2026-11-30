@@ -255,9 +255,11 @@ export async function removeMember(userEmail: Ident, userToken: Ident, projectId
     if (current.role === 'owner' && kind === 'user' && (await wouldLoseLastOwner(c, projectId, kind, principal))) {
       return refuse(409, 'last_owner')
     }
-    const r = await c.query(`DELETE FROM project_members WHERE project_id = $1 AND kind = $2 AND principal = $3`, [projectId, kind, principal])
-    if (!r.rowCount) return refuse(403, 'forbidden')
+    // the audit row first, while the caller is still a member (its policy asks for current membership: a member who leaves could not
+    // write it afterwards); a delete that then removes nothing rolls the whole transaction back
     await auditProject(c, userEmail, 'project.member_remove', projectId, { kind, role: current.role, self, principal: principalTarget(principal, kind) })
+    const r = await c.query(`DELETE FROM project_members WHERE project_id = $1 AND kind = $2 AND principal = $3`, [projectId, kind, principal])
+    if (!r.rowCount) throw Object.assign(new Error('member removal matched no row'), { code: 'MEMBER_REMOVE_RACE', status: 403 })
     return { ok: true }
   })
 }

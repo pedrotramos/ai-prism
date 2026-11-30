@@ -157,7 +157,8 @@ test('0020 exists, up adds the Genie user key, the seed columns and the Artifact
     for (const ix of ['chat_genie_conversations_user_key', 'idx_chat_decks_user_updated', 'idx_chat_spreadsheets_user_updated', 'idx_chat_documents_user_updated', 'idx_chat_images_user_created']) {
       assert.ok(up.indexes.some((r: { indexname: string }) => r.indexname === ix), ix)
     }
-    assert.ok(up.policies.some((p: { policyname: string }) => p.policyname === 'aips_audit_insert'))
+    assert.ok(up.policies.some((p: { policyname: string }) => p.policyname === 'aipa_project_audit_insert'))
+    assert.ok(!up.policies.some((p: { policyname: string }) => p.policyname === 'aips_audit_insert'), 'the aips_ prefix is left to the share tables')
 
     const d = await migrateDown(h.raw, { to: 18, log: quiet })
     assert.deepEqual(d.reverted, [...ABOVE_18()].reverse())
@@ -227,36 +228,40 @@ test('down refuses while a chat holds several users\' Genie rows for one space, 
   }
 })
 
-test('aips_audit_insert: a signed-in user appends project.* rows with a project target; nothing else, nobody updates or deletes', { skip: SKIP }, async () => {
+test('aipa_project_audit_insert: a member appends project.* rows for HIS project only; nothing else, nobody updates or deletes', { skip: SKIP }, async () => {
   const h = await open()
   try {
-    const ins = (c: pg.Client, action: string, target: string | null) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('h', $1, $2, '{}'::jsonb)`, [action, target])
-    for (const a of ['project.member_add', 'project.member_role', 'project.member_remove', 'project.session_attach', 'project.session_detach']) {
-      await asIdentity(h.app, ANA, async (c) => {
-        await ins(c, a, 'project:7')
-      })
-    }
-    for (const [action, target] of [
-      ['settings.update', 'project:7'], // not a project action
-      ['project.member_add', null], // no target
-      ['project.member_add', 'app_settings'], // not a project target
-      ['project.delete', 'project:7'], // not one of the five
-    ] as const) {
-      await assert.rejects(
-        asIdentity(h.app, ANA, async (c) => {
-          await ins(c, action, target)
+    const mine = Number((await h.raw.query(`INSERT INTO projects (name, created_by) VALUES ('mine', $1) RETURNING id`, [ANA])).rows[0].id)
+    const theirs = Number((await h.raw.query(`INSERT INTO projects (name, created_by) VALUES ('theirs', $1) RETURNING id`, [BEA])).rows[0].id)
+    await h.raw.query(`INSERT INTO project_members (project_id, kind, principal, role, added_by) VALUES ($1, 'user', $2, 'owner', $2), ($3, 'user', $4, 'owner', $4) ON CONFLICT DO NOTHING`, [mine, ANA, theirs, BEA])
+    const ins = (c: pg.Client, action: string, target: string | null, details = '{}') => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('h', $1, $2, $3::jsonb)`, [action, target, details])
+    const denied = (email: string | null, action: string, target: string | null, details?: string) =>
+      assert.rejects(
+        asIdentity(h.app, email, async (c) => {
+          await ins(c, action, target, details)
         }),
         /row-level security/,
-        `${action} ${target}`
+        `${email ?? 'nobody'} ${action} ${target}`
       )
+    for (const a of ['project.member_add', 'project.member_role', 'project.member_remove', 'project.session_attach', 'project.session_detach']) {
+      await asIdentity(h.app, ANA, async (c) => {
+        await ins(c, a, `project:${mine}`)
+      })
     }
-    await assert.rejects(
-      asIdentity(h.app, null, async (c) => {
-        await ins(c, 'project.member_add', 'project:7')
-      }),
-      /row-level security/,
-      'no identity'
-    )
+    await denied(ANA, 'project.member_add', `project:${theirs}`) // a project he is not in
+    await denied(ANA, 'project.member_add', 'project:999999') // a project that does not exist
+    await denied(ANA, 'settings.update', `project:${mine}`) // not a project action
+    await denied(ANA, 'project.delete', `project:${mine}`) // not one of the five
+    await denied(ANA, 'project.member_add', null) // no target
+    await denied(ANA, 'project.member_add', 'app_settings') // not a project target
+    // a malformed target is refused by the policy, never by a cast error
+    for (const t of ['project:abc', `project:${mine}x`, `x project:${mine}`, 'project:', 'project:99999999999999999999', `project:${mine};`]) await denied(ANA, 'project.member_add', t)
+    // details over 2 KB
+    await denied(ANA, 'project.member_add', `project:${mine}`, JSON.stringify({ pad: 'x'.repeat(3000) }))
+    await denied(null, 'project.member_add', `project:${mine}`)
+    // a member who just left cannot write for the project any more (the app writes the leave row BEFORE the delete)
+    await h.raw.query(`DELETE FROM project_members WHERE project_id = $1 AND principal = $2`, [mine, ANA])
+    await denied(ANA, 'project.member_remove', `project:${mine}`)
     // append-only: a user cannot read, update or delete the trail
     await h.raw.query(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ('h', 'project.member_add', 'project:9')`)
     await asIdentity(h.app, ANA, async (c) => {
@@ -271,7 +276,6 @@ test('aips_audit_insert: a signed-in user appends project.* rows with a project 
         sql
       )
     }
-    assert.equal((await h.raw.query(`SELECT count(*)::int n FROM admin_audit WHERE target = 'project:9' AND action = 'project.member_add'`)).rows[0].n, 1)
   } finally {
     await h.close()
   }

@@ -218,7 +218,7 @@ function recordLine(call: ToolCall): string {
   const identity = label && label !== name ? ` (${label})` : ''
   const view = compactModelContext(call)
   // another member's call in a shared chat: said as what it is, so the model does not read an empty result as "returned nothing"
-  if (call.payloadHidden) return `- ${name}${identity} [${status}]\n  (run by another member of this chat; its arguments and result are not available to this user)`
+  if (call.payloadHidden) return `- ${name}${identity} [${status}]\n  (run by another participant of this chat; its arguments and result are not available to this user)`
   return (
     `- ${name}${identity} [${status}]\n  args: ${compactArgs(call.args)}\n  result: ${compactResult(call) || '(no recorded result)'}` +
     (view ? `\n  view (final answer and data the interactive View reported): ${view}` : '')
@@ -268,6 +268,26 @@ export function buildToolRecap(toolCalls: ToolCall[] | null | undefined, message
     if (recapCache.size > TOOL_RECAP_CACHE_MAX_ENTRIES) recapCache.delete(recapCache.keys().next().value!) // size > max, so the cache is not empty
   }
   return recap
+}
+
+/**
+ * D84: the part of the recap that is ALWAYS replayed, whatever TOOL_RECAP says: the calls of another participant, whose arguments
+ * and result this viewer may not read. Without it the model sees an answer built from a tool it cannot find and reads the gap as
+ * "no data". Only name, label and status; never a payload.
+ */
+export function buildHiddenPayloadNotice(toolCalls: ToolCall[] | null | undefined): string {
+  if (!Array.isArray(toolCalls)) return ''
+  const lines = toolCalls.filter((c) => c && c.payloadHidden).map((c) => recordLine(c))
+  if (!lines.length) return ''
+  return `${RECAP_HEADER}${lines.join('\n')}${RECAP_FOOTER}`
+}
+
+export function appendHiddenPayloadNotice<T>(content: T, role: string | undefined, toolCalls: ToolCall[] | null | undefined): T | string {
+  if (role !== 'assistant') return content
+  const notice = buildHiddenPayloadNotice(toolCalls)
+  if (!notice) return content
+  const text = typeof content === 'string' ? content : String(content ?? '')
+  return text ? `${text}\n\n${notice}` : notice
 }
 
 export function appendToolRecap<T>(

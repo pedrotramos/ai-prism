@@ -292,3 +292,22 @@ test('D84 author-only also hides MCP App arguments and results from a project vi
   assert.equal(member.arguments ?? null, null, 'a project member must not get the raw arguments')
   assert.equal(member.result ?? null, null, 'a project member must not get the raw result')
 })
+
+test('D84 author-only (MCP Apps): payload_hidden is set for a non-author, and sharedToolPayloads = all lifts it', { skip: SKIP }, async () => {
+  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const d = await shared()
+  const id = await seedCall(d, A, { project: true })
+  await as(d.db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET arguments = '{"k":"v"}'::jsonb, result = 'R' WHERE id = $1`, [id]))
+  const read = (who: Who) => asApp(d, who, async (c) => (await c.query(GET_UI_TOOL_CALL_SQL, [id, who.email ?? ''])).rows[0])
+  assert.equal((await read({ email: A })).payload_hidden, false)
+  assert.equal((await read({ email: MEMBER })).payload_hidden, true)
+  await as(d.db, SUPERUSER, (c) => c.query(`INSERT INTO app_settings (key, value) VALUES ('sharing', '{"sharedToolPayloads":"all"}'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`))
+  try {
+    const member = await read({ email: MEMBER })
+    assert.equal(member.payload_hidden, false)
+    assert.deepEqual(member.arguments, { k: 'v' })
+    assert.equal(member.result, 'R')
+  } finally {
+    await as(d.db, SUPERUSER, (c) => c.query(`DELETE FROM app_settings WHERE key = 'sharing'`))
+  }
+})
