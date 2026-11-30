@@ -1005,7 +1005,7 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                     const next = templates.find((x) => String(x.id) === ev.target.value)
                     if (next) select(next.id)
                   }}
-                  className="appearance-none max-w-[min(100%,22rem)] rounded-control border border-[var(--border)] bg-raised pl-3 pr-9 min-h-10 text-body font-medium text-[var(--text)] focus:border-[var(--accent)] disabled:opacity-60"
+                  className="appearance-none max-w-[min(100%,32rem)] rounded-control border border-[var(--border)] bg-raised pl-3 pr-9 min-h-10 text-body font-medium text-[var(--text)] focus:border-[var(--accent)] disabled:opacity-60"
                 >
                   {templates.map((x) => (
                     <option key={x.id} value={String(x.id)}>
