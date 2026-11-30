@@ -147,6 +147,11 @@ export function errorState(status: number, code?: string | null) {
   return 'error'
 }
 
+/** "2.0.0 · abcdef1" (version, short commit); '' when the server did not say. */
+export function buildLabel(build?: { version?: string | null; commit?: string | null } | null) {
+  return [build?.version, build?.commit ? String(build.commit).slice(0, 7) : null].filter(Boolean).join(' · ')
+}
+
 // ---- i18n ----------------------------------------------------------------------
 
 // Every catalog key the page uses (costsData.test.js checks en, pt and es).
@@ -177,6 +182,10 @@ export const COSTS_I18N_KEYS = [
   'costs.perPersonHint',
   'costs.tableCaption',
   'costs.lag',
+  'costs.build',
+  'costs.costTag',
+  'costs.estimateNote',
+  'costs.lakebaseTagOnly',
   ...['empty', 'error', 'noAccess', 'notAdmin', 'noWarehouse'].flatMap((s) => [`costs.${s}.title`, `costs.${s}.hint`]),
   ...[...new Set(Object.values(COLUMNS).flat())].map((c) => `costs.col.${c}`),
   ...KNOWN_PRODUCTS.map((p) => `costs.product.${p}`),

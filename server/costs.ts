@@ -18,7 +18,8 @@
 // the admin's own OBO token (server/warehouse.js), so the page shows exactly
 // what that admin may SELECT; the token is never cached or logged here.
 import { execStatement } from './warehouse.ts'
-import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION } from './resourceTags.ts'
+import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION, isValidTagValue } from './resourceTags.ts'
+import { APP_VERSION } from './version.ts'
 
 export const BREAKDOWNS = ['resource', 'model', 'person', 'tag']
 export const DEFAULT_PERIOD_DAYS = 30
@@ -67,9 +68,15 @@ export function parsePeriod(query: { from?: unknown; to?: unknown; tag?: unknown
 export function costScope(env: Record<string, string | undefined> = process.env) {
   const tags = getResourceTags(env)
   const appTag = tags[APP_TAG_KEY]
+  // Lakebase compute carries no tag unless the operator tagged the project/branch,
+  // so it can also be matched by its instance id (AI_PRISM_LAKEBASE_INSTANCE_ID)
+  const rawInstance = (env.AI_PRISM_LAKEBASE_INSTANCE_ID || '').trim()
+  const dbInstance = rawInstance && isValidTagValue(rawInstance) ? rawInstance : null
   return {
     application: USAGE_APPLICATION,
     appTag,
+    dbInstance,
+    lakebaseByInstance: dbInstance !== null,
     appName: env.DATABRICKS_APP_NAME || appTag,
     // operator tags first (the useful ones to group by), the built-in last
     tagKeys: [...Object.keys(tags).filter((k) => k !== APP_TAG_KEY), APP_TAG_KEY],
@@ -141,7 +148,7 @@ ai AS (
 
 // Infrastructure billed to this installation. Model Serving is left to the AI
 // allocation above so it is priced once.
-const infraCte = (tagExpr = 'CAST(NULL AS STRING)') => `infra AS (
+const infraCte = (tagExpr = 'CAST(NULL AS STRING)', byInstance = false) => `infra AS (
   SELECT
     u.billing_origin_product AS product,
     coalesce(
@@ -164,15 +171,17 @@ const infraCte = (tagExpr = 'CAST(NULL AS STRING)') => `infra AS (
     AND u.billing_origin_product <> 'MODEL_SERVING'
     AND (
       u.custom_tags['${APP_TAG_KEY}'] = :app_tag
-      OR (u.billing_origin_product = 'APPS' AND u.usage_metadata.app_name = :app_name)
+      OR (u.billing_origin_product = 'APPS' AND u.usage_metadata.app_name = :app_name)${
+        byInstance ? '\n      OR u.usage_metadata.database_instance_id = :db_instance' : ''
+      }
     )
 )`
 
-const QUERIES: Record<string, { columns: string[]; statement: () => string }> = {
+const QUERIES: Record<string, { columns: string[]; statement: (byInstance: boolean) => string }> = {
   resource: {
     columns: ['product', 'resource_id', 'dbus', 'usd'],
-    statement: () => `WITH ${aiCte()},
-${infraCte()}
+    statement: (inst) => `WITH ${aiCte()},
+${infraCte(undefined, inst)}
 SELECT product, resource_id, ROUND(SUM(dbus), 6) AS dbus, ROUND(SUM(usd), 4) AS usd
 FROM (
   SELECT product, resource_id, dbus, usd FROM infra
@@ -212,8 +221,8 @@ ORDER BY usd DESC NULLS LAST, total_tokens DESC`,
   },
   tag: {
     columns: ['tag_value', 'infra_usd', 'ai_usd', 'dbus', 'usd'],
-    statement: () => `WITH ${aiCte('eu.usage_context[:tag_key]')},
-${infraCte('u.custom_tags[:tag_key]')}
+    statement: (inst) => `WITH ${aiCte('eu.usage_context[:tag_key]')},
+${infraCte('u.custom_tags[:tag_key]', inst)}
 SELECT
   tag_value,
   ROUND(SUM(CASE WHEN src = 'infra' THEN usd ELSE 0 END), 4) AS infra_usd,
@@ -247,7 +256,7 @@ export function buildCostQuery(by: unknown, { from, to, tagKey }: { from?: strin
     // only a tag this installation actually sets can be grouped by
     if (typeof key !== 'string' || !scope.tagKeys.includes(key)) throw new CostsError(400, 'bad_tag')
   }
-  const statement = q.statement()
+  const statement = q.statement(scope.lakebaseByInstance)
   const all = {
     from: { value: from, type: 'DATE' },
     to: { value: to, type: 'DATE' },
@@ -255,12 +264,35 @@ export function buildCostQuery(by: unknown, { from, to, tagKey }: { from?: strin
     app_tag: { value: scope.appTag, type: 'STRING' },
     app_name: { value: scope.appName, type: 'STRING' },
     tag_key: { value: key, type: 'STRING' },
+    db_instance: { value: scope.dbInstance, type: 'STRING' },
   }
   const used = new Set([...statement.matchAll(/(?<![:\w]):([a-z_]+)/g)].map((m) => m[1]))
   const parameters = Object.entries(all)
     .filter(([name]) => used.has(name))
     .map(([name, p]) => ({ name, value: p.value as string | null, type: p.type })) // undefined is dropped by JSON, as before
   return { statement, parameters, columns: q.columns, tagKey: key }
+}
+
+/**
+ * Reference model of the AI allocation in `aiCte` (one row per user × endpoint ×
+ * day): the endpoint-day bill × the app's tokens / ALL the endpoint's tokens that
+ * day. The denominator covers every caller, so the app's share of an endpoint-day
+ * can never exceed that endpoint-day's cost (the bug class fixed in #194, where
+ * the app was charged the whole day). costs.test.ts pins the SQL to this formula.
+ */
+export function allocateAiCost(
+  rows: Array<{ endpoint: string; day: string; appTokens: number; endpointTokens: number; endpointUsd: number }>
+): Array<{ endpoint: string; day: string; usd: number }> {
+  return rows.map((r) => ({
+    endpoint: r.endpoint,
+    day: r.day,
+    usd: r.endpointTokens > 0 ? (r.endpointUsd * r.appTokens) / r.endpointTokens : 0,
+  }))
+}
+
+/** Running build, for the Costs footer (server-side values only; no secrets). */
+export function buildInfo(env: Record<string, string | undefined> = process.env) {
+  return { version: APP_VERSION, commit: env.AI_PRISM_COMMIT || null }
 }
 
 // ---- errors ------------------------------------------------------------------

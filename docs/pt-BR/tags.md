@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/tags.md source-hash=006cac753b27a3084fe9a352d2240f0a455600c2 status=current -->
+<!-- i18n: source=docs/tags.md source-hash=efa5970122d115a2670f6680fd0c1317f4df9d18 status=current -->
 # Tags de recurso e atribuição de custo
 
 [English](../tags.md) · **Português (Brasil)** · [Español](../es/tags.md)
@@ -95,6 +95,26 @@ Observações:
   fora daquele objeto; as outras (inclusive a embutida) seguem aplicadas.
 - Marcar funções exige Databricks Runtime 18.1 ou mais novo. Em runtimes que não suportam
   a operação, o auto-config **avisa e segue** (não derruba o deploy).
+
+### Tag de custo por instalação (`AI_PRISM_COST_TAG`)
+
+O valor de `ai_prism_app` é, por padrão, o nome do app; um app de preview e o app de produção já
+diferem quando têm nomes diferentes. Para fixar um valor que não dependa do nome, defina a variável
+de ambiente `AI_PRISM_COST_TAG` (mesmas regras de caracteres de qualquer valor de tag; valor
+inválido é ignorado). O mesmo valor marca o `usage_context` do AI Gateway, filtra a página Custos
+(`/#/costs`) e é o padrão do parâmetro `app_tag` do dashboard `ai-costs` (altere o parâmetro no
+dashboard se usar outro valor). O rodapé da página mostra a tag de custo e o build em execução
+(versão e commit, de `AI_PRISM_COMMIT`).
+
+### Atribuição do Lakebase
+
+O compute do Lakebase só é contado quando suas linhas de cobrança têm a tag de custo: marque o
+projeto Lakebase e suas branches com `ai_prism_app=<tag de custo>` (mudança de infraestrutura feita
+pelo operador, não pelo app). Como alternativa, defina `AI_PRISM_LAKEBASE_INSTANCE_ID` com o id da
+instância e a página também casa `usage_metadata.database_instance_id`. Sem nenhum dos dois, o
+Lakebase sem tag fica **de fora** e a página avisa. A parte de IA é sempre uma **estimativa a preço
+de lista** (a fatia do app nos tokens de cada endpoint no dia × o custo de lista do endpoint;
+descontos da fatura não são aplicados).
 
 ## Ler o custo pelas system tables
 

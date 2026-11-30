@@ -12,7 +12,7 @@ import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { BREAKDOWNS, MAX_PERIOD_DAYS, costScope, parsePeriod, queryCosts, classifyCostsError } from '../costs.ts'
+import { BREAKDOWNS, MAX_PERIOD_DAYS, buildInfo, costScope, parsePeriod, queryCosts, classifyCostsError } from '../costs.ts'
 import { execStatement } from '../warehouse.ts'
 import { logger } from '../log.ts'
 
@@ -40,7 +40,16 @@ export default function registerCostRoutes(app: Express, deps: CostRouteDeps = {
   app.get('/api/costs/meta', auth, requireAdmin, function costsMetaHandler(req, res) {
     const scope = costScope(env)
     res.set('Cache-Control', 'no-store')
-    res.json({ breakdowns: BREAKDOWNS, tagKeys: scope.tagKeys, defaultPeriod: parsePeriod({}, now()), maxDays: MAX_PERIOD_DAYS })
+    res.json({
+      breakdowns: BREAKDOWNS,
+      tagKeys: scope.tagKeys,
+      defaultPeriod: parsePeriod({}, now()),
+      maxDays: MAX_PERIOD_DAYS,
+      build: buildInfo(env),
+      costTag: scope.appTag,
+      // how Lakebase compute is attributed: tagged rows only, or also by instance id
+      lakebase: scope.lakebaseByInstance ? 'tag+instance' : 'tag',
+    })
   })
 
   app.get('/api/costs', auth, requireAdmin, async function costsHandler(req, res) {

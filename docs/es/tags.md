@@ -101,6 +101,27 @@ Observaciones:
 - Etiquetar funciones requiere Databricks Runtime 18.1 o más reciente. En runtimes que no
   soportan la operación, el auto-config **advierte y continúa** (no interrumpe el despliegue).
 
+### Etiqueta de costo por instalación (`AI_PRISM_COST_TAG`)
+
+El valor de `ai_prism_app` es, por defecto, el nombre de la app; una app de preview y la de
+producción ya difieren si tienen nombres distintos. Para fijar un valor que no dependa del nombre,
+define la variable de entorno `AI_PRISM_COST_TAG` (mismas reglas de caracteres que cualquier valor
+de etiqueta; un valor inválido se ignora). El mismo valor marca el `usage_context` del AI Gateway,
+filtra la página Costos (`/#/costs`) y es el valor por defecto del parámetro `app_tag` del dashboard
+`ai-costs` (cambia el parámetro en el dashboard si usas otro valor). El pie de la página muestra la
+etiqueta de costo y el build en ejecución (versión y commit, de `AI_PRISM_COMMIT`).
+
+### Atribución de Lakebase
+
+El compute de Lakebase solo se cuenta cuando sus filas de facturación llevan la etiqueta de costo:
+etiqueta el proyecto Lakebase y sus branches con `ai_prism_app=<etiqueta de costo>` (cambio de
+infraestructura que hace el operador, no la app). Como alternativa, define
+`AI_PRISM_LAKEBASE_INSTANCE_ID` con el id de la instancia y la página también compara
+`usage_metadata.database_instance_id`. Sin ninguno, el Lakebase sin etiqueta queda **excluido** y la
+página lo indica. La parte de IA es siempre una **estimación a precio de lista** (la parte de la app
+en los tokens de cada endpoint ese día × el costo de lista del endpoint; los descuentos de la
+factura no se aplican).
+
 ## Leer el costo desde las system tables
 
 Los ejemplos suponen que las etiquetas se pasaron como `cost_center` y `area`. Para ver los

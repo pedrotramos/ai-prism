@@ -148,6 +148,6 @@ test('the AI estimate, the untagged-Lakebase caveat and the build footer have ca
     assert.ok(COSTS_I18N_KEYS.includes(k), k)
     for (const lang of ['en', 'pt', 'es'] as const) assert.ok(typeof catalogs[lang][k] === 'string' && catalogs[lang][k].trim(), `${lang} ${k}`)
   }
-  assert.match(catalogs.en['costs.estimateNote'], /list price/i)
-  assert.match(catalogs.en['costs.lakebaseTagOnly'], /untagged/i)
+  assert.match(String(catalogs.en['costs.estimateNote']), /list price/i)
+  assert.match(String(catalogs.en['costs.lakebaseTagOnly']), /untagged/i)
 })

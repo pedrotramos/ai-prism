@@ -94,6 +94,26 @@ Notes:
 - Tagging functions requires Databricks Runtime 18.1 or later. On runtimes that do not support
   the operation, the auto-config **warns and continues** (it does not fail the deploy).
 
+### Cost tag per installation (`AI_PRISM_COST_TAG`)
+
+The value of `ai_prism_app` defaults to the app name, so a preview app and the live app already
+differ when they have different names. To pin a value that does not depend on the name, set the
+app environment variable `AI_PRISM_COST_TAG` (same character rules as any tag value; an invalid
+value is ignored). The same value stamps the AI Gateway `usage_context`, filters the Costs page
+(`/#/costs`) and is the default of the `app_tag` parameter of the `ai-costs` dashboard (change the
+parameter in the dashboard if you set a different value). The Costs page footer shows the cost tag
+and the running build (version and commit, from `AI_PRISM_COMMIT`).
+
+### Lakebase attribution
+
+Lakebase compute is counted only when its billing rows carry the cost tag: tag the Lakebase
+project and its branches with `ai_prism_app=<cost tag>` (an infrastructure change made by the
+operator, not by the app). Alternatively set `AI_PRISM_LAKEBASE_INSTANCE_ID` to the database
+instance id and the Costs page also matches `usage_metadata.database_instance_id`. Without either,
+untagged Lakebase is **excluded** and the page says so. The AI part is always an **estimate at
+list price** (the app's share of each endpoint's tokens that day × the endpoint's list-price
+cost; invoice discounts are not applied).
+
 ## Reading the cost from the system tables
 
 The examples assume the tags were passed as `cost_center` and `area`. To see the exact names
