@@ -1465,12 +1465,16 @@ export async function removeAppAdmin(userEmail: Ident, userToken: Ident, princip
 
 // ---- admin-curated model catalog overrides ------------------------------
 export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
-  return withTx(userEmail, userToken, async (c: DbClient) => {
+  return withTx(userEmail, userToken, (c: DbClient) => readModelOverrides(c))
+}
+
+async function readModelOverrides(c: DbClient) {
+  {
     const r = await c.query(
-      `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, updated_by, updated_at
+      `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, removed, updated_by, updated_at
          FROM model_catalog_overrides`
     )
-    const map: Record<string, unknown> = {}
+    const map: Record<string, any> = {}
     for (const x of r.rows) {
       map[x.endpoint_id] = {
         endpointId: x.endpoint_id,
@@ -1480,14 +1484,34 @@ export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
         sortOrder: x.sort_order,
         priceIn: x.price_in,
         priceOut: x.price_out,
+        removed: !!x.removed,
         updatedBy: x.updated_by || '',
         updatedAt: x.updated_at,
       }
     }
     return map
-  })
+  }
 }
 
+// The "the org keeps a chat model" guard shared by EVERY catalog mutation that can reduce the offered chat models (remove, hide, and
+// a PUT that switches a model off). It takes a transaction-scoped advisory lock that serializes those mutations, re-reads the
+// catalog under the lock (so it sees whatever a concurrent one just committed), applies the proposed change and refuses with code
+// 'last_model' when that would take the offered chat models from some to none. A catalog that already offers none is not made
+// worse, so it is not blocked (an admin can still tidy it).
+async function guardLastModel(
+  c: DbClient,
+  endpointId: string,
+  change: (after: Record<string, any>) => void,
+  remainsOffered: (catalog: Record<string, any>) => boolean
+) {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('ai_prism.model_catalog_overrides.remove', 0))`)
+  const before = await readModelOverrides(c)
+  const after = { ...before }
+  change(after)
+  if (remainsOffered(before) && !remainsOffered(after)) throw Object.assign(new Error('last_model'), { code: 'last_model' })
+}
+
+// `remainsOffered` (optional) is the guard above; the route passes it only for a PUT with enabled:false on a chat model.
 export async function upsertModelOverride(
   userEmail: Ident,
   userToken: Ident,
@@ -1499,10 +1523,14 @@ export async function upsertModelOverride(
     sortOrder,
     priceIn,
     priceOut,
-  }: { enabled?: unknown; displayName?: string | null; blurb?: string | null; sortOrder?: number | null; priceIn?: number | null; priceOut?: number | null },
+    remainsOffered,
+  }: { enabled?: unknown; displayName?: string | null; blurb?: string | null; sortOrder?: number | null; priceIn?: number | null; priceOut?: number | null; remainsOffered?: (catalog: Record<string, any>) => boolean },
   { admin = false }: { admin?: boolean } = {}
 ) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (remainsOffered) {
+      await guardLastModel(c, endpointId, (after) => { after[endpointId] = { ...after[endpointId], endpointId, enabled: !!enabled, removed: false } }, remainsOffered)
+    }
     await c.query(
       `INSERT INTO model_catalog_overrides (endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, updated_by, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
@@ -1513,6 +1541,7 @@ export async function upsertModelOverride(
          sort_order = EXCLUDED.sort_order,
          price_in = EXCLUDED.price_in,
          price_out = EXCLUDED.price_out,
+         removed = false,
          updated_by = EXCLUDED.updated_by,
          updated_at = NOW()`,
       [endpointId, !!enabled, displayName || null, blurb || null, sortOrder ?? null, priceIn ?? null, priceOut ?? null, userEmail]
@@ -1522,6 +1551,54 @@ export async function upsertModelOverride(
       target: endpointId,
       details: { enabled: !!enabled, sortOrder: sortOrder ?? null, priceIn: priceIn ?? null, priceOut: priceOut ?? null },
     })
+  }, { admin })
+}
+
+// Removes a model from the catalog (admin only). A custom model (`hide: false`) loses its override row; a curated one
+// (`hide: true`) cannot be deleted, so it is kept as a hidden row (removed = true, enabled = false) that the catalog skips until
+// restoreModelOverride. Hiding is an upsert, so the table's admin-only policy refuses a non-admin with 42501 either way.
+//
+// `remainsOffered` is the "the org keeps a chat model" guard. It runs INSIDE the transaction, after a transaction-scoped advisory
+// lock (shared with a PUT that disables a model, see guardLastModel) that serializes them, on the catalog as it is under that lock (with this removal applied): two admins removing the
+// last two models at once cannot both pass it, the second one sees the first one's commit and is refused with code 'last_model'.
+export async function removeModelOverride(
+  userEmail: Ident,
+  userToken: Ident,
+  endpointId: string,
+  { hide, remainsOffered }: { hide: boolean; remainsOffered?: (after: Record<string, any>) => boolean },
+  { admin = false }: { admin?: boolean } = {}
+) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (remainsOffered) {
+      await guardLastModel(c, endpointId, (after) => {
+        if (hide) after[endpointId] = { ...after[endpointId], endpointId, enabled: false, removed: true }
+        else delete after[endpointId]
+      }, remainsOffered)
+    }
+    if (hide) {
+      await c.query(
+        `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+           VALUES ($1, FALSE, TRUE, $2, NOW())
+         ON CONFLICT (endpoint_id) DO UPDATE SET enabled = FALSE, removed = TRUE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [endpointId, userEmail]
+      )
+    } else {
+      await c.query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [endpointId])
+    }
+    await recordAdminAction(c, userEmail, { action: 'model_endpoints.remove', target: endpointId, details: { hide } })
+  }, { admin })
+}
+
+// Brings a hidden curated model back to the catalog (not enabled: adding it again is the admin's call).
+export async function restoreModelOverride(userEmail: Ident, userToken: Ident, endpointId: string, { admin = false }: { admin?: boolean } = {}) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    await c.query(
+      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+         VALUES ($1, FALSE, FALSE, $2, NOW())
+       ON CONFLICT (endpoint_id) DO UPDATE SET removed = FALSE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [endpointId, userEmail]
+    )
+    await recordAdminAction(c, userEmail, { action: 'model_endpoints.restore', target: endpointId, details: {} })
   }, { admin })
 }
 

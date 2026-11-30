@@ -222,6 +222,8 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'DELETE /api/deck-templates/:id': ['template.delete'], // only when the row is global
   'PUT /api/admin/model-endpoints/:endpointId': 'model_endpoints.upsert',
   'PUT /api/admin/model-endpoints-order': 'model_endpoints.reorder',
+  'DELETE /api/admin/model-endpoints/:endpointId': 'model_endpoints.remove',
+  'POST /api/admin/model-endpoints/:endpointId/restore': 'model_endpoints.restore',
   // a GET that writes: the first-open seed and the one-time stale-price cleanup
   'GET /api/admin/model-endpoints': ['model_endpoints.seed', 'model_endpoints.clear_prices'],
   'POST /api/skills': ['skill.upsert'], // only for scope 'global'

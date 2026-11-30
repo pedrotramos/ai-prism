@@ -14,7 +14,7 @@ import type { AgentDefinition } from '../agents/definition.ts'
 import { getAgent } from '../db/agents.ts'
 import { appServiceToken, createSession, addMessage, getToolPolicy, listMcpCatalogRows } from '../db.ts'
 import { buildMcpCatalog } from '../externalMcp.ts'
-import { getUserModels } from '../models.ts'
+import { getUserModels, pickModelId } from '../models.ts'
 import { currentRunAs, withRunIdentity } from '../runIdentity.ts'
 import { runTurnHeadless } from '../turn.ts'
 import type { HeadlessTurnInput, HeadlessTurnResult } from '../turn.ts'
@@ -79,7 +79,8 @@ export interface RunDeps {
   /** the owner's live agent row, read through the owner's RLS identity */
   readAgent: (ownerEmail: string, spToken: string, agentId: string) => Promise<AgentReadiness | null>
   admissionContext: (ownerEmail: string, spToken: string) => Promise<AdmissionContext>
-  modelAllowed: (ownerEmail: string, spToken: string, model: string) => Promise<boolean>
+  /** the model the run uses: the approved one while the catalog offers it, else the app default (an admin removed it); null = the catalog offers none */
+  resolveModel: (ownerEmail: string, spToken: string, model: string) => Promise<string | null>
   createSession: (ownerEmail: string, spToken: string, o: { title: string; model: string; systemPrompt: string }) => Promise<string>
   addUserMessage: (ownerEmail: string, spToken: string, o: { sessionId: string; content: string }) => Promise<void>
   runTurn: (input: HeadlessTurnInput) => Promise<HeadlessTurnResult>
@@ -102,9 +103,9 @@ const defaultDeps: RunDeps = {
     const entries = buildMcpCatalog(rows)
     return { toolPolicy, catalog: new Map(entries.map((e) => [e.connectionName, { credentialClass: e.credentialClass ?? null }])) }
   },
-  modelAllowed: async (ownerEmail, spToken, model) => {
+  resolveModel: async (ownerEmail, spToken, model) => {
     const list = await getUserModels({ email: ownerEmail, token: spToken })
-    return list.some((m: { id: string }) => m.id === model)
+    return list.length ? pickModelId(list, model, '') : null
   },
   createSession: async (ownerEmail, spToken, o) => String(await createSession(ownerEmail, spToken, o.title, o.model, o.systemPrompt, [])),
   addUserMessage: async (ownerEmail, spToken, o) => {
@@ -211,14 +212,16 @@ export async function executeAgentRun(
       // ---- admission: today's org policy and catalog, against the approved tools and model ----
       const def = run.definition
       const ctx = await deps.admissionContext(run.ownerEmail, spToken)
-      if (!(await deps.modelAllowed(run.ownerEmail, spToken, def.model))) return fail('model_not_allowed')
+      // the approved snapshot keeps its model; when an admin removed it, this run (like a chat) uses the app default instead of failing
+      const model = await deps.resolveModel(run.ownerEmail, spToken, def.model)
+      if (!model) return fail('model_not_allowed')
       const admitted = admitAgentTools(def, ctx)
       if (!admitted.ok) return fail('tool_not_admitted')
 
       // ---- the owner's new chat, with the agent's prompt as the user message ----
       const sessionId = await deps.createSession(run.ownerEmail, spToken, {
         title: runSessionTitle(run.agentName, run.slotAt, def.schedule?.tz),
-        model: def.model,
+        model,
         systemPrompt: def.instructions,
       })
       out.sessionId = sessionId
@@ -267,7 +270,7 @@ export async function executeAgentRun(
             requestId: `agent-run-${run.runId}`,
             sessionId,
             userText: def.prompt,
-            opts: { model: def.model, systemPrompt: def.instructions, reasoningEffort: def.reasoningEffort, toolRefs: admitted.turnToolRefs, lang: def.lang },
+            opts: { model, systemPrompt: def.instructions, reasoningEffort: def.reasoningEffort, toolRefs: admitted.turnToolRefs, lang: def.lang },
             signal: stop.signal,
           })
       )

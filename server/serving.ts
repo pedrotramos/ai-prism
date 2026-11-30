@@ -26,6 +26,7 @@ interface ModelOverride {
   priceIn?: number | null
   priceOut?: number | null
   sortOrder?: number | null
+  removed?: boolean
   [extra: string]: unknown
 }
 type ModelOverrides = Record<string, ModelOverride>
@@ -427,6 +428,8 @@ export function buildAdminCatalog(discovered: { id: string }[], rawOverrides?: M
             ? 'curated'
             : 'none',
       sortOrder: ov?.sortOrder ?? null,
+      // hidden by an admin ("Remove"): the tab lists it apart and the Add picker skips it
+      removed: !!ov?.removed,
     })
   }
   // enabled first, then by sortOrder, then label
@@ -508,11 +511,17 @@ function buildEnabledByModality(rawOverrides: ModelOverrides | null | undefined,
   const overrides = modelOverrides(rawOverrides)
   // the fresh-install fallback mirrors the seed: curated defaults only, never
   // the previous generation kept around as `defaultOn:false`
-  const curatedOfModality = MODELS.filter((m) => (m.modality || 'chat') === modality && m.defaultOn !== false)
+  const curatedAll = MODELS.filter((m) => (m.modality || 'chat') === modality && m.defaultOn !== false)
+  // Fallback when nothing is enabled: a removed id is NEVER offered. Curated defaults first, then the rest of the curated
+  // list of this modality (previous generation); if an admin removed all of those too the list is empty (the remove route
+  // refuses to take the last chat model, so this only happens if the catalog was emptied outside it).
+  const isKept = (m: (typeof MODELS)[number]) => !overrides[m.id]?.removed
+  const curatedKept = curatedAll.filter(isKept)
+  const curatedOfModality = curatedKept.length ? curatedKept : MODELS.filter((m) => (m.modality || 'chat') === modality && isKept(m))
   const hasAny = overrides && Object.keys(overrides).length > 0
   if (!hasAny) return curatedOfModality
   const enabled = Object.values(overrides)
-    .filter((o) => o.enabled)
+    .filter((o) => o.enabled && !o.removed)
     .map(mapOverrideToModel)
     .filter((m) => (m.modality || 'chat') === modality)
   if (!enabled.length) return curatedOfModality // never strand the org with zero
