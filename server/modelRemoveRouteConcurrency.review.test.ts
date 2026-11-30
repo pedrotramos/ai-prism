@@ -254,6 +254,10 @@ test('restore and add routes only preserve or increase the offered chat catalog 
   const saved = await saveCatalog()
   const app = await serve()
   const curated = MODELS.find((m) => (m.modality || 'chat') === 'chat')!.id
+  const restoresBefore = Number((await sql(
+    `SELECT COUNT(*)::int AS n FROM admin_audit WHERE action = 'model_endpoints.restore' AND target = $1`,
+    [curated]
+  ))[0]!.n)
   try {
     await seedOneModel()
     const [del, add] = await Promise.all([
@@ -280,6 +284,11 @@ test('restore and add routes only preserve or increase the offered chat catalog 
   } finally {
     await app.close()
     await restoreCatalog(saved)
+    const restoresAfter = Number((await sql(
+      `SELECT COUNT(*)::int AS n FROM admin_audit WHERE action = 'model_endpoints.restore' AND target = $1`,
+      [curated]
+    ))[0]!.n)
+    assert.equal(restoresAfter, restoresBefore, 'the test removes its audit row for the curated id it restores')
   }
 })
 
