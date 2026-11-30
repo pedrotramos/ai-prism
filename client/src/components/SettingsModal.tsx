@@ -241,11 +241,6 @@ function SettingsDialog({
                     >
                       {g.admin && <Icon.Shield size={12} className="shrink-0" />}
                       {t(g.labelKey)}
-                      {g.admin && (
-                        <span className="ml-auto rounded-pill bg-[var(--accent-soft)] px-1.5 py-px text-caption font-semibold normal-case tracking-normal text-[var(--accent-text)]">
-                          {t('settings.adminBadge')}
-                        </span>
-                      )}
                     </div>
                     {g.tabs.map((tabItem) => {
                       const TabIcon = TAB_ICONS[tabItem.id]

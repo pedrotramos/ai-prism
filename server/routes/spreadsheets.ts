@@ -1,5 +1,5 @@
 import { authed } from './authed.ts'
-import type { Express, RequestHandler } from 'express'
+import type { Express, Request, RequestHandler, Response } from 'express'
 import * as db from '../db.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
@@ -12,6 +12,8 @@ import { attachImagesToLastUserTurn } from '../turn.ts'
 import { extractJson } from '../lib/tweak.ts'
 import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
+import { readBaseRevision, refuseBadRevision, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
+import { logger } from '../log.ts'
 
 // blocks.js is JS: its inferred return type omits the optional `instructions`
 interface SanitizedSpreadsheet {
@@ -27,6 +29,8 @@ interface SpreadsheetRouteDeps {
   artifactSessionId?: typeof db.artifactSessionId
   getSpreadsheet?: typeof db.getSpreadsheet
   updateSpreadsheet?: typeof db.updateSpreadsheet
+  claimSpreadsheetTweak?: typeof db.claimSpreadsheetTweak
+  releaseSpreadsheetTweak?: typeof db.releaseSpreadsheetTweak
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
@@ -38,6 +42,8 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
     artifactSessionId = db.artifactSessionId,
     getSpreadsheet = db.getSpreadsheet,
     updateSpreadsheet = db.updateSpreadsheet,
+    claimSpreadsheetTweak = db.claimSpreadsheetTweak,
+    releaseSpreadsheetTweak = db.releaseSpreadsheetTweak,
   } = deps
   // ---- spreadsheets (tabular sibling of decks) ----
   app.get('/api/spreadsheets/:id', auth, async (req, res) => {
@@ -67,6 +73,23 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
     }
   })
 
+  // The write matched no row: someone saved first (a stale base), the AI-edit lease was no longer ours
+  // (`fenced`), or the row is gone (swept by the retention job since the read).
+  async function afterLostWrite(req: Request, res: Response, base: number | null | undefined, fenced = false) {
+    const now = await getSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string))
+    if (!now) return res.status(404).json({ error: 'planilha não encontrada' })
+    if (base != null && now.revision !== base) return sendConflict(res, 'spreadsheet', now)
+    if (fenced) return sendBusy(res, 'spreadsheet') // the lease lapsed during a slow model call and a successor holds it
+    return res.status(404).json({ error: 'planilha não encontrada' })
+  }
+  const releaseLease = async (req: Request, claim: unknown) => {
+    try {
+      await releaseSpreadsheetTweak(authed(req).email, authed(req).token, (req.params.id as string), claim)
+    } catch (e) {
+      logger.warn('spreadsheet tweak lease release failed', { err: e })
+    }
+  }
+
   // Studio: persist a full edited spec (revalidated by the same sanitizer as
   // generation, so a hand-edit can never write a shape the renderer can't lay out).
   app.patch('/api/spreadsheets/:id', auth, async (req, res) => {
@@ -75,15 +98,17 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       const existing = await getSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string))
       if (!existing) return res.status(404).json({ error: 'planilha não encontrada' })
       if (refuseReadOnly(res, existing)) return
+      // optimistic concurrency (SH4): the save names the revision it was based on
+      const rev = readBaseRevision(req)
+      if (refuseBadRevision(res, 'spreadsheet', rev)) return
+      if (rev.base == null) warnMissingBase('spreadsheet', 'PATCH /api/spreadsheets/:id')
       const sanitized = sanitizeSpreadsheet({ type: 'spreadsheet', ...(req.body || {}) }) as SanitizedSpreadsheet | null
       if (!sanitized) return res.status(400).json({ error: 'planilha inválida' })
       const spec: SanitizedSpreadsheet = { title: sanitized.title, sheets: sanitized.sheets }
       if (sanitized.instructions) spec.instructions = sanitized.instructions
-      // false: no row matched (swept by the retention job since the read above)
-      if (!(await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, spec))) {
-        return res.status(404).json({ error: 'planilha não encontrada' })
-      }
-      res.json({ spreadsheet: { id: String((req.params.id as string)), ...spec } })
+      const saved = await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, spec, rev.base as null)
+      if (!saved) return afterLostWrite(req, res, rev.base)
+      res.json({ spreadsheet: { id: String((req.params.id as string)), ...spec, revision: saved.revision } })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
@@ -96,11 +121,28 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
   // same contract SPREADSHEET_POLICY teaches — so the renderer resolves them.
   const SS_TWEAK_MAX_TOKENS = 16384
   app.post('/api/spreadsheets/:id/tweak', auth, async (req, res) => {
+    // the AI-edit lease this request holds (SH4), until its write clears it or the finally gives it back,
+    // and given back BEFORE any answer that did not write goes out (a client that retries at once never
+    // meets its own stale lease)
+    let held: { claim: string; revision: number } | null = null
+    const sendJson = res.json.bind(res)
+    res.json = (body: unknown) => {
+      if (!held) return sendJson(body)
+      const lease = held
+      held = null
+      releaseLease(req, lease.claim).finally(() => sendJson(body))
+      return res
+    }
     try {
       await ensureReady(authed(req))
       const ss = await getSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string))
       if (!ss) return res.status(404).json({ error: 'planilha não encontrada' })
       if (refuseReadOnly(res, ss)) return // before any model call
+      // a tweak based on a workbook that has moved on conflicts before the model is called
+      const rev = readBaseRevision(req)
+      if (refuseBadRevision(res, 'spreadsheet', rev)) return
+      if (rev.base == null) warnMissingBase('spreadsheet', 'POST /api/spreadsheets/:id/tweak')
+      else if (rev.base !== ss.revision) return sendConflict(res, 'spreadsheet', ss)
       // more attachments than the model request carries: say so (the client shows its own
       // localized copy for the code) instead of dropping the extra ones in silence
       if (Array.isArray(req.body?.images) && req.body.images.length > MAX_TWEAK_IMAGES) {
@@ -138,6 +180,19 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       const visionInput = parseInlineImages(req.body?.images).filter((im) => im.vision).map((im) => ({ dataUrl: im.vision }))
       const systemWithImages = system + (visionInput.length ? ' O usuário anexou imagem(ns) de referência — use-as como guia ao aplicar a instrução.' : '')
 
+      // preview mode (mirrors decks): return the edited spec WITHOUT persisting so the Studio can show it
+      // with Accept/Discard; the client persists on accept via PATCH /api/spreadsheets/:id. Only a plain
+      // (non-preview) tweak saves here, and only that one takes the lease: a second simultaneous edit
+      // from the same base is refused BEFORE the model is called, spending nothing.
+      const preview = req.body?.preview === true
+      if (!preview) {
+        const got = await claimSpreadsheetTweak(authed(req).email, authed(req).token, (req.params.id as string), rev.base as null)
+        if (!got) return afterLostWrite(req, res, rev.base, true)
+        held = got
+      }
+      // the final write must still find the revision the lease was taken at (a save in between wins)
+      const writeBase = held ? held.revision : rev.base
+
       await getUserModels(authed(req))
       const model = resolveModelId(req.body?.model)
       const ssMessages = [
@@ -162,17 +217,20 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       if (!revalidated) return res.status(422).json({ error: 'a edição resultou em uma planilha inválida' })
       const spec: SanitizedSpreadsheet = { title: revalidated.title, sheets: revalidated.sheets }
       if (revalidated.instructions) spec.instructions = revalidated.instructions
-      // Preview mode (mirrors decks): return the edited spec WITHOUT persisting so
-      // the Studio can show it with Accept/Discard; the client persists on accept
-      // via PATCH /api/spreadsheets/:id. Only a plain (non-preview) tweak saves here.
-      const preview = req.body?.preview === true
-      // the model call took seconds: the chat may have been swept meanwhile — 404, not a fake 200
-      if (!preview && !(await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), revalidated.title, spec))) {
-        return res.status(404).json({ error: 'planilha não encontrada' })
+      // the model call took seconds: someone may have saved, or the chat been swept, meanwhile
+      let revision = ss.revision
+      if (!preview) {
+        const saved = await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), revalidated.title, spec, writeBase as null, (held?.claim ?? null) as null)
+        if (!saved) return afterLostWrite(req, res, writeBase, held != null)
+        held = null // the write cleared the lease
+        revision = saved.revision
       }
-      res.json({ spreadsheet: { id: String((req.params.id as string)), ...spec }, usage: ssUsage, model, preview })
+      res.json({ spreadsheet: { id: String((req.params.id as string)), ...spec, revision }, usage: ssUsage, model, preview })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
+    } finally {
+      // a way out that sent no answer through res.json: still give the lease back
+      if (held) await releaseLease(req, held.claim)
     }
   })
 }

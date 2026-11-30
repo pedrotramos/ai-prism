@@ -2009,7 +2009,7 @@ export function deckEditStatements(
   return [
     [touchSessionOfArtifact('chat_decks'), [deckId, userEmail]],
     [
-      `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(),
+      `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
               tweak_claim = NULL, tweak_claim_until = NULL
         WHERE id = $4 AND user_email = $5${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ''}
         RETURNING revision`,
@@ -2082,29 +2082,87 @@ export async function createSpreadsheet(userEmail: Ident, userToken: Ident, sess
 
 export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.spec, d.user_email <> $2 AS read_only
+    const r = await c.query(`SELECT d.id, d.title, d.spec, d.revision, d.updated_by, d.user_email <> $2 AS read_only
          FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
       sheetId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, ...(x.spec || {}), read_only: x.read_only === true }
+    return { id: String(x.id), title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true }
   })
 }
 
-// Resolves true when a row was written, false when none matched (the chat was swept by
-// the retention job, or the row is not the caller's): the route answers 404 for false.
-export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown) {
+/**
+ * The write behind updateSpreadsheet / updateDocument (SH4): one conditional UPDATE that bumps `revision`,
+ * records `updated_by = caller`, clears the AI-edit lease, and (with `baseRevision`) only matches that
+ * revision, so a save from a stale copy matches no row. `claim` fences an AI edit's own write by its lease
+ * token (same as decks, N6 QA r2).
+ */
+function artifactEditSql(table: string, sets: string, setParams: unknown[], id: Id, userEmail: Ident, baseRevision: number | null, claim: string | null): [string, unknown[]] {
+  const params: unknown[] = [...setParams, id, userEmail]
+  const idParam = '$' + (setParams.length + 1)
+  const mailParam = '$' + (setParams.length + 2)
+  let where = `id = ${idParam} AND user_email = ${mailParam}`
+  if (baseRevision != null) {
+    params.push(baseRevision)
+    where += ` AND revision = $${params.length}`
+  }
+  if (claim != null) {
+    params.push(claim)
+    where += ` AND tweak_claim = $${params.length}::uuid`
+  }
+  return [
+    `UPDATE ${table} SET ${sets}, revision = revision + 1, updated_at = NOW(), updated_by = ${mailParam}, tweak_claim = NULL, tweak_claim_until = NULL WHERE ${where} RETURNING revision`,
+    params,
+  ]
+}
+
+async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(touchSessionOfArtifact('chat_spreadsheets'), [sheetId, userEmail]) // see updateDeckSlides
-    const r = await c.query(
-      `UPDATE chat_spreadsheets SET title = $1, spec = $2, updated_at = NOW() WHERE id = $3 AND user_email = $4`,
-      [title, JSON.stringify(spec || {}), sheetId, userEmail]
-    )
-    return (r.rowCount as number) > 0
+    await c.query(touchSessionOfArtifact(table), [id, userEmail]) // see updateDeckSlides
+    const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim)
+    const r = await c.query(sql, params)
+    return r.rows.length ? { revision: Number((r.rows[0] as Row).revision) } : null
   })
 }
+
+/** How long an AI edit may hold a spreadsheet or a document before the lease lapses on its own (same as decks, 0014). */
+export const SPREADSHEET_TWEAK_LEASE_SECONDS = 120
+export const DOCUMENT_TWEAK_LEASE_SECONDS = 120
+
+async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, baseRevision: number | null, seconds: number) {
+  const claim = randomUUID()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE ${table} SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
+        WHERE id = $1 AND user_email = $2 AND ($5::int IS NULL OR revision = $5::int)
+          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
+        RETURNING revision`,
+      [id, userEmail, claim, String(seconds), baseRevision]
+    )
+    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
+  })
+}
+
+async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, claim: unknown) {
+  await withTx(userEmail, userToken, (c: DbClient) =>
+    c.query(`UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND user_email = $2 AND tweak_claim = $3`, [id, userEmail, claim])
+  )
+}
+
+/**
+ * Saves a spreadsheet. Returns { revision } (the new one) on success, or null when no row matched: the row
+ * is gone / not the caller's, or (with `baseRevision`) it moved on since the caller read it, or (with
+ * `claim`) the AI-edit lease was no longer the caller's. The route tells them apart by reading it again.
+ */
+export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown, baseRevision: number | null = null, claim: string | null = null) {
+  return editArtifact(userEmail, userToken, 'chat_spreadsheets', 'title = $1, spec = $2', [title, JSON.stringify(spec || {})], sheetId, baseRevision, claim)
+}
+/** Takes the AI-edit lease (see claimDeckTweak): one conditional UPDATE before the model call. */
+export const claimSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
+  claimArtifactTweak(userEmail, userToken, 'chat_spreadsheets', id, baseRevision, SPREADSHEET_TWEAK_LEASE_SECONDS)
+export const releaseSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, claim: unknown) => releaseArtifactTweak(userEmail, userToken, 'chat_spreadsheets', id, claim)
 
 // ---- documents (the model writes a `document` prism-block as markdown) —
 // mirrors the deck/spreadsheet helpers: persisted so the Document Studio can
@@ -2115,28 +2173,24 @@ export async function createDocument(userEmail: Ident, userToken: Ident, session
 
 export async function getDocument(userEmail: Ident, userToken: Ident, docId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.user_email <> $2 AS read_only
+    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.revision, d.updated_by, d.user_email <> $2 AS read_only
          FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
       docId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, markdown: x.markdown || '', read_only: x.read_only === true }
+    return { id: String(x.id), title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true }
   })
 }
 
-// Resolves true when a row was written, false when none matched (see updateSpreadsheet).
-export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null) {
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(touchSessionOfArtifact('chat_documents'), [docId, userEmail]) // see updateDeckSlides
-    const r = await c.query(
-      `UPDATE chat_documents SET title = $1, markdown = $2, updated_at = NOW() WHERE id = $3 AND user_email = $4`,
-      [title, markdown || '', docId, userEmail]
-    )
-    return (r.rowCount as number) > 0
-  })
+/** Saves a document; same contract as updateSpreadsheet. */
+export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null, baseRevision: number | null = null, claim: string | null = null) {
+  return editArtifact(userEmail, userToken, 'chat_documents', 'title = $1, markdown = $2', [title, markdown || ''], docId, baseRevision, claim)
 }
+export const claimDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
+  claimArtifactTweak(userEmail, userToken, 'chat_documents', id, baseRevision, DOCUMENT_TWEAK_LEASE_SECONDS)
+export const releaseDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, claim: unknown) => releaseArtifactTweak(userEmail, userToken, 'chat_documents', id, claim)
 
 // ---- generated images (bytes on a UC Volume; row keeps the path) — the binary
 // sibling of decks/spreadsheets. createImage stores the volume_path that the

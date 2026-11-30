@@ -139,7 +139,7 @@ async function asIdentity<T>(app: pg.Client, email: string, fn: (c: pg.Client) =
   }
 }
 
-const ABOVE_16 = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > 16).sort((a, b) => a - b)
+const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n).sort((a, b) => a - b)
 const ABOVE_17 = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > 17).sort((a, b) => a - b)
 
 test('0018 adds chat_messages.sources with its size CHECK; down removes exactly them; up again is the identity', { skip: SKIP }, async () => {
@@ -224,7 +224,7 @@ test('0017 + 0018 together: down to 16 reverts both (newest first) and up re-app
     const { migrateDown, migrateUp } = await import('./db/migrate.ts')
     const up = await snapshot(h.raw)
     const d = await migrateDown(h.raw, { to: 16, log: quiet })
-    assert.deepEqual(d.reverted, [...ABOVE_16()].reverse())
+    assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(16).reverse()) // 0018, 0017 and every later migration, newest first
     const reference = await open(migrationsUpTo(16))
     try {
       assert.deepEqual(await snapshot(h.raw), await snapshot(reference.raw), 'the schema equals a database at 0016')
@@ -232,7 +232,7 @@ test('0017 + 0018 together: down to 16 reverts both (newest first) and up re-app
       await reference.close()
     }
     const u = await migrateUp(h.raw, { log: quiet })
-    assert.deepEqual(u.applied, ABOVE_16())
+    assert.deepEqual(u.applied, MIGRATIONS_ABOVE(16))
     assert.deepEqual(await snapshot(h.raw), up)
   } finally {
     await h.close()
