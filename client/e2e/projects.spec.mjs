@@ -897,7 +897,7 @@ test('W1-8: "Share project" takes the cursor to the members form, and only a man
   })
   await go(page, baseURL, `/projects/${server.projects[0].id}`)
   await page.getByRole('button', { name: 'Share project' }).click()
-  await expect(page.getByRole('region', { name: 'Members' }).getByLabel('Kind of member')).toBeFocused()
+  await expect(page.getByRole('region', { name: 'Members' }).getByLabel('E-mail address')).toBeFocused()
   await go(page, baseURL, `/projects/${server.projects[1].id}`)
   await expect(page.getByRole('heading', { name: 'Theirs', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Share project' })).toHaveCount(0)
