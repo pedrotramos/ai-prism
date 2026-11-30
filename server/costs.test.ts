@@ -17,7 +17,9 @@ import {
   buildCostQuery,
   classifyCostsError,
   queryCosts,
+  allocateAiCost,
 } from './costs.ts'
+import { usageContext, resetResourceTagsCache } from './resourceTags.ts'
 
 const NOW = new Date('2026-11-18T15:00:00Z')
 const ENV = { AI_PRISM_RESOURCE_TAGS: '{"cost_center":"1234","area":"Finanças"}' }
@@ -265,4 +267,78 @@ test('allocation: invariant — the app never costs more than the endpoint-day i
   for (const [ec, app, all] of rows as [number, number, number][]) assert.ok((ec * app) / all <= ec)
   // app tokens are a subset of all tokens only if the denominator is not the app-only sum
   assert.doesNotMatch(cteBody(modelSql(), 'endpoint_tokens'), /FROM token_base/)
+})
+
+// ---- P7: a cost tag per installation, Lakebase attribution, allocation invariant ----
+
+test('cost tag: AI_PRISM_COST_TAG wins, else the app name; two installs never share a value', () => {
+  resetResourceTagsCache()
+  const preview = costScope({ DATABRICKS_APP_NAME: 'aiprism-preview', AI_PRISM_COST_TAG: 'ai-prism-preview' })
+  const live = costScope({ DATABRICKS_APP_NAME: 'ai-prism' })
+  assert.equal(preview.appTag, 'ai-prism-preview')
+  assert.equal(preview.appName, 'aiprism-preview', 'the app itself is still matched by its real name')
+  assert.equal(live.appTag, 'ai-prism')
+  assert.notEqual(preview.appTag, live.appTag)
+  assert.equal(costScope({ DATABRICKS_APP_NAME: 'aiprism-preview' }).appTag, 'aiprism-preview')
+  // an invalid value (quote, too long) is ignored: it never reaches a tag or a statement
+  assert.equal(costScope({ DATABRICKS_APP_NAME: 'x-app', AI_PRISM_COST_TAG: "a'b" }).appTag, 'x-app')
+  // the same value stamps the AI Gateway usage_context, so the AI rows follow it too
+  assert.equal(usageContext({ DATABRICKS_APP_NAME: 'a', AI_PRISM_COST_TAG: 'ai-prism-preview' }).ai_prism_app, 'ai-prism-preview')
+  assert.equal(usageContext({ DATABRICKS_APP_NAME: 'a', AI_PRISM_COST_TAG: 'ai-prism-preview' }).application, 'ai-prism')
+})
+
+test('cost tag: the statements send the per-install value as :app_tag', () => {
+  const q = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, costScope({ AI_PRISM_COST_TAG: 'ai-prism-preview' }))
+  assert.equal(paramMap(q.parameters).app_tag!.value, 'ai-prism-preview')
+})
+
+test('lakebase: with a configured database instance its compute is matched by id, with a named parameter', () => {
+  const none = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, costScope({}))
+  assert.ok(!none.statement.includes('db_instance'))
+  assert.ok(!paramMap(none.parameters).db_instance)
+  const scope = costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'proj-1234' })
+  assert.equal(scope.lakebaseByInstance, true)
+  const q = buildCostQuery('resource', { from: '2026-10-01', to: '2026-10-31' }, scope)
+  assert.match(q.statement, /usage_metadata\.database_instance_id\s*=\s*:db_instance/)
+  assert.ok(!q.statement.includes('proj-1234'))
+  assert.deepEqual(paramMap(q.parameters).db_instance, { name: 'db_instance', value: 'proj-1234', type: 'STRING' })
+  const markers = new Set([...q.statement.matchAll(/(?<![:\w]):([a-z_]+)/g)].map((m) => m[1]))
+  assert.deepEqual([...markers].sort(), Object.keys(paramMap(q.parameters)).sort())
+  assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: "x'; DROP" }).lakebaseByInstance, false)
+})
+
+test('allocation: per endpoint-day the app share never exceeds that endpoint-day cost (the #194 bug class)', () => {
+  // the app made 1 request of a huge endpoint-day: it is billed ~its share, never 100% of it
+  const [one] = allocateAiCost([{ endpoint: 'e', day: '2026-11-28', appTokens: 1, endpointTokens: 1_000_000, endpointUsd: 1000 }])
+  assert.ok(Math.abs(one!.usd - 0.001) < 1e-9)
+  // randomised: many rows on the same endpoint-day sum to at most the endpoint cost
+  let seed = 7
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
+  for (let n = 0; n < 200; n++) {
+    const endpointTokens = 1 + Math.floor(rnd() * 1e6)
+    const endpointUsd = rnd() * 1000
+    const parts = 1 + Math.floor(rnd() * 5)
+    let left = endpointTokens
+    const rows = []
+    for (let i = 0; i < parts; i++) {
+      const t = i === parts - 1 ? Math.floor(rnd() * left) : Math.floor((rnd() * left) / 2)
+      left -= t
+      rows.push({ endpoint: 'e', day: 'd', appTokens: t, endpointTokens, endpointUsd })
+    }
+    const sum = allocateAiCost(rows).reduce((a, r) => a + r.usd, 0)
+    assert.ok(sum <= endpointUsd + 1e-9, `${sum} > ${endpointUsd}`)
+  }
+  // no billing row or no tokens: nothing is invented
+  assert.equal(allocateAiCost([{ endpoint: 'e', day: 'd', appTokens: 5, endpointTokens: 0, endpointUsd: 9 }])[0]!.usd, 0)
+})
+
+test('allocation SQL: the denominator counts every caller (no application filter) over the same endpoint-day grain', () => {
+  const sql = buildCostQuery('model', { from: '2026-10-01', to: '2026-10-31' }, costScope({})).statement
+  const et = sql.slice(sql.indexOf('endpoint_tokens AS ('), sql.indexOf('endpoint_cost AS ('))
+  assert.ok(et.length > 50)
+  assert.ok(!/usage_context/.test(et), 'endpoint_tokens must not filter by application/tag')
+  assert.match(et, /GROUP BY 1, 2/)
+  assert.match(sql, /ec\.usd \* t\.total_tokens \/ NULLIF\(et\.endpoint_total_tokens, 0\) AS usd/)
+  assert.match(sql, /t\.day = et\.day/)
+  assert.match(sql, /t\.day = ec\.day/)
 })

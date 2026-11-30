@@ -95,6 +95,12 @@ test('meta: tag keys and the default period, without a warehouse call', async ()
     assert.deepEqual(body.defaultPeriod, { from: '2026-10-20', to: '2026-11-18' })
     assert.equal(body.maxDays, 366)
     assert.equal(calls.length, 0)
+    // the running build and the cost scope, for the page footer (no secrets)
+    assert.deepEqual(Object.keys(body.build).sort(), ['commit', 'version'])
+    assert.ok(body.build.version)
+    assert.equal(body.build.commit, null)
+    assert.equal(body.costTag, 'ai-prism')
+    assert.equal(body.lakebase, 'tag')
   } finally {
     await s.close()
   }
@@ -156,6 +162,18 @@ test('a failing warehouse: 502 query_failed; the OBO token is never logged', asy
     assert.ok(!lines.some((l) => l.includes(FAKE_TOKEN)), 'token in a log line')
   } finally {
     setLogWriter(null)
+    await s.close()
+  }
+})
+
+test('meta: build commit, the per-install cost tag and the lakebase scope come from the config', async () => {
+  const s = await serve({ env: { AI_PRISM_COMMIT: 'abc1234', AI_PRISM_COST_TAG: 'ai-prism-preview', AI_PRISM_LAKEBASE_INSTANCE_ID: 'proj-1' } })
+  try {
+    const body = await (await s.get('/api/costs/meta')).json()
+    assert.equal(body.build.commit, 'abc1234')
+    assert.equal(body.costTag, 'ai-prism-preview')
+    assert.equal(body.lakebase, 'tag+instance')
+  } finally {
     await s.close()
   }
 })
