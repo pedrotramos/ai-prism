@@ -205,6 +205,7 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
   // availability is cached server-side and warms after the first read: re-read it when the menu opens
   const [webAvail, setWebAvail] = useState(webSearchAvailable)
   useEffect(() => setWebAvail(webSearchAvailable), [webSearchAvailable])
+  const [webDown, setWebDown] = useState(false)
   const [adoptedMcp, setAdoptedMcp] = useState<McpConnection[] | null>(null) // connections the user has connected
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -258,8 +259,11 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
   // default on. Auto-enable any adopted-but-not-yet-in-session connection.
   useEffect(() => {
     if (!open) return
-    getJSON<{ webSearch?: boolean }>('/api/tool-policy')
-      .then((r) => setWebAvail(r.webSearch === true))
+    getJSON<{ webSearch?: boolean; webSearchUnavailable?: boolean }>('/api/tool-policy')
+      .then((r) => {
+        setWebAvail(r.webSearch === true)
+        setWebDown(r.webSearch !== true && r.webSearchUnavailable === true)
+      })
       .catch(() => {})
     getJSON<{ connections?: McpConnection[] }>('/api/mcp/connections')
       .then((r) => {
@@ -440,6 +444,16 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
                       }`}
                     />
                   </button>
+                </div>
+              )}
+
+              {modelSupportsTools && !webAvail && webDown && toolPolicy?.['web-search'] !== false && (
+                <div role="status" className="flex items-start gap-2.5 rounded-card px-3 py-2.5 bg-sunk text-[var(--faint)] mb-1" data-tool="web-search-unavailable">
+                  <Icon.AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-body font-semibold">{t('tools.webSearchUnavailable')}</span>
+                    <span className="block text-label">{t('tools.webSearchUnavailableDesc')}</span>
+                  </span>
                 </div>
               )}
 

@@ -187,9 +187,9 @@ export function webSearchOptedOut(refs: unknown): boolean {
 // ---- 3. the per-turn decision ---------------------------------------------------
 
 /** Reads cached state only; never awaits a probe. One call per turn. */
-export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = true, env = process.env }: Usage & { toolPolicy?: Record<string, unknown> | null; modelTools?: boolean; env?: Env } = {}): { registered: boolean; shadowedServices: Set<string>; reason: string } {
+export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = true, env = process.env }: Usage & { toolPolicy?: Record<string, unknown> | null; modelTools?: boolean; env?: Env } = {}): { registered: boolean; shadowedServices: Set<string>; reason: string; unavailable?: boolean } {
   bootCheck(env)
-  const none = (reason: string) => ({ registered: false, shadowedServices: new Set<string>(), reason })
+  const none = (reason: string, unavailable = false) => ({ registered: false, shadowedServices: new Set<string>(), reason, unavailable })
   const plan = resolveWebSearchBackend(env)
   if (!plan.chain.length) return none(plan.reason)
   if (toolPolicy?.['web-search'] === false) return none('policy')
@@ -203,7 +203,14 @@ export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = t
     const counts = st.state === 'up' || (st.state === 'unknown' && (!cand.implicit))
     if (counts) registered = true
   }
-  if (!registered) return none('no candidate up')
+  if (!registered) {
+    // configured but known-down (a cached failure still in force): the tools menu says so instead of hiding the switch
+    const down = plan.chain.some((c) => {
+      const st = candidateState(email, c)
+      return st.state === 'down' && !st.expired
+    })
+    return none('no candidate up', down)
+  }
   const shadowedServices = new Set([MANAGED_WEB_SEARCH_SERVICE])
   const ext = externalService(env)
   if (ext) shadowedServices.add(ext)
