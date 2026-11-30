@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
@@ -9,6 +9,11 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string
 
 // With nothing cited, this many unnumbered cards show and the rest wait behind "+N consulted".
 const UNCITED_VISIBLE = 3
+
+// Card count follows the carousel's own width (the message column), so a side panel narrows it too.
+// A CSS container query would do it, but its layout containment would re-anchor the fixed popovers.
+const FIT_ONE_MAX = 480
+const FIT_TWO_MAX = 640
 
 function Card({ source }: { source: ClientSource }) {
   const t = useT() as Translate
@@ -46,15 +51,18 @@ function Carousel({ items, label }: { items: ClientSource[]; label?: string }) {
   const t = useT() as Translate
   const listRef = useRef<HTMLDivElement>(null)
   const [edge, setEdge] = useState({ overflow: false, atStart: true, atEnd: true })
+  const [fit, setFit] = useState(3) // full cards that fit the carousel's own width (not the viewport's)
   const measure = useCallback(() => {
     const el = listRef.current
     if (!el) return
     const overflow = el.scrollWidth > el.clientWidth + 1
     const atStart = el.scrollLeft <= 1
     const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+    setFit(el.clientWidth <= FIT_ONE_MAX ? 1 : el.clientWidth <= FIT_TWO_MAX ? 2 : 3)
     setEdge((e) => (e.overflow === overflow && e.atStart === atStart && e.atEnd === atEnd ? e : { overflow, atStart, atEnd }))
   }, [])
-  useEffect(() => {
+  // layout effect: the nav row is there on the first paint, so the strip does not jump when it measures
+  useLayoutEffect(() => {
     const el = listRef.current
     if (!el) return
     measure()
@@ -62,14 +70,6 @@ function Carousel({ items, label }: { items: ClientSource[]; label?: string }) {
     ro?.observe(el)
     return () => ro?.disconnect()
   }, [measure, items.length])
-  // a button that hides at an end of the row hands its focus to the other one, so keyboard users are not dropped
-  const prevRef = useRef<HTMLButtonElement>(null)
-  const nextRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    const active = document.activeElement
-    if (active === prevRef.current && edge.atStart) nextRef.current?.focus()
-    else if (active === nextRef.current && edge.atEnd) prevRef.current?.focus()
-  }, [edge.atStart, edge.atEnd])
   const page = (dir: 1 | -1) => {
     const el = listRef.current
     if (!el) return
@@ -91,11 +91,34 @@ function Carousel({ items, label }: { items: ClientSource[]; label?: string }) {
   }
   return (
     <div className="src-carousel" data-src-carousel>
+      {edge.overflow && (
+        <div className="src-nav-row">
+          <button
+            type="button"
+            className="src-nav src-nav--prev"
+            aria-label={t('message.sources.prev')}
+            aria-disabled={edge.atStart}
+            onClick={() => !edge.atStart && page(-1)}
+          >
+            <Icon.ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            className="src-nav src-nav--next"
+            aria-label={t('message.sources.next')}
+            aria-disabled={edge.atEnd}
+            onClick={() => !edge.atEnd && page(1)}
+          >
+            <Icon.ChevronRight size={16} />
+          </button>
+        </div>
+      )}
       <div
         ref={listRef}
         role="list"
         aria-label={label}
         className="src-cards"
+        data-fit={fit}
         data-count={items.length > 3 ? '4+' : String(items.length)}
         onScroll={measure}
         onKeyDown={onKeyDown}
@@ -106,30 +129,6 @@ function Carousel({ items, label }: { items: ClientSource[]; label?: string }) {
           </div>
         ))}
       </div>
-      {edge.overflow && (
-        <>
-          <button
-            ref={prevRef}
-            type="button"
-            className="src-nav src-nav--prev"
-            aria-label={t('message.sources.prev')}
-            aria-disabled={edge.atStart}
-            onClick={() => !edge.atStart && page(-1)}
-          >
-            <Icon.ChevronLeft size={16} />
-          </button>
-          <button
-            ref={nextRef}
-            type="button"
-            className="src-nav src-nav--next"
-            aria-label={t('message.sources.next')}
-            aria-disabled={edge.atEnd}
-            onClick={() => !edge.atEnd && page(1)}
-          >
-            <Icon.ChevronRight size={16} />
-          </button>
-        </>
-      )}
     </div>
   )
 }

@@ -76,26 +76,25 @@ test('8 sources: list semantics, 3 full cards and about 1/3 of the 4th on deskto
   await ctx.close()
 })
 
-test('prev/next buttons scroll the carousel and leave at the ends', async ({ browser }) => {
+test('prev/next buttons scroll the carousel and dim at the ends', async ({ browser }) => {
   const { ctx, strip } = await open(browser, 8)
   const nav = (name) => strip.locator(`button.src-nav--${name}`)
   await expect(nav('next')).toBeVisible()
   await expect(nav('next')).toHaveAccessibleName('Next sources')
   await expect(nav('prev')).toHaveAttribute('aria-label', 'Previous sources')
-  await expect(nav('prev')).toBeHidden() // at the start there is nothing before
+  await expect(nav('prev')).toHaveAttribute('aria-disabled', 'true') // at the start there is nothing before
   await nav('next').click()
   await expect.poll(async () => (await geometry(strip)).scrollLeft).toBeGreaterThan(50)
-  await expect(nav('prev')).toBeVisible()
+  await expect(nav('prev')).toHaveAttribute('aria-disabled', 'false')
   await nav('next').focus()
-  for (let i = 0; i < 6 && (await nav('next').isVisible()); i++) {
+  for (let i = 0; i < 6 && (await nav('next').getAttribute('aria-disabled')) !== 'true'; i++) {
     await nav('next').click()
     await page_settled(strip)
   }
-  await expect(nav('next')).toBeHidden() // at the end
-  await expect(nav('prev')).toBeVisible()
-  await expect(nav('prev')).toBeFocused() // focus moved off the button that left
+  await expect(nav('next')).toHaveAttribute('aria-disabled', 'true') // at the end
+  await expect(nav('next')).toBeFocused() // the button keeps focus, only dimmed
   await nav('prev').click()
-  await expect(nav('next')).toBeVisible()
+  await expect(nav('next')).toHaveAttribute('aria-disabled', 'false')
   await ctx.close()
 })
 // waits for a smooth scroll to stop
@@ -199,9 +198,11 @@ test('narrow message columns reduce the number of full cards', async ({ browser 
     await strip.locator('[data-src-carousel]').evaluate((root, columnWidth) => {
       root.style.width = `${columnWidth}px`
     }, width)
+    // the card count follows the measured width: it settles on the next frame after the resize
+    const fullCards = async () => (await geometry(strip)).items.filter((item) => item.visible > 0.99).length
+    await expect.poll(fullCards, { message: `column width ${width}px` }).toBe(expectedFull)
     const g = await geometry(strip)
-    const full = g.items.filter((item) => item.visible > 0.99).length
-    expect(full, `column width ${width}px`).toBe(expectedFull)
+    const full = expectedFull
     expect(g.items[full].visible).toBeGreaterThan(0.2)
     expect(g.items[full].visible).toBeLessThan(0.5)
     await ctx.close()
