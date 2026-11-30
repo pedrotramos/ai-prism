@@ -104,7 +104,7 @@ const fakeSource: UcSkillsSource = {
     return [{ name: 'sales-review' }]
   },
   async get() {
-    return null
+    return { etag: 'release-etag', description: null, from: 'api' as const }
   },
   async readBundle() {
     return { skillMd: current, files: [] }
@@ -247,4 +247,58 @@ test('RLS: any user reads the releases; the app role cannot write without the ad
     withTx(USER, 'fake-obo-token-not-a-secret', (c: any) => c.query(`INSERT INTO uc_skill_releases (source_uri, skill_name, name, title, description, body, sha256, status) VALUES ('x','y','z','t','d','b','h','released')`), {}),
     (e: { code?: string }) => e.code === '42501'
   )
+})
+
+test('resync audits a new source hash even while status remains changed', { skip: SKIP }, async () => {
+  const s = await serve(ADMIN, true)
+  try {
+    await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [SOURCE] })
+    current = skillMd('v1 body')
+    await s.call('POST', '/api/admin/uc-skills/release', { source: SOURCE, skill: 'sales-review' })
+
+    current = skillMd('v2 body')
+    await s.call('POST', '/api/admin/uc-skills/resync')
+    assert.equal((await audit('uc_skill.changed')).length, 1)
+
+    current = skillMd('v3 body')
+    await s.call('POST', '/api/admin/uc-skills/resync')
+    const latest = (await s.call('GET', '/api/admin/uc-skills')).body.releases[0]
+    assert.equal(latest.latestSha256, sha256Hex(skillMd('v3 body')))
+
+    const rows = await audit('uc_skill.changed')
+    assert.equal(rows.length, 2, 'each persisted source hash change needs its own audit row')
+    assert.equal(rows[1].details.sourceSha256, sha256Hex(skillMd('v3 body')))
+  } finally {
+    await s.close()
+  }
+})
+
+
+test('unrelease audit carries the source etag of the released pin', { skip: SKIP }, async () => {
+  const s = await serve(ADMIN, true)
+  const before = await audit('uc_skill.unrelease')
+  try {
+    await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [SOURCE] })
+    current = skillMd('pinned body')
+    const released = await s.call('POST', '/api/admin/uc-skills/release', { source: SOURCE, skill: 'sales-review' })
+    await s.call('DELETE', `/api/admin/uc-skills/${released.body.release.id}`)
+  } finally {
+    await s.close()
+  }
+  const rows = await audit('uc_skill.unrelease')
+  assert.equal(rows.length, before.length + 1)
+  assert.equal(rows.at(-1)?.details.etag, 'release-etag')
+})
+
+test('released_by_hash is keyed because every user can read the release row', { skip: SKIP }, async () => {
+  const s = await serve(ADMIN, true)
+  try {
+    await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [SOURCE] })
+    current = skillMd('pinned body')
+    const released = await s.call('POST', '/api/admin/uc-skills/release', { source: SOURCE, skill: 'sales-review' })
+    const row = await superuser(`SELECT released_by_hash FROM ai_prism.uc_skill_releases WHERE id = $1`, [released.body.release.id], DB)
+    assert.equal(String(row.rows[0].released_by_hash).startsWith('h2:'), true, 'the release actor must use the keyed HMAC scheme')
+  } finally {
+    await s.close()
+  }
 })

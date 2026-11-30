@@ -82,3 +82,13 @@ test('admin: re-sync calls the server; a 404 from the skills API says "preview o
   await expect.poll(() => calls.some((c) => c.m === 'POST resync')).toBe(true)
   await ctx.close()
 })
+
+test('admin: an unavailable source skill remains manageable so its pinned release can be removed', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, { skills: [] })
+  const dialog = await openSkills(page, baseURL)
+  const region = dialog.getByRole('region', { name: 'Unity Catalog skills' })
+  const pinned = region.getByRole('listitem').filter({ hasText: 'sales-review' })
+  await expect(pinned).toBeVisible()
+  await expect(pinned.getByRole('button', { name: 'Remove release' })).toBeVisible()
+  await ctx.close()
+})
