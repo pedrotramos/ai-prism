@@ -74,21 +74,38 @@ test('8 sources: list semantics, 3 full cards and about 1/3 of the 4th on deskto
   await ctx.close()
 })
 
-test('prev/next buttons scroll the carousel and mark the ends', async ({ browser }) => {
+test('prev/next buttons scroll the carousel and leave at the ends', async ({ browser }) => {
   const { ctx, strip } = await open(browser, 8)
-  const next = strip.getByRole('button', { name: 'Next sources' })
-  const prev = strip.getByRole('button', { name: 'Previous sources' })
-  await expect(next).toBeVisible()
-  await expect(prev).toHaveAttribute('aria-disabled', 'true')
-  await next.click()
+  const nav = (name) => strip.locator(`button.src-nav--${name}`)
+  await expect(nav('next')).toBeVisible()
+  await expect(nav('next')).toHaveAccessibleName('Next sources')
+  await expect(nav('prev')).toHaveAttribute('aria-label', 'Previous sources')
+  await expect(nav('prev')).toBeHidden() // at the start there is nothing before
+  await nav('next').click()
   await expect.poll(async () => (await geometry(strip)).scrollLeft).toBeGreaterThan(50)
-  await expect(prev).not.toHaveAttribute('aria-disabled', 'true')
-  for (let i = 0; i < 4; i++) await next.click()
-  await expect(next).toHaveAttribute('aria-disabled', 'true')
-  await prev.click()
-  await expect(next).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(nav('prev')).toBeVisible()
+  await nav('next').focus()
+  for (let i = 0; i < 6 && (await nav('next').isVisible()); i++) {
+    await nav('next').click()
+    await page_settled(strip)
+  }
+  await expect(nav('next')).toBeHidden() // at the end
+  await expect(nav('prev')).toBeVisible()
+  await expect(nav('prev')).toBeFocused() // focus moved off the button that left
+  await nav('prev').click()
+  await expect(nav('next')).toBeVisible()
   await ctx.close()
 })
+// waits for a smooth scroll to stop
+const page_settled = async (strip) => {
+  let last = -1
+  for (let i = 0; i < 40; i++) {
+    const now = (await geometry(strip)).scrollLeft
+    if (now === last) return
+    last = now
+    await new Promise((r) => setTimeout(r, 60))
+  }
+}
 
 test('arrow keys move focus between the cards', async ({ browser }) => {
   const { ctx, page, strip } = await open(browser, 8)
