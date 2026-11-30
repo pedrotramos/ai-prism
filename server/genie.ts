@@ -366,13 +366,13 @@ const GENIE_SIZE_ERROR_RE = /(EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION|LOCAL_CONTEXT_
 
 // The MCP layer flattens an error into text, so the async size/context type is read from the structured error or, failing that,
 // from the text. The error carries it as `errorType` (the seeded ask retries without its context on those; SH2).
-function genieOneError(message: string, text?: string, errorType?: string): Error {
+export function genieOneError(message: string, text?: string, errorType?: string): Error {
   const type = errorType || GENIE_SIZE_ERROR_RE.exec(String(text || ''))?.[1]
   return Object.assign(new Error(message), type ? { errorType: type } : {})
 }
 
 // A terminal state other than COMPLETED is a failed ask, never a normal result: the model must not read it as an answer.
-function assertGenieOneNotFailed(state: GenieOneState, text: string): void {
+export function assertGenieOneNotFailed(state: GenieOneState, text: string): void {
   const status = state.status
   if (!status || !TERMINAL_STATES.has(status) || status === 'COMPLETED') return
   const err = state.error
