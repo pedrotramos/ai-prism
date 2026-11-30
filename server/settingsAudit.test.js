@@ -528,6 +528,8 @@ test('every admin mutation writes admin_audit in its own transaction, with a has
     ['template.scope', () => db.setDeckTemplateScope(OWNER, T, userTpl.id, 'global', ADM)],
     ['template.update', () => db.updateDeckTemplate(OWNER, T, userTpl.id, { name: 'org' }, true)],
     ['model_endpoints.upsert', () => db.upsertModelOverride(OWNER, T, `m-${stamp}`, { enabled: true, priceIn: 1, priceOut: 2 }, ADM)],
+    ['model_endpoints.remove', () => db.removeModelOverride(OWNER, T, `m-${stamp}`, { hide: true }, ADM)],
+    ['model_endpoints.restore', () => db.restoreModelOverride(OWNER, T, `m-${stamp}`, ADM)],
     ['model_endpoints.reorder', () => db.reorderModelOverrides(OWNER, T, [`m-${stamp}`], ADM)],
     ['model_endpoints.clear_prices', () => db.clearModelOverridePrices(OWNER, T, [`m-${stamp}`], ADM)],
     ['skill.upsert', async () => {
@@ -1122,4 +1124,25 @@ test('org instructions reach the model on a chat turn through the context-provid
   assert.ok((await systemOf()).includes(marker), 'injected')
   assert.equal((await call('PUT', '/api/admin/settings', OWNER, { orgInstructions: '' })).status, 200)
   assert.ok(!(await systemOf()).includes(marker), 'gone once cleared')
+})
+
+test('remove: a custom override row is deleted, a curated one is hidden (removed flag) and restore brings it back', { skip: SKIP }, async () => {
+  await db.upsertModelOverride(OWNER, 'tok', `custom-${stamp}`, { enabled: true, priceIn: 1, priceOut: 2 }, { admin: true })
+  await db.upsertModelOverride(OWNER, 'tok', `cur-${stamp}`, { enabled: true }, { admin: true })
+  await db.removeModelOverride(OWNER, 'tok', `custom-${stamp}`, { hide: false }, { admin: true })
+  await db.removeModelOverride(OWNER, 'tok', `cur-${stamp}`, { hide: true }, { admin: true })
+  let all = await db.listModelOverrides(OWNER, 'tok')
+  assert.equal(all[`custom-${stamp}`], undefined, 'custom row deleted')
+  assert.equal(all[`cur-${stamp}`].removed, true)
+  assert.equal(all[`cur-${stamp}`].enabled, false)
+  await db.restoreModelOverride(OWNER, 'tok', `cur-${stamp}`, { admin: true })
+  all = await db.listModelOverrides(OWNER, 'tok')
+  assert.equal(all[`cur-${stamp}`].removed, false)
+  assert.equal(all[`cur-${stamp}`].enabled, false, 'restored but not re-enabled')
+  // re-adding (the normal upsert) also clears a removal
+  await db.removeModelOverride(OWNER, 'tok', `cur-${stamp}`, { hide: true }, { admin: true })
+  await db.upsertModelOverride(OWNER, 'tok', `cur-${stamp}`, { enabled: true }, { admin: true })
+  assert.equal((await db.listModelOverrides(OWNER, 'tok'))[`cur-${stamp}`].removed, false)
+  // not an admin: the table's row-level security refuses
+  await assert.rejects(db.removeModelOverride(A, 'tok', `cur-${stamp}`, { hide: true }, { admin: false }), (e) => e.code === '42501')
 })

@@ -39,6 +39,7 @@ function routeLines() {
 // every route, sorted; the chain shows auth/requireAdmin/upload guards per route
 const EXPECTED_ROUTES = [
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
+  'DELETE /api/admin/model-endpoints/:endpointId [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/uc-skills/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admins/:principal [auth,requireAdmin,<anonymous>]',
   'DELETE /api/agents/:id [auth,<anonymous>]',
@@ -130,6 +131,7 @@ const EXPECTED_ROUTES = [
   'POST /api/admin/agents/:id/reject [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'POST /api/admin/agents/:id/revoke [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'POST /api/admin/mcp-catalog/inspect [auth,requireAdmin,<anonymous>]',
+  'POST /api/admin/model-endpoints/:endpointId/restore [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/uc-skills/release [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/uc-skills/resync [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/web-search/verify [auth,requireAdmin,webSearchVerifyHandler]',

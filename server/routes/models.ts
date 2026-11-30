@@ -6,6 +6,8 @@ import {
   listModelOverrides,
   upsertModelOverride,
   reorderModelOverrides,
+  removeModelOverride as db_removeModelOverride,
+  restoreModelOverride as db_restoreModelOverride,
   seedModelOverridesIfEmpty,
   getSelectedImageModel,
   setSelectedImageModel,
@@ -20,7 +22,7 @@ import { TOOL_GROUP_KEYS } from '../tools.ts'
 import { warmWebSearch as realWarmWebSearch, webSearchForTurn } from '../webSearch/index.ts'
 import { webSearchEngine } from '../webSearchEngine.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
-import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
+import { deriveModality, buildUserModels, listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
 import { appServiceToken } from '../db/pool.ts'
 import { getUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
@@ -38,6 +40,8 @@ interface ModelRouteDeps {
   adminCatalog?: (req: Parameters<RequestHandler>[0]) => Promise<AdminCatalogRow[]>
   appToken?: typeof appServiceToken
   fetchRates?: typeof fetchListRatesDetailed
+  removeModelOverride?: typeof db_removeModelOverride
+  restoreModelOverride?: typeof db_restoreModelOverride
 }
 
 interface AdminCatalogRow {
@@ -60,6 +64,8 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     requireAdmin = realRequireAdmin,
     appToken = appServiceToken,
     fetchRates = fetchListRatesDetailed,
+    removeModelOverride = db_removeModelOverride,
+    restoreModelOverride = db_restoreModelOverride,
   } = deps
   // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
   // Stale seeded prices are blanked in memory only, like reconcileSeededPrices would persist.
@@ -230,7 +236,12 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       // prices: accept a non-negative number, else null (→ fall back to the
       // curated/family-inferred default). Guards against NaN/negatives from the UI.
       const price = (v: unknown) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : null)
+      // Switching a chat model off takes the same lock and last_model guard as removing it (db.guardLastModel), so a concurrent
+      // disable and remove cannot together leave the chat picker empty. Switching on, editing and image models never reduce it.
+      const modality = MODELS.find((m) => m.id === endpointId)?.modality || deriveModality(endpointId)
+      const remainsOffered = !b.enabled && modality !== 'image' ? (after: Record<string, any>) => buildUserModels(after).length > 0 : undefined
       await upsertModelOverride(authed(req).email, authed(req).token, endpointId, {
+        remainsOffered,
         enabled: !!b.enabled,
         displayName: typeof b.displayName === 'string' ? b.displayName.slice(0, 120) : '',
         blurb: typeof b.blurb === 'string' ? b.blurb.slice(0, 300) : '',
@@ -239,6 +250,39 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
         priceOut: price(b.priceOut),
       }, { admin: authed(req).isAdmin === true })
       invalidateUserModels() // force refresh so users see the change quickly
+      res.json({ ok: true })
+    } catch (e) {
+      if ((e as { code?: string }).code === 'last_model') return res.status(409).json({ error: 'last_model', code: 'last_model' })
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  // Remove a model from the catalog (item 9). A custom model's override row is deleted; a curated one cannot be (the catalog
+  // unions the curated list back in), so it is hidden and can be restored below. Users never see either: the user list is
+  // rebuilt, and a chat/agent/default that still names the id falls back to the app default (pickModelId).
+  app.delete('/api/admin/model-endpoints/:endpointId', auth, requireAdmin, async (req, res) => {
+    try {
+      const endpointId = decodeURIComponent((req.params.endpointId as string))
+      const hide = MODELS.some((m) => m.id === endpointId)
+      // The org always keeps a chat model: removing the last one the catalog offers is refused (409), so the picker is never
+      // empty and a removed id is never re-offered as a fallback. The check runs in the removal's own transaction, under a lock
+      // (db.removeModelOverride), so concurrent removals cannot both pass it. An image model never counts toward the chat picker.
+      const modality = MODELS.find((m) => m.id === endpointId)?.modality || deriveModality(endpointId)
+      const remainsOffered = modality === 'image' ? undefined : (after: Record<string, any>) => buildUserModels(after).length > 0
+      await removeModelOverride(authed(req).email, authed(req).token, endpointId, { hide, remainsOffered }, { admin: authed(req).isAdmin === true })
+      invalidateUserModels()
+      res.json({ ok: true, mode: hide ? 'hidden' : 'deleted' })
+    } catch (e) {
+      if ((e as { code?: string }).code === 'last_model') return res.status(409).json({ error: 'last_model', code: 'last_model' })
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  app.post('/api/admin/model-endpoints/:endpointId/restore', auth, requireAdmin, async (req, res) => {
+    try {
+      const endpointId = decodeURIComponent((req.params.endpointId as string))
+      await restoreModelOverride(authed(req).email, authed(req).token, endpointId, { admin: authed(req).isAdmin === true })
+      invalidateUserModels()
       res.json({ ok: true })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
