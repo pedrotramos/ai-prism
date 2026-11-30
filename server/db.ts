@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
 import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
 import {
@@ -123,18 +124,19 @@ export async function setGenieConversationId(
   sessionId: Id,
   spaceId: string,
   conversationId: string,
-  seed?: { source: string; chars: number } | null
+  seed?: { source: string; chars: number } | null,
+  opts?: { claimToken?: string | null; replaces?: string | null }
 ) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
-    await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId, seed)
+    await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId, seed, opts)
   })
 }
 
-export async function claimGenieSeed(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string): Promise<boolean> {
-  return withTx(userEmail, userToken, (c: DbClient) => claimOwnedGenieSeed(c, userEmail, sessionId, spaceId))
+export async function claimGenieSeed(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, opts: { claimToken?: string | null } = {}): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => claimOwnedGenieSeed(c, userEmail, sessionId, spaceId, { claimToken: opts.claimToken ?? null, leaseSeconds: GENIE_CLAIM_LEASE_SECONDS }))
 }
-export async function releaseGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string): Promise<void> {
-  await withTx(userEmail, userToken, (c: DbClient) => releaseOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId))
+export async function releaseGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, claimToken: string | null = null): Promise<void> {
+  await withTx(userEmail, userToken, (c: DbClient) => releaseOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId, claimToken))
 }
 
 // SH2 (the Genie context seed): did the chat already use Genie, and the thread the seed may be built from.

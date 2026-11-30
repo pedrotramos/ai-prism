@@ -165,8 +165,8 @@ test('seed record: seed_source and seed_chars are written once, when the convers
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-1', { source: 'aux', chars: 321 })
   const row = () => q(`SELECT conversation_id, seed_source, seed_chars FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
   assert.deepEqual(await row(), [{ conversation_id: 'conv-1', seed_source: 'aux', seed_chars: 321 }])
-  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-2', { source: 'rejected', chars: 9 })
-  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-3')
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-2', { source: 'rejected', chars: 9 }, { replaces: 'conv-1' })
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'conv-3', null, { replaces: 'conv-2' })
   assert.deepEqual(await row(), [{ conversation_id: 'conv-3', seed_source: 'aux', seed_chars: 321 }], 'the conversation moves on, the seed record stays')
 })
 
@@ -212,8 +212,9 @@ test('claim: released on failure so the next first call can seed; a release neve
   const sp = `rel-${stamp}`
   assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
   await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp)
-  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp), true)
-  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'real')
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'R' }), true)
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'real', null, { claimToken: 'R' })
+  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp, 'R')
   await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp)
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'real')
 })
@@ -255,4 +256,26 @@ test('claim: the unseeded loser cannot replace the winning seeded conversation i
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner-seeded-conversation', { source: 'aux', chars: 40 })
   await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'loser-plain-conversation')
   assert.equal(await db.getGenieConversationId(A, 'tok', fx.thread, sp), 'winner-seeded-conversation')
+})
+
+test('claim token: only the holder fills the claim; another caller\'s write, a late holder after a takeover and a tokenless plain write change nothing', { skip: SKIP }, async () => {
+  const sp = `token-${stamp}`
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T1' }), true)
+  const conv = () => q(`SELECT conversation_id, seed_source FROM chat_genie_conversations WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'plain-loser') // no token, no seed
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'impostor', { source: 'aux', chars: 1 }, { claimToken: 'T-other' })
+  assert.deepEqual(await conv(), [{ conversation_id: 'claim:T1', seed_source: null }], 'the claim is untouched')
+  // the lease ends (crash), a second caller takes over; the late first holder can no longer write
+  await q(`UPDATE chat_genie_conversations SET updated_at = NOW() - interval '10 minutes' WHERE session_id = $1 AND space_id = $2`, [fx.thread, sp])
+  assert.equal(await db.claimGenieSeed(A, 'tok', fx.thread, sp, { claimToken: 'T2' }), true)
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'late-first', { source: 'aux', chars: 5 }, { claimToken: 'T1' })
+  assert.deepEqual(await conv(), [{ conversation_id: 'claim:T2', seed_source: null }])
+  await db.releaseGenieSeedClaim(A, 'tok', fx.thread, sp, 'T1')
+  assert.equal((await conv()).length, 1, 'a release with another token removes nothing')
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner', { source: 'aux', chars: 7 }, { claimToken: 'T2' })
+  assert.deepEqual(await conv(), [{ conversation_id: 'winner', seed_source: 'aux' }])
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'loser-after') // the loser finishing last
+  assert.deepEqual(await conv(), [{ conversation_id: 'winner', seed_source: 'aux' }])
+  await db.setGenieConversationId(A, 'tok', fx.thread, sp, 'winner-2', null, { replaces: 'winner' }) // Genie lost it: a replacement of the id that was read
+  assert.deepEqual(await conv(), [{ conversation_id: 'winner-2', seed_source: 'aux' }])
 })

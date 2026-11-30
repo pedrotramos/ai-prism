@@ -327,3 +327,22 @@ test('askGenieSeeded: the claim is given back (failed) when the ask fails, and k
   assert.equal(lost.seed, null)
   assert.deepEqual(log, [false, true], 'nothing held, nothing released')
 })
+
+test('askGenieSeeded: a database error while claiming or reading means no summary is sent, and the question still goes', async () => {
+  for (const broken of [{ deps: { claim: async () => Promise.reject(new Error('ECONNREFUSED')) } }, { deps: { hasPriorGenieUse: async () => Promise.reject(new Error('db down')) } }, { deps: { loadThread: async () => Promise.reject(new Error('db down')) } }]) {
+    const asked: string[] = []
+    const r = await askGenieSeeded({ ...ctx(deps(broken).d), question: 'Q?', existingConvId: null, ask: async (q: string) => (asked.push(q), 'ok') })
+    assert.deepEqual(asked, ['Q?'])
+    assert.equal(r.seed, null)
+  }
+})
+
+test('askGenieSeeded: a retry only on the structured type/status; an error whose TEXT names a size type is not a rejection', async () => {
+  const { d } = deps()
+  let n = 0
+  await assert.rejects(
+    askGenieSeeded({ ...ctx(d), question: 'Q?', existingConvId: null, ask: async () => (n++, Promise.reject(new Error('Genie falhou: LOCAL_CONTEXT_EXCEEDED_EXCEPTION'))) }),
+    /LOCAL_CONTEXT/
+  )
+  assert.equal(n, 1)
+})

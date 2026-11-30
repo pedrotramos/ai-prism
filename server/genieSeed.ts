@@ -16,6 +16,7 @@ import { complete as llmComplete, AUX_FAST_MODEL } from './llm.ts'
 import { applyCompaction } from './compaction.ts'
 import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, releaseGenieSeedClaim } from './db.ts'
 import { logger } from './log.ts'
+import { randomUUID } from 'node:crypto'
 
 export const GENIE_SEED_MAX_CHARS = 2000
 export const GENIE_SEED_CONTEXT_CHARS = 1200
@@ -178,24 +179,34 @@ export interface SeedDeps {
 const inFlight = new Set<string>()
 const flightKey = (email: string, sessionId: string, spaceId: string) => `${norm(email)}\u0000${sessionId}\u0000${spaceId}`
 
+// The token of each claim this process holds, so the final write and the release prove they are the holder's.
+const heldTokens = new Map<string, string>()
+
+// Fail closed: a reservation that cannot be made (any database error) means this call does not seed. The plain question still goes.
 async function claimSeed(email: string, token: string, sessionId: string, spaceId: string): Promise<boolean> {
   const key = flightKey(email, sessionId, spaceId)
   if (inFlight.has(key)) return false
   inFlight.add(key)
+  const claimToken = randomUUID()
   try {
-    if (await claimGenieSeed(email, token, sessionId, spaceId)) return true
+    if (await claimGenieSeed(email, token, sessionId, spaceId, { claimToken })) {
+      heldTokens.set(key, claimToken)
+      return true
+    }
   } catch (e) {
     logger.warn('genie_seed_claim_failed', { space: spaceId, err: e })
-    return true
   }
   inFlight.delete(key)
   return false
 }
 
 async function releaseSeed(email: string, token: string, sessionId: string, spaceId: string, failed: boolean): Promise<void> {
-  inFlight.delete(flightKey(email, sessionId, spaceId))
+  const key = flightKey(email, sessionId, spaceId)
+  const claimToken = heldTokens.get(key) ?? null
+  inFlight.delete(key)
+  heldTokens.delete(key)
   if (!failed) return
-  await releaseGenieSeedClaim(email, token, sessionId, spaceId).catch((e) => logger.warn('genie_seed_release_failed', { space: spaceId, err: e }))
+  await releaseGenieSeedClaim(email, token, sessionId, spaceId, claimToken).catch((e) => logger.warn('genie_seed_release_failed', { space: spaceId, err: e }))
 }
 
 const realDeps = (): SeedDeps => ({
@@ -293,7 +304,7 @@ export async function askGenieSeeded<T>(opts: {
   existingConvId: string | null | undefined
   ask: (message: string) => Promise<T>
   seedDeps?: Partial<SeedDeps>
-}): Promise<{ value: T; seed: SeedOutcome | null }> {
+}): Promise<{ value: T; seed: SeedOutcome | null; claimToken?: string }> {
   const { question, ask } = opts
   if (opts.existingConvId || !opts.sessionId) return { value: await ask(question), seed: null }
   const sessionId = opts.sessionId
@@ -307,8 +318,13 @@ export async function askGenieSeeded<T>(opts: {
   }
   let failed = true
   try {
-    const seed = await genieSeed({ email: opts.email, token: opts.token }, sessionId, opts.spaceId, deps, opts.signal)
-    let out: { value: T; seed: SeedOutcome | null }
+    // fail closed: any database error while claiming or reading the thread means no summary is sent (the plain question still goes)
+    const seed = await genieSeed({ email: opts.email, token: opts.token }, sessionId, opts.spaceId, deps, opts.signal).catch((e) => {
+      if (opts.signal?.aborted) throw e
+      logger.warn('genie_seed_unavailable', { space: opts.spaceId, err: e })
+      return null
+    })
+    let out: { value: T; seed: SeedOutcome | null; claimToken?: string }
     if (!seed) out = { value: await ask(question), seed: null }
     else if (seed.source === 'skipped' || !seed.text) out = { value: await ask(question), seed: { source: 'skipped', chars: 0, text: '' } }
     else {
@@ -326,7 +342,8 @@ export async function askGenieSeeded<T>(opts: {
       }
     }
     failed = false
-    return out
+    const claimToken = held ? heldTokens.get(flightKey(opts.email, sessionId, opts.spaceId)) : undefined
+    return claimToken ? { ...out, claimToken } : out
   } finally {
     // success: the caller writes the conversation over the claim row. A failure or a cancel gives the reserved row back.
     if (held) await base.release(opts.email, opts.token, sessionId, opts.spaceId, failed)

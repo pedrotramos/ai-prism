@@ -157,16 +157,25 @@ export async function setOwnedGenieConversation(
   spaceId: unknown,
   conversationId: unknown,
   // SH2: what the context seed sent, recorded ONCE with the row it started (an update or a legacy row never takes it)
-  seed?: { source?: unknown; chars?: unknown } | null
+  seed?: { source?: unknown; chars?: unknown } | null,
+  // SH2: `claimToken` = the claim this write completes; `replaces` = the conversation id this write replaces (Genie lost the old one)
+  opts: { claimToken?: string | null; replaces?: string | null } = {}
 ): Promise<number> {
-  // 1) a linha do próprio chamador
+  // 1) a linha do próprio chamador. Quem escreve é: o dono da reserva (token), ou quem substitui a conversa que leu (`replaces`), ou
+  //    quem escreve numa linha sem registro de seed e sem reserva. Nunca uma chamada sem reserva sobre a conversa que a vencedora
+  //    semeou, nem sobre a reserva de outra (a perdedora não guarda a própria conversa Genie: a resposta dela vale, a linha não muda).
   const own = await client.query(
     `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW(),
             -- written once: the claim row of a seeded first call takes the record; a later write never replaces it
             seed_source = COALESCE(g.seed_source, $5), seed_chars = COALESCE(g.seed_chars, $6)
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)
-        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
-    [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null]
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})
+        AND (
+          (g.conversation_id LIKE 'claim:%' AND (g.conversation_id = 'claim:' || $7::text
+               OR ($7::text IS NULL AND g.conversation_id = 'claim:' AND $5::text IS NOT NULL)))
+          OR (g.conversation_id NOT LIKE 'claim:%' AND (g.seed_source IS NULL OR g.conversation_id = $8::text))
+        )`,
+    [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null, opts.claimToken ?? null, opts.replaces ?? null]
   )
   if (own.rowCount) return own.rowCount
   // 2) a linha legada do criador (sem usuário) passa a levar o nome dele
@@ -182,7 +191,7 @@ export async function setOwnedGenieConversation(
     `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email, seed_source, seed_chars)
      SELECT s.id, $2, $4, lower($3::text), $5, $6 FROM chat_sessions s
       WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
-     ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE SET conversation_id = $4, updated_at = NOW()`,
+     ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO NOTHING`,
     [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null]
   )
   return result.rowCount || 0
@@ -205,18 +214,27 @@ export async function hasPriorGenieUse(client: Queryable, userEmail: unknown, se
 /**
  * SH2: the right to seed the caller's FIRST conversation in (session, space). The row is reserved in shared storage BEFORE the
  * auxiliary call, so two app instances (the turn lock is per process) never both seed: the claim is the conversation row itself with
- * conversation_id '' (no migration; the readers skip it) and updated_at as its time. The one who inserts it wins; a claim older than
- * `staleSeconds` (a crash between claim and answer) is taken over, so a lost claim never blocks the user for long. When the caller
+ * conversation_id 'claim:<token>' (no migration; the readers skip it) and updated_at as its time. The one who inserts it wins. A claim is
+ * taken over only after `leaseSeconds`, which the caller sets above the longest Genie ask, so a live holder is never overlapped; the holder's
+ * final write is conditional on its token, so a late holder cannot replace the taker-over's row either. When the caller
  * cannot reach the session at all there is nothing to contend over: true (the turn itself would 404).
  */
-export async function claimGenieSeed(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, staleSeconds = 120): Promise<boolean> {
+export async function claimGenieSeed(
+  client: Queryable,
+  userEmail: unknown,
+  sessionId: unknown,
+  spaceId: unknown,
+  { claimToken = null, leaseSeconds = 360 }: { claimToken?: string | null; leaseSeconds?: number } = {}
+): Promise<boolean> {
   const won = await client.query(
     `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email)
-     SELECT s.id, $2, '', lower($3::text) FROM chat_sessions s
+     SELECT s.id, $2, 'claim:' || coalesce($4::text, ''), lower($3::text) FROM chat_sessions s
       WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
-     ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE SET updated_at = NOW()
-       WHERE chat_genie_conversations.conversation_id = '' AND chat_genie_conversations.updated_at < NOW() - make_interval(secs => $4::int)`,
-    [sessionId, spaceId, userEmail, staleSeconds]
+     ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE
+       SET conversation_id = 'claim:' || coalesce($4::text, ''), updated_at = NOW()
+       WHERE chat_genie_conversations.conversation_id LIKE 'claim:%'
+         AND chat_genie_conversations.updated_at < NOW() - make_interval(secs => $5::int)`,
+    [sessionId, spaceId, userEmail, claimToken, leaseSeconds]
   )
   if (won.rowCount) return true
   const row = await client.query(
@@ -228,13 +246,13 @@ export async function claimGenieSeed(client: Queryable, userEmail: unknown, sess
   return row.rowCount === 0
 }
 
-/** Gives the claim back (the ask failed or was cancelled): only a claim row, never a real conversation. */
-export async function releaseGenieSeedClaim(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown): Promise<void> {
+/** Gives the claim back (the ask failed or was cancelled): only THIS caller's claim row (its token), never a real conversation. */
+export async function releaseGenieSeedClaim(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, claimToken: string | null = null): Promise<void> {
   await client.query(
     `DELETE FROM chat_genie_conversations g
-      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = ''
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = 'claim:' || coalesce($4::text, '')
         AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
-    [sessionId, spaceId, userEmail]
+    [sessionId, spaceId, userEmail, claimToken]
   )
 }
 
@@ -243,7 +261,7 @@ export async function getOwnedGenieConversationId(client: Queryable, userEmail: 
     `SELECT g.conversation_id FROM chat_genie_conversations g
        JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
       WHERE g.session_id = $1 AND g.space_id = $2
-        AND g.conversation_id <> '' -- '' is the claim of a seeded first call that has not answered yet (claimGenieSeed), not a conversation
+        AND g.conversation_id NOT LIKE 'claim:%' -- the reservation of a seeded first call that has not answered yet (claimGenieSeed), not a conversation
         AND (g.user_email = lower($3::text) OR (g.user_email IS NULL AND s.user_email = $3))
       ORDER BY g.user_email IS NULL LIMIT 1`,
     [sessionId, spaceId, userEmail]
