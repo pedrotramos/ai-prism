@@ -18,6 +18,7 @@ import { SUPPORTED_EXTENSIONS } from '../files.ts'
 import { transcriptionEnabled, MEDIA_EXTENSIONS } from '../transcribe.ts'
 import { TOOL_GROUP_KEYS } from '../tools.ts'
 import { warmWebSearch as realWarmWebSearch, webSearchForTurn } from '../webSearch/index.ts'
+import { webSearchEngine } from '../webSearchEngine.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
 import { listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
 import { appServiceToken } from '../db/pool.ts'
@@ -129,7 +130,8 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       // the client reads the policy on load: warm this user's web search
       // availability in the background so their first turn can offer the tool
       // (never awaited; per-user probes are deduped and cached)
-      void warmWebSearch({ token: authed(req).token, email: authed(req).email }).catch(() => {})
+      const wsEnv = await webSearchEngine.env(authed(req).email, authed(req).token)
+      void warmWebSearch({ token: authed(req).token, email: authed(req).email, env: wsEnv }).catch(() => {})
       // same for the user's adopted MCP connections (admission + tool listing),
       // so a by-name connection has its tools on the first turn after a restart
       void Promise.resolve(warmUserMcpConnections(authed(req).token, authed(req).email)).catch(() => {})
@@ -137,7 +139,7 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       // whether this user's turns can offer web search right now (cached state, never awaits a probe): the tools menu lists it only then
       let webSearch = false
       try {
-        webSearch = webSearchForTurn({ token: authed(req).token, email: authed(req).email, toolPolicy: policy }).registered
+        webSearch = webSearchForTurn({ token: authed(req).token, email: authed(req).email, toolPolicy: policy, env: wsEnv }).registered
       } catch { /* unavailable */ }
       res.json({ policy, keys: TOOL_GROUP_KEYS, webSearch })
     } catch (e) {

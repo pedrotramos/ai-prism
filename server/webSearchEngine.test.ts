@@ -52,7 +52,8 @@ test('the turn decision follows the selected engine: native registers via the ma
   markCandidate('u@x.com', native[0]!, 'up')
   assert.equal(webSearchForTurn({ email: 'u@x.com', env: engineEnv(NATIVE_ENGINE, {}) }).registered, true)
   const envExt = engineEnv(TAVILY, {})
-  assert.equal(webSearchForTurn({ email: 'u@x.com', env: envExt }).registered, false) // external not probed up yet
+  // an explicitly selected engine counts until a call fails (the managed candidate is not in its chain at all)
+  assert.deepEqual(resolveWebSearchBackend(envExt).chain.map((c) => c.kind), ['external-mcp'])
   markCandidate('u@x.com', resolveWebSearchBackend(envExt).chain[0]!, 'up')
   const d = webSearchForTurn({ email: 'u@x.com', env: envExt })
   assert.equal(d.registered, true)

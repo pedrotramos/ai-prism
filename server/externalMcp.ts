@@ -25,6 +25,7 @@
 // curated ones; users see only the visible set and still connect OBO.
 import { listMcpServer, primeMcpServerCache } from './mcpClient.ts'
 import { listMcpCatalogRows, appServiceToken } from './db.ts'
+import { MANAGED_WEB_SEARCH_SERVICE } from './webSearch/mcpProviders.ts'
 import { classifyMcpService, catalogAdmits, catalogClass, MANAGED_MCP_CLASSES } from './mcpCredentials.ts'
 import { logger } from './log.ts'
 
@@ -187,7 +188,6 @@ async function probeMcpServiceTools(token: string, connectionName: string, { cac
 // Everything here uses only the `ai-gateway` OBO scope (invoke/probe). The
 // unity-catalog LIST path stays out because it can't be granted OBO.
 const SYSTEM_AI_MCP_SERVICES = [
-  { name: 'system.ai.web_search', comment: 'Busca na web ao vivo (managed Databricks).' },
   { name: 'system.ai.slack', comment: 'Slack — canais e mensagens.' },
   { name: 'system.ai.gmail', comment: 'Gmail — e-mail.' },
   { name: 'system.ai.github', comment: 'GitHub — repositórios, issues e pull requests.' },
@@ -271,7 +271,8 @@ export function buildMcpCatalog(rows: CatalogRow[] | null | undefined, { include
       credentialClass: r.credentialClass || null,
     }))
   // Shared-credential services are refused by policy: never offered in the catalog.
-  const all = [...curated, ...custom].filter((e) => catalogAdmits(e.credentialClass).code !== 'shared_credential')
+  // The managed web search is the native engine's own backend (webSearch/): never an MCP of its own, not even as a custom row.
+  const all = [...curated, ...custom].filter((e) => catalogAdmits(e.credentialClass).code !== 'shared_credential' && e.connectionName !== MANAGED_WEB_SEARCH_SERVICE)
   return includeHidden ? all : all.filter((e) => !e.hidden)
 }
 
