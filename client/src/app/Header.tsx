@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import CostMeter from '../components/CostMeter.tsx'
 import TemporaryBadge from '../components/TemporaryBadge.tsx'
 import * as Icon from '../components/Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -8,29 +7,27 @@ import type { SettingsState } from './hooks/useSettingsState.ts'
 import type { DeckFocusState } from './hooks/useDeckFocus.ts'
 
 // The chat column's top bar (54 px): breadcrumb and title on the left; on the
-// right the cost pill, optional actions, the artifact-panel toggle and
-// Settings. The model and Tools pickers live in the composer, not here. It has
+// right the optional actions, the artifact-panel toggle and Settings (the month's
+// spend lives in the sidebar, not here). The model and Tools pickers live in the composer, not here. It has
 // to fit a 390 px phone: on a touch screen (coarse pointer) every control is a
-// 44 x 44 px target, the breadcrumb hides below the 760 px breakpoint and the
-// cost pill collapses to its icon below `sm`.
+// 44 x 44 px target and the breadcrumb hides below the 760 px breakpoint.
 //
 // Everything beyond the original props is optional and inert until a caller
-// passes it: `title` and `costMeter` default to the open conversation's own.
+// passes it: `title` defaults to the open conversation's own.
 export interface TopbarProps {
   cfg: SettingsState
   s: SessionsState
   layout: DeckFocusState
   onOpenMenu: () => void
-  routeKey: string
+  /** kept for callers; the header no longer holds a popover that must close on navigation */
+  routeKey?: string
   /** overrides the open conversation's title */
   title?: string
   /** the path to the title, e.g. the project; the last item with an onClick is a button */
   crumbs?: Array<{ label: string; onClick?: () => void }>
-  /** replaces the default cost pill */
-  costMeter?: ReactNode
   /** shows the artifact-panel toggle; null or absent hides it */
   panelToggle?: { open: boolean; onToggle: () => void } | null
-  /** extra controls, left of the cost pill */
+  /** extra controls, left of the panel toggle */
   actions?: ReactNode
 }
 
@@ -46,7 +43,7 @@ function PanelRight({ size = 18 }: { size?: number }) {
   )
 }
 
-export default function Header({ cfg, s, layout, onOpenMenu, routeKey, title, crumbs, costMeter, panelToggle, actions }: TopbarProps) {
+export default function Header({ cfg, s, layout, onOpenMenu, title, crumbs, panelToggle, actions }: TopbarProps) {
   const t = useT()
   const focused = layout.focused
   const heading = title ?? s.currentTitle ?? ''
@@ -89,7 +86,6 @@ export default function Header({ cfg, s, layout, onOpenMenu, routeKey, title, cr
       <div className="shrink-0 flex items-center gap-1.5">
         {s.currentEphemeral && <TemporaryBadge compact />}
         {actions}
-        {costMeter ?? <CostMeter sessionId={s.currentId} streaming={s.streaming} compact={focused} closeKey={routeKey} />}
         {panelToggle && (
           <button
             type="button"
