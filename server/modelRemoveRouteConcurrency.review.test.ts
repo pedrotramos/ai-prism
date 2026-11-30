@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
+env.PGPORT ||= '55432'
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -96,6 +97,8 @@ async function restoreCatalog(saved: Record<string, unknown>[]) {
       [r.endpoint_id, r.enabled, r.display_name, r.blurb, r.sort_order, r.price_in, r.price_out, r.removed, r.updated_by, r.updated_at]
     )
   }
+  // the audit rows this file's mutations wrote (round 3: leave nothing behind)
+  await sql(`DELETE FROM admin_audit WHERE target = ANY($1::text[])`, [[A, B]])
 }
 
 async function seedTwoModels() {
@@ -191,7 +194,7 @@ test('real DELETE and PUT disable routes cannot race into an empty chat catalog'
   const saved = await saveCatalog()
   const app = await serve()
   const lock = new pg.Client(connOpts)
-  let deletePromise: Promise<Response> | undefined
+  let deletePromise: Promise<globalThis.Response> | undefined
   let hasLock = false
   try {
     await seedTwoModels()
@@ -218,17 +221,24 @@ test('real DELETE and PUT disable routes cannot race into an empty chat catalog'
     deletePromise = fetch(`${app.base}/api/admin/model-endpoints/${A}`, { method: 'DELETE' })
     await waitForDeleteTrigger()
 
-    const put = await fetch(`${app.base}/api/admin/model-endpoints/${B}`, {
+    // The disable must WAIT for the removal (they share one lock) instead of slipping in between its check and its write.
+    // QA's first version awaited the PUT here, which can only return once the DELETE has finished: it now starts the PUT, proves
+    // it is still pending while the DELETE is held up, then lets the DELETE go and checks the outcome.
+    let putSettled = false
+    const putPromise = fetch(`${app.base}/api/admin/model-endpoints/${B}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ enabled: false }),
-    })
-    assert.equal(put.status, 200, 'the concurrent disable request is accepted')
+    }).finally(() => { putSettled = true })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.equal(putSettled, false, 'the concurrent disable waits for the removal that holds the catalog lock')
 
     await lock.query(`SELECT pg_advisory_unlock($1, $2)`, [LOCK_CLASS, LOCK_OBJECT])
     hasLock = false
-    const del = await deletePromise
-    assert.equal(del.status, 200, 'DELETE passed its last-model check before PUT disabled the other model')
+    const [del, put] = await Promise.all([deletePromise, putPromise])
+    assert.deepEqual([del.status, put.status].sort(), [200, 409], 'one of the two wins, the other is refused')
+    const refused = del.status === 409 ? del : put
+    assert.equal((await refused.json()).code, 'last_model')
     const current = await listModelOverrides(ADMIN, 'tok')
     assert.ok(buildUserModels(current as never).length > 0, 'the catalog must retain an offered chat model')
   } finally {

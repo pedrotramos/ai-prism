@@ -59,17 +59,25 @@ async function sql(text: string, params: unknown[] = []) {
   }
 }
 
+// Everything this file writes is undone afterwards: the whole catalog table is put back exactly as it was (updated_at included) and the
+// audit rows the removals wrote for the two race ids are deleted (admin_audit is append-only for the app role, but this file connects
+// as the test superuser, like the other catalog tests).
 let saved: Record<string, unknown>[] | null = null
-after(async () => {
-  if (SKIP || !saved) return
+async function cleanup() {
+  if (!saved) return
   await sql(`DELETE FROM model_catalog_overrides`)
   for (const r of saved) {
     await sql(
-      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, removed, updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [r.endpoint_id, r.enabled, r.display_name, r.blurb, r.sort_order, r.price_in, r.price_out, r.removed, r.updated_by]
+      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, removed, updated_by, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [r.endpoint_id, r.enabled, r.display_name, r.blurb, r.sort_order, r.price_in, r.price_out, r.removed, r.updated_by, r.updated_at]
     )
   }
+  await sql(`DELETE FROM admin_audit WHERE target = ANY($1::text[])`, [[A, B]])
+  saved = null
+}
+after(async () => {
+  if (!SKIP) await cleanup()
 })
 
 test('concurrent removals cannot both remove the final offered chat model', { skip: SKIP }, async () => {

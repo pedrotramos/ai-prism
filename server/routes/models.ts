@@ -236,7 +236,12 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       // prices: accept a non-negative number, else null (→ fall back to the
       // curated/family-inferred default). Guards against NaN/negatives from the UI.
       const price = (v: unknown) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : null)
+      // Switching a chat model off takes the same lock and last_model guard as removing it (db.guardLastModel), so a concurrent
+      // disable and remove cannot together leave the chat picker empty. Switching on, editing and image models never reduce it.
+      const modality = MODELS.find((m) => m.id === endpointId)?.modality || deriveModality(endpointId)
+      const remainsOffered = !b.enabled && modality !== 'image' ? (after: Record<string, any>) => buildUserModels(after).length > 0 : undefined
       await upsertModelOverride(authed(req).email, authed(req).token, endpointId, {
+        remainsOffered,
         enabled: !!b.enabled,
         displayName: typeof b.displayName === 'string' ? b.displayName.slice(0, 120) : '',
         blurb: typeof b.blurb === 'string' ? b.blurb.slice(0, 300) : '',
@@ -247,6 +252,7 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       invalidateUserModels() // force refresh so users see the change quickly
       res.json({ ok: true })
     } catch (e) {
+      if ((e as { code?: string }).code === 'last_model') return res.status(409).json({ error: 'last_model', code: 'last_model' })
       res.status(500).json({ error: (e as Error).message })
     }
   })

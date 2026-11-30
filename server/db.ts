@@ -1401,6 +1401,25 @@ async function readModelOverrides(c: DbClient) {
   }
 }
 
+// The "the org keeps a chat model" guard shared by EVERY catalog mutation that can reduce the offered chat models (remove, hide, and
+// a PUT that switches a model off). It takes a transaction-scoped advisory lock that serializes those mutations, re-reads the
+// catalog under the lock (so it sees whatever a concurrent one just committed), applies the proposed change and refuses with code
+// 'last_model' when that would take the offered chat models from some to none. A catalog that already offers none is not made
+// worse, so it is not blocked (an admin can still tidy it).
+async function guardLastModel(
+  c: DbClient,
+  endpointId: string,
+  change: (after: Record<string, any>) => void,
+  remainsOffered: (catalog: Record<string, any>) => boolean
+) {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('ai_prism.model_catalog_overrides.remove', 0))`)
+  const before = await readModelOverrides(c)
+  const after = { ...before }
+  change(after)
+  if (remainsOffered(before) && !remainsOffered(after)) throw Object.assign(new Error('last_model'), { code: 'last_model' })
+}
+
+// `remainsOffered` (optional) is the guard above; the route passes it only for a PUT with enabled:false on a chat model.
 export async function upsertModelOverride(
   userEmail: Ident,
   userToken: Ident,
@@ -1412,10 +1431,14 @@ export async function upsertModelOverride(
     sortOrder,
     priceIn,
     priceOut,
-  }: { enabled?: unknown; displayName?: string | null; blurb?: string | null; sortOrder?: number | null; priceIn?: number | null; priceOut?: number | null },
+    remainsOffered,
+  }: { enabled?: unknown; displayName?: string | null; blurb?: string | null; sortOrder?: number | null; priceIn?: number | null; priceOut?: number | null; remainsOffered?: (catalog: Record<string, any>) => boolean },
   { admin = false }: { admin?: boolean } = {}
 ) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (remainsOffered) {
+      await guardLastModel(c, endpointId, (after) => { after[endpointId] = { ...after[endpointId], endpointId, enabled: !!enabled, removed: false } }, remainsOffered)
+    }
     await c.query(
       `INSERT INTO model_catalog_overrides (endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, updated_by, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
@@ -1444,7 +1467,7 @@ export async function upsertModelOverride(
 // restoreModelOverride. Hiding is an upsert, so the table's admin-only policy refuses a non-admin with 42501 either way.
 //
 // `remainsOffered` is the "the org keeps a chat model" guard. It runs INSIDE the transaction, after a transaction-scoped advisory
-// lock that serializes every removal, on the catalog as it is under that lock (with this removal applied): two admins removing the
+// lock (shared with a PUT that disables a model, see guardLastModel) that serializes them, on the catalog as it is under that lock (with this removal applied): two admins removing the
 // last two models at once cannot both pass it, the second one sees the first one's commit and is refused with code 'last_model'.
 export async function removeModelOverride(
   userEmail: Ident,
@@ -1455,11 +1478,10 @@ export async function removeModelOverride(
 ) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
     if (remainsOffered) {
-      await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('ai_prism.model_catalog_overrides.remove', 0))`)
-      const after = await readModelOverrides(c)
-      if (hide) after[endpointId] = { ...after[endpointId], endpointId, enabled: false, removed: true }
-      else delete after[endpointId]
-      if (!remainsOffered(after)) throw Object.assign(new Error('last_model'), { code: 'last_model' })
+      await guardLastModel(c, endpointId, (after) => {
+        if (hide) after[endpointId] = { ...after[endpointId], endpointId, enabled: false, removed: true }
+        else delete after[endpointId]
+      }, remainsOffered)
     }
     if (hide) {
       await c.query(
