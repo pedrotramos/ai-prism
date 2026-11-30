@@ -865,6 +865,50 @@ for (const [kind, api, noun, apply, key] of [
   })
 }
 
+test('spreadsheet: accepting an AI preview after a stale save conflict offers only reload (SH4 AC6)', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, DESKTOP)
+  let saveBody
+  await ctx.route(`**/api/spreadsheets/${ids.sheet}`, (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { spreadsheet: { ...SHEET, revision: 3 } } })
+    }
+    saveBody = route.request().postDataJSON()
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: 'spreadsheet_conflict',
+        code: 'spreadsheet_conflict',
+        spreadsheet: { ...SHEET, title: 'Saved by another editor', revision: 4 },
+      },
+    })
+  })
+  await ctx.route(`**/api/spreadsheets/${ids.sheet}/tweak`, (route) =>
+    route.fulfill({
+      json: {
+        spreadsheet: { ...SHEET, title: 'AI preview', revision: 3 },
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+        model: 'claude-sonnet-5-5',
+      },
+    }),
+  )
+
+  try {
+    const root = await openStudio(page, baseURL, 'sheet')
+    const panel = root.locator('[data-studio-ai-panel]')
+    await panel.getByRole('textbox').fill('Rename the workbook')
+    await panel.getByRole('button', { name: /Apply|Run/ }).first().click()
+    await panel.getByRole('button', { name: 'Accept & save' }).click()
+
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText('This spreadsheet was changed elsewhere')
+    expect(saveBody.baseRevision).toBe(3)
+    await expect(dialog.getByRole('button', { name: 'Reload the saved version' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Keep mine and overwrite' })).toHaveCount(0)
+  } finally {
+    await ctx.close()
+  }
+})
+
 for (const [lang, title, reload, openLabel, notesLabel] of [
   ['pt-BR', 'Este deck foi alterado em outro lugar', 'Recarregar a versão salva', 'Abrir no Estúdio de Slides', 'Notas do apresentador'],
   ['es', 'Este deck se cambió en otro lugar', 'Recargar la versión guardada', 'Abrir en el Estudio de Diapositivas', 'Notas del orador'],
