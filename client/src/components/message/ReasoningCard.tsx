@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import Markdown from './Markdown.tsx'
+import ToolResultView from './ToolResultView.tsx'
 import { extractSql, formatSeconds, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
 import type { StepKind, ToolCallState } from './logic.ts'
 
@@ -128,7 +129,7 @@ function Step({ tc }: { tc: StepToolCall }) {
                 ) : (
                   // these tools answer in markdown (prose, tables, links)
                   <div className="prose-chat text-label rounded-control bg-sunk border border-border-soft p-2.5 overflow-x-auto">
-                    <Markdown text={resultText} />
+                    <ToolResultView text={resultText} />
                   </div>
                 )}
               </div>

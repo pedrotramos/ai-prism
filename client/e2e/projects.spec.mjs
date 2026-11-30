@@ -382,9 +382,55 @@ test('AC2: add a person and a group, change a role, remove; duplicates and last 
   await expect(members.getByRole('alert')).toContainText('Check the spelling')
 
   // the only owner leaving: refused, with the next step
-  await members.getByRole('button', { name: 'Leave project' }).click()
-  await expect(members.getByRole('alert')).toContainText('A project needs at least one owner.')
-  await expect(members.getByRole('alert')).toContainText('Make someone else an owner first.')
+  await expect(members.getByRole('button', { name: 'Leave project' })).toHaveAttribute('aria-disabled', 'true')
+  await ctx.close()
+})
+
+// P8: the Members card at the real widths (side panel, desktop, phone): the e-mail input keeps a usable
+// width, every control stays inside the card, and nothing scrolls sideways. P8_SHOTS=<dir> saves screenshots.
+for (const vp of [
+  { name: 'panel-1024', width: 1024, height: 800 },
+  { name: 'desktop-1440', width: 1440, height: 900 },
+  { name: 'mobile-390', width: 390, height: 844 },
+]) {
+  test(`P8: members card lays out cleanly at ${vp.name}`, async ({ browser, baseURL }) => {
+    const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => s.addProject({ name: 'Team' }))
+    await page.setViewportSize({ width: vp.width, height: vp.height })
+    await go(page, baseURL, `/projects/${server.projects[0].id}`)
+    const members = page.getByRole('region', { name: 'Members' })
+    await members.scrollIntoViewIfNeeded()
+    if (process.env.P8_SHOTS) await members.screenshot({ path: `${process.env.P8_SHOTS}/${vp.name}.png` })
+    const input = members.getByLabel('E-mail address')
+    const card = (await members.boundingBox())
+    const inBox = async (loc, what) => {
+      const b = await loc.boundingBox()
+      expect(b, what).not.toBeNull()
+      expect(b.x, `${what} left`).toBeGreaterThanOrEqual(card.x - 0.5)
+      expect(b.x + b.width, `${what} right`).toBeLessThanOrEqual(card.x + card.width + 0.5)
+    }
+    expect((await input.boundingBox()).width, 'input width').toBeGreaterThan(160)
+    await inBox(input, 'input')
+    await inBox(members.getByLabel('Kind of member'), 'kind select')
+    await inBox(members.getByLabel('Role for the new member'), 'role select')
+    await inBox(members.getByRole('button', { name: 'Add', exact: true }), 'Add button')
+    await inBox(members.getByLabel('Role of e2e-user@example.com'), 'row role select')
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(over, 'horizontal overflow').toBeLessThanOrEqual(0)
+    await expectAxeClean(page, `members ${vp.name}`)
+    await ctx.close()
+  })
+}
+
+test('P8: the only owner cannot leave (disabled with the reason); another owner can', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => s.addProject({ name: 'Solo' }))
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  const members = page.getByRole('region', { name: 'Members' })
+  const leave = members.getByRole('button', { name: 'Leave project' })
+  await expect(leave).toHaveAttribute('aria-disabled', 'true')
+  await expect(leave).toHaveAttribute('title', /at least one owner/i)
+  server.projects[0].members.push({ kind: 'user', principal: 'co@example.com', role: 'owner', added_by: ME, added_at: NOW() })
+  await page.reload()
+  await expect(members.getByRole('button', { name: 'Leave project' })).not.toHaveAttribute('aria-disabled', 'true')
   await ctx.close()
 })
 
@@ -927,7 +973,7 @@ test('W1-8: "Share project" takes the cursor to the members form, and only a man
   })
   await go(page, baseURL, `/projects/${server.projects[0].id}`)
   await page.getByRole('button', { name: 'Share project' }).click()
-  await expect(page.getByRole('region', { name: 'Members' }).getByLabel('Kind of member')).toBeFocused()
+  await expect(page.getByRole('region', { name: 'Members' }).getByLabel('E-mail address')).toBeFocused()
   await go(page, baseURL, `/projects/${server.projects[1].id}`)
   await expect(page.getByRole('heading', { name: 'Theirs', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Share project' })).toHaveCount(0)

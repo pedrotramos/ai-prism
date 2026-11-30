@@ -154,6 +154,8 @@ export default {
 
   // sources, citations and uncertainty marks
   'message.sources.label': 'Sources',
+  'message.sources.prev': 'Previous sources',
+  'message.sources.next': 'Next sources',
   'message.sources.more': '+{count} consulted',
   'message.sources.consultedNotCited': 'Consulted, not cited',
   'message.sourceKind.ucTable': 'Unity Catalog table',

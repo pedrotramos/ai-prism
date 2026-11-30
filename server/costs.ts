@@ -18,7 +18,10 @@
 // the admin's own OBO token (server/warehouse.js), so the page shows exactly
 // what that admin may SELECT; the token is never cached or logged here.
 import { execStatement } from './warehouse.ts'
-import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION } from './resourceTags.ts'
+import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION, isValidTagValue } from './resourceTags.ts'
+import { APP_VERSION } from './version.ts'
+import { resolveLakebaseIds, withLakebaseProject } from './lakebaseProject.ts'
+import type { LakebaseIds } from './lakebaseProject.ts'
 
 export const BREAKDOWNS = ['resource', 'model', 'person', 'tag']
 export const DEFAULT_PERIOD_DAYS = 30
@@ -67,9 +70,35 @@ export function parsePeriod(query: { from?: unknown; to?: unknown; tag?: unknown
 export function costScope(env: Record<string, string | undefined> = process.env) {
   const tags = getResourceTags(env)
   const appTag = tags[APP_TAG_KEY]
+  // Lakebase compute carries no tag unless the operator tagged the project/branch,
+  // so it can also be matched by its instance id (AI_PRISM_LAKEBASE_INSTANCE_ID)
+  const rawInstance = (env.AI_PRISM_LAKEBASE_INSTANCE_ID || '').trim()
+  const dbInstance = rawInstance && isValidTagValue(rawInstance) ? rawInstance : null
+  // Autoscaling rows have no database_instance_id: they carry the project UID
+  // (usage_metadata.project_id), and the project rows are usually untagged
+  const rawProject = (env.AI_PRISM_LAKEBASE_PROJECT_ID || '').trim()
+  const lakebaseProjectId = rawProject && isValidTagValue(rawProject) ? rawProject : null
+  // Preview and live installs share one Lakebase project, each on its own branch:
+  // the project UID alone would charge one install with the other's compute
+  const rawBranch = (env.AI_PRISM_LAKEBASE_BRANCH_ID || '').trim()
+  const lakebaseBranchId = rawBranch && isValidTagValue(rawBranch) ? rawBranch : null
+  // Both ids, or no Autoscaling match at all (never project-wide)
+  const autoscaling = lakebaseProjectId !== null && lakebaseBranchId !== null
+  // system.billing.usage is account-wide: every row must belong to this workspace.
+  // Without a valid id the infra query is not run (infraAvailable=false), never unscoped.
+  const rawWs = (env.DATABRICKS_WORKSPACE_ID || '').trim()
+  const workspaceId = /^\d{1,20}$/.test(rawWs) ? rawWs : null
   return {
     application: USAGE_APPLICATION,
     appTag,
+    dbInstance,
+    lakebaseProjectId: autoscaling ? lakebaseProjectId : null,
+    lakebaseBranchId: autoscaling ? lakebaseBranchId : null,
+    workspaceId,
+    infraAvailable: workspaceId !== null,
+    lakebaseByInstance: dbInstance !== null,
+    /** how Lakebase is identified: project+branch UIDs (Autoscaling), instance id (Provisioned), or tag only */
+    lakebase: (autoscaling ? 'project' : dbInstance ? 'instance' : 'tag') as 'project' | 'instance' | 'tag',
     appName: env.DATABRICKS_APP_NAME || appTag,
     // operator tags first (the useful ones to group by), the built-in last
     tagKeys: [...Object.keys(tags).filter((k) => k !== APP_TAG_KEY), APP_TAG_KEY],
@@ -141,7 +170,9 @@ ai AS (
 
 // Infrastructure billed to this installation. Model Serving is left to the AI
 // allocation above so it is priced once.
-const infraCte = (tagExpr = 'CAST(NULL AS STRING)') => `infra AS (
+type InfraOpts = { instance: boolean; project: boolean; workspace: boolean }
+const NO_INFRA_OPTS: InfraOpts = { instance: false, project: false, workspace: true }
+const infraCte = (tagExpr = 'CAST(NULL AS STRING)', o: InfraOpts = NO_INFRA_OPTS) => `infra AS (
   SELECT
     u.billing_origin_product AS product,
     coalesce(
@@ -161,18 +192,27 @@ const infraCte = (tagExpr = 'CAST(NULL AS STRING)') => `infra AS (
       AND lp.price_start_time <= u.usage_start_time
       AND (lp.price_end_time IS NULL OR lp.price_end_time > u.usage_start_time)
   WHERE u.usage_date BETWEEN :from AND :to
-    AND u.billing_origin_product <> 'MODEL_SERVING'
+    AND u.billing_origin_product <> 'MODEL_SERVING'${
+      o.workspace
+        ? '\n    AND u.workspace_id = :workspace_id'
+        : // no workspace id: the account-wide table is never read for infra (constant false, folded away by the planner)
+          '\n    AND 1 = 0'
+    }
     AND (
       u.custom_tags['${APP_TAG_KEY}'] = :app_tag
-      OR (u.billing_origin_product = 'APPS' AND u.usage_metadata.app_name = :app_name)
+      OR (u.billing_origin_product = 'APPS' AND u.usage_metadata.app_name = :app_name)${
+        o.instance ? '\n      OR u.usage_metadata.database_instance_id = :db_instance' : ''
+      }${
+        o.project ? "\n      OR (u.billing_origin_product = 'LAKEBASE' AND u.usage_metadata.project_id = :lakebase_project_id AND u.usage_metadata.branch_id = :lakebase_branch_id)" : ''
+      }
     )
 )`
 
-const QUERIES: Record<string, { columns: string[]; statement: () => string }> = {
+const QUERIES: Record<string, { columns: string[]; statement: (o: InfraOpts) => string }> = {
   resource: {
     columns: ['product', 'resource_id', 'dbus', 'usd'],
-    statement: () => `WITH ${aiCte()},
-${infraCte()}
+    statement: (inst) => `WITH ${aiCte()},
+${infraCte(undefined, inst)}
 SELECT product, resource_id, ROUND(SUM(dbus), 6) AS dbus, ROUND(SUM(usd), 4) AS usd
 FROM (
   SELECT product, resource_id, dbus, usd FROM infra
@@ -212,8 +252,8 @@ ORDER BY usd DESC NULLS LAST, total_tokens DESC`,
   },
   tag: {
     columns: ['tag_value', 'infra_usd', 'ai_usd', 'dbus', 'usd'],
-    statement: () => `WITH ${aiCte('eu.usage_context[:tag_key]')},
-${infraCte('u.custom_tags[:tag_key]')}
+    statement: (inst) => `WITH ${aiCte('eu.usage_context[:tag_key]')},
+${infraCte('u.custom_tags[:tag_key]', inst)}
 SELECT
   tag_value,
   ROUND(SUM(CASE WHEN src = 'infra' THEN usd ELSE 0 END), 4) AS infra_usd,
@@ -247,7 +287,7 @@ export function buildCostQuery(by: unknown, { from, to, tagKey }: { from?: strin
     // only a tag this installation actually sets can be grouped by
     if (typeof key !== 'string' || !scope.tagKeys.includes(key)) throw new CostsError(400, 'bad_tag')
   }
-  const statement = q.statement()
+  const statement = q.statement({ instance: scope.lakebaseByInstance, project: scope.lakebaseProjectId !== null && scope.lakebaseBranchId !== null, workspace: scope.workspaceId !== null })
   const all = {
     from: { value: from, type: 'DATE' },
     to: { value: to, type: 'DATE' },
@@ -255,12 +295,38 @@ export function buildCostQuery(by: unknown, { from, to, tagKey }: { from?: strin
     app_tag: { value: scope.appTag, type: 'STRING' },
     app_name: { value: scope.appName, type: 'STRING' },
     tag_key: { value: key, type: 'STRING' },
+    db_instance: { value: scope.dbInstance, type: 'STRING' },
+    lakebase_project_id: { value: scope.lakebaseProjectId, type: 'STRING' },
+    lakebase_branch_id: { value: scope.lakebaseBranchId, type: 'STRING' },
+    workspace_id: { value: scope.workspaceId, type: 'STRING' },
   }
   const used = new Set([...statement.matchAll(/(?<![:\w]):([a-z_]+)/g)].map((m) => m[1]))
   const parameters = Object.entries(all)
     .filter(([name]) => used.has(name))
     .map(([name, p]) => ({ name, value: p.value as string | null, type: p.type })) // undefined is dropped by JSON, as before
   return { statement, parameters, columns: q.columns, tagKey: key }
+}
+
+/**
+ * Reference model of the AI allocation in `aiCte` (one row per user × endpoint ×
+ * day): the endpoint-day bill × the app's tokens / ALL the endpoint's tokens that
+ * day. The denominator covers every caller, so the app's share of an endpoint-day
+ * can never exceed that endpoint-day's cost (the bug class fixed in #194, where
+ * the app was charged the whole day). costs.test.ts pins the SQL to this formula.
+ */
+export function allocateAiCost(
+  rows: Array<{ endpoint: string; day: string; appTokens: number; endpointTokens: number; endpointUsd: number }>
+): Array<{ endpoint: string; day: string; usd: number }> {
+  return rows.map((r) => ({
+    endpoint: r.endpoint,
+    day: r.day,
+    usd: r.endpointTokens > 0 ? (r.endpointUsd * r.appTokens) / r.endpointTokens : 0,
+  }))
+}
+
+/** Running build, for the Costs footer (server-side values only; no secrets). */
+export function buildInfo(env: Record<string, string | undefined> = process.env) {
+  return { version: APP_VERSION, commit: env.AI_PRISM_COMMIT || null }
 }
 
 // ---- errors ------------------------------------------------------------------
@@ -297,6 +363,7 @@ export async function queryCosts({
   env = process.env,
   exec = execStatement,
   now = new Date(),
+  resolveLakebase = resolveLakebaseIds,
 }: {
   token: string
   by: unknown
@@ -304,9 +371,11 @@ export async function queryCosts({
   env?: Record<string, string | undefined>
   exec?: typeof execStatement
   now?: Date
+  resolveLakebase?: (env: Record<string, string | undefined>) => Promise<LakebaseIds>
 }) {
   const period = parsePeriod(query, now)
-  const { statement, parameters, columns, tagKey } = buildCostQuery(by, { ...period, tagKey: query.tag }, costScope(env))
+  const scope = costScope(await withLakebaseProject(env, resolveLakebase))
+  const { statement, parameters, columns, tagKey } = buildCostQuery(by, { ...period, tagKey: query.tag }, scope)
   const res = await exec(token, statement, parameters, { timeoutMs: QUERY_TIMEOUT_MS })
   const idx = new Map((res.columns || []).map((c, i): [string, number] => [c, i]))
   const rows = (res.rows || []).map((r) => {
@@ -323,5 +392,6 @@ export async function queryCosts({
     // numeric columns hold numbers (toNumber above)
     totals[k] = Math.round(rows.reduce((a, r) => a + ((r[k] as number | null) || 0), 0) * 1e6) / 1e6
   }
-  return { by, period, currency: 'USD', ...(tagKey ? { tagKey } : {}), columns, rows, totals }
+  // infraAvailable=false: no valid workspace id, so infra rows were NOT read (not zero cost)
+  return { by, period, currency: 'USD', ...(tagKey ? { tagKey } : {}), infraAvailable: scope.infraAvailable, columns, rows, totals }
 }
