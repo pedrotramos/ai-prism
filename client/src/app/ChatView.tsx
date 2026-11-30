@@ -187,7 +187,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   }
   // /cost: the details of this chat's and the month's spend; it never outlives the conversation it describes
   const [costSummary, setCostSummary] = useState<UsageSummary | null>(null)
-  useEffect(() => setCostSummary(null), [routeKey, s.currentId])
+  // each /cost request takes a ticket; changing chat (or asking again) voids the pending ones, so a late response
+  // for the previous conversation is dropped instead of opening its dialog over this one
+  const costTicket = useRef(0)
+  useEffect(() => {
+    costTicket.current += 1
+    setCostSummary(null)
+  }, [routeKey, s.currentId])
   const runCommand = (id: string, arg: string = '') => {
     if (id === 'new') return s.newChat()
     if (id === 'history') return s.openHistory()
@@ -204,7 +210,15 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     if (id === 'cost') {
       // the header no longer carries a cost chip (the sidebar shows the month): the details open in a dialog
       const q = s.currentId ? `?sessionId=${encodeURIComponent(s.currentId)}` : ''
-      return getJSON<UsageSummary>(`/api/usage/summary${q}`).then(setCostSummary, () => notify({ message: t('sidebar.spendError'), tone: 'error' }))
+      const ticket = ++costTicket.current
+      return getJSON<UsageSummary>(`/api/usage/summary${q}`).then(
+        (d) => {
+          if (ticket === costTicket.current) setCostSummary(d)
+        },
+        () => {
+          if (ticket === costTicket.current) notify({ message: t('sidebar.spendError'), tone: 'error' })
+        }
+      )
     }
     if (id === 'context') {
       const last = [...messages].reverse().find((m) => m.role === 'assistant' && (m.prompt_tokens ?? 0) > 0)

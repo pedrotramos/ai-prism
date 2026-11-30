@@ -12,3 +12,6 @@
 - **Os menus de ferramentas, estilo e modelo do compositor não ficam mais cortados no topo.** Na tela de novo chat
   (compositor no meio da página) eles descontam a altura do cabeçalho, viram para baixo quando falta espaço em cima e
   limitam a altura; no celular a folha respeita a altura da tela.
+
+- **`/cost` não reabre o painel de outra conversa.** Se a resposta de `/cost` chega depois de trocar de conversa, ela é
+  descartada: o painel (e o aviso de erro) só aparecem na conversa que fez o pedido.
