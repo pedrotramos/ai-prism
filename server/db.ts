@@ -29,7 +29,7 @@ type Id = unknown // ids reach here as strings, numbers or untyped route params
 // any: a row of an ad-hoc query; each shaper reads its named columns
 type Row = Record<string, any>
 import { migrateUp } from './db/migrate.ts'
-import { principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
+import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
 
@@ -933,6 +933,8 @@ type Template = {
   hasReadme?: boolean
   previewCardHtml?: string
   isSelected: boolean
+  /** the admin-chosen default among the global design systems (users with no selection start on it) */
+  isDefault?: boolean
 }
 
 /** The fields a route hands over to create or update a design system. */
@@ -1062,6 +1064,16 @@ export function templateSummary<T extends { dsCards?: unknown[]; fontAssets?: un
   }
 }
 
+// app_settings key (jsonb string): which global design system users with no selection of their own start on
+const DEFAULT_DECK_TEMPLATE_KEY = 'default_deck_template_id'
+
+// A design system that stops being global (made personal, or deleted) stops being the default too, so promoting it again
+// later never silently revives an old choice. Runs inside the caller's admin transaction.
+async function dropDefaultIfIs(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
+  const r = await c.query(`DELETE FROM app_settings WHERE key = $1 AND value = to_jsonb($2::text) RETURNING key`, [DEFAULT_DECK_TEMPLATE_KEY, String(id)])
+  if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null, because: `deck_template:${id}` } })
+}
+
 export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { renderAssets = false }: { renderAssets?: boolean } = {}): Promise<Template[]> {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const list = `${templateListSelect(renderAssets)}
@@ -1095,10 +1107,17 @@ export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { re
       )
       r = await c.query(list, [userEmail])
     }
-    const rows = r.rows.map(rowToTemplate)
-    // no selection row (fresh user with globals only, or their selection
-    // cascaded away with a deleted template) → first visible acts as selected
-    if (rows.length && !rows.some((t) => t.isSelected)) rows[0] = { ...(rows[0] as Template), isSelected: true }
+    const rows = r.rows.map(rowToTemplate) as Template[]
+    // the admin default only counts while it still points at a visible GLOBAL row: deleted or made personal, it is ignored
+    const stored = (await c.query(`SELECT value FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])).rows[0]?.value
+    const defaultId = typeof stored === 'string' || typeof stored === 'number' ? String(stored) : ''
+    for (const t of rows) t.isDefault = !!defaultId && t.scope === 'global' && String(t.id) === defaultId
+    // no selection row (fresh user with globals only, or their selection cascaded away with a deleted template) → the
+    // admin default; with none, the first visible acts as selected. An explicit selection always wins (it is a row above).
+    if (rows.length && !rows.some((t) => t.isSelected)) {
+      const at = Math.max(0, rows.findIndex((t) => t.isDefault))
+      rows[at] = { ...(rows[at] as Template), isSelected: true }
+    }
     return rows
   })
 }
@@ -1315,6 +1334,7 @@ export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id:
     )
     if (r.rows[0]?.scope === 'global' && isAdmin === true) {
       await recordAdminAction(c, userEmail, { action: 'template.delete', target: `deck_template:${id}`, details: { name: r.rows[0].name || null } })
+      await dropDefaultIfIs(c, userEmail, id)
     }
     return r.rows.length > 0
   }, { admin: isAdmin === true })
@@ -1332,8 +1352,32 @@ export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, i
       [scope, userEmail, id]
     )
     if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.scope', target: `deck_template:${id}`, details: { scope } })
+    if (r.rows.length && scope !== 'global') await dropDefaultIfIs(c, userEmail, id)
     return r.rows.length > 0
   }, { admin })
+}
+
+// Admin: the global design system users with no selection of their own start on. `null` clears it. Only a global row can be the
+// default (false otherwise). Written with its audit row in one transaction.
+export async function setDefaultDeckTemplate(userEmail: Ident, userToken: Ident, id: Id | null): Promise<boolean> {
+  invalidateSelectedTemplate()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    if (id === null) {
+      await c.query(`DELETE FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])
+      await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null } })
+      return true
+    }
+    if (!/^\d{1,18}$/.test(String(id))) return false
+    const ok = await c.query(`SELECT 1 FROM deck_templates WHERE id = $1 AND scope = 'global'`, [String(id)])
+    if (!ok.rows.length) return false
+    await c.query(
+      `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, to_jsonb($2::text), $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
+      [DEFAULT_DECK_TEMPLATE_KEY, String(id), actorHash(userEmail)]
+    )
+    await recordAdminAction(c, userEmail, { action: 'template.default', target: `deck_template:${id}`, details: {} })
+    return true
+  }, { admin: true })
 }
 
 // ---- app admins (authz.js resolves owner/groups on top of these rows) -------

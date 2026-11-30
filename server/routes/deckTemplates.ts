@@ -11,6 +11,7 @@ import {
   selectDeckTemplate,
   deleteDeckTemplate,
   setDeckTemplateScope,
+  setDefaultDeckTemplate,
   setDeckTemplateLogoMarks,
 } from '../db.ts'
 import { sanitizeLogoMarkInput } from '../../shared/logoMarks.ts'
@@ -90,6 +91,8 @@ export default function registerDeckTemplateRoutes(app: Express) {
       res.json({
         templates: templates.map((t: Json) => ({ ...templateSummary(t), canEdit: t.scope !== 'global' || admin })),
         isAdmin: admin,
+        // the admin-chosen default among the global design systems (null when none, or when it no longer applies)
+        defaultTemplateId: templates.find((t: Json) => t.isDefault)?.id ?? null,
       })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
@@ -112,6 +115,21 @@ export default function registerDeckTemplateRoutes(app: Express) {
       const template = templateSummary(t)
       template.iconAssets = (template.iconAssets || []).filter((a: Json) => !a.kind || RENDER_ASSET_KINDS.has(a.kind))
       res.json({ template })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  // Admin: which global design system users with no selection of their own start on (id: null clears it).
+  // Registered before :id; a different method from every :id route, so nothing shadows it.
+  app.put('/api/deck-templates/default', auth, requireAdmin, async (req, res) => {
+    try {
+      await ensureReady(authed(req))
+      const raw = req.body?.id
+      if (raw !== null && typeof raw !== 'string' && typeof raw !== 'number') return res.status(400).json({ error: 'payload inválido nos campos: id' })
+      const ok = await setDefaultDeckTemplate(authed(req).email, authed(req).token, raw === null ? null : String(raw))
+      if (!ok) return res.status(400).json({ error: 'o padrão deve ser um design system global existente' })
+      res.json({ ok: true, defaultTemplateId: raw === null ? null : String(raw) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
