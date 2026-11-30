@@ -231,3 +231,92 @@ test('canEdit on the list is true only for the DS the caller owns', { skip: SKIP
   assert.equal(await canEditOf(OWNER, id), true)
   assert.equal(await canEditOf(OUTSIDER, id), undefined, 'a personal DS never reaches the list of someone else')
 })
+
+// ---- D90: several global design systems; the admin picks the default for users ----
+
+const fresh = (tag) => who(`fresh-${tag}`)
+const publish = async (tag) => {
+  const id = await newDs(ADMIN, tag)
+  assert.equal((await call('POST', `/api/deck-templates/${id}/scope`, ADMIN, { scope: 'global' })).status, 200)
+  return id
+}
+const listOf = async (email) => (await call('GET', '/api/deck-templates', email)).body
+const selectedOf = async (email) => (await listOf(email)).templates.filter((t) => t.isSelected).map((t) => String(t.id))
+const setDefault = (email, id) => call('PUT', '/api/deck-templates/default', email, { id })
+const oldestGlobal = async () => String((await q(`SELECT id FROM deck_templates WHERE scope = 'global' ORDER BY created_at ASC, id ASC LIMIT 1`))[0].id)
+
+test('several global DSs: every user lists all of them, read-only, and renders the selected one', { skip: SKIP }, async () => {
+  const g1 = await publish('multi-1')
+  const g2 = await publish('multi-2')
+  const body = await listOf(fresh('multi'))
+  const ids = body.templates.map((t) => String(t.id))
+  assert.ok(ids.includes(g1) && ids.includes(g2))
+  assert.ok(body.templates.filter((t) => t.scope === 'global').every((t) => t.canEdit === false))
+  const sel = await call('GET', '/api/deck-templates/selected', fresh('multi'))
+  assert.equal(sel.status, 200)
+  assert.ok(sel.body.template, 'a template renders for a user with no selection')
+})
+
+test('default DS: admin only; must be a global DS; audited; shown on the list', { skip: SKIP }, async () => {
+  const g = await publish('default-rules')
+  const personal = await newDs(OWNER, 'default-personal')
+  assert.equal((await setDefault(OUTSIDER, g)).status, 403)
+  assert.equal((await setDefault(OWNER, g)).status, 403)
+  assert.equal((await setDefault(ADMIN, personal)).status, 400, 'a personal DS cannot be the default')
+  assert.equal((await setDefault(ADMIN, '999999999')).status, 400, 'an unknown id cannot be the default')
+  assert.equal((await setDefault(ADMIN, g)).status, 200)
+  const body = await listOf(OUTSIDER)
+  assert.equal(String(body.defaultTemplateId), g)
+  assert.deepEqual(body.templates.filter((t) => t.isDefault).map((t) => String(t.id)), [g])
+  const audit = await q(`SELECT target FROM admin_audit WHERE action = 'template.default' ORDER BY at DESC LIMIT 1`)
+  assert.equal(audit[0]?.target, `deck_template:${g}`)
+  const stored = await q(`SELECT value FROM app_settings WHERE key = 'default_deck_template_id'`)
+  assert.equal(String(stored[0].value), g)
+})
+
+test('default DS: a user with no selection gets it; their own selection still wins', { skip: SKIP }, async () => {
+  const gA = await publish('pref-a')
+  const gB = await publish('pref-b')
+  assert.equal((await setDefault(ADMIN, gB)).status, 200)
+  const noSel = fresh('nosel')
+  assert.deepEqual(await selectedOf(noSel), [gB])
+  assert.equal(String((await call('GET', '/api/deck-templates/selected', noSel)).body.template.id), gB)
+  // an explicit choice wins over the admin default, now and when the default changes
+  const picker = fresh('picker')
+  await listOf(picker)
+  assert.equal((await call('POST', `/api/deck-templates/${gA}/select`, picker, {})).status, 200)
+  assert.deepEqual(await selectedOf(picker), [gA])
+  assert.equal((await setDefault(ADMIN, gB)).status, 200)
+  assert.deepEqual(await selectedOf(picker), [gA])
+})
+
+test('default DS: made personal or deleted → safe fallback, nobody is left without a template', { skip: SKIP }, async () => {
+  const gA = await publish('fb-a')
+  const gB = await publish('fb-b')
+  assert.equal((await setDefault(ADMIN, gB)).status, 200)
+  assert.deepEqual(await selectedOf(fresh('fb1')), [gB])
+  // demoted to personal: the default no longer applies
+  assert.equal((await call('POST', `/api/deck-templates/${gB}/scope`, ADMIN, { scope: 'user' })).status, 200)
+  let body = await listOf(fresh('fb2'))
+  assert.equal(body.defaultTemplateId ?? null, null)
+  assert.deepEqual(body.templates.filter((t) => t.isSelected).map((t) => String(t.id)), [await oldestGlobal()])
+  // promoted again: it is the default again only if an admin says so, never silently
+  assert.equal((await call('POST', `/api/deck-templates/${gB}/scope`, ADMIN, { scope: 'global' })).status, 200)
+  assert.equal((await listOf(fresh('fb3'))).defaultTemplateId ?? null, null)
+  // deleted default
+  assert.equal((await setDefault(ADMIN, gA)).status, 200)
+  assert.equal((await call('DELETE', `/api/deck-templates/${gA}`, ADMIN)).status, 200)
+  body = await listOf(fresh('fb4'))
+  assert.equal(body.defaultTemplateId ?? null, null)
+  assert.equal(body.templates.filter((t) => t.isSelected).length, 1)
+})
+
+test('default DS: the admin can clear it (id null) and a stray stored id is ignored', { skip: SKIP }, async () => {
+  const g = await publish('clear')
+  assert.equal((await setDefault(ADMIN, g)).status, 200)
+  assert.equal((await setDefault(ADMIN, null)).status, 200)
+  assert.equal((await listOf(OUTSIDER)).defaultTemplateId ?? null, null)
+  await q(`INSERT INTO app_settings (key, value) VALUES ('default_deck_template_id', '"not-an-id"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
+  assert.equal((await listOf(fresh('stray'))).defaultTemplateId ?? null, null)
+  await q(`DELETE FROM app_settings WHERE key = 'default_deck_template_id'`)
+})
