@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { actorHash } from './audit.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -447,4 +448,49 @@ test('migration 0026: down drops the policies, the trigger and its function and 
   } finally {
     await c.end().catch(() => {})
   }
+})
+
+
+test('QA RED: only the source chat creator can DELETE a member-authored project artifact via app-role SQL', { skip: SKIP }, async () => {
+  const touched = await asIdentity(BOB, async (c) => (await c.query(`DELETE FROM chat_decks WHERE id = $1 RETURNING id`, [fx.bProjDeck])).rowCount)
+  assert.equal(touched, 0, 'the artifact author is not the source chat owner')
+  assert.ok(await exists('chat_decks', fx.bProjDeck), 'a non-owner cannot remove the row')
+})
+
+test('QA RED: app-role SQL cannot set artifact audit actor to another user', { skip: SKIP }, async () => {
+  const s = await session(ALICE, 'audit actor probe')
+  const d = await deck(ALICE, s, 'audit actor probe deck', '2026-11-30T12:00:00Z')
+  await app.query('BEGIN')
+  try {
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true), set_config('app.user_groups', '[]', true)`, [ALICE])
+    await app.query(`SELECT set_config('app.artifact_audit_actor', $1, true)`, [actorHash(BOB)])
+    await app.query(`DELETE FROM chat_decks WHERE id = $1`, [d])
+    await app.query('COMMIT')
+  } catch (e) {
+    await app.query('ROLLBACK').catch(() => {})
+    throw e
+  }
+  const rows = await q(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${d}`])
+  assert.equal(rows[0]?.actor_hash, actorHash(ALICE), 'audit actor must match the transaction identity')
+})
+
+test('QA audit: app-role SQL cannot directly insert a delete event or execute its trigger function', { skip: SKIP }, async () => {
+  const directInsert = await asIdentity(ALICE, async (c) => {
+    try {
+      await c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ($1, 'artifact.delete', $2, '{}'::jsonb)`, [actorHash(ALICE), `artifact:deck:${fx.a.deck}`])
+      return 'accepted'
+    } catch (e) {
+      return e.code
+    }
+  })
+  assert.equal(directInsert, '42501', 'an app SQL caller cannot insert a fabricated row')
+  const functionCall = await asIdentity(ALICE, async (c) => {
+    try {
+      await c.query(`SELECT ai_prism.aipa_artifact_deleted()`)
+      return 'accepted'
+    } catch (e) {
+      return e.code
+    }
+  })
+  assert.equal(functionCall, '42501', 'an app SQL caller cannot invoke the trigger function')
 })
