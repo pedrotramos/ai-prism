@@ -61,7 +61,7 @@ const VIEWPORTS = [
 ]
 const MENUS = [
   { name: 'tools', trigger: (p) => p.locator('[data-composer] button[title="Tools"]').first(), panel: (p) => p.getByRole('dialog', { name: /tools/i }).first() },
-  { name: 'style', trigger: (p) => p.locator('[data-composer] button[aria-haspopup="menu"]').first(), panel: (p) => p.getByRole('menu').first() },
+  { name: 'style', trigger: (p) => p.locator('[data-composer] button[aria-label^="Response style"]').first(), panel: (p) => p.getByRole('menu', { name: 'Response style' }) },
   { name: 'model', trigger: (p) => p.locator('[data-composer] button[aria-label^="Model:"]').first(), panel: (p) => p.getByRole('dialog', { name: /model/i }).first() },
 ]
 for (const screen of ['welcome', 'chat-rich']) {

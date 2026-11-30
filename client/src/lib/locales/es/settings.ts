@@ -277,7 +277,6 @@ const catalog: Record<keyof typeof en, string> = {
   'templateInspector.loadingShort': 'cargando…',
   // W2-7: settings / admin surface
   'settings.group.personal': 'Tu cuenta',
-  'settings.adminBadge': 'Admin',
   'personal.intro': "Valen para todos tus chats.",
   'personal.defaults.title': 'Valores predeterminados para chats nuevos',
   'personal.defaults.model.title': 'Modelo',
