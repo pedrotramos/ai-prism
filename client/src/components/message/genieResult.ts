@@ -23,7 +23,8 @@ const HTML_ELEMENTS = new Set(
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 const TAG_NAME = /<(\/?)([a-zA-Z][\w-]*)/y
-const ATTR = /^\s+[\w:.-]+\s*=/
+// anything after the tag name (boolean or valued attributes, a self-closing slash): not a bare `<Word>`
+const ATTR = /^(\s+\S|\/)/
 const MAX_DEPTH = 8
 
 /** Optional instrumentation: `scanned` counts the characters the searches walked. */
@@ -35,7 +36,8 @@ type Chunk = { code: boolean; text: string }
 
 // Inline code spans in one prose string: a run of N backticks closed by the next
 // run of exactly N. Runs are indexed once, so finding a closer is a pointer move.
-function inlineCode(s: string, out: Chunk[]) {
+function inlineCode(s: string, out: Chunk[], stats?: ParseStats) {
+  if (stats) stats.scanned += s.length
   const runs: { start: number; end: number }[] = []
   for (let i = 0; i < s.length; ) {
     if (s[i] !== '`') {
@@ -74,7 +76,7 @@ function inlineCode(s: string, out: Chunk[]) {
 }
 
 // Splits into fenced-code lines, inline code spans and prose, keeping every character.
-function chunks(text: string): Chunk[] {
+function chunks(text: string, stats?: ParseStats): Chunk[] {
   const out: Chunk[] = []
   let prose: string[] = []
   let fence: string | null = null
@@ -83,7 +85,7 @@ function chunks(text: string): Chunk[] {
     if (!prose.length) return
     const s = prose.join('')
     prose = []
-    inlineCode(s, out)
+    inlineCode(s, out, stats)
   }
   const lines = text.split('\n')
   lines.forEach((line, i) => {
@@ -139,7 +141,7 @@ export function parseToolResult(text: unknown, stats?: ParseStats): ResultNode[]
     if (d) target().push({ type: 'details', summary: d.summary, children: d.children })
   }
 
-  for (const c of chunks(text)) {
+  for (const c of chunks(text, stats)) {
     if (c.code) {
       add(c.text)
       continue
@@ -214,7 +216,7 @@ export function parseToolResult(text: unknown, stats?: ParseStats): ResultNode[]
         if (!closing) {
           if (stack.length && summary === null && !overflow) summary = ''
         } else endSummary()
-      } else if (!HTML_ELEMENTS.has(name) && !name.includes('-') && !ATTR.test(attrs)) {
+      } else if (!closing && !HTML_ELEMENTS.has(name) && !name.includes('-') && !ATTR.test(attrs)) {
         add(s.slice(lt, end)) // a bare non-HTML word (generic type, placeholder): plain text
       }
     }
