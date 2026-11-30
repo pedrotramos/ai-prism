@@ -423,14 +423,14 @@ test('/model lists the models and picking one switches the chat model', async ({
   await ctx.close()
 })
 
-test('/cost opens the cost meter and /context reports the last request size', async ({ browser, baseURL }) => {
+test('/cost reports the chat and month spend in a toast and /context reports the last request size', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser, baseURL)
   await page.goto(`${baseURL}/#/chat/${ids.s1}`)
   await page.getByText('Open in Slides Studio').first().waitFor()
   const box = page.getByRole('textbox', { name: 'Message' })
   await runCommand(page, box, '/costo')
-  await expect(page.getByRole('dialog', { name: 'Spent this month' })).toBeVisible()
-  await page.keyboard.press('Escape')
+  await expect(page.getByText(/Cost meter: .* spent in this chat/)).toBeVisible()
+  await expect(page.getByText(/spent this month/).first()).toBeVisible()
   await box.focus()
   await runCommand(page, box, '/context')
   await expect(page.getByText('The latest request in this chat sent 18,234 tokens to the model')).toBeVisible()
