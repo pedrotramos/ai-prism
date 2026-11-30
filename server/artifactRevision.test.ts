@@ -43,7 +43,7 @@ const ADMIN_DB = env.PGDATABASE
 const APP_ROLE = env.ISOLATION_APP_ROLE || 'ai_prism_app'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
-const SHEET_SPEC = { sheets: [{ name: 'S', blocks: [{ type: 'table', columns: [{ key: 'a', header: 'A' }], rows: [{ a: '1' }] }] }] }
+const SHEET_SPEC = { sheets: [{ name: 'S', blocks: [{ kind: 'table', columns: [{ header: 'A' }], rows: [['1']] }] }] }
 const who = (n: string) => `sh4-${n}-${stamp}@test.invalid`
 const A = who('a')
 const B = who('b')
@@ -482,4 +482,27 @@ test('updated_by: a deck save records the caller too', { skip: SKIP }, async () 
   const id = String((await q(`INSERT INTO chat_decks (session_id, user_email, title, slides, meta) VALUES ($1, $2, 'Deck', '["<section><h2>v</h2></section>"]'::jsonb, '{"format":"html"}'::jsonb) RETURNING id`, [s, A]))[0].id)
   assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: ['<section class="slide"><h2>n</h2></section>'] }, { 'If-Match': '1' })).status, 200)
   assert.equal((await q(`SELECT updated_by FROM chat_decks WHERE id = $1`, [id]))[0].updated_by, A)
+})
+
+// ---- IDOR at the db layer: another user's ids never claim, write or release ------------------
+
+test('IDOR: with another user\'s ids, claim and update match no row and release clears nothing', { skip: SKIP }, async () => {
+  const db = await import('./db.ts')
+  const pairs = [
+    { k: KINDS[0]!, claim: db.claimSpreadsheetTweak, release: db.releaseSpreadsheetTweak, update: (u: string, id: string, rev: number | null, c: string | null) => db.updateSpreadsheet(u, 'tok', id, 'x', SHEET_SPEC, rev, c) },
+    { k: KINDS[1]!, claim: db.claimDocumentTweak, release: db.releaseDocumentTweak, update: (u: string, id: string, rev: number | null, c: string | null) => db.updateDocument(u, 'tok', id, 'x', '# x', rev, c) },
+  ]
+  for (const { k, claim, release, update } of pairs) {
+    const id = await k.insert(A)
+    assert.equal(await claim(B, 'tok', id, null), null, `${k.name}: B cannot take A's lease`)
+    assert.equal(await claim(B, 'tok', id, 1), null)
+    assert.equal(await update(B, id, null, null), null, `${k.name}: B cannot write A's row`)
+    const mine = await claim(A, 'tok', id, 1)
+    assert.ok(mine, `${k.name}: the owner can`)
+    await release(B, 'tok', id, mine!.claim)
+    assert.ok((await row(k, id)).tweak_claim, `${k.name}: B's release left A's lease alone`)
+    const after = await row(k, id)
+    assert.equal(after.revision, 1)
+    assert.equal(after.updated_by, null)
+  }
 })
