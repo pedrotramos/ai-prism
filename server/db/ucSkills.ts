@@ -6,7 +6,7 @@
 // app_settings (key uc_skill_sources), the shape of external_asset_origins.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
-import { auditHash, recordAdminAction } from '../audit.ts'
+import { auditHash, KEYED_HASH_PREFIX, recordAdminAction } from '../audit.ts'
 import type { ReleaseCandidate } from '../ucSkills/releases.ts'
 
 export const UC_SKILL_SOURCES_KEY = 'uc_skill_sources'
@@ -31,6 +31,18 @@ export interface ReleaseRow {
   ignoredFiles: unknown[]
   releasedAt: string
   updatedAt: string
+}
+
+/**
+ * The admin recorded on a release row. Every user may READ uc_skill_releases, so only the KEYED hash ('h2:' + HMAC under
+ * APP_AUDIT_HASH_KEY) may be stored there: without the key auditHash falls back to an unsalted sha256 of the e-mail, which a
+ * dictionary of likely admin addresses reverses. Without the key the column stays NULL (the release still works and its
+ * admin_audit row, which only admins read, names the actor). Refusing the release instead would break every deployment and
+ * local run that has not wired the secret yet, for a column that is informational.
+ */
+export function releasedByHash(email: string, opts?: { key?: string }): string | null {
+  const h = auditHash(email, opts)
+  return h && h.startsWith(KEYED_HASH_PREFIX) ? h : null
 }
 
 const COLS = `id, source_uri, skill_name, name, title, description, body, sha256, latest_sha256, source_etag, status, size_chars,
@@ -99,7 +111,7 @@ export async function releaseSkillTx(c: DbClient, adminEmail: string, source: st
        released_at = NOW(), updated_at = NOW()
      RETURNING ${COLS}`,
     [source, cand.skillName, cand.name, cand.title, cand.description, cand.skillMd, cand.body, cand.sha256, cand.etag, cand.disableModelInvocation,
-      JSON.stringify(cand.ignoredFiles), cand.sizeChars, auditHash(adminEmail)]
+      JSON.stringify(cand.ignoredFiles), cand.sizeChars, releasedByHash(adminEmail)]
   )
   await recordAdminAction(c, adminEmail, {
     action: wasLive ? 'uc_skill.rerelease' : 'uc_skill.release',
@@ -113,7 +125,7 @@ export async function releaseSkillTx(c: DbClient, adminEmail: string, source: st
 export async function unreleaseTx(c: DbClient, adminEmail: string, id: number): Promise<boolean> {
   const r = await c.query(
     `UPDATE uc_skill_releases SET status = 'unreleased', updated_at = NOW() WHERE id = $1 AND status <> 'unreleased'
-     RETURNING name, source_uri, skill_name, sha256`,
+     RETURNING name, source_uri, skill_name, sha256, source_etag`,
     [id]
   )
   const row = r.rows[0]
@@ -121,29 +133,41 @@ export async function unreleaseTx(c: DbClient, adminEmail: string, id: number): 
   await recordAdminAction(c, adminEmail, {
     action: 'uc_skill.unrelease',
     target: row.name,
-    details: { source: row.source_uri, skill: row.skill_name, sha256: row.sha256 },
+    details: { source: row.source_uri, skill: row.skill_name, sha256: row.sha256, etag: row.source_etag },
   })
   return true
 }
 
 /**
- * Records what a re-sync saw at the source. released -> changed (audited, the pin stays), changed -> released when the source
- * went back to the pin (audited), changed -> changed with a newer text only moves latest_sha256. Returns true on a status flip.
+ * Records what a re-sync saw at the source, and audits EVERY detected change of the source text (not only a status flip):
+ *   released -> changed          audited, the pin stays (returns true: the one case the re-sync counts)
+ *   changed  -> changed (newer)  latest_sha256 moves and a new row is audited (the admin reviews what the source is NOW)
+ *   changed  -> released         the source went back to the pin: audited with reverted = true
+ *   same text as already known   nothing is written
  */
 export async function recordSyncTx(c: DbClient, adminEmail: string, id: number, seen: { sha256: string; etag: string | null }): Promise<boolean> {
-  const r = await c.query(`SELECT status, sha256, name, source_uri, skill_name FROM uc_skill_releases WHERE id = $1 FOR UPDATE`, [id])
+  const r = await c.query(`SELECT status, sha256, latest_sha256, name, source_uri, skill_name FROM uc_skill_releases WHERE id = $1 FOR UPDATE`, [id])
   const row = r.rows[0]
   if (!row || row.status === 'unreleased') return false
   const differs = seen.sha256 !== row.sha256
   const next: ReleaseStatus = differs ? 'changed' : 'released'
+  const known = seen.sha256 === (row.latest_sha256 ?? row.sha256)
+  if (next === row.status && known) return false
   await c.query(`UPDATE uc_skill_releases SET status = $2, latest_sha256 = $3, updated_at = NOW() WHERE id = $1`, [id, next, seen.sha256])
-  if (next === row.status) return false
   await recordAdminAction(c, adminEmail, {
     action: 'uc_skill.changed',
     target: row.name,
-    details: { source: row.source_uri, skill: row.skill_name, pinnedSha256: row.sha256, sourceSha256: seen.sha256, etag: seen.etag, reverted: !differs },
+    details: {
+      source: row.source_uri,
+      skill: row.skill_name,
+      pinnedSha256: row.sha256,
+      sourceSha256: seen.sha256,
+      previousSourceSha256: row.latest_sha256 ?? null,
+      etag: seen.etag,
+      reverted: !differs,
+    },
   })
-  return differs
+  return differs && row.status === 'released'
 }
 
 // ---- wrappers: one transaction bound to the admin identity -------------------------------------------------------------

@@ -18,6 +18,13 @@ interface Discovered {
   state: SkillState
   releaseId?: number
 }
+// a row of GET /api/admin/uc-skills `releases` (the fields this card reads)
+interface PinnedRelease {
+  id: number
+  source: string
+  skillName: string
+  status: 'released' | 'changed' | 'unreleased'
+}
 interface SourceView {
   skills: Discovered[]
   error?: string
@@ -33,7 +40,10 @@ interface OpenDiff {
   lines: DiffLine[]
 }
 
-const STATE_CLS: Record<SkillState, string> = {
+type RowState = SkillState | 'missing' | 'unavailable'
+const STATE_CLS: Record<RowState, string> = {
+  missing: 'text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_50%,transparent)]',
+  unavailable: 'text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_50%,transparent)]',
   new: 'text-[var(--muted)] border-[var(--border)]',
   released: 'text-[var(--success)] border-[color-mix(in_srgb,var(--success)_50%,transparent)]',
   changed: 'text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_50%,transparent)]',
@@ -53,6 +63,7 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
   const t = useT() as Translate
   const headId = useId()
   const [sources, setSources] = useState<string[] | null>(null)
+  const [pinned, setPinned] = useState<PinnedRelease[]>([])
   const [probes, setProbes] = useState<Record<string, { state: ProbeState }>>({})
   const [views, setViews] = useState<Record<string, SourceView>>({})
   const [input, setInput] = useState('')
@@ -79,8 +90,9 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await getJSON<{ sources: string[]; probes: Record<string, { state: ProbeState }> }>('/api/admin/uc-skills')
+      const r = await getJSON<{ sources: string[]; releases?: PinnedRelease[]; probes: Record<string, { state: ProbeState }> }>('/api/admin/uc-skills')
       setSources(r.sources || [])
+      setPinned(r.releases || [])
       setProbes(r.probes || {})
       setError('')
       await Promise.all((r.sources || []).map(discover))
@@ -183,6 +195,14 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
       {sources.map((source) => {
         const probe = probes[source]?.state
         const view = views[source]
+        // A pinned release is the admin's decision and is always listed, even when the source cannot be read now: it carries
+        // 'Source unavailable' (the listing failed) or 'Not found at source' (listed, but the folder is gone) and keeps its
+        // remove action, so a pin never becomes unreachable.
+        const found = new Set((view?.skills || []).map((x) => x.name))
+        const orphans: Discovered[] = view
+          ? pinned.filter((p) => p.source === source && p.status !== 'unreleased' && !found.has(p.skillName)).map((p) => ({ name: p.skillName, state: p.status, releaseId: p.id }))
+          : []
+        const rows: (Discovered & { orphan?: boolean })[] = [...(view?.skills || []), ...orphans.map((o) => ({ ...o, orphan: true }))]
         return (
           <div key={source} className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2">
             <div className="flex items-center gap-2">
@@ -206,16 +226,25 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
               </p>
             )}
             {view?.error && <p className="text-caption text-[var(--danger)]">{t(`ucSkills.list.${view.error}`) === `ucSkills.list.${view.error}` ? t('ucSkills.list.unavailable') : t(`ucSkills.list.${view.error}`)}</p>}
-            {view && !view.error && view.skills.length === 0 && <p className="text-caption text-[var(--muted)]">{t('ucSkills.source.none')}</p>}
-            {view && view.skills.length > 0 && (
+            {view && !view.error && rows.length === 0 && <p className="text-caption text-[var(--muted)]">{t('ucSkills.source.none')}</p>}
+            {view && rows.length > 0 && (
               <ul className="divide-y divide-[var(--border)]">
-                {view.skills.map((s) => {
+                {rows.map((s) => {
                   const key = `${source}/${s.name}`
                   return (
                     <li key={s.name} className="flex flex-wrap items-center gap-2 py-1.5">
                       <span className="font-mono text-label flex-1 min-w-0 truncate">{s.name}</span>
-                      <span className={`text-caption border rounded px-1.5 py-0.5 shrink-0 ${STATE_CLS[s.state]}`}>{t(`ucSkills.state.${s.state}`)}</span>
-                      {s.state === 'changed' && s.releaseId !== undefined && (
+                      {s.orphan ? (
+                        <>
+                          <span className={`text-caption border rounded px-1.5 py-0.5 shrink-0 ${STATE_CLS[view?.error ? 'unavailable' : 'missing']}`}>
+                            {t(view?.error ? 'ucSkills.state.unavailable' : 'ucSkills.state.missing')}
+                          </span>
+                          <span className="text-caption text-[var(--muted)] shrink-0">{t('ucSkills.pinnedKept')}</span>
+                        </>
+                      ) : (
+                        <span className={`text-caption border rounded px-1.5 py-0.5 shrink-0 ${STATE_CLS[s.state]}`}>{t(`ucSkills.state.${s.state}`)}</span>
+                      )}
+                      {s.state === 'changed' && !s.orphan && s.releaseId !== undefined && (
                         <button
                           type="button"
                           onClick={() => review(source, s.name, s.releaseId as number)}

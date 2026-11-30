@@ -26,6 +26,8 @@ env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
+// the keyed audit hash: audit.ts reads this once at import; released_by_hash stores only the keyed scheme
+env.APP_AUDIT_HASH_KEY = ['sk1', 'test', 'key', 'not-a-secret'].join('-')
 env.LOCAL_PGVECTOR = '1'
 delete env.DATABRICKS_CLIENT_ID
 delete env.DATABRICKS_CLIENT_SECRET
@@ -157,6 +159,8 @@ test('a non-admin gets 403 on every admin route and writes nothing', { skip: SKI
       ['GET', `/api/admin/uc-skills/discover?source=${encodeURIComponent(SOURCE)}`],
       ['POST', '/api/admin/uc-skills/release', { source: SOURCE, skill: 'sales-review' }],
       ['POST', '/api/admin/uc-skills/resync'],
+      ['DELETE', '/api/admin/uc-skills/1'],
+      ['GET', '/api/admin/uc-skills/1/diff'],
     ] as const) {
       assert.equal((await s.call(m, p, b)).status, 403, `${m} ${p}`)
     }
@@ -251,6 +255,7 @@ test('RLS: any user reads the releases; the app role cannot write without the ad
 
 test('resync audits a new source hash even while status remains changed', { skip: SKIP }, async () => {
   const s = await serve(ADMIN, true)
+  const base = (await audit('uc_skill.changed')).length // earlier tests of this file already wrote rows
   try {
     await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [SOURCE] })
     current = skillMd('v1 body')
@@ -258,7 +263,7 @@ test('resync audits a new source hash even while status remains changed', { skip
 
     current = skillMd('v2 body')
     await s.call('POST', '/api/admin/uc-skills/resync')
-    assert.equal((await audit('uc_skill.changed')).length, 1)
+    assert.equal((await audit('uc_skill.changed')).length, base + 1)
 
     current = skillMd('v3 body')
     await s.call('POST', '/api/admin/uc-skills/resync')
@@ -266,8 +271,8 @@ test('resync audits a new source hash even while status remains changed', { skip
     assert.equal(latest.latestSha256, sha256Hex(skillMd('v3 body')))
 
     const rows = await audit('uc_skill.changed')
-    assert.equal(rows.length, 2, 'each persisted source hash change needs its own audit row')
-    assert.equal(rows[1].details.sourceSha256, sha256Hex(skillMd('v3 body')))
+    assert.equal(rows.length, base + 2, 'each persisted source hash change needs its own audit row')
+    assert.equal(rows[base + 1].details.sourceSha256, sha256Hex(skillMd('v3 body')))
   } finally {
     await s.close()
   }
@@ -301,4 +306,11 @@ test('released_by_hash is keyed because every user can read the release row', { 
   } finally {
     await s.close()
   }
+})
+
+test('releasedByHash: keyed (h2:) with a key, NULL without one (never the unsalted fallback)', async () => {
+  const { releasedByHash } = await import('../db/ucSkills.ts')
+  assert.match(releasedByHash('a@x.invalid', { key: 'k' }) as string, /^h2:[0-9a-f]{12}$/)
+  assert.equal(releasedByHash('a@x.invalid', { key: '' }), null)
+  assert.equal(releasedByHash('', { key: 'k' }), null)
 })
