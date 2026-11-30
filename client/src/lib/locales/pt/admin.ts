@@ -181,6 +181,8 @@ const catalog: Record<keyof typeof en, string> = {
   'ucSkills.state.unavailable': 'Origem indisponível',
   'ucSkills.state.missing': 'Não encontrada na origem',
   'ucSkills.pinnedKept': 'A cópia fixada continua em uso.',
+  'ucSkills.removed.note': 'Esta origem foi removida da configuração, mas as skills liberadas dela continuam fixadas e em uso. Remova cada liberação para parar de usá-las.',
+  'ucSkills.err.source_has_releases': 'Esta origem ainda tem skills liberadas. Remova as liberações primeiro e depois remova a origem.',
   'ucSkills.review': 'Revisar mudanças',
   'ucSkills.release': 'Liberar',
   'ucSkills.unrelease': 'Remover liberação',

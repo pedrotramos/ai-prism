@@ -160,6 +160,15 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
 
   if (sources === null) return null
 
+  // Active pinned releases whose source is no longer in the configured list (removing a source with pins is refused by the
+  // server, so this is the leftover of an older list or a concurrent edit). They keep steering the model, so they are always
+  // listed, grouped by source, with the remove action.
+  const removedGroups = new Map<string, PinnedRelease[]>()
+  for (const p of pinned) {
+    if (p.status === 'unreleased' || sources.includes(p.source)) continue
+    removedGroups.set(p.source, [...(removedGroups.get(p.source) || []), p])
+  }
+
   return (
     <section role="region" aria-labelledby={headId} className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-3">
       <div className="flex items-start justify-between gap-3">
@@ -172,7 +181,7 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
         <button
           type="button"
           onClick={resync}
-          disabled={busy === 'resync' || sources.length === 0}
+          disabled={busy === 'resync' || (sources.length === 0 && removedGroups.size === 0)}
           className="rounded-lg border border-[var(--border)] hover:bg-[var(--surface-2)] text-label font-semibold px-3 py-1.5 disabled:opacity-50 shrink-0"
         >
           {busy === 'resync' ? t('ucSkills.resync.running') : t('ucSkills.resync')}
@@ -190,7 +199,7 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
         </p>
       )}
 
-      {sources.length === 0 && <p className="text-label text-[var(--muted)]">{t('ucSkills.empty')}</p>}
+      {sources.length === 0 && removedGroups.size === 0 && <p className="text-label text-[var(--muted)]">{t('ucSkills.empty')}</p>}
 
       {sources.map((source) => {
         const probe = probes[source]?.state
@@ -281,6 +290,38 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
           </div>
         )
       })}
+
+      {[...removedGroups.entries()].map(([source, list]) => (
+        <div key={source} className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2">
+          <span className="block font-mono text-label truncate" title={source}>
+            {labelOf(source)}
+          </span>
+          <p className="text-caption text-[var(--warning)] flex items-start gap-1.5">
+            <Icon.AlertTriangle size={12} className="shrink-0 mt-px" />
+            <span>{t('ucSkills.removed.note')}</span>
+          </p>
+          <ul className="divide-y divide-[var(--border)]">
+            {list.map((p) => {
+              const key = `${source}/${p.skillName}`
+              return (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 py-1.5">
+                  <span className="font-mono text-label flex-1 min-w-0 truncate">{p.skillName}</span>
+                  <span className={`text-caption border rounded px-1.5 py-0.5 shrink-0 ${STATE_CLS.unavailable}`}>{t('ucSkills.state.unavailable')}</span>
+                  <span className="text-caption text-[var(--muted)] shrink-0">{t('ucSkills.pinnedKept')}</span>
+                  <button
+                    type="button"
+                    onClick={() => unrelease(p.id, key)}
+                    disabled={busy === key}
+                    className="rounded-lg border border-[var(--border)] hover:bg-[var(--surface-3)] text-label px-2.5 py-1 disabled:opacity-50"
+                  >
+                    {t('ucSkills.unrelease')}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
 
       {diff && (
         <div role="group" aria-label={t('ucSkills.diff.title')} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">

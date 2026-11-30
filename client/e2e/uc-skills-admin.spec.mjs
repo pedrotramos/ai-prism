@@ -116,3 +116,26 @@ test('admin: an active pinned release remains manageable after its source is rem
   await expect(pinned.getByRole('button', { name: 'Remove release' })).toBeVisible()
   await ctx.close()
 })
+
+test('admin: a removed source with an active pin shows "removed from the configuration" and its pin keeps the remove action', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await page.unroute('**/api/admin/uc-skills')
+  await page.route('**/api/admin/uc-skills', (r) => r.fulfill({ json: { sources: [], releases: [release(), release({ id: 9, skillName: 'old', status: 'unreleased' })], probes: {} } }))
+  const dialog = await openSkills(page, baseURL)
+  const region = dialog.getByRole('region', { name: 'Unity Catalog skills' })
+  await expect(region.getByText(/removed from the configuration/i)).toBeVisible()
+  await expect(region.getByText('No source yet')).toHaveCount(0)
+  await expect(region.getByRole('listitem').filter({ hasText: 'old' })).toHaveCount(0) // an un-released pin is not listed
+  await expect(region.getByRole('listitem').filter({ hasText: 'sales-review' }).getByText('The pinned copy is still in use.')).toBeVisible()
+  await ctx.close()
+})
+
+test('admin: removing a source that still has releases shows the server refusal in plain words', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await page.route('**/api/admin/uc-skills/sources', (r) => r.fulfill({ status: 409, json: { error: 'source_has_releases', code: 'source_has_releases' } }))
+  const dialog = await openSkills(page, baseURL)
+  const region = dialog.getByRole('region', { name: 'Unity Catalog skills' })
+  await region.getByRole('button', { name: /Remove source/ }).click()
+  await expect(region.getByRole('alert')).toContainText('Remove their releases first')
+  await ctx.close()
+})

@@ -314,3 +314,30 @@ test('releasedByHash: keyed (h2:) with a key, NULL without one (never the unsalt
   assert.equal(releasedByHash('a@x.invalid', { key: '' }), null)
   assert.equal(releasedByHash('', { key: 'k' }), null)
 })
+
+test('sources: removing a source that still has an active pinned release is refused (409 source_has_releases); un-release first, then it can go', { skip: SKIP }, async () => {
+  const other = 'uc-skills:main.other'
+  const s = await serve(ADMIN, true)
+  try {
+    assert.equal((await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [SOURCE, other] })).status, 200)
+    current = skillMd('pinned body')
+    const rel = await s.call('POST', '/api/admin/uc-skills/release', { source: SOURCE, skill: 'sales-review' })
+    const id = rel.body.release.id
+    // dropping the source that holds the pin: refused, the list is unchanged
+    const refused = await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [other] })
+    assert.equal(refused.status, 409)
+    assert.equal(refused.body.code, 'source_has_releases')
+    assert.deepEqual((await s.call('GET', '/api/admin/uc-skills')).body.sources, [SOURCE, other])
+    // dropping a source without pins is fine
+    assert.equal((await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [SOURCE] })).status, 200)
+    // after the un-release the pinned source can go too
+    await s.call('DELETE', `/api/admin/uc-skills/${id}`)
+    assert.equal((await s.call('PUT', '/api/admin/uc-skills/sources', { sources: [] })).status, 200)
+    // an orphan (source gone from the list) is still returned by the admin GET with its release
+    const list = (await s.call('GET', '/api/admin/uc-skills')).body
+    assert.deepEqual(list.sources, [])
+    assert.ok(list.releases.some((r: { id: number; status: string }) => r.id === id && r.status === 'unreleased'))
+  } finally {
+    await s.close()
+  }
+})
