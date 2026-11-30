@@ -409,3 +409,24 @@ test('lakebase scope: project beats instance beats tag-only', () => {
   assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i' }).lakebase, 'instance')
   assert.equal(costScope({ AI_PRISM_LAKEBASE_INSTANCE_ID: 'i', AI_PRISM_LAKEBASE_PROJECT_ID: 'p' }).lakebase, 'project')
 })
+
+test('lakebase: Autoscaling attribution is limited to the attached branch within a shared project', () => {
+  const q = buildCostQuery(
+    'resource',
+    { from: '2026-10-01', to: '2026-10-31' },
+    costScope({
+      DATABRICKS_WORKSPACE_ID: '1234567890123456',
+      AI_PRISM_LAKEBASE_PROJECT_ID: 'project-uid',
+      AI_PRISM_LAKEBASE_BRANCH_ID: 'br-preview',
+    })
+  )
+  const infra = q.statement.slice(q.statement.indexOf('infra AS ('), q.statement.indexOf('\nSELECT'))
+  const params = paramMap(q.parameters)
+
+  assert.match(
+    infra,
+    /u\.usage_metadata\.project_id\s*=\s*:lakebase_project_id\s+AND\s+u\.usage_metadata\.branch_id\s*=\s*:lakebase_branch_id/
+  )
+  assert.deepEqual(params.lakebase_branch_id, { name: 'lakebase_branch_id', value: 'br-preview', type: 'STRING' })
+  assert.ok(!q.statement.includes('br-preview'))
+})
