@@ -196,7 +196,6 @@ const catalog: Record<keyof typeof en, string> = {
   'artifacts.deleted': 'Artefato apagado',
   'artifacts.by': 'de {name}',
   'artifacts.editedBy': 'editado por {name}',
-  'artifacts.readOnly': 'Somente leitura',
   'artifacts.inProject': 'Em um projeto',
   'artifacts.untitled': 'Sem título',
   'artifacts.error.list': 'Não foi possível carregar seus artefatos.',

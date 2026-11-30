@@ -193,7 +193,6 @@ export default {
   'artifacts.deleted': 'Artifact deleted',
   'artifacts.by': 'by {name}',
   'artifacts.editedBy': 'edited by {name}',
-  'artifacts.readOnly': 'View only',
   'artifacts.inProject': 'In a project',
   'artifacts.untitled': 'Untitled',
   'artifacts.error.list': 'Could not load your artifacts.',

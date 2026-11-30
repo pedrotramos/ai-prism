@@ -12,7 +12,7 @@ const KEYS = [
   'artifacts.empty', 'artifacts.emptyHint', 'artifacts.emptyFiltered', 'artifacts.emptyProjects', 'artifacts.newChat',
   'artifacts.delete', 'artifacts.deleteAria',
   'artifacts.confirm.title', 'artifacts.confirm.body', 'artifacts.confirm.cancel', 'artifacts.confirm.ok', 'artifacts.deleting', 'artifacts.deleted',
-  'artifacts.by', 'artifacts.editedBy', 'artifacts.readOnly', 'artifacts.inProject', 'artifacts.untitled',
+  'artifacts.by', 'artifacts.editedBy', 'artifacts.inProject', 'artifacts.untitled',
   'artifacts.error.list', 'artifacts.error.delete', 'artifacts.error.network', 'artifacts.error.notOwner', 'artifacts.error.gone', 'artifacts.retry',
 ]
 

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=fdca150dd509d44652e357fc7b4b0a4ad3562fb2 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=864caa713335bb507655ce3ee6f12dc7642ffb0e status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -608,7 +608,7 @@ mientras se construye**: segundos al volumen actual. Si el registro es grande, d
 tranquila. El rollback es `node scripts/migrate.mjs down --to 0009`: elimina la política y el índice y no
 toca los datos. Solo `server/db/adminUsage.ts` lee el registro con la flag de admin, y devuelve agregados.
 
-**`0026_artifact_audit` (pestaña Artefactos).** Una política de INSERT en `admin_audit` (`aipa_artifact_audit_insert`) para que el dueño de un artefacto registre la fila `artifact.delete` de su propio borrado, en la misma transacción del borrado: solo esa acción, solo para un artefacto que quien llama creó en un chat propio, con detalles limitados a 2 KB. Solo DDL, sin datos y sin bloqueo más allá de la propia política. El rollback es `node scripts/migrate.mjs down --to <versión anterior>`: elimina la política y conserva las filas `artifact.delete` ya escritas (la tabla es solo de inserción).
+**`0026_artifact_audit` (pestaña Artefactos).** El dueño de un artefacto es quien creó el chat de origen, sea quien sea el autor. Añade `aips_session_owner_delete` (una política permisiva de DELETE en las cuatro tablas de artefactos, para que el creador del chat borre el artefacto de otro miembro), un trigger `AFTER DELETE` (`aipa_artifact_deleted`, SECURITY DEFINER, search_path fijo) que escribe la fila `artifact.delete` de `admin_audit` para un borrado que realmente ocurrió, en la misma transacción (destino `artifact:<tipo>:<id>`, sin detalles), y la política `aipa_artifact_audit_insert`, que solo admite esa fila desde dentro del trigger, de modo que el rol de la app no puede escribir una por su cuenta. Solo DDL, sin datos y sin bloqueo más allá de las políticas y los triggers. El rollback es `node scripts/migrate.mjs down --to <versión anterior>`: elimina el trigger, la función y las políticas (después solo el autor borra un artefacto otra vez) y conserva las filas `artifact.delete` ya escritas (la tabla es solo de inserción).
 
 **`0020_sharing_hardening` (endurecimiento de los proyectos, D84).** Cambia la clave de `chat_genie_conversations` a
 (sesión, space, usuario), añade las columnas de seed y los índices de la pestaña de artefactos (`CREATE INDEX` simple: tardan

@@ -200,10 +200,12 @@ test('projects: every artifact of the project chats the caller is a member of; a
   assert.equal(byTitle['A project deck'].readOnly, true)
   assert.equal(byTitle['A project deck'].owner, ALICE)
   assert.equal(byTitle['A project deck'].projectId, fx.p)
-  assert.equal(byTitle['B deck in the project chat'].readOnly, false)
+  // the owner is the creator of the source chat (D83): Bob's own deck in Alice's chat is Alice's to delete, so it is readOnly for him
+  assert.equal(byTitle['B deck in the project chat'].readOnly, true)
+  assert.equal(byTitle['B deck in the project chat'].owner, ALICE)
   const alice = await list(ALICE, { scope: 'projects' })
   assert.deepEqual(titles(alice), ['L deck', 'B deck in the project chat', 'A project deck'])
-  assert.equal(alice.items[1].readOnly, true)
+  assert.deepEqual(alice.items.map((i) => i.readOnly), [true, false, false], 'L deck is the leaver\'s chat; the other two are Alice\'s chat')
 })
 
 test('contract: project artifact owner and readOnly follow the source chat creator, not the author', { skip: SKIP }, async () => {
@@ -287,10 +289,9 @@ test('IDOR: the ids of another user\'s artifacts, every kind, delete nothing and
   assert.deepEqual(await del('', 'deck', fx.a.deck), { status: 'not_found' }, 'no identity')
 })
 
-test('a project member can read the artifact but only the author who also owns the chat deletes it', { skip: SKIP }, async () => {
+test('a project member can read the artifact but only the creator of its chat deletes it', { skip: SKIP }, async () => {
   assert.deepEqual(await del(BOB, 'deck', fx.aProjDeck), { status: 'not_owner' }, 'a member deleting the chat owner\'s deck')
   assert.deepEqual(await del(BOB, 'deck', fx.bProjDeck), { status: 'not_owner' }, 'the author, but the chat is Alice\'s: owner of the chat only')
-  assert.deepEqual(await del(ALICE, 'deck', fx.bProjDeck), { status: 'not_owner' }, 'the chat owner on another member\'s artifact: the database delete gate ships with SH5')
   for (const id of [fx.aProjDeck, fx.bProjDeck]) assert.ok(await exists('chat_decks', id))
   assert.deepEqual(await del(LEAVER, 'deck', fx.lDeck), { status: 'not_found' }, 'a member who left reads nothing, so it does not exist for him')
 })
@@ -314,6 +315,8 @@ test('the owner deletes: the row goes, ONE artifact.delete audit row lands in th
     assert.equal(rows.length, 2)
     assert.deepEqual(rows.map((r) => r.target).sort(), [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`].sort())
     for (const r of rows) assert.deepEqual(r.details, {}, 'counts and kinds only, never content')
+    const actors = (await c.query(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2)`, [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`])).rows
+    for (const r of actors) assert.match(r.actor_hash, /^(h2:)?[0-9a-f]{12}$/, 'a hash of the caller, never the e-mail')
     const raw = JSON.stringify(rows)
     assert.ok(!raw.includes(ALICE) && !raw.includes('a cat'), 'no e-mail and no title in the audit row')
   })
@@ -323,9 +326,9 @@ test('the owner deletes: the row goes, ONE artifact.delete audit row lands in th
 test('a delete that finds nothing writes no audit row', { skip: SKIP }, async () => {
   await asIdentity(ALICE, async (c) => {
     await deleteArtifactTx(c, ALICE, 'deck', fx.c.deck)
-    await deleteArtifactTx(c, ALICE, 'deck', fx.bProjDeck)
+    await deleteArtifactTx(c, BOB, 'deck', fx.aProjDeck)
     await c.query(`SELECT set_config('app.is_admin', 'on', true)`)
-    assert.equal((await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2)`, [`artifact:deck:${fx.c.deck}`, `artifact:deck:${fx.bProjDeck}`])).rows[0].n, 0)
+    assert.equal((await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2)`, [`artifact:deck:${fx.c.deck}`, `artifact:deck:${fx.aProjDeck}`])).rows[0].n, 0)
   })
 })
 
@@ -342,17 +345,11 @@ const insertAudit = (email, action, target, details = '{}') =>
     }
   })
 
-test('the audit policy admits only artifact.delete of an artifact the caller owns, and nothing forged', { skip: SKIP }, async () => {
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.a.deck}`), 'ok')
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:image:${fx.a.image}`), 'ok')
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.c.deck}`), '42501', 'someone else\'s artifact')
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.aProjDeck}`), 'ok', 'own artifact in a chat of his own (authored and owned)')
-  assert.equal(await insertAudit(BOB, 'artifact.delete', `artifact:deck:${fx.aProjDeck}`), '42501', 'a member who did not author it')
+test('the app role can append NO artifact.delete row itself, whatever it names: the row is the database trigger\'s', { skip: SKIP }, async () => {
+  for (const [who, target] of [[ALICE, `artifact:deck:${fx.a.deck}`], [ALICE, `artifact:image:${fx.a.image}`], [ALICE, `artifact:deck:${fx.aProjDeck}`], [ALICE, `artifact:deck:${fx.bProjDeck}`], [BOB, `artifact:deck:${fx.bProjDeck}`], [ALICE, `artifact:deck:${fx.c.deck}`], [ALICE, 'artifact:pdf:1'], [ALICE, `artifact:deck:${fx.a.deck}x`], [ALICE, 'artifact:deck:99999999999999999'], ['', `artifact:deck:${fx.a.deck}`]]) {
+    assert.equal(await insertAudit(who, 'artifact.delete', target), '42501', `${who} -> ${target}`)
+  }
   assert.equal(await insertAudit(ALICE, 'artifact.update', `artifact:deck:${fx.a.deck}`), '42501', 'another action')
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:pdf:${fx.a.deck}`), '42501', 'unknown kind')
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.a.deck}x`), '42501', 'malformed id')
-  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:99999999999999999`), '42501', 'no such row')
-  assert.equal(await insertAudit('', 'artifact.delete', `artifact:deck:${fx.a.deck}`), '42501', 'no identity')
   assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.a.deck}`, JSON.stringify({ pad: 'x'.repeat(3000) })), '42501', 'details over 2 KB')
 })
 
@@ -371,7 +368,7 @@ test('audit policy rejects a fabricated delete record while the artifact still e
 
 test('the audit rows stay append-only: a non-admin caller reads, updates and deletes none of them', { skip: SKIP }, async () => {
   await asIdentity(ALICE, async (c) => {
-    await c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('h', 'artifact.delete', $1, '{}')`, [`artifact:deck:${fx.a.deck}`])
+    await deleteArtifactTx(c, ALICE, 'deck', fx.a.deck) // writes one row through the trigger
     // a row is invisible (0 rows) or the statement is refused outright (42501): either way nothing is read or changed
     const touched = async (sql) => {
       await c.query('SAVEPOINT p')
@@ -390,8 +387,40 @@ test('the audit rows stay append-only: a non-admin caller reads, updates and del
   })
 })
 
+test('the chat creator deletes an artifact another member made, and the audit row names the artifact (trigger, same transaction)', { skip: SKIP }, async () => {
+  await asIdentity(ALICE, async (c) => {
+    assert.deepEqual(await deleteArtifactTx(c, ALICE, 'deck', fx.bProjDeck), { status: 'deleted' })
+    await c.query(`SELECT set_config('app.is_admin', 'on', true)`)
+    const n = (await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.bProjDeck}`])).rows[0].n
+    assert.equal(n, 1)
+  })
+})
+
+test('a rolled-back delete leaves no audit row; a delete that did not name the actor (a chat cascade) writes none either', { skip: SKIP }, async () => {
+  const before = Number((await q(`SELECT count(*) AS n FROM admin_audit WHERE action = 'artifact.delete'`))[0].n)
+  await asIdentity(ALICE, (c) => deleteArtifactTx(c, ALICE, 'deck', fx.a.deck)) // rolled back by asIdentity
+  assert.equal(Number((await q(`SELECT count(*) AS n FROM admin_audit WHERE action = 'artifact.delete'`))[0].n), before, 'rollback: no row')
+  const s = await session(ALICE, 'cascade chat')
+  const d = await deck(ALICE, s, 'cascade deck', '2026-11-01T00:00:00Z')
+  await asIdentity(ALICE, async (c) => {
+    await c.query(`DELETE FROM chat_sessions WHERE id = $1`, [s])
+    assert.equal((await c.query(`SELECT 1 FROM chat_decks WHERE id = $1`, [d])).rows.length, 0, 'the deck went with its chat')
+  })
+  assert.equal(Number((await q(`SELECT count(*) AS n FROM admin_audit WHERE action = 'artifact.delete'`))[0].n), before, 'cascade: no artifact.delete row')
+  await q(`DELETE FROM chat_sessions WHERE id = $1`, [s])
+})
+
+test('aips_session_owner_delete: only the creator of the chat (or the author) can DELETE the row; another member and an outsider match 0 rows', { skip: SKIP }, async () => {
+  const gone = (email, id) => asIdentity(email, async (c) => (await c.query(`DELETE FROM chat_decks WHERE id = $1 RETURNING id`, [id])).rowCount)
+  assert.equal(await gone(ALICE, fx.bProjDeck), 1, 'creator, another member\'s deck')
+  assert.equal(await gone(BOB, fx.aProjDeck), 0, 'a member on the creator\'s deck')
+  assert.equal(await gone(BOB, fx.bProjDeck), 1, 'the author of a deck in the creator\'s chat still deletes his own row (aip_owner)')
+  assert.equal(await gone(CARL, fx.bProjDeck), 0, 'an outsider')
+  assert.equal(await gone(LEAVER, fx.aProjDeck), 0, 'a member who left, on the creator\'s deck (his own old row stays his through aip_owner, as before 0026)')
+})
+
 // ---- migration 0026 ----
-test('migration 0026: down drops the policy and touches no data, up restores it (round trip)', { skip: SKIP }, async () => {
+test('migration 0026: down drops the policies, the trigger and its function and touches no data, up restores them (round trip)', { skip: SKIP }, async () => {
   const files = fs.readdirSync(MIGRATIONS).filter((f) => /^\d{4}_.*\.up\.sql$/.test(f)).map((f) => Number(f.slice(0, 4))).sort((a, b) => a - b)
   assert.ok(files.includes(26), '0026 exists')
   const below = Math.max(...files.filter((v) => v < 26))
@@ -402,15 +431,19 @@ test('migration 0026: down drops the policy and touches no data, up restores it 
   try {
     const policy = async () => (await c.query(`SELECT 1 FROM pg_policy WHERE polname = 'aipa_artifact_audit_insert' AND polrelid = 'ai_prism.admin_audit'::regclass`)).rows.length
     assert.equal(await policy(), 1)
+    const owner = async () => (await c.query(`SELECT count(*)::int AS n FROM pg_policy WHERE polname = 'aips_session_owner_delete'`)).rows[0].n
+    const triggers = async () => (await c.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname = 'aipa_artifact_deleted' AND NOT tgisinternal`)).rows[0].n
+    assert.deepEqual([await owner(), await triggers()], [4, 4])
     const { reverted } = await migrateDown(c, { to: below, log: quiet })
     assert.ok(reverted.includes(26) && reverted[0] === Math.max(...files), `reverts every migration above ${below}, newest first: ${reverted}`)
-    assert.equal(await policy(), 0)
+    assert.deepEqual([await policy(), await owner(), await triggers()], [0, 0, 0])
+    assert.equal((await c.query(`SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'aipa_artifact_deleted'`)).rows[0].n, 0)
     // 0020's own audit policy is not touched by 0026's down
     assert.equal((await c.query(`SELECT 1 FROM pg_policy WHERE polname = 'aipa_project_audit_insert'`)).rows.length, below >= 20 ? 1 : 0)
     await migrateUp(c, { log: quiet })
-    assert.equal(await policy(), 1)
+    assert.deepEqual([await policy(), await owner(), await triggers()], [1, 4, 4])
     await migrateUp(c, { log: quiet }) // idempotent
-    assert.equal(await policy(), 1)
+    assert.deepEqual([await policy(), await owner(), await triggers()], [1, 4, 4])
   } finally {
     await c.end().catch(() => {})
   }

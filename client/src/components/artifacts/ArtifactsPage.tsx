@@ -273,7 +273,6 @@ function ArtifactCard({ item, email, projectName, onOpen, onDelete, t }: CardPro
               <span className="truncate">{projectName || t('artifacts.inProject')}</span>
             </span>
           )}
-          {item.readOnly && <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('artifacts.readOnly')}</span>}
         </p>
       </div>
       {canDelete(item) && (

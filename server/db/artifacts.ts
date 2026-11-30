@@ -9,14 +9,16 @@
 //           cursor as text at microsecond precision, so a page boundary never repeats or skips a row.
 //           scope `mine`      what the caller CREATED in his personal (non-temporary) chats;
 //           scope `projects`  every artifact (any author) of the project chats he is a member of NOW; another member's is readOnly.
-//   delete  the artifact's author who also owns its chat (until SH5's database delete gate, that is what row-level security allows):
-//           `not_found` for anything the caller cannot read (another user's id, a project he left, a missing row: one answer, so an
-//           id never confirms existence), `not_owner` for what he can read but did not create in a chat of his own. The row is locked,
-//           the `artifact.delete` audit row is written in the SAME transaction (before the delete: its policy checks the row is still
-//           there), then the row goes. An image returns its Volume path for the caller to remove after the commit.
+//           The OWNER of an artifact is the creator of its source chat, whoever authored it (D83): `owner` is that e-mail and
+//           `readOnly` is "the caller is not that owner".
+//   delete  the chat's creator deletes any artifact in the chat, including another member's (migration 0026,
+//           aips_session_owner_delete); anyone else gets `not_owner` when he can read it and `not_found` when he cannot (another
+//           user's id, a project he left, a missing row: one answer, so an id never confirms existence). The caller names himself
+//           for the audit (app.artifact_audit_actor) and a DATABASE trigger writes the `artifact.delete` row of a delete that really
+//           happened, in the same transaction. An image returns its Volume path for the caller to remove after the commit.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
-import { recordAdminAction } from '../audit.ts'
+import { actorHash } from '../audit.ts'
 import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
 import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
 import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
@@ -83,7 +85,7 @@ export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<Art
     if (pattern) filters.push(`${k.title} ILIKE ${pattern} ESCAPE '\\'`)
     if (after) filters.push(`(${k.at}, '${kind}'::text, a.id) < (${after.ts}::timestamptz, ${after.kind}::text, ${after.id}::bigint)`)
     return `(SELECT '${kind}'::text AS kind, a.id, ${k.title} AS title, ${k.at} AS at, to_char(${k.at} AT TIME ZONE 'UTC', ${TS_FORMAT}) AS ts,
-                    ${k.updatedBy} AS updated_by, a.user_email, a.session_id, s.project_id
+                    ${k.updatedBy} AS updated_by, s.user_email AS chat_owner, a.session_id, s.project_id
                FROM ${k.table} a JOIN chat_sessions s ON s.id = a.session_id
               WHERE ${filters.join(' AND ')}
               ORDER BY ${k.at} DESC, a.id DESC LIMIT ${limit})`
@@ -102,8 +104,9 @@ export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<Art
       sessionId: x.session_id != null ? String(x.session_id) : null,
       projectId: x.project_id != null ? String(x.project_id) : null,
       share: null,
-      readOnly: x.user_email !== email,
-      owner: String(x.user_email),
+      // the owner is the creator of the source chat (D83), not the author of the artifact
+      readOnly: x.chat_owner !== email,
+      owner: String(x.chat_owner),
     })),
     nextCursor: more && last ? encodeArtifactCursor({ ts: String(last.ts), kind: last.kind as ArtifactKind, id: String(last.id) }) : null,
   }
@@ -118,7 +121,7 @@ export async function deleteArtifactTx(c: DbClient, email: Ident, kind: Artifact
   const spec = KINDS[kind]
   if (!email || !spec || !ID_RE.test(String(id))) return { status: 'not_found' }
   const sel = await c.query(
-    `SELECT a.user_email AS author, s.user_email AS chat_owner${kind === 'image' ? ', a.volume_path' : ''}
+    `SELECT s.user_email AS chat_owner
        FROM ${spec.table} a JOIN chat_sessions s ON s.id = a.session_id
       WHERE a.id = $1
         AND ((s.project_id IS NULL AND a.user_email = $2) OR (s.project_id IS NOT NULL AND s.project_id = ANY (${MY_PROJECT_IDS_SQL})))`,
@@ -126,16 +129,18 @@ export async function deleteArtifactTx(c: DbClient, email: Ident, kind: Artifact
   )
   const row = sel.rows[0]
   if (!row) return { status: 'not_found' }
-  if (row.author !== email || row.chat_owner !== email) return { status: 'not_owner' }
-  // his: lock it (a concurrent delete or save waits), so the audit row and the delete below see the same row. Not locked for a
-  // reader who is not the owner: row-level security filters FOR UPDATE by the UPDATE policy, which is the owner's alone.
-  const lock = await c.query(`SELECT 1 FROM ${spec.table} WHERE id = $1 AND user_email = $2 FOR UPDATE`, [id, email])
-  if (!lock.rows.length) return { status: 'not_found' }
-  // counts and kinds only: the target names the artifact, the details carry nothing (never a title or an e-mail)
-  await recordAdminAction(c, email, { action: 'artifact.delete', target: `artifact:${kind}:${String(id)}`, details: {} })
-  const del = await c.query(`DELETE FROM ${spec.table} WHERE id = $1 AND user_email = $2`, [id, email])
-  if (!del.rowCount) throw new Error('artifact delete matched no row after the lock') // rolls the audit row back with it
-  return kind === 'image' && row.volume_path ? { status: 'deleted', imagePath: String(row.volume_path) } : { status: 'deleted' }
+  if (row.chat_owner !== email) return { status: 'not_owner' }
+  // the audit row is the database's: an AFTER DELETE trigger writes it for a row that really went (0026). The actor is the keyed hash
+  // only the app can compute; without it (a cascade from a chat delete, the sweep) the trigger writes nothing.
+  await c.query(`SELECT set_config('app.artifact_audit_actor', $1, true)`, [actorHash(email)])
+  const del = await c.query(
+    `DELETE FROM ${spec.table} a
+      WHERE a.id = $1 AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = a.session_id AND s.user_email = $2)
+      RETURNING ${kind === 'image' ? 'a.volume_path' : 'a.id'} AS v`,
+    [id, email]
+  )
+  if (!del.rows.length) return { status: 'not_found' }
+  return kind === 'image' && del.rows[0].v ? { status: 'deleted', imagePath: String(del.rows[0].v) } : { status: 'deleted' }
 }
 
 export function listArtifacts(email: Ident, token: Ident, query: Parameters<typeof listArtifactsTx>[2]): Promise<ArtifactsPage> {

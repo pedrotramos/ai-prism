@@ -8,11 +8,12 @@
 //          (another member's is readOnly). The shared scopes of the design (shared_with_me, shared_by_me) answer 400
 //          scope_not_available until the share routes exist. `share` is null until then.
 //   DELETE /api/artifacts/:kind/:id
-//            204 the artifact's author, who also owns its chat. Writes the `artifact.delete` audit row in the same transaction; an
+//            204 the OWNER: the creator of the artifact's source chat (D83), whoever authored the artifact. The audit row is written by a
+//            database trigger (migration 0026), in the same transaction, only for a delete that happened. Writes the `artifact.delete` audit row in the same transaction; an
 //            image's Volume file is removed after the commit (best effort: a failure is logged and never fails the request).
 //            400 invalid_kind | invalid_id; 404 artifact_not_found (missing, another user's, or a project he left: one answer);
-//            403 not_owner (he can read it but did not create it in a chat of his own).
-//          The database delete gate arrives with the share tables (SH5); until then this check and the row-level policies are the gate.
+//            403 not_owner (he can read it but did not create its chat). `owner` and `readOnly` in the list follow the same rule.
+//          The database enforces it too: aips_session_owner_delete (0026) lets the chat creator delete, and no one else but the author.
 import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import { auth as realAuth } from '../middleware/auth.ts'

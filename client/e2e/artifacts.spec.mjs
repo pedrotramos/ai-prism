@@ -123,14 +123,14 @@ test('type chips and the title search narrow the list on the server (kind and q 
   await ctx.close()
 })
 
-test('scope Projects shows the project chats\' artifacts; another member\'s is View only, shows its project, and has no delete', async ({ browser, baseURL }) => {
+test('scope Projects shows the project chats\' artifacts; one in another member\'s chat names its owner and has no delete', async ({ browser, baseURL }) => {
   const server = makeServer()
   const { ctx, page } = await open(browser, baseURL, server)
   await goToTab(page)
   await page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Projects' }).click()
   await expect(cards(page)).toHaveCount(2)
   const other = cards(page).filter({ hasText: 'Launch plan' })
-  await expect(other).toContainText('View only')
+  await expect(other).not.toContainText('View only')
   await expect(other).toContainText('by ana.lima')
   await expect(other.getByRole('button', { name: /^Delete/ })).toHaveCount(0)
   await expect(cards(page).filter({ hasText: 'Budget 2027' }).getByRole('button', { name: /^Delete/ })).toHaveCount(1)

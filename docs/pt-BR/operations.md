@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=fdca150dd509d44652e357fc7b4b0a4ad3562fb2 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=864caa713335bb507655ce3ee6f12dc7642ffb0e status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -601,7 +601,7 @@ construído**: segundos no volume atual. Se o razão for grande, faça o deploy 
 rollback é `node scripts/migrate.mjs down --to 0009`: remove a política e o índice e não toca nos dados.
 Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
 
-**`0026_artifact_audit` (aba Artefatos).** Uma política de INSERT em `admin_audit` (`aipa_artifact_audit_insert`) para que o dono de um artefato grave a linha `artifact.delete` da própria exclusão, na mesma transação da exclusão: só essa ação, só para um artefato que quem chama criou em um chat próprio, com detalhes limitados a 2 KB. Só DDL, sem dados e sem lock além da própria política. O rollback é `node scripts/migrate.mjs down --to <versão anterior>`: remove a política e mantém as linhas `artifact.delete` já gravadas (a tabela é só de inserção).
+**`0026_artifact_audit` (aba Artefatos).** O dono de um artefato é quem criou o chat de origem, seja quem for o autor. Ela adiciona `aips_session_owner_delete` (uma política permissiva de DELETE nas quatro tabelas de artefatos, para que o criador do chat apague o artefato de outro membro), um trigger `AFTER DELETE` (`aipa_artifact_deleted`, SECURITY DEFINER, search_path fixo) que grava a linha `artifact.delete` de `admin_audit` para uma exclusão que realmente aconteceu, na mesma transação (alvo `artifact:<tipo>:<id>`, sem detalhes), e a política `aipa_artifact_audit_insert`, que só admite essa linha vinda de dentro do trigger, de modo que o papel do app não consegue gravar uma sozinho. Só DDL, sem dados e sem lock além das políticas e dos triggers. O rollback é `node scripts/migrate.mjs down --to <versão anterior>`: remove o trigger, a função e as políticas (depois disso só o autor apaga um artefato de novo) e mantém as linhas `artifact.delete` já gravadas (a tabela é só de inserção).
 
 **`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
 (sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam

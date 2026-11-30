@@ -375,12 +375,13 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // admin read, scheduler select/insert/update) and aiau_sched_insert on admin_audit = 13;
     // 0020: aipa_project_audit_insert on admin_audit (the project.* rows of a user's own mutation) = 1;
     // 0025: uc_skill_releases read + admin insert/update/delete = 4;
-    // 0026: aipa_artifact_audit_insert on admin_audit (the artifact.delete row of a user's own delete) = 1.
+    // 0026: aipa_artifact_audit_insert on admin_audit (admits the artifact.delete row of the delete trigger only) = 1, and
+    // aips_session_owner_delete on the four artifact tables (the chat creator deletes any artifact of his chat) = 4 -> 5.
     // A dropped or duplicated policy changes this
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 1, 'exactly 114 policies')
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 5, 'exactly 118 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      114,
+      118,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

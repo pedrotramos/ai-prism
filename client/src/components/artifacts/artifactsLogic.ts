@@ -17,7 +17,9 @@ export interface ArtifactItem {
   sessionId: string | null
   projectId: string | null
   share: { token: string; mode: 'snapshot' | 'live'; myRole: 'view' | 'edit' | 'manage' } | null
+  /** true when the caller is not the owner (the creator of the source chat) */
   readOnly: boolean
+  /** the creator of the source chat's e-mail, whoever authored the artifact */
   owner: string
 }
 export interface ArtifactsPage {
@@ -59,7 +61,7 @@ export function mergePages(prev: ArtifactItem[], next: ArtifactItem[]): Artifact
   return out
 }
 
-/** Delete is offered for what the caller can write; the server still decides (403 not_owner for a chat that is not his). */
+/** Delete is offered to the OWNER: `readOnly` is "the caller is not the creator of the artifact's chat" (D83). The server decides again. */
 export const canDelete = (i: ArtifactItem): boolean => !i.readOnly
 
 type Studio = { kind: 'deck' | 'sheet' | 'doc'; id: string } | null
