@@ -19,7 +19,7 @@ import * as Icon from '../components/Icons.tsx'
 import { COMPACTION_ROLE } from '../lib/compaction.ts'
 import { friendlyError } from '../lib/errors.ts'
 import { getJSON } from '../api.ts'
-import { fmtCost } from '../components/CostBadge.tsx'
+import CostDialog from '../components/CostDialog.tsx'
 import type { UsageSummary } from '../components/CostMeter.tsx'
 import { useI18n, useT } from '../lib/i18n.tsx'
 import { normalizeSlash } from '../lib/slashCommands.ts'
@@ -185,6 +185,9 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       pending.delete(mine)
     }
   }
+  // /cost: the details of this chat's and the month's spend; it never outlives the conversation it describes
+  const [costSummary, setCostSummary] = useState<UsageSummary | null>(null)
+  useEffect(() => setCostSummary(null), [routeKey, s.currentId])
   const runCommand = (id: string, arg: string = '') => {
     if (id === 'new') return s.newChat()
     if (id === 'history') return s.openHistory()
@@ -199,16 +202,9 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       return notify(t(q ? 'composer.slash.model.noMatch' : 'composer.slash.model.pick', { q: arg.trim() }))
     }
     if (id === 'cost') {
-      // the header no longer carries a cost chip (the sidebar shows the month): answer with a toast
+      // the header no longer carries a cost chip (the sidebar shows the month): the details open in a dialog
       const q = s.currentId ? `?sessionId=${encodeURIComponent(s.currentId)}` : ''
-      return getJSON<UsageSummary>(`/api/usage/summary${q}`).then(
-        (d) => {
-          const money = (v?: number) => `${d.month?.estimated || d.session?.estimated ? '≈' : ''}${v && v > 0 ? fmtCost(v) : '$0.00'}`
-          const month = t('meter.triggerLabel', { month: money(d.month?.usd) })
-          notify({ message: d.session ? `${t('meter.triggerLabelChat', { amount: money(d.session.usd) })}. ${month}` : month })
-        },
-        () => notify({ message: t('sidebar.spendError'), tone: 'error' })
-      )
+      return getJSON<UsageSummary>(`/api/usage/summary${q}`).then(setCostSummary, () => notify({ message: t('sidebar.spendError'), tone: 'error' }))
     }
     if (id === 'context') {
       const last = [...messages].reverse().find((m) => m.role === 'assistant' && (m.prompt_tokens ?? 0) > 0)
@@ -326,6 +322,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       {!home && !missing && <h1 className="sr-only">{s.currentTitle || t('shell.chatHeading')}</h1>}
       <Header cfg={cfg} s={s} layout={layout} onOpenMenu={onOpenMenu} routeKey={routeKey} crumbs={crumbs} panelToggle={panelToggle} actions={shareAction} />
       {shared && <ProjectChatBar projectName={projectName} answeringBy={live.answeringBy} />}
+      {costSummary && <CostDialog summary={costSummary} onClose={() => setCostSummary(null)} />}
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {s.loadingSession ? (

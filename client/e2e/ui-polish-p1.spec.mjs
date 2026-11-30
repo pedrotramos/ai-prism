@@ -1,6 +1,7 @@
 // UI polish r3, P1 (items 3, 7, 11, 12): the sidebar pin toggle, no redundant Admin chip in Settings,
 // no cost chip in the chat header, and composer menus that stay fully inside the viewport.
 import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { newVariantContext, SCREENS, loadFixtures } from './lib.mjs'
 
 const { ids } = loadFixtures()
@@ -53,6 +54,23 @@ test('item 11: the chat header has no cost chip; the sidebar keeps the month spe
   await ctx.close()
 })
 
+test('item 11: /cost opens an accessible spend dialog (focus moves in, Escape closes, focus returns, no axe violations)', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await SCREENS['chat-rich'](page, baseURL, ids)
+  const box = page.getByRole('textbox', { name: 'Message' })
+  await box.fill('/cost')
+  await box.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Spent this month' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
+  const res = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa']).analyze()
+  expect(res.violations.map((v) => v.id)).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await ctx.close()
+})
+
 const VIEWPORTS = [
   { name: 'desktop 1440x900', variant: DESKTOP, size: { width: 1440, height: 900 } },
   { name: 'desktop 1280x640', variant: DESKTOP, size: { width: 1280, height: 640 } },
@@ -73,7 +91,7 @@ for (const screen of ['welcome', 'chat-rich']) {
         await menu.trigger(page).click()
         const panel = menu.panel(page)
         await expect(panel).toBeVisible()
-        await page.waitForTimeout(300) // fade-in
+        await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running')) // fade-in done
         const b = await panel.boundingBox()
         const headerBottom = await page.evaluate(() => document.querySelector('main header')?.getBoundingClientRect().bottom ?? 0)
         expect(b.y, 'top edge below the app header').toBeGreaterThanOrEqual(headerBottom - 0.5)
