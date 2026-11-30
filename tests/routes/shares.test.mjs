@@ -197,11 +197,16 @@ async function share(chat, extra, as = OWNER) {
   return r.body
 }
 const NOT_FOUND = { error: 'share_not_found' }
+// nothing server side ever reaches a response: the snapshot's image files and the storage paths stay in the database
+const assertNoServerSide = (r, what) => {
+  for (const leak of ['_imageFiles', 'volumePath', 'volume_path', '/Volumes/']) assert.ok(!r.text.includes(leak), `${what}: ${leak} must not be in the response`)
+}
 
 test('create: 201 with a 22-character token, the link, the expiry and the data sources; the snapshot is frozen without tool payloads', { skip: SKIP }, async () => {
   const chat = await seedChat(OWNER)
   const r = await call('POST', '/api/shares', OWNER, createBody(chat))
   assert.equal(r.status, 201, r.text)
+  assertNoServerSide(r, 'POST /api/shares')
   assert.match(r.body.token, /^[A-Za-z0-9_-]{22}$/)
   assert.equal(r.body.url, `/#/s/${r.body.token}`)
   assert.equal(r.body.mode, 'snapshot')
@@ -354,7 +359,7 @@ test('read: a recipient gets the frozen snapshot, the owner reads her own; every
   assert.deepEqual([r.body.mode, r.body.kind, r.body.title, r.body.owner, r.body.myRole], ['snapshot', 'chat', 'Vendas', OWNER, 'view'])
   assert.equal(r.body.snapshot.v, 1)
   assert.equal(r.body.snapshot.messages.length, 2)
-  assert.ok(!r.text.includes('/Volumes'), 'no storage path')
+  assertNoServerSide(r, 'GET /api/shares/:token')
   assert.ok(!r.text.includes(CANARY_RESULT))
   const own = await call('GET', `/api/shares/${token}`, OWNER)
   assert.equal(own.status, 200)
@@ -414,7 +419,9 @@ test('list: out (mine) and in (shared with me), newest first, with a cursor and 
   assert.deepEqual(Object.keys(first.body.items[0]).sort(), ['createdAt', 'expiresAt', 'kind', 'lastViewedAt', 'mode', 'myRole', 'owner', 'recipients', 'revokedAt', 'title', 'token'])
   assert.equal(first.body.items[0].recipients, 2)
   assert.equal(first.body.items[0].myRole, 'owner')
+  assertNoServerSide(first, 'GET /api/shares (out)')
   const inbox = await call('GET', '/api/shares?direction=in', BOB)
+  assertNoServerSide(inbox, 'GET /api/shares (in)')
   assert.ok(tokens.every((t) => inbox.body.items.some((x) => x.token === t)))
   assert.ok(inbox.body.items.every((x) => x.myRole === 'view' && x.owner !== BOB))
   assert.deepEqual((await call('GET', '/api/shares?direction=out', OUTSIDER)).body.items, [])
@@ -556,6 +563,7 @@ test('preview: the data sources with their acknowledgment keys, the payload flag
   const r = await call('GET', `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`, OWNER)
   assert.equal(r.status, 200, r.text)
   assert.deepEqual(r.body.dataSources, [{ kind: 'uc-table', label: 'main.sales.orders', obo: true, count: 1, key: 'uc-table:main.sales.orders' }])
+  assertNoServerSide(r, 'GET /api/shares/preview')
   assert.equal(r.body.requiresAcknowledgment, true, 'kept from the project move (SH1)')
   assert.equal(r.body.toolPayloadsPresent, true)
   assert.equal(typeof r.body.snapshotBytes, 'number')
