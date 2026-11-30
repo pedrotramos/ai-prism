@@ -8,10 +8,11 @@ import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { notifyUsageChanged } from './CostMeter.tsx'
 import RichTextEditor, { DocPage } from './RichTextEditor.tsx'
-import { getJSON, postJSON, patchJSON } from '../api.ts'
+import { getJSON } from '../api.ts'
 import StudioAIPanel from './studio/StudioAIPanel.tsx'
 import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
+import { ArtifactConcurrencyDialogs, artifactRequest, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // Full-screen studio for a generated `document` — the prose sibling of Deck/
@@ -32,6 +33,7 @@ import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studio
 // nothing is being edited.
 
 interface DocDto {
+  revision?: number // the server's revision this copy is based on (SH4)
   title?: string
   markdown?: string
 }
@@ -95,6 +97,8 @@ function TweakOverlay({ instruction }: { instruction: string }) {
 export default function DocumentStudio({ open, documentId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: DocumentStudioProps) {
   const t = useT()
   const [doc, setDoc] = useState<DocDto | null | undefined>(null)
+  // optimistic concurrency (SH4): the revision the document is based on, a pending 409 conflict, and 'another AI edit is running'
+  const cc = useArtifactConcurrency<DocDto>()
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false) // hand-edit mode (WYSIWYG or raw)
@@ -170,6 +174,8 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
     getJSON<{ document?: DocDto }>(`/api/documents/${documentId}`)
       .then((r) => {
         setDoc(r.document)
+        cc.adopt(r.document)
+        cc.setConflict(null)
         setDraft(r.document?.markdown || '')
       })
       .catch((e: Error) => setLoadError(e.message || t('docStudio.loadError')))
@@ -224,7 +230,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
     setLastInstruction(instruction)
     setTweaking(true)
     try {
-      const r = await postJSON<{ document?: DocDto; usage?: Record<string, number>; model: string }>(`/api/documents/${documentId}/tweak`, { instruction, model, preview: true })
+      const r = await artifactRequest<{ document?: DocDto; usage?: Record<string, number>; model: string }>('document', 'POST', `/api/documents/${documentId}/tweak`, { instruction, model, preview: true, baseRevision: cc.revisionRef.current ?? undefined })
       if (r.document) {
         // doc is loaded whenever the tweak panel is shown (hence `doc!`)
         setTweakPreview({ before: { title: doc!.title, markdown: doc!.markdown }, label: instruction })
@@ -235,6 +241,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
         notifyUsageChanged() // the AI edit is on the taxímetro now
       }
     } catch (e) {
+      if (cc.handle(e, 'tweak')) return // stale base or another AI edit running: the dialog says so
       pushToast?.((e as Error).message || t('docStudio.tweakError'))
     } finally {
       setTweaking(false)
@@ -271,19 +278,30 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
   // The writes. Each reads the live state when it runs, so Retry saves the
   // draft as it is NOW (not the one that failed) and a preview discarded in the
   // meantime is never written.
+  // a conflict is waiting for a decision: never re-send (no retry loop on 409); Retry brings the dialog back
+  function guardConflict() {
+    if (!cc.conflictRef.current) return
+    cc.setConflict({ ...cc.conflictRef.current, open: true })
+    throw new Error(t('docStudio.conflict.title'))
+  }
   async function writePreview() {
     const s = state.current
     if (!s.tweakPreview || !s.doc) return true // discarded: nothing to write
     // busy for the whole write, on every path (Accept, Retry): Export reads the stored document and waits on it
+    guardConflict()
     setSaving(true)
     try {
-      const r = await patchJSON<{ document?: DocDto }>(`/api/documents/${documentId}`, { title: s.doc.title, markdown: s.doc.markdown })
+      const r = await artifactRequest<{ document?: DocDto }>('document', 'PATCH', `/api/documents/${documentId}`, { title: s.doc.title, markdown: s.doc.markdown, baseRevision: cc.revisionRef.current ?? undefined })
       if (r.document) {
         setDoc(r.document)
+        cc.adopt(r.document)
         setDraft(r.document.markdown || '')
       }
       setTweakPreview(null)
       return true
+    } catch (e) {
+      if (cc.handle(e, 'save')) throw new Error(t('docStudio.conflict.title'))
+      throw e
     } finally {
       setSaving(false)
     }
@@ -291,17 +309,45 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
   async function writeDraft() {
     const s = state.current
     if (!s.editing || !s.doc) return true // the draft was discarded: nothing to write
+    guardConflict()
     setSaving(true) // busy for the whole write, on every path (Save, Retry)
     try {
       const sent = s.draft
-      const r = await patchJSON<{ document?: DocDto }>(`/api/documents/${documentId}`, { title: s.doc.title, markdown: sent })
-      if (r.document) setDoc(r.document)
+      const r = await artifactRequest<{ document?: DocDto }>('document', 'PATCH', `/api/documents/${documentId}`, { title: s.doc.title, markdown: sent, baseRevision: cc.revisionRef.current ?? undefined })
+      if (r.document) {
+        setDoc(r.document)
+        cc.adopt(r.document)
+      }
       // typing that continued during the request stays open (and dirty)
       if (state.current.draft === sent) setEditing(false)
       return true
+    } catch (e) {
+      if (cc.handle(e, 'save')) throw new Error(t('docStudio.conflict.title'))
+      throw e
     } finally {
       setSaving(false)
     }
+  }
+  // 409 document_conflict: someone saved first. Reload theirs: take the server's document (the pending edit or draft is dropped).
+  const conflictReload = () => {
+    const c = cc.conflictRef.current
+    if (!c) return
+    setDoc(c.current)
+    cc.adopt(c.current)
+    setDraft(c.current.markdown || '')
+    cc.setConflict(null)
+    setTweakPreview(null)
+    setTweakCost(null)
+    setEditing(false)
+    save.reset()
+  }
+  // Keep mine: re-send what is on screen on top of theirs, explicitly, with the new base.
+  const conflictOverwrite = () => {
+    const c = cc.conflictRef.current
+    if (!c) return
+    cc.adopt(c.current)
+    cc.setConflict(null)
+    save.run(state.current.editing ? writeDraft : writePreview)
   }
   // studio/StudioChrome is still JS: its retryRef infers `null`, so widen it here
   ;(save.retryRef as { current: (() => Promise<boolean>) | null }).current = () => {
@@ -552,6 +598,23 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
           ]}
         />
       )}
+      <ArtifactConcurrencyDialogs
+        conflict={cc.conflict}
+        busy={cc.busy}
+        text={{
+          conflictTitle: t('docStudio.conflict.title'),
+          conflictBody: cc.conflict?.source === 'tweak' ? t('docStudio.conflict.bodyTweak') : t('docStudio.conflict.body'),
+          reload: t('docStudio.conflict.reload'),
+          overwrite: t('docStudio.conflict.overwrite'),
+          busyTitle: t('docStudio.busy.title'),
+          busyBody: t('docStudio.busy.body'),
+          busyOk: t('docStudio.busy.ok'),
+        }}
+        onReload={conflictReload}
+        onOverwrite={conflictOverwrite}
+        onCloseConflict={() => cc.conflict && cc.setConflict({ ...cc.conflict, open: false })}
+        onCloseBusy={() => cc.setBusy(false)}
+      />
     </Root>
   )
 }

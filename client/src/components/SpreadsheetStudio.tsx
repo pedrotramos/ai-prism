@@ -7,7 +7,7 @@ import { fmtNumber, fmtStat } from '../lib/sheetFormat.ts'
 import { instructionsSheetName } from '../../../shared/sheetInstructions.js'
 import { notifyUsageChanged } from './CostMeter.tsx'
 import { usePromptImages } from '../hooks/usePromptImages.ts'
-import { getJSON, postJSON, patchJSON } from '../api.ts'
+import { getJSON } from '../api.ts'
 import { resolveDeckTheme, blend, contrastOn } from '../../../shared/deckTheme.js'
 import type { DeckTemplate, DeckTheme } from '../../../shared/deckTheme.js'
 import type { MaterializedSheet, SheetSpec, WorkbookSpec } from '../../../shared/sheetModel.js'
@@ -16,6 +16,7 @@ import ChartBlock from './blocks/ChartBlock.tsx'
 import StudioAIPanel from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { sheetChartToBlock, chartValueResolver } from './studio/sheetChart.ts'
+import { ArtifactConcurrencyDialogs, artifactRequest, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
@@ -74,6 +75,7 @@ interface SheetDto extends SheetSpec {
 }
 
 interface SpreadsheetDto extends WorkbookSpec {
+  revision?: number // the server's revision this copy is based on (SH4)
   title?: string
   instructions?: string
   sheets?: SheetDto[]
@@ -567,6 +569,8 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
   const [lastWhole, setLastWhole] = useState(false) // whether the running edit targets the whole workbook
   // accepting an AI edit is the one write here: its status stays visible
   const save = useSaveStatus()
+  // optimistic concurrency (SH4): the revision the workbook is based on, a pending 409 conflict, and 'another AI edit is running'
+  const cc = useArtifactConcurrency<SpreadsheetDto>()
   const live = useRef<{ spec: SpreadsheetDto | null; tweakPreview: TweakPreview | null }>({ spec: null, tweakPreview: null })
   const mobile = useIsMobile()
   const overlay = useIsOverlay() // ≤ 1100 px: the panel floats over the chat as a modal layer
@@ -598,6 +602,8 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     Promise.all([getJSON<{ spreadsheet: SpreadsheetDto }>(`/api/spreadsheets/${spreadsheetId}`), getJSON<{ template?: DeckTemplate | null }>('/api/deck-templates/selected')])
       .then(([s, t]) => {
         setSpec(s.spreadsheet)
+        cc.adopt(s.spreadsheet)
+        cc.setConflict(null)
         setTemplate(t.template || null)
       })
       .catch((e: Error) => setLoadError(e.message || t('sheetStudio.loadError')))
@@ -790,11 +796,12 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     setTweaking(true)
     try {
       const body: Record<string, unknown> = { instruction, model, preview: true }
+      if (cc.revisionRef.current != null) body.baseRevision = cc.revisionRef.current
       if (!whole) body.sheetIndex = active
       // spreadsheets only use images as VISUAL REFERENCE (no insertion), so send
       // the raster vision copy — the model can't consume SVG directly.
       if (tweakImages.images.length) body.images = tweakImages.images.map((im) => ({ dataUrl: im.visionUrl }))
-      const r = await postJSON<{ spreadsheet?: SpreadsheetDto; usage?: Record<string, number>; model: string }>(`/api/spreadsheets/${spreadsheetId}/tweak`, body)
+      const r = await artifactRequest<{ spreadsheet?: SpreadsheetDto; usage?: Record<string, number>; model: string }>('spreadsheet', 'POST', `/api/spreadsheets/${spreadsheetId}/tweak`, body)
       if (r.spreadsheet) {
         setTweakPreview({ before: spec, label: instruction })
         setSpec(r.spreadsheet)
@@ -805,7 +812,8 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
         notifyUsageChanged() // the AI edit is on the taxímetro now
       }
     } catch (err) {
-      const e = err as Error & { code?: string; limit?: number } // postJSON attaches code/limit
+      if (cc.handle(err, 'tweak')) return // stale base or another AI edit running: the dialog says so
+      const e = err as Error & { code?: string; limit?: number } // artifactRequest attaches code/limit
       // the server names the limit by code: show the localized copy, not its pt-BR fallback
       pushToast?.(e.code === 'spreadsheet_too_many_images' ? t('sheetStudio.tooManyImages', { limit: e.limit ?? 4 }) : e.message || t('sheetStudio.tweakError'))
     } finally {
@@ -841,17 +849,49 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     const { spec: cur, tweakPreview: pending } = live.current
     if (!pending || !cur) return true
     // busy for the whole write, on every path (first Accept, queued write, Retry): Export waits on it
+    // a conflict is waiting for a decision: never re-send (no retry loop on 409); Retry brings the dialog back
+    if (cc.conflictRef.current) {
+      cc.setConflict({ ...cc.conflictRef.current, open: true })
+      throw new Error(t('sheetStudio.conflict.title'))
+    }
     setSaving(true)
     try {
       const body: Record<string, unknown> = { title: cur.title, sheets: cur.sheets }
       if (cur.instructions) body.instructions = cur.instructions
-      const r = await patchJSON<{ spreadsheet?: SpreadsheetDto }>(`/api/spreadsheets/${spreadsheetId}`, body)
-      if (r.spreadsheet) setSpec(r.spreadsheet)
+      if (cc.revisionRef.current != null) body.baseRevision = cc.revisionRef.current
+      const r = await artifactRequest<{ spreadsheet?: SpreadsheetDto }>('spreadsheet', 'PATCH', `/api/spreadsheets/${spreadsheetId}`, body)
+      if (r.spreadsheet) {
+        setSpec(r.spreadsheet)
+        cc.adopt(r.spreadsheet)
+      }
       setTweakPreview(null)
       return true
+    } catch (err) {
+      if (cc.handle(err, 'save')) throw new Error(t('sheetStudio.conflict.title'))
+      throw err
     } finally {
       setSaving(false)
     }
+  }
+  // 409 spreadsheet_conflict: someone saved first. Reload theirs: take the server's workbook (the pending AI edit is dropped).
+  const conflictReload = () => {
+    const c = cc.conflictRef.current
+    if (!c) return
+    setSpec(c.current)
+    cc.adopt(c.current)
+    cc.setConflict(null)
+    setTweakPreview(null)
+    setTweakCost(null)
+    setSel(null)
+    save.reset()
+  }
+  // Keep mine: re-send the accepted AI edit on top of theirs, explicitly, with the new base.
+  const conflictOverwrite = () => {
+    const c = cc.conflictRef.current
+    if (!c) return
+    cc.adopt(c.current)
+    cc.setConflict(null)
+    save.run(writeAccepted)
   }
   // studio/StudioChrome is still JS: its retryRef infers `null`, so widen it here
   ;(save.retryRef as { current: (() => Promise<boolean>) | null }).current = () => (live.current.tweakPreview ? writeAccepted() : Promise.resolve(true))
@@ -1191,6 +1231,23 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
           ]}
         />
       )}
+      <ArtifactConcurrencyDialogs
+        conflict={cc.conflict}
+        busy={cc.busy}
+        text={{
+          conflictTitle: t('sheetStudio.conflict.title'),
+          conflictBody: cc.conflict?.source === 'tweak' ? t('sheetStudio.conflict.bodyTweak') : t('sheetStudio.conflict.body'),
+          reload: t('sheetStudio.conflict.reload'),
+          overwrite: t('sheetStudio.conflict.overwrite'),
+          busyTitle: t('sheetStudio.busy.title'),
+          busyBody: t('sheetStudio.busy.body'),
+          busyOk: t('sheetStudio.busy.ok'),
+        }}
+        onReload={conflictReload}
+        onOverwrite={conflictOverwrite}
+        onCloseConflict={() => cc.conflict && cc.setConflict({ ...cc.conflict, open: false })}
+        onCloseBusy={() => cc.setBusy(false)}
+      />
     </Root>
   )
 }
