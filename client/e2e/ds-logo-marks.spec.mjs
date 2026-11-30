@@ -111,6 +111,10 @@ test('a design system the user cannot edit shows its logos read-only', async ({ 
   await expect(dialog.getByRole('button', { name: 'Mark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Unmark as logo', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Variant of the logo i1')).toHaveCount(0)
+  await expect(dialog.getByLabel('Label (optional)')).toHaveCount(0)
+  // the logo is still shown, as a plain image, and the header offers no way into the editing form
+  await expect(dialog.getByRole('img', { name: 'i1' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
   await ctx.close()
 })
 
