@@ -95,3 +95,14 @@ test('removing every enabled model never strands the org: the fallback skips rem
   assert.ok(list.length > 0)
   assert.ok(!list.some((m) => m.id === id))
 })
+
+test('if every curated default is removed, preserve a non-removed picker fallback', () => {
+  const removed = Object.fromEntries(
+    MODELS
+      .filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false)
+      .map((m) => [m.id, ov(m.id, null, null, { enabled: false, removed: true })])
+  ) as Record<string, ReturnType<typeof ov> & { removed: boolean }>
+  const list = buildUserModels(removed)
+  assert.ok(list.length > 0, 'the picker has a fallback')
+  assert.ok(list.every((m) => !removed[m.id]?.removed), 'a removed id is never offered again')
+})
