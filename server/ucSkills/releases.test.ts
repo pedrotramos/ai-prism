@@ -24,7 +24,7 @@ function fakeSource(skillMd: string, meta: { etag: string; description: string }
     },
     async readBundle() {
       s.reads++
-      return { skillMd, files: [{ path: 'scripts/', kind: 'ignored' as const, reason: 'scripts' }] }
+      return { skillMd, files: [{ path: 'scripts/', kind: 'ignored' as const, reason: 'scripts' as const }] }
     },
   }
   return s
@@ -45,7 +45,7 @@ test('buildRelease pins SKILL.md: body, our sha256 of the whole file, size, the 
   assert.equal(r.disableModelInvocation, true)
   assert.equal(r.description, 'Review a sales deck')
   assert.equal(r.etag, null)
-  assert.deepEqual(r.ignoredFiles, [{ path: 'scripts/', kind: 'ignored', reason: 'scripts' }])
+  assert.deepEqual(r.ignoredFiles, [{ path: 'scripts/', kind: 'ignored', reason: 'scripts' as const }])
 })
 
 test('buildRelease: etag and description come from the SP metadata when it answers, the frontmatter otherwise', async () => {

@@ -16,6 +16,7 @@ import registerSessionRoutes from './routes/sessions.js'
 import registerToolsSearchRoutes from './routes/toolsSearch.js'
 import registerMcpConnectionRoutes from './routes/mcpConnections.js'
 import registerMcpCatalogRoutes from './routes/mcpCatalog.js'
+import registerUcSkillsRoutes from './routes/ucSkills.ts'
 import registerSkillRoutes from './routes/skills.js'
 import registerDeckTemplateRoutes from './routes/deckTemplates.js'
 import registerDeckRoutes from './routes/decks.js'
@@ -74,6 +75,7 @@ const routes = [
   registerToolsSearchRoutes,
   registerMcpConnectionRoutes,
   registerMcpCatalogRoutes,
+  registerUcSkillsRoutes,
   registerSkillRoutes,
   registerDeckTemplateRoutes,
   registerDeckRoutes,
