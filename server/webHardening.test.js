@@ -197,7 +197,7 @@ test('externalMcpUrl never lets a dot-segment name climb out of mcp-services/', 
 
 test('isValidMcpConnectionName accepts catalog, published and legacy names', () => {
   const curated = externalMcp.buildMcpCatalog([]).map((e) => e.connectionName)
-  assert.ok(curated.length >= 10)
+  assert.ok(curated.length >= 9) // the managed web search is the native engine, not a catalog MCP (P6)
   for (const name of [...curated, 'main.agents.mcp-google-stitch', 'my_cat.my_schema.firecrawl_mcp', 'ah-github']) {
     assert.equal(externalMcp.isValidMcpConnectionName(name), true, name)
   }
