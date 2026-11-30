@@ -181,6 +181,7 @@ const EXPECTED_ROUTES = [
   'PUT /api/deck-templates/default [auth,requireAdmin,<anonymous>]',
   'PUT /api/image-models/selected [auth,<anonymous>]',
   'PUT /api/skills/:id [auth,<anonymous>]',
+  'PUT /api/skills/uc/:id/mode [auth,<anonymous>]',
 ]
 
 test('route table: same routes with the same middleware chain', () => {

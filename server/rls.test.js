@@ -226,7 +226,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0006_TABLES], ['user_memories', 'user_memory_state'])
   assert.deepEqual([...rls.RLS_0015_TABLES], ['agents', 'agent_runs'])
   assert.deepEqual([...rls.RLS_0025_TABLES], ['uc_skill_releases'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES]
+  assert.deepEqual([...rls.RLS_0028_TABLES], ['user_skill_prefs'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0028_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -259,6 +260,11 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   for (const t of rls.RLS_0025_TABLES) {
     assert.ok(up24.includes(`ai_prism.${t}`), `0025 up creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up24), `0025 up forces RLS on ${t}`)
+  }
+  const up28 = fs.readFileSync(path.join(MIGRATIONS, '0028_uc_skill_prefs.up.sql'), 'utf8')
+  for (const t of rls.RLS_0028_TABLES) {
+    assert.ok(up28.includes(`ai_prism.${t}`), `0028 up creates ${t}`)
+    assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up28), `0028 up forces RLS on ${t}`)
   }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
@@ -375,11 +381,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // admin read, scheduler select/insert/update) and aiau_sched_insert on admin_audit = 13;
     // 0020: aipa_project_audit_insert on admin_audit (the project.* rows of a user's own mutation) = 1;
     // 0025: uc_skill_releases read + admin insert/update/delete = 4.
+    // 0028: user_skill_prefs owner policy = 1.
     // A dropped or duplicated policy changes this
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4, 'exactly 113 policies')
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 1, 'exactly 114 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      113,
+      114,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
