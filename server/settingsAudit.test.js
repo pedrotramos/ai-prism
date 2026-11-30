@@ -27,6 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { SHARING_DEFAULTS } from './sharingPolicy.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -461,6 +462,8 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0011_ephemeral.up.sql'), 'utf8'))
     // and 0015 its aiau_sched_insert on admin_audit
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0015_agents.up.sql'), 'utf8'))
+    // and 0020 its aipa_project_audit_insert (the project.* rows of a user's own mutation)
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0020_sharing_hardening.up.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await state(), before, 'running the up body twice changes nothing')
 
@@ -493,7 +496,7 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
 test('settings: defaults; an admin write lands with its audit row; a non-admin write is refused by RLS', { skip: SKIP }, async () => {
   await q(`DELETE FROM app_settings`)
   await clearAudit()
-  assert.deepEqual(await adminDb.getAppSettings(A, 'tok'), { retentionDays: 0, orgInstructions: '', retentionLastSweepAt: null })
+  assert.deepEqual(await adminDb.getAppSettings(A, 'tok'), { retentionDays: 0, orgInstructions: '', retentionLastSweepAt: null, sharing: SHARING_DEFAULTS })
 
   await adminDb.updateAppSettings(OWNER, 'tok', { retentionDays: 45, orgInstructions: 'Use o glossário da empresa.' }, { admin: true })
   const s = await adminDb.getAppSettings(A, 'tok')

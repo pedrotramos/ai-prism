@@ -160,6 +160,8 @@ const NEXT = {
  */
 export function describeFailure({ status, code }: ApiFailure, ctx?: string) {
   if (status === 0) return { key: 'projects.err.offline', next: NEXT.retry }
+  if (status === 403 && code === 'sharing_disabled') return { key: 'projects.err.sharingDisabled', next: 'projects.err.next.askAdmin' }
+  if (status === 503 && code === 'scim_unavailable') return { key: 'projects.err.scimUnavailable', next: NEXT.retry }
   if (status === 403) {
     const owner = ctx === 'delete' || code === 'cannot_grant_role'
     return { key: owner ? 'projects.err.needOwner' : 'projects.err.needManage', next: NEXT.askOwner }
@@ -171,6 +173,7 @@ export function describeFailure({ status, code }: ApiFailure, ctx?: string) {
     already_a_member: ['projects.err.alreadyMember', 'projects.err.next.changeRoleInstead'],
     ephemeral_in_project: ['projects.err.ephemeral', 'projects.err.next.startNormalChat'],
     invalid_principal: ['projects.err.invalidPrincipal', 'projects.err.next.checkAddress'],
+    invalid_recipient: ['projects.err.invalidRecipient', 'projects.err.next.checkAddress'],
     invalid_role: ['projects.err.generic', NEXT.retry],
     invalid_name: ['projects.err.invalidName', 'projects.err.next.typeName'],
     unsupported_file: ['projects.err.fileType', 'projects.err.next.convertFile'],

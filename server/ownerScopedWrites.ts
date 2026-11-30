@@ -142,14 +142,38 @@ export async function setOwnedSkillEmbedding(client: Queryable, userEmail: unkno
   return result.rowCount || 0
 }
 
-/** Conversa Genie de uma sessão do chamador (lê ou grava; sem a sessão, nada). */
+/**
+ * A conversa Genie do CHAMADOR numa sessão que ele pode usar (D84, migração 0020): a chave é (sessão, space, USUÁRIO), então o
+ * membro B de um projeto nunca lê nem continua a conversa do membro A (seria contexto cruzado entre identidades, com o token de B).
+ * Uma linha anterior à migração (user_email NULL) é do CRIADOR da sessão. A linha do próprio chamador vale antes da legada.
+ * `user_email` da linha é sempre minúsculo (CHECK); o e-mail da sessão fica como foi gravado, então o dono se compara sem lower().
+ */
+
+/** Grava a conversa Genie do chamador (sem a sessão, nada). Retorna as linhas gravadas. */
 export async function setOwnedGenieConversation(client: Queryable, userEmail: unknown, sessionId: unknown, spaceId: unknown, conversationId: unknown): Promise<number> {
+  // 1) a linha do próprio chamador
+  const own = await client.query(
+    `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW()
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
+    [sessionId, spaceId, userEmail, conversationId]
+  )
+  if (own.rowCount) return own.rowCount
+  // 2) a linha legada do criador (sem usuário) passa a levar o nome dele
+  const legacy = await client.query(
+    `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW(), user_email = lower($3::text)
+      WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email IS NULL
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND s.user_email = $3 AND ${sessionAccessSql('s', '$3')})`,
+    [sessionId, spaceId, userEmail, conversationId]
+  )
+  if (legacy.rowCount) return legacy.rowCount
+  // 3) a primeira conversa deste usuário neste space (uma corrida com outra chamada dele cai no ON CONFLICT)
   const result = await client.query(
-    `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id)
-     SELECT s.id, $2, $3 FROM chat_sessions s
-      WHERE s.id = $1 AND ${sessionAccessSql('s', '$4')}
-     ON CONFLICT (session_id, space_id) DO UPDATE SET conversation_id = $3, updated_at = NOW()`,
-    [sessionId, spaceId, conversationId, userEmail]
+    `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email)
+     SELECT s.id, $2, $4, lower($3::text) FROM chat_sessions s
+      WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
+     ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE SET conversation_id = $4, updated_at = NOW()`,
+    [sessionId, spaceId, userEmail, conversationId]
   )
   return result.rowCount || 0
 }
@@ -158,7 +182,9 @@ export async function getOwnedGenieConversationId(client: Queryable, userEmail: 
   const r = await client.query(
     `SELECT g.conversation_id FROM chat_genie_conversations g
        JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
-      WHERE g.session_id = $1 AND g.space_id = $2`,
+      WHERE g.session_id = $1 AND g.space_id = $2
+        AND (g.user_email = lower($3::text) OR (g.user_email IS NULL AND s.user_email = $3))
+      ORDER BY g.user_email IS NULL LIMIT 1`,
     [sessionId, spaceId, userEmail]
   )
   return r.rows[0]?.conversation_id || null

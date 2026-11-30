@@ -64,6 +64,8 @@ const LIMITS = { nameMaxChars: 200, descriptionMaxChars: 2000, instructionsMaxCh
 /** A tiny projects "server": one project, the chat s1 starts personal and can be attached. */
 async function routeProjects(page, { inProject = false } = {}) {
   const state = { attached: inProject, attachCalls: [] }
+  // D84: the move dialog asks what the chat holds first; these chats hold no governed data, so it moves at once
+  await page.route('**/api/shares/preview*', (r) => r.fulfill({ json: { dataSources: [], requiresAcknowledgment: false, sharedToolPayloads: 'author_only' } }))
   await page.route('**/api/projects**', async (r) => {
     const req = r.request()
     const url = new URL(req.url())
