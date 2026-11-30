@@ -206,6 +206,15 @@ test('projects: every artifact of the project chats the caller is a member of; a
   assert.equal(alice.items[1].readOnly, true)
 })
 
+test('contract: project artifact owner and readOnly follow the source chat creator, not the author', { skip: SKIP }, async () => {
+  const aliceItem = (await list(ALICE, { scope: 'projects' })).items.find((i) => i.id === fx.bProjDeck)
+  assert.ok(aliceItem)
+  assert.deepEqual([aliceItem.owner, aliceItem.readOnly], [ALICE, false])
+  const bobItem = (await list(BOB, { scope: 'projects' })).items.find((i) => i.id === fx.bProjDeck)
+  assert.ok(bobItem)
+  assert.deepEqual([bobItem.owner, bobItem.readOnly], [ALICE, true])
+})
+
 test('projects: an outsider and a member who LEFT see nothing (including what he created there)', { skip: SKIP }, async () => {
   assert.deepEqual((await list(CARL, { scope: 'projects' })).items, [])
   assert.deepEqual((await list(LEAVER, { scope: 'projects' })).items, [])
@@ -286,6 +295,13 @@ test('a project member can read the artifact but only the author who also owns t
   assert.deepEqual(await del(LEAVER, 'deck', fx.lDeck), { status: 'not_found' }, 'a member who left reads nothing, so it does not exist for him')
 })
 
+test('contract: the source chat owner deletes a project artifact made by another member', { skip: SKIP }, async () => {
+  await asIdentity(ALICE, async (c) => {
+    assert.deepEqual(await deleteArtifactTx(c, ALICE, 'deck', fx.bProjDeck), { status: 'deleted' })
+    assert.equal((await c.query(`SELECT 1 FROM chat_decks WHERE id = $1`, [fx.bProjDeck])).rows.length, 0)
+  })
+})
+
 test('the owner deletes: the row goes, ONE artifact.delete audit row lands in the same transaction, an image returns its Volume path', { skip: SKIP }, async () => {
   await asIdentity(ALICE, async (c) => {
     assert.deepEqual(await deleteArtifactTx(c, ALICE, 'deck', fx.a.deck), { status: 'deleted' })
@@ -338,6 +354,19 @@ test('the audit policy admits only artifact.delete of an artifact the caller own
   assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:99999999999999999`), '42501', 'no such row')
   assert.equal(await insertAudit('', 'artifact.delete', `artifact:deck:${fx.a.deck}`), '42501', 'no identity')
   assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.a.deck}`, JSON.stringify({ pad: 'x'.repeat(3000) })), '42501', 'details over 2 KB')
+})
+
+test('forged audit inserts cannot name another user\'s artifacts of any kind or a former member\'s project artifact', { skip: SKIP }, async () => {
+  const foreign = { deck: fx.c.deck, spreadsheet: fx.c.sheet, document: fx.c.doc, image: fx.c.image }
+  for (const [kind, id] of Object.entries(foreign)) {
+    assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:${kind}:${id}`), '42501', `foreign ${kind}`)
+  }
+  assert.equal(await insertAudit(LEAVER, 'artifact.delete', `artifact:deck:${fx.lDeck}`), '42501', 'former member cannot audit their old project artifact')
+})
+
+test('audit policy rejects a fabricated delete record while the artifact still exists', { skip: SKIP }, async () => {
+  assert.equal(await insertAudit(ALICE, 'artifact.delete', `artifact:deck:${fx.a.deck}`), '42501', 'no DELETE occurred')
+  assert.ok(await exists('chat_decks', fx.a.deck), 'the artifact remains')
 })
 
 test('the audit rows stay append-only: a non-admin caller reads, updates and deletes none of them', { skip: SKIP }, async () => {
