@@ -69,6 +69,8 @@ test('8 sources: list semantics, 3 full cards and about 1/3 of the 4th on deskto
   expect(g.items[3].visible).toBeLessThan(0.4)
   expect(g.items[4].visible).toBe(0)
   await shot(page, strip, 'after-desktop-8')
+  // axe reads the painted colors: let the message's entrance and the card transitions finish first
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
   const axe = await new AxeBuilder({ page }).include('[data-msg-role="assistant"]').withTags(AXE_TAGS).analyze()
   expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([])
   await ctx.close()
