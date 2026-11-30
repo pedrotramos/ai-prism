@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { createHash } from 'node:crypto'
 import { actorHash } from './audit.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -411,13 +412,52 @@ test('a rolled-back delete leaves no audit row; a delete that did not name the a
   await q(`DELETE FROM chat_sessions WHERE id = $1`, [s])
 })
 
-test('aips_session_owner_delete: only the creator of the chat (or the author) can DELETE the row; another member and an outsider match 0 rows', { skip: SKIP }, async () => {
+test('aips_session_owner_delete + aips_owner_delete_gate: ONLY the creator of the chat can DELETE the row, whoever authored it', { skip: SKIP }, async () => {
   const gone = (email, id) => asIdentity(email, async (c) => (await c.query(`DELETE FROM chat_decks WHERE id = $1 RETURNING id`, [id])).rowCount)
   assert.equal(await gone(ALICE, fx.bProjDeck), 1, 'creator, another member\'s deck')
   assert.equal(await gone(BOB, fx.aProjDeck), 0, 'a member on the creator\'s deck')
-  assert.equal(await gone(BOB, fx.bProjDeck), 1, 'the author of a deck in the creator\'s chat still deletes his own row (aip_owner)')
+  assert.equal(await gone(BOB, fx.bProjDeck), 0, 'the AUTHOR of a deck in someone else\'s chat: the restrictive gate beats his aip_owner')
   assert.equal(await gone(CARL, fx.bProjDeck), 0, 'an outsider')
-  assert.equal(await gone(LEAVER, fx.aProjDeck), 0, 'a member who left, on the creator\'s deck (his own old row stays his through aip_owner, as before 0026)')
+  assert.equal(await gone(LEAVER, fx.aProjDeck), 0, 'a member who left')
+  assert.equal(await gone(ALICE, fx.a.deck), 1, 'the creator, her own deck in her personal chat')
+  // the other three tables carry the same gate
+  for (const [table, id] of [['chat_spreadsheets', fx.a.sheet], ['chat_documents', fx.a.doc], ['chat_images', fx.a.image]]) {
+    assert.equal(await asIdentity(CARL, async (c) => (await c.query(`DELETE FROM ${table} WHERE id = $1 RETURNING id`, [id])).rowCount), 0, `${table}: another user`)
+    assert.equal(await asIdentity(ALICE, async (c) => (await c.query(`DELETE FROM ${table} WHERE id = $1 RETURNING id`, [id])).rowCount), 1, `${table}: the creator`)
+  }
+  // the chat's own delete still removes its artifacts (a foreign-key cascade is not a policy check)
+  const s = await session(BOB, 'cascade of a member chat')
+  const d = await deck(BOB, s, 'x', '2026-11-01T00:00:00Z')
+  await asIdentity(BOB, async (c) => {
+    await c.query(`DELETE FROM chat_sessions WHERE id = $1`, [s])
+    assert.equal((await c.query(`SELECT 1 FROM chat_decks WHERE id = $1`, [d])).rows.length, 0)
+  })
+})
+
+test('the audit actor comes from app.user_email: a caller-set unsalted hash is overridden, a keyed h2: value is kept, junk is ignored', { skip: SKIP }, async () => {
+  const run = async (supplied) => {
+    const s = await session(ALICE, 'actor probe')
+    const d = await deck(ALICE, s, 'p', '2026-11-30T12:00:00Z')
+    await app.query('BEGIN')
+    try {
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true), set_config('app.user_groups', '[]', true)`, [ALICE])
+      if (supplied !== null) await app.query(`SELECT set_config('app.artifact_audit_actor', $1, true)`, [supplied])
+      await app.query(`DELETE FROM chat_decks WHERE id = $1`, [d])
+      await app.query('COMMIT')
+    } catch (e) {
+      await app.query('ROLLBACK').catch(() => {})
+      throw e
+    }
+    return (await q(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${d}`]))[0]?.actor_hash
+  }
+  const own = createHash('sha256').update(ALICE.toLowerCase()).digest('hex').slice(0, 12)
+  const bobs = createHash('sha256').update(BOB.toLowerCase()).digest('hex').slice(0, 12)
+  assert.equal(await run(bobs), own, 'another user\'s unsalted hash is overridden by the database')
+  assert.equal(await run(own), own)
+  assert.equal(await run('h2:0123456789ab'), 'h2:0123456789ab', 'the app\'s keyed hash is taken as is (the key never reaches the database)')
+  assert.equal(await run('not a hash'), own, 'junk is ignored')
+  assert.equal(await run('H2:0123456789AB'), own, 'a malformed keyed value is ignored')
+  assert.equal(await run(null), undefined, 'no actor named: a delete outside the route writes no row')
 })
 
 // ---- migration 0026 ----
@@ -433,18 +473,19 @@ test('migration 0026: down drops the policies, the trigger and its function and 
     const policy = async () => (await c.query(`SELECT 1 FROM pg_policy WHERE polname = 'aipa_artifact_audit_insert' AND polrelid = 'ai_prism.admin_audit'::regclass`)).rows.length
     assert.equal(await policy(), 1)
     const owner = async () => (await c.query(`SELECT count(*)::int AS n FROM pg_policy WHERE polname = 'aips_session_owner_delete'`)).rows[0].n
+    const gate = async () => (await c.query(`SELECT count(*)::int AS n FROM pg_policy WHERE polname = 'aips_owner_delete_gate' AND NOT polpermissive`)).rows[0].n
     const triggers = async () => (await c.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname = 'aipa_artifact_deleted' AND NOT tgisinternal`)).rows[0].n
-    assert.deepEqual([await owner(), await triggers()], [4, 4])
+    assert.deepEqual([await owner(), await gate(), await triggers()], [4, 4, 4])
     const { reverted } = await migrateDown(c, { to: below, log: quiet })
     assert.ok(reverted.includes(26) && reverted[0] === Math.max(...files), `reverts every migration above ${below}, newest first: ${reverted}`)
-    assert.deepEqual([await policy(), await owner(), await triggers()], [0, 0, 0])
+    assert.deepEqual([await policy(), await owner(), await gate(), await triggers()], [0, 0, 0, 0])
     assert.equal((await c.query(`SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'aipa_artifact_deleted'`)).rows[0].n, 0)
     // 0020's own audit policy is not touched by 0026's down
     assert.equal((await c.query(`SELECT 1 FROM pg_policy WHERE polname = 'aipa_project_audit_insert'`)).rows.length, below >= 20 ? 1 : 0)
     await migrateUp(c, { log: quiet })
-    assert.deepEqual([await policy(), await owner(), await triggers()], [1, 4, 4])
+    assert.deepEqual([await policy(), await owner(), await gate(), await triggers()], [1, 4, 4, 4])
     await migrateUp(c, { log: quiet }) // idempotent
-    assert.deepEqual([await policy(), await owner(), await triggers()], [1, 4, 4])
+    assert.deepEqual([await policy(), await owner(), await gate(), await triggers()], [1, 4, 4, 4])
   } finally {
     await c.end().catch(() => {})
   }

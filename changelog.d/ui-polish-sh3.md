@@ -13,8 +13,8 @@
 
 - **Cada exclusão de artefato grava `artifact.delete` em `admin_audit` por um trigger do banco**, na mesma transação, sem
   título nem e-mail: a linha só existe se a exclusão aconteceu, e o papel do app não consegue gravá-la por conta própria
-  (a política de INSERT só admite a linha vinda de dentro do trigger). A migração `0026_artifact_audit` também adiciona
-  `aips_session_owner_delete`; o `down` remove tudo e não toca em dados.
+  (a política de INSERT só admite a linha vinda de dentro do trigger). O ator vem de `app.user_email`: o banco calcula o hash sem chave e ignora o que o chamador enviar; só o hash com chave (`h2:`) do app é aceito como está. A migração `0026_artifact_audit` também adiciona
+  `aips_session_owner_delete` e a trava restritiva `aips_owner_delete_gate` (só o criador do chat apaga, mesmo com SQL do papel do app); o `down` remove tudo e não toca em dados.
 
 ### Deploy notes
 
