@@ -4,6 +4,7 @@
 // second simultaneous AI edit answers 409 <kind>_busy before anything is spent.
 import { useRef, useState } from 'react'
 import { StudioConfirmDialog } from './StudioChrome.tsx'
+import { focusablesIn } from '../../lib/useModalDialog.ts'
 
 export type ArtifactKind = 'spreadsheet' | 'document'
 
@@ -75,6 +76,20 @@ export function useArtifactConcurrency<T extends { revision?: number }>() {
   return { revisionRef, adopt, conflict, conflictRef, setConflict, busy, setBusy, handle }
 }
 
+/**
+ * Where focus returns when a concurrency dialog closes and its opener cannot take it back: Accept (a pending save
+ * disables it, so focus was on <body> when the dialog opened) while it still exists, else the first control of the
+ * studio's AI panel (the preview is gone after Reload), else the studio itself.
+ */
+export function studioFocusFallback(studio: 'sheet' | 'doc'): Element | null {
+  const root = document.querySelector<HTMLElement>(`[data-studio="${studio}"]`)
+  if (!root) return null
+  const accept = root.querySelector<HTMLElement>('[data-studio-ai-panel] [data-studio-ai-accept]:not([disabled])')
+  if (accept) return accept
+  const panel = root.querySelector<HTMLElement>('[data-studio-ai-panel]')
+  return (panel && focusablesIn(panel)[0]) || root
+}
+
 interface DialogsProps<T> {
   conflict: ConflictState<T> | null
   busy: boolean
@@ -83,10 +98,13 @@ interface DialogsProps<T> {
   onOverwrite?: () => void
   onCloseConflict: () => void
   onCloseBusy: () => void
+  /** the studio this dialog belongs to, for the focus fallback on close */
+  studio: 'sheet' | 'doc'
 }
 
 /** The two dialogs. "Keep mine and overwrite" is offered only for a hand-edit save; a refused AI edit or an AI preview that cannot be saved offers only "reload". */
-export function ArtifactConcurrencyDialogs<T>({ conflict, busy, text, onReload, onOverwrite, onCloseConflict, onCloseBusy }: DialogsProps<T>) {
+export function ArtifactConcurrencyDialogs<T>({ conflict, busy, text, onReload, onOverwrite, onCloseConflict, onCloseBusy, studio }: DialogsProps<T>) {
+  const returnFocus = () => studioFocusFallback(studio)
   return (
     <>
       {busy && (
@@ -94,6 +112,7 @@ export function ArtifactConcurrencyDialogs<T>({ conflict, busy, text, onReload, 
           title={text.busyTitle}
           body={text.busyBody}
           onCancel={onCloseBusy}
+          returnFocus={returnFocus}
           actions={[{ id: 'ok', label: text.busyOk, tone: 'primary', default: true, onClick: onCloseBusy }]}
         />
       )}
@@ -102,6 +121,7 @@ export function ArtifactConcurrencyDialogs<T>({ conflict, busy, text, onReload, 
           title={text.conflictTitle}
           body={text.conflictBody}
           onCancel={onCloseConflict}
+          returnFocus={returnFocus}
           actions={[
             { id: 'reload', label: text.reload, tone: 'primary', default: true, onClick: onReload },
             ...(conflict.source === 'save' && text.overwrite ? [{ id: 'overwrite', label: text.overwrite, tone: 'danger' as const, onClick: () => onOverwrite?.() }] : []),

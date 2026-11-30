@@ -1225,6 +1225,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
         />
       )}
       <ArtifactConcurrencyDialogs
+        studio="sheet"
         conflict={cc.conflict}
         busy={cc.busy}
         text={{

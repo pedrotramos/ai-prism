@@ -599,6 +599,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
         />
       )}
       <ArtifactConcurrencyDialogs
+        studio="doc"
         conflict={cc.conflict}
         busy={cc.busy}
         text={{

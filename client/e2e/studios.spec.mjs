@@ -938,6 +938,62 @@ test('document: a stale AI preview offers only reload; a stale hand-edit save st
   await ctx.close()
 })
 
+// ---- SH4 QA r2 AC4: every way out of a concurrency dialog returns focus to a usable control ----
+
+for (const [kind, api, key, idOf] of [['sheet', 'spreadsheets', 'spreadsheet', ids.sheet], ['doc', 'documents', 'document', ids.doc]]) {
+  const setup = async (browser, baseURL) => {
+    const { ctx, page, state } = await open(browser, DESKTOP)
+    const base = kind === 'sheet' ? SHEET : state.doc
+    await ctx.route(`**/api/${api}/${idOf}`, (route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { [key]: { ...base, revision: 3 } } })
+      return route.fulfill({ status: 409, json: { error: `${key}_conflict`, code: `${key}_conflict`, revision: 4, [key]: { ...base, revision: 4 } } })
+    })
+    await ctx.route(`**/api/${api}/${idOf}/tweak`, (route) => route.fulfill({ json: { [key]: { ...base, title: 'AI preview', revision: 3 }, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 } } }))
+    const root = await openStudio(page, baseURL, kind)
+    const panel = root.locator('[data-studio-ai-panel]')
+    await panel.getByRole('textbox').fill('Rename this artifact')
+    await panel.getByRole('button', { name: /Apply|Run/ }).first().click()
+    await panel.getByRole('button', { name: 'Accept & save', exact: true }).click()
+    return { ctx, page, root, panel }
+  }
+
+  test(`${kind}: clicking the backdrop of the conflict dialog returns focus to Accept (SH4 AC4)`, async ({ browser, baseURL }) => {
+    const { ctx, page, panel } = await setup(browser, baseURL)
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toBeVisible()
+    await page.mouse.click(5, 5)
+    await expect(dialog).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: 'Accept & save', exact: true })).toBeFocused()
+    await ctx.close()
+  })
+
+  test(`${kind}: Reload from the conflict dialog drops the preview and returns focus into the AI panel (SH4 AC4)`, async ({ browser, baseURL }) => {
+    const { ctx, page, panel } = await setup(browser, baseURL)
+    const dialog = page.getByRole('alertdialog')
+    await dialog.getByRole('button', { name: 'Reload the saved version' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: 'Accept & save', exact: true })).toHaveCount(0)
+    await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await ctx.close()
+  })
+
+  test(`${kind}: dismissing the busy dialog returns focus into the AI panel (SH4 AC4)`, async ({ browser, baseURL }) => {
+    const { ctx, page, root } = await open(browser, DESKTOP).then(async (o) => {
+      await o.ctx.route(`**/api/${api}/${idOf}/tweak`, (route) => route.fulfill({ status: 409, json: { error: `${key}_busy`, code: `${key}_busy` } }))
+      return { ...o, root: await openStudio(o.page, baseURL, kind) }
+    })
+    const panel = root.locator('[data-studio-ai-panel]')
+    await panel.getByRole('textbox').fill('Make it blue')
+    await panel.getByRole('button', { name: /Apply|Run/ }).first().click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await ctx.close()
+  })
+}
+
 for (const [lang, title, reload, openLabel, notesLabel] of [
   ['pt-BR', 'Este deck foi alterado em outro lugar', 'Recarregar a versão salva', 'Abrir no Estúdio de Slides', 'Notas do apresentador'],
   ['es', 'Este deck se cambió en otro lugar', 'Recargar la versión guardada', 'Abrir en el Estudio de Diapositivas', 'Notas del orador'],
