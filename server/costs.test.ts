@@ -342,3 +342,26 @@ test('allocation SQL: the denominator counts every caller (no application filter
   assert.match(sql, /t\.day = et\.day/)
   assert.match(sql, /t\.day = ec\.day/)
 })
+
+test('lakebase: Autoscaling project attribution is scoped to this workspace and matches the project UID', () => {
+  const workspaceId = '1234567890123456'
+  const projectId = 'f907969c-f838-48f8-9fc9-d55ce45019a6'
+  const q = buildCostQuery(
+    'resource',
+    { from: '2026-10-01', to: '2026-10-31' },
+    costScope({ DATABRICKS_WORKSPACE_ID: workspaceId, AI_PRISM_LAKEBASE_PROJECT_ID: projectId })
+  )
+  const infra = q.statement.slice(q.statement.indexOf('infra AS ('), q.statement.indexOf('\nSELECT'))
+  const params = paramMap(q.parameters)
+
+  // Billing is account-wide: workspace scope must guard the whole infra
+  // inclusion predicate, including cost-tag and project-ID attribution.
+  assert.match(
+    infra,
+    /WHERE[\s\S]*u\.workspace_id\s*=\s*:workspace_id\s+AND\s*\([\s\S]*u\.billing_origin_product\s*=\s*'LAKEBASE'[\s\S]*u\.usage_metadata\.project_id\s*=\s*:lakebase_project_id/
+  )
+  assert.deepEqual(params.workspace_id, { name: 'workspace_id', value: workspaceId, type: 'STRING' })
+  assert.deepEqual(params.lakebase_project_id, { name: 'lakebase_project_id', value: projectId, type: 'STRING' })
+  assert.ok(!q.statement.includes(workspaceId))
+  assert.ok(!q.statement.includes(projectId))
+})
