@@ -515,6 +515,45 @@ test('QA RED: app-role SQL cannot set artifact audit actor to another user', { s
   assert.equal(rows[0]?.actor_hash, actorHash(ALICE), 'audit actor must match the transaction identity')
 })
 
+test('QA RED: app-role SQL can copy another user h2 audit hash and misattribute a delete', { skip: SKIP }, async () => {
+  const bobHash = actorHash(BOB)
+  const aliceHash = actorHash(ALICE)
+  assert.match(bobHash, /^h2:[0-9a-f]{12}$/)
+  assert.notEqual(bobHash, aliceHash)
+
+  const deleteAs = async (email, id, auditActor) => {
+    await app.query('BEGIN')
+    try {
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true), set_config('app.user_groups', '[]', true)`, [email])
+      await app.query(`SELECT set_config('app.artifact_audit_actor', $1, true)`, [auditActor])
+      await app.query(`DELETE FROM chat_decks WHERE id = $1`, [id])
+      await app.query('COMMIT')
+    } catch (e) {
+      await app.query('ROLLBACK').catch(() => {})
+      throw e
+    }
+  }
+
+  // Seed a real Bob audit row. The app-role SQL caller can copy its h2 value by
+  // setting the same GUC the admin-read policy trusts.
+  await deleteAs(BOB, fx.b.deck, bobHash)
+  await app.query('BEGIN')
+  let copied
+  try {
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true), set_config('app.user_groups', '[]', true)`, [ALICE])
+    copied = (await app.query(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.b.deck}`])).rows[0]?.actor_hash
+    await app.query('COMMIT')
+  } catch (e) {
+    await app.query('ROLLBACK').catch(() => {})
+    throw e
+  }
+  assert.equal(copied, bobHash, 'the app role can read a keyed hash by setting app.is_admin')
+
+  await deleteAs(ALICE, fx.a.deck, copied)
+  const observed = (await q(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.a.deck}`]))[0]?.actor_hash
+  assert.equal(observed, aliceHash, 'the trigger must bind the keyed actor to app.user_email')
+})
+
 test('QA audit: app-role SQL cannot directly insert a delete event or execute its trigger function', { skip: SKIP }, async () => {
   const directInsert = await asIdentity(ALICE, async (c) => {
     try {
