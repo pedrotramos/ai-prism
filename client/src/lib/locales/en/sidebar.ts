@@ -56,4 +56,6 @@ export default {
   'sidebar.spendError': 'Could not load spend.',
   'sidebar.spendStale': 'Out of date.',
   'sidebar.spendRetry': 'Try again',
+  'sidebar.sharedWithMe': 'Shared with me',
+  'sidebar.sharedFrom': 'from {name}',
 }

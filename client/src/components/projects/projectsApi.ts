@@ -15,6 +15,8 @@ interface SessionPayload {
   role?: string | null
   busy?: { by?: string | null } | null
   session?: { owner_email?: string | null }
+  /** SH8: a chat shared LIVE: { mode: 'live', myRole, owner } for a recipient, { mode: 'live', myRole: 'owner', recipients } for the creator */
+  share?: { mode: 'live'; myRole: 'view' | 'edit' | 'manage' | 'owner'; owner?: string; recipients?: number } | null
 }
 
 /** One kind of data a chat holds, as GET /api/shares/preview lists it (kinds, labels and counts: never rows or results). */

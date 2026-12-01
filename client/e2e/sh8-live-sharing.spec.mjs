@@ -172,7 +172,7 @@ test('a live chat shows the chip, the role hint, and who is answering; an owner 
   await expect(page.locator('[data-live-chip]')).toHaveText(/Live · 2/)
   await expect(page.locator('[data-live-hint]')).toContainText('visible to 2 people')
   await expect(page.getByText('bruno@example.com is answering…')).toBeVisible()
-  await expect(page.locator('textarea').first()).toBeEnabled()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled()
   await shot(page, 'live-chat-owner-desktop-dark')
   // the answer lands: the next poll says idle and the indicator goes away (the poll keeps running while the chat is visible)
   server.busy = null
@@ -186,7 +186,7 @@ test('live view: the composer is read-only and names who to ask; no way to rewri
   const { ctx, page } = await openChat(browser, DESKTOP, (p) => server.install(p))
   await SCREENS['chat-rich'](page, baseURL, ids)
   await expect(page.locator('[data-live-readonly]')).toContainText('Read only. Ask ana.lima@example.com for edit permission.')
-  await expect(page.locator('textarea')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0) // (a block of the thread has its own textareas)
   await expect(page.locator('[data-live-chip]')).toHaveText('Live')
   await expect(page.getByRole('button', { name: /Regenerate/i })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Edit message/i })).toHaveCount(0)
@@ -196,18 +196,20 @@ test('live view: the composer is read-only and names who to ask; no way to rewri
 
 test('live edit: the composer works and carries the role hint, history rewrites and the settings are off, and share_read_only reads as clear copy', async ({ browser, baseURL }) => {
   const server = sessionServer({ share: { mode: 'live', myRole: 'edit', owner: OWNER } })
-  const { ctx, page } = await openChat(browser, DESKTOP, async (p) => {
-    await server.install(p)
-    await p.route('**/api/chat', (route) => route.fulfill({ status: 403, json: { error: 'share_read_only' } }))
-  })
+  const { ctx, page } = await openChat(browser, DESKTOP, (p) => server.install(p))
   await SCREENS['chat-rich'](page, baseURL, ids)
+  // the harness answers /api/chat in the page (lib.mjs FETCH_SHIM): here the server's refusal for a viewer-rank turn
+  await page.evaluate(() => {
+    const orig = window.fetch
+    window.fetch = (input, init) => (/\/api\/chat$/.test(typeof input === 'string' ? input : input.url) ? Promise.resolve(new Response(JSON.stringify({ error: 'share_read_only' }), { status: 403, headers: { 'content-type': 'application/json' } })) : orig(input, init))
+  })
   await expect(page.locator('[data-live-hint]')).toContainText('Edit')
   await expect(page.getByRole('button', { name: /Regenerate/i })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Style' }).first()).toBeDisabled()
-  const box = page.locator('textarea').first()
+  const box = page.getByRole('textbox', { name: 'Message', exact: true })
   await box.fill('hello there')
   await box.press('Enter')
-  await expect(page.getByText(/read only for you in this live chat/i).first()).toBeVisible()
+  await expect(page.getByText(/only read this live chat/i).first()).toBeVisible()
   await ctx.close()
 })
 
@@ -283,12 +285,15 @@ test('a Genie step whose first question carried the chat context shows a chip wi
       const res = await route.fetch()
       const body = await res.json()
       for (const m of body.messages) {
-        if (Array.isArray(m.tool_calls)) m.tool_calls = m.tool_calls.map((tc) => ({ ...tc, args: { ...(tc.args || {}), contextSeed: 'escopo vendas Sul', contextSeedChars: 1180, contextSeedSource: 'aux' } }))
+        if (Array.isArray(m.tool_calls)) m.tool_calls = m.tool_calls.map((tc) => ({ ...tc, name: tc.name === 'genie_one' ? 'ask_genie_one' : tc.name, args: { ...(tc.args || {}), contextSeed: 'escopo vendas Sul', contextSeedChars: 1180, contextSeedSource: 'aux' } }))
       }
       return route.fulfill({ response: res, json: body })
     })
   })
   await SCREENS['chat-rich'](page, baseURL, ids)
+  // the steps of an answer sit behind its "Worked in ..." header
+  const head = page.getByRole('button', { name: /Worked for/ }).first()
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click()
   const chip = page.locator('[data-seed-chip]').first()
   await expect(chip).toBeVisible()
   await expect(chip).toContainText('1,180')
@@ -316,16 +321,16 @@ test('changing the scope never paints the empty state of the new scope before it
     })
   })
   await page.goto(`${baseURL}/#/artifacts`)
-  await expect(page.getByText('Nothing here yet').first().or(page.getByText(/No artifacts/i).first())).toBeVisible()
+  await expect(page.getByText('No artifacts yet')).toBeVisible()
   // watch the DOM for the shared-scope empty copy; it may appear only after the delayed answer
   await page.evaluate(() => {
     window.__emptySeenAt = null
     window.__t0 = performance.now()
     new MutationObserver(() => {
-      if (window.__emptySeenAt == null && /shared with you/i.test(document.body.innerText)) window.__emptySeenAt = performance.now()
+      if (window.__emptySeenAt == null && /Nothing shared here yet/.test(document.body.innerText)) window.__emptySeenAt = performance.now()
     }).observe(document.body, { subtree: true, childList: true, characterData: true })
   })
-  await page.getByRole('radio', { name: 'Shared with me' }).or(page.getByRole('button', { name: 'Shared with me' })).first().click()
+  await page.getByRole('button', { name: 'Shared with me', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.__emptySeenAt), { timeout: 5000 }).not.toBeNull()
   const gap = await page.evaluate(() => window.__emptySeenAt - window.__t0)
   expect(calls).toContain('shared_with_me')

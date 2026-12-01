@@ -15,16 +15,18 @@ interface Props {
   onBack: () => void
   onOpenChat: (sessionId: string) => void
   onOpenArtifacts: () => void
+  /** a live artifact shared with the caller: open it in its studio */
+  onOpenArtifact: (a: { kind: string; id: string }) => void
   onMenu: () => void
 }
 
-type State = { kind: 'loading' } | { kind: 'missing' } | { kind: 'live' } | { kind: 'ready'; share: ReceivedShare }
+type State = { kind: 'loading' } | { kind: 'missing' } | { kind: 'live'; share: ReceivedShare } | { kind: 'ready'; share: ReceivedShare }
 
 const who = (email: string | null | undefined) => (email ? email.split('@')[0] || email : '')
 // the placeholders a message carries for blocks and tool calls: the frozen view shows the words around them
 const strip = (s: string) => s.replace(/\{\{(?:block|toolcall):[^}]*\}\}/g, '')
 
-export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts, onMenu }: Props) {
+export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts, onOpenArtifact, onMenu }: Props) {
   const { t, locale } = useI18n()
   const titleId = useId()
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -35,7 +37,12 @@ export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts,
     let cancelled = false
     setState({ kind: 'loading' })
     shareApi.read(token).then(
-      (share) => !cancelled && setState(share.mode === 'live' ? { kind: 'live' } : share.snapshot ? { kind: 'ready', share } : { kind: 'missing' }),
+      (share) => {
+        if (cancelled) return
+        // SH8: a live chat opens as the chat itself (the recipient reads it through the database policies); a live artifact has its own page
+        if (share.mode === 'live' && share.sessionId) return void onOpenChat(String(share.sessionId))
+        setState(share.mode === 'live' && share.artifact ? { kind: 'live', share } : share.snapshot ? { kind: 'ready', share } : { kind: 'missing' })
+      },
       () => !cancelled && setState({ kind: 'missing' })
     )
     return () => {
@@ -75,14 +82,28 @@ export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts,
         <p id={titleId} role="status" className="px-4 md:px-8 py-8 text-body text-[var(--muted)]">{t('share.shared.loading')}</p>
       </main>
     )
-  if (state.kind === 'missing' || state.kind === 'live') {
-    const live = state.kind === 'live'
+  if (state.kind === 'live') {
+    const art = state.share.artifact!
+    return (
+      <main aria-labelledby={titleId} className="flex-1 min-w-0 flex flex-col overflow-y-auto">
+        {header}
+        <div className="w-full max-w-xl mx-auto px-4 md:px-8 py-12 space-y-3 text-center">
+          <h1 id={titleId} tabIndex={-1} className="text-heading font-bold text-[var(--text)]">{t('share.shared.liveArtifact')}</h1>
+          <p className="text-body text-[var(--muted)]">{t('share.shared.liveArtifactBody', { role: t(`share.role.${state.share.myRole ?? 'view'}`) })}</p>
+          <button type="button" className={primaryBtn} onClick={() => onOpenArtifact({ kind: art.kind, id: art.id })}>
+            {t('share.shared.openLive')}
+          </button>
+        </div>
+      </main>
+    )
+  }
+  if (state.kind === 'missing') {
     return (
       <main aria-labelledby={titleId} className="flex-1 min-w-0 flex flex-col overflow-y-auto">
         {header}
         <div className="w-full max-w-xl mx-auto px-4 md:px-8 py-12 space-y-2 text-center">
-          <h1 id={titleId} tabIndex={-1} className="text-heading font-bold text-[var(--text)]">{t(live ? 'share.shared.liveSoon' : 'share.shared.notFound')}</h1>
-          <p className="text-body text-[var(--muted)]">{t(live ? 'share.shared.liveSoonBody' : 'share.shared.notFoundBody')}</p>
+          <h1 id={titleId} tabIndex={-1} className="text-heading font-bold text-[var(--text)]">{t('share.shared.notFound')}</h1>
+          <p className="text-body text-[var(--muted)]">{t('share.shared.notFoundBody')}</p>
         </div>
       </main>
     )

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { artifactsApi } from './artifactsApi.ts'
-import { mergePages } from './artifactsLogic.ts'
+import { listKey, mergePages, showsLoading } from './artifactsLogic.ts'
 import type { ApiFailure, ArtifactItem, ArtifactKind, ArtifactScope } from './artifactsLogic.ts'
 
 /** Page size of the tab: a whole number of rows at 1, 2 and 3 columns. */
@@ -16,6 +16,8 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
   const [items, setItems] = useState<ArtifactItem[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // the key of the list the last answer settled on: a different key reads as loading in the SAME render (no empty-state flash)
+  const [settledKey, setSettledKey] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<ApiFailure | null>(null)
   const [debounced, setDebounced] = useState(search)
@@ -44,7 +46,10 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
       setCursor(null)
       setError(e as ApiFailure)
     } finally {
-      if (mine === run.current) setLoading(false)
+      if (mine === run.current) {
+        setLoading(false)
+        setSettledKey(listKey(scope, kind, debounced))
+      }
     }
   }, [scope, kind, debounced])
 
@@ -73,5 +78,5 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
   /** Drops a row once the server confirmed its delete. */
   const forget = useCallback((i: Pick<ArtifactItem, 'kind' | 'id'>) => setItems((prev) => prev.filter((x) => !(x.kind === i.kind && x.id === i.id))), [])
 
-  return { items, hasMore: !!cursor, loading, loadingMore, error, reload: load, loadMore, forget, searching: search !== debounced }
+  return { items, hasMore: !!cursor, loading: showsLoading({ loading, settledKey, key: listKey(scope, kind, debounced) }), loadingMore, error, reload: load, loadMore, forget, searching: search !== debounced }
 }

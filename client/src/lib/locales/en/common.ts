@@ -130,6 +130,10 @@ export default {
   'appError.notFound': 'We could not find it. It may have been deleted.',
   'appError.server': 'Something went wrong on the server. Try again; if it keeps happening, send the details to your admin.',
   'appError.aborted': 'Stopped.',
+  'appError.shareReadOnly': 'You can only read this live chat. Ask its owner for edit permission.',
+  'appError.liveShared': 'This chat is shared live. Revoke its live shares first.',
+  'appError.revisionRequired': 'This item is shared live and changed meanwhile. Reload it and try again.',
+  'appError.turnInFlight': 'Someone is answering in this chat right now. Try again in a moment.',
   'appError.unknown': 'Something went wrong. Try again.',
 
   // header pickers

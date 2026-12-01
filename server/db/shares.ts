@@ -131,6 +131,8 @@ export interface SharePreviewResult {
   /** how many distinct people sent a message in the thread (1 for an artifact): the dialog says who is named when it is more than one */
   authorCount: number
   existingShares: ShareSummary[]
+  /** SH8: what the dialog may offer: live only while the admin switch is on, and the highest role the admin allows */
+  policy: { live: boolean; maxRole: SharingPolicy['maxRole'] }
 }
 
 /** What sharing this source would send: the data sources (with their acknowledgment keys), the size, and the shares that already exist. */
@@ -161,6 +163,7 @@ export async function previewShare(email: Ident, token: Ident, input: SourceInpu
       snapshotBytes,
       authorCount,
       existingShares: existing.items,
+      policy: { live: policy.live === 'on', maxRole: policy.maxRole },
     }
   })
 }
@@ -424,6 +427,9 @@ export interface ShareSummary {
   sourceOwnerOnly: boolean
   /** always null: the database keeps no per-recipient view date (arch #8) */
   lastViewedAt: Date | null
+  /** SH8: what the share points at, so the app can open it (a recipient can read it already) or tell a manager which chat a row is about */
+  sessionId: string | null
+  artifact: { kind: ArtifactKind; id: string } | null
 }
 
 export const LIST_LIMIT = { default: 20, max: 50 }
@@ -452,7 +458,7 @@ export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promis
   if (o.cursor) where.push(`(s.created_at, s.id) < ($${params.push(o.cursor.at)}::timestamptz, $${params.push(o.cursor.id)}::bigint)`)
   params.push(limit + 1)
   const r = await c.query(
-    `SELECT s.id, s.token, s.mode, s.kind, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at,
+    `SELECT s.id, s.token, s.mode, s.kind, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at, s.session_id, s.artifact_kind, s.artifact_id,
             to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_key,
             (SELECT count(*)::int FROM share_recipients r WHERE r.share_id = s.id) AS recipients,
             CASE WHEN s.created_by = lower($1::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 1) END AS rank,
@@ -477,6 +483,8 @@ export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promis
       myRole: x.source_owner_only ? 'owner' : roleName(Number(x.rank)),
       sourceOwnerOnly: x.source_owner_only === true,
       lastViewedAt: null,
+      sessionId: x.kind === 'chat' && x.session_id != null ? String(x.session_id) : null,
+      artifact: x.kind === 'artifact' && x.artifact_id != null ? { kind: x.artifact_kind as ArtifactKind, id: String(x.artifact_id) } : null,
     })),
     nextCursor: r.rows.length > limit && last ? Buffer.from(JSON.stringify({ at: last.created_key, id: String(last.id) })).toString('base64url') : null,
   }

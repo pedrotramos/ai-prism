@@ -134,6 +134,10 @@ const catalog: Record<keyof typeof en, string> = {
   'appError.notFound': 'Não encontramos o que você procurava. Pode ter sido excluído.',
   'appError.server': 'Algo deu errado no servidor. Tente de novo; se continuar, envie os detalhes ao seu admin.',
   'appError.aborted': 'Interrompido.',
+  'appError.shareReadOnly': 'Você só pode ler este chat ao vivo. Peça permissão de edição a quem o criou.',
+  'appError.liveShared': 'Este chat está compartilhado ao vivo. Revogue antes os compartilhamentos ao vivo.',
+  'appError.revisionRequired': 'Este item está compartilhado ao vivo e mudou nesse meio tempo. Recarregue e tente de novo.',
+  'appError.turnInFlight': 'Alguém está respondendo neste chat agora. Tente de novo em instantes.',
   'appError.unknown': 'Algo deu errado. Tente de novo.',
 
   // header pickers

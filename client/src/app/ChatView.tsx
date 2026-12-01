@@ -32,6 +32,10 @@ import Header from './Header.tsx'
 import ProjectChatBar from '../components/projects/ProjectChatBar.tsx'
 import { useSessionBusy } from '../components/projects/useSessionBusy.ts'
 import { can } from '../components/projects/projectsLogic.ts'
+import { LiveChatBar, LiveComposerHint, LiveReadOnlyNotice } from '../components/share/LiveChatBar.tsx'
+import ShareDialog from '../components/share/ShareDialog.tsx'
+import { chatAccess } from '../components/share/shareLogic.ts'
+import { useLiveChat } from '../components/share/useLiveChat.ts'
 import NotFound from './NotFound.tsx'
 
 // "Stick to bottom" driven by user intent, not by content: a scroll listener
@@ -105,9 +109,11 @@ interface ChatViewProps {
   onShare?: () => void
   /** Share was clicked and waits for the projects list */
   sharePending?: boolean
+  /** bumped when the sharing dialog changed something: the chat reads its live-share state again */
+  shareVersion?: number
 }
 
-export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false }: ChatViewProps) {
+export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false, shareVersion = 0 }: ChatViewProps) {
   const { t, locale } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
   const { messages, streaming, stickToBottomRef } = s
@@ -146,7 +152,14 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   const projectName = projectId != null ? projects.find((p) => String(p.id) === String(projectId))?.name : null
   const shared = s.currentId != null && projectId != null
   const live = useSessionBusy({ sessionId: s.currentId, enabled: shared, streaming, email: cfg.email })
-  const canRewrite = !shared || (live.role != null && can(live.role, 'edit'))
+  // SH8: a chat shared LIVE (never a project chat, D88): the caller's role decides what she may do (design section 2)
+  const liveChat = useLiveChat({ sessionId: s.currentId, streaming, email: cfg.email, version: shareVersion, onTurnFinished: s.refreshMessages })
+  const access = chatAccess(liveChat.share)
+  const [manageOpen, setManageOpen] = useState(false)
+  useEffect(() => setManageOpen(false), [s.currentId])
+  const canRewrite = (!shared || (live.role != null && can(live.role, 'edit'))) && access.rewrite
+  // the settings controls (style, tools, model) are manage and up in a live chat
+  const settingsLocked = streaming || !access.settings
   // a message sent from the not-found screen starts a new chat: show it
   const missing = (s.missingId != null || !!s.loadError) && messages.length === 0
   const goHistory = () => s.openHistory()
@@ -252,11 +265,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   }
   const crumbs = shared && projectName ? [{ label: projectName, onClick: () => s.openProjects(String(projectId)) }] : undefined
   const panelToggle = anyStudioOpen || artifact ? { open: anyStudioOpen, onToggle: togglePanel } : null
+  // a live manager is not the owner: Share opens the people of the live shares she manages (never above her rank); edit and view have none
+  const managerShare = access.live && access.role === 'manage'
   const shareAction =
-    onShare && s.currentId != null && messages.length > 0 ? (
+    (managerShare || (onShare && (!access.live || access.role === 'owner'))) && s.currentId != null && messages.length > 0 ? (
       <button
         type="button"
-        onClick={onShare}
+        onClick={managerShare ? () => setManageOpen(true) : onShare}
         data-topbar-share
         aria-busy={sharePending}
         title={t('shell.shareTitle')}
@@ -268,7 +283,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
 
   // Home (an empty chat) centres the composer inside the welcome screen; a thread keeps it at the bottom
   const home = !s.loadingSession && !missing && messages.length === 0
-  const composerNode = (
+  // a viewer of a live chat has nothing to type into (the server also answers 403 share_read_only); an editor sees her role and who sees what she asks
+  const readOnlyLive = access.live && !access.post
+  const composerNode = readOnlyLive ? (
+    <LiveReadOnlyNotice owner={liveChat.owner} />
+  ) : (
+    <>
+    {access.live && <LiveComposerHint access={access} />}
     <Composer
       value={s.input}
       onChange={s.setInput}
@@ -284,13 +305,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       onCommand={runCommand}
       models={cfg.models}
       onStartTemporary={s.currentEphemeral || streaming ? undefined : s.startTemporaryChat}
-      sourceChips={<SourceChips tools={s.enabledTools} onChange={s.changeTools} disabled={streaming} />}
+      sourceChips={<SourceChips tools={s.enabledTools} onChange={s.changeTools} disabled={settingsLocked} />}
       toolsButton={
         <ToolsPicker
           modelSupportsTools={cfg.models.find((m) => m.id === cfg.model)?.tools !== false}
           enabledTools={s.enabledTools}
           onChange={s.changeTools}
-          disabled={streaming}
+          disabled={settingsLocked}
           toolPolicy={cfg.toolPolicy}
           webSearchAvailable={cfg.webSearchAvailable}
           onOpenMcpSettings={() => cfg.openSettings('mcp')}
@@ -298,9 +319,10 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
         />
       }
       skillsButton={<UcSkillsPicker skills={uc.list} onChange={uc.setMode} onOpenSettings={() => cfg.openSettings('skills')} onFailed={() => notify({ message: t('ucskills.picker.saveFailed'), tone: 'error' })} disabled={streaming} />}
-      styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={streaming} />}
-      modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={streaming} placement="up" />}
+      styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={settingsLocked} />}
+      modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={settingsLocked} placement="up" />}
     />
+    </>
   )
   // the composer moves from the welcome screen to the bottom on the first message: keep the caret in it
   const wasHome = useRef(home)
@@ -344,6 +366,12 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       {!home && !missing && <h1 className="sr-only">{s.currentTitle || t('shell.chatHeading')}</h1>}
       <Header cfg={cfg} s={s} layout={layout} onOpenMenu={onOpenMenu} routeKey={routeKey} crumbs={crumbs} panelToggle={panelToggle} actions={shareAction} />
       {shared && <ProjectChatBar projectName={projectName} answeringBy={live.answeringBy} />}
+      {access.live && <LiveChatBar access={access} answeringBy={liveChat.answeringBy} />}
+      {manageOpen && (
+        <div className="relative z-dialog">
+          <ShareDialog source={{ kind: 'chat', sessionId: String(s.currentId) }} manageOnly onClose={() => setManageOpen(false)} />
+        </div>
+      )}
       {costSummary && <CostDialog summary={costSummary} onClose={() => setCostSummary(null)} />}
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
@@ -395,7 +423,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                           onOpenSpreadsheet={studios.openSpreadsheet as (id: unknown) => void}
                           onOpenDocument={studios.openDocument as (id: unknown) => void}
                           isLatest={i === messages.length - 1 && !streaming}
-                          onSubmitAnswers={turn.submitQuestionAnswers}
+                          onSubmitAnswers={access.rewrite ? turn.submitQuestionAnswers : undefined}
                         />
                       </ErrorBoundary>
                     )}

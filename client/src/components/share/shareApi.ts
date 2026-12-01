@@ -1,7 +1,7 @@
 // Calls to /api/shares. Like projectsApi and artifactsApi it keeps the HTTP status, the server's code and Retry-After (the shared helpers
 // in api.ts drop them), because the dialog tells a 409 from a 503 and honours the retry delay.
 import { previewUrl, retryAfterSeconds } from './shareLogic.ts'
-import type { Preview, Recipient, ShareSummary, Source } from './shareLogic.ts'
+import type { LiveRole, Preview, Recipient, ShareSummary, Source } from './shareLogic.ts'
 
 export class ShareApiError extends Error {
   declare status: number
@@ -33,7 +33,7 @@ async function call<T>(method: string, url: string, json?: unknown): Promise<T> 
 
 const enc = encodeURIComponent
 export interface RecipientRow extends Recipient {
-  role: string
+  role: LiveRole
   addedBy?: string
   addedAt?: string
 }
@@ -55,6 +55,9 @@ export interface ReceivedShare {
   expiresAt?: string
   myRole?: string
   snapshot?: SnapshotView
+  /** live: the chat to open, or the artifact it points at (SH7 body of GET /api/shares/:token) */
+  sessionId?: string
+  artifact?: { kind: string; id: string }
 }
 // metadata only (arch review #10): no title, no token, never content
 export interface AdminShareRow {
@@ -73,7 +76,9 @@ export const shareApi = {
   create: (body: unknown) => call<CreatedShare>('POST', '/api/shares', body),
   listOut: (sourceKind?: 'chat' | 'artifact') => call<{ items: ShareSummary[]; nextCursor: string | null }>('GET', `/api/shares?direction=out${sourceKind ? `&sourceKind=${sourceKind}` : ''}`),
   recipients: (token: string) => call<RecipientRow[]>('GET', `/api/shares/${enc(token)}/recipients`),
-  addRecipient: (token: string, r: Recipient) => call<unknown>('POST', `/api/shares/${enc(token)}/recipients`, { kind: r.kind, principal: r.principal }),
+  addRecipient: (token: string, r: Recipient) => call<unknown>('POST', `/api/shares/${enc(token)}/recipients`, { kind: r.kind, principal: r.principal, ...(r.role ? { role: r.role } : {}) }),
+  setRecipientRole: (token: string, r: Recipient, role: LiveRole) => call<unknown>('PATCH', `/api/shares/${enc(token)}/recipients/${enc(r.kind)}/${enc(r.principal)}`, { role }),
+  listIn: (sourceKind?: 'chat' | 'artifact') => call<{ items: ShareSummary[]; nextCursor: string | null }>('GET', `/api/shares?direction=in${sourceKind ? `&sourceKind=${sourceKind}` : ''}`),
   removeRecipient: (token: string, r: Recipient) => call<void>('DELETE', `/api/shares/${enc(token)}/recipients/${enc(r.kind)}/${enc(r.principal)}`),
   setExpiry: (token: string, days: number) => call<{ expiresAt: string }>('PATCH', `/api/shares/${enc(token)}`, { expiresInDays: days }),
   revoke: (token: string) => call<void>('DELETE', `/api/shares/${enc(token)}`),

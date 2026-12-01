@@ -2,7 +2,9 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { shortMessageDate } from '../../lib/date.ts'
+import { getJSON, putJSON } from '../../api.ts'
 import { ConfirmDialog, ghostBtn } from '../projects/ui.tsx'
+import { Switch, SaveStatus } from '../SettingsControls.tsx'
 import { shareApi } from './shareApi.ts'
 import type { AdminShareRow } from './shareApi.ts'
 
@@ -48,11 +50,47 @@ export default function SharesAdminCard() {
     }
   }
 
+  // SH8: the live-sharing switch (app_settings sharing.live). Read and written through the existing admin settings routes; the save is
+  // audited by the server ('settings.update'), and turning it off closes every live share at read time in the database.
+  const [liveOn, setLiveOn] = useState<boolean | null>(null)
+  const [liveSave, setLiveSave] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const liveId = useId()
+  useEffect(() => {
+    getJSON<{ sharing?: { live?: string } }>('/api/admin/settings').then(
+      (s) => setLiveOn(s.sharing?.live === 'on'),
+      () => setLiveOn(null)
+    )
+  }, [])
+  const toggleLive = async (next: boolean) => {
+    const prev = liveOn
+    setLiveOn(next)
+    setLiveSave('saving')
+    try {
+      const saved = await putJSON<{ sharing?: { live?: string } }>('/api/admin/settings', { sharing: { live: next ? 'on' : 'off' } })
+      setLiveOn(saved.sharing?.live === 'on')
+      setLiveSave('saved')
+    } catch {
+      setLiveOn(prev)
+      setLiveSave('error')
+    }
+  }
+
   return (
     <section aria-labelledby={headId} className="space-y-2">
       <h4 id={headId} className="text-body font-semibold flex items-center gap-2">
         <Icon.Users size={14} /> {t('admin.shares.title')}
       </h4>
+      {liveOn !== null && (
+        <div data-testid="live-sharing-switch" className="flex items-center gap-3 rounded-card border border-[var(--border)] bg-raised px-4 py-3">
+          <span className="min-w-0 flex-1">
+            <span id={liveId} className="block text-body font-medium">{t('admin.shares.live.name')}</span>
+            <span id={`${liveId}-desc`} className="block text-label text-[var(--muted)] mt-0.5">{t('admin.shares.live.desc')}</span>
+          </span>
+          {liveSave !== 'idle' && liveSave !== 'error' && <SaveStatus state={liveSave} />}
+          <Switch checked={liveOn} onChange={(v) => void toggleLive(v)} labelledBy={liveId} describedBy={`${liveId}-desc`} disabled={liveSave === 'saving'} />
+        </div>
+      )}
+      {liveSave === 'error' && <SaveStatus state="error" error={t('admin.shares.live.saveFailed')} />}
       <p className="text-label text-[var(--muted)] max-w-[62ch]">{t('admin.shares.hint')}</p>
       {error && (
         <p role="alert" className="flex items-center gap-2 text-label font-semibold text-[var(--danger)]">

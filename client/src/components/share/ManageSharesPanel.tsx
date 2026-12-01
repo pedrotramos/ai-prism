@@ -5,8 +5,8 @@ import { shortMessageDate } from '../../lib/date.ts'
 import { ConfirmDialog, ghostBtn, iconBtn, inputCls, selectCls } from '../projects/ui.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
 import type { RecipientRow } from './shareApi.ts'
-import { DEFAULT_EXPIRY, EXPIRY_PRESETS, parseRecipientInput, rowActions, shareErrorKey, showsRoster } from './shareLogic.ts'
-import type { ShareSummary, Source } from './shareLogic.ts'
+import { DEFAULT_EXPIRY, EXPIRY_PRESETS, allowedRoles, parseRecipientInput, rowActions, shareErrorKey, showsRoster } from './shareLogic.ts'
+import type { ArtifactKind, LiveRole, ShareSummary, Source } from './shareLogic.ts'
 import { useCopyLink } from './useCopyLink.ts'
 
 // The manage view (design section 2): one row per share with its mode, dates and people; expanding shows who has access. Only the owner
@@ -16,25 +16,42 @@ import { useCopyLink } from './useCopyLink.ts'
 interface Props {
   source?: Source
   sourceKind?: 'chat' | 'artifact'
+  /** SH8: the shares of `source` that were shared WITH the caller and that she manages (a live manager is not the owner: there is no preview for her) */
+  received?: boolean
   /** a share to show opened (the one just created) */
   openToken?: string | null
   onChanged?: () => void
 }
 
-export default function ManageSharesPanel({ source, sourceKind, openToken, onChanged }: Props) {
+/** Does a received share point at this source? */
+function pointsAt(r: ShareSummary, source: Source): boolean {
+  return source.kind === 'chat' ? r.kind === 'chat' && r.sessionId === source.sessionId : r.kind === 'artifact' && r.artifact?.kind === source.artifact.kind && r.artifact?.id === source.artifact.id
+}
+
+export default function ManageSharesPanel({ source, sourceKind, received = false, openToken, onChanged }: Props) {
   const { t } = useI18n()
   const [rows, setRows] = useState<ShareSummary[] | null>(null)
+  const [maxRole, setMaxRole] = useState<LiveRole | undefined>(undefined)
   const [error, setError] = useState<ShareApiError | null>(null)
   const { copied, copy } = useCopyLink()
   const load = useCallback(async () => {
     setError(null)
     try {
-      setRows(source ? ((await shareApi.preview(source)).existingShares ?? []) : (await shareApi.listOut(sourceKind)).items)
+      if (source && received) {
+        // a live manager sees the live shares of this source she may change (up to manage); the server answers each write again
+        setRows((await shareApi.listIn(source.kind)).items.filter((r) => r.mode === 'live' && r.myRole === 'manage' && pointsAt(r, source)))
+      } else if (source) {
+        const p = await shareApi.preview(source)
+        setMaxRole(p.policy?.maxRole)
+        setRows(p.existingShares ?? [])
+      } else {
+        setRows((await shareApi.listOut(sourceKind)).items)
+      }
     } catch (e) {
       setError(e as ShareApiError)
       setRows((r) => r ?? [])
     }
-  }, [source, sourceKind])
+  }, [source, sourceKind, received])
   useEffect(() => {
     void load()
   }, [load])
@@ -58,7 +75,9 @@ export default function ManageSharesPanel({ source, sourceKind, openToken, onCha
             <ShareRow
               key={r.token}
               row={r}
-              startOpen={r.token === openToken}
+              maxRole={maxRole}
+              artifactKind={r.artifact?.kind ?? null}
+              startOpen={r.token === openToken || received}
               onCopy={() => void copy(r.token)}
               onRevoked={() => {
                 setRows((prev) => (prev ?? []).filter((x) => x.token !== r.token))
@@ -75,16 +94,23 @@ export default function ManageSharesPanel({ source, sourceKind, openToken, onCha
 
 interface RowProps {
   row: ShareSummary
+  maxRole: LiveRole | undefined
+  artifactKind: ArtifactKind | null
   startOpen: boolean
   onCopy: () => void
   onRevoked: () => void
   onChanged: (patch: Partial<ShareSummary>) => void
 }
 
-function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
+function ShareRow({ row, maxRole, artifactKind, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
   const { t, locale } = useI18n()
   const can = rowActions(row)
   const roster = showsRoster(row)
+  const isLive = row.mode === 'live'
+  // the roles this person may hand out: up to the admin's maxRole (unknown to a manager: the server answers) and never above her own rank
+  const mine: LiveRole | 'owner' = row.myRole === 'owner' ? 'owner' : (row.myRole as LiveRole)
+  const roles = allowedRoles({ maxRole: maxRole ?? 'manage', mine, artifactKind })
+  const [newRole, setNewRole] = useState<LiveRole>('view')
   const [open, setOpen] = useState(startOpen)
   const [people, setPeople] = useState<RecipientRow[] | null>(null)
   const [error, setError] = useState<ShareApiError | null>(null)
@@ -116,7 +142,7 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
     const r = parseRecipientInput(text)
     if (!r) return
     void run(async () => {
-      await shareApi.addRecipient(row.token, r)
+      await shareApi.addRecipient(row.token, isLive ? { ...r, role: newRole } : r)
       setText('')
       // one read: the roster feeds both the list below and the people count of the row
       const roster = await shareApi.recipients(row.token)
@@ -129,6 +155,11 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
       await shareApi.removeRecipient(row.token, p)
       setPeople((prev) => (prev ?? []).filter((x) => !(x.kind === p.kind && x.principal === p.principal)))
       onChanged({ recipients: Math.max(0, row.recipients - 1) })
+    })
+  const changeRole = (p: RecipientRow, role: LiveRole) =>
+    void run(async () => {
+      await shareApi.setRecipientRole(row.token, p, role)
+      setPeople((prev) => (prev ?? []).map((x) => (x.kind === p.kind && x.principal === p.principal ? { ...x, role } : x)))
     })
   const setExpiry = () =>
     void run(async () => {
@@ -193,7 +224,17 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
                 <li key={`${p.kind}:${p.principal}`} className="flex items-center gap-2 text-body text-[var(--text)]">
                   <Icon.User size={14} className="shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1 truncate">{p.principal}</span>
-                  <span className="text-label text-[var(--muted)]">{t(`share.role.${p.role}`)}</span>
+                  {isLive && can.add && roles.includes(p.role as LiveRole) ? (
+                    <select aria-label={t('share.role.aria', { name: p.principal })} value={p.role} onChange={(e) => changeRole(p, e.target.value as LiveRole)} disabled={busy} className={selectCls}>
+                      {roles.map((role) => (
+                        <option key={role} value={role}>
+                          {t(`share.role.${role}`)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-label text-[var(--muted)]">{t(`share.role.${p.role}`)}</span>
+                  )}
                   {can.remove && (
                     <button type="button" className={iconBtn} aria-label={t('share.recipients.remove', { name: p.principal })} title={t('share.recipients.remove', { name: p.principal })} onClick={() => remove(p)} disabled={busy}>
                       <Icon.Close size={14} />
@@ -207,6 +248,15 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
             <div className="flex gap-2">
               <label htmlFor={addId} className="sr-only">{t('share.recipients.label')}</label>
               <input id={addId} type="text" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} placeholder={t('share.recipients.placeholder')} className={inputCls} autoComplete="off" />
+              {isLive && (
+                <select aria-label={t('share.role.label')} value={newRole} onChange={(e) => setNewRole(e.target.value as LiveRole)} className={selectCls}>
+                  {roles.map((role) => (
+                    <option key={role} value={role}>
+                      {t(`share.role.${role}`)}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button type="button" className={ghostBtn} onClick={add} disabled={busy || !text.trim()}>
                 {t('share.recipients.add')}
               </button>

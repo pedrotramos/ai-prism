@@ -18,6 +18,7 @@ import MoveToProjectDialog from '../components/projects/MoveToProjectDialog.tsx'
 import ShareDialog from '../components/share/ShareDialog.tsx'
 import SharedView from '../components/share/SharedView.tsx'
 import type { Source as ShareSource } from '../components/share/shareLogic.ts'
+import { useReceivedShares } from '../components/share/useReceivedShares.ts'
 import { useIsOverlay } from '../components/studio/StudioChrome.tsx'
 import { useProjectsList } from '../components/projects/useProjectsList.ts'
 import { mergeProjectChats, useProjectChats } from '../components/projects/useProjectChats.ts'
@@ -167,6 +168,9 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   const [moving, setMoving] = useState<ShareSession | null>(null)
   // the sharing dialog (SH6): a personal chat, or one artifact of a studio
   const [shareTarget, setShareTarget] = useState<ShareSource | null>(null)
+  // SH8: bumped when the sharing dialog changed something: the open chat reads its live-share state again, the sidebar its received list
+  const [shareVersion, setShareVersion] = useState(0)
+  const received = useReceivedShares(shareVersion)
   const [membersFor, setMembersFor] = useState<string | null>(null)
   useFocusMembers(s.view === 'projects' && s.projectId != null && String(s.projectId) === membersFor ? membersFor : null, () => setMembersFor(null))
   const currentRow = sidebarSessions.find((x) => String(x.id) === String(s.currentId)) as (ShareSession & { title?: string | null }) | undefined
@@ -242,7 +246,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   // The Artifacts tab (SH3): "Open" goes to the artifact's chat, then its studio. Studios close when the chat changes
   // (useStudios, on navKey), so the studio is requested here and opened once the chat is on screen, one tick after that
   // commit (a child's effect runs before App's, which is where the studios are closed).
-  const [pendingStudio, setPendingStudio] = useState<{ sessionId: string; studio: { kind: 'deck' | 'sheet' | 'doc'; id: string }; at: number } | null>(null)
+  const [pendingStudio, setPendingStudio] = useState<{ sessionId: string | null; studio: { kind: 'deck' | 'sheet' | 'doc'; id: string }; at: number } | null>(null)
   const openArtifact: ArtifactsPageProps['onOpen'] = async (plan) => {
     closeDrawer()
     // an artifact shared with me opens as the received share
@@ -253,7 +257,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   useEffect(() => {
     if (!pendingStudio) return
     if (Date.now() - pendingStudio.at > 15000) return setPendingStudio(null) // the chat never came up: drop the request
-    if (s.view !== 'chat' || s.loadingSession || String(s.currentId) !== pendingStudio.sessionId) return
+    if (s.view !== 'chat' || s.loadingSession || String(s.currentId ?? '') !== (pendingStudio.sessionId ?? '')) return
     const { studio } = pendingStudio
     setPendingStudio(null)
     setTimeout(() => {
@@ -305,6 +309,10 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         // an explicit choice, the opposite of what is painted now ('system' becomes light or dark)
         onToggleTheme={() => personal.setTheme(isDark ? 'light' : 'dark')}
         displayName={firstNameFromEmail(cfg.email)}
+        received={received.items.map((r) => ({ token: r.token, mode: r.mode, title: r.title, owner: r.owner, sessionId: r.sessionId }))}
+        // a live chat opens as the chat itself; a snapshot as the frozen copy (the share link)
+        onOpenReceived={(r) => (closeDrawer(), r.mode === 'live' && r.sessionId ? void s.openSession(r.sessionId) : s.openShare(r.token))}
+        activeShareToken={s.view === 'share' ? s.shareToken : null}
       />
 
       {s.view === 'projects' && s.projectId ? (
@@ -338,6 +346,12 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           onBack={s.closeHistory}
           onOpenChat={(id) => void s.loadSessions().then(() => s.openSession(id))}
           onOpenArtifacts={s.openArtifacts}
+          // a live artifact: a fresh chat screen, then its studio (the recipient reads and edits it through the database policies)
+          onOpenArtifact={(a) => {
+            void s.newChat().then((went) => {
+              if (went) setPendingStudio({ sessionId: null, studio: { kind: a.kind === 'spreadsheet' ? 'sheet' : a.kind === 'document' ? 'doc' : 'deck', id: a.id }, at: Date.now() })
+            })
+          }}
           onMenu={() => layout.setSidebarOpen(true)}
         />
       ) : s.view === 'agents' && agents.enabled ? (
@@ -386,6 +400,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           projects={projects.projects}
           sharedSessions={sidebarSessions}
           onShare={onShare}
+          shareVersion={shareVersion}
           sharePending={sharePending}
           speakText={speakText}
           onOpenMenu={() => layout.setSidebarOpen(true)}
@@ -475,6 +490,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
             source={shareTarget}
             inProject={shareTarget.kind === 'chat' ? currentRow?.project_id != null : false}
             onClose={() => setShareTarget(null)}
+            onChanged={() => setShareVersion((v) => v + 1)}
             movePending={projects.loading}
             onMoveToProject={
               currentRow

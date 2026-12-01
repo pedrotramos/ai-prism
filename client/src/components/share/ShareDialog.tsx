@@ -6,16 +6,21 @@ import { ghostBtn, iconBtn, inputCls, primaryBtn, selectCls } from '../projects/
 import ManageSharesPanel from './ManageSharesPanel.tsx'
 import ShareInfoPopover from './ShareInfoPopover.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
-import { DEFAULT_EXPIRY, EXPIRY_PRESETS, ackKeys, authorCount, createBody, liveState, needsAck, parseRecipientInput, shareErrorKey } from './shareLogic.ts'
-import type { Preview, Recipient, Source } from './shareLogic.ts'
+import { DEFAULT_EXPIRY, EXPIRY_PRESETS, ackKeys, allowedRoles, authorCount, createBody, createBodyLive, liveDialogState, needsAck, parseRecipientInput, shareErrorKey } from './shareLogic.ts'
+import type { LiveRole, Preview, Recipient, Source } from './shareLogic.ts'
 
-// Share a chat or an artifact as a SNAPSHOT (ui-polish-r3 SH6, design section 2 "UX"). Live is shown and disabled ("coming soon") until
-// it ships; in snapshot mode there is no role select, only a fixed "View" (D87). The data the share exposes is listed first and has to
-// be acknowledged before it can be sent (the server repeats the check with the same keys). After sharing, the dialog opens the manage view.
+// Share a chat or an artifact (ui-polish-r3 SH6/SH8, design section 2 "UX"). Snapshot is the default and has no role select, only a fixed
+// "View" (D87). Live (SH8) is offered while the admin switch `sharing.live` is on (the preview carries it) and shows a role select per
+// recipient, up to the admin's maxRole. A project chat keeps the project path (409 use_project_membership, D88). The data the share
+// exposes is listed first and has to be acknowledged before it can be sent (the server repeats the check with the same keys). After
+// sharing, the dialog opens the manage view. `manageOnly` is a live manager who is not the owner: there is nothing to preview or create,
+// only the people of the shares she manages.
 export interface ShareDialogProps {
   source: Source
   /** the chat is in a project: live shows the project tooltip, and sharing goes through project members */
   inProject?: boolean
+  /** a live manager (not the owner): the manage view of the live shares she may change, and nothing else */
+  manageOnly?: boolean
   initialTab?: 'new' | 'manage'
   onClose: () => void
   /** a personal chat can also be put in a project (the previous Share flow) */
@@ -25,13 +30,14 @@ export interface ShareDialogProps {
   onChanged?: () => void
 }
 
-export default function ShareDialog({ source, inProject = false, initialTab = 'new', onClose, onMoveToProject, movePending = false, onChanged }: ShareDialogProps) {
+export default function ShareDialog({ source, inProject = false, manageOnly = false, initialTab = 'new', onClose, onMoveToProject, movePending = false, onChanged }: ShareDialogProps) {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const inputId = useId()
   const expiryId = useId()
-  const [tab, setTab] = useState<'new' | 'manage'>(initialTab)
+  const [tab, setTab] = useState<'new' | 'manage'>(manageOnly ? 'manage' : initialTab)
+  const [mode, setMode] = useState<'snapshot' | 'live'>('snapshot') // D83: snapshot is the default
   const [preview, setPreview] = useState<Preview | null>(null)
   const [previewError, setPreviewError] = useState<ShareApiError | null>(null)
   const [recipients, setRecipients] = useState<Recipient[]>([])
@@ -47,6 +53,7 @@ export default function ShareDialog({ source, inProject = false, initialTab = 'n
   useModalDialog(ref, { onClose: busy ? undefined : onClose })
 
   const loadPreview = () => {
+    if (manageOnly) return
     setPreviewError(null)
     shareApi.preview(source).then(setPreview, (e) => setPreviewError(e as ShareApiError))
   }
@@ -60,7 +67,10 @@ export default function ShareDialog({ source, inProject = false, initialTab = 'n
   }, [waitUntil])
   const waitSeconds = Math.max(0, Math.ceil((waitUntil - now) / 1000))
 
-  const live = liveState({ inProject, projectConflict })
+  const live = liveDialogState({ inProject, projectConflict, liveAllowed: preview?.policy?.live })
+  const isLive = mode === 'live' && !live.disabled
+  const artifactKind = source.kind === 'artifact' ? source.artifact.kind : null
+  const roles = allowedRoles({ maxRole: preview?.policy?.maxRole, mine: 'owner', artifactKind })
   const isChat = source.kind === 'chat'
   const authors = preview ? authorCount(preview) : 1
   const acknowledged = !preview || !needsAck(preview) || understood
@@ -69,22 +79,27 @@ export default function ShareDialog({ source, inProject = false, initialTab = 'n
   const addRecipient = () => {
     const r = parseRecipientInput(text)
     if (!r) return
-    setRecipients((prev) => (prev.some((x) => x.kind === r.kind && x.principal === r.principal) ? prev : [...prev, r]))
+    setRecipients((prev) => (prev.some((x) => x.kind === r.kind && x.principal === r.principal) ? prev : [...prev, { ...r, role: 'view' }]))
     setText('')
   }
+  const setRole = (r: Recipient, role: LiveRole) => setRecipients((prev) => prev.map((x) => (x === r ? { ...x, role } : x)))
   const submit = async () => {
     if (!preview || !canSubmit) return
     setBusy(true)
     setError(null)
     try {
-      const out = await shareApi.create(createBody({ source, recipients, days, ack: ackKeys(preview) }))
+      const build = isLive ? createBodyLive : createBody
+      const out = await shareApi.create(build({ source, recipients, days, ack: ackKeys(preview) }))
       setCreated(out.token)
       setTab('manage')
       onChanged?.()
       shareApi.preview(source).then(setPreview, () => {})
     } catch (e) {
       const f = e as ShareApiError
-      if (f.code === 'use_project_membership') setProjectConflict(true)
+      if (f.code === 'use_project_membership') {
+        setProjectConflict(true)
+        setMode('snapshot')
+      }
       if (f.code === 'sources_changed') loadPreview()
       if (f.retryAfter) {
         setWaitUntil(Date.now() + f.retryAfter * 1000)
@@ -130,14 +145,16 @@ export default function ShareDialog({ source, inProject = false, initialTab = 'n
           </button>
         </div>
 
-        <div role="tablist" aria-label={t('share.dialog.title')} className="flex gap-1 border-b border-[var(--border)]">
-          {tabBtn('new', t('share.tab.new'))}
-          {tabBtn('manage', t('share.tab.manage', { n: preview?.existingShares?.length ?? 0 }))}
-        </div>
+        {!manageOnly && (
+          <div role="tablist" aria-label={t('share.dialog.title')} className="flex gap-1 border-b border-[var(--border)]">
+            {tabBtn('new', t('share.tab.new'))}
+            {tabBtn('manage', t('share.tab.manage', { n: preview?.existingShares?.length ?? 0 }))}
+          </div>
+        )}
 
         {tab === 'manage' ? (
-          <div role="tabpanel" id={`${titleId}-panel-manage`} aria-labelledby={`${titleId}-tab-manage`}>
-            <ManageSharesPanel source={source} openToken={created} onChanged={() => { onChanged?.(); loadPreview() }} />
+          <div role={manageOnly ? undefined : 'tabpanel'} id={`${titleId}-panel-manage`} aria-labelledby={manageOnly ? undefined : `${titleId}-tab-manage`}>
+            <ManageSharesPanel source={source} received={manageOnly} openToken={created} onChanged={() => { onChanged?.(); loadPreview() }} />
           </div>
         ) : (
           <div role="tabpanel" id={`${titleId}-panel-new`} aria-labelledby={`${titleId}-tab-new`} className="space-y-4">
@@ -145,22 +162,22 @@ export default function ShareDialog({ source, inProject = false, initialTab = 'n
               <legend className="text-label font-semibold text-[var(--text)]">{t('share.mode.label')}</legend>
               <div className="flex flex-wrap items-center gap-2">
                 <div role="radiogroup" aria-label={t('share.mode.label')} className="flex flex-wrap gap-2">
-                  <label className="inline-flex items-center gap-2 min-h-9 px-3 rounded-control border border-[var(--accent)] bg-[var(--surface-3)] text-label font-medium text-[var(--text)] [@media(hover:none)]:min-h-11">
-                    <input type="radio" name={`${titleId}-mode`} checked readOnly className="accent-[var(--accent)]" />
+                  <label className={`inline-flex items-center gap-2 min-h-9 px-3 rounded-control border text-label font-medium [@media(hover:none)]:min-h-11 ${!isLive ? 'border-[var(--accent)] bg-[var(--surface-3)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--muted)]'}`}>
+                    <input type="radio" name={`${titleId}-mode`} checked={!isLive} onChange={() => setMode('snapshot')} className="accent-[var(--accent)]" />
                     {t('share.mode.snapshot')}
                   </label>
                   <label
-                    title={live.reason === 'project' ? t('share.live.project') : t('share.live.soon')}
-                    className="inline-flex items-center gap-2 min-h-9 px-3 rounded-control border border-[var(--border)] text-label font-medium text-[var(--muted)] opacity-70 [@media(hover:none)]:min-h-11"
+                    title={live.reason === 'project' ? t('share.live.project') : live.reason === 'admin' ? t('share.live.adminOff') : undefined}
+                    className={`inline-flex items-center gap-2 min-h-9 px-3 rounded-control border text-label font-medium [@media(hover:none)]:min-h-11 ${isLive ? 'border-[var(--accent)] bg-[var(--surface-3)] text-[var(--text)]' : live.disabled ? 'border-[var(--border)] text-[var(--muted)] opacity-70' : 'border-[var(--border)] text-[var(--muted)]'}`}
                   >
-                    <input type="radio" name={`${titleId}-mode`} checked={false} disabled readOnly />
+                    <input type="radio" name={`${titleId}-mode`} checked={isLive} disabled={live.disabled} onChange={() => setMode('live')} className="accent-[var(--accent)]" />
                     {t('share.mode.live')}
-                    {live.reason === 'soon' && <span>({t('share.live.soon')})</span>}
                   </label>
                 </div>
                 <ShareInfoPopover />
               </div>
               {live.reason === 'project' && <p className="text-label text-[var(--muted)]">{t('share.live.project')}</p>}
+              {live.reason === 'admin' && preview && <p className="text-label text-[var(--muted)]">{t('share.live.adminOff')}</p>}
             </fieldset>
 
             <div className="space-y-2">
@@ -190,9 +207,24 @@ export default function ShareDialog({ source, inProject = false, initialTab = 'n
                     <li key={`${r.kind}:${r.principal}`} className="flex items-center gap-2 text-body text-[var(--text)]">
                       {r.kind === 'group' ? <Icon.Users size={14} className="shrink-0 text-[var(--muted)]" /> : <Icon.User size={14} className="shrink-0 text-[var(--muted)]" />}
                       <span className="min-w-0 flex-1 truncate">{r.principal}</span>
-                      <span title={t('share.recipient.viewTip')} className="text-label text-[var(--muted)]">
-                        {t('share.recipient.view')}
-                      </span>
+                      {isLive ? (
+                        <select
+                          aria-label={t('share.role.aria', { name: r.principal })}
+                          value={r.role ?? 'view'}
+                          onChange={(e) => setRole(r, e.target.value as LiveRole)}
+                          className={selectCls}
+                        >
+                          {roles.map((role) => (
+                            <option key={role} value={role}>
+                              {t(`share.role.${role}`)}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span title={t('share.recipient.viewTip')} className="text-label text-[var(--muted)]">
+                          {t('share.recipient.view')}
+                        </span>
+                      )}
                       <button type="button" className={iconBtn} aria-label={t('share.recipients.remove', { name: r.principal })} title={t('share.recipients.remove', { name: r.principal })} onClick={() => setRecipients((prev) => prev.filter((x) => x !== r))}>
                         <Icon.Close size={14} />
                       </button>

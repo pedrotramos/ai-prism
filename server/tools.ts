@@ -1055,7 +1055,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       await setGenieConversationId(email, token, sessionId, spaceId, conversationId, seed, { claimToken, replaces: existingConvId })
     }
     const chartCandidates = queryRows.length >= 2 ? chartCandidatesFromRows(title, queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title, resultText, rowCount: queryRows.length }), ...(seed?.text ? { contextSeed: seed.text } : {}) }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title, resultText, rowCount: queryRows.length }), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
   }
 
   if (resolver.kind === 'genie-one') {
@@ -1075,7 +1075,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     // askGenieOne recovers it as rows so we can build the same deterministic
     // chart candidates a per-space Genie query or a spreadsheet upload would.
     const chartCandidates = queryRows?.length >= 2 ? chartCandidatesFromRows('Genie One', queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }), ...(seed?.text ? { contextSeed: seed.text } : {}) }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
   }
 
   if (resolver.kind === 'vector-search') {

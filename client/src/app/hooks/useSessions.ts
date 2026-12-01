@@ -264,6 +264,22 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     setView('chat')
   }
 
+  // SH8: another participant's turn in a live chat finished: read the thread again, in place (no skeleton, no scroll jump). It never
+  // runs over my own streaming turn, and an answer for a chat I have left is dropped.
+  const openIdRef = useRef(currentId)
+  openIdRef.current = currentId
+  const refreshMessages = async () => {
+    const id = currentId
+    if (id == null || streaming || loadingSession) return
+    try {
+      const r = await getJSON<{ messages: ChatMessage[] }>(`/api/sessions/${id}/messages`)
+      if (String(openIdRef.current) !== String(id) || r.messages.length === 0) return
+      setMessages(r.messages)
+    } catch {
+      // the next poll or turn reads it again
+    }
+  }
+
   const loadSession = async (id: Id, sessionsOverride?: Session[] | null, force: boolean = false) => {
     if (streaming || loadingSession) return
     setView('chat')
@@ -547,7 +563,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
     searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents, openArtifacts, openShare, shareToken,
-    retryLoad, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
+    retryLoad, refreshMessages, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }
 }

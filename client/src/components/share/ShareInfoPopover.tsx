@@ -34,6 +34,7 @@ export default function ShareInfoPopover() {
         <div id={id} role="region" aria-label={t('share.info.aria')} className="basis-full w-full space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface-2)] p-3 text-label text-[var(--muted)]">
           <p>{t('share.info.snapshot')}</p>
           <p>{t('share.info.live')}</p>
+          <p>{t('share.info.roles')}</p>
           <p>{t('share.info.both')}</p>
         </div>
       )}

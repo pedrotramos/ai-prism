@@ -14,7 +14,16 @@ const MAX_DETAIL = 2000
 // first match wins; ordered from the most specific signal to the vaguest
 type ErrorKind =
   | 'network' | 'unavailable' | 'rateLimited' | 'unauthorized' | 'forbidden' | 'readOnly'
+  | 'shareReadOnly' | 'liveShared' | 'revisionRequired' | 'turnInFlight'
   | 'tooLarge' | 'timeout' | 'notFound' | 'server' | 'aborted' | 'unknown'
+
+// the codes of live sharing (SH7), each more specific than the status (403, 409, 428) that carries it
+const CODE_RULES: [ErrorKind, RegExp][] = [
+  ['shareReadOnly', /share_read_only/i],
+  ['liveShared', /live_shared/i],
+  ['revisionRequired', /revision_required/i],
+  ['turnInFlight', /turn_in_flight/i],
+]
 
 const TEXT_RULES: [ErrorKind, RegExp][] = [
   // a member of a project chat opening an artifact someone else made: viewing and export only (403 artifact_read_only)
@@ -71,6 +80,7 @@ export function classifyError(input: ErrorInput): { kind: ErrorKind; status: num
   const status = statusOf(input, text)
   // the code is more specific than the 403 that carries it
   if (/artifact_read_only/i.test(text)) return { kind: 'readOnly', status, detail }
+  for (const [kind, re] of CODE_RULES) if (re.test(text)) return { kind, status, detail }
   const byStatus = status ? STATUS_KIND[status] : undefined
   if (status && byStatus) return { kind: byStatus, status, detail }
   for (const [kind, re] of TEXT_RULES) if (re.test(text)) return { kind, status, detail }
