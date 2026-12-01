@@ -96,6 +96,8 @@ interface ComposerProps {
   toolsButton?: ReactNode
   /** Response-style picker. */
   styleButton?: ReactNode
+  /** the per-chat picker of the released Unity Catalog skills (SK2); renders nothing when none is readable */
+  skillsButton?: ReactNode
   /** Model picker trigger. */
   modelButton?: ReactNode
 }
@@ -119,6 +121,7 @@ export default function Composer({
   sourceChips,
   toolsButton,
   styleButton,
+  skillsButton,
   modelButton,
 }: ComposerProps) {
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
@@ -477,6 +480,7 @@ export default function Composer({
           />
           {toolsButton}
           <span className="flex-1" />
+          {skillsButton}
           {styleButton}
           {modelButton}
           {dictationSupported && (

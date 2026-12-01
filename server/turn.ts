@@ -54,6 +54,7 @@ import { logEgress } from './egressLog.ts'
 import { externalUrlHosts } from '../shared/urlEgressPolicy.js'
 import { routeSkills, renderSkillsInstruction } from './skills.ts'
 import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
+import { parseSkillModes } from './ucSkills/modes.ts'
 import { makeSlideStreamScanner } from './deckHtmlStream.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
@@ -1911,6 +1912,9 @@ export default function registerTurnRoutes(app: Loose) {
             projectId as Loose,
             ephemeral
           )
+          // the chat's UC skill modes picked before its first message (SK2); an existing chat changes them with PATCH
+          const firstModes = parseSkillModes(payload.skillModes)
+          if (firstModes && Object.keys(firstModes).length) await updateSession(req.email, req.token, sessionId, { skill_modes: firstModes })
           setUsageSession(sessionId) // releases the held media/intent ledger rows
           bufferTurnUsage(req.usageScope)
           t.span.setAttribute('session.id', String(sessionId))

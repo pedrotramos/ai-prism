@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=f287c31c0ebf53d32afae4b9b2ca493407d06f0c status=current -->
+<!-- i18n: source=docs/operations.md source-hash=01c4cc0054ac3e7b265d9cf74e66a5caebeb5dd3 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -616,8 +616,8 @@ segundos y bloquean brevemente las escrituras en esas cuatro tablas) y una polí
 0020, solo el índice único por expresión; no añadas una), así que el `down` de la 0020 se niega mientras existan esas filas.
 
 El destino del rollback es 19 y deshace **todas** las migraciones aplicadas por encima de 19, de la más nueva a la más antigua, cada
-una en su propia transacción: no se detiene en la 0020. Hoy son `0024_ds_owner_edits_global`, `0021_artifact_concurrency` y
-`0020_sharing_hardening`; en 2.0.0 incluye también cualquier migración posterior. La `0019_model_removed` y todo lo anterior se
+una en su propia transacción: no se detiene en la 0020. Hoy son `0028_uc_skill_prefs` (borra los modos de skills de UC de cada usuario y el registro de qué skill de UC guio cada respuesta), `0025_uc_skills`,
+`0024_ds_owner_edits_global`, `0021_artifact_concurrency` y `0020_sharing_hardening`; en 2.0.0 incluye también cualquier migración posterior. La `0019_model_removed` y todo lo anterior se
 quedan. Las migraciones más nuevas se deshacen **antes** de que el runner llegue a la 0020, así que, si la 0020 se niega después,
 ya no están: comprueba la precondición antes y empieza el rollback solo cuando se cumpla.
 

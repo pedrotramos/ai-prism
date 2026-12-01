@@ -32,7 +32,7 @@ test('the "/" menu offers the skills the caller can read whose mode is not off, 
   ]
   const skills = slashSkillsFrom(list)
   assert.deepEqual(skills.map((s) => [s.id, s.name]), [['uc:1', 'a-manual'], ['uc:2', 'b-auto']])
-  assert.ok(skills.every((s) => s.enabled !== false))
+  assert.ok(skills.every((s) => s.enabled === true))
 })
 
 test('a denied or unknown skill never reaches the menu body, whatever its mode', () => {

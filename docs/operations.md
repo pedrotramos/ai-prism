@@ -604,7 +604,7 @@ own mutation. The old primary key `(session_id, space_id)` cannot hold the rows 
 primary key after 0020, only the expression unique index; do not add one), so the 0020 `down` refuses while such rows exist.
 
 The rollback target is 19 and it reverts **every** applied migration above 19, newest first, each in its own transaction: it does
-not stop at 0020. Today that is `0024_ds_owner_edits_global`, `0021_artifact_concurrency` and `0020_sharing_hardening`; in 2.0.0 it
+not stop at 0020. Today that is `0028_uc_skill_prefs` (it drops every user's UC skill modes and the record of which UC skill steered each answer), `0025_uc_skills`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` and `0020_sharing_hardening`; in 2.0.0 it
 also includes any later one. `0019_model_removed` and everything below stay. The newer migrations are reverted **before** the runner
 reaches 0020, so if 0020 then refuses they are already gone: check the precondition first and start the rollback only when it holds.
 

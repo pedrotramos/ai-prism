@@ -211,6 +211,19 @@ describe('UC skills on the turn routes', { skip: SKIP }, () => {
     assert.ok(modelRequests(m3).every((q: Loose) => systemText(q).includes(BODY(GOOD))))
   })
 
+  test('modes picked before the first message travel with it and apply to that very turn (and a bad map is ignored, not trusted)', async () => {
+    const m1 = `uc-first-${RUN}`
+    const r = await chat(USER, { prompt: `Use ${GOOD} ${m1}`, skillModes: { [ids[GOOD]!]: 'off' } })
+    assert.equal(r.status, 200)
+    for (const q of modelRequests(m1)) assert.ok(!systemText(q).includes(BODY(GOOD)), 'off from the first turn')
+    const sid = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    assert.equal((await sql(`SELECT skill_modes FROM chat_sessions WHERE id = $1`, [sid]))[0].skill_modes[String(ids[GOOD])], 'off')
+    const m2 = `uc-first-bad-${RUN}`
+    const bad = await chat(USER, { prompt: `Use ${GOOD} ${m2}`, skillModes: { x: 'auto' } })
+    assert.equal(bad.status, 200)
+    for (const q of modelRequests(m2)) assert.ok(systemText(q).includes(BODY(GOOD)), 'a malformed override is dropped; the default (auto) applies')
+  })
+
   test('GET /api/skills carries uc[] for the caller only: access state, mode, session mode; OTHER\'s modes are OTHER\'s', async () => {
     const mine = (await json(USER, '/api/skills')).body.uc
     const by = Object.fromEntries(mine.map((s: Loose) => [s.id, s]))
