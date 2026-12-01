@@ -117,7 +117,7 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     await migrateUp(r, { dir: upTo(26), log: quiet })
     const at26 = await level(r)
     assert.ok(at26.policies.some((p) => p === 'chat_decks.aips_owner_delete_gate') && at26.policies.some((p) => p === 'chat_decks.aips_session_owner_delete'), '0026 owns the delete gate and the owner delete policy')
-    await migrateUp(c, { log: quiet })
+    await migrateUp(c, { dir: upTo(27), log: quiet }) // 0027 is the top here: a later migration (0028) adds policies of its own
     const at27 = await level(c)
     // 0027's own body run alone (not through the runner), twice: it must not touch 0026's policies
     const upSql = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
@@ -137,7 +137,7 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     const { migrateDown } = await import('./db/migrate.ts')
     const dopts = { to: 26, log: quiet }
     const d = await migrateDown(c, dopts)
-    assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(26).reverse())
+    assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(26).filter((v) => v <= 27).reverse()) // this database stops at 0027
     assert.deepEqual(await level(c), at26)
   } finally {
     await c.end().catch(() => {})
@@ -208,7 +208,8 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     assert.match(down.guard, /moving a chat out of a project needs the manage role/)
     // nothing of 0003 / 0005 / 0008 / 0012 / 0020 went with it
     // only 0027's own policies go (0026's aips_session_owner_delete and aips_owner_delete_gate are NOT among them: see the test above)
-    assert.deepEqual(down.allPolicies, up.allPolicies.filter((n) => !/\.(aips_live_|aips_session_owner_(read|update)$|aips_(read|insert|update|delete|maint_read|maint_delete)$)|\.aipa_share_audit_insert$/.test(n)))
+    // (the down also reverted every migration ABOVE 0027, newest first: 0028's user_skill_prefs policy went before it)
+    assert.deepEqual(down.allPolicies, up.allPolicies.filter((n) => !/^user_skill_prefs\./.test(n)).filter((n) => !/\.(aips_live_|aips_session_owner_(read|update)$|aips_(read|insert|update|delete|maint_read|maint_delete)$)|\.aipa_share_audit_insert$/.test(n)))
     // a second down is a no-op, and up again restores exactly the state above
     await c.query('BEGIN')
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.down.sql'), 'utf8'))
