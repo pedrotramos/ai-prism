@@ -91,14 +91,12 @@ export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
 // reads, a write needs the admin flag (the 0007 app_settings shape).
 export const RLS_0025_TABLES = Object.freeze(['uc_skill_releases'])
 
-<<<<<<< HEAD
-// created with its policy by 0028_uc_skill_prefs (SK2): each user's mode per released UC skill. Direct family: own rows only.
-export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
-=======
 // created with their policies, functions and triggers by 0027_shares (ui-polish-r3 SH5). ENABLE without FORCE, like project_members: the
 // definer functions of the share set read them as their owner (see RLS_NOT_FORCED_TABLES)
 export const RLS_0027_TABLES = Object.freeze(['shares', 'share_recipients'])
->>>>>>> origin/megabrain/ui-revamp
+
+// created with its policy by 0028_uc_skill_prefs (SK2): each user's mode per released UC skill. Direct family: own rows only.
+export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
 
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
@@ -109,9 +107,6 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
   ...RLS_0025_TABLES,
-<<<<<<< HEAD
-  ...RLS_0028_TABLES,
-=======
   ...RLS_0027_TABLES,
->>>>>>> origin/megabrain/ui-revamp
+  ...RLS_0028_TABLES,
 ])
