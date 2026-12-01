@@ -8,6 +8,9 @@ import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { auditHash, KEYED_HASH_PREFIX, recordAdminAction } from '../audit.ts'
 import type { ReleaseCandidate } from '../ucSkills/releases.ts'
+import { effectiveMode, isSkillMode } from '../ucSkills/modes.ts'
+import type { SkillMode } from '../ucSkills/modes.ts'
+import { sessionAccessSql } from '../ownerScopedWrites.ts'
 
 export const UC_SKILL_SOURCES_KEY = 'uc_skill_sources'
 export const UC_SKILL_SOURCES_MAX = 20
@@ -187,3 +190,94 @@ export const writeSources = ({ email, token }: Id, sources: readonly string[]) =
 export const releaseSkill = ({ email, token }: Id, source: string, cand: ReleaseCandidate) => withTx(email, token, (c: DbClient) => releaseSkillTx(c, email, source, cand), admin) as Promise<ReleaseRow>
 export const unreleaseSkill = ({ email, token }: Id, id: number) => withTx(email, token, (c: DbClient) => unreleaseTx(c, email, id), admin) as Promise<boolean>
 export const recordSync = ({ email, token }: Id, id: number, seen: { sha256: string; etag: string | null }) => withTx(email, token, (c: DbClient) => recordSyncTx(c, email, id, seen), admin) as Promise<boolean>
+
+// ---- the user side (SK2, migration 0028) ----------------------------------------------------------------------------------
+
+/** Counts the transactions this module opens for a turn or a list, so a test can assert operation counts instead of time. */
+export const ucSkillsDbStats = { transactions: 0 }
+
+/** A live (released or changed) release as the signed-in user sees it, with the modes that apply to them. No text. */
+export interface UserRelease {
+  id: number
+  source: string
+  skillName: string
+  name: string
+  title: string
+  description: string
+  sha256: string
+  status: 'released' | 'changed'
+  disableModelInvocation: boolean
+  /** the user's default (null: never configured, reads as manual) */
+  storedMode: SkillMode | null
+  /** this chat's override (null: none) */
+  sessionMode: SkillMode | null
+  /** what applies now: the chat, then the user, then manual, capped at manual for a skill that disables model invocation */
+  effective: SkillMode
+}
+
+/**
+ * Every live release with the caller's own default (user_skill_prefs, owner-only RLS) and, when `sessionId` is given, the chat's
+ * override (read only if the caller may access that chat). One transaction. Un-released skills are not returned: they are never
+ * served, and the admin's withdrawal takes effect on the next call.
+ */
+export async function loadUcSkillContext(email: string, token: string, sessionId: string | number | null): Promise<UserRelease[]> {
+  ucSkillsDbStats.transactions++
+  return withTx(email, token, async (c: DbClient) => {
+    const r = await c.query(
+      `SELECT r.id, r.source_uri, r.skill_name, r.name, r.title, r.description, r.sha256, r.status, r.disable_model_invocation, p.mode AS pref
+         FROM uc_skill_releases r
+         LEFT JOIN user_skill_prefs p ON p.release_id = r.id AND p.user_email = $1
+        WHERE r.status IN ('released', 'changed') ORDER BY r.name`,
+      [email]
+    )
+    if (!r.rows.length) return []
+    let session: Record<string, unknown> = {}
+    if (sessionId != null) {
+      const s = await c.query(`SELECT skill_modes FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}`, [sessionId, email])
+      if (s.rows[0]?.skill_modes && typeof s.rows[0].skill_modes === 'object') session = s.rows[0].skill_modes
+    }
+    return r.rows.map((x: any): UserRelease => {
+      const storedMode = isSkillMode(x.pref) ? x.pref : null
+      const so = session[String(x.id)]
+      const sessionMode = isSkillMode(so) ? so : null
+      return {
+        id: Number(x.id),
+        source: x.source_uri,
+        skillName: x.skill_name,
+        name: x.name,
+        title: x.title,
+        description: x.description,
+        sha256: x.sha256,
+        status: x.status,
+        disableModelInvocation: x.disable_model_invocation === true,
+        storedMode,
+        sessionMode,
+        effective: effectiveMode({ disableModelInvocation: x.disable_model_invocation === true }, storedMode, sessionMode),
+      }
+    })
+  }) as Promise<UserRelease[]>
+}
+
+/** The pinned text of the given live releases (one transaction). A release withdrawn meanwhile is simply absent. */
+export async function getLiveReleaseBodies(email: string, token: string, ids: number[]): Promise<Map<number, { body: string; name: string; title: string; sha256: string }>> {
+  ucSkillsDbStats.transactions++
+  const out = new Map<number, { body: string; name: string; title: string; sha256: string }>()
+  if (!ids.length) return out
+  const r = (await withTx(email, token, (c: DbClient) => c.query(`SELECT id, name, title, body, sha256 FROM uc_skill_releases WHERE id = ANY($1::bigint[]) AND status IN ('released', 'changed')`, [ids]), {})) as any
+  for (const x of r.rows) out.set(Number(x.id), { body: x.body, name: x.name, title: x.title, sha256: x.sha256 })
+  return out
+}
+
+/** Sets the caller's default mode for a live release. False when the release is not live (nothing is written). */
+export async function setUserSkillMode(email: string, token: string, releaseId: number, mode: SkillMode): Promise<boolean> {
+  return withTx(email, token, async (c: DbClient) => {
+    const live = await c.query(`SELECT 1 FROM uc_skill_releases WHERE id = $1 AND status IN ('released', 'changed')`, [releaseId])
+    if (!live.rows.length) return false
+    await c.query(
+      `INSERT INTO user_skill_prefs (user_email, release_id, mode, updated_at) VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (user_email, release_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = NOW()`,
+      [email, releaseId, mode]
+    )
+    return true
+  }, {}) as Promise<boolean>
+}

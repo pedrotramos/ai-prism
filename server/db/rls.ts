@@ -37,6 +37,7 @@
 //            agents and writes run bookkeeping; a BEFORE trigger (aip_agents_guard) enforces
 //            the approval rules for every writer. Also aiau_sched_insert on admin_audit.
 //
+//   ucprefs (0028, SK2) user_skill_prefs: direct (own rows only); chat_sessions.skill_modes rides on the chat's own policies.
 //   ucskills (0025, SK1) uc_skill_releases: global read, write with the admin flag; the pinned text of each released UC skill.
 //
 // schema_migrations has no RLS (no user data; the app role can only SELECT it).
@@ -90,6 +91,9 @@ export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
 // reads, a write needs the admin flag (the 0007 app_settings shape).
 export const RLS_0025_TABLES = Object.freeze(['uc_skill_releases'])
 
+// created with its policy by 0028_uc_skill_prefs (SK2): each user's mode per released UC skill. Direct family: own rows only.
+export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -99,4 +103,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
   ...RLS_0025_TABLES,
+  ...RLS_0028_TABLES,
 ])

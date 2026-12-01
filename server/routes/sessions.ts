@@ -1,5 +1,6 @@
 // Chat sessions: list, semantic search, keep-alive, one session (with its busy
 // state), messages, compaction, update and delete.
+import { parseSkillModes } from '../ucSkills/modes.ts'
 import { cleanStoredBlocks } from '../sanitizeDsHtml.ts'
 import { authed } from './authed.ts'
 import type { Express } from 'express'
@@ -154,6 +155,12 @@ export default function registerSessionRoutes(app: Express) {
       if (typeof req.body.model === 'string') fields.model = req.body.model
       if (typeof req.body.system_prompt === 'string') fields.system_prompt = req.body.system_prompt
       if (Array.isArray(req.body.enabled_tools)) fields.enabled_tools = req.body.enabled_tools
+      // the chat's override of the released UC skills' modes (SK2): { "<release id>": auto | manual | off }; the owner's chat only
+      if (req.body.skillModes !== undefined) {
+        const modes = parseSkillModes(req.body.skillModes)
+        if (!modes) return res.status(400).json({ error: 'invalid_skill_modes', code: 'invalid_skill_modes' })
+        fields.skill_modes = modes
+      }
       await updateSession(authed(req).email, authed(req).token, (req.params.id as string), fields)
       res.json({ ok: true })
     } catch (e) {

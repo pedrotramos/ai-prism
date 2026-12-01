@@ -32,7 +32,7 @@ test('effectiveMode: a skill whose frontmatter says disable-model-invocation nev
 test('parseSkillModes: a map of release id to mode, nothing else', () => {
   assert.deepEqual(parseSkillModes({ '12': 'auto', '7': 'off' }), { '12': 'auto', '7': 'off' })
   assert.deepEqual(parseSkillModes({}), {})
-  for (const bad of [null, [], 'auto', 5, { x: 'auto' }, { '1': 'always' }, { '1': 1 }, { '-1': 'auto' }, { '1.5': 'auto' }, { '__proto__': 'auto' }]) {
+  for (const bad of [null, [], 'auto', 5, { x: 'auto' }, { '1': 'always' }, { '1': 1 }, { '-1': 'auto' }, { '1.5': 'auto' }, JSON.parse('{"__proto__":"auto"}')]) {
     assert.equal(parseSkillModes(bad), null, JSON.stringify(bad))
   }
   const many = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [String(i + 1), 'auto']))
