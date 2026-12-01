@@ -20,6 +20,14 @@ type Id = unknown
 export async function sessionDataSources(c: DbClient, userEmail: Ident, sessionId: Id): Promise<DataSource[] | null> {
   const own = await c.query(`SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${ownSessionSql('s', '$2')}`, [sessionId, userEmail])
   if (!own.rows.length) return null
+  return dataSourcesOfSession(c, sessionId)
+}
+
+/**
+ * The data sources of a chat the caller has ALREADY been authorized to share (the share routes check the owner, or a project manager
+ * of a project chat, before calling this). Same reading as sessionDataSources, without its creator-only check.
+ */
+export async function dataSourcesOfSession(c: DbClient, sessionId: Id): Promise<DataSource[]> {
   // EVERY variant, not only the active one: the version carousel sends each sibling (with its tool calls) to whoever reads the
   // chat, so data fetched in a regenerated-away variant is exposed too and must be disclosed (C5). A slot (variant_group) is ONE
   // answer: its variants are merged before counting, so a source counts once per slot, not once per row.

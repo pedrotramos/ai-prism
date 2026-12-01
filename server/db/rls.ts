@@ -79,7 +79,7 @@ export const RLS_0007_TABLES = Object.freeze([...RLS_SETTINGS_TABLES, ...RLS_AUD
 export const RLS_PROJECT_TABLES = Object.freeze(['projects', 'project_members', 'project_files'])
 export const RLS_0005_TABLES = RLS_PROJECT_TABLES
 // RLS on (ENABLE) but not FORCE: see 'project' above
-export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members'])
+export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members', 'shares', 'share_recipients'])
 // created with their policies by 0006_user_memories (direct family: own rows only)
 export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_state'])
 
@@ -90,6 +90,10 @@ export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
 // reads, a write needs the admin flag (the 0007 app_settings shape).
 export const RLS_0025_TABLES = Object.freeze(['uc_skill_releases'])
 
+// created with their policies, functions and triggers by 0027_shares (ui-polish-r3 SH5). ENABLE without FORCE, like project_members: the
+// definer functions of the share set read them as their owner (see RLS_NOT_FORCED_TABLES)
+export const RLS_0027_TABLES = Object.freeze(['shares', 'share_recipients'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -99,4 +103,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
   ...RLS_0025_TABLES,
+  ...RLS_0027_TABLES,
 ])

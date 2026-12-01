@@ -466,6 +466,8 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0020_sharing_hardening.up.sql'), 'utf8'))
     // and 0026 its aipa_artifact_audit_insert (the artifact.delete row of a user's own delete)
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0026_artifact_audit.up.sql'), 'utf8'))
+    // and 0027 its aipa_share_audit_insert
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await state(), before, 'running the up body twice changes nothing')
 

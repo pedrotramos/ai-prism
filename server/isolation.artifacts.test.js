@@ -576,3 +576,40 @@ test('QA audit: app-role SQL cannot directly insert a delete event or execute it
   })
   assert.equal(functionCall, '42501', 'an app SQL caller cannot invoke the trigger function')
 })
+
+// ---- SH5 (0027_shares) composed with 0026: a COMMITTED delete (QA sh5-r1, adapted to the final audit design of #215) ----------------
+// The deletes above roll back (asIdentity); this one commits, as the app role, with the marker the DELETE route sets. It proves the two
+// AFTER DELETE triggers compose (0026's artifact.delete audit written by the database, 0027's cleanup of the shares that point at the
+// artifact) and that 0027 left 0026's gates alone: another member's deck in the creator's project chat.
+test('SH5 integration: a COMMITTED delete by the chat owner of another member\'s artifact writes ONE trigger audit row (actor from app.user_email) and removes its shares', { skip: SKIP }, async () => {
+  const s = await session(ALICE, 'sh5 composition chat', { project: fx.p })
+  const d = await deck(BOB, s, 'bob deck with shares', '2026-11-29T12:00:00Z')
+  const sibling = await deck(BOB, s, 'bob sibling deck', '2026-11-29T12:01:00Z')
+  const mkShare = async (mode, artifactId, token) =>
+    String((await q(`INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, snapshot)
+                     VALUES ($1, $2, 'artifact', $3, 'deck', $4, 't', $5, now() + interval '7 days', $6::jsonb) RETURNING id`, [token, mode, s, artifactId, ALICE, mode === 'snapshot' ? '{"v":1}' : null]))[0].id)
+  const snap = await mkShare('snapshot', d, 'S5composeSnapshot0001'.slice(0, 22).padEnd(22, 'x'))
+  const live = await mkShare('live', d, 'S5composeLive0000002'.slice(0, 22).padEnd(22, 'y'))
+  const keep = await mkShare('snapshot', sibling, 'S5composeKeep0000003'.slice(0, 22).padEnd(22, 'z'))
+  const before = Number((await q(`SELECT count(*) AS n FROM admin_audit WHERE action = 'artifact.delete'`))[0].n)
+  // not the chat owner: nothing is deleted, nothing audited, the shares stay (committed attempt)
+  await app.query('BEGIN')
+  await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true), set_config('app.user_groups', '[]', true), set_config('app.artifact_audit_actor', 'api', true)`, [BOB])
+  assert.equal((await app.query(`DELETE FROM chat_decks WHERE id = $1`, [d])).rowCount, 0, 'the author, but the chat is Alice\'s')
+  await app.query('COMMIT')
+  assert.ok(await exists('chat_decks', d))
+  assert.equal(Number((await q(`SELECT count(*) AS n FROM shares WHERE id = ANY($1)`, [[snap, live]]))[0].n), 2)
+  // the chat owner, committed
+  await app.query('BEGIN')
+  await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true), set_config('app.user_groups', '[]', true), set_config('app.artifact_audit_actor', 'api', true)`, [ALICE])
+  assert.equal((await app.query(`DELETE FROM chat_decks WHERE id = $1`, [d])).rowCount, 1, 'the owner of the chat deletes another member\'s deck')
+  await app.query('COMMIT')
+  assert.equal(await exists('chat_decks', d), false)
+  const audit = await q(`SELECT actor_hash, details FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${d}`])
+  assert.equal(audit.length, 1, 'ONE row, written by 0026\'s trigger')
+  assert.equal(audit[0].actor_hash, createHash('sha256').update(ALICE.toLowerCase()).digest('hex').slice(0, 12), 'the actor is derived from app.user_email')
+  assert.deepEqual(audit[0].details, {})
+  assert.equal(Number((await q(`SELECT count(*) AS n FROM admin_audit WHERE action = 'artifact.delete'`))[0].n), before + 1)
+  assert.deepEqual((await q(`SELECT id::text FROM shares WHERE id = ANY($1) ORDER BY id`, [[snap, live, keep]])).map((r) => r.id), [keep], '0027 removed both shares of the deleted deck and only those')
+  await q(`DELETE FROM chat_sessions WHERE id = $1`, [s])
+})
