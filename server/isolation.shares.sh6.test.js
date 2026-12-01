@@ -209,6 +209,17 @@ test('F3: nobody else revokes it: a stranger, the recipient, and the owner of an
   await asIdentity(OWNER, async (c) => assert.equal((await c.query(`UPDATE shares SET revoked_at = now() WHERE id = $1`, [fx.byStranger])).rowCount, 0, 'another user’s chat'))
 })
 
+test('F3 audit: the source owner cannot forge a non-revoke event for the manager’s share', { skip: SKIP }, async () => {
+  await assert.rejects(
+    asIdentity(OWNER, async (c) => {
+      await c.query(
+        `INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('probe', 'share.create', $1, '{}'::jsonb)`,
+        [`share:${fx.byPm}`]
+      )
+    })
+  )
+})
+
 test('the share’s own creator still changes the expiry (the guard only narrows a non-creator)', { skip: SKIP }, async () => {
   await asIdentity(PM, async (c) => {
     assert.equal((await c.query(`UPDATE shares SET expires_at = now() + interval '10 days' WHERE id = $1`, [fx.byPm])).rowCount, 1)

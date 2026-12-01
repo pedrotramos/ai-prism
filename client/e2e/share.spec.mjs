@@ -208,6 +208,24 @@ test('the manage panel: people, add, remove, expiry, revoke; no last-access', as
   await ctx.close()
 })
 
+test('adding a recipient performs one roster refresh', async ({ browser, baseURL }) => {
+  const server = makeServer({ existing: [SUMMARY()] })
+  const { ctx, page } = await open(browser, baseURL, server)
+  await openDialog(page)
+  const d = dialog(page)
+  await d.getByRole('tab', { name: /Shared/ }).click()
+  const row = d.getByRole('listitem').filter({ hasText: 'Revenue by region' })
+  await row.getByRole('button', { name: /Show people/ }).click()
+  await expect(row.getByText('ana.lima@example.com')).toBeVisible()
+  const recipientReads = () => server.calls.filter((call) => call === `GET ${TOKEN}/recipients`).length
+  const before = recipientReads()
+  await row.getByRole('textbox', { name: 'Add people or groups' }).fill('bob@example.com')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(row.getByText('bob@example.com')).toBeVisible()
+  await expect.poll(() => recipientReads() - before).toBe(1)
+  await ctx.close()
+})
+
 test('a chat owner who did not make the snapshot can only revoke it', async ({ browser, baseURL }) => {
   const server = makeServer({ existing: [SUMMARY({ sourceOwnerOnly: true, owner: 'manager@example.com' })] })
   const { ctx, page } = await open(browser, baseURL, server)
