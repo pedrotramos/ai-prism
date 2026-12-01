@@ -530,7 +530,9 @@ test('list: out (mine) and in (shared with me), newest first, with a cursor and 
   const second = await call('GET', `/api/shares?direction=out&limit=2&cursor=${encodeURIComponent(first.body.nextCursor)}`, lister)
   assert.deepEqual(second.body.items.map((x) => x.token), [tokens[0]])
   assert.equal(second.body.nextCursor, null)
-  assert.deepEqual(Object.keys(first.body.items[0]).sort(), ['createdAt', 'expiresAt', 'kind', 'lastViewedAt', 'mode', 'myRole', 'owner', 'recipients', 'revokedAt', 'sourceOwnerOnly', 'title', 'token'])
+  assert.deepEqual(Object.keys(first.body.items[0]).sort(), ['artifact', 'createdAt', 'expiresAt', 'kind', 'lastViewedAt', 'mode', 'myRole', 'owner', 'recipients', 'revokedAt', 'sessionId', 'sourceOwnerOnly', 'title', 'token'])
+  // SH8: what a share points at (the app opens it, and a live manager finds the shares of the chat she manages)
+  assert.deepEqual([first.body.items[0].sessionId, first.body.items[0].artifact], [chat.s, null])
   assert.equal(first.body.items[0].recipients, 2)
   assert.equal(first.body.items[0].myRole, 'owner')
   assertNoServerSide(first, 'GET /api/shares (out)')
@@ -539,6 +541,7 @@ test('list: out (mine) and in (shared with me), newest first, with a cursor and 
   assert.ok(tokens.every((t) => inbox.body.items.some((x) => x.token === t)))
   assert.ok(inbox.body.items.every((x) => x.myRole === 'view' && x.owner !== BOB))
   assert.deepEqual((await call('GET', '/api/shares?direction=out', OUTSIDER)).body.items, [])
+  assert.deepEqual((await call('GET', '/api/shares?direction=in', OUTSIDER)).body.items, [], 'SH8 IDOR: a stranger sees no row, so no session id of somebody else\'s chat')
   assert.equal((await call('GET', '/api/shares?direction=sideways', BOB)).status, 400)
   assert.equal((await call('GET', '/api/shares?direction=out&cursor=garbage', BOB)).status, 400)
 })
@@ -687,6 +690,22 @@ test('preview: the data sources with their acknowledgment keys, the payload flag
   assert.equal(art.body.dataSources.length, 1)
   assert.equal((await call('GET', `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`, OUTSIDER)).status, 404)
   assert.equal((await call('GET', `/api/shares/preview?sessionId=${chat.s}`, OWNER)).status, 200, 'the SH1 call (no mode) still works')
+})
+
+test('preview (SH8): carries the admin policy the dialog needs: live only while its switch is on, and the highest role; a stranger still gets the 404, never the policy', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  const url = `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`
+  try {
+    await setSharing({ live: 'off', maxRole: 'manage' })
+    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: false, maxRole: 'manage' })
+    await setSharing({ live: 'on', maxRole: 'edit' })
+    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: true, maxRole: 'edit' })
+    const stranger = await call('GET', url, OUTSIDER)
+    assert.equal(stranger.status, 404)
+    assert.ok(!('policy' in (stranger.body || {})), 'a stranger learns nothing')
+  } finally {
+    await setSharing({})
+  }
 })
 
 test('audit: counts and kinds only (never an address or content); a view is recorded once per recipient, share and day; denials are rate-limited', { skip: SKIP }, async () => {

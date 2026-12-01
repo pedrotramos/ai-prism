@@ -762,19 +762,8 @@ export default function Sidebar({
                 </div>
               )
             })}
-          {!sessionsLoading &&
-            groups.map((grp) => (
-              <div key={grp.key} role="group" aria-labelledby={`sg-${grp.key}`}>
-                <h2 id={`sg-${grp.key}`} className="px-3 pt-1 pb-1 text-caption font-medium text-[var(--faint)]">
-                  {t(grp.key)}
-                </h2>
-                <ul>
-                  {grp.items.map(renderRow)}
-                </ul>
-              </div>
-            ))}
-          {/* SH8: what other people shared with me, live and snapshot, never mixed with my own chats */}
-          {received.length > 0 && (
+          {/* SH8: what other people shared with me, live and snapshot, never mixed with my own chats; above the dated list so it is found without scrolling */}
+          {!sessionsLoading && received.length > 0 && (
             <section aria-labelledby="sg-shared" data-testid="sidebar-shared-with-me">
               <h2 id="sg-shared" className="px-3 pt-1 pb-1 text-caption font-medium text-[var(--faint)]">
                 {t('sidebar.sharedWithMe')}
@@ -805,6 +794,17 @@ export default function Sidebar({
               </ul>
             </section>
           )}
+          {!sessionsLoading &&
+            groups.map((grp) => (
+              <div key={grp.key} role="group" aria-labelledby={`sg-${grp.key}`}>
+                <h2 id={`sg-${grp.key}`} className="px-3 pt-1 pb-1 text-caption font-medium text-[var(--faint)]">
+                  {t(grp.key)}
+                </h2>
+                <ul>
+                  {grp.items.map(renderRow)}
+                </ul>
+              </div>
+            ))}
         </nav>
 
         {/* last: this month's spend, then the account, theme and Settings, bottom-left */}

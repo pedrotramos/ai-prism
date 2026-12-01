@@ -291,12 +291,15 @@ describe('turn sources', { skip: SKIP }, () => {
 
   test('SH2: the context a Genie conversation was seeded with is persisted as arguments.contextSeed, identically on chat, regenerate and continue', async () => {
     const saved = turn.turnDeps.invokeTool
-    turn.turnDeps.invokeTool = (async () => ({ resultText: 'ok', chartCandidates: [], contextSeed: `escopo vendas Sul ${RUN}` })) as never
+    turn.turnDeps.invokeTool = (async () => ({ resultText: 'ok', chartCandidates: [], contextSeed: `escopo vendas Sul ${RUN}`, contextSeedSource: 'aux', contextSeedChars: 1180 })) as never
     try {
       const { persisted } = await threeRoutes(`[fake:tool] consulte seed-${RUN}`, { enabledTools: [GENIE_REF] })
       for (const m of persisted) {
         const call = m.tool_calls?.[0]
         assert.equal(call?.args?.contextSeed, `escopo vendas Sul ${RUN}`, 'on the author\'s own tool call')
+        // SH8: the size and the source ride with it, for the chip on the Genie step
+        assert.equal(call?.args?.contextSeedSource, 'aux')
+        assert.equal(call?.args?.contextSeedChars, 1180)
       }
     } finally {
       turn.turnDeps.invokeTool = saved

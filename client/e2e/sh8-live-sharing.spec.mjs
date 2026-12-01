@@ -245,6 +245,7 @@ test('the sidebar lists what was shared with me, live and snapshot, apart from m
   await expect(section.getByRole('button', { name: /Churn deep dive/ })).toBeVisible()
   await expect(section.getByRole('button', { name: /Board pack frozen/ })).toBeVisible()
   await expect(section.getByText('Live').first()).toBeVisible()
+  await page.waitForTimeout(600) // the welcome screen's fade-in
   await shot(page, 'sidebar-shared-with-me-desktop-dark')
   await section.getByRole('button', { name: /Churn deep dive/ }).click()
   await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
@@ -337,6 +338,31 @@ test('changing the scope never paints the empty state of the new scope before it
   // the delayed answer is 700 ms; the empty copy must not show up before it (a frame is ~16 ms)
   expect(gap).toBeGreaterThan(500)
   await ctx.close()
+})
+
+test('evidence: the live chat of a recipient and the live dialog in dark and light, desktop and mobile', async ({ browser, baseURL }) => {
+  for (const [name, variant] of [['dark-desktop', DESKTOP], ['dark-mobile', MOBILE], ['light-desktop', LIGHT], ['light-mobile', { theme: 'light', mobile: true }]]) {
+    const session = sessionServer({ share: { mode: 'live', myRole: 'edit', owner: OWNER }, busy: { since: new Date().toISOString(), by: 'bruno@example.com' } })
+    const server = shareServer()
+    const { ctx, page } = await openChat(browser, variant, async (p) => {
+      await session.install(p)
+      await server.install(p)
+    })
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    await expect(page.locator('[data-live-chip]')).toBeVisible()
+    await shot(page, `evidence-live-chat-edit-${name}`)
+    await ctx.close()
+    const owner = sessionServer({ share: { mode: 'live', myRole: 'owner', recipients: 2 } })
+    const o = await openChat(browser, variant, async (p) => {
+      await owner.install(p)
+      await server.install(p)
+    })
+    await SCREENS['chat-rich'](o.page, baseURL, ids)
+    await o.page.locator('[data-topbar-share]').click()
+    await o.page.getByRole('dialog', { name: 'Share this chat' }).getByRole('radio', { name: 'Live' }).check()
+    await shot(o.page, `evidence-live-dialog-${name}`)
+    await o.ctx.close()
+  }
 })
 
 test('light theme: the live chat chip and the read-only composer keep their contrast', async ({ browser, baseURL }) => {

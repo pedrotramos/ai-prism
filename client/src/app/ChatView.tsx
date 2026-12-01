@@ -422,7 +422,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                           onOpenDeck={studios.openDeck as (id: unknown) => void}
                           onOpenSpreadsheet={studios.openSpreadsheet as (id: unknown) => void}
                           onOpenDocument={studios.openDocument as (id: unknown) => void}
-                          isLatest={i === messages.length - 1 && !streaming}
+                          // a questions block answers by rewriting history (manage and up in a live chat): below it, it reads as answered text
+                          isLatest={i === messages.length - 1 && !streaming && access.rewrite}
                           onSubmitAnswers={access.rewrite ? turn.submitQuestionAnswers : undefined}
                         />
                       </ErrorBoundary>
