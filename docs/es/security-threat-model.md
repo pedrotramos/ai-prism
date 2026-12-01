@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=f152e8dbdceeeff4c1061cac8b152fe4a7c7c728 status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=236e50d57fb6c80d2894842c65db1accc18ee4d1 status=current -->
 # Modelo de amenazas de AI Prism
 
 [English](../security-threat-model.md) · [Português (Brasil)](../pt-BR/security-threat-model.md) · **Español**
@@ -107,7 +107,7 @@ flowchart LR
   - Residuos: el `actor_hash` no puede comprobarlo la base de datos (es un HMAC con clave de la app; la app es la única escritora), así que un miembro aún podría escribir una fila para su propio proyecto con un actor inventado; la lectura de la traza de auditoría por el admin no cambia; el respaldo `unverified` acepta un principal desconocido cuando el workspace no deja a quien llama filtrar SCIM; el bloqueo de turno en proceso no cambia.
 - Pruebas: `server/isolation.projects.test.js` (SQL directo como el rol de la app, sin código de la app) y la matriz de permisos en `tests/routes/projects.test.mjs`.
 
-**TB10 en detalle.** Compartir abre una segunda frontera entre usuarios, además de los proyectos: una persona lee lo que otra obtuvo con su propio token, sin ser miembro de nada. Hay dos modos en la base (migración 0027); hoy solo es alcanzable la copia (snapshot).
+**TB10 en detalle.** Compartir abre una segunda frontera entre usuarios, además de los proyectos: una persona lee lo que otra obtuvo con su propio token, sin ser miembro de nada. Hay dos modos en la base (migraciones 0027 y 0030): la copia (snapshot) y el compartido en vivo, que solo es alcanzable cuando un admin activa `sharing.live`. En el modo en vivo cada rank (view, edit, manage) lo impone la base (las políticas por rank, la lista de columnas de `aipj_session_guard`, `sharing.maxRole`) y de nuevo cada ruta (`server/routeClassification.ts` las lista); el turno, las herramientas y las ediciones con IA de quien recibe corren con su token y caen en sus propias filas de costo, y los resultados crudos de las herramientas de los turnos de otras personas siguen siendo solo del autor.
 
 - *Desclasificación.* Un snapshot lleva las respuestas, tablas, gráficos y artefactos de una conversación. Unity Catalog audita solo la consulta de quien comparte, así que compartir desclasifica esos datos para cada destinatario. Ningún mecanismo lo impide y a la vez permite compartir; los controles son consentimiento, minimización, alcance, trazabilidad y un interruptor general.
 - *Consentimiento.* `GET /api/shares/preview` lista las fuentes de datos (tipo, nombre y conteo, nunca filas), cada una con una clave `tipo:etiqueta`. `POST /api/shares` exige que `acknowledgedSources` sea exactamente esas claves, o responde 400 `sources_changed` con la lista actual.

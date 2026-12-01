@@ -242,7 +242,7 @@ function ledgerSessionFor(path) {
 test('ledger: compact/continue/regenerate na sessão de outra pessoa não carregam o session_id dela', { skip }, async () => {
   const { sid, assistantId } = await aliceThread()
   const cases = [
-    [`/api/sessions/${sid}/compact`, [409]],
+    [`/api/sessions/${sid}/compact`, [404]], // SH7: a chat she cannot see is a plain 404 (it was 409 nothing_to_compact)
     [`/api/sessions/${sid}/continue`, [404]],
     [`/api/sessions/${sid}/messages/${assistantId}/regenerate`, [404]],
   ]

@@ -184,6 +184,10 @@ test('0020 up and down are idempotent', { skip: SKIP }, async () => {
     // 0027 (shares) is newer and its policies read chat_genie_conversations.user_email: the runner would revert it first, so do the same
     const up26 = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
     const down26 = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.down.sql'), 'utf8')
+    // 0030 (live sharing) sits on 0027's functions: it goes first and comes back last
+    const up30 = fs.readFileSync(path.join(MIGRATIONS, '0030_live_sharing.up.sql'), 'utf8')
+    const down30 = fs.readFileSync(path.join(MIGRATIONS, '0030_live_sharing.down.sql'), 'utf8')
+    await h.raw.query(down30)
     await h.raw.query(down26)
     const before = await snapshot(h.raw)
     await h.raw.query(up)
@@ -193,6 +197,7 @@ test('0020 up and down are idempotent', { skip: SKIP }, async () => {
     await h.raw.query(up)
     assert.deepEqual(await snapshot(h.raw), before)
     await h.raw.query(up26)
+    await h.raw.query(up30)
   } finally {
     await h.close()
   }

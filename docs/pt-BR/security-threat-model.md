@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=f152e8dbdceeeff4c1061cac8b152fe4a7c7c728 status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=236e50d57fb6c80d2894842c65db1accc18ee4d1 status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -165,7 +165,7 @@ por outra pessoa. Projetos abrem a primeira fronteira entre usuários:
 - Provas: `server/isolation.projects.test.js` (SQL cru como o papel do app, sem
   código do app) e a matriz de permissões em `tests/routes/projects.test.mjs`.
 
-**TB10 em detalhe.** Um compartilhamento abre uma segunda fronteira entre usuários, além dos projetos: uma pessoa lê o que outra buscou com o próprio token, sem ser membro de nada. Há dois modos no banco (migração 0027); só a cópia (snapshot) é alcançável hoje.
+**TB10 em detalhe.** Um compartilhamento abre uma segunda fronteira entre usuários, além dos projetos: uma pessoa lê o que outra buscou com o próprio token, sem ser membro de nada. Há dois modos no banco (migrações 0027 e 0030): a cópia (snapshot) e o compartilhamento ao vivo, que só é alcançável quando um admin liga `sharing.live`. No modo ao vivo cada rank (view, edit, manage) é imposto pelo banco (as políticas por rank, a lista de colunas do `aipj_session_guard`, `sharing.maxRole`) e de novo por cada rota (`server/routeClassification.ts` as lista); o turno, as ferramentas e as edições com IA de quem recebe rodam com o token dela e caem nas linhas de custo dela, e os resultados brutos das ferramentas dos turnos de outras pessoas continuam só do autor.
 
 - *Desclassificação.* Um snapshot leva as respostas, tabelas, gráficos e artefatos de uma conversa. O Unity Catalog audita só a consulta de quem compartilha, então compartilhar desclassifica esses dados para cada destinatário. Nenhum mecanismo impede isso e ainda permite compartilhar; os controles são consentimento, minimização, escopo, rastreabilidade e uma chave geral.
 - *Consentimento.* `GET /api/shares/preview` lista as fontes de dados (tipo, nome e contagem, nunca linhas), cada uma com uma chave `tipo:rótulo`. `POST /api/shares` exige que `acknowledgedSources` seja exatamente essas chaves, ou responde 400 `sources_changed` com a lista atual.
