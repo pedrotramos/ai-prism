@@ -17,47 +17,59 @@ export interface UcSkillsState {
   setMode: (id: number, mode: UcMode | null) => Promise<boolean>
 }
 
+interface Loaded {
+  /** the chat the list was loaded for (null: a chat that does not exist yet) */
+  sid: string | null
+  base: UcSkillEntry[]
+  modes: Record<string, UcMode>
+}
+const NOT_LOADED: Loaded = { sid: null, base: [], modes: {} }
+
 export function useUcSkills(sessionId: string | number | null | undefined): UcSkillsState {
-  const [base, setBase] = useState<UcSkillEntry[]>([])
-  const [modes, setModes] = useState<Record<string, UcMode>>({})
-  const seq = useRef(0)
   const sid = sessionId == null ? null : String(sessionId)
+  // one state object that remembers WHICH chat it belongs to: a list or an override map loaded for another chat is "not loaded for
+  // this chat" and reads as no UC skills and no modes, never the previous chat's (a switch must not leak them into the "/" menu or
+  // into the first message of the new chat)
+  const [state, setState] = useState<{ sid: string | null; loaded: boolean; base: UcSkillEntry[]; modes: Record<string, UcMode> }>({ ...NOT_LOADED, loaded: false })
+  const seq = useRef(0)
+  const current = state.loaded && state.sid === sid ? state : { ...NOT_LOADED, loaded: false }
 
   useEffect(() => {
-    const mine = ++seq.current
+    const mine = ++seq.current // a response for an earlier chat finds a newer number and is dropped
     getJSON<{ uc?: UcSkillEntry[] }>(`/api/skills${sid ? `?sessionId=${encodeURIComponent(sid)}` : ''}`).then(
       (r) => {
         if (mine !== seq.current) return
         const uc = r.uc || []
-        setBase(uc)
-        setModes(Object.fromEntries(uc.filter((s) => s.sessionMode).map((s) => [String(s.id), s.sessionMode as UcMode])))
+        setState({ sid, loaded: true, base: uc, modes: Object.fromEntries(uc.filter((s) => s.sessionMode).map((s) => [String(s.id), s.sessionMode as UcMode])) })
       },
       () => {
-        if (mine === seq.current) setBase([])
+        if (mine === seq.current) setState({ sid, loaded: true, base: [], modes: {} })
       }
     )
   }, [sid])
 
-  const list = useMemo(() => applySessionModes(base, modes), [base, modes])
+  const list = useMemo(() => applySessionModes(current.base, current.modes), [current.base, current.modes])
 
   const setMode = useCallback(
     async (id: number, mode: UcMode | null): Promise<boolean> => {
-      const prev = modes
-      const next = { ...modes }
+      if (!(state.loaded && state.sid === sid)) return false // not loaded for this chat: nothing to change yet
+      const prev = state.modes
+      const next = { ...prev }
       if (mode) next[String(id)] = mode
       else delete next[String(id)]
-      setModes(next)
+      const put = (modes: Record<string, UcMode>) => setState((st) => (st.sid === sid && st.loaded ? { ...st, modes } : st))
+      put(next)
       if (!sid) return true // a chat that does not exist yet: it travels with the first message
       try {
         await patchJSON(`/api/sessions/${encodeURIComponent(sid)}`, { skillModes: next })
         return true
       } catch {
-        setModes(prev)
+        put(prev)
         return false
       }
     },
-    [modes, sid]
+    [state, sid]
   )
 
-  return { list, modes, any: base.length > 0, setMode }
+  return { list, modes: current.modes, any: current.base.length > 0, setMode }
 }

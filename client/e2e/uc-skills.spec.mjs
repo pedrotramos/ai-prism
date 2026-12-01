@@ -196,6 +196,8 @@ test('a new chat does not send the previous chat’s skill overrides while its l
     await expect.poll(() => page.evaluate(() => window.__ucSkillsFirstPayload ?? null)).not.toBeNull()
     const payload = await page.evaluate(() => window.__ucSkillsFirstPayload)
     expect(payload).not.toHaveProperty('skillModes')
+    // the fixture server has no /api/chat turn to finish: stop it so the composer (and its picker) is enabled again
+    await page.locator('button[title="Stop"]').click()
 
     releaseNewList()
     await page.getByRole('button', { name: 'Unity Catalog skills in this chat' }).click()
