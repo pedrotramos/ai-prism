@@ -24,10 +24,10 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-connections.md` | `5a5beb9` | [current](pt-BR/mcp-connections.md) | [machine](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/onboarding-deployment.md` | `d631bff` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `f287c31` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/operations.md` | `2be26dc` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `9f9e7b2` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-threat-model.md` | `0ec15e1` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/tags.md` | `3df825e` | [current](pt-BR/tags.md) | [machine](es/tags.md) (English changed) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |
 | `docs/user-guide.md` | `0d1e424` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |

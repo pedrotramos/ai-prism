@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=f287c31c0ebf53d32afae4b9b2ca493407d06f0c status=current -->
+<!-- i18n: source=docs/operations.md source-hash=2be26dc2aae94deaef0f1e5679dde4937380470a status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -608,6 +608,8 @@ mientras se construye**: segundos al volumen actual. Si el registro es grande, d
 tranquila. El rollback es `node scripts/migrate.mjs down --to 0009`: elimina la política y el índice y no
 toca los datos. Solo `server/db/adminUsage.ts` lee el registro con la flag de admin, y devuelve agregados.
 
+**`0026_artifact_audit` (pestaña Artefactos).** El dueño de un artefacto es quien creó el chat de origen, sea quien sea el autor. Añade `aips_session_owner_delete` (una política permisiva de DELETE en las cuatro tablas de artefactos, para que el creador del chat borre el artefacto de otro miembro) y `aips_owner_delete_gate` (su gemela RESTRICTIVA: solo el creador del chat borra, incluso con SQL del rol de la app; el borrado del propio chat se propaga en cascada igualmente), un trigger `AFTER DELETE` (`aipa_artifact_deleted`, SECURITY DEFINER, search_path fijo) que escribe la fila `artifact.delete` de `admin_audit` para un borrado que realmente ocurrió, en la misma transacción (destino `artifact:<tipo>:<id>`, sin detalles), y la política `aipa_artifact_audit_insert`, que solo admite esa fila desde dentro del trigger, de modo que el rol de la app no puede escribir una por su cuenta. El actor de la auditoría se deriva siempre de `app.user_email` con el hash sin clave; nada de lo que fije quien llama llega a él (la forma con clave `h2:` de otras filas de auditoría no se usa en este evento). Solo DDL, sin datos y sin bloqueo más allá de las políticas y los triggers. El rollback es `node scripts/migrate.mjs down --to <versión anterior>`: elimina el trigger, la función y las políticas, incluida la compuerta (después solo el autor borra un artefacto otra vez) y conserva las filas `artifact.delete` ya escritas (la tabla es solo de inserción).
+
 **`0020_sharing_hardening` (endurecimiento de los proyectos, D84).** Cambia la clave de `chat_genie_conversations` a
 (sesión, space, usuario), añade las columnas de seed y los índices de la pestaña de artefactos (`CREATE INDEX` simple: tardan
 segundos y bloquean brevemente las escrituras en esas cuatro tablas) y una política de INSERT en `admin_audit`
@@ -616,7 +618,7 @@ segundos y bloquean brevemente las escrituras en esas cuatro tablas) y una polí
 0020, solo el índice único por expresión; no añadas una), así que el `down` de la 0020 se niega mientras existan esas filas.
 
 El destino del rollback es 19 y deshace **todas** las migraciones aplicadas por encima de 19, de la más nueva a la más antigua, cada
-una en su propia transacción: no se detiene en la 0020. Hoy son `0024_ds_owner_edits_global`, `0021_artifact_concurrency` y
+una en su propia transacción: no se detiene en la 0020. Hoy son `0026_artifact_audit`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` y
 `0020_sharing_hardening`; en 2.0.0 incluye también cualquier migración posterior. La `0019_model_removed` y todo lo anterior se
 quedan. Las migraciones más nuevas se deshacen **antes** de que el runner llegue a la 0020, así que, si la 0020 se niega después,
 ya no están: comprueba la precondición antes y empieza el rollback solo cuando se cumpla.

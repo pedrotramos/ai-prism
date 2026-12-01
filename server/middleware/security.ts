@@ -242,6 +242,8 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/deck-templates/:id', 'default'),
   route('POST', '/api/deck-templates/:id/scope', 'default'),
   route('PUT', '/api/deck-templates/default', 'default'),
+  // the Artifacts tab (SH3): the owner's delete carries only the ids in the path
+  route('DELETE', '/api/artifacts/:kind/:id', 'default'),
   // studios
   route('PATCH', '/api/decks/:id', 'studioMedia'),
   route('POST', '/api/decks/:id/tweak', 'studioMedia'),

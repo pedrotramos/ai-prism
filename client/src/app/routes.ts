@@ -7,6 +7,7 @@
 //   #/chat/:id          one conversation
 //   #/history           all conversations
 //   #/costs             admin Costs page (billed cost from the system tables)
+//   #/artifacts         every deck, spreadsheet, document and image of the caller (Artifacts tab)
 //   #/agents            scheduled agents (only while the server says the feature is on)
 //   #/projects[/:id]    reserved: projects (parsed, not routed yet)
 //
@@ -18,6 +19,7 @@ export type Route =
   | { view: 'history' }
   | { view: 'costs' }
   | { view: 'agents' }
+  | { view: 'artifacts' }
   | { view: 'projects'; projectId: string | null }
 
 const NEW_CHAT: Readonly<Route> = Object.freeze({ view: 'chat', sessionId: null })
@@ -45,6 +47,7 @@ export function parseRoute(hash: string = ''): Route {
   if (head === 'history') return { view: 'history' }
   if (head === 'costs') return { view: 'costs' }
   if (head === 'agents') return { view: 'agents' }
+  if (head === 'artifacts') return { view: 'artifacts' }
   if (head === 'projects') return { view: 'projects', projectId: null }
   return { ...NEW_CHAT }
 }
@@ -58,6 +61,8 @@ export function routeHash(route: Readonly<Route> = NEW_CHAT): string {
       return '#/costs'
     case 'agents':
       return '#/agents'
+    case 'artifacts':
+      return '#/artifacts'
     case 'projects':
       return route.projectId ? `#/projects/${encodeURIComponent(route.projectId)}` : '#/projects'
     default:

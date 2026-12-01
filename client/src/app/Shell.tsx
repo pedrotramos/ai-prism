@@ -12,6 +12,8 @@ import AgentsPanel from '../components/agents/AgentsPanel.tsx'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
 import ProjectDetail from '../components/projects/ProjectDetail.tsx'
+import ArtifactsPage from '../components/artifacts/ArtifactsPage.tsx'
+import type { ArtifactsPageProps } from '../components/artifacts/ArtifactsPage.tsx'
 import MoveToProjectDialog from '../components/projects/MoveToProjectDialog.tsx'
 import { useIsOverlay } from '../components/studio/StudioChrome.tsx'
 import { useProjectsList } from '../components/projects/useProjectsList.ts'
@@ -249,6 +251,28 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
       sharing.current = false
     }
   }
+  // The Artifacts tab (SH3): "Open" goes to the artifact's chat, then its studio. Studios close when the chat changes
+  // (useStudios, on navKey), so the studio is requested here and opened once the chat is on screen, one tick after that
+  // commit (a child's effect runs before App's, which is where the studios are closed).
+  const [pendingStudio, setPendingStudio] = useState<{ sessionId: string; studio: { kind: 'deck' | 'sheet' | 'doc'; id: string }; at: number } | null>(null)
+  const openArtifact: ArtifactsPageProps['onOpen'] = async (plan) => {
+    closeDrawer()
+    const went = await s.openSession(plan.sessionId)
+    if (went && plan.studio) setPendingStudio({ sessionId: plan.sessionId, studio: plan.studio, at: Date.now() })
+  }
+  useEffect(() => {
+    if (!pendingStudio) return
+    if (Date.now() - pendingStudio.at > 15000) return setPendingStudio(null) // the chat never came up: drop the request
+    if (s.view !== 'chat' || s.loadingSession || String(s.currentId) !== pendingStudio.sessionId) return
+    const { studio } = pendingStudio
+    setPendingStudio(null)
+    setTimeout(() => {
+      if (studio.kind === 'deck') studios.openDeck(studio.id)
+      else if (studio.kind === 'sheet') studios.openSpreadsheet(studio.id)
+      else studios.openDocument(studio.id)
+    }, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStudio, s.view, s.loadingSession, s.currentId])
   const routeKey = `${s.view}:${s.currentId ?? ''}:${s.navKey}`
   return (
     <div className="flex h-full overflow-hidden [&>main]:bg-[var(--surface)]">
@@ -273,6 +297,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
         onOpenProjects={() => (closeDrawer(), s.openProjects())}
         projectsActive={s.view === 'projects'}
+        onOpenArtifacts={() => (closeDrawer(), s.openArtifacts())}
+        artifactsActive={s.view === 'artifacts'}
         onOpenProject={(id: number) => (closeDrawer(), s.openProjects(id as unknown as string))} // type-only: project ids reach the hook as given, never converted
         onNewChatInProject={(id: string | number) => (closeDrawer(), s.newChatInProject(id))}
         onProjectsChanged={refreshProjects as unknown as () => Promise<void>} // type-only: the caller only awaits it
@@ -303,6 +329,16 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         />
       ) : s.view === 'projects' ? (
         <ProjectsPage list={projects} onOpen={s.openProjects} onNewChat={s.newChatInProject} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} />
+      ) : s.view === 'artifacts' ? (
+        <ArtifactsPage
+          email={cfg.email}
+          projectNames={projectNames}
+          onOpen={openArtifact}
+          onNewChat={() => void s.newChat()}
+          onBack={s.closeHistory}
+          onOpenMenu={() => layout.setSidebarOpen(true)}
+          notify={toasts.pushToast}
+        />
       ) : s.view === 'agents' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}

@@ -1,5 +1,5 @@
 // Spanish UI catalog — projects: the Projects screens, the sidebar project groups and the shared-chat bar.
-// Namespaces owned by this file: projects.*.
+// Namespaces owned by this file: projects.*, artifacts.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/projects.ts'
 
@@ -161,6 +161,49 @@ const catalog: Record<keyof typeof en, string> = {
   'projects.newChatHere': 'Nueva conversación en este proyecto',
   'projects.members.avatars': 'Miembros: {names}',
   'projects.side.label': 'Ajustes del proyecto',
+  // the Artifacts tab (ui-polish-r3 SH3)
+  'artifacts.nav': 'Artefactos',
+  'artifacts.title': 'Artefactos',
+  'artifacts.intro': 'Todas las presentaciones, hojas de cálculo, documentos e imágenes de tus chats y proyectos, de las más recientes a las más antiguas.',
+  'artifacts.back': 'Volver al chat',
+  'artifacts.scope.label': 'Dónde',
+  'artifacts.scope.mine': 'Míos',
+  'artifacts.scope.projects': 'Proyectos',
+  'artifacts.kind.label': 'Tipo',
+  'artifacts.kind.all': 'Todos',
+  'artifacts.kind.deck': 'Presentaciones',
+  'artifacts.kind.spreadsheet': 'Hojas de cálculo',
+  'artifacts.kind.document': 'Documentos',
+  'artifacts.kind.image': 'Imágenes',
+  'artifacts.search.label': 'Buscar artefactos por título',
+  'artifacts.search.placeholder': 'Buscar por título',
+  'artifacts.loading': 'Cargando artefactos',
+  'artifacts.loadMore': 'Cargar más',
+  'artifacts.loadingMore': 'Cargando…',
+  'artifacts.count': 'Mostrando {n}',
+  'artifacts.empty': 'Aún no hay artefactos',
+  'artifacts.emptyHint': 'Las presentaciones, hojas de cálculo, documentos e imágenes que crees en un chat aparecen aquí.',
+  'artifacts.emptyFiltered': 'Ningún artefacto coincide con estos filtros.',
+  'artifacts.emptyProjects': 'Aún no hay artefactos en tus proyectos.',
+  'artifacts.newChat': 'Iniciar un chat',
+  'artifacts.delete': 'Borrar',
+  'artifacts.deleteAria': 'Borrar «{title}»',
+  'artifacts.confirm.title': '¿Borrar este artefacto?',
+  'artifacts.confirm.body': '«{title}» se borra para siempre y nadie podrá abrirlo de nuevo. El chat que lo creó se queda.',
+  'artifacts.confirm.cancel': 'Cancelar',
+  'artifacts.confirm.ok': 'Borrar',
+  'artifacts.deleting': 'Borrando…',
+  'artifacts.deleted': 'Artefacto borrado',
+  'artifacts.by': 'de {name}',
+  'artifacts.editedBy': 'editado por {name}',
+  'artifacts.inProject': 'En un proyecto',
+  'artifacts.untitled': 'Sin título',
+  'artifacts.error.list': 'No se pudieron cargar tus artefactos.',
+  'artifacts.error.delete': 'No se pudo borrar este artefacto. Inténtalo de nuevo.',
+  'artifacts.error.network': 'Sin conexión con el servidor. Revisa tu red e inténtalo de nuevo.',
+  'artifacts.error.notOwner': 'Solo quien creó el chat puede borrar este artefacto.',
+  'artifacts.error.gone': 'Este artefacto ya no existe.',
+  'artifacts.retry': 'Reintentar',
 }
 
 export default catalog
