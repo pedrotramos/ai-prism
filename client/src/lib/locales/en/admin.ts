@@ -1,5 +1,5 @@
 // English UI catalog — admin: organization admin tabs (admins, models, tools, MCP catalog, costs page).
-// Namespaces owned by this file: admins.*, models.*, toolsAdmin.*, mcpAdmin.*, ucSkills.*, costs.*, egress.*.
+// Namespaces owned by this file: admin.*, admins.*, models.*, toolsAdmin.*, mcpAdmin.*, ucSkills.*, costs.*, egress.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // tools admin
@@ -415,4 +415,20 @@ export default {
   'egress.rejected': 'The server did not accept: {list}',
   'egress.saveFailed': 'Could not save the list. Try again.',
   'egress.loadFailed': 'Could not load the allowed origins.',
+  'admin.shares.title': 'Shared items',
+  'admin.shares.hint': 'Metadata only, never the content. Revoking closes the share at once.',
+  'admin.shares.empty': 'No active shares.',
+  'admin.shares.meta': 'by {by} · {n} people · created {created} · expires {when}',
+  'admin.shares.revoke': 'Revoke',
+  'admin.shares.revokeAria': 'Revoke {what} shared by {by}',
+  'admin.shares.confirmTitle': 'Revoke this share?',
+  'admin.shares.confirmBody': 'The {what} shared by {by} stops opening for everyone at once. The owner is not notified.',
+  'admin.shares.loadMore': 'Load more',
+  'admin.shares.error': 'Could not load the shares.',
+  'admin.shares.retry': 'Try again',
+  'admin.shares.what.chat': 'Chat',
+  'admin.shares.what.deck': 'Deck',
+  'admin.shares.what.spreadsheet': 'Spreadsheet',
+  'admin.shares.what.document': 'Document',
+  'admin.shares.what.image': 'Image',
 }

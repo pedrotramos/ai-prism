@@ -6,7 +6,9 @@ import type { TFn } from '../../lib/tFn.ts'
 import { relativeTime } from '../../lib/date.ts'
 import { ConfirmDialog, ProjectDot, ghostBtn, iconBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
 import { artifactsApi } from './artifactsApi.ts'
-import { KINDS, SCOPES, canDelete, failureKey, openPlan } from './artifactsLogic.ts'
+import { KINDS, SCOPES, canDelete, canShare, deleteImpactUrl, failureKey, openPlan, shareBadge } from './artifactsLogic.ts'
+import ShareDialog from '../share/ShareDialog.tsx'
+import { shareApi } from '../share/shareApi.ts'
 import type { ApiFailure, ArtifactItem, ArtifactKind, ArtifactScope } from './artifactsLogic.ts'
 import { useArtifacts } from './useArtifacts.ts'
 
@@ -52,14 +54,20 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
   const [search, setSearch] = useState('')
   const list = useArtifacts(scope, kind, search)
   const [asking, setAsking] = useState<ArtifactItem | null>(null)
+  // how many chat snapshots hold the artifact being deleted (they keep it: arch review #7)
+  const [impact, setImpact] = useState(0)
+  const [sharing, setSharing] = useState<{ item: ArtifactItem; tab: 'new' | 'manage' } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<ApiFailure | null>(null)
   const filtered = kind != null || search.trim() !== ''
   const returnTo = useRef<HTMLElement | null>(null)
 
-  const askDelete = (item: ArtifactItem) => {
+  const askDelete = async (item: ArtifactItem) => {
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setDeleteError(null)
+    // the count is advice, never a gate: a failure to read it asks the plain question
+    const count = await shareApi.chatSnapshots(deleteImpactUrl(item)).then((r) => (Number.isInteger(r.count) && r.count > 0 ? r.count : 0), () => 0)
+    setImpact(count)
     setAsking(item)
   }
   const closeAsk = () => {
@@ -92,7 +100,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
     }
   }
 
-  const emptyCopy = filtered ? t('artifacts.emptyFiltered') : scope === 'projects' ? t('artifacts.emptyProjects') : t('artifacts.empty')
+  const emptyCopy = filtered ? t('artifacts.emptyFiltered') : scope === 'projects' ? t('artifacts.emptyProjects') : scope === 'mine' ? t('artifacts.empty') : t('artifacts.emptyShared')
 
   return (
     <main aria-labelledby={titleId} className="flex-1 min-w-0 flex flex-col overflow-y-auto">
@@ -177,7 +185,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
           <>
             <ul aria-label={t('artifacts.title')} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {list.items.map((item) => (
-                <ArtifactCard key={`${item.kind}:${item.id}`} item={item} email={email} projectName={item.projectId ? projectNames.get(item.projectId) : undefined} onOpen={onOpen} onDelete={askDelete} t={t} />
+                <ArtifactCard key={`${item.kind}:${item.id}`} item={item} email={email} projectName={item.projectId ? projectNames.get(item.projectId) : undefined} onOpen={onOpen} onDelete={(i) => void askDelete(i)} onShare={(i, tab) => setSharing({ item: i, tab })} t={t} />
               ))}
             </ul>
             {list.error && (
@@ -197,12 +205,24 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
         )}
       </div>
 
+      {sharing && (
+        <ShareDialog
+          source={{ kind: 'artifact', artifact: { kind: sharing.item.kind, id: sharing.item.id } }}
+          initialTab={sharing.tab}
+          onClose={() => {
+            setSharing(null)
+            void list.reload()
+          }}
+        />
+      )}
+
       {asking && (
         <ConfirmDialog
           title={t('artifacts.confirm.title')}
           body={
             <>
               {t('artifacts.confirm.body', { title: asking.title || t('artifacts.untitled') })}
+              {impact > 0 && <span className="mt-2 block font-semibold text-[var(--text)]">{t('artifacts.confirm.snapshots', { n: impact })}</span>}
               {deleteError && (
                 <span role="alert" className="mt-2 block font-semibold text-[var(--danger)]">
                   {t(failureKey(deleteError, 'delete'))}
@@ -226,16 +246,18 @@ interface CardProps {
   projectName?: string
   onOpen: ArtifactsPageProps['onOpen']
   onDelete: (item: ArtifactItem) => void
+  onShare: (item: ArtifactItem, tab: 'new' | 'manage') => void
   t: TFn
 }
 
-function ArtifactCard({ item, email, projectName, onOpen, onDelete, t }: CardProps) {
+function ArtifactCard({ item, email, projectName, onOpen, onDelete, onShare, t }: CardProps) {
   const [thumbBroken, setThumbBroken] = useState(false)
   const KindIcon = KIND_ICON[item.kind]
   const plan = openPlan(item)
   const title = item.title || t('artifacts.untitled')
   const when = relativeTime(item.updatedAt)
   const mine = !!email && item.owner.toLowerCase() === email.toLowerCase()
+  const badge = shareBadge(item)
   const editor = item.updatedBy && item.updatedBy !== item.owner ? item.updatedBy : null
   return (
     <li className="group relative flex flex-col rounded-card border border-[var(--border)] bg-raised overflow-hidden hover:bg-[var(--surface-2)] focus-within:border-[var(--accent)] transition-colors duration-fast">
@@ -273,8 +295,25 @@ function ArtifactCard({ item, email, projectName, onOpen, onDelete, t }: CardPro
               <span className="truncate">{projectName || t('artifacts.inProject')}</span>
             </span>
           )}
+          {badge && (
+            <>
+              <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(badge.modeKey)}</span>
+              <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(badge.roleKey)}</span>
+            </>
+          )}
         </p>
       </div>
+      {canShare(item) && (
+        <button
+          type="button"
+          onClick={() => onShare(item, item.share ? 'manage' : 'new')}
+          className={`${iconBtn} absolute z-10 top-1.5 right-12 bg-[var(--surface)]/90 border border-[var(--border)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-fast`}
+          aria-label={t(item.share ? 'artifacts.manageAria' : 'artifacts.shareAria', { title })}
+          title={t(item.share ? 'artifacts.manage' : 'artifacts.share')}
+        >
+          <Icon.Users size={15} />
+        </button>
+      )}
       {canDelete(item) && (
         <button
           type="button"

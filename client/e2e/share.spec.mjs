@@ -315,3 +315,35 @@ for (const [name, variant] of [['desktop', DESKTOP], ['mobile', MOBILE], ['light
     await ctx.close()
   })
 }
+
+test('the admin sharing card lists metadata only (no title) and revokes after a confirm', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, DESKTOP)
+  const page = await ctx.newPage()
+  const rows = [
+    { id: '41', mode: 'snapshot', kind: 'chat', artifactKind: null, createdBy: 'ana.lima@example.com', createdAt: at(-3), expiresAt: at(20), recipients: 3 },
+    { id: '42', mode: 'snapshot', kind: 'artifact', artifactKind: 'deck', createdBy: 'bob@example.com', createdAt: at(-1), expiresAt: at(9), recipients: 1 },
+  ]
+  const revoked = []
+  await page.route('**/api/me', (r) => r.fulfill({ json: { email: 'admin@example.com', isAdmin: true, isOwner: true } }))
+  await page.route('**/api/admin/shares**', (r) => {
+    if (r.request().method() === 'DELETE') {
+      const id = new URL(r.request().url()).pathname.split('/').pop()
+      revoked.push(id)
+      rows.splice(rows.findIndex((x) => x.id === id), 1)
+      return r.fulfill({ status: 204, body: '' })
+    }
+    return r.fulfill({ json: { items: rows, nextCursor: null } })
+  })
+  await SCREENS.welcome(page, baseURL)
+  await page.locator('button[title="Settings"]').first().click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: /^Tools/ }).first().click()
+  const card = settings.getByRole('region', { name: 'Shared items' })
+  await expect(card).toContainText('by ana.lima')
+  await expect(card).toContainText('Deck')
+  await shot(page, 'after-desktop-admin-shares')
+  await card.getByRole('button', { name: 'Revoke Deck shared by bob' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
+  await expect.poll(() => revoked).toEqual(['42'])
+  await ctx.close()
+})

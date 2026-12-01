@@ -1,5 +1,5 @@
 // Spanish UI catalog — admin: organization admin tabs (admins, models, tools, MCP catalog, costs page).
-// Namespaces owned by this file: admins.*, models.*, toolsAdmin.*, mcpAdmin.*, ucSkills.*, costs.*, egress.*.
+// Namespaces owned by this file: admin.*, admins.*, models.*, toolsAdmin.*, mcpAdmin.*, ucSkills.*, costs.*, egress.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/admin.ts'
 
@@ -418,6 +418,22 @@ const catalog: Record<keyof typeof en, string> = {
   'egress.rejected': 'El servidor no aceptó: {list}',
   'egress.saveFailed': 'No se pudo guardar la lista. Inténtalo de nuevo.',
   'egress.loadFailed': 'No se pudieron cargar los orígenes permitidos.',
+  'admin.shares.title': 'Elementos compartidos',
+  'admin.shares.hint': 'Solo metadatos, nunca el contenido. Revocar cierra el uso compartido al instante.',
+  'admin.shares.empty': 'Ningún uso compartido activo.',
+  'admin.shares.meta': 'por {by} · {n} personas · creado el {created} · caduca el {when}',
+  'admin.shares.revoke': 'Revocar',
+  'admin.shares.revokeAria': 'Revocar {what} compartido por {by}',
+  'admin.shares.confirmTitle': '¿Revocar este uso compartido?',
+  'admin.shares.confirmBody': 'El elemento ({what}) compartido por {by} deja de abrirse para todos al instante. El propietario no recibe aviso.',
+  'admin.shares.loadMore': 'Cargar más',
+  'admin.shares.error': 'No se pudieron cargar los usos compartidos.',
+  'admin.shares.retry': 'Reintentar',
+  'admin.shares.what.chat': 'Chat',
+  'admin.shares.what.deck': 'Presentación',
+  'admin.shares.what.spreadsheet': 'Hoja de cálculo',
+  'admin.shares.what.document': 'Documento',
+  'admin.shares.what.image': 'Imagen',
 }
 
 export default catalog
