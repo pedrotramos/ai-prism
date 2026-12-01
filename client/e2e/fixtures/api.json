@@ -148,6 +148,11 @@
    "status": 200,
    "contentType": "application/json; charset=utf-8",
    "body": "{\"kinds\":[\"web_search\",\"generate_image\",\"artifact:deck\",\"artifact:spreadsheet\",\"artifact:document\",\"genie_one\"],\"mcp\":[]}"
+  },
+  "GET /api/skills": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"skills\":[],\"uc\":[],\"isAdmin\":true}"
   }
  }
 }

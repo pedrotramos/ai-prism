@@ -54,12 +54,12 @@ export default function UcSkillsUserCard({ skills, onChanged }: Props) {
         {skills.map((s) => {
           const denied = s.access !== 'ok'
           return (
-            <li key={s.id} className={`rounded-xl border border-[var(--border)] p-3 ${denied ? 'opacity-70' : ''}`} data-uc-skill={s.id} data-access={s.access}>
+            <li key={s.id} className={`rounded-xl border border-[var(--border)] p-3 ${denied ? 'bg-[var(--surface-2)]' : ''}`} data-uc-skill={s.id} data-access={s.access}>
               <div className="flex items-start gap-3">
                 <Icon.SkillGlyph size={16} className="shrink-0 mt-0.5 text-[var(--accent)]" aria-hidden />
                 <div className="flex-1 min-w-0">
                   <div className="font-medium text-body flex flex-wrap items-center gap-2">
-                    <span className="truncate">{s.title}</span>
+                    <span className={`truncate ${denied ? 'text-[var(--muted)]' : ''}`}>{s.title}</span>
                     <span className="text-caption inline-flex items-center gap-0.5 text-[var(--muted)] border border-[var(--border)] rounded px-1">{t('ucskills.badge')}</span>
                   </div>
                   {s.description && <div className="text-caption text-[var(--faint)]">{s.description}</div>}
