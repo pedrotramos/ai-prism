@@ -141,3 +141,115 @@ test('an answer that applied a UC skill discloses it with the approved version',
   await shot(page, 'after-answer-disclosure')
   await ctx.close()
 })
+
+test('a new chat does not send the previous chat’s skill overrides while its list is loading', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  const skillsUrls = []
+  let holdNewList = false
+  let newListRequested = false
+  let releaseNewList
+  const newListGate = new Promise((resolve) => {
+    releaseNewList = resolve
+  })
+
+  await page.route('**/api/skills**', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const url = new URL(route.request().url())
+    const sessionId = url.searchParams.get('sessionId')
+    skillsUrls.push(url.toString())
+    if (sessionId === ids.s1) {
+      const sessionSkills = LIST.map((s) => (s.id === 11 ? { ...s, sessionMode: 'auto', effective: 'auto' } : s))
+      return route.fulfill({ json: { skills: [], uc: sessionSkills, isAdmin: false } })
+    }
+    if (!sessionId && holdNewList) {
+      newListRequested = true
+      await newListGate
+      return route.fulfill({ json: { skills: [], uc: LIST.map((s) => (s.id === 11 ? { ...s, mode: 'off', effective: 'off' } : s)), isAdmin: false } })
+    }
+    return route.fulfill({ json: { skills: [], uc: LIST, isAdmin: false } })
+  })
+
+  try {
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    await expect.poll(() => skillsUrls.some((url) => url.includes(`sessionId=${ids.s1}`))).toBe(true)
+    await page.getByRole('button', { name: 'Unity Catalog skills in this chat' }).click()
+    await expect(page.locator('[data-uc-picker-item="11"] select')).toHaveValue('auto')
+    await page.keyboard.press('Escape')
+
+    holdNewList = true
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await expect.poll(() => newListRequested).toBe(true)
+
+    await page.evaluate(() => {
+      const fetchBeforeCapture = window.fetch
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        if (url.endsWith('/api/chat') && init?.body instanceof FormData) {
+          window.__ucSkillsFirstPayload = JSON.parse(init.body.get('payload'))
+        }
+        return fetchBeforeCapture(input, init)
+      }
+    })
+    await page.locator('textarea').first().fill('Start a clean chat')
+    await page.locator('button[title="Send"]').click()
+    await expect.poll(() => page.evaluate(() => window.__ucSkillsFirstPayload ?? null)).not.toBeNull()
+    const payload = await page.evaluate(() => window.__ucSkillsFirstPayload)
+    expect(payload).not.toHaveProperty('skillModes')
+
+    releaseNewList()
+    await page.getByRole('button', { name: 'Unity Catalog skills in this chat' }).click()
+    await expect(page.locator('[data-uc-picker-item="11"] select')).toHaveValue('inherit')
+    await page.keyboard.press('Escape')
+  } finally {
+    releaseNewList()
+    await ctx.close()
+  }
+})
+
+test('a new chat does not show a previous chat’s auto skill in the "/" menu while its list is loading', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  let holdNewList = false
+  let newListRequested = false
+  let releaseNewList
+  const newListGate = new Promise((resolve) => {
+    releaseNewList = resolve
+  })
+  const previousChat = LIST.map((s) => (s.id === 11 ? { ...s, sessionMode: 'auto', effective: 'auto' } : s))
+  const newChat = LIST.map((s) => (s.id === 11 ? { ...s, mode: 'off', effective: 'off' } : s))
+
+  await page.route('**/api/skills**', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const url = new URL(route.request().url())
+    const sessionId = url.searchParams.get('sessionId')
+    if (sessionId === ids.s1) return route.fulfill({ json: { skills: [], uc: previousChat, isAdmin: false } })
+    if (!sessionId && holdNewList) {
+      newListRequested = true
+      await newListGate
+      return route.fulfill({ json: { skills: [], uc: newChat, isAdmin: false } })
+    }
+    return route.fulfill({ json: { skills: [], uc: newChat, isAdmin: false } })
+  })
+
+  try {
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    await page.getByRole('button', { name: 'Unity Catalog skills in this chat' }).click()
+    await expect(page.locator('[data-uc-picker-item="11"] select')).toHaveValue('auto')
+    await page.keyboard.press('Escape')
+
+    holdNewList = true
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await expect.poll(() => newListRequested).toBe(true)
+    const box = page.getByRole('textbox', { name: 'Message' })
+    await box.fill('/')
+    const menu = page.getByRole('listbox', { name: 'Commands' })
+    await expect(menu.getByRole('option', { name: /sales-review/ })).toHaveCount(0)
+
+    releaseNewList()
+    await expect(menu.getByRole('option', { name: /sales-review/ })).toHaveCount(0)
+  } finally {
+    releaseNewList()
+    await ctx.close()
+  }
+})
