@@ -66,6 +66,8 @@ interface ActiveSkill {
   description?: string
   scope?: string
   system?: boolean
+  /** a released Unity Catalog skill (SK2) */
+  uc?: boolean
 }
 
 interface MessageUsage {
@@ -96,6 +98,8 @@ interface MessageData {
   reasoning?: string
   media_processing?: { model?: string; files?: string[]; usage?: MessageUsage }
   intent_classify?: { model?: string; usage?: MessageUsage }
+  // the Unity Catalog skills this answer applied: the PINNED version (sha256 of the approved SKILL.md), persisted with the answer (SK2)
+  uc_skills?: { id: number; name: string; title: string; sha256: string }[] | null
 }
 
 interface MessageModel {
@@ -567,6 +571,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
               >
                 <Icon.SkillGlyph size={13} className="shrink-0" />
                 {localizedSkill(t, sk).title}
+                {sk.uc === true && <span className="font-normal opacity-80">· {t('ucskills.badge')}</span>}
               </span>
             ))}
           </div>
@@ -677,6 +682,17 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                     <CostBadge usage={msg.media_processing.usage} model={msg.media_processing.model} models={models} />
                   </>
                 )}
+              </span>
+            )}
+            {/* Unity Catalog skill disclosure: which released skill steered this answer, and the approved version it ran. */}
+            {msg.uc_skills && msg.uc_skills.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1"
+                data-uc-applied
+                title={msg.uc_skills.map((s) => t('ucskills.appliedTitle', { title: s.title, sha: String(s.sha256).slice(0, 8) })).join('\n')}
+              >
+                <Icon.SkillGlyph size={12} className="shrink-0 opacity-70" />
+                {t('ucskills.applied', { names: msg.uc_skills.map((s) => s.title).join(', ') })}
               </span>
             )}
             {/* Intent-classifier disclosure: a cheap/fast model read the

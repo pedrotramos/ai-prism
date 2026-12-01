@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import type { ChatMessage, SessionsState } from './hooks/useSessions.ts'
 import type { SettingsState } from './hooks/useSettingsState.ts'
@@ -11,6 +11,9 @@ import ModelPicker from '../components/ModelPicker.tsx'
 import ToolsPicker from '../components/ToolsPicker.tsx'
 import StylePicker from '../components/StylePicker.tsx'
 import SourceChips from '../components/composer/SourceChips.tsx'
+import UcSkillsPicker from '../components/composer/UcSkillsPicker.tsx'
+import { useUcSkills } from './hooks/useUcSkills.ts'
+import { slashSkillsFrom } from '../lib/ucSkills.ts'
 import Message from '../components/Message.tsx'
 import Welcome from '../components/Welcome.tsx'
 import SessionSkeleton from '../components/SessionSkeleton.tsx'
@@ -108,6 +111,9 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   const { t, locale } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
   const { messages, streaming, stickToBottomRef } = s
+  // the released Unity Catalog skills of this chat (SK2): the "/" menu, the per-chat picker and what travels with a send
+  const uc = useUcSkills(s.currentId)
+  const slashSkills = useMemo(() => slashSkillsFrom(uc.list), [uc.list])
 
   // MCP Apps (W4-5): a View's `ui/message` lands in the composer; the user reads it and presses Send (never auto-sent)
   useEffect(() => {
@@ -266,7 +272,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     <Composer
       value={s.input}
       onChange={s.setInput}
-      onSend={(text: string, f: File[]) => turn.sendMessage(text, f)}
+      onSend={(text: string, f: File[], o?: { skills: (string | number)[] }) => turn.sendMessage(text, f, { skills: o?.skills, skillModes: uc.modes })}
+      skills={slashSkills}
       onStop={turn.stop}
       streaming={streaming}
       files={s.files}
@@ -290,6 +297,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           placement="up"
         />
       }
+      skillsButton={<UcSkillsPicker skills={uc.list} onChange={uc.setMode} onOpenSettings={() => cfg.openSettings('skills')} onFailed={() => notify({ message: t('ucskills.picker.saveFailed'), tone: 'error' })} disabled={streaming} />}
       styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={streaming} />}
       modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={streaming} placement="up" />}
     />

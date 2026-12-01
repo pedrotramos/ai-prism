@@ -225,6 +225,7 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/mcp/connections/:name', 'default'),
   route('DELETE', '/api/mcp/connections/:name', 'default'),
   route('POST', '/api/skills', 'default'),
+  route('PUT', '/api/skills/uc/:id/mode', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters
