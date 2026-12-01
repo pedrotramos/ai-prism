@@ -20,8 +20,10 @@
   (não muda validade nem pessoas).
 - **Migração `0029_share_owner_admin` (DDL, sem dados).** Duas políticas para o criador da conversa, duas
   funções SECURITY DEFINER para o administrador (`aip_admin_list_shares`, `aip_admin_revoke_share`; não existe
-  política de admin em `shares`) e o `aips_share_guard` mais estreito. Rollback: `node scripts/migrate.mjs
-  down --to 28` desfaz só a 0029.
+  política de admin em `shares`) e o `aips_share_guard` mais estreito. A política de auditoria
+  `aipa_share_audit_insert` ganha um único ramo: o criador da conversa registra só o próprio `share.revoke`
+  da cópia do gerente, nenhuma outra ação `share.*`. Rollback: `node scripts/migrate.mjs down --to 28`
+  desfaz só a 0029.
 
 ### Changed
 

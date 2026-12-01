@@ -118,8 +118,10 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
     void run(async () => {
       await shareApi.addRecipient(row.token, r)
       setText('')
-      setPeople(await shareApi.recipients(row.token))
-      onChanged({ recipients: (await shareApi.recipients(row.token)).length })
+      // one read: the roster feeds both the list below and the people count of the row
+      const roster = await shareApi.recipients(row.token)
+      setPeople(roster)
+      onChanged({ recipients: roster.length })
     })
   }
   const remove = (p: RecipientRow) =>

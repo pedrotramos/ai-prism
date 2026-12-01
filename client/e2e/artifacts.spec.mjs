@@ -229,8 +229,12 @@ test('Open on a deck opens its chat AND its studio on top (the studio survives t
 
 test('keyboard only: the filters, the cards and the delete buttons are all reachable with Tab', async ({ browser, baseURL }) => {
   const server = makeServer()
+  // a slow list on purpose: the heading is up long before the cards, and Tab has nothing to land on until they render. The test used to
+  // press Tab right after the heading and lost that race whenever a loaded run delayed the list (it failed only in the full run).
+  server.delay = 700
   const { ctx, page } = await open(browser, baseURL, server)
   await goToTab(page)
+  await expect(cards(page)).toHaveCount(6)
   const seen = new Set()
   await page.getByRole('button', { name: 'Back to chat' }).focus()
   for (let i = 0; i < 40; i++) {

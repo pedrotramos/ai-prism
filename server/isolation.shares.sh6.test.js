@@ -220,6 +220,25 @@ test('F3 audit: the source owner cannot forge a non-revoke event for the manager
   )
 })
 
+test('F3 audit: the source owner audits her OWN revoke of the manager’s share, and no other action names it; an unrelated user names nothing', { skip: SKIP }, async () => {
+  const audit = (c, action, target) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('probe', $1, $2, '{}'::jsonb)`, [action, target])
+  await asIdentity(OWNER, async (c) => {
+    await audit(c, 'share.revoke', `share:${fx.byPm}`) // admitted: the one action she performs on it
+    for (const action of ['share.create', 'share.recipient_add', 'share.recipient_role', 'share.recipient_remove', 'share.leave', 'share.expiry_change', 'share.fork', 'share.view', 'share.denied']) {
+      await assert.rejects(audit(c, action, `share:${fx.byPm}`), /row-level security/, action)
+    }
+    await audit(c, 'share.revoke', `share:${fx.byOwner}`) // her own share keeps every action through the 0027 predicate
+    await audit(c, 'share.expiry_change', `share:${fx.byOwner}`)
+    await assert.rejects(audit(c, 'share.revoke', `share:${fx.byStranger}`), /row-level security/, 'a share of a chat she did not create')
+  })
+  for (const email of [STRANGER, VIEWER]) {
+    await asIdentity(email, async (c) => {
+      if (email === STRANGER) await assert.rejects(audit(c, 'share.revoke', `share:${fx.byPm}`), /row-level security/, 'an unrelated user')
+      else await audit(c, 'share.view', `share:${fx.byPm}`) // a recipient still audits her view: the 0027 predicate is unchanged
+    })
+  }
+})
+
 test('the share’s own creator still changes the expiry (the guard only narrows a non-creator)', { skip: SKIP }, async () => {
   await asIdentity(PM, async (c) => {
     assert.equal((await c.query(`UPDATE shares SET expires_at = now() + interval '10 days' WHERE id = $1`, [fx.byPm])).rowCount, 1)

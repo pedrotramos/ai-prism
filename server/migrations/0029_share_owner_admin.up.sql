@@ -14,8 +14,11 @@
 --         aip_admin_revoke_share(id)                           writes revoked_at only, through aips_share_guard; true when a row changed
 --       Without the flag (or without an identity) the list is empty and the revoke changes nothing. The route writes the audit row
 --       share.revoke {by:'admin'} in the same transaction.
---       The audit row of that revoke (and of a refused write by her: share.denied) must be admitted: aipa_share_audit_insert (0027) names a
---       share only for its creator and its recipients, so it is replaced below with the source owner added. Nothing else about it changes.
+--       The audit row of HER revoke must be admitted: aipa_share_audit_insert (0027) names a share only for its creator and its
+--       recipients, so it is replaced below with ONE added branch: the creator of the share's chat may name that share in a
+--       `share.revoke` row and in no other action (QA r1: an unconditional branch let her forge share.create, share.view... for a
+--       manager's share). Every other action keeps the 0027 predicate exactly. A refused write of hers (share.denied) is therefore
+--       not admitted for such a share; the route writes that row best effort and only logs a failure.
 -- DDL only; idempotent (drop by EXACT name, then create).
 
 DROP POLICY IF EXISTS aips_source_owner_read ON ai_prism.shares;
@@ -87,7 +90,7 @@ CREATE FUNCTION ai_prism.aip_admin_revoke_share(sid bigint) RETURNS boolean
     SELECT EXISTS (SELECT 1 FROM u)
   $fn$;
 
--- 0027's audit policy plus: the creator of the share's chat may name the share in a row she writes (her revoke, a refused write of hers)
+-- 0027's audit policy plus: the creator of the share's chat may name the share in a `share.revoke` row (her own revoke) and in no other action
 DROP POLICY IF EXISTS aipa_share_audit_insert ON ai_prism.admin_audit;
 CREATE POLICY aipa_share_audit_insert ON ai_prism.admin_audit FOR INSERT
   WITH CHECK (
@@ -99,8 +102,9 @@ CREATE POLICY aipa_share_audit_insert ON ai_prism.admin_audit FOR INSERT
              WHEN target ~ '^share:[0-9]{1,18}$'
                THEN coalesce((SELECT s.created_by = lower(NULLIF(current_setting('app.user_email', true), ''))
                                      OR s.id = ANY ((SELECT ai_prism.aip_my_share_ids())::bigint[])
-                                     OR s.session_id IN (SELECT c.id FROM ai_prism.chat_sessions c
-                                                          WHERE lower(c.user_email) = lower(NULLIF(current_setting('app.user_email', true), '')))
+                                     OR (admin_audit.action = 'share.revoke'
+                                         AND s.session_id IN (SELECT c.id FROM ai_prism.chat_sessions c
+                                                               WHERE lower(c.user_email) = lower(NULLIF(current_setting('app.user_email', true), ''))))
                                 FROM ai_prism.shares s WHERE s.id = substring(target from 7)::bigint), false)
              ELSE false END
   );
