@@ -2,7 +2,8 @@
 // touch-target / accessible-name scan, Lighthouse accessibility on 3 pages
 // and the one-off style audit, compared with client/e2e/baseline.json.
 // Report: client/e2e/.output/a11y-report.json (+ the GitHub step summary).
-import { test, expect, chromium } from '@playwright/test'
+import { chromium } from '@playwright/test'
+import { test, expect } from './isolated.mjs'
 import AxeBuilder from '@axe-core/playwright'
 import lighthouse from 'lighthouse'
 import desktopConfig from 'lighthouse/core/config/desktop-config.js'

@@ -13,8 +13,11 @@ export default defineConfig({
   testDir: 'client/e2e',
   testMatch: '*.spec.mjs',
   outputDir: 'client/e2e/.output/test-results',
-  // one worker: the a11y spec is serial and its numbers must not depend on CPU contention
-  workers: 1,
+  // 4 workers (E2E_WORKERS overrides; 1 restores the old serial run). Files run in parallel; the a11y
+  // spec stays serial inside its own file (describe mode 'serial'), so the baseline.json comparison is
+  // computed in one worker. Its counts are DOM/axe/Lighthouse-accessibility, not timing, and were
+  // identical across 1- and 4-worker runs. At 1 worker the suite took ~25 min (the CI timeout).
+  workers: Math.max(1, Number(process.env.E2E_WORKERS) || 4),
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: 0,
