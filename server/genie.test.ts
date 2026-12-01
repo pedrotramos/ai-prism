@@ -22,3 +22,19 @@ test('genieOneUrl: GENIE_ONE_MCP_URL replaces the whole URL (e.g. the Beta endpo
   assert.equal(genieOneUrl({ DATABRICKS_HOST: HOST, GENIE_ONE_MCP_URL: ` ${beta} ` }), beta)
   assert.equal(genieOneUrl({ DATABRICKS_HOST: HOST, GENIE_ONE_MCP_URL: '   ' }), `${HOST}/ai-gateway/mcp-services/system.ai.genie_one_mcp`)
 })
+
+test('Genie One: a terminal FAILED is an error, never a result; only the STRUCTURED error type is kept as errorType, never text', async () => {
+  const { assertGenieOneNotFailed, genieOneError } = await import('./genie.ts')
+  type E = Error & { errorType?: string }
+  assert.throws(
+    () => assertGenieOneNotFailed({ status: 'FAILED', conversation_id: 'c', error: { type: 'EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION' } }),
+    (e: E) => e.errorType === 'EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION' && /FAILED/.test(e.message)
+  )
+  assert.throws(() => assertGenieOneNotFailed({ status: 'FAILED', conversation_id: 'c' }), (e: E) => e.errorType === undefined && /FAILED/.test(e.message))
+  // an error given as a string (or text that names a size type) is not a structured type
+  assert.throws(() => assertGenieOneNotFailed({ status: 'FAILED', conversation_id: 'c', error: 'LOCAL_CONTEXT_EXCEEDED_EXCEPTION' }), (e: E) => e.errorType === undefined)
+  assert.throws(() => assertGenieOneNotFailed({ status: 'CANCELLED', conversation_id: 'c' }), /CANCELLED/)
+  assert.doesNotThrow(() => assertGenieOneNotFailed({ status: 'COMPLETED', conversation_id: 'c' }))
+  assert.doesNotThrow(() => assertGenieOneNotFailed({ status: 'in_progress', conversation_id: 'c' }))
+  assert.equal((genieOneError('ERROR: CONTEXT_EXCEEDED_EXCEPTION') as E).errorType, undefined)
+})
