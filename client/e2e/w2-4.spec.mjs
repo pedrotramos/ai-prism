@@ -6,6 +6,9 @@
 import { test, expect } from '@playwright/test'
 import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
 
+// SH6: Share on a personal chat opens the sharing dialog first; the project flow is its "Add to a project instead" link
+const goMove = (page) => page.getByRole('dialog', { name: /^Share this/ }).getByRole('button', { name: 'Add to a project instead' }).click()
+
 const { ids } = loadFixtures()
 const OTHER_CHAT = 'Fix flaky pytest in ingestion job'
 const FIRST_CHAT = 'Q3 revenue by region — analysis'
@@ -104,6 +107,7 @@ test('Share on a personal chat asks for a project, moves the chat there and open
   const server = await routeProjects(page)
   const deck = await openDeck(page, baseURL)
   await deck.getByRole('button', { name: 'Share' }).click()
+  await goMove(page)
   const dialog = page.getByRole('dialog', { name: /Move/ })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Alpha' }).click()
@@ -409,13 +413,15 @@ test('Share on a personal chat when GET /api/projects fails shows an error and s
   await page.route('**/api/projects', (r) => r.fulfill({ status: 500, json: { error: 'boom' } }))
   await page.goto(`${baseURL}/#/chat/${ids.s1}`)
   await page.locator('[data-topbar-share]').click()
+  await expect(page.getByRole('dialog', { name: 'Share this chat' })).toBeVisible()
+  await page.getByRole('button', { name: 'Add to a project instead' }).click()
   await expect(page.getByRole('alert').filter({ hasText: /Could not load your projects/ })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
   await expect(page.getByRole('dialog', { name: /Move/ })).toHaveCount(0)
   await ctx.close()
 })
 
-test('a Share clicked while projects load is dropped if the user has opened another chat by the time they arrive', async ({ browser, baseURL }) => {
+test('Share opens the sharing dialog at once while the projects load; the project link waits for the list', async ({ browser, baseURL }) => {
   const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
   const page = await ctx.newPage()
   let release
@@ -425,18 +431,16 @@ test('a Share clicked while projects load is dropped if the user has opened anot
     return r.fulfill({ json: PROJECTS_BODY })
   })
   await page.goto(`${baseURL}/#/chat/${ids.s1}`)
-  const share = page.locator('[data-topbar-share]')
-  await share.click()
-  await expect(share).toHaveAttribute('aria-busy', 'true') // a visible pending state, not a dead click
-  await page.getByRole('button', { name: 'Fix flaky pytest in ingestion job', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s2}$`))
-  const delivered = page.waitForResponse((r) => r.url().endsWith('/api/projects'))
+  await page.locator('[data-topbar-share]').click()
+  const dialog = page.getByRole('dialog', { name: 'Share this chat' })
+  await expect(dialog).toBeVisible()
+  const link = dialog.getByRole('button', { name: 'Add to a project instead' })
+  await expect(link).toBeDisabled() // a visible pending state, never a redirect on an empty list
   release()
-  await delivered
-  // two frames: the app has handled the response (and would have opened the dialog) before the absence is asserted
-  await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))))
-  await expect(page.getByRole('dialog', { name: /Move/ })).toHaveCount(0)
-  await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s2}$`))
+  await expect(link).toBeEnabled()
+  await link.click()
+  await expect(page.getByRole('dialog', { name: /Move/ })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
   await ctx.close()
 })
 
@@ -471,6 +475,7 @@ for (const kind of ['doc', 'sheet']) {
     const studio = await openStudioByCard(page, baseURL, kind)
     await expect(shareButton(studio)).toBeEnabled()
     await shareButton(studio).click()
+    await goMove(page)
     const dialog = page.getByRole('dialog', { name: /Move/ })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Alpha' }).click()
@@ -493,7 +498,7 @@ for (const kind of ['doc', 'sheet']) {
     await ctx.close()
   })
 
-  test(`${kind} studio: Share clicked while the projects load waits, then opens the move dialog (no redirect)`, async ({ browser, baseURL }) => {
+  test(`${kind} studio: Share clicked while the projects load opens the artifact dialog; its project link waits (no redirect)`, async ({ browser, baseURL }) => {
     const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
     const page = await ctx.newPage()
     let release
@@ -504,9 +509,12 @@ for (const kind of ['doc', 'sheet']) {
     })
     const studio = await openStudioByCard(page, baseURL, kind)
     await shareButton(studio).click()
+    const dialog = page.getByRole('dialog', { name: 'Share this artifact' })
+    await expect(dialog).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
-    await expect(shareButton(studio)).toHaveAttribute('aria-busy', 'true') // a visible pending state, not a dead click
+    await expect(dialog.getByRole('button', { name: 'Add to a project instead' })).toBeDisabled()
     release()
+    await dialog.getByRole('button', { name: 'Add to a project instead' }).click()
     await expect(page.getByRole('dialog', { name: /Move/ })).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
     await ctx.close()
@@ -587,6 +595,7 @@ for (const [kind, g] of Object.entries(GUARDED)) {
     await g.dirty(page, studio)
     await studio.getByRole('button', { name: 'Share', exact: true }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: g.discard }).click()
+    await goMove(page)
     const dialog = page.getByRole('dialog', { name: /Move/ })
     await expect(dialog).toBeVisible()
     await expect(page.locator(`[data-studio="${kind}"]`)).toHaveCount(0)
@@ -603,6 +612,7 @@ for (const [kind, g] of Object.entries(GUARDED)) {
     await routeProjects(page)
     const studio = await g.open(page, baseURL)
     await studio.getByRole('button', { name: 'Share', exact: true }).click()
+    await goMove(page)
     await expect(page.getByRole('dialog', { name: /Move/ })).toBeVisible()
     await expect(page.getByRole('alertdialog')).toHaveCount(0)
     await expect(studio).toBeVisible() // a clean studio stays under the dialog until the chat is moved
@@ -705,6 +715,7 @@ test('clean deck + dirty doc: Discard closes the document only, the deck stays u
   await expect(moveDialog(page)).toHaveCount(0) // the prompt comes before anything moves
   await expect(deck).toBeVisible() // the clean deck was not asked to close
   await promptOf(page).getByRole('button', { name: 'Discard changes' }).click()
+  await goMove(page)
   await expect(moveDialog(page)).toBeVisible()
   await expect(doc).toHaveCount(0)
   await expect(deck).toBeVisible() // a clean studio stays open under the dialog, as before
@@ -721,6 +732,7 @@ test('clean deck + dirty doc: Save and leave writes the draft once, closes the d
   await topbarShare(page).click()
   await expect(promptOf(page)).toBeVisible()
   await promptOf(page).getByRole('button', { name: 'Save', exact: true }).click()
+  await goMove(page)
   await expect(moveDialog(page)).toBeVisible()
   expect(docApi.patches).toHaveLength(1)
   expect(docApi.patches[0].markdown).toContain('More.') // the hand edit is what was saved
@@ -772,6 +784,8 @@ test('clean deck + dirty doc: a double click on Share asks once and opens one Mo
   })
   await expect(promptOf(page)).toHaveCount(1)
   await promptOf(page).getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.getByRole('dialog', { name: /^Share this/ })).toHaveCount(1)
+  await goMove(page)
   await expect(moveDialog(page)).toHaveCount(1)
   await twoFrames(page)
   await expect(promptOf(page)).toHaveCount(0)

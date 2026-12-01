@@ -416,7 +416,7 @@ test('list: out (mine) and in (shared with me), newest first, with a cursor and 
   const second = await call('GET', `/api/shares?direction=out&limit=2&cursor=${encodeURIComponent(first.body.nextCursor)}`, lister)
   assert.deepEqual(second.body.items.map((x) => x.token), [tokens[0]])
   assert.equal(second.body.nextCursor, null)
-  assert.deepEqual(Object.keys(first.body.items[0]).sort(), ['createdAt', 'expiresAt', 'kind', 'lastViewedAt', 'mode', 'myRole', 'owner', 'recipients', 'revokedAt', 'title', 'token'])
+  assert.deepEqual(Object.keys(first.body.items[0]).sort(), ['createdAt', 'expiresAt', 'kind', 'lastViewedAt', 'mode', 'myRole', 'owner', 'recipients', 'revokedAt', 'sourceOwnerOnly', 'title', 'token'])
   assert.equal(first.body.items[0].recipients, 2)
   assert.equal(first.body.items[0].myRole, 'owner')
   assertNoServerSide(first, 'GET /api/shares (out)')

@@ -1,0 +1,235 @@
+import { useCallback, useEffect, useId, useState } from 'react'
+import * as Icon from '../Icons.tsx'
+import { useI18n } from '../../lib/i18n.tsx'
+import { shortMessageDate } from '../../lib/date.ts'
+import { ConfirmDialog, ghostBtn, iconBtn, inputCls, selectCls } from '../projects/ui.tsx'
+import { ShareApiError, shareApi } from './shareApi.ts'
+import type { RecipientRow } from './shareApi.ts'
+import { DEFAULT_EXPIRY, EXPIRY_PRESETS, parseRecipientInput, rowActions, shareErrorKey, showsRoster } from './shareLogic.ts'
+import type { ShareSummary, Source } from './shareLogic.ts'
+import { useCopyLink } from './useCopyLink.ts'
+
+// The manage view (design section 2): one row per share with its mode, dates and people; expanding shows who has access. Only the owner
+// adds or removes people, changes the expiry or revokes; a chat's owner of a snapshot a manager made can only revoke it. There is NO
+// "last access" (the server keeps it null). `source` limits the list to one chat or artifact; without it the caller's own shares of
+// `sourceKind` are listed (the Artifacts tab).
+interface Props {
+  source?: Source
+  sourceKind?: 'chat' | 'artifact'
+  /** a share to show opened (the one just created) */
+  openToken?: string | null
+  onChanged?: () => void
+}
+
+export default function ManageSharesPanel({ source, sourceKind, openToken, onChanged }: Props) {
+  const { t } = useI18n()
+  const [rows, setRows] = useState<ShareSummary[] | null>(null)
+  const [error, setError] = useState<ShareApiError | null>(null)
+  const { copied, copy } = useCopyLink()
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      setRows(source ? ((await shareApi.preview(source)).existingShares ?? []) : (await shareApi.listOut(sourceKind)).items)
+    } catch (e) {
+      setError(e as ShareApiError)
+      setRows((r) => r ?? [])
+    }
+  }, [source, sourceKind])
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  if (rows === null) return <p role="status" className="text-label text-[var(--muted)]">{t('share.manage.loading')}</p>
+  return (
+    <div className="space-y-3">
+      {error && (
+        <p role="alert" className="flex items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--danger-soft)] px-3 py-2.5 text-body font-semibold text-[var(--text)]">
+          <Icon.AlertTriangle size={16} className="shrink-0 mt-0.5 text-[var(--danger)]" /> {t(shareErrorKey(error))}
+        </p>
+      )}
+      <p role="status" aria-live="polite" className="sr-only">
+        {copied ? t('share.linkCopied') : ''}
+      </p>
+      {rows.length === 0 && !error ? (
+        <p className="text-body text-[var(--muted)]">{t('share.manage.empty')}</p>
+      ) : (
+        <ul aria-label={t('share.manage.title')} className="space-y-2">
+          {rows.map((r) => (
+            <ShareRow
+              key={r.token}
+              row={r}
+              startOpen={r.token === openToken}
+              onCopy={() => void copy(r.token)}
+              onRevoked={() => {
+                setRows((prev) => (prev ?? []).filter((x) => x.token !== r.token))
+                onChanged?.()
+              }}
+              onChanged={(patch) => setRows((prev) => (prev ?? []).map((x) => (x.token === r.token ? { ...x, ...patch } : x)))}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+interface RowProps {
+  row: ShareSummary
+  startOpen: boolean
+  onCopy: () => void
+  onRevoked: () => void
+  onChanged: (patch: Partial<ShareSummary>) => void
+}
+
+function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
+  const { t, locale } = useI18n()
+  const can = rowActions(row)
+  const roster = showsRoster(row)
+  const [open, setOpen] = useState(startOpen)
+  const [people, setPeople] = useState<RecipientRow[] | null>(null)
+  const [error, setError] = useState<ShareApiError | null>(null)
+  const [text, setText] = useState('')
+  const [days, setDays] = useState<number>(DEFAULT_EXPIRY)
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const addId = useId()
+  const expId = useId()
+  const listId = useId()
+
+  useEffect(() => {
+    if (!open || people !== null) return
+    shareApi.recipients(row.token).then(setPeople, (e) => setError(e as ShareApiError))
+  }, [open, people, row.token])
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+    } catch (e) {
+      setError(e as ShareApiError)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const add = () => {
+    const r = parseRecipientInput(text)
+    if (!r) return
+    void run(async () => {
+      await shareApi.addRecipient(row.token, r)
+      setText('')
+      // one read: the roster feeds both the list below and the people count of the row
+      const roster = await shareApi.recipients(row.token)
+      setPeople(roster)
+      onChanged({ recipients: roster.length })
+    })
+  }
+  const remove = (p: RecipientRow) =>
+    void run(async () => {
+      await shareApi.removeRecipient(row.token, p)
+      setPeople((prev) => (prev ?? []).filter((x) => !(x.kind === p.kind && x.principal === p.principal)))
+      onChanged({ recipients: Math.max(0, row.recipients - 1) })
+    })
+  const setExpiry = () =>
+    void run(async () => {
+      const out = await shareApi.setExpiry(row.token, days)
+      onChanged({ expiresAt: out.expiresAt })
+    })
+  const revoke = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await shareApi.revoke(row.token)
+      setAsking(false)
+      onRevoked()
+    } catch (e) {
+      setError(e as ShareApiError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const expired = new Date(row.expiresAt).getTime() <= Date.now()
+  return (
+    <li className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-2">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <div className="min-w-0 flex-1">
+          <p className="text-body font-semibold text-[var(--text)] break-words">{row.title}</p>
+          <p className="text-label text-[var(--muted)]">
+            {t('share.manage.meta', { created: shortMessageDate(row.createdAt, locale), expires: shortMessageDate(row.expiresAt, locale) })}
+            {roster && ` · ${t(row.recipients === 1 ? 'share.manage.people.one' : 'share.manage.people.other', { n: row.recipients })}`}
+          </p>
+        </div>
+        <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(`share.mode.${row.mode}`)}</span>
+        {expired && <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('share.manage.expired')}</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {roster && (
+          <button type="button" className={ghostBtn} aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
+            {open ? t('share.manage.hide') : t('share.manage.show')}
+          </button>
+        )}
+        <button type="button" className={ghostBtn} onClick={onCopy}>
+          <Icon.Copy size={14} /> {t('share.copyLink')}
+        </button>
+        {can.revoke && (
+          <button type="button" className={ghostBtn} onClick={() => setAsking(true)} disabled={busy}>
+            {t('share.manage.revoke')}
+          </button>
+        )}
+      </div>
+      {open && roster && (
+        <div id={listId} className="space-y-3 border-t border-[var(--border)] pt-3">
+          {error && (
+            <p role="alert" className="text-label font-semibold text-[var(--danger)]">
+              {t(shareErrorKey(error))}
+            </p>
+          )}
+          {people === null && !error ? (
+            <p role="status" className="text-label text-[var(--muted)]">{t('share.manage.loading')}</p>
+          ) : (
+            <ul className="space-y-1">
+              {(people ?? []).map((p) => (
+                <li key={`${p.kind}:${p.principal}`} className="flex items-center gap-2 text-body text-[var(--text)]">
+                  <Icon.User size={14} className="shrink-0 text-[var(--muted)]" />
+                  <span className="min-w-0 flex-1 truncate">{p.principal}</span>
+                  <span className="text-label text-[var(--muted)]">{t(`share.role.${p.role}`)}</span>
+                  {can.remove && (
+                    <button type="button" className={iconBtn} aria-label={t('share.recipients.remove', { name: p.principal })} title={t('share.recipients.remove', { name: p.principal })} onClick={() => remove(p)} disabled={busy}>
+                      <Icon.Close size={14} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {can.add && (
+            <div className="flex gap-2">
+              <label htmlFor={addId} className="sr-only">{t('share.recipients.label')}</label>
+              <input id={addId} type="text" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} placeholder={t('share.recipients.placeholder')} className={inputCls} autoComplete="off" />
+              <button type="button" className={ghostBtn} onClick={add} disabled={busy || !text.trim()}>
+                {t('share.recipients.add')}
+              </button>
+            </div>
+          )}
+          {can.expiry && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor={expId} className="text-label text-[var(--muted)]">{t('share.expiry.label')}</label>
+              <select id={expId} value={days} onChange={(e) => setDays(Number(e.target.value))} className={selectCls}>
+                {EXPIRY_PRESETS.map((d) => (
+                  <option key={d} value={d}>
+                    {t('share.expiry.days', { n: d })}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className={ghostBtn} onClick={setExpiry} disabled={busy}>
+                {t('share.manage.expiry')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {asking && <ConfirmDialog title={t('share.manage.revokeTitle')} body={t('share.manage.revokeBody', { title: row.title })} confirmLabel={t('share.manage.revoke')} busy={busy} onConfirm={() => void revoke()} onCancel={() => setAsking(false)} />}
+    </li>
+  )
+}

@@ -3,8 +3,7 @@
 
 export const KINDS = ['deck', 'spreadsheet', 'document', 'image'] as const
 export type ArtifactKind = (typeof KINDS)[number]
-/** Served today; the shared scopes of the design arrive with the share routes (SH6/SH8). */
-export const SCOPES = ['mine', 'projects'] as const
+export const SCOPES = ['mine', 'projects', 'shared_with_me', 'shared_by_me'] as const
 export type ArtifactScope = (typeof SCOPES)[number]
 
 /** One row of GET /api/artifacts (the exact shape of design section 2). */
@@ -16,7 +15,7 @@ export interface ArtifactItem {
   updatedBy: string | null
   sessionId: string | null
   projectId: string | null
-  share: { token: string; mode: 'snapshot' | 'live'; myRole: 'view' | 'edit' | 'manage' } | null
+  share: { token: string; mode: 'snapshot' | 'live'; myRole: 'view' | 'edit' | 'manage' | 'owner' } | null
   /** true when the caller is not the owner (the creator of the source chat) */
   readOnly: boolean
   /** the creator of the source chat's e-mail, whoever authored the artifact */
@@ -66,8 +65,9 @@ export const canDelete = (i: ArtifactItem): boolean => !i.readOnly
 
 type Studio = { kind: 'deck' | 'sheet' | 'doc'; id: string } | null
 /** "Open": the artifact's chat, and for a deck, sheet or document its studio on top. An image opens its chat. Null: no chat to go to. */
-export function openPlan(i: ArtifactItem): { sessionId: string; studio: Studio } | null {
-  if (!i.sessionId) return null
+export function openPlan(i: ArtifactItem): { sessionId: string; studio: Studio } | { shareToken: string } | null {
+  // an artifact shared with me (SH5: its row has no chat of mine): "Open" is the received share
+  if (!i.sessionId) return i.share && i.share.mode === 'snapshot' ? { shareToken: i.share.token } : null
   const studio: Studio = i.kind === 'deck' ? { kind: 'deck', id: i.id } : i.kind === 'spreadsheet' ? { kind: 'sheet', id: i.id } : i.kind === 'document' ? { kind: 'doc', id: i.id } : null
   return { sessionId: i.sessionId, studio }
 }
@@ -79,3 +79,14 @@ export function failureKey(f: ApiFailure | null | undefined, ctx: 'list' | 'dele
   if (f?.status === 404) return 'artifacts.error.gone'
   return ctx === 'delete' ? 'artifacts.error.delete' : 'artifacts.error.list'
 }
+
+/** Share is offered to the OWNER of an artifact of a personal chat; a project chat is shared by membership and a received one is not hers to share. */
+export const canShare = (i: ArtifactItem): boolean => !i.readOnly && i.projectId == null
+
+/** The mode and role of the share a card carries (catalog keys), or null. */
+export function shareBadge(i: ArtifactItem): { modeKey: string; roleKey: string } | null {
+  return i.share ? { modeKey: `share.mode.${i.share.mode}`, roleKey: `share.role.${i.share.myRole}` } : null
+}
+
+/** GET: how many chat snapshots hold this artifact (they keep it after a delete). */
+export const deleteImpactUrl = (i: Pick<ArtifactItem, 'kind' | 'id'>): string => `/api/artifacts/${encodeURIComponent(i.kind)}/${encodeURIComponent(i.id)}/chat-snapshots`

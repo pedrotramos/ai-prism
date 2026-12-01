@@ -5,7 +5,7 @@ import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
 
 const { ids } = loadFixtures()
 
-test('QA: Share waits for the project list before choosing the personal-chat flow', async ({ browser, baseURL }) => {
+test('QA: the project link of the Share dialog waits for the project list before choosing the personal-chat flow', async ({ browser, baseURL }) => {
   const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
   const page = await ctx.newPage()
   let releaseProjects
@@ -28,6 +28,7 @@ test('QA: Share waits for the project list before choosing the personal-chat flo
     await projectRequestStarted
     await page.locator('[data-topbar-share]').click()
     releaseProjects()
+    await page.getByRole('dialog', { name: 'Share this chat' }).getByRole('button', { name: 'Add to a project instead' }).click()
     await expect(page.getByRole('dialog', { name: /Move/ })).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
   } finally {
