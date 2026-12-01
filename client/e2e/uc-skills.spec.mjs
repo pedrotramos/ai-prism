@@ -50,6 +50,7 @@ async function setup(browser, baseURL, { session = false } = {}) {
   return { ctx, page, errors, calls }
 }
 const shot = async (page, name) => {
+  if (SHOTS) await page.waitForTimeout(500) // let the fade-in animations finish
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
 async function openSkillsTab(page) {
@@ -90,6 +91,8 @@ test('"/" offers the readable skills that are not off, by name; a denied or off 
   await expect(menu.getByRole('option', { name: /brand-voice/ })).toBeVisible()
   await expect(menu.getByRole('option', { name: /hr-policy/ })).toHaveCount(0)
   await expect(menu.getByRole('option', { name: /finance-close/ })).toHaveCount(0)
+  await box.fill('/-') // only the skills carry a hyphen: the menu shows just them
+  await expect(menu.getByRole('option')).toHaveCount(2)
   await shot(page, 'after-slash-menu')
   await box.fill('/brand')
   await box.press('Enter')

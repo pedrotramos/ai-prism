@@ -362,7 +362,7 @@
     "ucskills.picker.settings": "Todas as skills do Unity Catalog",
     "ucskills.picker.trigger": "Skills do Unity Catalog neste chat",
     "ucskills.saveFailed": "Não foi possível salvar o modo.",
-    "ucskills.title": "Skills do Unity Catalog"
+    "ucskills.title": "Suas skills do Unity Catalog"
   },
   "en": {
     "mcp.connect": "Connect",
@@ -727,7 +727,7 @@
     "ucskills.picker.settings": "All Unity Catalog skills",
     "ucskills.picker.trigger": "Unity Catalog skills in this chat",
     "ucskills.saveFailed": "Could not save the mode.",
-    "ucskills.title": "Unity Catalog skills"
+    "ucskills.title": "Your Unity Catalog skills"
   },
   "es": {
     "mcp.connect": "Conectar",
@@ -1092,6 +1092,6 @@
     "ucskills.picker.settings": "Todas las skills de Unity Catalog",
     "ucskills.picker.trigger": "Skills de Unity Catalog en este chat",
     "ucskills.saveFailed": "No se pudo guardar el modo.",
-    "ucskills.title": "Skills de Unity Catalog"
+    "ucskills.title": "Tus skills de Unity Catalog"
   }
 }

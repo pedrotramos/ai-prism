@@ -355,7 +355,7 @@ export default {
   'memory.err.network': 'No connection. Check your network and try again.',
   'memory.err.generic': 'Something went wrong. Try again in a moment.',
   // Unity Catalog skills, user side (SK2): the Skills tab section, the composer's per-chat picker and the answer's disclosure
-  'ucskills.title': 'Unity Catalog skills',
+  'ucskills.title': 'Your Unity Catalog skills',
   'ucskills.intro': 'Skills your admin released from Unity Catalog. You choose how each one works here; access is checked against Unity Catalog with your own account every time.',
   'ucskills.badge': 'Unity Catalog',
   'ucskills.modeLabel': 'Mode for {name}',

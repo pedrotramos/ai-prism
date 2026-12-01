@@ -358,7 +358,7 @@ const catalog: Record<keyof typeof en, string> = {
   'memory.err.network': 'Sem conexão. Verifique sua rede e tente de novo.',
   'memory.err.generic': 'Algo deu errado. Tente de novo em instantes.',
   // Unity Catalog skills, user side (SK2): the Skills tab section, the composer's per-chat picker and the answer's disclosure
-  'ucskills.title': 'Skills do Unity Catalog',
+  'ucskills.title': 'Suas skills do Unity Catalog',
   'ucskills.intro': 'Skills que seu admin liberou a partir do Unity Catalog. Você escolhe como cada uma funciona aqui; o acesso é verificado no Unity Catalog com a sua própria conta a cada uso.',
   'ucskills.badge': 'Unity Catalog',
   'ucskills.modeLabel': 'Modo de {name}',
