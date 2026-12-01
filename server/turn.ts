@@ -69,6 +69,7 @@ import { stripAttach, updateSessionEmbedding, indexSessionMessages } from './lib
 import { isEphemeralSession } from './db/ephemeral.ts'
 import { openSse, makeSend } from './sse.ts'
 import { turnLock } from './turnLock.ts'
+import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
 import { trace, context, SpanStatusCode } from '@opentelemetry/api'
 import { startSpan } from './telemetry.ts'
@@ -1788,6 +1789,9 @@ export default function registerTurnRoutes(app: Loose) {
       if (sessionId && !existing) {
         return res.status(403).json({ error: 'sessão não encontrada' })
       }
+      // SH7 turn admission, BEFORE the SSE stream opens and before the lock: a live viewer reads, she does not post (rank 2). The turn that
+      // follows runs with HER token and lands on HER ledger rows.
+      if (existing && existing.rank != null && existing.rank < 2) return res.status(403).json({ error: 'share_read_only' })
       const isEphemeral = ephemeral || existing?.ephemeral === true
       if (sessionId) t.span.setAttribute('session.id', String(sessionId))
       // one turn per session: a second one while this runs gets 409 turn_in_flight
@@ -2040,6 +2044,8 @@ export default function registerTurnRoutes(app: Loose) {
       if (rejectBadReasoningEffort(res, opts, req.body)) return
       t.span.setAttribute('model', String(opts.model || ''))
 
+      // SH7 admission before the stream and the lock: rank 2 (a live viewer is 403 share_read_only, a stranger 404)
+      if (sendRefusal(res, await admit(req.email, req.token, sessionId, 2))) return
       // owner-scoped load first (empty = not the caller's), then the lock; read
       // again under the lock so a turn that just finished is not answered twice
       if (!(await listMessages(req.email, req.token, sessionId)).length) return res.status(404).json({ error: 'sessão vazia' })
@@ -2130,7 +2136,7 @@ export default function registerTurnRoutes(app: Loose) {
       // manage or owner (W2-3, D4; viewers add turns with /chat and /continue)
       const access = await historyRewriteAccess(req.email, req.token, sessionId)
       if (!access) return res.status(404).json({ error: 'mensagem não encontrada' })
-      if (!access.allowed) return res.status(403).json({ error: 'forbidden' })
+      if (!access.allowed) return res.status(403).json({ error: 'live' in access && access.live ? 'share_read_only' : 'forbidden' })
       // after the owner-scoped load; the history before the regenerated message
       // cannot change under a later turn, so it needs no re-read
       if (!(release = lockSession(res, sessionId, req.email))) return

@@ -235,7 +235,7 @@ for (const rank of ['view', 'edit', 'manage', 'owner']) {
   test(`F1: the chat_sessions columns rank ${rank} may change, and only those (the rest is refused by the guard, or invisible below rank 2)`, { skip: SKIP }, async () => {
     const [email, groups] = WHO[rank]
     for (const [col, want] of Object.entries(MATRIX[rank])) {
-      const got = await asIdentity(email, (c) => attempt(c, COLUMN_SQL[col], col === 'project_id' || col === 'user_email' ? [fx.chat.s, col === 'project_id' ? fx.p : email] : [fx.chat.s]), { groups })
+      const got = await asIdentity(email, (c) => attempt(c, COLUMN_SQL[col], col === 'project_id' || col === 'user_email' ? [fx.chat.s, col === 'project_id' ? fx.p : `not-${email}`] : [fx.chat.s]), { groups })
       assert.equal(got, want, `${rank} → ${col}`)
     }
   })
@@ -254,7 +254,7 @@ test('F1 matrix, IDOR: strangers and recipients of ANOTHER chat change nothing o
   for (const [email, groups] of [[STRANGER, []], [OUTSIDER, []], ['', [GROUP]]]) {
     for (const chat of [fx.chat, fx.other, fx.proj]) {
       for (const [col, sql] of Object.entries(COLUMN_SQL)) {
-        const got = await asIdentity(email, (c) => attempt(c, sql, col === 'project_id' || col === 'user_email' ? [chat.s, col === 'project_id' ? fx.p : email || OWNER] : [chat.s]), { groups: email ? [] : groups })
+        const got = await asIdentity(email, (c) => attempt(c, sql, col === 'project_id' || col === 'user_email' ? [chat.s, col === 'project_id' ? fx.p : `not-${email || OWNER}`] : [chat.s]), { groups: email ? [] : groups })
         assert.notEqual(got, 'done', `${email || '(no identity)'} → ${col} on ${chat.s}`)
       }
       // and the messages of the chat
@@ -274,7 +274,7 @@ test('F1: a project chat is untouched by the allowlist: a project manager (not t
   await asIdentity(PM, async (c) => {
     assert.equal(await attempt(c, COLUMN_SQL.title, [fx.proj.s]), 'done')
     assert.equal(await attempt(c, COLUMN_SQL.chart_candidates, [fx.proj.s]), 'done')
-    assert.equal(await attempt(c, COLUMN_SQL.user_email, [fx.proj.s, PM]), 'refused', 'user_email never changes')
+    assert.equal(await attempt(c, COLUMN_SQL.user_email, [fx.proj.s, `not-${PM}`]), 'refused', 'user_email never changes')
   })
 })
 
@@ -357,8 +357,9 @@ test('F2: the creator cannot move a chat with a valid live share into a project 
   assert.equal(await asIdentity(OWNER, (c) => attempt(c, `UPDATE chat_sessions SET project_id = $2 WHERE id = (SELECT session_id FROM shares WHERE id = $1)`, [snap.id, fx.p])), 'done')
   await q(`UPDATE shares SET revoked_at = now() WHERE id = $1`, [live.id])
   assert.equal(await asIdentity(OWNER, move), 'done', 'revoked')
-  await q(`UPDATE shares SET revoked_at = NULL, expires_at = now() - interval '1 minute' WHERE id = $1`, [live.id])
-  assert.equal(await asIdentity(OWNER, move), 'done', 'expired')
+  const gone = await seedChat(OWNER, null, 'to move, expired share')
+  await seedShare({ chat: gone, recipients: [['user', EDITOR, 'edit']], expires: '-1 minute' })
+  assert.equal(await asIdentity(OWNER, (c) => attempt(c, `UPDATE chat_sessions SET project_id = $2 WHERE id = $1`, [gone.s, fx.p])), 'done', 'expired')
 })
 
 // ---- maxRole -------------------------------------------------------------------------------------------------------------

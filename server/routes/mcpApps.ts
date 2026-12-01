@@ -181,6 +181,8 @@ export default function registerMcpAppsRoutes(app: Express, deps: McpAppsRouteDe
   app.post('/api/mcp-apps/:toolCallId/tools/call', auth, gated('mcp apps tool call', async (req, res) => {
     const row = await rowOf(req, res)
     if (!row) return
+    // SH7: a tool call from a View runs with the caller's own token like a model call, so it needs rank 2 on the chat (a live viewer reads only)
+    if (row.canPost === false) return sendCode(res, 403, 'share_read_only')
     const body = isObj(req.body) ? req.body : {}
     const { name, arguments: args, serviceName } = body
     if (typeof name !== 'string' || !name || name.length > NAME_MAX) return sendCode(res, 400, 'bad_request')

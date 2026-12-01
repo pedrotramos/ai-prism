@@ -172,7 +172,7 @@ export interface CreateInput {
 }
 
 /** The checks that need the database and decide a refusal before any recipient is looked up in SCIM. */
-export async function authorizeCreate(email: Ident, token: Ident, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'>): Promise<{ policy: SharingPolicy } | Refusal> {
+export async function authorizeCreate(email: Ident, token: Ident, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'> & { recipients?: { role: ShareRole }[] }): Promise<{ policy: SharingPolicy } | Refusal> {
   return withTx(email, token, async (c) => {
     const source = await resolveSource(c, email, input.source)
     if (isRefusal(source)) return source
@@ -184,12 +184,15 @@ export async function authorizeCreate(email: Ident, token: Ident, input: Pick<Cr
 }
 
 /**
- * The admin policy for a create. Live is refused whatever the policy says: its routes (rank checks on every session path, turn
- * admission, artifact edits) ship in a later PR, and a live share before them would be a grant the app does not enforce.
+ * The admin policy for a create. Live follows the admin setting like snapshot (SH7: its rank checks, turn admission and artifact edits
+ * are enforced by the routes and by migration 0030): it is OFF until the admin turns `sharing.live` on. Tool payloads are a snapshot
+ * option only (the table CHECK says so too).
  */
-function gate(policy: SharingPolicy, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'>): Refusal | null {
-  if (input.mode === 'live') return refuse(403, 'sharing_disabled')
+function gate(policy: SharingPolicy, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'> & { recipients?: { role: ShareRole }[] }): Refusal | null {
   if (policy[input.mode] !== 'on') return refuse(403, 'sharing_disabled')
+  if (input.mode === 'live' && input.includeToolPayloads) return refuse(400, 'tool_payloads_snapshot_only')
+  // maxRole caps what anybody is given (the database caps what anybody can do: aip_sharing_max_rank, 0030)
+  if (input.recipients?.some((r) => roleRank(r.role) > roleRank(policy.maxRole))) return refuse(403, 'role_not_allowed')
   if ((input.source.kind === 'chat' ? policy.chats : policy.artifacts) !== 'on') return refuse(403, 'sharing_disabled')
   if (input.includeToolPayloads && policy.toolPayloads !== 'owner_choice') return refuse(403, 'sharing_disabled')
   return null
@@ -211,6 +214,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
     const policy = await readSharingPolicy(c)
     const gated = gate(policy, input)
     if (gated) return gated
+    const isLive = input.mode === 'live'
     const days = input.expiresInDays ?? Math.min(DEFAULT_EXPIRY_DAYS, policy.maxExpiryDays)
     if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
     if (input.recipients.some((r) => r.kind === 'group') && policy.recipients === 'users_only') return refuse(400, 'invalid_recipient')
@@ -220,21 +224,24 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
     const said = new Set(input.acknowledgedSources)
     if (have.size !== said.size || [...have].some((k) => !said.has(k))) return refuse(400, 'sources_changed', { dataSources })
 
-    const messages = source.input.kind === 'chat' ? ((await fetchActiveMessages(c, source.sessionId, email)) as ThreadMessage[]) : []
-    const artifacts = await loadArtifacts(c, source)
-    let built
-    try {
-      built = buildSnapshot({
-        sharer: me(email),
-        messages,
-        artifacts,
-        includeToolPayloads: input.includeToolPayloads,
-        payloadsAllowed: policy.toolPayloads === 'owner_choice',
-        maxBytes: input.maxSnapshotBytes ?? SHARE_SNAPSHOT_MAX_BYTES,
-      })
-    } catch (e) {
-      if (e instanceof SnapshotTooLargeError) return refuse(400, 'snapshot_too_large')
-      throw e
+    // a LIVE share freezes nothing: the recipients read the source itself (policies of 0027/0030), so there is no snapshot to build or to size
+    let built: { snapshot: ShareSnapshot | null; bytes: number | null } = { snapshot: null, bytes: null }
+    if (!isLive) {
+      const messages = source.input.kind === 'chat' ? ((await fetchActiveMessages(c, source.sessionId, email)) as ThreadMessage[]) : []
+      const artifacts = await loadArtifacts(c, source)
+      try {
+        built = buildSnapshot({
+          sharer: me(email),
+          messages,
+          artifacts,
+          includeToolPayloads: input.includeToolPayloads,
+          payloadsAllowed: policy.toolPayloads === 'owner_choice',
+          maxBytes: input.maxSnapshotBytes ?? SHARE_SNAPSHOT_MAX_BYTES,
+        })
+      } catch (e) {
+        if (e instanceof SnapshotTooLargeError) return refuse(400, 'snapshot_too_large')
+        throw e
+      }
     }
 
     let row: Row | undefined
@@ -256,7 +263,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
           days,
           input.includeToolPayloads,
           JSON.stringify(dataSources.map(({ kind, label, obo, count }) => ({ kind, label, obo, count }))),
-          JSON.stringify(built.snapshot),
+          built.snapshot ? JSON.stringify(built.snapshot) : null,
           built.bytes,
         ]
       )
@@ -499,6 +506,8 @@ async function writableRoster(c: DbClient, email: Ident, shareToken: string, rol
   if (!canGrant(s.mode, s.rank, role)) return refuse(403, s.mode === 'snapshot' || s.rank < 3 ? 'not_owner' : 'role_not_allowed')
   const policy = await readSharingPolicy(c)
   if (!readable(s, policy) && s.rank < OWNER_RANK) return refuse(404, 'share_not_found')
+  // maxRole: nobody is given more than the admin allows (a manager's own rank is capped by the database as well, aip_sharing_max_rank)
+  if (roleRank(role) > roleRank(policy.maxRole)) return refuse(403, 'role_not_allowed')
   return s
 }
 
@@ -583,12 +592,35 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
     const s = await loadShare(c, email, shareToken, { snapshot: true })
     if (!s) return null
     const policy = await readSharingPolicy(c)
-    return { s, policy, ok: readable(s, policy) }
+    const ok = readable(s, policy)
+    // a LIVE share has no stored snapshot: the copy is of the source AS IT IS NOW, built with buildSnapshot under the FORKER's own row-level
+    // security (she reads only what her live rank lets her read), then inserted by the same path as the snapshot fork. Tool payloads are never
+    // included (includeToolPayloads false), whoever ran the tool.
+    let live: ShareSnapshot | null = null
+    if (ok && s.mode === 'live' && policy.allowCopy) {
+      try {
+        const source: Source = {
+          input: s.kind === 'artifact' && s.artifactKind && s.artifactId ? { kind: 'artifact', artifactKind: s.artifactKind, artifactId: s.artifactId } : { kind: 'chat', sessionId: s.sessionId },
+          sessionId: s.sessionId,
+          title: s.title,
+          inProject: false,
+          ephemeral: false,
+        }
+        const messages = s.kind === 'chat' ? ((await fetchActiveMessages(c, s.sessionId, email)) as ThreadMessage[]) : []
+        const artifacts = await loadArtifacts(c, source)
+        live = buildSnapshot({ sharer: me(email), messages, artifacts, includeToolPayloads: false, payloadsAllowed: false, maxBytes: SHARE_SNAPSHOT_MAX_BYTES }).snapshot
+      } catch (e) {
+        if (e instanceof SnapshotTooLargeError) return { s, policy, ok, live: null, tooLarge: true }
+        throw e
+      }
+    }
+    return { s, policy, ok, live, tooLarge: false }
   })
   if (!peek || !peek.ok) return refuse(404, 'share_not_found')
   if (!peek.policy.allowCopy) return refuse(403, 'copy_disabled')
-  const snap = peek.s.snapshot
-  if (peek.s.mode !== 'snapshot' || !snap) return refuse(404, 'share_not_found') // live copies arrive with live mode
+  if (peek.tooLarge) return refuse(400, 'snapshot_too_large')
+  const snap = peek.s.mode === 'live' ? peek.live : peek.s.snapshot
+  if (!snap) return refuse(404, 'share_not_found')
   const copied = new Map<string, { volumePath: string; contentType: string } | null>()
   for (const id of snap.images ?? []) {
     const file = snap._imageFiles && Object.hasOwn(snap._imageFiles, id) ? snap._imageFiles[id] : null
@@ -605,8 +637,9 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
   return withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken, { snapshot: true })
     if (!s || !readable(s, await readSharingPolicy(c))) return refuse(404, 'share_not_found')
-    const sn = s.snapshot
-    if (s.mode !== 'snapshot' || !sn) return refuse(404, 'share_not_found')
+    // the snapshot of a snapshot share is the stored one; a live share's was built above, at the moment of the copy
+    const sn: ShareSnapshot | null = s.mode === 'live' ? (snap as ShareSnapshot) : s.snapshot
+    if (!sn) return refuse(404, 'share_not_found')
     const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, s.title.slice(0, TITLE_MAX), chatModel()])
     const sid = String(created.rows[0].id)
     const idMap = new Map<string, string>() // `${kind}:${oldId}` → new id

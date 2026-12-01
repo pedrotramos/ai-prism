@@ -189,6 +189,8 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     await c.query('BEGIN')
     await c.query(body)
     await c.query(body)
+    // 0030 replaces four of 0027's functions and its session guard: a replay of 0027 is followed by the later bodies, in order
+    for (const f of fs.readdirSync(MIGRATIONS).filter((n) => n.endsWith('.up.sql') && Number(n.slice(0, 4)) > THIS).sort()) await c.query(fs.readFileSync(path.join(MIGRATIONS, f), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await state(c), up)
 

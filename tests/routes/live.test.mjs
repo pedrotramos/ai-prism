@@ -263,7 +263,10 @@ for (const [line, probe] of Object.entries(PROBES)) {
       const [method, p, body, extra] = probe(w)
       const r = await call(method, p, email, body, extra)
       const label = `${line} as ${name}: ${r.status} ${r.text.slice(0, 160)}`
-      if (rank === 0) {
+      if (rank === 0 && line === 'GET /api/sessions/:id/messages') {
+        // the list route has always answered a stranger with an empty thread (tests/routes.test.mjs): 200 with no message, nothing of the chat
+        assert.deepEqual([r.status, r.body?.messages], [200, []], label)
+      } else if (rank === 0) {
         // a stranger: nothing is confirmed (a 404, or the 403 a forged id gets on /api/chat); never a success, never a role-specific refusal
         assert.ok([403, 404].includes(r.status), label)
         assert.notEqual(r.body?.error, 'share_read_only', `${label}: a stranger learns nothing about the share`)

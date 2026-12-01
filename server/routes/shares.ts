@@ -189,7 +189,7 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
       await ensureReady(authed(req))
 
       // the source and the admin policy first: nothing about recipients is looked up for a source that is not hers
-      const ok = await shares.authorizeCreate(email, authed(req).token, { mode, source: src.source, includeToolPayloads: b.includeToolPayloads === true })
+      const ok = await shares.authorizeCreate(email, authed(req).token, { mode, source: src.source, includeToolPayloads: b.includeToolPayloads === true, recipients: rec.recipients })
       if (shares.isRefusal(ok)) return send(res, ok)
       if (days !== undefined && (days < 1 || days > ok.policy.maxExpiryDays)) return res.status(400).json({ error: 'expiry_out_of_range' })
 

@@ -20,10 +20,15 @@ import {
   updateOwnedChartCandidates,
   upsertOwnedMessageEmbedding,
   historyWriteSql,
+  liveSessionIdsSql,
   ownSessionSql,
   sessionAccessSql,
+  sessionPostSql,
+  sessionSettingsSql,
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
+import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
+import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
 import type { DeckTemplate } from '../shared/deckTheme.js'
@@ -251,11 +256,25 @@ export async function listSessions(userEmail: Ident, userToken: Ident, limit = 1
 // One chat the caller can use: her own personal chat, or a project chat of a
 // project she is a member of (W2-3). `project_id` / `owner_email` (the creator)
 // / `role` (the caller's project role) are null for a personal chat.
+// SH7: a chat shared LIVE with her is usable too. `share` is null for a chat nobody shares; for a live
+// recipient { mode: 'live', myRole: 'view'|'edit'|'manage', owner }; for the creator { mode: 'live',
+// myRole: 'owner', recipients: N } while a valid live share of the chat has people on it. `rank` is
+// what the turn routes admit by: 1 view, 2 edit, 3 manage (live recipient), 4 the creator of a
+// personal chat; null in a project chat (membership decides there).
+const LIVE_ROLES = ['view', 'edit', 'manage'] as const
 export async function getSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `SELECT s.id, s.title, s.model, s.system_prompt, s.enabled_tools, s.project_id, s.user_email, s.ephemeral,
-              CASE WHEN s.project_id IS NOT NULL THEN ai_prism.aip_project_rank(s.project_id) END AS rank
+              CASE WHEN s.project_id IS NOT NULL THEN ai_prism.aip_project_rank(s.project_id) END AS rank,
+              CASE WHEN s.project_id IS NULL AND lower(s.user_email) <> lower($2::text) THEN
+                CASE WHEN s.id = ANY (${liveSessionIdsSql(3)}) THEN 3 WHEN s.id = ANY (${liveSessionIdsSql(2)}) THEN 2 WHEN s.id = ANY (${liveSessionIdsSql(1)}) THEN 1 END
+              END AS live_rank,
+              CASE WHEN s.project_id IS NULL AND lower(s.user_email) = lower($2::text) AND ai_prism.aip_sharing_on('live', 'chat') THEN
+                (SELECT count(DISTINCT r.kind || ':' || r.principal)::int FROM shares sh JOIN share_recipients r ON r.share_id = sh.id
+                  WHERE sh.session_id = s.id AND sh.kind = 'chat' AND sh.mode = 'live' AND sh.revoked_at IS NULL AND sh.expires_at > now()
+                    AND sh.created_by = lower($2::text))
+              END AS live_people
          FROM chat_sessions s
         WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}`,
       [sessionId, userEmail]
@@ -263,7 +282,16 @@ export async function getSession(userEmail: Ident, userToken: Ident, sessionId: 
     if (!r.rows.length) return null
     const x = r.rows[0]
     const inProject = x.project_id != null
+    const liveRank = x.live_rank != null ? Number(x.live_rank) : null
+    const people = x.live_people != null ? Number(x.live_people) : 0
+    const share = liveRank
+      ? { mode: 'live' as const, myRole: LIVE_ROLES[liveRank - 1] as (typeof LIVE_ROLES)[number], owner: x.user_email as string }
+      : people > 0
+        ? { mode: 'live' as const, myRole: 'owner' as const, recipients: people }
+        : null
     return {
+      share,
+      rank: inProject ? null : (liveRank ?? 4),
       id: String(x.id),
       title: x.title,
       model: x.model,
@@ -285,32 +313,36 @@ export async function updateSession(userEmail: Ident, userToken: Ident, sessionI
     sets.push(`${k} = $${i++}`)
     vals.push(k === 'enabled_tools' ? JSON.stringify(v || []) : v)
   }
-  if (!sets.length) return
+  if (!sets.length) return 0
   sets.push(`updated_at = NOW()`)
   vals.push(sessionId, userEmail)
-  await withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(
-      `UPDATE chat_sessions SET ${sets.join(', ')} WHERE id = $${i++} AND ${ownSessionSql('chat_sessions', `$${i}`)}`,
+  // the creator, or (SH7) a live recipient with manage: the settings are rank 3. Returns the rows changed (0 when the caller may not)
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE chat_sessions SET ${sets.join(', ')} WHERE id = $${i++} AND ${sessionSettingsSql('chat_sessions', `$${i}`)}`,
       vals
     )
+    return r.rowCount || 0
   })
 }
 
 export async function touchSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionAccessSql('chat_sessions', '$2')}`, [
+    await c.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionPostSql('chat_sessions', '$2')}`, [
       sessionId,
       userEmail,
     ])
   })
 }
 
+/** Deletes the chat when the caller is its creator (D83: only the owner deletes). Returns the rows deleted: 0 for anybody else, a live manager included. */
 export async function deleteSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
-  await withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(`DELETE FROM chat_sessions WHERE id = $1 AND ${ownSessionSql('chat_sessions', '$2')}`, [
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(`DELETE FROM chat_sessions WHERE id = $1 AND ${ownSessionSql('chat_sessions', '$2')}`, [
       sessionId,
       userEmail,
     ])
+    return r.rowCount || 0
   })
 }
 
@@ -842,7 +874,7 @@ export async function insertCompaction(
        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
               -- built from a shared thread (compaction.ts sets it), or the chat is in a project now: either way no payload went in
               ($13::boolean OR EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = $1 AND ps.project_id IS NOT NULL))
-       WHERE EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$12')})
+       WHERE EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${sessionPostSql('s', '$12')})
          AND EXISTS (SELECT 1 FROM chat_messages WHERE id = $2 AND session_id = $1)
        RETURNING id, created_at`,
       [
@@ -1814,7 +1846,8 @@ export async function artifactSessionId(userEmail: Ident, userToken: Ident, kind
   const table = (({ deck: 'chat_decks', spreadsheet: 'chat_spreadsheets', document: 'chat_documents' }) as Record<string, string>)[kind]
   if (!table) return null
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT session_id FROM ${table} WHERE id = $1 AND user_email = $2`, [id, userEmail])
+    // the chat the artifact belongs to, for any artifact the caller may read (her own, a project member's, a live-shared one)
+    const r = await c.query(`SELECT a.session_id FROM ${table} a WHERE a.id = $1 AND ${artifactReadSql('a', '$2', kind as ArtifactKind)}`, [id, userEmail])
     return r.rows[0]?.session_id != null ? String(r.rows[0].session_id) : null
   })
 }
@@ -2017,30 +2050,30 @@ export async function createDeck(userEmail: Ident, userToken: Ident, sessionId: 
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedDeck(c, userEmail, sessionId, title, slides, meta))
 }
 
-// Read access to an artifact (N1b): in a PERSONAL chat, the owner's; in a PROJECT
-// chat, any CURRENT member's, its creator included (leaving the project removes
-// access to what you created there too, like the conversation itself). Writes are
-// never widened: every UPDATE below keeps `user_email = me`, and the routes
-// answer a non-creator with 403 artifact_read_only before reaching them.
-// `read_only` is true for a member reading another member's artifact.
-function artifactReadSql(alias: string, emailParam: string): string {
-  return `EXISTS (SELECT 1 FROM chat_sessions rs WHERE rs.id = ${alias}.session_id AND ` +
-    `((rs.project_id IS NULL AND ${alias}.user_email = ${emailParam}) OR ` +
-    `(rs.project_id IS NOT NULL AND ${memberOfProjectSql('rs.project_id')})))`
-}
+// Read access to an artifact (N1b, SH7): the two-branch SQL of server/artifactAccess.ts. The session
+// branch: her own personal chat (whoever created the artifact in it), a project chat she belongs to, a
+// chat shared with her LIVE. The artifact branch: the artifact itself is shared with her LIVE, with no
+// join to chat_sessions (an artifact-only recipient cannot read the chat row).
+// `read_only` is true when she may read but not write it: another member's artifact in a project chat,
+// or a live share at view. The routes answer a read-only caller with 403 artifact_read_only before any write.
+const readOnlyOf = (alias: string, kind: ArtifactKind) => `NOT ${artifactWriteSql(alias, '$2', kind)}`
+/** 1 when the artifact is shared LIVE with somebody (any valid live share of its chat or of itself): a save then needs its base revision. */
+const liveSharedOf = (alias: string, kind: ArtifactKind) => liveSharedArtifactSql(alias, kind)
 
 export async function getDeck(userEmail: Ident, userToken: Ident, deckId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.slides, d.meta, d.revision, d.user_email, d.user_email <> $2 AS read_only
-         FROM chat_decks d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.slides, d.meta, d.revision, d.user_email, ${readOnlyOf('d', 'deck')} AS read_only,
+           ${liveSharedOf('d', 'deck')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
+         FROM chat_decks d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'deck')}`, [
       deckId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    // sessionId lets an editor pull the originating conversation for grounding;
-    // kept off the enumerable spread so it never leaks into the persisted meta.
-    return { id: String(x.id), sessionId: x.session_id != null ? String(x.session_id) : null, title: x.title, slides: x.slides || [], ...(x.meta || {}), revision: Number(x.revision), read_only: x.read_only === true }
+    // sessionId lets an editor pull the originating conversation for grounding (only when she can read that chat: an artifact-only
+    // recipient gets none); kept off the enumerable spread so it never leaks into the persisted meta.
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, slides: x.slides || [], ...(x.meta || {}), revision: Number(x.revision), read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
@@ -2052,9 +2085,11 @@ export async function getDeck(userEmail: Ident, userToken: Ident, deckId: Id) {
 // sweep that got the session first deletes it before the edit writes anything
 // (the edit then matches no row). Without it, the sweep could wait on the
 // artifact row in its cascade and delete the just-committed edit (QA W2-5 r2).
+const KIND_OF_TABLE: Record<string, ArtifactKind> = { chat_decks: 'deck', chat_spreadsheets: 'spreadsheet', chat_documents: 'document', chat_images: 'image' }
 function touchSessionOfArtifact(table: string): string {
+  // the chat of an artifact the caller may WRITE, touched when she may also post to the chat (an artifact-only editor has no chat: nothing to touch)
   return `UPDATE chat_sessions SET updated_at = NOW()
-           WHERE id = (SELECT session_id FROM ${table} WHERE id = $1 AND user_email = $2) AND ${sessionAccessSql('chat_sessions', '$2')}`
+           WHERE id = (SELECT a.session_id FROM ${table} a WHERE a.id = $1 AND ${artifactWriteSql('a', '$2', KIND_OF_TABLE[table] as ArtifactKind)}) AND ${sessionPostSql('chat_sessions', '$2')}`
 }
 
 /**
@@ -2083,7 +2118,7 @@ export function deckEditStatements(
     [
       `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
               tweak_claim = NULL, tweak_claim_until = NULL
-        WHERE id = $4 AND user_email = $5${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ''}
+        WHERE id = $4 AND ${artifactWriteSql('chat_decks', '$5', 'deck')}${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ''}
         RETURNING revision`,
       params,
     ],
@@ -2129,7 +2164,7 @@ export async function claimDeckTweak(userEmail: Ident, userToken: Ident, deckId:
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `UPDATE chat_decks SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND user_email = $2 AND ($5::int IS NULL OR revision = $5::int)
+        WHERE id = $1 AND ${artifactWriteSql('chat_decks', '$2', 'deck')} AND ($5::int IS NULL OR revision = $5::int)
           AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
         RETURNING revision`,
       [deckId, userEmail, claim, String(DECK_TWEAK_LEASE_SECONDS), baseRevision]
@@ -2141,7 +2176,7 @@ export async function claimDeckTweak(userEmail: Ident, userToken: Ident, deckId:
 /** Gives the lease back (an edit that ended without writing). Only the holder's own claim is cleared. */
 export async function releaseDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, claim: unknown) {
   await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE chat_decks SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND user_email = $2 AND tweak_claim = $3`, [deckId, userEmail, claim])
+    c.query(`UPDATE chat_decks SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND ${artifactWriteSql('chat_decks', '$2', 'deck')} AND tweak_claim = $3`, [deckId, userEmail, claim])
   )
 }
 
@@ -2154,14 +2189,14 @@ export async function createSpreadsheet(userEmail: Ident, userToken: Ident, sess
 
 export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.spec, d.revision, d.updated_by, d.user_email <> $2 AS read_only
-         FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
+    const r = await c.query(`SELECT d.id, d.title, d.spec, d.revision, d.updated_by, ${readOnlyOf('d', 'spreadsheet')} AS read_only, ${liveSharedOf('d', 'spreadsheet')} AS live_shared
+         FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'spreadsheet')}`, [
       sheetId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true }
+    return { id: String(x.id), title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
@@ -2175,7 +2210,7 @@ function artifactEditSql(table: string, sets: string, setParams: unknown[], id: 
   const params: unknown[] = [...setParams, id, userEmail]
   const idParam = '$' + (setParams.length + 1)
   const mailParam = '$' + (setParams.length + 2)
-  let where = `id = ${idParam} AND user_email = ${mailParam}`
+  let where = `id = ${idParam} AND ${artifactWriteSql(table, mailParam, KIND_OF_TABLE[table] as ArtifactKind)}`
   if (baseRevision != null) {
     params.push(baseRevision)
     where += ` AND revision = $${params.length}`
@@ -2208,7 +2243,7 @@ async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: str
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `UPDATE ${table} SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND user_email = $2 AND ($5::int IS NULL OR revision = $5::int)
+        WHERE id = $1 AND ${artifactWriteSql(table, '$2', KIND_OF_TABLE[table] as ArtifactKind)} AND ($5::int IS NULL OR revision = $5::int)
           AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
         RETURNING revision`,
       [id, userEmail, claim, String(seconds), baseRevision]
@@ -2219,7 +2254,7 @@ async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: str
 
 async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, claim: unknown) {
   await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND user_email = $2 AND tweak_claim = $3`, [id, userEmail, claim])
+    c.query(`UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND ${artifactWriteSql(table, '$2', KIND_OF_TABLE[table] as ArtifactKind)} AND tweak_claim = $3`, [id, userEmail, claim])
   )
 }
 
@@ -2245,14 +2280,14 @@ export async function createDocument(userEmail: Ident, userToken: Ident, session
 
 export async function getDocument(userEmail: Ident, userToken: Ident, docId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.revision, d.updated_by, d.user_email <> $2 AS read_only
-         FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
+    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.revision, d.updated_by, ${readOnlyOf('d', 'document')} AS read_only, ${liveSharedOf('d', 'document')} AS live_shared
+         FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'document')}`, [
       docId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true }
+    return { id: String(x.id), title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
@@ -2276,9 +2311,9 @@ export async function createImage(userEmail: Ident, userToken: Ident, sessionId:
 export async function getImage(userEmail: Ident, userToken: Ident, imageId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
-      `SELECT d.id, d.prompt, d.model, d.volume_path, d.content_type, d.user_email <> $2 AS read_only,
-              EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = d.session_id AND ps.project_id IS NOT NULL) AS shared
-         FROM chat_images d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`,
+      `SELECT d.id, d.prompt, d.model, d.volume_path, d.content_type, ${readOnlyOf('d', 'image')} AS read_only,
+              (EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = d.session_id AND ps.project_id IS NOT NULL) OR ${liveSharedOf('d', 'image')}) AS shared
+         FROM chat_images d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'image')}`,
       [imageId, userEmail]
     )
     if (!r.rows.length) return null

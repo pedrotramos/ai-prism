@@ -12,7 +12,7 @@ import { attachImagesToLastUserTurn } from '../turn.ts'
 import { extractJson } from '../lib/tweak.ts'
 import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
-import { readBaseRevision, refuseBadRevision, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
+import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
 import { logger } from '../log.ts'
 
 // blocks.js is JS: its inferred return type omits the optional `instructions`
@@ -101,6 +101,7 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       // optimistic concurrency (SH4): the save names the revision it was based on
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, 'spreadsheet', rev)) return
+      if (refuseMissingBase(res, rev, existing)) return // live-shared: a save names its base (SH7)
       if (rev.base == null) warnMissingBase('spreadsheet', 'PATCH /api/spreadsheets/:id')
       const sanitized = sanitizeSpreadsheet({ type: 'spreadsheet', ...(req.body || {}) }) as SanitizedSpreadsheet | null
       if (!sanitized) return res.status(400).json({ error: 'planilha inválida' })
@@ -141,6 +142,7 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       // a tweak based on a workbook that has moved on conflicts before the model is called
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, 'spreadsheet', rev)) return
+      if (refuseMissingBase(res, rev, ss)) return
       if (rev.base == null) warnMissingBase('spreadsheet', 'POST /api/spreadsheets/:id/tweak')
       else if (rev.base !== ss.revision) return sendConflict(res, 'spreadsheet', ss)
       // more attachments than the model request carries: say so (the client shows its own

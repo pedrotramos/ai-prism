@@ -18,7 +18,8 @@ async function refuseHistoryRewrite(req: Request, res: Response, sessionId: stri
     return true
   }
   if (!access.allowed) {
-    res.status(403).json({ error: 'forbidden' })
+    // a live recipient below manage (SH7) is told so; a project member below manage keeps `forbidden`
+    res.status(403).json({ error: 'live' in access && access.live ? 'share_read_only' : 'forbidden' })
     return true
   }
   return false

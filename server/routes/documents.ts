@@ -11,7 +11,7 @@ import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
 import { extractJson } from '../lib/tweak.ts'
 import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
-import { readBaseRevision, refuseBadRevision, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
+import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
 import { logger } from '../log.ts'
 
 interface DocumentRouteDeps {
@@ -75,6 +75,7 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       // optimistic concurrency (SH4): the save names the revision it was based on
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, 'document', rev)) return
+      if (refuseMissingBase(res, rev, existing)) return // live-shared: a save names its base (SH7)
       if (rev.base == null) warnMissingBase('document', 'PATCH /api/documents/:id')
       const sanitized = sanitizeDocument({ type: 'document', title: req.body?.title, markdown: req.body?.markdown })
       if (!sanitized) return res.status(400).json({ error: 'documento inválido' })
@@ -109,6 +110,7 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       // a tweak based on a document that has moved on conflicts before the model is called
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, 'document', rev)) return
+      if (refuseMissingBase(res, rev, doc)) return
       if (rev.base == null) warnMissingBase('document', 'POST /api/documents/:id/tweak')
       else if (rev.base !== doc.revision) return sendConflict(res, 'document', doc)
       setUsageKind('tweak') // cost ledger: an AI edit, charged to the document's chat

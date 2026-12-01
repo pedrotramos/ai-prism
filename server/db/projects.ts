@@ -12,7 +12,7 @@
 import { withTx, setTxGroupsResolver } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { decide, roleOfRank, canAssignRole, projectGroups } from '../access.ts'
-import { memberOfProjectSql } from '../ownerScopedWrites.ts'
+import { memberOfProjectSql, sessionAccessSql, liveSessionIdsSql } from '../ownerScopedWrites.ts'
 import { principalTarget, recordAdminAction } from '../audit.ts'
 import { readSharingPolicy } from '../sharingPolicy.ts'
 import { sessionDataSources } from './sharePreview.ts'
@@ -377,17 +377,20 @@ export async function deleteFile(userEmail: Ident, userToken: Ident, projectId: 
  * reads and posts new turns). The SQL of each write re-checks the same rule
  * (historyWriteSql, server/ownerScopedWrites.js).
  */
-export async function historyRewriteAccess(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<{ personal: true; allowed: true } | { personal: false; allowed: boolean; role: Role } | null> {
+export async function historyRewriteAccess(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<{ personal: true; allowed: boolean; live: boolean } | { personal: false; allowed: boolean; role: Role } | null> {
   return withTx(userEmail, userToken, async (c) => {
+    // SH7: a personal chat is also reachable through a LIVE share; rewriting its history needs manage there (rank 3), the creator always may
     const r = await c.query(
-      `SELECT s.project_id, s.user_email, ai_prism.aip_project_rank(s.project_id) AS rank FROM chat_sessions s
-        WHERE s.id = $1
-          AND ((s.project_id IS NULL AND s.user_email = $2) OR (s.project_id IS NOT NULL AND ${memberOfProjectSql('s.project_id')}))`,
+      `SELECT s.project_id, s.user_email, ai_prism.aip_project_rank(s.project_id) AS rank,
+              (s.project_id IS NULL AND s.user_email <> $2) AS via_live,
+              (s.id = ANY (${liveSessionIdsSql(3)})) AS live_manage
+         FROM chat_sessions s
+        WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}`,
       [sessionId, userEmail]
     )
     if (!r.rows.length) return null
     const x = r.rows[0]
-    if (x.project_id == null) return { personal: true, allowed: true }
+    if (x.project_id == null) return { personal: true, allowed: x.via_live !== true || x.live_manage === true, live: x.via_live === true }
     return { personal: false, allowed: Number(x.rank) >= 2, role: roleOfRank(x.rank) }
   })
 }
@@ -430,6 +433,9 @@ export async function attachSession(userEmail: Ident, userToken: Ident, projectI
     // only a personal chat of the caller's is moved (anything else is 404 below, and its sources are never listed)
     const personal = await c.query(`SELECT 1 FROM chat_sessions WHERE id = $1 AND user_email = $2 AND project_id IS NULL`, [sessionId, userEmail])
     if (!personal.rows.length) return refuse(404, 'session_not_found')
+    // F2 (SH7): a chat with a valid live share stays out of projects: moving it would cut its recipients off. Revoke the share first.
+    const liveShared = await c.query(`SELECT 1 FROM shares WHERE session_id = $1 AND mode = 'live' AND revoked_at IS NULL AND expires_at > now() LIMIT 1`, [sessionId])
+    if (liveShared.rows.length) return refuse(409, 'live_shared')
     const sources = (await sessionDataSources(c, userEmail, sessionId)) || []
     const obo = sources.filter((d) => d.obo)
     if (obo.length && acknowledge !== true) return refuse(409, 'acknowledgment_required', { dataSources: sources })

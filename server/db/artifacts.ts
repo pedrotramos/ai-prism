@@ -20,6 +20,7 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
+import { artifactReadSql } from '../artifactAccess.ts'
 import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
 import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
 
@@ -124,11 +125,15 @@ export async function deleteArtifactTx(c: DbClient, email: Ident, kind: Artifact
     `SELECT s.user_email AS chat_owner
        FROM ${spec.table} a JOIN chat_sessions s ON s.id = a.session_id
       WHERE a.id = $1
-        AND ((s.project_id IS NULL AND a.user_email = $2) OR (s.project_id IS NOT NULL AND s.project_id = ANY (${MY_PROJECT_IDS_SQL})))`,
+        AND ((s.project_id IS NULL AND (a.user_email = $2 OR s.user_email = $2)) OR (s.project_id IS NOT NULL AND s.project_id = ANY (${MY_PROJECT_IDS_SQL})))`,
     [id, email]
   )
   const row = sel.rows[0]
-  if (!row) return { status: 'not_found' }
+  if (!row) {
+    // a live recipient (of the chat or of the artifact itself) can read it but never deletes it: only the owner does (D83)
+    const seen = await c.query(`SELECT 1 FROM ${spec.table} a WHERE a.id = $1 AND ${artifactReadSql('a', '$2', kind)}`, [id, email])
+    return seen.rows.length ? { status: 'not_owner' } : { status: 'not_found' }
+  }
   if (row.chat_owner !== email) return { status: 'not_owner' }
   // the audit row is the database's: an AFTER DELETE trigger writes it for a row that really went (0026), with the actor derived
   // from app.user_email. This marker only says the delete came through this route (a cascade from a chat delete, the sweep, writes
