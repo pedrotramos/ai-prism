@@ -291,7 +291,11 @@ test('F3: the preview of a chat lists the project snapshots a manager made when 
 test('preview: authorCount is the number of distinct people who sent a message (1 for an artifact), for the "inclui quem enviou" notice', { skip: SKIP }, async () => {
   const chat = await seedChat(OWNER)
   assert.equal((await call('GET', `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`, OWNER)).body.authorCount, 1)
-  await q(`INSERT INTO chat_messages (session_id, role, content, sent_by) VALUES ($1, 'user', 'e eu?', $2)`, [chat.s, CAROL])
+  // the database stamps sent_by from the transaction's identity (0009), so the second author writes under hers
+  await raw.query('BEGIN')
+  await raw.query(`SELECT set_config('app.user_email', $1, true)`, [CAROL])
+  await raw.query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', 'e eu?')`, [chat.s])
+  await raw.query('COMMIT')
   const two = await call('GET', `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`, OWNER)
   assert.equal(two.body.authorCount, 2)
   assert.equal((await call('GET', `/api/shares/preview?mode=snapshot&artifactKind=deck&artifactId=${chat.deck}`, OWNER)).body.authorCount, 1)

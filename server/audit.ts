@@ -248,4 +248,6 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/egress/settings': 'egress.settings',
   // P6: writeWebSearchEngine writes the engine and its audit row in one transaction
   'PUT /api/admin/web-search/engine': 'web_search.engine',
+  // SH6: aip_admin_revoke_share + its audit row (share.revoke { by: 'admin' }) in one transaction (server/db/adminShares.ts)
+  'DELETE /api/admin/shares/:id': 'share.revoke',
 })

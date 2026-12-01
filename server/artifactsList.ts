@@ -4,11 +4,9 @@
 export const ARTIFACT_KINDS = ['deck', 'spreadsheet', 'document', 'image'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 
-/** Served today. */
-export const ARTIFACT_SCOPES = ['mine', 'projects'] as const
+/** Served: what the caller owns, the project chats she belongs to, and (SH6) the artifact shares she received or made. */
+export const ARTIFACT_SCOPES = ['mine', 'projects', 'shared_with_me', 'shared_by_me'] as const
 export type ArtifactScope = (typeof ARTIFACT_SCOPES)[number]
-/** In the design (section 2) but built on the share tables (SH5/SH6/SH8): known, so the answer is a clear 400, not "invalid". */
-export const FUTURE_ARTIFACT_SCOPES = ['shared_with_me', 'shared_by_me'] as const
 
 export const DEFAULT_LIMIT = 30
 export const MAX_LIMIT = 50
@@ -62,7 +60,6 @@ export function parseArtifactsQuery(query: Record<string, unknown> = {}): Artifa
   if (kind === null || (kind !== undefined && !(ARTIFACT_KINDS as readonly string[]).includes(kind))) return fail('invalid_kind')
   const scope = one(query.scope)
   if (scope === null) return fail('invalid_scope')
-  if (scope !== undefined && (FUTURE_ARTIFACT_SCOPES as readonly string[]).includes(scope)) return fail('scope_not_available')
   if (scope !== undefined && !(ARTIFACT_SCOPES as readonly string[]).includes(scope)) return fail('invalid_scope')
 
   let limit = DEFAULT_LIMIT

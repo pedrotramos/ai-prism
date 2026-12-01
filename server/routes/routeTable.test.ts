@@ -40,10 +40,10 @@ function routeLines() {
 const EXPECTED_ROUTES = [
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/model-endpoints/:endpointId [auth,requireAdmin,<anonymous>]',
+  'DELETE /api/admin/shares/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/uc-skills/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admins/:principal [auth,requireAdmin,<anonymous>]',
   'DELETE /api/agents/:id [auth,<anonymous>]',
-  'DELETE /api/admin/shares/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/artifacts/:kind/:id [auth,<anonymous>]',
   'DELETE /api/deck-templates/:id [auth,<anonymous>]',
   'DELETE /api/mcp/connections/:name [validConnectionName,auth,<anonymous>]',
