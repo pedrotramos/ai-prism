@@ -114,10 +114,18 @@ async function insertLiveShare(c, sid) {
 
 /** Starts `fn` without awaiting; resolves to { ok } or { code } when it settles. */
 const settle = (p) => p.then(() => ({ ok: true }), (e) => ({ ok: false, code: e.code, message: e.message }))
-/** Lets a statement that is going to block reach its wait (a few round trips), without relying on a delay for correctness. */
-const settleTick = async () => {
-  for (let i = 0; i < 5; i++) await raw.query('SELECT 1')
-  await new Promise((r) => setTimeout(r, 150))
+/** Waits for the second transaction to reach the conflicting chat-row lock. */
+async function waitForLockWait(client, action) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const row = (await raw.query(
+      `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`,
+      [client.processID]
+    )).rows[0]
+    if (row?.wait_event_type === 'Lock') return
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  throw new Error(`${action} did not reach the conflicting chat-row lock`)
 }
 
 async function finalState(sid) {
@@ -136,7 +144,7 @@ test('F2 race, share first: the attach waits for the live share and is then refu
   await insertLiveShare(b, sid) // uncommitted
   await begin(a)
   const attach = settle(a.query(...attachSql(sid))) // must wait on the chat row the share holds
-  await settleTick()
+  await waitForLockWait(a, 'attach')
   await b.query('COMMIT')
   const r = await attach
   await a.query(r.ok ? 'COMMIT' : 'ROLLBACK')
@@ -154,7 +162,7 @@ test('F2 race, attach first: the live share waits for the attach and is then ref
   await a.query(...attachSql(sid)) // uncommitted: the guard saw no share
   await begin(b)
   const share = settle(insertLiveShare(b, sid)) // must wait on the chat row the attach holds
-  await settleTick()
+  await waitForLockWait(b, 'share')
   await a.query('COMMIT')
   const r = await share
   await b.query(r.ok ? 'COMMIT' : 'ROLLBACK')
