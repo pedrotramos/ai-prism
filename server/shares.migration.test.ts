@@ -80,6 +80,71 @@ async function state(c: pg.Client) {
   }
 }
 
+/** The policies, triggers and function signatures of a database, to compare two schema levels. */
+async function level(c: pg.Client) {
+  const s = await state(c)
+  return { policies: s.allPolicies, triggers: (await c.query(`SELECT tgrelid::regclass::text || '.' || tgname AS n FROM pg_trigger WHERE tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace) AND NOT tgisinternal ORDER BY 1`)).rows.map((r) => r.n), functions: (await c.query(`SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS n FROM pg_proc p WHERE p.pronamespace = 'ai_prism'::regnamespace ORDER BY 1`)).rows.map((r) => r.n) }
+}
+const upTo = (max: number) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh5-migrations-'))
+  tmpDirs.push(dir)
+  for (const f of fs.readdirSync(MIGRATIONS)) if (Number(f.slice(0, 4)) <= max) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(dir, f))
+  return dir
+}
+const tmpDirs: string[] = []
+after(() => {
+  for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true })
+})
+
+test('0027 down drops ONLY what 0027 up created: the schema equals a database at 0026 (its four aips_ gates and the artifact.delete trigger stay); up again is the identity', { skip: SKIP }, async () => {
+  const ref = `sh5m_ref_${stamp}`
+  const name = `sh5m_down_${stamp}`
+  for (const n of [ref, name]) {
+    await superuser(`CREATE DATABASE ${n}`)
+    created.push(n)
+  }
+  const { migrateUp } = await import('./db/migrate.ts')
+  const connect = async (db: string) => {
+    const c = new pg.Client(opts(db))
+    await c.connect()
+    const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
+    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    return c
+  }
+  const r = await connect(ref)
+  const c = await connect(name)
+  try {
+    await migrateUp(r, { dir: upTo(26), log: quiet })
+    const at26 = await level(r)
+    assert.ok(at26.policies.some((p) => p === 'chat_decks.aips_owner_delete_gate') && at26.policies.some((p) => p === 'chat_decks.aips_session_owner_delete'), '0026 owns the delete gate and the owner delete policy')
+    await migrateUp(c, { log: quiet })
+    const at27 = await level(c)
+    // 0027's own body run alone (not through the runner), twice: it must not touch 0026's policies
+    const upSql = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
+    const downSql = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.down.sql'), 'utf8')
+    await c.query(downSql)
+    assert.deepEqual(await level(c), at26, 'down: exactly the schema of 0026, nothing of 0026 dropped')
+    for (const t of ['chat_decks', 'chat_spreadsheets', 'chat_documents', 'chat_images']) {
+      const p = (await c.query(`SELECT polname, polpermissive FROM pg_policy WHERE polrelid = 'ai_prism.${t}'::regclass AND polname IN ('aips_owner_delete_gate', 'aips_session_owner_delete') ORDER BY 1`)).rows
+      assert.deepEqual(p, [{ polname: 'aips_owner_delete_gate', polpermissive: false }, { polname: 'aips_session_owner_delete', polpermissive: true }], t)
+    }
+    await c.query(downSql) // idempotent
+    assert.deepEqual(await level(c), at26)
+    await c.query(upSql)
+    await c.query(upSql) // and the up body leaves 0026's policies as they were (it neither drops nor recreates them)
+    assert.deepEqual(await level(c), at27, 'up again: the schema of 0027')
+    // through the runner as well: down --to 26 reverts only 0027
+    const { migrateDown } = await import('./db/migrate.ts')
+    const dopts = { to: 26, log: quiet }
+    const d = await migrateDown(c, dopts)
+    assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(26).reverse())
+    assert.deepEqual(await level(c), at26)
+  } finally {
+    await c.end().catch(() => {})
+    await r.end().catch(() => {})
+  }
+})
+
 test('0027: up creates the share tables, six functions, the guards and the aips_ policies; down removes exactly them; up again is the identity', { skip: SKIP }, async () => {
   const name = `sh5m_db_${stamp}`
   await superuser(`CREATE DATABASE ${name}`)
@@ -141,7 +206,8 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     assert.doesNotMatch(down.guard, /only the creator of a chat moves it into a project/)
     assert.match(down.guard, /moving a chat out of a project needs the manage role/)
     // nothing of 0003 / 0005 / 0008 / 0012 / 0020 went with it
-    assert.deepEqual(down.allPolicies, up.allPolicies.filter((n) => !/\.aips_|\.aipa_share_audit_insert$/.test(n)))
+    // only 0027's own policies go (0026's aips_session_owner_delete and aips_owner_delete_gate are NOT among them: see the test above)
+    assert.deepEqual(down.allPolicies, up.allPolicies.filter((n) => !/\.(aips_live_|aips_session_owner_(read|update)$|aips_(read|insert|update|delete|maint_read|maint_delete)$)|\.aipa_share_audit_insert$/.test(n)))
     // a second down is a no-op, and up again restores exactly the state above
     await c.query('BEGIN')
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.down.sql'), 'utf8'))
