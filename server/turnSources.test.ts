@@ -306,6 +306,68 @@ describe('turn sources', { skip: SKIP }, () => {
     }
   })
 
+  test('SH8: the REAL Genie One tool (server/tools.ts, no invokeTool stub) returns the seed text, its source and its size; a call with no seed returns none', async () => {
+    const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js')
+    const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js')
+    const { z } = await import('zod')
+    const http = await import('node:http')
+    const tools = await import('./tools.ts')
+    const questions: string[] = []
+    const httpServer = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', async () => {
+        const server = new McpServer({ name: 'genie-one-fixture', version: '1.0.0' })
+        server.registerTool('genie_ask', { inputSchema: { question: z.string(), conversation_id: z.string().optional() } }, async ({ question }) => {
+          questions.push(question)
+          return { content: [{ type: 'text', text: 'answer' }], structuredContent: { status: 'COMPLETED', conversation_id: `conv-${questions.length}` } }
+        })
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+        res.on('close', () => {
+          transport.close().catch(() => {})
+          server.close().catch(() => {})
+        })
+        await server.connect(transport)
+        await transport.handleRequest(req, res, chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined)
+      })
+    })
+    await new Promise<void>((resolve) => httpServer.listen({ port: 0, host: '127.0.0.1' }, resolve))
+    const previousHost = env.DATABRICKS_HOST
+    const previousUrl = env.GENIE_ONE_MCP_URL
+    env.DATABRICKS_HOST = `http://127.0.0.1:${(httpServer.address() as Loose).port}`
+    delete env.GENIE_ONE_MCP_URL
+    try {
+      const sid = await newSession()
+      const seedDeps = {
+        env: {},
+        hasPriorGenieUse: async () => true,
+        loadThread: async () => [
+          { id: '1', role: 'user', content: 'Escopo vendas Sul', sent_by: USER },
+          { id: '2', role: 'assistant', content: 'Resposta anterior', sent_by: USER },
+          { id: '3', role: 'user', content: 'Pergunta atual', sent_by: USER },
+        ],
+        listCompactions: async () => [],
+        claim: async () => true,
+        release: async () => {},
+        complete: async () => ({ text: 'Escopo: vendas da região Sul.' }),
+      }
+      const seeded: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'Quanto vendemos?' }, { sessionId: sid, email: USER, seedDeps: seedDeps as never })
+      assert.equal(seeded.contextSeed, 'Escopo: vendas da região Sul.')
+      assert.equal(seeded.contextSeedSource, 'aux')
+      assert.equal(seeded.contextSeedChars, 'Escopo: vendas da região Sul.'.length)
+      // the same chat's second call continues the conversation: no seed, none of the fields
+      const plain: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'E no Norte?' }, { sessionId: sid, email: USER, seedDeps: seedDeps as never })
+      assert.ok(!('contextSeed' in plain) && !('contextSeedSource' in plain) && !('contextSeedChars' in plain))
+    } finally {
+      if (previousHost === undefined) delete env.DATABRICKS_HOST
+      else env.DATABRICKS_HOST = previousHost
+      if (previousUrl === undefined) delete env.GENIE_ONE_MCP_URL
+      else env.GENIE_ONE_MCP_URL = previousUrl
+      httpServer.closeAllConnections?.()
+      await new Promise((resolve) => httpServer.close(resolve))
+    }
+  })
+
   test('attachments of the last user message are seeded identically on chat, continue and regenerate (S1 = the file)', async () => {
     const marker = `attach-${RUN}`
     const sid = await newSession()

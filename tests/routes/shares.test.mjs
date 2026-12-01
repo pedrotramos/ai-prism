@@ -532,7 +532,7 @@ test('list: out (mine) and in (shared with me), newest first, with a cursor and 
   assert.equal(second.body.nextCursor, null)
   assert.deepEqual(Object.keys(first.body.items[0]).sort(), ['artifact', 'createdAt', 'expiresAt', 'kind', 'lastViewedAt', 'mode', 'myRole', 'owner', 'recipients', 'revokedAt', 'sessionId', 'sourceOwnerOnly', 'title', 'token'])
   // SH8: what a share points at (the app opens it, and a live manager finds the shares of the chat she manages)
-  assert.deepEqual([first.body.items[0].sessionId, first.body.items[0].artifact], [chat.s, null])
+  assert.deepEqual([first.body.items[0].sessionId, first.body.items[0].artifact], [chat.s, null], 'the owner\'s own rows point at the chat')
   assert.equal(first.body.items[0].recipients, 2)
   assert.equal(first.body.items[0].myRole, 'owner')
   assertNoServerSide(first, 'GET /api/shares (out)')
@@ -540,10 +540,34 @@ test('list: out (mine) and in (shared with me), newest first, with a cursor and 
   assertNoServerSide(inbox, 'GET /api/shares (in)')
   assert.ok(tokens.every((t) => inbox.body.items.some((x) => x.token === t)))
   assert.ok(inbox.body.items.every((x) => x.myRole === 'view' && x.owner !== BOB))
+  assert.ok(inbox.body.items.every((x) => x.sessionId === null && x.artifact === null), 'SH8: snapshot rows carry no source pointer')
   assert.deepEqual((await call('GET', '/api/shares?direction=out', OUTSIDER)).body.items, [])
   assert.deepEqual((await call('GET', '/api/shares?direction=in', OUTSIDER)).body.items, [], 'SH8 IDOR: a stranger sees no row, so no session id of somebody else\'s chat')
   assert.equal((await call('GET', '/api/shares?direction=sideways', BOB)).status, 400)
   assert.equal((await call('GET', '/api/shares?direction=out&cursor=garbage', BOB)).status, 400)
+})
+
+test('list (SH8 data minimization): a snapshot recipient\'s row carries no source pointer; the owner\'s own rows and a live recipient\'s rows do', { skip: SKIP }, async () => {
+  const lister = who('pointer')
+  const chat = await seedChat(lister, { title: 'Ponteiros' })
+  const snap = await share(chat, { recipients: [{ kind: 'user', principal: BOB }] }, lister)
+  await setSharing({ live: 'on' })
+  try {
+    const live = await call('POST', '/api/shares', lister, createBody(chat, { mode: 'live', recipients: [{ kind: 'user', principal: BOB, role: 'edit' }] }))
+    assert.equal(live.status, 201, live.text)
+    const art = await call('POST', '/api/shares', lister, { mode: 'snapshot', kind: 'artifact', artifact: { kind: 'deck', id: chat.deck }, recipients: [{ kind: 'user', principal: BOB }], acknowledgedSources: ['uc-table:main.sales.orders'] })
+    assert.equal(art.status, 201, art.text)
+    const inbox = (await call('GET', '/api/shares?direction=in', BOB)).body.items
+    const byToken = (t) => inbox.find((x) => x.token === t)
+    assert.ok(byToken(snap.token) && byToken(art.body.token), 'the snapshot rows are listed')
+    for (const t of [snap.token, art.body.token]) assert.deepEqual([byToken(t).sessionId, byToken(t).artifact], [null, null], 'a snapshot recipient is given no pointer to the source')
+    assert.deepEqual([byToken(live.body.token).sessionId, byToken(live.body.token).artifact], [chat.s, null], 'a live recipient reaches the source, so the row points at it')
+    const mine = (await call('GET', '/api/shares?direction=out', lister)).body.items
+    assert.ok(mine.filter((x) => x.kind === 'chat').every((x) => x.sessionId === chat.s), 'the owner\'s own rows point at the chat')
+    assert.deepEqual(mine.find((x) => x.token === art.body.token).artifact, { kind: 'deck', id: chat.deck })
+  } finally {
+    await setSharing({})
+  }
 })
 
 test('expiry: only the owner changes it, within the policy; a recipient is 403 not_owner, a stranger 404', { skip: SKIP }, async () => {
