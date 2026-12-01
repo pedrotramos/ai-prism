@@ -37,8 +37,9 @@ test('kind and scope are whitelisted', () => {
   assert.deepEqual(bad({ scope: 'everyone' }), { ok: false, status: 400, error: 'invalid_scope' })
 })
 
-test('the shared scopes of the design are known but not served yet (SH6 and SH8 turn them on)', () => {
-  for (const scope of ['shared_with_me', 'shared_by_me']) assert.deepEqual(bad({ scope }), { ok: false, status: 400, error: 'scope_not_available' })
+test('the shared scopes (SH6) are served: shared_with_me and shared_by_me parse like any other scope', () => {
+  for (const scope of ['shared_with_me', 'shared_by_me']) assert.equal(ok({ scope }).scope, scope)
+  assert.deepEqual(bad({ scope: 'shared_with_everyone' }), { ok: false, status: 400, error: 'invalid_scope' })
 })
 
 test('limit: an integer 1..50, above 50 is clamped, anything else is 400', () => {

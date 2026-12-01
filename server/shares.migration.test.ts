@@ -16,7 +16,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
 const MIGRATIONS = path.join(HERE, 'migrations')
 const THIS = 27
-const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n).sort((a, b) => a - b)
+// these tests pin the schema AT 0027: they migrate a scratch database up to 0027 only (later migrations have their own test)
+const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n && v <= THIS).sort((a, b) => a - b)
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
@@ -117,7 +118,7 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     await migrateUp(r, { dir: upTo(26), log: quiet })
     const at26 = await level(r)
     assert.ok(at26.policies.some((p) => p === 'chat_decks.aips_owner_delete_gate') && at26.policies.some((p) => p === 'chat_decks.aips_session_owner_delete'), '0026 owns the delete gate and the owner delete policy')
-    await migrateUp(c, { log: quiet })
+    await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const at27 = await level(c)
     // 0027's own body run alone (not through the runner), twice: it must not touch 0026's policies
     const upSql = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
@@ -135,7 +136,7 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     assert.deepEqual(await level(c), at27, 'up again: the schema of 0027')
     // through the runner as well: down --to 26 reverts only 0027
     const { migrateDown } = await import('./db/migrate.ts')
-    const dopts = { to: 26, log: quiet }
+    const dopts = { to: 26, dir: upTo(THIS), log: quiet }
     const d = await migrateDown(c, dopts)
     assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(26).reverse())
     assert.deepEqual(await level(c), at26)
@@ -155,7 +156,7 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     const { migrateDown, migrateUp } = await import('./db/migrate.ts')
-    const upOpts = { log: quiet }
+    const upOpts = { dir: upTo(THIS), log: quiet }
     await migrateUp(c, upOpts)
     const up = await state(c)
     assert.deepEqual(up.tables, [{ relname: 'share_recipients', rls: true, forced: false }, { relname: 'shares', rls: true, forced: false }])
@@ -195,7 +196,7 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     const before = MIGRATIONS_ABOVE(THIS - 1)
     assert.ok(before.includes(THIS))
     const prev = Math.max(...fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v < THIS))
-    const downOpts = { to: prev, log: quiet }
+    const downOpts = { to: prev, dir: upTo(THIS), log: quiet }
     const d = await migrateDown(c, downOpts)
     assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(prev).reverse())
     const down = await state(c)

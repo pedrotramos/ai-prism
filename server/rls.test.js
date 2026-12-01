@@ -387,11 +387,13 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // on chat_messages / chat_compactions / chat_message_embeddings 9, chat_tool_calls 2, chat_genie_conversations 3, usage_ledger 1,
     // the three editable artifact tables 4 each (live read / insert / update, session-owner update) = 12, chat_images 2, the chat owner's
     // read on the four artifact tables 4 (its delete is 0026's), and aipa_share_audit_insert on admin_audit 1 = 46.
+    // 0029 (share owner and admin): aips_source_owner_read and aips_source_owner_revoke on shares = 2 (the admin list and revoke are
+    // SECURITY DEFINER functions, never a policy).
     // A dropped or duplicated policy changes this
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46, 'exactly 168 policies')
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 2, 'exactly 170 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      168,
+      170,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
