@@ -10,7 +10,7 @@ const item = (over: Partial<ArtifactItem> = {}): ArtifactItem => ({
 
 test('the kinds and scopes the tab offers today (the shared scopes arrive with SH6/SH8)', () => {
   assert.deepEqual([...KINDS], ['deck', 'spreadsheet', 'document', 'image'])
-  assert.deepEqual([...SCOPES], ['mine', 'projects'])
+  assert.deepEqual([...SCOPES], ['mine', 'projects', 'shared_with_me', 'shared_by_me'])
 })
 
 test('listUrl sends only what is set, encoded, scope always', () => {
@@ -48,4 +48,22 @@ test('failure copy: a code the server sends maps to a catalog key, anything else
   assert.equal(failureKey({ status: 500, code: 'internal_error' }, 'list'), 'artifacts.error.list')
   assert.equal(failureKey({ status: 500, code: 'internal_error' }, 'delete'), 'artifacts.error.delete')
   assert.equal(failureKey(null, 'list'), 'artifacts.error.list')
+})
+
+import { SCOPES as SH6_SCOPES, canShare, deleteImpactUrl, shareBadge } from './artifactsLogic.ts'
+import type { ArtifactItem as SH6Item } from './artifactsLogic.ts'
+const sh6 = (over: Partial<SH6Item> = {}): SH6Item => ({ kind: 'deck', id: '5', title: 't', updatedAt: '2026-01-01T00:00:00Z', updatedBy: null, sessionId: '1', projectId: null, share: null, readOnly: false, owner: 'a@x.com', ...over })
+
+test('the shared scopes are served (SH6)', () => {
+  assert.deepEqual([...SH6_SCOPES], ['mine', 'projects', 'shared_with_me', 'shared_by_me'])
+})
+test('share is offered to the owner of a personal artifact only; the badge names mode and role', () => {
+  assert.equal(canShare(sh6()), true)
+  assert.equal(canShare(sh6({ readOnly: true })), false)
+  assert.equal(canShare(sh6({ projectId: '3' })), false)
+  assert.equal(shareBadge(sh6()), null)
+  assert.deepEqual(shareBadge(sh6({ share: { token: 'x', mode: 'snapshot', myRole: 'view' } })), { modeKey: 'share.mode.snapshot', roleKey: 'share.role.view' })
+})
+test('the delete impact url counts the chat snapshots that hold the artifact', () => {
+  assert.equal(deleteImpactUrl({ kind: 'deck', id: '5' }), '/api/artifacts/deck/5/chat-snapshots')
 })
