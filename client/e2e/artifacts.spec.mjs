@@ -229,8 +229,11 @@ test('Open on a deck opens its chat AND its studio on top (the studio survives t
 
 test('keyboard only: the filters, the cards and the delete buttons are all reachable with Tab', async ({ browser, baseURL }) => {
   const server = makeServer()
-  // a slow list on purpose: the heading is up long before the cards, and Tab has nothing to land on until they render. The test used to
-  // press Tab right after the heading and lost that race whenever a loaded run delayed the list (it failed only in the full run).
+  // a slow list on purpose: the heading is up long before the cards. The test used to press Tab right after the heading, so Tab walked
+  // past the last filter chip, out of the main column and into the sidebar (its many stops used up the 40 presses) before the cards
+  // existed, and never came back: a list that landed mid-loop left every control in the DOM yet one never focused, a later list left
+  // no cards at all. It only failed in a loaded full run, when the list lagged. The wait below is the real condition; the delay keeps
+  // the race reproducible (every delay from 0 to 700 ms passes with the wait, 60 to 700 ms fail without it).
   server.delay = 700
   const { ctx, page } = await open(browser, baseURL, server)
   await goToTab(page)
