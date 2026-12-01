@@ -1,6 +1,7 @@
 // Sharing (ui-polish-r3 SH5, design §2 "Interfaces"). A chat or an artifact is shared with named workspace users or groups as a SNAPSHOT
-// (the default: a frozen copy, always view only: D87). Live sharing is dormant: create refuses mode 'live' (403 sharing_disabled) until
-// a later PR ships its routes.
+// (the default: a frozen copy, always view only: D87). LIVE sharing (SH7, migration 0030) follows the admin
+// setting `sharing.live` (off by default: create answers 403 sharing_disabled until it is on); recipients get a role (view, edit, manage) capped
+// by `sharing.maxRole` (403 role_not_allowed), and the source's routes enforce the rank (server/routeClassification.ts).
 //
 //   GET    /api/shares/preview?mode=&sessionId= | artifactKind=&artifactId=   { dataSources (with keys), requiresAcknowledgment, sharedToolPayloads,
 //                                                                              toolPayloadsPresent, snapshotBytes, existingShares }
@@ -189,7 +190,7 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
       await ensureReady(authed(req))
 
       // the source and the admin policy first: nothing about recipients is looked up for a source that is not hers
-      const ok = await shares.authorizeCreate(email, authed(req).token, { mode, source: src.source, includeToolPayloads: b.includeToolPayloads === true })
+      const ok = await shares.authorizeCreate(email, authed(req).token, { mode, source: src.source, includeToolPayloads: b.includeToolPayloads === true, recipients: rec.recipients })
       if (shares.isRefusal(ok)) return send(res, ok)
       if (days !== undefined && (days < 1 || days > ok.policy.maxExpiryDays)) return res.status(400).json({ error: 'expiry_out_of_range' })
 

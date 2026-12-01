@@ -33,32 +33,60 @@ export function memberOfProjectSql(projectCol: string): string {
   return `${projectCol} = ANY (${MY_PROJECT_IDS_SQL})`
 }
 
-/** A sessão `alias` pode ser usada (lida, postada) pelo chamador `emailParam`. */
-export function sessionAccessSql(alias: string, emailParam: string): string {
-  return `((${alias}.project_id IS NULL AND ${alias}.user_email = ${emailParam}) OR ` +
-    `(${alias}.project_id IS NOT NULL AND ${memberOfProjectSql(`${alias}.project_id`)}))`
+// SH7 (compartilhamento ao vivo, migração 0030): uma conversa PESSOAL também chega a quem recebeu um compartilhamento ao vivo válido, com o
+// papel (rank) que ele dá: ler = 1 (view), postar = 2 (edit), reescrever a história e mexer nas configurações = 3 (manage); o dono (o criador)
+// é 4 e nunca é uma linha. O conjunto vem de ai_prism.aip_my_live_session_ids(rank), calculado uma vez por comando (InitPlan, ADR-0016) e
+// já limitado pelo sharing.maxRole. Uma conversa de PROJETO nunca é alcançada por um compartilhamento ao vivo (D88): só pelos membros.
+// Quatro helpers, um por rank, para que cada ponto de chamada diga o que exige (server/routeClassification.ts lista as rotas):
+//   sessionAccessSql   1  ler                      sessionPostSql  2  postar turno novo, gravar artefato, tocar a conversa
+//   historyWriteSql    3  reescrever a história    sessionSettingsSql  3  título, prompt de sistema, modelo, ferramentas
+// O dono ainda é ownSessionSql (4): apagar, mover para um projeto.
+
+/** Subconsulta escalar (um InitPlan): as conversas de compartilhamentos ao vivo válidos onde o chamador tem rank >= `rank`, como bigint[]. */
+export const liveSessionIdsSql = (rank: 1 | 2 | 3): string => `(SELECT ai_prism.aip_my_live_session_ids(${rank}))::bigint[]`
+
+/** A sessão `alias` é pessoal e o chamador a alcança por um compartilhamento ao vivo de rank >= `rank`. */
+export function liveSessionSql(alias: string, rank: 1 | 2 | 3): string {
+  return `(${alias}.project_id IS NULL AND ${alias}.id = ANY (${liveSessionIdsSql(rank)}))`
 }
 
-/** A sessão `alias` é DO chamador (criada por ele) e, se num projeto, ele ainda é membro. */
+/** A sessão `alias` pode ser LIDA pelo chamador `emailParam` (rank 1): dono, membro do projeto, ou destinatário ao vivo (view ou mais). */
+export function sessionAccessSql(alias: string, emailParam: string): string {
+  return `((${alias}.project_id IS NULL AND ${alias}.user_email = ${emailParam}) OR ` +
+    `(${alias}.project_id IS NOT NULL AND ${memberOfProjectSql(`${alias}.project_id`)}) OR ${liveSessionSql(alias, 1)})`
+}
+
+/** A sessão `alias` aceita um turno novo do chamador (rank 2): dono, membro do projeto (qualquer papel: view posta), ou destinatário ao vivo com edit ou mais. */
+export function sessionPostSql(alias: string, emailParam: string): string {
+  return `((${alias}.project_id IS NULL AND ${alias}.user_email = ${emailParam}) OR ` +
+    `(${alias}.project_id IS NOT NULL AND ${memberOfProjectSql(`${alias}.project_id`)}) OR ${liveSessionSql(alias, 2)})`
+}
+
+/** A sessão `alias` é DO chamador (criada por ele) e, se num projeto, ele ainda é membro (rank 4). */
 export function ownSessionSql(alias: string, emailParam: string): string {
   return `(${alias}.user_email = ${emailParam} AND (${alias}.project_id IS NULL OR ${memberOfProjectSql(`${alias}.project_id`)}))`
 }
 
 /**
- * A história JÁ GRAVADA da sessão `alias` pode ser reescrita pelo chamador
+ * A história JÁ GRAVADA da sessão `alias` pode ser reescrita pelo chamador `emailParam`
  * (editar um prompt, trocar a variante ativa, regenerar uma resposta, responder
- * às perguntas de uma mensagem): numa conversa pessoal, o dono; numa conversa
- * de projeto, manage ou owner (D4: view lê e posta turnos novos, não reescreve
- * o que outro membro escreveu; QA W2-3 r1).
+ * às perguntas de uma mensagem): numa conversa pessoal, o dono, ou um destinatário ao vivo com
+ * manage (rank 3); numa conversa de projeto, manage ou owner (D4: view lê e posta turnos novos,
+ * não reescreve o que outro membro escreveu; QA W2-3 r1).
  */
 export function historyWriteSql(alias: string, emailParam: string): string {
   return `((${alias}.project_id IS NULL AND ${alias}.user_email = ${emailParam}) OR ` +
-    `(${alias}.project_id IS NOT NULL AND ai_prism.aip_project_rank(${alias}.project_id) >= 2))`
+    `(${alias}.project_id IS NOT NULL AND ai_prism.aip_project_rank(${alias}.project_id) >= 2) OR ${liveSessionSql(alias, 3)})`
 }
 
-/** Trecho de SQL: a sessão `sessionCol` (ex.: 'm.session_id') pode ser usada por `emailParam`. */
+/** As configurações da sessão `alias` (título, prompt de sistema, modelo, ferramentas) podem ser mudadas pelo chamador: o criador, ou um destinatário ao vivo com manage (rank 3). */
+export function sessionSettingsSql(alias: string, emailParam: string): string {
+  return `(${ownSessionSql(alias, emailParam)} OR ${liveSessionSql(alias, 3)})`
+}
+
+/** Trecho de SQL: a sessão `sessionCol` (ex.: 'm.session_id') aceita uma gravação de `emailParam` (rank 2: sessionPostSql). */
 export function ownedSessionSql(sessionCol: string, emailParam: string): string {
-  return `EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = ${sessionCol} AND ${sessionAccessSql('os', emailParam)})`
+  return `EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = ${sessionCol} AND ${sessionPostSql('os', emailParam)})`
 }
 
 
@@ -169,7 +197,7 @@ export async function setOwnedGenieConversation(
             -- written once: the claim row of a seeded first call takes the record; a later write never replaces it
             seed_source = COALESCE(g.seed_source, $5), seed_chars = COALESCE(g.seed_chars, $6)
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)
-        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionPostSql('s', '$3')})
         AND (
           (g.conversation_id LIKE 'claim:%' AND g.conversation_id = 'claim:' || $7::text)
           OR (g.conversation_id NOT LIKE 'claim:%' AND (g.seed_source IS NULL OR g.conversation_id = $8::text))
@@ -181,7 +209,7 @@ export async function setOwnedGenieConversation(
   const legacy = await client.query(
     `UPDATE chat_genie_conversations g SET conversation_id = $4, updated_at = NOW(), user_email = lower($3::text)
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email IS NULL
-        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND s.user_email = $3 AND ${sessionAccessSql('s', '$3')})`,
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND s.user_email = $3 AND ${sessionPostSql('s', '$3')})`,
     [sessionId, spaceId, userEmail, conversationId]
   )
   if (legacy.rowCount) return legacy.rowCount
@@ -189,7 +217,7 @@ export async function setOwnedGenieConversation(
   const result = await client.query(
     `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email, seed_source, seed_chars)
      SELECT s.id, $2, $4, lower($3::text), $5, $6 FROM chat_sessions s
-      WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
+      WHERE s.id = $1 AND ${sessionPostSql('s', '$3')}
      ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO NOTHING`,
     [sessionId, spaceId, userEmail, conversationId, seed?.source ?? null, seed?.chars ?? null]
   )
@@ -229,7 +257,7 @@ export async function claimGenieSeed(
   const won = await client.query(
     `INSERT INTO chat_genie_conversations (session_id, space_id, conversation_id, user_email)
      SELECT s.id, $2, 'claim:' || $4::text, lower($3::text) FROM chat_sessions s
-      WHERE s.id = $1 AND ${sessionAccessSql('s', '$3')}
+      WHERE s.id = $1 AND ${sessionPostSql('s', '$3')}
      ON CONFLICT (session_id, space_id, (coalesce(user_email, ''))) DO UPDATE
        SET conversation_id = 'claim:' || $4::text, updated_at = NOW()
        WHERE chat_genie_conversations.conversation_id LIKE 'claim:%'
@@ -239,7 +267,7 @@ export async function claimGenieSeed(
   if (won.rowCount) return true
   const row = await client.query(
     `SELECT 1 FROM chat_genie_conversations g
-       JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
+       JOIN chat_sessions s ON s.id = g.session_id AND ${sessionPostSql('s', '$3')}
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)`,
     [sessionId, spaceId, userEmail]
   )
@@ -255,7 +283,7 @@ export async function renewGenieSeedClaim(client: Queryable, userEmail: unknown,
   const r = await client.query(
     `UPDATE chat_genie_conversations g SET updated_at = NOW()
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = 'claim:' || $4::text
-        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionPostSql('s', '$3')})`,
     [sessionId, spaceId, userEmail, claimToken]
   )
   if (r.rowCount) return true
@@ -263,7 +291,7 @@ export async function renewGenieSeedClaim(client: Queryable, userEmail: unknown,
   // A row that is not this claim (taken over, or already a conversation) is a lost claim.
   const row = await client.query(
     `SELECT 1 FROM chat_genie_conversations g
-       JOIN chat_sessions s ON s.id = g.session_id AND ${sessionAccessSql('s', '$3')}
+       JOIN chat_sessions s ON s.id = g.session_id AND ${sessionPostSql('s', '$3')}
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text)`,
     [sessionId, spaceId, userEmail]
   )
@@ -275,7 +303,7 @@ export async function releaseGenieSeedClaim(client: Queryable, userEmail: unknow
   await client.query(
     `DELETE FROM chat_genie_conversations g
       WHERE g.session_id = $1 AND g.space_id = $2 AND g.user_email = lower($3::text) AND g.conversation_id = 'claim:' || $4::text
-        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionAccessSql('s', '$3')})`,
+        AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = g.session_id AND ${sessionPostSql('s', '$3')})`,
     [sessionId, spaceId, userEmail, claimToken]
   )
 }
@@ -311,7 +339,7 @@ export const MAX_STORED_CHART_CANDIDATES = 40
  */
 export async function updateOwnedChartCandidates(client: Queryable, userEmail: unknown, sessionId: unknown, state: { nextId: unknown; items: unknown[] }): Promise<void> {
   const trimmed = { nextId: state.nextId, items: state.items.slice(-MAX_STORED_CHART_CANDIDATES) }
-  const r = await client.query(`UPDATE chat_sessions SET chart_candidates = $1 WHERE id = $2 AND ${sessionAccessSql('chat_sessions', '$3')}`, [
+  const r = await client.query(`UPDATE chat_sessions SET chart_candidates = $1 WHERE id = $2 AND ${sessionPostSql('chat_sessions', '$3')}`, [
     JSON.stringify(trimmed),
     sessionId,
     userEmail,
@@ -384,14 +412,14 @@ export async function insertOwnedMessage(
   // a message is activity: the session's last-activity time moves with it, in
   // the same transaction (the retention sweep, server/retention.js, deletes by
   // it; the sidebar orders by it). Before W2-5 nothing on the message path did.
-  await client.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionAccessSql('chat_sessions', '$2')}`, [msg.sessionId, userEmail])
+  await client.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionPostSql('chat_sessions', '$2')}`, [msg.sessionId, userEmail])
   return { id: String(id), created_at: r.rows[0].created_at }
 }
 
 export async function insertOwnedDeck(client: Queryable, userEmail: unknown, sessionId: unknown, title: unknown, slides: unknown, meta?: unknown): Promise<string> {
   const r = await client.query(
     `INSERT INTO chat_decks (session_id, user_email, title, slides, meta)
-     SELECT s.id, $2, $3, $4::jsonb, $5::jsonb FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}
+     SELECT s.id, $2, $3, $4::jsonb, $5::jsonb FROM chat_sessions s WHERE s.id = $1 AND ${sessionPostSql('s', '$2')}
      RETURNING id`,
     [sessionId, userEmail, title, JSON.stringify(slides), JSON.stringify(meta || {})]
   )
@@ -402,7 +430,7 @@ export async function insertOwnedDeck(client: Queryable, userEmail: unknown, ses
 export async function insertOwnedSpreadsheet(client: Queryable, userEmail: unknown, sessionId: unknown, title: unknown, spec?: unknown): Promise<string> {
   const r = await client.query(
     `INSERT INTO chat_spreadsheets (session_id, user_email, title, spec)
-     SELECT s.id, $2, $3, $4::jsonb FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}
+     SELECT s.id, $2, $3, $4::jsonb FROM chat_sessions s WHERE s.id = $1 AND ${sessionPostSql('s', '$2')}
      RETURNING id`,
     [sessionId, userEmail, title, JSON.stringify(spec || {})]
   )
@@ -418,7 +446,7 @@ export async function insertOwnedImage(
 ): Promise<string> {
   const r = await client.query(
     `INSERT INTO chat_images (session_id, user_email, prompt, model, volume_path, content_type)
-       SELECT s.id, $2, $3, $4, $5, $6 FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}
+       SELECT s.id, $2, $3, $4, $5, $6 FROM chat_sessions s WHERE s.id = $1 AND ${sessionPostSql('s', '$2')}
        RETURNING id`,
     [sessionId, userEmail, prompt || null, model || null, volumePath, contentType || 'image/png']
   )
@@ -429,7 +457,7 @@ export async function insertOwnedImage(
 export async function insertOwnedDocument(client: Queryable, userEmail: unknown, sessionId: unknown, title: unknown, markdown?: unknown): Promise<string> {
   const r = await client.query(
     `INSERT INTO chat_documents (session_id, user_email, title, markdown)
-     SELECT s.id, $2, $3, $4 FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}
+     SELECT s.id, $2, $3, $4 FROM chat_sessions s WHERE s.id = $1 AND ${sessionPostSql('s', '$2')}
      RETURNING id`,
     [sessionId, userEmail, title, markdown || '']
   )

@@ -397,10 +397,11 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0029 (share owner and admin): aips_source_owner_read and aips_source_owner_revoke on shares = 2 (the admin list and revoke are
     // SECURITY DEFINER functions, never a policy; aipa_share_audit_insert is replaced in place, not added).
     // A dropped or duplicated policy changes this
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2, 'exactly 171 policies')
+    // 0030 (live sharing): aips_live_post_update on chat_sessions and on chat_messages = 2 (F1: UPDATE live(2); the 0027 live(3) update stays)
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2, 'exactly 173 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      171,
+      173,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

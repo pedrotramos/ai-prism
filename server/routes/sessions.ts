@@ -28,6 +28,7 @@ import { backfillUserMessageEmbeddings } from '../lib/embeddings.ts'
 import { turnLock } from '../turnLock.ts'
 import { historyRewriteAccess } from '../db/projects.ts'
 import { logger } from '../log.ts'
+import { admit, sendRefusal, SHARE_READ_ONLY } from '../lib/liveAdmission.ts'
 
 export default function registerSessionRoutes(app: Express) {
   app.get('/api/sessions', auth, async (req, res) => {
@@ -99,7 +100,8 @@ export default function registerSessionRoutes(app: Express) {
       await ensureReady(authed(req))
       const session = await getSession(authed(req).email, authed(req).token, (req.params.id as string))
       if (!session) return res.status(404).json({ error: 'sessão não encontrada' })
-      res.json({ session, role: session.role, busy: turnLock.busy(session.id) })
+      // `share` (SH7): { mode: 'live', myRole, owner } for a recipient, { mode: 'live', myRole: 'owner', recipients } for the creator, else null
+      res.json({ session, role: session.role, share: session.share, busy: turnLock.busy(session.id) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
@@ -133,8 +135,10 @@ export default function registerSessionRoutes(app: Express) {
       // in a project chat a manual compaction changes what every member's next
       // turn replays: manage or owner (W2-3, D4). A chat the caller cannot see
       // keeps the old answer (nothing to compact, below).
+      // (SH7) in a chat shared live it needs manage (403 share_read_only below it); a chat she cannot see at all is a plain 404
       const access = await historyRewriteAccess(authed(req).email, authed(req).token, sessionId)
-      if (access && !access.allowed) return res.status(403).json({ error: 'forbidden' })
+      if (!access) return res.status(404).json({ error: 'sessão não encontrada' })
+      if (!access.allowed) return res.status(403).json({ error: 'live' in access && access.live ? SHARE_READ_ONLY : 'forbidden' })
       const history = await listMessages(authed(req).email, authed(req).token, sessionId)
       // cost ledger (the summary call is attributed to the chat), only once the
       // owner-scoped load proved the session is the caller's (empty = not theirs)
@@ -155,8 +159,13 @@ export default function registerSessionRoutes(app: Express) {
       if (typeof req.body.model === 'string') fields.model = req.body.model
       if (typeof req.body.system_prompt === 'string') fields.system_prompt = req.body.system_prompt
       if (Array.isArray(req.body.enabled_tools)) fields.enabled_tools = req.body.enabled_tools
+      // the settings are rank 3: the creator, or a live manager (SH7). A live editor or viewer is 403 share_read_only; a stranger 404
+      const admission = await admit(authed(req).email, authed(req).token, req.params.id, 3)
+      if (sendRefusal(res, admission)) return
       // the chat's override of the released UC skills' modes (SK2): { "<release id>": auto | manual | off }; the owner's chat only
+      // (a live manager changes the other settings, not this one: the column is the creator's in the database guard, migration 0030)
       if (req.body.skillModes !== undefined) {
+        if (admission.ok && admission.session.rank === 3) return res.status(403).json({ error: 'not_owner' })
         const modes = parseSkillModes(req.body.skillModes)
         if (!modes) return res.status(400).json({ error: 'invalid_skill_modes', code: 'invalid_skill_modes' })
         fields.skill_modes = modes
@@ -171,6 +180,8 @@ export default function registerSessionRoutes(app: Express) {
   app.delete('/api/sessions/:id', auth, async (req, res) => {
     try {
       await ensureReady(authed(req))
+      // only the creator deletes (D83): a live recipient of any rank is 403 not_owner, a stranger 404, before anything is purged
+      if (sendRefusal(res, await admit(authed(req).email, authed(req).token, req.params.id, 4, 'not_owner'))) return
       // purge generated-image Volume files before the DB rows cascade away — the
       // chat_images rows go with the session, but the Volume bytes would orphan.
       // Best-effort: a failed file delete never blocks the session delete.

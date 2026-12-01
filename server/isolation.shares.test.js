@@ -377,10 +377,15 @@ test('live: only manage rewrites history and the chat’s settings; edit and vie
   for (const email of [VIEWER, EDITOR]) {
     await asIdentity(email, async (c) => {
       assert.equal((await c.query(`UPDATE chat_messages SET content = 'x' WHERE session_id = $1`, [fx.chat.s])).rowCount, 0, email)
-      assert.equal((await c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s])).rowCount, 0, email)
       assert.equal((await c.query(`DELETE FROM chat_messages WHERE session_id = $1`, [fx.chat.s])).rowCount, 0, email)
     })
   }
+  // 0030 (SH7, F1): a viewer's UPDATE matches no row; an editor's matches (every turn writes updated_at) but the guard refuses her title
+  await asIdentity(VIEWER, async (c) => assert.equal((await c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s])).rowCount, 0))
+  await asIdentity(EDITOR, async (c) => {
+    await assert.rejects(c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s]), /may not change/)
+    assert.equal((await c.query(`UPDATE chat_sessions SET updated_at = now() WHERE id = $1`, [fx.chat.s])).rowCount, 1)
+  })
   await asIdentity(MANAGER, async (c) => {
     assert.equal((await c.query(`UPDATE chat_messages SET content = 'x' WHERE session_id = $1`, [fx.chat.s])).rowCount, 1)
     assert.equal((await c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s])).rowCount, 1)
@@ -504,11 +509,12 @@ test('creating while the mode or the kind is switched off is refused by the data
 
 test('D88: a live share of a project chat is refused, even by the project owner; a snapshot of it needs project manage+', { skip: SKIP }, async () => {
   await asIdentity(OWNER, async (c) => {
-    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: OWNER }), /row-level security/)
+    // refused by the lock trigger of 0030 (use_project_membership) before the insert policy is even asked (row-level security): either is the database saying no
+    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: OWNER }), /(row-level security|use_project_membership)/)
     assert.equal((await insertShare(c, { chat: fx.proj, by: OWNER })).rows.length, 1)
   })
   await asIdentity(PM, async (c) => {
-    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: PM }), /row-level security/)
+    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: PM }), /(row-level security|use_project_membership)/)
     assert.equal((await insertShare(c, { chat: fx.proj, by: PM })).rows.length, 1, 'a project manager snapshots a project chat')
   })
   await asIdentity(PV, async (c) => {

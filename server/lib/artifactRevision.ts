@@ -4,7 +4,7 @@
 // artifact; a second simultaneous AI edit is 409 <kind>_busy before any model spend.
 import { logger } from '../log.ts'
 
-export { readBaseRevision } from './deckRevision.ts'
+export { readBaseRevision, refuseMissingBase } from './deckRevision.ts'
 import { readBaseRevision } from './deckRevision.ts'
 
 interface ResLike {

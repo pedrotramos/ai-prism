@@ -7,7 +7,7 @@
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, recordAdminAction } from '../audit.ts'
-import { sessionAccessSql } from '../ownerScopedWrites.ts'
+import { sessionAccessSql, sessionPostSql } from '../ownerScopedWrites.ts'
 import type { UiResourceRecord } from '../mcpApps.ts'
 
 export const MCP_APPS_SETTING_KEY = 'mcp_apps_enabled'
@@ -25,6 +25,8 @@ export interface UiToolCall {
   ui: UiResourceRecord
   /** D84: the call was made by another participant of the chat, so its View, its data and its tool calls are not served to this caller */
   payloadHidden: boolean
+  /** SH7: the caller may POST to the chat (rank 2). A live viewer reads a View but her tool calls would run with her token on the owner's data: refused. */
+  canPost?: boolean
 }
 
 /**
@@ -39,7 +41,7 @@ export interface UiToolCall {
 export const GET_UI_TOOL_CALL_SQL = `SELECT tc.id::text AS id, m.session_id::text AS session_id, tc.call_id, tc.tool_name,
        CASE WHEN h.hidden THEN NULL ELSE tc.arguments END AS arguments,
        CASE WHEN h.hidden THEN NULL ELSE tc.result END AS result,
-       tc.status, tc.ui_resource, h.hidden AS payload_hidden
+       tc.status, tc.ui_resource, h.hidden AS payload_hidden, ${sessionPostSql('s', '$2')} AS can_post
   FROM chat_tool_calls tc
   JOIN chat_messages m ON m.id = tc.message_id
   JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
@@ -57,7 +59,7 @@ export async function getUiToolCall(email: string, token: string | null, id: str
     const r = await c.query(GET_UI_TOOL_CALL_SQL, [id, email])
     const x = r.rows[0]
     if (!x) return null
-    return { id: x.id, sessionId: x.session_id, callId: x.call_id ?? null, toolName: x.tool_name, args: x.arguments, result: x.result ?? null, status: x.status, ui: x.ui_resource as UiResourceRecord, payloadHidden: x.payload_hidden === true } satisfies UiToolCall
+    return { id: x.id, sessionId: x.session_id, callId: x.call_id ?? null, toolName: x.tool_name, args: x.arguments, result: x.result ?? null, status: x.status, ui: x.ui_resource as UiResourceRecord, payloadHidden: x.payload_hidden === true, canPost: x.can_post === true } satisfies UiToolCall
   })
 }
 

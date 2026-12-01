@@ -118,7 +118,8 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     await migrateUp(r, { dir: upTo(26), log: quiet })
     const at26 = await level(r)
     assert.ok(at26.policies.some((p) => p === 'chat_decks.aips_owner_delete_gate') && at26.policies.some((p) => p === 'chat_decks.aips_session_owner_delete'), '0026 owns the delete gate and the owner delete policy')
-    await migrateUp(c, { dir: upTo(THIS), log: quiet }) // THIS = 27: 0027 is the top here, later migrations (0028, 0029) have their own tests
+    // the database as of 0027 (later migrations build on 0027's policies and functions, so their downs run first: their own tests)
+    await migrateUp(c, { dir: upTo(THIS), log: quiet }) // THIS = 27: 0027 is the top here, later migrations (0028, 0029, 0030) have their own tests
     const at27 = await level(c)
     // 0027's own body run alone (not through the runner), twice: it must not touch 0026's policies
     const upSql = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
