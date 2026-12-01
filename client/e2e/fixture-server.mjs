@@ -84,6 +84,17 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ enabled: true }))
     }
+    // SH8: opening a chat reads its session payload (`share`, `busy`) once, and the sidebar lists the shares received: neither is a
+    // fixture miss. A chat nobody shares (share: null) and nothing received are the baseline every other spec runs on.
+    const sessionPayload = /^\/api\/sessions\/(\d+)$/.exec(u.pathname)
+    if (sessionPayload && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ session: { id: sessionPayload[1], share: null, rank: 4 }, role: null, share: null, busy: null }))
+    }
+    if (u.pathname === '/api/shares' && req.method === 'GET' && u.searchParams.get('direction') === 'in') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ items: [], nextCursor: null }))
+    }
     const appView = /^\/api\/mcp-apps\/view\/(\d+)$/.exec(u.pathname)
     if (appView && req.method === 'GET') {
       if (req.headers['sec-fetch-dest'] !== 'iframe') {

@@ -112,3 +112,12 @@ test('artifact_read_only (a member editing someone else’s artifact in a projec
   assert.equal(classifyError(e).kind, 'readOnly')
   assert.equal(classifyError(new Error('HTTP 403')).kind, 'forbidden')
 })
+
+test('SH8: the live-share codes have their own kinds, even with the status that carries them', () => {
+  const withStatus = (code: string, status: number) => Object.assign(new Error(code), { status })
+  assert.equal(classifyError(withStatus('share_read_only', 403)).kind, 'shareReadOnly')
+  assert.equal(classifyError('share_read_only').kind, 'shareReadOnly')
+  assert.equal(classifyError(withStatus('live_shared', 409)).kind, 'liveShared')
+  assert.equal(classifyError(withStatus('revision_required', 428)).kind, 'revisionRequired')
+  assert.equal(classifyError(withStatus('turn_in_flight', 409)).kind, 'turnInFlight')
+})

@@ -1,7 +1,7 @@
 // The Artifacts tab's pure logic (ui-polish-r3 SH3): the request URL, merging pages, what a card can do, where "Open" goes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { KINDS, SCOPES, canDelete, failureKey, listUrl, mergePages, openPlan } from './artifactsLogic.ts'
+import { KINDS, SCOPES, canDelete, failureKey, listKey, listUrl, mergePages, openPlan, showsLoading } from './artifactsLogic.ts'
 import type { ArtifactItem } from './artifactsLogic.ts'
 
 const item = (over: Partial<ArtifactItem> = {}): ArtifactItem => ({
@@ -39,6 +39,21 @@ test('Open: a deck, sheet or document opens in its studio inside its chat; an im
   assert.deepEqual(openPlan(item({ kind: 'document', id: '7' })), { sessionId: '9', studio: { kind: 'doc', id: '7' } })
   assert.deepEqual(openPlan(item({ kind: 'image', id: '8' })), { sessionId: '9', studio: null })
   assert.equal(openPlan(item({ sessionId: null })), null)
+  // SH8: an artifact shared with me, snapshot or live, opens as the received share
+  assert.deepEqual(openPlan(item({ sessionId: null, share: { token: 'tk', mode: 'live', myRole: 'edit' } })), { shareToken: 'tk' })
+  assert.deepEqual(openPlan(item({ sessionId: null, share: { token: 'tk', mode: 'snapshot', myRole: 'view' } })), { shareToken: 'tk' })
+})
+
+test('SH8: a scope, kind or search change reads as loading in the SAME render (no frame of the previous list\'s empty state)', () => {
+  const a = listKey('mine', null, '')
+  const b = listKey('shared_with_me', null, '')
+  assert.notEqual(a, b)
+  assert.equal(listKey('mine', 'deck', 'q'), listKey('mine', 'deck', 'q'))
+  // settled on `a`, the request state says "not loading", the scope is now `b`: still loading
+  assert.equal(showsLoading({ loading: false, settledKey: a, key: b }), true)
+  assert.equal(showsLoading({ loading: false, settledKey: b, key: b }), false)
+  assert.equal(showsLoading({ loading: true, settledKey: b, key: b }), true)
+  assert.equal(showsLoading({ loading: false, settledKey: null, key: a }), true)
 })
 
 test('failure copy: a code the server sends maps to a catalog key, anything else to the generic one', () => {
