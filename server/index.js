@@ -16,6 +16,7 @@ import registerSessionRoutes from './routes/sessions.js'
 import registerToolsSearchRoutes from './routes/toolsSearch.js'
 import registerMcpConnectionRoutes from './routes/mcpConnections.js'
 import registerMcpCatalogRoutes from './routes/mcpCatalog.js'
+import registerUcSkillsRoutes from './routes/ucSkills.ts'
 import registerSkillRoutes from './routes/skills.js'
 import registerDeckTemplateRoutes from './routes/deckTemplates.js'
 import registerDeckRoutes from './routes/decks.js'
@@ -37,6 +38,7 @@ import registerAdminAgentRoutes from './routes/adminAgents.js'
 import registerMcpAppsRoutes from './routes/mcpApps.js'
 import registerEgressRoutes from './routes/egress.ts'
 import registerShareRoutes from './routes/shares.ts'
+import registerArtifactRoutes from './routes/artifacts.ts'
 import { startRetentionScheduler } from './retention.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
@@ -75,6 +77,7 @@ const routes = [
   registerToolsSearchRoutes,
   registerMcpConnectionRoutes,
   registerMcpCatalogRoutes,
+  registerUcSkillsRoutes,
   registerSkillRoutes,
   registerDeckTemplateRoutes,
   registerDeckRoutes,
@@ -95,6 +98,7 @@ const routes = [
   registerMcpAppsRoutes,
   registerEgressRoutes,
   registerShareRoutes,
+  registerArtifactRoutes,
 ]
 for (const register of routes) register(app)
 

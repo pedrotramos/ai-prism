@@ -225,8 +225,9 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_NOT_FORCED_TABLES], ['project_members', 'shares', 'share_recipients'])
   assert.deepEqual([...rls.RLS_0006_TABLES], ['user_memories', 'user_memory_state'])
   assert.deepEqual([...rls.RLS_0015_TABLES], ['agents', 'agent_runs'])
+  assert.deepEqual([...rls.RLS_0025_TABLES], ['uc_skill_releases'])
   assert.deepEqual([...rls.RLS_0027_TABLES], ['shares', 'share_recipients'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0027_TABLES]
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -255,10 +256,15 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
     assert.ok(up15.includes(`ai_prism.${t}`), `0015 up creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up15), `0015 up forces RLS on ${t}`)
   }
-  const up26 = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
+  const up24 = fs.readFileSync(path.join(MIGRATIONS, '0025_uc_skills.up.sql'), 'utf8')
+  for (const t of rls.RLS_0025_TABLES) {
+    assert.ok(up24.includes(`ai_prism.${t}`), `0025 up creates ${t}`)
+    assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up24), `0025 up forces RLS on ${t}`)
+  }
+  const up27 = fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8')
   for (const t of rls.RLS_0027_TABLES) {
-    assert.ok(up26.includes(`ai_prism.${t}`), `0027 up creates ${t}`)
-    assert.ok(new RegExp(`${t} NO FORCE ROW LEVEL SECURITY`).test(up26), `0027 up leaves ${t} not forced`)
+    assert.ok(up27.includes(`ai_prism.${t}`), `0027 up creates ${t}`)
+    assert.ok(new RegExp(`${t} NO FORCE ROW LEVEL SECURITY`).test(up27), `0027 up leaves ${t} not forced`)
   }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
@@ -374,15 +380,18 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0015: agents 5 (owner, admin read + decide, scheduler read + update), agent_runs 7 (owner select/insert/update,
     // admin read, scheduler select/insert/update) and aiau_sched_insert on admin_audit = 13;
     // 0020: aipa_project_audit_insert on admin_audit (the project.* rows of a user's own mutation) = 1;
-    // 0027: shares 6 (read, insert, update, delete, maintenance read + delete), share_recipients 4, aips_live_* on chat_sessions 2,
+    // 0025: uc_skill_releases read + admin insert/update/delete = 4;
+    // 0026: aipa_artifact_audit_insert on admin_audit (admits the artifact.delete row of the delete trigger only) = 1, plus
+    // aips_session_owner_delete (permissive) and aips_owner_delete_gate (restrictive) on the four artifact tables (8) = 9;
+    // 0027 (shares): shares 6 (read, insert, update, delete, maintenance read + delete), share_recipients 4, aips_live_* on chat_sessions 2,
     // on chat_messages / chat_compactions / chat_message_embeddings 9, chat_tool_calls 2, chat_genie_conversations 3, usage_ledger 1,
     // the three editable artifact tables 4 each (live read / insert / update, session-owner update) = 12, chat_images 2, the chat owner's
-    // read + delete on the four artifact tables 8, the restrictive delete gate on them 4, and aipa_share_audit_insert on admin_audit 1 = 54.
+    // read on the four artifact tables 4 (its delete is 0026's), and aipa_share_audit_insert on admin_audit 1 = 46.
     // A dropped or duplicated policy changes this
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 54, 'exactly 163 policies')
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46, 'exactly 168 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      163,
+      168,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

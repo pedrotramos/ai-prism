@@ -299,7 +299,7 @@ test('every admin mutation route is classified for the audit trail (a new one fa
   }
   // the six families of the design row, plus settings, each name at least one route
   const actions = Object.values(audit.ADMIN_MUTATION_ROUTES).flat().filter(Boolean)
-  for (const family of ['admins.', 'mcp_catalog.', 'tool_policy.', 'template.', 'model_endpoints.', 'settings.']) {
+  for (const family of ['admins.', 'mcp_catalog.', 'tool_policy.', 'template.', 'model_endpoints.', 'settings.', 'uc_skill.', 'uc_skills.']) {
     assert.ok(actions.some((a) => a.startsWith(family)), `no route audits ${family}*`)
   }
   assert.equal(audit.ADMIN_MUTATION_ROUTES['POST /api/admin/mcp-catalog/inspect'], null, 'inspect is read-only (no audit)')
@@ -464,6 +464,8 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0015_agents.up.sql'), 'utf8'))
     // and 0020 its aipa_project_audit_insert (the project.* rows of a user's own mutation)
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0020_sharing_hardening.up.sql'), 'utf8'))
+    // and 0026 its aipa_artifact_audit_insert (the artifact.delete row of a user's own delete)
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0026_artifact_audit.up.sql'), 'utf8'))
     // and 0027 its aipa_share_audit_insert
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8'))
     await c.query('COMMIT')

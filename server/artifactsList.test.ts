@@ -1,0 +1,70 @@
+// GET /api/artifacts: the pure part (query validation and the keyset cursor). ui-polish-r3 SH3 (design P3).
+//
+//   node --test server/artifactsList.test.ts
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ARTIFACT_KINDS, decodeArtifactCursor, encodeArtifactCursor, parseArtifactsQuery } from './artifactsList.ts'
+
+const ok = (q: Record<string, unknown>) => {
+  const r = parseArtifactsQuery(q)
+  assert.equal(r.ok, true, JSON.stringify(r))
+  return r as Extract<ReturnType<typeof parseArtifactsQuery>, { ok: true }>
+}
+const bad = (q: Record<string, unknown>) => {
+  const r = parseArtifactsQuery(q)
+  assert.equal(r.ok, false, JSON.stringify(r))
+  return r as Extract<ReturnType<typeof parseArtifactsQuery>, { ok: false }>
+}
+
+test('the four artifact kinds, in the design order', () => {
+  assert.deepEqual([...ARTIFACT_KINDS], ['deck', 'spreadsheet', 'document', 'image'])
+})
+
+test('defaults: every kind, scope mine, 30 items, no search, no cursor', () => {
+  const r = ok({})
+  assert.equal(r.kind, null)
+  assert.equal(r.scope, 'mine')
+  assert.equal(r.limit, 30)
+  assert.equal(r.q, null)
+  assert.equal(r.cursor, null)
+})
+
+test('kind and scope are whitelisted', () => {
+  assert.equal(ok({ kind: 'deck' }).kind, 'deck')
+  assert.equal(ok({ scope: 'projects' }).scope, 'projects')
+  assert.deepEqual(bad({ kind: 'pdf' }), { ok: false, status: 400, error: 'invalid_kind' })
+  assert.deepEqual(bad({ kind: ['deck', 'image'] }), { ok: false, status: 400, error: 'invalid_kind' })
+  assert.deepEqual(bad({ scope: 'everyone' }), { ok: false, status: 400, error: 'invalid_scope' })
+})
+
+test('the shared scopes of the design are known but not served yet (SH6 and SH8 turn them on)', () => {
+  for (const scope of ['shared_with_me', 'shared_by_me']) assert.deepEqual(bad({ scope }), { ok: false, status: 400, error: 'scope_not_available' })
+})
+
+test('limit: an integer 1..50, above 50 is clamped, anything else is 400', () => {
+  assert.equal(ok({ limit: '10' }).limit, 10)
+  assert.equal(ok({ limit: '50' }).limit, 50)
+  assert.equal(ok({ limit: '500' }).limit, 50)
+  for (const limit of ['0', '-3', '1.5', 'abc', '']) assert.deepEqual(bad({ limit }), { ok: false, status: 400, error: 'invalid_limit' }, limit)
+})
+
+test('the title search is trimmed, capped at 100 characters, and empty means none', () => {
+  assert.equal(ok({ q: '  deck  ' }).q, 'deck')
+  assert.equal(ok({ q: '   ' }).q, null)
+  assert.deepEqual(bad({ q: 'x'.repeat(101) }), { ok: false, status: 400, error: 'invalid_query' })
+})
+
+test('the cursor round-trips with microsecond precision, and the kind and id of the last row', () => {
+  const c = { ts: '2026-11-30T12:00:00.123456Z', kind: 'spreadsheet', id: '4242' } as const
+  const s = encodeArtifactCursor(c)
+  assert.match(s, /^[A-Za-z0-9_-]+$/)
+  assert.deepEqual(decodeArtifactCursor(s), c)
+  assert.deepEqual(ok({ cursor: s }).cursor, c)
+})
+
+test('a cursor that is not ours is 400 invalid_cursor, never a SQL error', () => {
+  const forged = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+  for (const cursor of ['x', 'not base64 !!', forged({ ts: 'now', kind: 'deck', id: '1' }), forged({ ts: '2026-11-30T12:00:00Z', kind: 'users', id: '1' }), forged({ ts: '2026-11-30T12:00:00Z', kind: 'deck', id: '1; DROP TABLE x' }), 'a'.repeat(400)]) {
+    assert.deepEqual(bad({ cursor }), { ok: false, status: 400, error: 'invalid_cursor' }, cursor.slice(0, 20))
+  }
+})

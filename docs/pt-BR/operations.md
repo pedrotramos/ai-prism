@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=9987fa6cfd2e724f3dda63b02ef5e070b1fd006d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=b666827408e33fbd5f68b3d9060d80b613573479 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -603,6 +603,8 @@ Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agrega
 
 **`0027_shares` (núcleo de compartilhamento e snapshot).** Ela cria `shares` e `share_recipients`, seis funções `aip_*`, as políticas `aips_*`, quatro gatilhos, a trava restritiva de exclusão de artefatos e uma política de INSERT em `admin_audit` (`aipa_share_audit_insert`), e troca o corpo de `aipj_session_guard`. O `down` remove tudo isso, **apaga todos os compartilhamentos e todos os snapshots** (e com eles qualquer acesso ao vivo, quando o modo ao vivo existir) e devolve `aipj_session_guard` ao corpo da 0005; as linhas `share.*` já gravadas em `admin_audit` ficam. As cópias dos destinatários ("Fazer minha cópia") ficam, porque são conversas comuns. Nada mais precisa ser feito antes: `migrate.mjs down --to 26` (ou um alvo menor) a desfaz primeiro.
 
+**`0026_artifact_audit` (aba Artefatos).** O dono de um artefato é quem criou o chat de origem, seja quem for o autor. Ela adiciona `aips_session_owner_delete` (uma política permissiva de DELETE nas quatro tabelas de artefatos, para que o criador do chat apague o artefato de outro membro) e `aips_owner_delete_gate` (a gêmea RESTRITIVA: só o criador do chat apaga, mesmo com SQL do papel do app; o apagar do próprio chat passa em cascata de qualquer forma), um trigger `AFTER DELETE` (`aipa_artifact_deleted`, SECURITY DEFINER, search_path fixo) que grava a linha `artifact.delete` de `admin_audit` para uma exclusão que realmente aconteceu, na mesma transação (alvo `artifact:<tipo>:<id>`, sem detalhes), e a política `aipa_artifact_audit_insert`, que só admite essa linha vinda de dentro do trigger, de modo que o papel do app não consegue gravar uma sozinho. O ator da auditoria é sempre derivado de `app.user_email` com o hash sem chave; nada que o chamador defina chega a ele (a forma com chave `h2:` das outras linhas de auditoria não é usada neste evento). Só DDL, sem dados e sem lock além das políticas e dos triggers. O rollback é `node scripts/migrate.mjs down --to <versão anterior>`: remove o trigger, a função e as políticas, inclusive a trava (depois disso só o autor apaga um artefato de novo) e mantém as linhas `artifact.delete` já gravadas (a tabela é só de inserção).
+
 **`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
 (sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam
 segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma política de INSERT em `admin_audit`
@@ -611,7 +613,7 @@ segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma políti
 0020, só o índice único por expressão; não adicione uma), então o `down` da 0020 se recusa enquanto essas linhas existirem.
 
 O alvo do rollback é 19 e ele desfaz **todas** as migrações aplicadas acima de 19, da mais nova para a mais antiga, cada uma na
-própria transação: não para na 0020. Hoje são `0027_shares`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+própria transação: não para na 0020. Hoje são `0027_shares`, `0026_artifact_audit`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
 no 2.0.0 inclui também qualquer migração posterior. A `0019_model_removed` e tudo abaixo ficam. As migrações mais novas são
 desfeitas **antes** de o runner chegar à 0020, então, se a 0020 se recusar depois, elas já se foram: confira a pré-condição antes e
 só comece o rollback quando ela valer.

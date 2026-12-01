@@ -195,6 +195,10 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/admin/mcp-catalog/inspect', 'default'),
   route('PUT', '/api/admin/mcp-apps/settings', 'default'),
   route('PUT', '/api/admin/egress/settings', 'default'),
+  route('PUT', '/api/admin/uc-skills/sources', 'default'),
+  route('POST', '/api/admin/uc-skills/release', 'default'),
+  route('POST', '/api/admin/uc-skills/resync', 'default'),
+  route('DELETE', '/api/admin/uc-skills/:id', 'default'),
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
   route('PUT', '/api/admin/settings', 'default'),
@@ -238,6 +242,8 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/deck-templates/:id', 'default'),
   route('POST', '/api/deck-templates/:id/scope', 'default'),
   route('PUT', '/api/deck-templates/default', 'default'),
+  // the Artifacts tab (SH3): the owner's delete carries only the ids in the path
+  route('DELETE', '/api/artifacts/:kind/:id', 'default'),
   // studios
   route('PATCH', '/api/decks/:id', 'studioMedia'),
   route('POST', '/api/decks/:id/tweak', 'studioMedia'),

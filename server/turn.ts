@@ -825,6 +825,7 @@ async function runAssistantTurn({
         let newCandidates = []
         let uiResource = null
         let seeds: Loose[] = []
+        let traceArgs: Loose = args
         try {
           if (!resolver) throw new Error('Tool não reconhecida pelo servidor.')
           // long-blocking tools (Genie polls up to 90s) report elapsed progress
@@ -833,6 +834,8 @@ async function runAssistantTurn({
             send({ type: 'tool_progress', id: tc.id, elapsedMs })
           const invoked = await turnDeps.invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
           resultText = invoked.resultText
+          // SH2: the context a new Genie conversation was seeded with is shown on the tool call (the viewer's own, so author-only)
+          if (typeof invoked.contextSeed === 'string' && invoked.contextSeed) traceArgs = { ...args, contextSeed: invoked.contextSeed }
           uiResource = invoked.uiResource || null
           seeds = Array.isArray(invoked.sources) ? invoked.sources : []
           newCandidates = invoked.chartCandidates || []
@@ -850,7 +853,7 @@ async function runAssistantTurn({
           resultText = `ERROR: ${e.message}`
         }
         const durationMs = Date.now() - startedAt
-        toolTrace.push({ id: tc.id, name: tc.function?.name, label, args, result: resultText, status, durationMs, uiResource })
+        toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource })
         send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
         // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order
         const added = sourceRegistry && status === 'ok' && seeds.length ? registerToolSources(sourceRegistry, tc.id, seeds) : []
