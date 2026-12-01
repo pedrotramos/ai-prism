@@ -40,6 +40,7 @@ function routeLines() {
 const EXPECTED_ROUTES = [
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/model-endpoints/:endpointId [auth,requireAdmin,<anonymous>]',
+  'DELETE /api/admin/shares/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/uc-skills/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admins/:principal [auth,requireAdmin,<anonymous>]',
   'DELETE /api/agents/:id [auth,<anonymous>]',
@@ -67,6 +68,7 @@ const EXPECTED_ROUTES = [
   'GET /api/admin/model-endpoints [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/models/list-rates [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/settings [auth,requireAdmin,<anonymous>]',
+  'GET /api/admin/shares [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/uc-skills [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/uc-skills/:id/diff [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/uc-skills/discover [auth,requireAdmin,<anonymous>]',
@@ -81,6 +83,7 @@ const EXPECTED_ROUTES = [
   'GET /api/agents/status [auth,<anonymous>]',
   'GET /api/agents/tool-options [auth,<anonymous>]',
   'GET /api/artifacts [auth,<anonymous>]',
+  'GET /api/artifacts/:kind/:id/chat-snapshots [auth,<anonymous>]',
   'GET /api/costs [auth,requireAdmin,costsHandler]',
   'GET /api/costs/meta [auth,requireAdmin,costsMetaHandler]',
   'GET /api/deck-templates [auth,<anonymous>]',

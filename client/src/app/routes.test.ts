@@ -69,3 +69,9 @@ test('routeHash builds the hash parseRoute reads back', () => {
     assert.deepEqual(parseRoute(hash), route)
   }
 })
+
+test('#/s/:token is the received share, and builds back', () => {
+  assert.deepEqual(parseRoute('#/s/abcDEF_-123'), { view: 'share', token: 'abcDEF_-123' })
+  assert.equal(routeHash({ view: 'share', token: 'abcDEF_-123' }), '#/s/abcDEF_-123')
+  assert.deepEqual(parseRoute('#/s'), { view: 'chat', sessionId: null })
+})

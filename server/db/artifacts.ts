@@ -9,9 +9,13 @@
 //           cursor as text at microsecond precision, so a page boundary never repeats or skips a row.
 //           scope `mine`      what the caller CREATED in his personal (non-temporary) chats;
 //           scope `projects`  every artifact (any author) of the project chats he is a member of NOW; another member's is readOnly.
+//           scope `shared_with_me` / `shared_by_me` (SH6)  the ARTIFACT shares the caller is a valid recipient of / created: one item per
+//           artifact (the newest share wins), newest share first. A share row is all a recipient has of a snapshot (the source rows are
+//           not hers), so a received item carries the share's title and `sessionId: null`, and "open" goes to the share.
 //           The OWNER of an artifact is the creator of its source chat, whoever authored it (D83): `owner` is that e-mail and
 //           `readOnly` is "the caller is not that owner".
-//   delete  the chat's creator deletes any artifact in the chat, including another member's (migration 0026,
+//   count   countChatSnapshotsTx: the live chat snapshots that still contain an artifact (the owner's delete confirmation).
+//   delete the chat's creator deletes any artifact in the chat, including another member's (migration 0026,
 //           aips_session_owner_delete); anyone else gets `not_owner` when he can read it and `not_found` when he cannot (another
 //           user's id, a project he left, a missing row: one answer, so an id never confirms existence). The database also gates it (aips_owner_delete_gate,
 //           restrictive) and derives the audit actor from app.user_email itself, never from a caller-set value;
@@ -48,8 +52,8 @@ export interface ArtifactItem {
   updatedBy: string | null
   sessionId: string | null
   projectId: string | null
-  /** SH5/SH6 fill this in (the share the caller reaches it by); null for what is his own or in a project */
-  share: null
+  /** the share the caller reaches it by (received) or made it with (myRole 'owner'); null for what is her own or in a project */
+  share: { token: string; mode: 'snapshot' | 'live'; myRole: 'view' | 'edit' | 'manage' | 'owner' } | null
   readOnly: boolean
   owner: string
 }
@@ -68,6 +72,7 @@ export function likeContains(text: string): string {
 /** The page of `email`'s artifacts for a validated query, on an open transaction of the caller. */
 export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 'kind' | 'scope' | 'limit' | 'q' | 'cursor'>): Promise<ArtifactsPage> {
   if (!email) return { items: [], nextCursor: null }
+  if (query.scope === 'shared_with_me' || query.scope === 'shared_by_me') return listSharedTx(c, email, query)
   const params: unknown[] = []
   const bind = (v: unknown) => (params.push(v), `$${params.length}`)
   const kinds = query.kind ? [query.kind] : [...ARTIFACT_KINDS]
@@ -113,9 +118,76 @@ export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<Art
   }
 }
 
-export type DeleteResult = { status: 'deleted'; imagePath?: string } | { status: 'not_found' } | { status: 'not_owner' }
-
 const ID_RE = /^[0-9]{1,18}$/
+const ROLE_BY_RANK = ['view', 'view', 'edit', 'manage'] as const
+
+/** The artifact shares of the caller (`shared_with_me` and `shared_by_me`), one item per artifact, keyset-paged on the share's date. */
+async function listSharedTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 'kind' | 'scope' | 'limit' | 'q' | 'cursor'>): Promise<ArtifactsPage> {
+  const params: unknown[] = []
+  const bind = (v: unknown) => (params.push(v), `$${params.length}`)
+  const mine = query.scope === 'shared_by_me'
+  const me = bind(email)
+  const where = [
+    `s.kind = 'artifact'`,
+    `ai_prism.aip_share_valid(s)`,
+    mine ? `s.created_by = lower(${me}::text)` : `s.created_by <> lower(${me}::text) AND s.id = ANY ((SELECT ai_prism.aip_my_share_ids())::bigint[])`,
+  ]
+  if (query.kind) where.push(`s.artifact_kind = ${bind(query.kind)}::text`)
+  if (query.q) where.push(`s.title ILIKE ${bind(likeContains(query.q))} ESCAPE '\\'`)
+  const after = query.cursor ? `WHERE (x.created_at, x.kind, x.aid) < (${bind(query.cursor.ts)}::timestamptz, ${bind(query.cursor.kind)}::text, ${bind(query.cursor.id)}::bigint)` : ''
+  const limit = bind(query.limit + 1)
+  const r = await c.query(
+    `SELECT x.*, to_char(x.created_at AT TIME ZONE 'UTC', ${TS_FORMAT}) AS ts FROM (
+       SELECT DISTINCT ON (s.artifact_kind, s.artifact_id) s.token, s.mode, s.artifact_kind AS kind, s.artifact_id AS aid, s.title, s.created_at,
+              s.created_by, s.session_id, coalesce(ai_prism.aip_share_rank(s.id), 1) AS rank
+         FROM shares s WHERE ${where.join(' AND ')}
+        ORDER BY s.artifact_kind, s.artifact_id, s.created_at DESC, s.id DESC) x
+      ${after}
+      ORDER BY x.created_at DESC, x.kind DESC, x.aid DESC LIMIT ${limit}`,
+    params
+  )
+  const more = r.rows.length > query.limit
+  const rows = r.rows.slice(0, query.limit)
+  const last = rows[rows.length - 1]
+  return {
+    items: rows.map((x: Record<string, unknown>) => ({
+      kind: x.kind as ArtifactKind,
+      id: String(x.aid),
+      title: String(x.title ?? ''),
+      updatedAt: String(x.ts).replace(/\.(\d{3})\d*Z$/, '.$1Z'),
+      updatedBy: null,
+      // the owner opens her chat; a recipient of a snapshot has no chat to open, only the share
+      sessionId: mine && x.session_id != null ? String(x.session_id) : null,
+      projectId: null,
+      share: { token: String(x.token), mode: x.mode as 'snapshot' | 'live', myRole: mine ? ('owner' as const) : (ROLE_BY_RANK[Math.min(Math.max(Number(x.rank), 1), 3)] ?? 'view') },
+      readOnly: !mine,
+      owner: String(x.created_by),
+    })),
+    nextCursor: more && last ? encodeArtifactCursor({ ts: String(last.ts), kind: last.kind as ArtifactKind, id: String(last.aid) }) : null,
+  }
+}
+
+/**
+ * How many LIVE chat snapshots (not revoked, not expired) of the artifact's chat contain the artifact: what the owner's delete
+ * confirmation names ("copies of the chat keep this artifact"). Only the chat's creator asks; anyone else, a missing id and a bad kind
+ * are null (one answer). Artifact shares are not counted: they are deleted together with the artifact.
+ */
+export async function countChatSnapshotsTx(c: DbClient, email: Ident, kind: ArtifactKind, id: unknown): Promise<number | null> {
+  const spec = KINDS[kind]
+  if (!email || !spec || !ID_RE.test(String(id))) return null
+  const own = await c.query(`SELECT a.session_id FROM ${spec.table} a JOIN chat_sessions s ON s.id = a.session_id WHERE a.id = $1 AND lower(s.user_email) = lower($2::text)`, [id, email])
+  const sessionId = own.rows[0]?.session_id
+  if (sessionId == null) return null
+  const r = await c.query(
+    `SELECT count(*)::int AS n FROM shares s
+      WHERE s.session_id = $1 AND s.kind = 'chat' AND s.mode = 'snapshot' AND s.revoked_at IS NULL AND s.expires_at > now()
+        AND s.snapshot -> 'artifacts' @> $2::jsonb`,
+    [sessionId, JSON.stringify([{ kind, id: String(id) }])]
+  )
+  return Number(r.rows[0]?.n ?? 0)
+}
+
+export type DeleteResult = { status: 'deleted'; imagePath?: string } | { status: 'not_found' } | { status: 'not_owner' }
 
 /** The delete of one artifact on an open transaction of the caller (see the header for the three outcomes). */
 export async function deleteArtifactTx(c: DbClient, email: Ident, kind: ArtifactKind, id: unknown): Promise<DeleteResult> {
@@ -151,6 +223,10 @@ export async function deleteArtifactTx(c: DbClient, email: Ident, kind: Artifact
 
 export function listArtifacts(email: Ident, token: Ident, query: Parameters<typeof listArtifactsTx>[2]): Promise<ArtifactsPage> {
   return withTx(email, token, (c: DbClient) => listArtifactsTx(c, email, query))
+}
+
+export function countChatSnapshots(email: Ident, token: Ident, kind: ArtifactKind, id: unknown): Promise<number | null> {
+  return withTx(email, token, (c: DbClient) => countChatSnapshotsTx(c, email, kind, id))
 }
 
 export function deleteArtifact(email: Ident, token: Ident, kind: ArtifactKind, id: unknown): Promise<DeleteResult> {

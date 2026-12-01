@@ -186,7 +186,7 @@ const catalog: Record<keyof typeof en, string> = {
   'shell.chatHeading': 'Conversa',
   'shell.chatMessages': 'Mensagens',
   'shell.share': 'Compartilhar',
-  'shell.shareTitle': 'Colocar esta conversa em um projeto e gerenciar quem pode abri-la',
+  'shell.shareTitle': 'Compartilhar esta conversa com pessoas ou movê-la para um projeto',
   'shell.shareProjectsFailed': 'Não foi possível carregar seus projetos, então a conversa não foi compartilhada. Tente de novo.',
   'shell.panelShow': 'Mostrar painel de artefatos',
   'shell.panelHide': 'Ocultar painel de artefatos',

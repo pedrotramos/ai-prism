@@ -128,6 +128,8 @@ export interface SharePreviewResult {
   sharedToolPayloads: SharingPolicy['sharedToolPayloads']
   toolPayloadsPresent: boolean
   snapshotBytes: number | null
+  /** how many distinct people sent a message in the thread (1 for an artifact): the dialog says who is named when it is more than one */
+  authorCount: number
   existingShares: ShareSummary[]
 }
 
@@ -146,6 +148,9 @@ export async function previewShare(email: Ident, token: Ident, input: SourceInpu
     } catch {
       snapshotBytes = null
     }
+    // an unstamped message (sent_by NULL) is the chat creator's, the rule server/toolPayloads.ts authorOfMessage applies
+    const chatOwner = String((await c.query(`SELECT user_email FROM chat_sessions WHERE id = $1`, [source.sessionId])).rows[0]?.user_email ?? '').trim().toLowerCase()
+    const authorCount = Math.max(1, new Set(messages.map((m) => String(m.sent_by ?? chatOwner).trim().toLowerCase()).filter(Boolean)).size)
     const toolPayloadsPresent = messages.some((m) => Array.isArray(m.tool_calls) && m.tool_calls.length > 0)
     const existing = await listShares(c, email, { direction: 'out', sourceSession: source.sessionId, artifact: source.input.kind === 'artifact' ? source.input : null, limit: 50 })
     return {
@@ -154,6 +159,7 @@ export async function previewShare(email: Ident, token: Ident, input: SourceInpu
       sharedToolPayloads: policy.sharedToolPayloads,
       toolPayloadsPresent,
       snapshotBytes,
+      authorCount,
       existingShares: existing.items,
     }
   })
@@ -320,8 +326,16 @@ export interface LoadedShare {
   snapshot: ShareSnapshot | null
   /** 4 owner, 1-3 recipient */
   rank: number
+  /**
+   * The caller created the share's CHAT but not the share (a project manager's snapshot of her project chat, F3, migration 0029): she
+   * reads it and revokes it (rank 4) and nothing else; the writes below refuse her as `not_owner`.
+   */
+  sourceOwnerOnly: boolean
   valid: boolean
 }
+
+/** True for a share whose chat the caller (`$2`, an e-mail) created; row-level security (aips_source_owner_read) shows her such a row at all. */
+const sourceOwnerSql = (emailParam: string): string => `EXISTS (SELECT 1 FROM chat_sessions sc WHERE sc.id = s.session_id AND lower(sc.user_email) = lower(${emailParam}::text))`
 
 /** The share behind `shareToken` as the caller sees it (row-level security: hers, or one she is a valid recipient of), or null. */
 export async function loadShare(c: DbClient, email: Ident, shareToken: string, { snapshot = false }: { snapshot?: boolean } = {}): Promise<LoadedShare | null> {
@@ -329,12 +343,13 @@ export async function loadShare(c: DbClient, email: Ident, shareToken: string, {
     `SELECT s.id, s.token, s.mode, s.kind, s.session_id, s.artifact_kind, s.artifact_id, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at,
             CASE WHEN $3::boolean THEN s.snapshot END AS snapshot,
             CASE WHEN s.created_by = lower($2::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 0) END AS rank,
+            (s.created_by <> lower($2::text) AND ${sourceOwnerSql('$2')}) AS source_owner_only,
             (s.revoked_at IS NULL AND s.expires_at > now()) AS live_window
        FROM shares s WHERE s.token = $1`,
     [shareToken, email, snapshot]
   )
   const x = r.rows[0]
-  if (!x || !Number(x.rank)) return null
+  if (!x || (!Number(x.rank) && !x.source_owner_only)) return null
   return {
     id: String(x.id),
     token: x.token,
@@ -349,7 +364,8 @@ export async function loadShare(c: DbClient, email: Ident, shareToken: string, {
     expiresAt: x.expires_at,
     revokedAt: x.revoked_at ?? null,
     snapshot: x.snapshot ?? null,
-    rank: Number(x.rank),
+    rank: x.source_owner_only ? Math.max(Number(x.rank), OWNER_RANK) : Number(x.rank),
+    sourceOwnerOnly: x.source_owner_only === true,
     valid: x.live_window === true,
   }
 }
@@ -404,6 +420,9 @@ export interface ShareSummary {
   revokedAt: Date | null
   recipients: number
   myRole: ShareRole | 'owner'
+  /** true when the caller created the share's chat but not the share: she may revoke it and nothing else (F3); her recipient count is hidden by row-level security, so it reads 0 */
+  sourceOwnerOnly: boolean
+  /** always null: the database keeps no per-recipient view date (arch #8) */
   lastViewedAt: Date | null
 }
 
@@ -421,7 +440,12 @@ interface ListOpts {
 export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promise<{ items: ShareSummary[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(o.limit ?? LIST_LIMIT.default, 1), LIST_LIMIT.max)
   const params: unknown[] = [email]
-  const where: string[] = [o.direction === 'out' ? `s.created_by = lower($1::text)` : `s.created_by <> lower($1::text)`]
+  // out: shares she created, and (F3) shares of a chat she created; in: shares she is a valid recipient of
+  const where: string[] = [
+    o.direction === 'out'
+      ? `(s.created_by = lower($1::text) OR ${sourceOwnerSql('$1')})`
+      : `s.created_by <> lower($1::text) AND s.id = ANY ((SELECT ai_prism.aip_my_share_ids())::bigint[])`,
+  ]
   if (o.sourceKind) where.push(`s.kind = $${params.push(o.sourceKind)}`)
   if (o.sourceSession) where.push(`s.session_id = $${params.push(o.sourceSession)}`)
   if (o.artifact) where.push(`s.artifact_kind = $${params.push(o.artifact.artifactKind)} AND s.artifact_id = $${params.push(o.artifact.artifactId)}`)
@@ -431,7 +455,8 @@ export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promis
     `SELECT s.id, s.token, s.mode, s.kind, s.title, s.created_by, s.created_at, s.expires_at, s.revoked_at,
             to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_key,
             (SELECT count(*)::int FROM share_recipients r WHERE r.share_id = s.id) AS recipients,
-            CASE WHEN s.created_by = lower($1::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 1) END AS rank
+            CASE WHEN s.created_by = lower($1::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 1) END AS rank,
+            (s.created_by <> lower($1::text) AND ${sourceOwnerSql('$1')}) AS source_owner_only
        FROM shares s WHERE ${where.join(' AND ')}
       ORDER BY s.created_at DESC, s.id DESC LIMIT $${params.length}`,
     params
@@ -449,7 +474,8 @@ export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promis
       expiresAt: x.expires_at,
       revokedAt: x.revoked_at ?? null,
       recipients: x.recipients,
-      myRole: roleName(Number(x.rank)),
+      myRole: x.source_owner_only ? 'owner' : roleName(Number(x.rank)),
+      sourceOwnerOnly: x.source_owner_only === true,
       lastViewedAt: null,
     })),
     nextCursor: r.rows.length > limit && last ? Buffer.from(JSON.stringify({ at: last.created_key, id: String(last.id) })).toString('base64url') : null,
@@ -468,7 +494,7 @@ export async function setExpiry(email: Ident, userToken: Ident, shareToken: stri
     const s = await loadShare(c, email, shareToken)
     if (!s) return refuse(404, 'share_not_found')
     const status = requireRank(s.rank, OWNER_RANK)
-    if (status === 403) return refuse(403, 'not_owner')
+    if (status === 403 || s.sourceOwnerOnly) return refuse(403, 'not_owner')
     if (s.revokedAt) return refuse(404, 'share_not_found')
     const policy = await readSharingPolicy(c)
     if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
@@ -506,6 +532,7 @@ export async function listRecipients(email: Ident, userToken: Ident, shareToken:
 async function writableRoster(c: DbClient, email: Ident, shareToken: string, role: unknown, need: 'add' | 'patch'): Promise<LoadedShare | Refusal> {
   const s = await loadShare(c, email, shareToken)
   if (!s) return refuse(404, 'share_not_found')
+  if (s.sourceOwnerOnly) return refuse(403, 'not_owner') // the chat's creator revokes a manager's snapshot and does nothing else with it (F3)
   // D87: a snapshot has no role but view, whoever asks, so a wrong role is a 400 before any question of who may write
   if (s.mode === 'snapshot' && (need === 'patch' || role !== 'view')) return refuse(400, 'invalid_role')
   if (!roleRank(role)) return refuse(400, 'invalid_role')
@@ -552,6 +579,7 @@ export async function removeRecipient(email: Ident, userToken: Ident, shareToken
   return withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken)
     if (!s) return refuse(404, 'share_not_found')
+    if (s.sourceOwnerOnly) return refuse(403, 'not_owner')
     const self = kind === 'user' && principal === me(email)
     const mayRemoveOthers = s.rank >= OWNER_RANK || (s.mode === 'live' && s.rank >= 3)
     if (!self && !mayRemoveOthers) return refuse(403, s.mode === 'snapshot' ? 'not_owner' : 'role_not_allowed')

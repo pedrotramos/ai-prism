@@ -3,10 +3,12 @@
 //   GET    /api/artifacts?kind=&scope=mine|projects&q=&cursor=&limit≤50
 //            200 { items: { kind, id, title, updatedAt, updatedBy, sessionId|null, projectId|null, share: null, readOnly, owner }[],
 //                  nextCursor|null }
-//            400 invalid_kind | invalid_scope | scope_not_available | invalid_limit | invalid_query | invalid_cursor
+//            400 invalid_kind | invalid_scope | invalid_limit | invalid_query | invalid_cursor
 //          `mine` = what the caller created in his personal chats; `projects` = every artifact of the project chats he is a member of
-//          (another member's is readOnly). The shared scopes of the design (shared_with_me, shared_by_me) answer 400
-//          scope_not_available until the share routes exist. `share` is null until then.
+//          (another member's is readOnly). `shared_with_me` / `shared_by_me` (SH6) = the artifact SHARES she received / made: `share` is
+//          { token, mode, myRole } (myRole 'owner' for shared_by_me); a received item has no chat (sessionId null), "open" is its share.
+//   GET    /api/artifacts/:kind/:id/chat-snapshots   200 { count }: the live chat snapshots that still contain the artifact (the owner's
+//          delete confirmation); 404 artifact_not_found for anyone but the chat's creator; 400 invalid_kind | invalid_id.
 //   DELETE /api/artifacts/:kind/:id
 //            204 the OWNER: the creator of the artifact's source chat (D83), whoever authored the artifact. The audit row is written by a
 //            database trigger (migration 0026), in the same transaction, only for a delete that happened. Writes the `artifact.delete` audit row in the same transaction; an
@@ -31,12 +33,13 @@ interface ArtifactRouteDeps {
   ensureReady?: typeof realEnsureReady
   listArtifacts?: typeof artifacts.listArtifacts
   deleteArtifact?: typeof artifacts.deleteArtifact
+  countChatSnapshots?: typeof artifacts.countChatSnapshots
   deleteImageFiles?: typeof realDeleteImageFiles
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
 export default function registerArtifactRoutes(app: Express, deps: ArtifactRouteDeps = {}) {
-  const { auth = realAuth, ensureReady = realEnsureReady, listArtifacts = artifacts.listArtifacts, deleteArtifact = artifacts.deleteArtifact, deleteImageFiles = realDeleteImageFiles } = deps
+  const { auth = realAuth, ensureReady = realEnsureReady, listArtifacts = artifacts.listArtifacts, deleteArtifact = artifacts.deleteArtifact, countChatSnapshots = artifacts.countChatSnapshots, deleteImageFiles = realDeleteImageFiles } = deps
 
   app.get('/api/artifacts', auth, async (req, res) => {
     const query = parseArtifactsQuery(req.query as Record<string, unknown>)
@@ -46,6 +49,23 @@ export default function registerArtifactRoutes(app: Express, deps: ArtifactRoute
       res.json(await listArtifacts(authed(req).email, authed(req).token, query))
     } catch (e) {
       logger.warn('artifacts: list failed', { err: e })
+      res.status(500).json({ error: 'internal_error' })
+    }
+  })
+
+  app.get('/api/artifacts/:kind/:id/chat-snapshots', auth, async (req, res) => {
+    const kind = req.params.kind as string
+    const id = req.params.id as string
+    if (!(ARTIFACT_KINDS as readonly string[]).includes(kind)) return res.status(400).json({ error: 'invalid_kind' })
+    if (!ID_RE.test(id)) return res.status(400).json({ error: 'invalid_id' })
+    try {
+      await ensureReady(authed(req))
+      const count = await countChatSnapshots(authed(req).email, authed(req).token, kind as ArtifactKind, id)
+      if (count === null) return res.status(404).json({ error: 'artifact_not_found' })
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.json({ count })
+    } catch (e) {
+      logger.warn('artifacts: chat-snapshot count failed', { err: e })
       res.status(500).json({ error: 'internal_error' })
     }
   })
