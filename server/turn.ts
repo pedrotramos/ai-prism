@@ -838,7 +838,7 @@ async function runAssistantTurn({
           const invoked = await turnDeps.invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
           resultText = invoked.resultText
           // SH2: the context a new Genie conversation was seeded with is shown on the tool call (the viewer's own, so author-only)
-          if (typeof invoked.contextSeed === 'string' && invoked.contextSeed) traceArgs = { ...args, contextSeed: invoked.contextSeed }
+          if (typeof invoked.contextSeed === 'string' && invoked.contextSeed) traceArgs = { ...args, contextSeed: invoked.contextSeed, ...(typeof invoked.contextSeedSource === 'string' ? { contextSeedSource: invoked.contextSeedSource } : {}), ...(Number.isFinite(invoked.contextSeedChars) ? { contextSeedChars: invoked.contextSeedChars } : {}) }
           uiResource = invoked.uiResource || null
           seeds = Array.isArray(invoked.sources) ? invoked.sources : []
           newCandidates = invoked.chartCandidates || []

@@ -59,6 +59,8 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.spendError': 'Não foi possível carregar o gasto.',
   'sidebar.spendStale': 'Desatualizado.',
   'sidebar.spendRetry': 'Tentar de novo',
+  'sidebar.sharedWithMe': 'Compartilhados comigo',
+  'sidebar.sharedFrom': 'de {name}',
 }
 
 export default catalog

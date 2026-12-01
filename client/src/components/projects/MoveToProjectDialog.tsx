@@ -3,6 +3,7 @@ import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
+import { shareApi } from '../share/shareApi.ts'
 import { projectsApi } from './projectsApi.ts'
 import type { DataSource, SharePreview } from './projectsApi.ts'
 import type { ApiFailure, ChatRow } from './projectsLogic.ts'
@@ -44,12 +45,35 @@ export default function MoveToProjectDialog({ session, projects, onClose, onMove
   const [error, setError] = useState<ApiFailure | null>(null)
   const [review, setReview] = useState<Review | null>(null)
   const [understood, setUnderstood] = useState(false)
+  const [liveBlocked, setLiveBlocked] = useState<MoveTarget | null>(null)
   useModalDialog(ref, { onClose })
+
+  // SH8 (arch F2): revoke the live shares of this chat (the owner's own; snapshots stay), then move it again from the top
+  const revokeLiveAndMove = async () => {
+    const p = liveBlocked
+    if (!p) return
+    setBusyId(p.id)
+    setError(null)
+    try {
+      const { existingShares = [] } = await shareApi.preview({ kind: 'chat', sessionId: String(session.id) })
+      for (const s of existingShares.filter((x) => x.mode === 'live' && !x.revokedAt)) await shareApi.revoke(s.token)
+      setLiveBlocked(null)
+      await attach(p, false)
+    } catch (e) {
+      setLiveBlocked(null)
+      fail(e, p)
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   // the chat gained governed data between the preview and the move: the server asks again, with the list
   const fail = (e: unknown, p: MoveTarget) => {
     const f = e as ApiFailure & { dataSources?: DataSource[] }
-    if (f.code === 'acknowledgment_required' && f.dataSources) {
+    if (f.code === 'live_shared') {
+      // a chat is EITHER in a project OR shared live (F2): offer to end the live shares first
+      setLiveBlocked(p)
+    } else if (f.code === 'acknowledgment_required' && f.dataSources) {
       setUnderstood(false)
       setReview({ project: p, dataSources: f.dataSources, sharedToolPayloads: review?.sharedToolPayloads ?? 'author_only' })
     } else {
@@ -106,7 +130,19 @@ export default function MoveToProjectDialog({ session, projects, onClose, onMove
           </button>
         </div>
         <FailureNotice error={error} ctx="attach" onDismiss={() => setError(null)} />
-        {review ? (
+        {liveBlocked ? (
+          <div className="space-y-3" data-move-live-shared>
+            <p role="alert" className="text-body font-semibold text-[var(--text)]">{t('share.live.attachBlocked')}</p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setLiveBlocked(null)} disabled={busyId != null} className={ghostBtn}>
+                {t('projects.move.back')}
+              </button>
+              <button type="button" onClick={() => void revokeLiveAndMove()} disabled={busyId != null} className={primaryBtn}>
+                {t('share.live.revokeAndMove')}
+              </button>
+            </div>
+          </div>
+        ) : review ? (
           <div className="space-y-3" data-move-review>
             <p className="text-body font-semibold text-[var(--text)]">{t('projects.move.reviewTitle')}</p>
             <p className="text-label text-[var(--muted)]">{t('projects.move.reviewIntro')}</p>

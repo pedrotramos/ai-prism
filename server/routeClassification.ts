@@ -26,7 +26,10 @@ export interface RouteClass {
   /** the live rank the route needs on the chat or the artifact (0 = it never reaches somebody else's) */
   rank: Rank
   how: How
-  /** the answer to a caller below the rank who can see the source: 403 with this code (a stranger always gets 404, or 403 for a forged id on /api/chat) */
+  /**
+   * the answer to a caller below the rank who can see the source: 403 with this code, or, for 'not_found', the same 404 body a stranger
+   * gets (the route hides that the source exists at all). A stranger always gets 404, or 403 for a forged id on /api/chat.
+   */
   below?: 'share_read_only' | 'artifact_read_only' | 'not_owner' | 'forbidden' | 'not_found'
   note?: string
 }

@@ -116,14 +116,14 @@ async function openDialog(page) {
   await expect(dialog(page).getByText('Sales dashboard')).toBeVisible()
 }
 
-test('the dialog: snapshot is the default, live is disabled, there is no role select, and the info popover explains both modes', async ({ browser, baseURL }) => {
+test('the dialog: snapshot is the default, live is disabled while the preview says nothing of the admin switch (fail closed), there is no role select, and the info popover explains both modes', async ({ browser, baseURL }) => {
   const server = makeServer()
   const { ctx, page } = await open(browser, baseURL, server)
   await openDialog(page)
   const d = dialog(page)
   await expect(d.getByRole('radio', { name: /Snapshot/ })).toBeChecked()
   await expect(d.getByRole('radio', { name: /Live/ })).toBeDisabled()
-  await expect(d.getByText('coming soon')).toBeVisible()
+  await expect(d.getByText('Live sharing is turned off by your administrator.')).toBeVisible()
   await expect(d.getByRole('combobox', { name: /role/i })).toHaveCount(0)
   await expect(d.getByLabel('Expires in')).toHaveValue('30')
   await d.getByRole('button', { name: 'About sharing modes' }).click()
@@ -271,10 +271,12 @@ test('copy disabled by the admin is said in words; every failure to open a share
   }
 })
 
-test('a live pointer says live sharing is coming soon', async ({ browser, baseURL }) => {
-  const server = makeServer({ readBody: { mode: 'live', kind: 'chat', myRole: 'view', sessionId: '1' } })
+test('a live pointer to an artifact opens its own page with the role (SH8: a live chat opens as the chat)', async ({ browser, baseURL }) => {
+  const server = makeServer({ readBody: { mode: 'live', kind: 'artifact', myRole: 'edit', artifact: { kind: 'deck', id: String(ids.deck) } } })
   const { ctx, page } = await open(browser, baseURL, server, DESKTOP, `s/${TOKEN}`)
-  await expect(page.getByText('Live sharing is coming soon')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Shared live with you' })).toBeVisible()
+  await expect(page.getByText('You can open this as Edit.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
   await ctx.close()
 })
 

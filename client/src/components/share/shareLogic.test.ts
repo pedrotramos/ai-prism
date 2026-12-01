@@ -86,3 +86,60 @@ test('the roster and its count are hidden for a source-owner-only row', () => {
   assert.equal(showsRoster({}), true)
   assert.equal(showsRoster({ sourceOwnerOnly: false }), true)
 })
+
+// ---- SH8: live sharing UX ------------------------------------------------------------------------------------------------------------
+import { allowedRoles, chatAccess, createBodyLive, liveDialogState, seedChip } from './shareLogic.ts'
+
+test('SH8 live is offered only while the admin switch is on; a project chat keeps the project path; an unknown policy fails closed', () => {
+  assert.deepEqual(liveDialogState({ inProject: false, projectConflict: false, liveAllowed: true }), { disabled: false, reason: null })
+  assert.deepEqual(liveDialogState({ inProject: false, projectConflict: false, liveAllowed: false }), { disabled: true, reason: 'admin' })
+  assert.deepEqual(liveDialogState({ inProject: false, projectConflict: false, liveAllowed: undefined }), { disabled: true, reason: 'admin' })
+  assert.deepEqual(liveDialogState({ inProject: true, projectConflict: false, liveAllowed: true }), { disabled: true, reason: 'project' })
+  assert.deepEqual(liveDialogState({ inProject: false, projectConflict: true, liveAllowed: true }), { disabled: true, reason: 'project' })
+})
+
+test('SH8 the roles a sharer may hand out: up to the admin maxRole and to their own rank; an image has no edit', () => {
+  assert.deepEqual(allowedRoles({ maxRole: 'manage', mine: 'owner' }), ['view', 'edit', 'manage'])
+  assert.deepEqual(allowedRoles({ maxRole: 'edit', mine: 'owner' }), ['view', 'edit'])
+  assert.deepEqual(allowedRoles({ maxRole: 'manage', mine: 'manage' }), ['view', 'edit', 'manage'])
+  assert.deepEqual(allowedRoles({ maxRole: 'manage', mine: 'edit' }), ['view', 'edit'])
+  assert.deepEqual(allowedRoles({ maxRole: 'manage', mine: 'view' }), ['view'])
+  assert.deepEqual(allowedRoles({ maxRole: 'manage', mine: 'owner', artifactKind: 'image' }), ['view', 'manage'])
+  assert.deepEqual(allowedRoles({ maxRole: undefined, mine: 'owner' }), ['view'])
+})
+
+test('SH8 a live create body carries the mode and each recipient\'s role; a snapshot body still has none', () => {
+  const body = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }], days: 7, ack: ['k'] })
+  assert.equal(body.mode, 'live')
+  assert.deepEqual(body.recipients, [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }])
+  assert.equal(createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], days: 7, ack: [] }).mode, 'snapshot')
+})
+
+test('SH8 what a chat lets the caller do, by the share carried in the session payload', () => {
+  assert.deepEqual(chatAccess(null), { live: false, role: null, post: true, rewrite: true, settings: true, share: true, remove: true, people: 0 })
+  const as = (myRole: 'view' | 'edit' | 'manage' | 'owner', extra = {}) => chatAccess({ mode: 'live', myRole, ...extra })
+  assert.deepEqual(as('view'), { live: true, role: 'view', post: false, rewrite: false, settings: false, share: false, remove: false, people: 0 })
+  assert.deepEqual(as('edit'), { live: true, role: 'edit', post: true, rewrite: false, settings: false, share: false, remove: false, people: 0 })
+  assert.deepEqual(as('manage'), { live: true, role: 'manage', post: true, rewrite: true, settings: true, share: true, remove: false, people: 0 })
+  assert.deepEqual(as('owner', { recipients: 3 }), { live: true, role: 'owner', post: true, rewrite: true, settings: true, share: true, remove: true, people: 3 })
+})
+
+test('SH8 every share code SH7 shipped has a catalog key', () => {
+  for (const c of ['share_read_only', 'live_shared', 'revision_required', 'turn_in_flight', 'artifact_read_only', 'tool_payloads_snapshot_only', 'payload_author_only']) {
+    assert.ok(SHARE_ERROR_CODES.includes(c), c)
+    assert.equal(shareErrorKey({ status: 403, code: c }), `share.error.${c}`)
+  }
+})
+
+test('SH8 a live manager may add and remove people (never the expiry or the whole share); the owner everything; a viewer nothing', () => {
+  assert.deepEqual(rowActions({ myRole: 'manage', mode: 'live' }), { add: true, remove: true, expiry: false, revoke: false })
+  assert.deepEqual(rowActions({ myRole: 'edit', mode: 'live' }), { add: false, remove: false, expiry: false, revoke: false })
+  assert.deepEqual(rowActions({ myRole: 'manage', mode: 'snapshot' }), { add: false, remove: false, expiry: false, revoke: false })
+})
+
+test('SH8 the Genie seed chip names the size and the source, and is absent when no seed was sent', () => {
+  assert.equal(seedChip({ question: 'q' }), null)
+  assert.deepEqual(seedChip({ contextSeed: 'abc', contextSeedChars: 1200, contextSeedSource: 'compaction' }), { chars: 1200, source: 'compaction' })
+  assert.deepEqual(seedChip({ contextSeed: 'abcd' }), { chars: 4, source: null })
+  assert.deepEqual(seedChip({ contextSeed: 'abc', contextSeedChars: 5, contextSeedSource: 'weird' }), { chars: 5, source: null })
+})

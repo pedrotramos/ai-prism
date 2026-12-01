@@ -149,6 +149,20 @@ interface SidebarProps {
   isDark?: boolean
   /** first name derived from the e-mail (same rule as Welcome); null shows the e-mail */
   displayName?: string | null
+  /** SH8: the chats other people shared with the caller, live and snapshot (GET /api/shares?direction=in), apart from her own chats */
+  received?: ReceivedChat[]
+  /** a received chat: a live one opens as a chat, a snapshot as the frozen copy */
+  onOpenReceived?: (r: ReceivedChat) => void
+  /** the share the open screen shows, to mark its row */
+  activeShareToken?: string | null
+}
+
+export interface ReceivedChat {
+  token: string
+  mode: 'snapshot' | 'live'
+  title: string
+  owner: string
+  sessionId?: string | null
 }
 
 export default function Sidebar({
@@ -184,6 +198,9 @@ export default function Sidebar({
   onToggleTheme,
   isDark = false,
   displayName = null,
+  received = [],
+  onOpenReceived,
+  activeShareToken = null,
 }: SidebarProps) {
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const { t, locale } = useI18n() as { t: Translate; locale: string }
@@ -745,6 +762,38 @@ export default function Sidebar({
                 </div>
               )
             })}
+          {/* SH8: what other people shared with me, live and snapshot, never mixed with my own chats; above the dated list so it is found without scrolling */}
+          {!sessionsLoading && received.length > 0 && (
+            <section aria-labelledby="sg-shared" data-testid="sidebar-shared-with-me">
+              <h2 id="sg-shared" className="px-3 pt-1 pb-1 text-caption font-medium text-[var(--faint)]">
+                {t('sidebar.sharedWithMe')}
+              </h2>
+              <ul>
+                {received.map((r) => {
+                  const active = activeShareToken === r.token || (r.mode === 'live' && r.sessionId != null && String(r.sessionId) === String(currentId))
+                  return (
+                    <li key={r.token}>
+                      <button
+                        type="button"
+                        onClick={go(() => onOpenReceived?.(r))}
+                        aria-current={active ? 'page' : undefined}
+                        title={r.title}
+                        className={`w-full min-h-9 flex items-center gap-2 rounded-control px-3 py-2 text-left text-label transition-colors duration-fast ${active ? 'bg-[var(--raised)] text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)]' : 'text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]'}`}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{r.title}</span>
+                          <span className="block truncate text-caption text-[var(--muted)]">{t('sidebar.sharedFrom', { name: r.owner })}</span>
+                        </span>
+                        <span className="shrink-0 rounded-badge bg-[var(--surface-3)] px-1.5 py-0.5 text-caption font-semibold text-[var(--muted)]">
+                          {t(r.mode === 'live' ? 'share.live.chipOpen' : 'share.mode.snapshotShort')}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )}
           {!sessionsLoading &&
             groups.map((grp) => (
               <div key={grp.key} role="group" aria-labelledby={`sg-${grp.key}`}>

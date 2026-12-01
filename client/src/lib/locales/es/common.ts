@@ -133,6 +133,10 @@ const catalog: Record<keyof typeof en, string> = {
   'appError.notFound': 'No encontramos lo que buscabas. Puede que se haya eliminado.',
   'appError.server': 'Algo salió mal en el servidor. Inténtalo de nuevo; si sigue pasando, envía los detalles a tu admin.',
   'appError.aborted': 'Detenido.',
+  'appError.shareReadOnly': 'Solo puedes leer este chat en vivo. Pide permiso de edición a quien lo creó.',
+  'appError.liveShared': 'Este chat está compartido en vivo. Revoca antes sus usos compartidos en vivo.',
+  'appError.revisionRequired': 'Este elemento está compartido en vivo y cambió mientras tanto. Recárgalo e inténtalo de nuevo.',
+  'appError.turnInFlight': 'Alguien está respondiendo en este chat ahora. Inténtalo de nuevo en un momento.',
   'appError.unknown': 'Algo salió mal. Inténtalo de nuevo.',
 
   // header pickers

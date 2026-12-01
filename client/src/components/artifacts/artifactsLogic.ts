@@ -67,10 +67,19 @@ type Studio = { kind: 'deck' | 'sheet' | 'doc'; id: string } | null
 /** "Open": the artifact's chat, and for a deck, sheet or document its studio on top. An image opens its chat. Null: no chat to go to. */
 export function openPlan(i: ArtifactItem): { sessionId: string; studio: Studio } | { shareToken: string } | null {
   // an artifact shared with me (SH5: its row has no chat of mine): "Open" is the received share
-  if (!i.sessionId) return i.share && i.share.mode === 'snapshot' ? { shareToken: i.share.token } : null
+  if (!i.sessionId) return i.share ? { shareToken: i.share.token } : null
   const studio: Studio = i.kind === 'deck' ? { kind: 'deck', id: i.id } : i.kind === 'spreadsheet' ? { kind: 'sheet', id: i.id } : i.kind === 'document' ? { kind: 'doc', id: i.id } : null
   return { sessionId: i.sessionId, studio }
 }
+
+/** The identity of a list request: the same key, the same list. */
+export const listKey = (scope: ArtifactScope, kind: ArtifactKind | null, q: string): string => `${scope}|${kind ?? ''}|${q}`
+
+/**
+ * Whether the tab shows its loading state. A scope, kind or search change makes the list's key differ from the one the last answer
+ * settled on in the SAME render, so the previous list's empty state never paints for the frame before the request starts.
+ */
+export const showsLoading = ({ loading, settledKey, key }: { loading: boolean; settledKey: string | null; key: string }): boolean => loading || settledKey !== key
 
 /** The catalog key that explains a failure. `ctx` is what was being attempted. */
 export function failureKey(f: ApiFailure | null | undefined, ctx: 'list' | 'delete'): string {
