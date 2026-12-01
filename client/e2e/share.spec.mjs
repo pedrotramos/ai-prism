@@ -11,12 +11,14 @@ const { ids } = loadFixtures()
 const DESKTOP = { theme: 'dark', mobile: false }
 const MOBILE = { theme: 'dark', mobile: true }
 const LIGHT = { theme: 'light', mobile: false }
+const LIGHT_MOBILE = { theme: 'light', mobile: true }
 const EVIDENCE = process.env.EVIDENCE_DIR || ''
 const shot = async (page, name) => {
   if (!EVIDENCE) return
   fs.mkdirSync(EVIDENCE, { recursive: true })
   await page.screenshot({ path: path.join(EVIDENCE, `${name}.png`) })
 }
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==', 'base64')
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUv'
 const at = (n) => new Date(Date.now() + n * 86400_000).toISOString()
 
@@ -75,6 +77,7 @@ function makeServer(over = {}) {
         if (s.forkFail) return route.fulfill({ status: s.forkFail.status, json: { error: s.forkFail.error } })
         return route.fulfill({ status: 201, json: { sessionId: String(ids.s2) } })
       }
+      if (req.method() === 'GET' && p.startsWith(`${TOKEN}/images/`)) return route.fulfill({ contentType: 'image/png', body: PNG })
       if (req.method() === 'GET' && p === TOKEN) {
         if (s.readStatus !== 200) return route.fulfill({ status: s.readStatus, json: { error: 'share_not_found' } })
         return route.fulfill({
@@ -293,7 +296,7 @@ test('the Artifacts tab: shared scopes, badges, Share on an artifact of mine, an
   await ctx.close()
 })
 
-for (const [name, variant] of [['desktop', DESKTOP], ['mobile', MOBILE], ['light', LIGHT]]) {
+for (const [name, variant] of [['desktop', DESKTOP], ['mobile', MOBILE], ['light', LIGHT], ['light-mobile', LIGHT_MOBILE]]) {
   test(`axe: the share dialog and the received share have no serious violations (${name})`, async ({ browser, baseURL }) => {
     const server = makeServer({ existing: [SUMMARY()] })
     const { ctx, page } = await open(browser, baseURL, server, variant)
@@ -341,9 +344,33 @@ test('the admin sharing card lists metadata only (no title) and revokes after a 
   const card = settings.getByRole('region', { name: 'Shared items' })
   await expect(card).toContainText('by ana.lima')
   await expect(card).toContainText('Deck')
+  await card.scrollIntoViewIfNeeded()
   await shot(page, 'after-desktop-admin-shares')
   await card.getByRole('button', { name: 'Revoke Deck shared by bob' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
   await expect.poll(() => revoked).toEqual(['42'])
   await ctx.close()
 })
+
+for (const [name, variant] of [['dark-desktop', DESKTOP], ['dark-mobile', MOBILE], ['light-desktop', LIGHT], ['light-mobile', LIGHT_MOBILE]]) {
+  test(`the Artifacts tab with the shared scopes (${name}) is captured and axe clean`, async ({ browser, baseURL }) => {
+    const ctx = await newVariantContext(browser, variant)
+    const page = await ctx.newPage()
+    const item = (title, share, over = {}) => ({ kind: 'deck', id: '11', title, updatedAt: at(-1), updatedBy: null, sessionId: String(ids.s1), projectId: null, share, readOnly: false, owner: 'e2e-user@example.com', ...over })
+    await page.route('**/api/artifacts**', (route) => {
+      const scope = new URL(route.request().url()).searchParams.get('scope')
+      const items = scope === 'shared_with_me'
+        ? [item('Q3 revenue review', { token: TOKEN, mode: 'snapshot', myRole: 'view' }, { readOnly: true, owner: 'ana.lima@example.com', sessionId: null })]
+        : [item('Q3 revenue review', { token: TOKEN, mode: 'snapshot', myRole: 'owner' })]
+      return route.fulfill({ json: { items, nextCursor: null } })
+    })
+    await page.goto(`${baseURL}/#/artifacts`)
+    await page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Shared with me' }).click()
+    await expect(page.getByRole('list', { name: 'Artifacts' }).getByRole('listitem')).toHaveCount(1)
+    await page.waitForTimeout(400)
+    await shot(page, `after-${name}-artifacts`)
+    const r = await new AxeBuilder({ page }).analyze()
+    expect(r.violations.filter((v) => ['serious', 'critical'].includes(v.impact))).toEqual([])
+    await ctx.close()
+  })
+}

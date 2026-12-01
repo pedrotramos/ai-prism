@@ -73,7 +73,7 @@ export default function SharesAdminCard() {
               <span className="min-w-0 flex-1">
                 <span className="block text-body font-medium break-words">{t(`admin.shares.what.${r.artifactKind ?? 'chat'}`)}</span>
                 <span className="block text-label text-[var(--muted)]">
-                  {t(`share.mode.${r.mode}`)} · {t('admin.shares.meta', { by: r.createdBy.split('@')[0], n: r.recipients, created: shortMessageDate(r.createdAt, locale), when: shortMessageDate(r.expiresAt, locale) })}
+                  {t(`share.mode.${r.mode}`)} · {t('admin.shares.meta', { by: r.createdBy.split('@')[0], people: t(r.recipients === 1 ? 'share.manage.people.one' : 'share.manage.people.other', { n: r.recipients }), created: shortMessageDate(r.createdAt, locale), when: shortMessageDate(r.expiresAt, locale) })}
                 </span>
               </span>
               <button type="button" className={ghostBtn} aria-label={t('admin.shares.revokeAria', { what: t(`admin.shares.what.${r.artifactKind ?? 'chat'}`), by: r.createdBy.split('@')[0] })} onClick={() => setAsking(r)}>

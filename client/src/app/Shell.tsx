@@ -264,6 +264,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingStudio, s.view, s.loadingSession, s.currentId])
   const routeKey = `${s.view}:${s.currentId ?? ''}:${s.navKey}`
+  // the sharing dialog belongs to the screen it was opened on: another chat, tab or share link closes it
+  useEffect(() => setShareTarget(null), [routeKey])
   return (
     <div className="flex h-full overflow-hidden [&>main]:bg-[var(--surface)]">
       <Sidebar

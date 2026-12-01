@@ -26,12 +26,12 @@ export default function ShareInfoPopover() {
     return () => el.removeEventListener('keydown', onKey)
   }, [open])
   return (
-    <div ref={ref}>
+    <div ref={ref} className="contents">
       <button type="button" className={iconBtn} aria-expanded={open} aria-controls={id} aria-label={t('share.info.aria')} title={t('share.info.aria')} onClick={() => setOpen((v) => !v)}>
         <Icon.Info size={16} />
       </button>
       {open && (
-        <div id={id} role="region" aria-label={t('share.info.aria')} className="mt-2 space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface-2)] p-3 text-label text-[var(--muted)]">
+        <div id={id} role="region" aria-label={t('share.info.aria')} className="basis-full w-full space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface-2)] p-3 text-label text-[var(--muted)]">
           <p>{t('share.info.snapshot')}</p>
           <p>{t('share.info.live')}</p>
           <p>{t('share.info.both')}</p>
