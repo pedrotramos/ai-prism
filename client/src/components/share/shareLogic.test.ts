@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ackKeys, authorCount, createBody, DEFAULT_EXPIRY, EXPIRY_PRESETS, liveState, needsAck, parseRecipientInput, previewUrl, retryAfterSeconds, rowActions, shareErrorKey, shareLink, SHARE_ERROR_CODES,
+  ackKeys, authorCount, createBody, DEFAULT_EXPIRY, EXPIRY_PRESETS, liveState, needsAck, parseRecipientInput, previewUrl, retryAfterSeconds, rowActions, shareErrorKey, showsRoster, shareLink, SHARE_ERROR_CODES,
 } from './shareLogic.ts'
 
 const chat = { kind: 'chat', sessionId: '42' } as const
@@ -79,4 +79,10 @@ test('what a row may do: the owner everything, a source owner only revoke, a rec
   assert.deepEqual(rowActions({ myRole: 'owner', sourceOwnerOnly: true }), { add: false, remove: false, expiry: false, revoke: true })
   assert.deepEqual(rowActions({ myRole: 'view' }), { add: false, remove: false, expiry: false, revoke: false })
   assert.deepEqual(rowActions({ myRole: 'owner', revokedAt: '2026-01-01T00:00:00Z' }), { add: false, remove: false, expiry: false, revoke: false })
+})
+
+test('the roster and its count are hidden for a source-owner-only row', () => {
+  assert.equal(showsRoster({ sourceOwnerOnly: true }), false)
+  assert.equal(showsRoster({}), true)
+  assert.equal(showsRoster({ sourceOwnerOnly: false }), true)
 })

@@ -114,3 +114,6 @@ export function rowActions(row: { myRole: string; sourceOwnerOnly?: boolean; rev
   if (row.sourceOwnerOnly) return { ...none, revoke: true }
   return { add: true, remove: true, expiry: true, revoke: true }
 }
+
+/** A chat's creator viewing a snapshot someone else made cannot read its roster (RLS), so the "N people" count (0) and the people list are not shown. */
+export const showsRoster = (row: { sourceOwnerOnly?: boolean }): boolean => row.sourceOwnerOnly !== true

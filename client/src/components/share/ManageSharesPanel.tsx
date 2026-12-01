@@ -5,7 +5,7 @@ import { shortMessageDate } from '../../lib/date.ts'
 import { ConfirmDialog, ghostBtn, iconBtn, inputCls, selectCls } from '../projects/ui.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
 import type { RecipientRow } from './shareApi.ts'
-import { DEFAULT_EXPIRY, EXPIRY_PRESETS, parseRecipientInput, rowActions, shareErrorKey } from './shareLogic.ts'
+import { DEFAULT_EXPIRY, EXPIRY_PRESETS, parseRecipientInput, rowActions, shareErrorKey, showsRoster } from './shareLogic.ts'
 import type { ShareSummary, Source } from './shareLogic.ts'
 import { useCopyLink } from './useCopyLink.ts'
 
@@ -84,6 +84,7 @@ interface RowProps {
 function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
   const { t, locale } = useI18n()
   const can = rowActions(row)
+  const roster = showsRoster(row)
   const [open, setOpen] = useState(startOpen)
   const [people, setPeople] = useState<RecipientRow[] | null>(null)
   const [error, setError] = useState<ShareApiError | null>(null)
@@ -153,17 +154,19 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
         <div className="min-w-0 flex-1">
           <p className="text-body font-semibold text-[var(--text)] break-words">{row.title}</p>
           <p className="text-label text-[var(--muted)]">
-            {t('share.manage.meta', { created: shortMessageDate(row.createdAt, locale), expires: shortMessageDate(row.expiresAt, locale) })} ·{' '}
-            {t(row.recipients === 1 ? 'share.manage.people.one' : 'share.manage.people.other', { n: row.recipients })}
+            {t('share.manage.meta', { created: shortMessageDate(row.createdAt, locale), expires: shortMessageDate(row.expiresAt, locale) })}
+            {roster && ` · ${t(row.recipients === 1 ? 'share.manage.people.one' : 'share.manage.people.other', { n: row.recipients })}`}
           </p>
         </div>
         <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(`share.mode.${row.mode}`)}</span>
         {expired && <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('share.manage.expired')}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={ghostBtn} aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
-          {open ? t('share.manage.hide') : t('share.manage.show')}
-        </button>
+        {roster && (
+          <button type="button" className={ghostBtn} aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
+            {open ? t('share.manage.hide') : t('share.manage.show')}
+          </button>
+        )}
         <button type="button" className={ghostBtn} onClick={onCopy}>
           <Icon.Copy size={14} /> {t('share.copyLink')}
         </button>
@@ -173,7 +176,7 @@ function ShareRow({ row, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
           </button>
         )}
       </div>
-      {open && (
+      {open && roster && (
         <div id={listId} className="space-y-3 border-t border-[var(--border)] pt-3">
           {error && (
             <p role="alert" className="text-label font-semibold text-[var(--danger)]">

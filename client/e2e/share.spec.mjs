@@ -216,7 +216,9 @@ test('a chat owner who did not make the snapshot can only revoke it', async ({ b
   await d.getByRole('tab', { name: /Shared/ }).click()
   const row = d.getByRole('listitem').filter({ hasText: 'Revenue by region' })
   await expect(row.getByRole('button', { name: 'Revoke' })).toBeVisible()
-  await row.getByRole('button', { name: /Show people/ }).click()
+  await expect(row).not.toContainText('0 people') // RLS hides the roster from the chat's creator: no count, no list
+  await expect(row).not.toContainText(/\d+ (person|people)/)
+  await expect(row.getByRole('button', { name: /Show people/ })).toHaveCount(0)
   await expect(row.getByRole('textbox', { name: 'Add people or groups' })).toHaveCount(0)
   await expect(row.getByLabel('Expires in')).toHaveCount(0)
   await ctx.close()
