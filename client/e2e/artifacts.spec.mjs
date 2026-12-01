@@ -151,7 +151,10 @@ test('Load more follows the server cursor, adds the next page once, and goes awa
 })
 
 test('states: loading skeleton, empty (with a way forward), and a failed list with Try again', async ({ browser, baseURL }) => {
-  const server = makeServer({ mine: [] })
+  // no projects either: the Projects empty state must be the server's real answer. With the default PROJECTS rows
+  // the text only showed in the one render between the click and the effect that starts the load (stale empty list,
+  // new scope), which a slow runner can miss
+  const server = makeServer({ mine: [], projects: [] })
   server.delay = 700
   const { ctx, page } = await open(browser, baseURL, server)
   await page.getByRole('button', { name: 'Artifacts', exact: true }).click()
