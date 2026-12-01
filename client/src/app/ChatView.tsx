@@ -160,6 +160,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   const canRewrite = (!shared || (live.role != null && can(live.role, 'edit'))) && access.rewrite
   // the settings controls (style, tools, model) are manage and up in a live chat
   const settingsLocked = streaming || !access.settings
+  // the per-chat skill modes are the creator's alone on the server (a live manager gets 403 not_owner): in a live chat only the owner changes them
+  const skillsLocked = access.live && access.role !== 'owner'
   // a message sent from the not-found screen starts a new chat: show it
   const missing = (s.missingId != null || !!s.loadError) && messages.length === 0
   const goHistory = () => s.openHistory()
@@ -318,7 +320,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           placement="up"
         />
       }
-      skillsButton={<UcSkillsPicker skills={uc.list} onChange={uc.setMode} onOpenSettings={() => cfg.openSettings('skills')} onFailed={() => notify({ message: t('ucskills.picker.saveFailed'), tone: 'error' })} disabled={streaming} />}
+      skillsButton={<UcSkillsPicker skills={uc.list} onChange={uc.setMode} onOpenSettings={() => cfg.openSettings('skills')} onFailed={() => notify({ message: t('ucskills.picker.saveFailed'), tone: 'error' })} disabled={streaming || skillsLocked} />}
       styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={settingsLocked} />}
       modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={settingsLocked} placement="up" />}
     />

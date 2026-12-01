@@ -469,6 +469,8 @@ export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promis
   )
   const page = r.rows.slice(0, limit)
   const last = page[page.length - 1]
+  const caller = me(email)
+  const reaches = (x: Row): boolean => x.created_by === caller || x.source_owner_only === true || x.mode === 'live'
   return {
     items: page.map((x: Row) => ({
       token: x.token,
@@ -483,8 +485,10 @@ export async function listShares(c: DbClient, email: Ident, o: ListOpts): Promis
       myRole: x.source_owner_only ? 'owner' : roleName(Number(x.rank)),
       sourceOwnerOnly: x.source_owner_only === true,
       lastViewedAt: null,
-      sessionId: x.kind === 'chat' && x.session_id != null ? String(x.session_id) : null,
-      artifact: x.kind === 'artifact' && x.artifact_id != null ? { kind: x.artifact_kind as ArtifactKind, id: String(x.artifact_id) } : null,
+      // data minimization: a pointer only where the caller can already reach the source (her own rows, the chat she created, a live share she
+      // is a valid recipient of). A snapshot recipient reaches the frozen copy through the token, never the source, so her row has none.
+      sessionId: reaches(x) && x.kind === 'chat' && x.session_id != null ? String(x.session_id) : null,
+      artifact: reaches(x) && x.kind === 'artifact' && x.artifact_id != null ? { kind: x.artifact_kind as ArtifactKind, id: String(x.artifact_id) } : null,
     })),
     nextCursor: r.rows.length > limit && last ? Buffer.from(JSON.stringify({ at: last.created_key, id: String(last.id) })).toString('base64url') : null,
   }

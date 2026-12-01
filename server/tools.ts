@@ -68,6 +68,8 @@ interface ToolCtx {
   uiCapture?: { count: number }
   // md-exfil T6: the URLs web_fetch may open (user turns + web_search/web_fetch results); absent = none
   urlProvenance?: UrlProvenance
+  // tests only: the context-seed dependencies (thread, claim, auxiliary model) of askGenieSeeded; production passes none
+  seedDeps?: Parameters<typeof askGenieSeeded>[0]['seedDeps']
 }
 interface McpGuideServer {
   name: string
@@ -1046,7 +1048,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     const existingConvId = sessionId ? await getGenieConversationId(email, token, sessionId, spaceId) : null
     // a conversation that starts now in a chat that already used Genie gets a short context with the question (SH2); one that exists never does
     const { value: asked, seed, claimToken } = await askGenieSeeded({
-      email: email as string, token, sessionId, spaceId, lang: ctx.lang, signal: ctx.signal, question: args.question || '', existingConvId,
+      email: email as string, token, sessionId, spaceId, lang: ctx.lang, signal: ctx.signal, question: args.question || '', existingConvId, seedDeps: ctx.seedDeps,
       ask: (message) => askGenie(token, spaceId, message, existingConvId, onProgress),
     })
     const { conversationId, resultText, queryRows } = asked
@@ -1064,7 +1066,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       ? await getGenieConversationId(email, token, sessionId, GENIE_ONE_SPACE_ID)
       : null
     const { value: asked, seed, claimToken } = await askGenieSeeded({
-      email: email as string, token, sessionId, spaceId: GENIE_ONE_SPACE_ID, lang: ctx.lang, signal: ctx.signal, question: args.question || '', existingConvId,
+      email: email as string, token, sessionId, spaceId: GENIE_ONE_SPACE_ID, lang: ctx.lang, signal: ctx.signal, question: args.question || '', existingConvId, seedDeps: ctx.seedDeps,
       ask: (message) => askGenieOne(token, message, existingConvId, onProgress),
     })
     const { conversationId, resultText, queryRows } = asked
