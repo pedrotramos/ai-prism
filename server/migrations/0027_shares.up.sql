@@ -24,7 +24,9 @@
 --               chat_sessions, chat_messages, chat_compactions, chat_message_embeddings, chat_tool_calls, chat_genie_conversations,
 --               usage_ledger, chat_decks, chat_spreadsheets, chat_documents, chat_images   live read / post / rewrite by rank
 --               aips_session_owner_read / _update / _delete   the chat's owner reads, updates and deletes every artifact of her chat
---               aips_owner_delete_gate (RESTRICTIVE, DELETE on the four artifact tables)    only the chat's owner deletes an artifact
+--             NOT created here: aips_session_owner_delete (permissive) and aips_owner_delete_gate (RESTRICTIVE) on the four artifact tables
+--             belong to 0026_artifact_audit (the Artifacts tab, SH3): only the chat's owner deletes an artifact. This migration relies on
+--             them, never drops or recreates them, and its down leaves them in place.
 --             App admins get NO implicit access, the same as projects. The restrictive project gate of 0005 (aipj_project_gate) stays:
 --             a live share never reaches a project chat (D88), whatever the rows say.
 -- Triggers    aips_recipient_role_guard   a snapshot recipient is always 'view' (D87), for every writer, the owner included
@@ -301,8 +303,10 @@ DECLARE
   k text;
   p record;
 BEGIN
+  -- idempotent re-run: drop ONLY the policies this migration creates (by exact name), never a pattern: 0026 owns two other aips_ policies
   FOR p IN SELECT polname, polrelid::regclass::text AS t FROM pg_policy
-            WHERE polname LIKE 'aips\_%'
+            WHERE polname = ANY (ARRAY['aips_read', 'aips_insert', 'aips_update', 'aips_delete', 'aips_maint_read', 'aips_maint_delete',
+                                       'aips_live_read', 'aips_live_insert', 'aips_live_update', 'aips_session_owner_read', 'aips_session_owner_update'])
               AND polrelid IN (SELECT c.oid FROM pg_class c WHERE c.relnamespace = 'ai_prism'::regnamespace) LOOP
     EXECUTE format('DROP POLICY %I ON %s', p.polname, p.t);
   END LOOP;
@@ -388,18 +392,13 @@ BEGIN
   EXECUTE 'CREATE POLICY aips_live_insert ON ai_prism.chat_images FOR INSERT WITH CHECK (user_email = ' || me || ' AND session_id = ANY (' || live2 || '))';
 
   -- the chat's owner reads every artifact of her chat, whoever created it (a live editor's or, in a project chat, a member's):
-  -- she has to see a row to update or delete it, and the app lists them in her chat
+  -- she has to see a row to update it (and the app lists them in her chat); 0026's delete policy needs no read of its own
   FOREACH t IN ARRAY ARRAY['chat_decks', 'chat_spreadsheets', 'chat_documents', 'chat_images'] LOOP
     EXECUTE format('CREATE POLICY aips_session_owner_read ON ai_prism.%I FOR SELECT USING (session_id IN (' || mychats || '))', t);
-    -- ... and deletes it (the permissive twin of the restrictive gate below: without it no policy lets her delete a row she did not create)
-    EXECUTE format('CREATE POLICY aips_session_owner_delete ON ai_prism.%I FOR DELETE USING (session_id IN (' || mychats || '))', t);
   END LOOP;
 
-  -- the delete gate (RESTRICTIVE, so it ANDs with every permissive policy, aip_owner of 0003 and aipj_member_* of 0005 included):
-  -- only the owner of the artifact's chat deletes it. Without it the row's creator, a live editor or a project member, could.
-  FOREACH t IN ARRAY ARRAY['chat_decks', 'chat_spreadsheets', 'chat_documents', 'chat_images'] LOOP
-    EXECUTE format('CREATE POLICY aips_owner_delete_gate ON ai_prism.%I AS RESTRICTIVE FOR DELETE USING (session_id IN (' || mychats || '))', t);
-  END LOOP;
+  -- the delete of an artifact is 0026's: aips_session_owner_delete (permissive, the chat's owner) and aips_owner_delete_gate (RESTRICTIVE,
+  -- so only the chat's owner deletes it, a live editor or project member who created the row included). Not created again here.
 
   EXECUTE 'ALTER TABLE ai_prism.shares ENABLE ROW LEVEL SECURITY';
   EXECUTE 'ALTER TABLE ai_prism.shares NO FORCE ROW LEVEL SECURITY';

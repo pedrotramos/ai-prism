@@ -200,7 +200,8 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(prev).reverse())
     const down = await state(c)
     assert.deepEqual(down.tables, [])
-    assert.deepEqual(down.policies, [])
+    // the only aips_ policies left are 0026's: the permissive owner delete and the restrictive gate, on each of the four artifact tables
+    assert.deepEqual(down.policies.map((p) => `${p.t}.${p.polname}`), ['chat_decks', 'chat_documents', 'chat_images', 'chat_spreadsheets'].flatMap((t) => [`${t}.aips_owner_delete_gate`, `${t}.aips_session_owner_delete`]))
     assert.deepEqual(down.triggers, [])
     assert.deepEqual(down.functions, [])
     assert.doesNotMatch(down.guard, /only the creator of a chat moves it into a project/)

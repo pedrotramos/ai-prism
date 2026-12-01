@@ -15,8 +15,8 @@
   modo ao vivo continua desligado: criar com `mode: "live"` devolve 403 `sharing_disabled` (e 409
   `use_project_membership` numa conversa de projeto); as políticas do banco para ele já existem, mas não
   devolvem linhas. No banco: tabelas `shares` e `share_recipients`, funções em forma de conjunto
-  (ADR 0016), `aips_recipient_role_guard` (uma cópia só tem destinatários `view`), uma trava restritiva para
-  que só o dono da conversa apague um artefato, e a varredura de retenção apaga o compartilhamento 7 dias
+  (ADR 0016), `aips_recipient_role_guard` (uma cópia só tem destinatários `view`), a trava de exclusão de artefatos
+  (só o dono da conversa apaga) que já vem da 0026, e a varredura de retenção apaga o compartilhamento 7 dias
   depois de expirar ou ser revogado. Auditoria `share.*` (só contagens e tipos). Modelo de ameaças (TB10) em
   EN, pt-BR e es.
 

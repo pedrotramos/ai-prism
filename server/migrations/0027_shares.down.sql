@@ -9,7 +9,8 @@ DECLARE
   t text;
 BEGIN
   FOR p IN SELECT polname, polrelid::regclass::text AS t FROM pg_policy
-            WHERE polname LIKE 'aips\_%'
+            WHERE polname = ANY (ARRAY['aips_read', 'aips_insert', 'aips_update', 'aips_delete', 'aips_maint_read', 'aips_maint_delete',
+                                       'aips_live_read', 'aips_live_insert', 'aips_live_update', 'aips_session_owner_read', 'aips_session_owner_update'])
               AND polrelid IN (SELECT c.oid FROM pg_class c WHERE c.relnamespace = 'ai_prism'::regnamespace) LOOP
     EXECUTE format('DROP POLICY %I ON %s', p.polname, p.t);
   END LOOP;
