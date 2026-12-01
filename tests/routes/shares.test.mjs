@@ -292,20 +292,134 @@ test('create an artifact share: a deck of the caller’s chat; the snapshot carr
   assert.equal((await call('POST', '/api/shares', OWNER, { mode: 'snapshot', kind: 'artifact', artifact: { kind: 'sheet', id: '1' }, recipients: [{ kind: 'user', principal: BOB }], acknowledgedSources: [] })).status, 400)
 })
 
-test('live is refused with 403 sharing_disabled (dormant until live mode ships); a live share of a project chat is 409 use_project_membership', { skip: SKIP }, async () => {
+test('live create (SH7): 403 sharing_disabled while the admin policy has live off; with it on, 201, no snapshot, one role per recipient, tool payloads never; a project chat is 409 use_project_membership', { skip: SKIP }, async () => {
   const chat = await seedChat(OWNER)
+  const live = (extra = {}) => call('POST', '/api/shares', OWNER, createBody(chat, { mode: 'live', recipients: [{ kind: 'user', principal: BOB, role: 'edit' }, { kind: 'user', principal: CAROL, role: 'manage' }], ...extra }))
+  const off = await live()
+  assert.deepEqual([off.status, off.body.error], [403, 'sharing_disabled'], 'live is OFF by default: the admin turns it on')
   await setSharing({ live: 'on' })
   try {
-    const r = await call('POST', '/api/shares', OWNER, createBody(chat, { mode: 'live' }))
-    assert.deepEqual([r.status, r.body.error], [403, 'sharing_disabled'], 'even with the admin policy on, the routes of live ship later')
+    const r = await live()
+    assert.equal(r.status, 201, r.text)
+    assert.equal(r.body.mode, 'live')
+    assertNoServerSide(r, 'POST /api/shares (live)')
+    const row = (await q(`SELECT mode, snapshot, snapshot_bytes, include_tool_payloads FROM shares WHERE token = $1`, [r.body.token]))[0]
+    assert.deepEqual(row, { mode: 'live', snapshot: null, snapshot_bytes: null, include_tool_payloads: false })
+    assert.deepEqual(
+      (await q(`SELECT principal, role FROM share_recipients WHERE share_id = (SELECT id FROM shares WHERE token = $1) ORDER BY principal`, [r.body.token])).map((x) => [x.principal, x.role]),
+      [[BOB, 'edit'], [CAROL, 'manage']].sort()
+    )
+    // the live pointer: the recipient opens the live source
+    const got = await call('GET', `/api/shares/${r.body.token}`, BOB)
+    assert.deepEqual(got.body, { mode: 'live', kind: 'chat', myRole: 'edit', sessionId: chat.s })
+    // tool payloads are a snapshot option only
+    const payloads = await live({ includeToolPayloads: true })
+    assert.notEqual(payloads.status, 201)
+    // an image has no edit: the role reads as view
+    const art = await call('POST', '/api/shares', OWNER, { mode: 'live', kind: 'artifact', artifact: { kind: 'image', id: chat.img }, recipients: [{ kind: 'user', principal: BOB, role: 'edit' }], expiresInDays: 7, acknowledgedSources: ['uc-table:main.sales.orders'] })
+    assert.equal(art.status, 201, art.text)
+    assert.equal((await q(`SELECT role FROM share_recipients WHERE share_id = (SELECT id FROM shares WHERE token = $1)`, [art.body.token]))[0].role, 'view')
+    // each switch closes it
+    for (const policy of [{ live: 'on', chats: 'off' }, { live: 'off' }]) {
+      await setSharing(policy)
+      const x = await live()
+      assert.deepEqual([x.status, x.body.error], [403, 'sharing_disabled'], JSON.stringify(policy))
+    }
   } finally {
     await setSharing({})
   }
   const p = String((await q(`INSERT INTO projects (name, created_by) VALUES ('P', $1) RETURNING id`, [OWNER]))[0].id)
   const proj = await seedChat(OWNER, { projectId: p, title: 'no projeto' })
-  const r = await call('POST', '/api/shares', OWNER, createBody(proj, { mode: 'live' }))
-  assert.deepEqual([r.status, r.body.error], [409, 'use_project_membership'])
+  await setSharing({ live: 'on' })
+  try {
+    const r = await call('POST', '/api/shares', OWNER, createBody(proj, { mode: 'live' }))
+    assert.deepEqual([r.status, r.body.error], [409, 'use_project_membership'])
+  } finally {
+    await setSharing({})
+  }
   assert.equal((await q(`SELECT 1 FROM shares WHERE session_id = $1`, [proj.s])).length, 0)
+})
+
+test('maxRole is enforced on create, on adding a recipient and on a role change (403 role_not_allowed), and a manager never grants above manage', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  await setSharing({ live: 'on', maxRole: 'edit' })
+  try {
+    const no = await call('POST', '/api/shares', OWNER, createBody(chat, { mode: 'live', recipients: [{ kind: 'user', principal: BOB, role: 'manage' }] }))
+    assert.deepEqual([no.status, no.body.error], [403, 'role_not_allowed'])
+    assert.equal((await q(`SELECT 1 FROM shares WHERE session_id = $1`, [chat.s])).length, 0, 'nothing was created')
+    const ok = await call('POST', '/api/shares', OWNER, createBody(chat, { mode: 'live', recipients: [{ kind: 'user', principal: BOB, role: 'edit' }] }))
+    assert.equal(ok.status, 201, ok.text)
+    const add = await call('POST', `/api/shares/${ok.body.token}/recipients`, OWNER, { kind: 'user', principal: CAROL, role: 'manage' })
+    assert.deepEqual([add.status, add.body.error], [403, 'role_not_allowed'])
+    assert.equal((await call('POST', `/api/shares/${ok.body.token}/recipients`, OWNER, { kind: 'user', principal: CAROL, role: 'edit' })).status, 201)
+    const up = await call('PATCH', `/api/shares/${ok.body.token}/recipients/user/${encodeURIComponent(CAROL)}`, OWNER, { role: 'manage' })
+    assert.deepEqual([up.status, up.body.error], [403, 'role_not_allowed'])
+  } finally {
+    await setSharing({})
+  }
+})
+
+test('live roster: a manager adds up to manage and removes others; an editor and a viewer add nobody (403); the owner of the share stays implicit', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  await setSharing({ live: 'on' })
+  try {
+    const r = await call('POST', '/api/shares', OWNER, createBody(chat, { mode: 'live', recipients: [{ kind: 'user', principal: BOB, role: 'manage' }, { kind: 'user', principal: CAROL, role: 'edit' }, { kind: 'user', principal: OUTSIDER, role: 'view' }] }))
+    assert.equal(r.status, 201, r.text)
+    const t = r.body.token
+    const dave = `dave-${stamp}@test.invalid`
+    assert.equal((await call('POST', `/api/shares/${t}/recipients`, BOB, { kind: 'user', principal: dave, role: 'manage' })).status, 201, 'a manager adds a manager')
+    for (const as of [CAROL, OUTSIDER]) assert.equal((await call('POST', `/api/shares/${t}/recipients`, as, { kind: 'user', principal: `x${as}`, role: 'view' })).status, 403, as)
+    assert.equal((await call('DELETE', `/api/shares/${t}/recipients/user/${encodeURIComponent(dave)}`, BOB)).status, 204, 'a manager removes')
+    assert.equal((await call('PATCH', `/api/shares/${t}`, BOB, { expiresInDays: 5 })).status, 403, 'only the owner changes the expiry')
+    assert.equal((await call('DELETE', `/api/shares/${t}`, BOB)).status, 403, 'only the owner revokes')
+  } finally {
+    await setSharing({})
+  }
+})
+
+test('live fork (SH7): a recipient of a LIVE share copies the CURRENT source (built under her own RLS) into a chat of her own; the owner’s chat is untouched; a stranger and a switched-off mode are 404', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  await setSharing({ live: 'on' })
+  try {
+    const r = await call('POST', '/api/shares', OWNER, createBody(chat, { mode: 'live', recipients: [{ kind: 'user', principal: BOB, role: 'view' }] }))
+    assert.equal(r.status, 201, r.text)
+    const { token } = r.body
+    assert.equal((await call('POST', `/api/shares/${token}/fork`, OUTSIDER)).status, 404)
+    // the source moves on after the share: the copy is of NOW (live), not of share time
+    await q(`INSERT INTO chat_messages (session_id, role, content, sent_by) VALUES ($1, 'user', 'depois do share', $2)`, [chat.s, OWNER])
+    stub.copied.length = 0
+    const f = await call('POST', `/api/shares/${token}/fork`, BOB)
+    assert.equal(f.status, 201, f.text)
+    const sid = f.body.sessionId
+    const s = (await q(`SELECT user_email, project_id, ephemeral FROM chat_sessions WHERE id = $1`, [sid]))[0]
+    assert.deepEqual([s.user_email, s.project_id, s.ephemeral], [BOB, null, false])
+    const msgs = await q(`SELECT role, content, sent_by FROM chat_messages WHERE session_id = $1 ORDER BY id`, [sid])
+    assert.ok(msgs.some((m) => m.content === 'depois do share'), 'live: the current thread')
+    assert.ok(msgs.every((m) => m.sent_by === BOB), 'hers, stamped from her identity')
+    const deck = (await q(`SELECT id, user_email FROM chat_decks WHERE session_id = $1`, [sid]))[0]
+    assert.equal(deck.user_email, BOB)
+    assert.notEqual(String(deck.id), chat.deck)
+    const img = (await q(`SELECT user_email, volume_path FROM chat_images WHERE session_id = $1`, [sid]))[0]
+    assert.equal(img.user_email, BOB)
+    assert.deepEqual(stub.copied, ['/Volumes/a/b/c/owner/cat.png'])
+    assert.notEqual(img.volume_path, '/Volumes/a/b/c/owner/cat.png')
+    assert.equal((await q(`SELECT count(*)::int AS n FROM chat_tool_calls WHERE message_id IN (SELECT id FROM chat_messages WHERE session_id = $1) AND (result IS NOT NULL OR arguments::text LIKE '%CANARY%')`, [sid]))[0].n, 0, 'no tool payload')
+    assertNoServerSide(f, 'POST /api/shares/:token/fork (live)')
+    assert.equal((await q(`SELECT count(*)::int AS n FROM chat_messages WHERE session_id = $1`, [chat.s]))[0].n, 3, 'the owner’s chat is untouched')
+    // an artifact live share forks into an artifact of hers
+    const art = await call('POST', '/api/shares', OWNER, { mode: 'live', kind: 'artifact', artifact: { kind: 'deck', id: chat.deck }, recipients: [{ kind: 'user', principal: BOB, role: 'view' }], expiresInDays: 7, acknowledgedSources: ['uc-table:main.sales.orders'] })
+    const fa = await call('POST', `/api/shares/${art.body.token}/fork`, BOB)
+    assert.equal(fa.status, 201, fa.text)
+    assert.equal(fa.body.artifact.kind, 'deck')
+    assert.equal((await q(`SELECT user_email FROM chat_decks WHERE id = $1`, [fa.body.artifact.id]))[0].user_email, BOB)
+    // allowCopy off, then live off: the same refusals as a snapshot
+    await setSharing({ live: 'on', allowCopy: false })
+    assert.deepEqual((await call('POST', `/api/shares/${token}/fork`, BOB)).body, { error: 'copy_disabled' })
+    await setSharing({ live: 'off' })
+    assert.deepEqual((await call('POST', `/api/shares/${token}/fork`, BOB)).body, NOT_FOUND)
+  } finally {
+    await setSharing({})
+  }
 })
 
 test('the admin policy: a mode, a kind or tool payloads switched off refuse with 403 sharing_disabled; maxExpiryDays and users_only apply', { skip: SKIP }, async () => {

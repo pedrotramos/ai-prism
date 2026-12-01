@@ -251,7 +251,7 @@ async function readBody(req) {
 
 /**
  * Starts the fake on 127.0.0.1. Returns { url, port, requests, lastStreamChunks, close }.
- * `requests` records { method, path, body } for every call (newest last).
+ * `requests` records { method, path, body, authorization } for every call (newest last).
  */
 export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = false } = {}) {
   const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [] }
@@ -281,7 +281,8 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://fake')
     const body = req.method === 'POST' ? await readBody(req) : null
-    const rec = { method: req.method, path: url.pathname, body }
+    // `authorization` is what the caller sent (never printed): the token-spy tests assert WHOSE token reached the gateway
+    const rec = { method: req.method, path: url.pathname, body, authorization: req.headers.authorization || null }
     state.requests.push(rec)
     if (log) process.stdout.write(`${req.method} ${url.pathname}\n`)
 

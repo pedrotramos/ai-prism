@@ -377,10 +377,15 @@ test('live: only manage rewrites history and the chat’s settings; edit and vie
   for (const email of [VIEWER, EDITOR]) {
     await asIdentity(email, async (c) => {
       assert.equal((await c.query(`UPDATE chat_messages SET content = 'x' WHERE session_id = $1`, [fx.chat.s])).rowCount, 0, email)
-      assert.equal((await c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s])).rowCount, 0, email)
       assert.equal((await c.query(`DELETE FROM chat_messages WHERE session_id = $1`, [fx.chat.s])).rowCount, 0, email)
     })
   }
+  // 0030 (SH7, F1): a viewer's UPDATE matches no row; an editor's matches (every turn writes updated_at) but the guard refuses her title
+  await asIdentity(VIEWER, async (c) => assert.equal((await c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s])).rowCount, 0))
+  await asIdentity(EDITOR, async (c) => {
+    await assert.rejects(c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s]), /may not change/)
+    assert.equal((await c.query(`UPDATE chat_sessions SET updated_at = now() WHERE id = $1`, [fx.chat.s])).rowCount, 1)
+  })
   await asIdentity(MANAGER, async (c) => {
     assert.equal((await c.query(`UPDATE chat_messages SET content = 'x' WHERE session_id = $1`, [fx.chat.s])).rowCount, 1)
     assert.equal((await c.query(`UPDATE chat_sessions SET title = 'x' WHERE id = $1`, [fx.chat.s])).rowCount, 1)

@@ -629,3 +629,26 @@ test('every write route of the feature has a body-limit class', () => {
 test('the MIME constant the route and the capability share', () => {
   assert.equal(MCP_APP_MIME, 'text/html;profile=mcp-app')
 })
+
+// ---- SH7: a live viewer reads a View, but a tool call from it runs with her token: only a poster may make one ----------------
+
+test('SH7: tools/call is refused with 403 share_read_only when the row says the caller cannot post (a live viewer); view and context still serve', async () => {
+  const fx = await startMcpAppServer()
+  const s = await serve({ fx })
+  try {
+    s.db.seed('11', A, record(), [B])
+    const row = s.db.rows.get('11')!.row as UiToolCall & { canPost?: boolean }
+    row.canPost = false
+    const denied = await s.call('POST', '/api/mcp-apps/11/tools/call', A, { name: 'refresh_data', arguments: {} })
+    assert.deepEqual([denied.status, denied.body.error], [403, 'share_read_only'])
+    assert.ok(!s.calls.some((c) => c.startsWith('call:')), 'nothing reached the MCP service')
+    row.canPost = true
+    assert.equal((await s.call('POST', '/api/mcp-apps/11/tools/call', A, { name: 'refresh_data', arguments: {} })).status, 200)
+    // a row that says nothing (every row before SH7) behaves as before
+    delete row.canPost
+    assert.equal((await s.call('POST', '/api/mcp-apps/11/tools/call', A, { name: 'refresh_data', arguments: {} })).status, 200)
+  } finally {
+    await s.close()
+    await fx.close()
+  }
+})
