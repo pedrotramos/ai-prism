@@ -509,11 +509,12 @@ test('creating while the mode or the kind is switched off is refused by the data
 
 test('D88: a live share of a project chat is refused, even by the project owner; a snapshot of it needs project manage+', { skip: SKIP }, async () => {
   await asIdentity(OWNER, async (c) => {
-    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: OWNER }), /row-level security/)
+    // refused by the lock trigger of 0030 (use_project_membership) before the insert policy is even asked (row-level security): either is the database saying no
+    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: OWNER }), /(row-level security|use_project_membership)/)
     assert.equal((await insertShare(c, { chat: fx.proj, by: OWNER })).rows.length, 1)
   })
   await asIdentity(PM, async (c) => {
-    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: PM }), /row-level security/)
+    await assert.rejects(insertShare(c, { mode: 'live', chat: fx.proj, by: PM }), /(row-level security|use_project_membership)/)
     assert.equal((await insertShare(c, { chat: fx.proj, by: PM })).rows.length, 1, 'a project manager snapshots a project chat')
   })
   await asIdentity(PV, async (c) => {

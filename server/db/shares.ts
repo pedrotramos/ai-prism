@@ -215,6 +215,12 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
     const gated = gate(policy, input)
     if (gated) return gated
     const isLive = input.mode === 'live'
+    if (isLive) {
+      // the chat as it is NOW, under the shared lock an attach waits on (migration 0030): a chat that a concurrent attach just filed under a project
+      // is refused cleanly here; the trigger aips_live_share_chat_lock repeats it for any other writer
+      const now = await c.query(`SELECT project_id FROM chat_sessions WHERE id = $1 FOR SHARE`, [source.sessionId])
+      if (now.rows[0]?.project_id != null) return refuse(409, 'use_project_membership')
+    }
     const days = input.expiresInDays ?? Math.min(DEFAULT_EXPIRY_DAYS, policy.maxExpiryDays)
     if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
     if (input.recipients.some((r) => r.kind === 'group') && policy.recipients === 'users_only') return refuse(400, 'invalid_recipient')

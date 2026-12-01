@@ -105,7 +105,13 @@ BEGIN
      AND lower(OLD.user_email) IS DISTINCT FROM me THEN
     RAISE EXCEPTION 'only the creator of a chat moves it into a project' USING ERRCODE = '42501';
   END IF;
-  -- F2 backstop: a chat with a valid live share is not filed under a project (the creator's own statement; the route says 409 live_shared)
+  -- F2: a chat with a valid live share is not filed under a project (the creator's own statement; the route says 409 live_shared).
+  -- It is decided UNDER A LOCK on the chat row, the same one a live share takes when it is created (aips_live_share_chat_lock below): a
+  -- concurrent attach and share are serialized, the second one sees the first one's committed result, and the chat ends with exactly one
+  -- access model. The lock comes first and the check second, so the check reads a snapshot taken after the other transaction committed.
+  IF OLD.project_id IS NULL AND NEW.project_id IS NOT NULL THEN
+    PERFORM 1 FROM ai_prism.chat_sessions c WHERE c.id = OLD.id FOR UPDATE;
+  END IF;
   IF OLD.project_id IS NULL AND NEW.project_id IS NOT NULL
      AND EXISTS (SELECT 1 FROM ai_prism.shares s WHERE s.session_id = OLD.id AND s.mode = 'live' AND s.revoked_at IS NULL AND s.expires_at > now()) THEN
     RAISE EXCEPTION 'a chat with a live share cannot be moved into a project: revoke the share first (live_shared)' USING ERRCODE = '23514';
@@ -126,9 +132,35 @@ BEGIN
 END
 $fn$;
 
+-- F2, the other half: creating a LIVE share takes a shared lock on the chat row (it conflicts with the FOR UPDATE of the attach guard above) and then
+-- reads the chat as it is NOW. A chat that is already in a project (an attach that committed first) refuses the share (D88: people join a project
+-- chat through the project). The lock is held until the share's transaction ends, so an attach that starts meanwhile waits and then sees the share.
+-- INVOKER: the sharer is the chat's creator and reads her own row; for anybody else the row is invisible, nothing is locked, and the insert policy refuses.
+CREATE OR REPLACE FUNCTION ai_prism.aips_live_share_chat_lock() RETURNS trigger
+  LANGUAGE plpgsql
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+DECLARE
+  pid bigint;
+  found_row boolean;
+BEGIN
+  IF NEW.mode = 'live' THEN
+    SELECT c.project_id INTO pid FROM ai_prism.chat_sessions c WHERE c.id = NEW.session_id FOR SHARE;
+    found_row := FOUND;
+    IF found_row AND pid IS NOT NULL THEN
+      RAISE EXCEPTION 'a chat in a project cannot be shared live: add people to the project instead (use_project_membership)' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+DROP TRIGGER IF EXISTS aips_live_share_chat_lock ON ai_prism.shares;
+CREATE TRIGGER aips_live_share_chat_lock BEFORE INSERT ON ai_prism.shares
+  FOR EACH ROW EXECUTE FUNCTION ai_prism.aips_live_share_chat_lock();
+
 DO $up$
 DECLARE
-  me constant text := 'NULLIF(current_setting(''app.user_email'', true), '''')';
+  me constant text :='NULLIF(current_setting(''app.user_email'', true), '''')';
   live2 constant text := '(SELECT ai_prism.aip_my_live_session_ids(2))::bigint[]';
 BEGIN
   DROP POLICY IF EXISTS aips_live_post_update ON ai_prism.chat_sessions;

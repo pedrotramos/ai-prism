@@ -2,6 +2,8 @@
 -- two F1 policies and the maxRole cap. Nothing else is touched: every other policy, trigger and function of 0003 / 0005 / 0008 / 0026 / 0027
 -- stays. After this a live editor's turn no longer commits (her UPDATE of updated_at and chart_candidates matches no row): live sharing is
 -- dormant again. Idempotent (IF EXISTS, CREATE OR REPLACE). Order: the policies first (they name functions this file replaces), then the bodies.
+DROP TRIGGER IF EXISTS aips_live_share_chat_lock ON ai_prism.shares;
+DROP FUNCTION IF EXISTS ai_prism.aips_live_share_chat_lock();
 DROP POLICY IF EXISTS aips_live_post_update ON ai_prism.chat_sessions;
 DROP POLICY IF EXISTS aips_live_post_update ON ai_prism.chat_messages;
 

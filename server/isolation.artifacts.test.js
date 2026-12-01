@@ -585,9 +585,18 @@ test('SH5 integration: a COMMITTED delete by the chat owner of another member\'s
   const s = await session(ALICE, 'sh5 composition chat', { project: fx.p })
   const d = await deck(BOB, s, 'bob deck with shares', '2026-11-29T12:00:00Z')
   const sibling = await deck(BOB, s, 'bob sibling deck', '2026-11-29T12:01:00Z')
-  const mkShare = async (mode, artifactId, token) =>
-    String((await q(`INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, snapshot)
+  // a LIVE share of a project chat cannot be made any more (D88, and the lock trigger of 0030 refuses it): this fixture writes the legacy row
+  // with triggers off (session_replication_role = replica, this transaction only) to prove the cleanup still removes shares of both modes
+  const mkShare = async (mode, artifactId, token) => {
+    await q('BEGIN')
+    try {
+      if (mode === 'live') await q(`SET LOCAL session_replication_role = replica`)
+      return String((await q(`INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, snapshot)
                      VALUES ($1, $2, 'artifact', $3, 'deck', $4, 't', $5, now() + interval '7 days', $6::jsonb) RETURNING id`, [token, mode, s, artifactId, ALICE, mode === 'snapshot' ? '{"v":1}' : null]))[0].id)
+    } finally {
+      await q('COMMIT')
+    }
+  }
   const snap = await mkShare('snapshot', d, 'S5composeSnapshot0001'.slice(0, 22).padEnd(22, 'x'))
   const live = await mkShare('live', d, 'S5composeLive0000002'.slice(0, 22).padEnd(22, 'y'))
   const keep = await mkShare('snapshot', sibling, 'S5composeKeep0000003'.slice(0, 22).padEnd(22, 'z'))
