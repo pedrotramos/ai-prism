@@ -27,7 +27,7 @@ export interface RouteClass {
   rank: Rank
   how: How
   /** the answer to a caller below the rank who can see the source: 403 with this code (a stranger always gets 404, or 403 for a forged id on /api/chat) */
-  below?: 'share_read_only' | 'artifact_read_only' | 'not_owner' | 'forbidden'
+  below?: 'share_read_only' | 'artifact_read_only' | 'not_owner' | 'forbidden' | 'not_found'
   note?: string
 }
 
@@ -68,6 +68,7 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'POST /api/documents/:id/tweak': { rank: 2, how: 'artifact', below: 'artifact_read_only' },
   'GET /api/images/:id': { rank: 1, how: 'artifact', note: 'no edit route: an image share is view or manage' },
   'GET /api/artifacts': { rank: 0, how: 'own', note: 'the caller’s own and project artifacts (scopes shared_with_me / shared_by_me answer 400 scope_not_available, as SH3 shipped)' },
+  'GET /api/artifacts/:kind/:id/chat-snapshots': { rank: 4, how: 'owner', below: 'not_found', note: 'SH6: counts the live chat snapshots that contain the artifact; countChatSnapshotsTx answers only the creator of the artifact’s chat (s.user_email = me), anyone else, a live manager included, gets the same 404 artifact_not_found as a stranger' },
   'DELETE /api/artifacts/:kind/:id': { rank: 4, how: 'owner', below: 'not_owner', note: 'only the creator of the artifact’s chat deletes it (D83; the restrictive 0026 gate repeats it)' },
 
   // ---- shares: the rank is the SHARE's own (shareRank), not the source's (sourceRank); see server/shareAccess.ts ----------------------

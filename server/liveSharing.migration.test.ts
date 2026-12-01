@@ -110,6 +110,8 @@ test('0030 up: the maxRole cap, the two F1 policies and the per-rank column guar
     const up = await level(c)
     assert.ok(up.functions.includes('aip_sharing_max_rank()'))
     assert.deepEqual(up.policies.filter((p) => !before.policies.includes(p)), ['chat_messages.aips_live_post_update', 'chat_sessions.aips_live_post_update'], 'F1: UPDATE live(2) on the session and on the poster’s own messages')
+    assert.ok(up.triggers.includes('shares.aips_live_share_chat_lock'), 'F2: the share-insert trigger that serializes a live share with a project attach exists after up')
+    assert.ok(!before.triggers.includes('shares.aips_live_share_chat_lock'), '…and does not exist without 0030')
     for (const fn of ['aip_share_rank', 'aip_my_live_session_ids', 'aip_my_live_artifact_ids']) assert.match(up.bodies[fn]!, /aip_sharing_max_rank/, `${fn} is capped by maxRole`)
     assert.match(up.bodies.aipj_session_guard!, /may not change/)
     assert.match(up.bodies.aipj_session_guard!, /only the creator of a chat moves it into a project/, '0027’s rule stays')
@@ -125,6 +127,7 @@ test('0030 up: the maxRole cap, the two F1 policies and the per-rank column guar
     const d = await migrateDown(c, { to: PREV(), log: quiet })
     assert.deepEqual(d.reverted, ABOVE(PREV()).reverse())
     assert.deepEqual(await level(c), before, 'down: the schema as it was without 0030, 0027’s function bodies and guard included')
+    assert.ok(!(await level(c)).triggers.includes('shares.aips_live_share_chat_lock'), 'down: the F2 trigger is gone')
     // down is idempotent run alone
     await c.query('BEGIN')
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0030_live_sharing.down.sql'), 'utf8'))

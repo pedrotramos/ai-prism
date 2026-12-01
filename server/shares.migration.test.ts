@@ -179,7 +179,6 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
       'chat_spreadsheets.aips_artifact_guard',
       'chat_spreadsheets.aips_artifact_share_cleanup',
       'share_recipients.aips_recipient_role_guard',
-      'shares.aips_live_share_chat_lock', // 0030 (SH7): serializes a live share with a project attach
       'shares.aips_share_guard',
     ])
     assert.ok(up.policies.some((p) => p.polname === 'aips_owner_delete_gate' && p.polpermissive === false), 'the delete gate is restrictive')
@@ -191,8 +190,6 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
     await c.query('BEGIN')
     await c.query(body)
     await c.query(body)
-    // 0030 replaces four of 0027's functions and its session guard: a replay of 0027 is followed by the later bodies, in order
-    for (const f of fs.readdirSync(MIGRATIONS).filter((n) => n.endsWith('.up.sql') && Number(n.slice(0, 4)) > THIS).sort()) await c.query(fs.readFileSync(path.join(MIGRATIONS, f), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await state(c), up)
 

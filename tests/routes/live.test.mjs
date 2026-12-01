@@ -238,6 +238,7 @@ const PROBES = {
 }
 // the routes of the table the matrix does not call, each with the test that does
 const COVERED_ELSEWHERE = {
+  'GET /api/artifacts/:kind/:id/chat-snapshots': 'the test of its own, above this table: only the chat’s creator is answered; every other rank is the stranger’s 404, not a 403',
   'POST /api/projects/:id/sessions': 'the attach route: 409 live_shared (F2), below',
   'POST /api/mcp-apps/:toolCallId/tools/call': 'server/routes/mcpApps.test.ts (the row says canPost)',
   'GET /api/mcp-apps/:toolCallId/context': 'server/routes/mcpApps.test.ts',
@@ -245,6 +246,16 @@ const COVERED_ELSEWHERE = {
   'DELETE /api/projects/:id/sessions/:sessionId': 'tests/routes/projects.test.mjs (a project chat; a live share never reaches one)',
   'GET /api/projects/:id/sessions': 'tests/routes/projects.test.mjs',
 }
+
+test('GET /api/artifacts/:kind/:id/chat-snapshots (rank 4): the chat’s creator gets { count }; a manager, an editor, a viewer and a stranger get the same 404', { skip: SKIP }, async () => {
+  const w = await world()
+  const own = await call('GET', `/api/artifacts/deck/${w.deck}/chat-snapshots`, OWNER)
+  assert.deepEqual([own.status, typeof own.body?.count], [200, 'number'], `owner: ${own.status} ${own.text.slice(0, 120)}`)
+  for (const [name, email] of [['manage', MANAGER], ['edit', EDITOR], ['view', VIEWER], ['stranger', STRANGER]]) {
+    const r = await call('GET', `/api/artifacts/deck/${w.deck}/chat-snapshots`, email)
+    assert.deepEqual([r.status, r.body], [404, { error: 'artifact_not_found' }], `${name}: ${r.status} ${r.text.slice(0, 120)}`)
+  }
+})
 
 test('the matrix has a probe for every classified route that reaches a chat or an artifact (a new row without one fails)', { skip: SKIP }, () => {
   const need = Object.entries(ROUTE_CLASSES)
