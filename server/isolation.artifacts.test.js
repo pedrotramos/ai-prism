@@ -434,7 +434,7 @@ test('aips_session_owner_delete + aips_owner_delete_gate: ONLY the creator of th
   })
 })
 
-test('the audit actor comes from app.user_email: a caller-set unsalted hash is overridden, a keyed h2: value is kept, junk is ignored', { skip: SKIP }, async () => {
+test('the audit actor ALWAYS comes from app.user_email: any caller-set value (unsalted, keyed h2:, junk) is ignored; the marker only says "API delete"', { skip: SKIP }, async () => {
   const run = async (supplied) => {
     const s = await session(ALICE, 'actor probe')
     const d = await deck(ALICE, s, 'p', '2026-11-30T12:00:00Z')
@@ -454,7 +454,7 @@ test('the audit actor comes from app.user_email: a caller-set unsalted hash is o
   const bobs = createHash('sha256').update(BOB.toLowerCase()).digest('hex').slice(0, 12)
   assert.equal(await run(bobs), own, 'another user\'s unsalted hash is overridden by the database')
   assert.equal(await run(own), own)
-  assert.equal(await run('h2:0123456789ab'), 'h2:0123456789ab', 'the app\'s keyed hash is taken as is (the key never reaches the database)')
+  assert.equal(await run('h2:0123456789ab'), own, 'a keyed-looking value is NOT taken (QA r3: it could be another user\'s replayed hash)')
   assert.equal(await run('not a hash'), own, 'junk is ignored')
   assert.equal(await run('H2:0123456789AB'), own, 'a malformed keyed value is ignored')
   assert.equal(await run(null), undefined, 'no actor named: a delete outside the route writes no row')
@@ -512,14 +512,14 @@ test('QA RED: app-role SQL cannot set artifact audit actor to another user', { s
     throw e
   }
   const rows = await q(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${d}`])
-  assert.equal(rows[0]?.actor_hash, actorHash(ALICE), 'audit actor must match the transaction identity')
+  assert.equal(rows[0]?.actor_hash, createHash('sha256').update(ALICE.toLowerCase()).digest('hex').slice(0, 12), 'audit actor must match the transaction identity')
 })
 
 test('QA RED: app-role SQL can copy another user h2 audit hash and misattribute a delete', { skip: SKIP }, async () => {
-  const bobHash = actorHash(BOB)
-  const aliceHash = actorHash(ALICE)
+  // a keyed-looking hash of Bob's (the test process has no hash key; the shape is what the trigger once accepted)
+  const bobHash = 'h2:' + createHash('sha256').update(BOB.toLowerCase()).digest('hex').slice(0, 12)
+  const aliceHash = createHash('sha256').update(ALICE.toLowerCase()).digest('hex').slice(0, 12) // what the database derives from app.user_email
   assert.match(bobHash, /^h2:[0-9a-f]{12}$/)
-  assert.notEqual(bobHash, aliceHash)
 
   const deleteAs = async (email, id, auditActor) => {
     await app.query('BEGIN')
@@ -537,6 +537,8 @@ test('QA RED: app-role SQL can copy another user h2 audit hash and misattribute 
   // Seed a real Bob audit row. The app-role SQL caller can copy its h2 value by
   // setting the same GUC the admin-read policy trusts.
   await deleteAs(BOB, fx.b.deck, bobHash)
+  const bobRow = (await q(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.b.deck}`]))[0]?.actor_hash
+  assert.notEqual(bobRow, bobHash, 'a supplied h2 value is never stored')
   await app.query('BEGIN')
   let copied
   try {
@@ -547,7 +549,7 @@ test('QA RED: app-role SQL can copy another user h2 audit hash and misattribute 
     await app.query('ROLLBACK').catch(() => {})
     throw e
   }
-  assert.equal(copied, bobHash, 'the app role can read a keyed hash by setting app.is_admin')
+  assert.equal(copied, createHash('sha256').update(BOB.toLowerCase()).digest('hex').slice(0, 12), 'Bob\'s row carries the hash derived from HIS app.user_email, not the h2 value he supplied')
 
   await deleteAs(ALICE, fx.a.deck, copied)
   const observed = (await q(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.a.deck}`]))[0]?.actor_hash

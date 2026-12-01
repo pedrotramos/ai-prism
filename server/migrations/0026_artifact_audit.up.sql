@@ -20,23 +20,21 @@
 --    rolled-back delete leaves no row and a row cannot exist without its delete.
 --      * ai_prism.aipa_artifact_deleted() is SECURITY DEFINER with a pinned search_path, EXECUTE revoked from PUBLIC. It stores
 --        counts and kinds only: the target 'artifact:<kind>:<id>', details '{}' (never a title or an e-mail).
---      * The actor is derived from the identity the database already uses for row access (app.user_email), never from a value the
---        caller chooses (QA r2: a caller could name another user). The scheme is the app's (server/audit.ts auditHash): the unsalted
---        sha256 of the lowercased e-mail, first 12 hex, when no key is configured; 'h2:' + a keyed HMAC when it is. The database
---        cannot compute the keyed one (the key is an app secret, never sent to the database), so: the trigger ALWAYS computes the
---        unsalted value itself from app.user_email and uses it, EXCEPT when the app supplies app.artifact_audit_actor in the keyed
---        'h2:<12 hex>' form, which is taken as is. A supplied value in any other shape is ignored. So a caller cannot attribute a
---        delete to another user by the unsalted scheme (the database overrides it), and cannot by the keyed one without the key.
---        Residual: the keyed value is trusted from the app, the same boundary as app.user_email itself (both are set by the app on
---        the shared role; a caller that can set them can already act as that user). The row is written only when the transaction
---        carries an identity AND the app named the actor (the delete went through DELETE /api/artifacts); a delete that did not
---        (the chat's own delete cascading to its artifacts, the retention sweep) writes no row: a cascade is not an artifact.delete.
+--      * The actor is ALWAYS derived by the trigger from app.user_email, the identity the database already uses for row access;
+--        no caller-supplied value ever reaches actor_hash (QA r2: a caller could name another user; QA r3: it could replay another
+--        user's keyed 'h2:' hash, readable through the admin read policy of 0007). The scheme is the unkeyed one of audit.ts userHash:
+--        first 12 hex of sha256(lower(btrim(e-mail))). The keyed HMAC of the app's other audit rows cannot be computed in the
+--        database (the key is an app secret that must not travel in a setting), so this event uses the unkeyed form; the actor is
+--        therefore exactly as strong as app.user_email, whose trust boundary it shares (both are set by the app on the shared role).
+--        app.artifact_audit_actor is only the MARKER that the delete went through DELETE /api/artifacts (any non-empty value; its
+--        content is never stored). A delete that did not set it (the chat's own delete cascading to its artifacts, the retention
+--        sweep) writes no row: a cascade is not an artifact.delete. No identity (app.user_email) writes no row either.
 --      * admin_audit is FORCE row level security, so the function (running as the table owner) needs a policy of its own:
 --        aipa_artifact_audit_insert admits ONLY that action, a strict target, details <= 2 KB, and only from inside a trigger run
 --        by a SECURITY DEFINER function (pg_trigger_depth() > 0 and current_user <> session_user). The app role, whose
 --        current_user is its session_user and which owns no trigger, cannot satisfy it: a direct INSERT is refused. The previous
 --        version of this policy (user INSERT of an existing artifact) is replaced.
---      Known residual (as 0020): actor_hash is trusted from the app, which is the only writer that can set the transaction setting.
+--      Known residual: the actor is as trustworthy as app.user_email (app-set on the shared role), and the marker is app-set too.
 --
 -- DDL only (after 0003 a migration never touches rows), idempotent. Policy prefixes: aips_ (shares family, dropped by no earlier
 -- bulk drop: 0003 'aip\_%' needs the underscore right after 'aip') and aipa_ (admin_audit family, as 0020).
@@ -56,17 +54,13 @@ $up$;
 CREATE OR REPLACE FUNCTION ai_prism.aipa_artifact_deleted() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = ai_prism, pg_temp AS $fn$
 DECLARE
-  actor text := NULLIF(current_setting('app.artifact_audit_actor', true), '');
+  me text := NULLIF(current_setting('app.user_email', true), '');
 BEGIN
-  IF NULLIF(current_setting('app.user_email', true), '') IS NULL OR actor IS NULL THEN
+  IF me IS NULL OR NULLIF(current_setting('app.artifact_audit_actor', true), '') IS NULL THEN
     RETURN NULL;
   END IF;
-  IF actor !~ '^h2:[0-9a-f]{12}$' THEN
-    -- the unsalted scheme is derived here from the identity the database trusts, whatever the caller supplied
-    actor := substr(encode(sha256(convert_to(lower(btrim(current_setting('app.user_email', true))), 'UTF8')), 'hex'), 1, 12);
-  END IF;
   INSERT INTO ai_prism.admin_audit (actor_hash, action, target, details)
-  VALUES (actor, 'artifact.delete', 'artifact:' || TG_ARGV[0] || ':' || OLD.id::text, '{}'::jsonb);
+  VALUES (substr(encode(sha256(convert_to(lower(btrim(me)), 'UTF8')), 'hex'), 1, 12), 'artifact.delete', 'artifact:' || TG_ARGV[0] || ':' || OLD.id::text, '{}'::jsonb);
   RETURN NULL;
 END
 $fn$;

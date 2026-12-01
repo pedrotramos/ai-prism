@@ -14,12 +14,11 @@
 //   delete  the chat's creator deletes any artifact in the chat, including another member's (migration 0026,
 //           aips_session_owner_delete); anyone else gets `not_owner` when he can read it and `not_found` when he cannot (another
 //           user's id, a project he left, a missing row: one answer, so an id never confirms existence). The database also gates it (aips_owner_delete_gate,
-//           restrictive) and derives the audit actor from app.user_email (the app's keyed hash is taken only in its 'h2:' form);
+//           restrictive) and derives the audit actor from app.user_email itself, never from a caller-set value;
 //           a DATABASE trigger writes the `artifact.delete` row of a delete that really
 //           happened, in the same transaction. An image returns its Volume path for the caller to remove after the commit.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
-import { actorHash } from '../audit.ts'
 import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
 import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
 import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
@@ -131,10 +130,10 @@ export async function deleteArtifactTx(c: DbClient, email: Ident, kind: Artifact
   const row = sel.rows[0]
   if (!row) return { status: 'not_found' }
   if (row.chat_owner !== email) return { status: 'not_owner' }
-  // the audit row is the database's: an AFTER DELETE trigger writes it for a row that really went (0026). Naming the actor marks
-  // this delete as an artifact.delete (a cascade from a chat delete, the sweep, writes nothing); the keyed hash only the app can
-  // compute is taken as is, an unsalted one is recomputed by the database from app.user_email.
-  await c.query(`SELECT set_config('app.artifact_audit_actor', $1, true)`, [actorHash(email)])
+  // the audit row is the database's: an AFTER DELETE trigger writes it for a row that really went (0026), with the actor derived
+  // from app.user_email. This marker only says the delete came through this route (a cascade from a chat delete, the sweep, writes
+  // nothing); its value is never stored.
+  await c.query(`SELECT set_config('app.artifact_audit_actor', 'api', true)`)
   const del = await c.query(
     `DELETE FROM ${spec.table} a
       WHERE a.id = $1 AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = a.session_id AND s.user_email = $2)
