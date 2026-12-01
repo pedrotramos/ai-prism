@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=c79bd44d7db3a47b92399b5d6386ecf05b389a4c status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c36baa2b9c4e3ca92d6d4f1bd49dd00b95d0de11 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -615,7 +615,7 @@ segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma políti
 0020, só o índice único por expressão; não adicione uma), então o `down` da 0020 se recusa enquanto essas linhas existirem.
 
 O alvo do rollback é 19 e ele desfaz **todas** as migrações aplicadas acima de 19, da mais nova para a mais antiga, cada uma na
-própria transação: não para na 0020. Hoje são `0030_live_sharing`, `0027_shares`, `0026_artifact_audit`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+própria transação: não para na 0020. Hoje são `0030_live_sharing`, `0028_uc_skill_prefs` (apaga os modos de skills do UC de cada usuário e o registro de qual skill do UC guiou cada resposta), `0027_shares`, `0026_artifact_audit`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
 no 2.0.0 inclui também qualquer migração posterior. A `0019_model_removed` e tudo abaixo ficam. As migrações mais novas são
 desfeitas **antes** de o runner chegar à 0020, então, se a 0020 se recusar depois, elas já se foram: confira a pré-condição antes e
 só comece o rollback quando ela valer.

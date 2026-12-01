@@ -265,7 +265,7 @@ const LIVE_ROLES = ['view', 'edit', 'manage'] as const
 export async function getSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
-      `SELECT s.id, s.title, s.model, s.system_prompt, s.enabled_tools, s.project_id, s.user_email, s.ephemeral,
+      `SELECT s.id, s.title, s.model, s.system_prompt, s.enabled_tools, s.skill_modes, s.project_id, s.user_email, s.ephemeral,
               CASE WHEN s.project_id IS NOT NULL THEN ai_prism.aip_project_rank(s.project_id) END AS rank,
               CASE WHEN s.project_id IS NULL AND lower(s.user_email) <> lower($2::text) THEN
                 CASE WHEN s.id = ANY (${liveSessionIdsSql(3)}) THEN 3 WHEN s.id = ANY (${liveSessionIdsSql(2)}) THEN 2 WHEN s.id = ANY (${liveSessionIdsSql(1)}) THEN 1 END
@@ -297,6 +297,7 @@ export async function getSession(userEmail: Ident, userToken: Ident, sessionId: 
       model: x.model,
       system_prompt: x.system_prompt,
       enabled_tools: x.enabled_tools || [],
+      skill_modes: x.skill_modes || {},
       project_id: inProject ? String(x.project_id) : null,
       ephemeral: x.ephemeral === true,
       owner_email: inProject ? x.user_email : null,
@@ -311,7 +312,7 @@ export async function updateSession(userEmail: Ident, userToken: Ident, sessionI
   let i = 1
   for (const [k, v] of Object.entries(fields)) {
     sets.push(`${k} = $${i++}`)
-    vals.push(k === 'enabled_tools' ? JSON.stringify(v || []) : v)
+    vals.push(k === 'enabled_tools' ? JSON.stringify(v || []) : k === 'skill_modes' ? JSON.stringify(v || {}) : v)
   }
   if (!sets.length) return 0
   sets.push(`updated_at = NOW()`)
@@ -731,7 +732,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.sent_by,
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by,
             s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
@@ -790,6 +791,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     intent_classify: x.intent_classify || null,
     reasoning: x.reasoning || null,
     sources: x.sources || null,
+    uc_skills: x.uc_skills || null,
     sent_by: x.sent_by ?? null,
   })
 

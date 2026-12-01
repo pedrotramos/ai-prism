@@ -9,7 +9,7 @@ import { startFakeGateway } from '../../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '5432'
+env.PGPORT ||= '55432' // same default as server/isolation.test.js, genieSeed.db.test.js and the CI service
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'

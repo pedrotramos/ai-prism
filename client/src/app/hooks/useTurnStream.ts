@@ -443,7 +443,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
 
   // core: send a turn, stream the answer, resolve with final text (for voice)
   const sendMessage = useCallback(
-    async (text: string, fileList: File[] = [], { keepDraft = false }: { keepDraft?: boolean } = {}): Promise<string> => {
+    async (text: string, fileList: File[] = [], { keepDraft = false, skills, skillModes }: { keepDraft?: boolean; skills?: (string | number)[]; skillModes?: Record<string, string> } = {}): Promise<string> => {
       const prompt = (text || '').trim()
       if ((!prompt && fileList.length === 0) || streaming) return ''
       const compactInstructions = fileList.length === 0 ? parseCompactCommand(prompt) : null
@@ -502,7 +502,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       // `projectId` too: a new chat started from a project's "new chat" lives in that project (W3-2).
       // A temporary chat can never be in a project, so it never carries one.
       const inProject = !currentId && !startsTemporary && s.pendingProjectId ? { projectId: s.pendingProjectId } : {}
-      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...turnBody, prompt }))
+      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...(skills?.length ? { skills } : {}), ...(!currentId && skillModes && Object.keys(skillModes).length ? { skillModes } : {}), ...turnBody, prompt }))
       for (const f of uploadFiles) fd.append('files', f)
 
       const handler = handlerFor(setLast, {

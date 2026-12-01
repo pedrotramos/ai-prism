@@ -1,5 +1,6 @@
 // Chat sessions: list, semantic search, keep-alive, one session (with its busy
 // state), messages, compaction, update and delete.
+import { parseSkillModes } from '../ucSkills/modes.ts'
 import { cleanStoredBlocks } from '../sanitizeDsHtml.ts'
 import { authed } from './authed.ts'
 import type { Express } from 'express'
@@ -159,7 +160,16 @@ export default function registerSessionRoutes(app: Express) {
       if (typeof req.body.system_prompt === 'string') fields.system_prompt = req.body.system_prompt
       if (Array.isArray(req.body.enabled_tools)) fields.enabled_tools = req.body.enabled_tools
       // the settings are rank 3: the creator, or a live manager (SH7). A live editor or viewer is 403 share_read_only; a stranger 404
-      if (sendRefusal(res, await admit(authed(req).email, authed(req).token, req.params.id, 3))) return
+      const admission = await admit(authed(req).email, authed(req).token, req.params.id, 3)
+      if (sendRefusal(res, admission)) return
+      // the chat's override of the released UC skills' modes (SK2): { "<release id>": auto | manual | off }; the owner's chat only
+      // (a live manager changes the other settings, not this one: the column is the creator's in the database guard, migration 0030)
+      if (req.body.skillModes !== undefined) {
+        if (admission.ok && admission.session.rank === 3) return res.status(403).json({ error: 'not_owner' })
+        const modes = parseSkillModes(req.body.skillModes)
+        if (!modes) return res.status(400).json({ error: 'invalid_skill_modes', code: 'invalid_skill_modes' })
+        fields.skill_modes = modes
+      }
       await updateSession(authed(req).email, authed(req).token, (req.params.id as string), fields)
       res.json({ ok: true })
     } catch (e) {

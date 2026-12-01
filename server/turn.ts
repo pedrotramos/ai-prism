@@ -53,6 +53,8 @@ import { buildUrlProvenance } from './web.ts'
 import { logEgress } from './egressLog.ts'
 import { externalUrlHosts } from '../shared/urlEgressPolicy.js'
 import { routeSkills, renderSkillsInstruction } from './skills.ts'
+import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
+import { parseSkillModes } from './ucSkills/modes.ts'
 import { makeSlideStreamScanner } from './deckHtmlStream.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
@@ -621,7 +623,7 @@ function emitActiveSkills(send: Loose, skills: Loose) {
   for (const s of skills || []) {
     if (!s || seen.has(s.name)) continue
     seen.add(s.name)
-    out.push({ name: s.name, title: s.title, description: s.description, ...(s.system === true ? { system: true } : {}) })
+    out.push({ name: s.name, title: s.title, description: s.description, ...(s.system === true ? { system: true } : {}), ...(s.uc === true ? { uc: true } : {}) })
   }
   if (out.length) send({ type: 'skill_active', skills: out.slice(0, 4) })
 }
@@ -1341,7 +1343,11 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   }
   // authored skills (Fase 2): route the turn to any matching user/global
   // skill, inject its body, and tell the client which fired (ephemeral badge)
-  const activeSkills = headless ? [] : await routeSkills(req, userText, { forced: opts.skills, semantic: async () => !(await isTemporary()) })
+  // Released Unity Catalog skills (SK2) take part only after their mode and the CALLER's access were decided (never headless: an
+  // agent's skills are an explicit grant). The router sees no text; what was selected is loaded from the pinned copy.
+  const ucCandidates = headless ? [] : await resolveUcSkills(req, sessionId, opts.skills)
+  const routed = headless ? [] : await routeSkills(req, userText, { forced: opts.skills, extra: ucCandidates as Loose[], semantic: async () => !(await isTemporary()) })
+  const { skills: activeSkills, used: ucUsed } = headless ? { skills: [], used: [] } : await hydrateUcSkills(req, routed as Loose[])
   if (activeSkills.length) {
     // evidence: none
     apiMessages.push({ role: 'system', content: renderSkillsInstruction(activeSkills) })
@@ -1438,6 +1444,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     caps,
     intentResult,
     selectedTemplate,
+    // the UC skills this turn applied ({ id, name, title, sha256 } of the PINNED version), persisted on the answer
+    ucSkills: ucUsed,
   }
 }
 
@@ -1465,7 +1473,7 @@ function routeOf(req: Loose): string {
 }
 
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1546,6 +1554,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
             content: finalContent,
             reasoning,
             sources: sources.length ? sources : null,
+            ucSkills: ucSkills?.length ? ucSkills : null,
             model,
             promptTokens: hadUsage ? usage.prompt_tokens : null,
             completionTokens: hadUsage ? usage.completion_tokens : null,
@@ -1910,6 +1919,9 @@ export default function registerTurnRoutes(app: Loose) {
             projectId as Loose,
             ephemeral
           )
+          // the chat's UC skill modes picked before its first message (SK2); an existing chat changes them with PATCH
+          const firstModes = parseSkillModes(payload.skillModes)
+          if (firstModes && Object.keys(firstModes).length) await updateSession(req.email, req.token, sessionId, { skill_modes: firstModes })
           setUsageSession(sessionId) // releases the held media/intent ledger rows
           bufferTurnUsage(req.usageScope)
           t.span.setAttribute('session.id', String(sessionId))
