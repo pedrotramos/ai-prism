@@ -93,6 +93,9 @@ test('Genie One retries an async size rejection once without the seed', async ()
           { id: '3', role: 'user', content: 'Current question', sent_by: 'viewer@test.invalid' },
         ],
         listCompactions: async () => [],
+        // No database in the unit step: the claim is injected (the real one is covered in genieSeed.db.test.js)
+        claim: async () => true,
+        release: async () => {},
         complete: async () => ({ text: 'Earlier scope' }),
       },
       ask: (question) => askGenieOne('fixture-token', question),
@@ -113,6 +116,7 @@ test('Genie One retries an async size rejection once without the seed', async ()
 
 test('simultaneous first callers with no conversation row seed only once', async () => {
   let auxiliaryCalls = 0
+  const held = new Set<string>()
   const questions: string[] = []
   const seedDeps = {
     env: {},
@@ -123,6 +127,17 @@ test('simultaneous first callers with no conversation row seed only once', async
       { id: '3', role: 'user', content: 'Current question', sent_by: 'viewer@test.invalid' },
     ],
     listCompactions: async () => [],
+    // In-process claim with the production contract (one holder per key until released), no database needed:
+    // the real database claim is covered in genieSeed.db.test.js
+    claim: async (email: string, _token: string, sessionId: string, spaceId: string) => {
+      const key = `${email}|${sessionId}|${spaceId}`
+      if (held.has(key)) return false
+      held.add(key)
+      return true
+    },
+    release: async (email: string, _token: string, sessionId: string, spaceId: string) => {
+      held.delete(`${email}|${sessionId}|${spaceId}`)
+    },
     complete: async () => (auxiliaryCalls++, { text: 'Earlier scope' }),
   }
   const options = {
