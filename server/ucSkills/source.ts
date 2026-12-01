@@ -255,3 +255,21 @@ export async function probeSkillsApi(uri: string, deps: SourceDeps): Promise<{ s
     return { state: 'unavailable' }
   }
 }
+
+// ---- the run-time access check --------------------------------------------------------------------------------------
+
+/**
+ * One Files API read of a skill's SKILL.md with the CALLER's token: the HTTP status, or 0 when the request failed. UC enforces who
+ * may read; the app never uses its own identity for this. The content is not used (the pinned copy is served), so the body is dropped.
+ */
+export async function readSkillMdStatus(uri: string, ref: SkillRef, token: string, deps: { host: string; fetchImpl?: typeof fetch }): Promise<number> {
+  const src = parseSourceUri(uri)
+  if (!src || !safeSeg(ref?.name)) return 403
+  try {
+    const res = await (deps.fetchImpl || fetch)(`${deps.host}/api/2.0/fs/files${enc(`${src.root}/${ref.name}/SKILL.md`)}`, { headers: { Authorization: `Bearer ${token}` } })
+    void res.body?.cancel().catch(() => {})
+    return res.status
+  } catch {
+    return 0
+  }
+}

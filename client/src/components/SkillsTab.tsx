@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as Icon from './Icons.tsx'
 import UcSkillsAdminCard from './UcSkillsAdminCard.tsx'
+import UcSkillsUserCard from './UcSkillsUserCard.tsx'
+import type { UcSkillEntry } from '../lib/ucSkills.ts'
 import { getJSON, postJSON, putJSON, del, postForm } from '../api.ts'
 import { useT } from '../lib/i18n.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
@@ -37,6 +39,7 @@ interface SkillsTabProps {
 export default function SkillsTab({ open, isAdmin, onCreateWithClaude }: SkillsTabProps) {
   const t = useT() as Translate
   const [skills, setSkills] = useState<Skill[] | null>(null)
+  const [uc, setUc] = useState<UcSkillEntry[]>([])
   const addBtnRef = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -46,8 +49,9 @@ export default function SkillsTab({ open, isAdmin, onCreateWithClaude }: SkillsT
 
   const load = async () => {
     try {
-      const r = await getJSON<{ skills?: Skill[] }>('/api/skills')
+      const r = await getJSON<{ skills?: Skill[]; uc?: UcSkillEntry[] }>('/api/skills')
       setSkills(r.skills || [])
+      setUc(r.uc || [])
       setError('')
     } catch (e) {
       setError((e as Error).message)
@@ -230,6 +234,8 @@ export default function SkillsTab({ open, isAdmin, onCreateWithClaude }: SkillsT
           </div>
         ))}
       </div>
+
+      <UcSkillsUserCard skills={uc} onChanged={(id, mode) => setUc((list) => list.map((s) => (s.id === id ? { ...s, mode, effective: s.sessionMode ?? mode } : s)))} />
 
       {isAdmin && <UcSkillsAdminCard open={open} />}
 
