@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 <!-- i18n: source=docs/operations.md source-hash=01c4cc0054ac3e7b265d9cf74e66a5caebeb5dd3 status=current -->
+=======
+<!-- i18n: source=docs/operations.md source-hash=34baf42c92ed99aa7104352bafade82514f36f2f status=current -->
+>>>>>>> origin/megabrain/ui-revamp
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -601,6 +605,10 @@ construído**: segundos no volume atual. Se o razão for grande, faça o deploy 
 rollback é `node scripts/migrate.mjs down --to 0009`: remove a política e o índice e não toca nos dados.
 Só `server/db/adminUsage.ts` lê o razão com a flag de admin, e devolve agregados.
 
+**`0027_shares` (núcleo de compartilhamento e snapshot).** Ela cria `shares` e `share_recipients`, seis funções `aip_*`, as políticas `aips_*`, quatro gatilhos, e uma política de INSERT em `admin_audit` (`aipa_share_audit_insert`), e troca o corpo de `aipj_session_guard`. A trava de exclusão de artefatos (`aips_session_owner_delete`, `aips_owner_delete_gate`) é da `0026_artifact_audit` e não é tocada. O `down` remove tudo isso (pelos nomes exatos que ela criou), **apaga todos os compartilhamentos e todos os snapshots** (e com eles qualquer acesso ao vivo, quando o modo ao vivo existir) e devolve `aipj_session_guard` ao corpo da 0005; as linhas `share.*` já gravadas em `admin_audit` ficam. As cópias dos destinatários ("Fazer minha cópia") ficam, porque são conversas comuns. Nada mais precisa ser feito antes: `migrate.mjs down --to 26` desfaz só ela; as políticas e o gatilho da 0026 ficam.
+
+**`0026_artifact_audit` (aba Artefatos).** O dono de um artefato é quem criou o chat de origem, seja quem for o autor. Ela adiciona `aips_session_owner_delete` (uma política permissiva de DELETE nas quatro tabelas de artefatos, para que o criador do chat apague o artefato de outro membro) e `aips_owner_delete_gate` (a gêmea RESTRITIVA: só o criador do chat apaga, mesmo com SQL do papel do app; o apagar do próprio chat passa em cascata de qualquer forma), um trigger `AFTER DELETE` (`aipa_artifact_deleted`, SECURITY DEFINER, search_path fixo) que grava a linha `artifact.delete` de `admin_audit` para uma exclusão que realmente aconteceu, na mesma transação (alvo `artifact:<tipo>:<id>`, sem detalhes), e a política `aipa_artifact_audit_insert`, que só admite essa linha vinda de dentro do trigger, de modo que o papel do app não consegue gravar uma sozinho. O ator da auditoria é sempre derivado de `app.user_email` com o hash sem chave; nada que o chamador defina chega a ele (a forma com chave `h2:` das outras linhas de auditoria não é usada neste evento). Só DDL, sem dados e sem lock além das políticas e dos triggers. O rollback é `node scripts/migrate.mjs down --to <versão anterior>`: remove o trigger, a função e as políticas, inclusive a trava (depois disso só o autor apaga um artefato de novo) e mantém as linhas `artifact.delete` já gravadas (a tabela é só de inserção).
+
 **`0020_sharing_hardening` (endurecimento dos projetos, D84).** Ela passa a chave de `chat_genie_conversations` para
 (sessão, space, usuário), adiciona as colunas de seed e os índices da aba de artefatos (`CREATE INDEX` simples: levam
 segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma política de INSERT em `admin_audit`
@@ -609,7 +617,11 @@ segundos e bloqueiam brevemente as escritas nessas quatro tabelas) e uma políti
 0020, só o índice único por expressão; não adicione uma), então o `down` da 0020 se recusa enquanto essas linhas existirem.
 
 O alvo do rollback é 19 e ele desfaz **todas** as migrações aplicadas acima de 19, da mais nova para a mais antiga, cada uma na
+<<<<<<< HEAD
 própria transação: não para na 0020. Hoje são `0028_uc_skill_prefs` (apaga os modos de skills do UC de cada usuário e o registro de qual skill do UC guiou cada resposta), `0025_uc_skills`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+=======
+própria transação: não para na 0020. Hoje são `0027_shares`, `0026_artifact_audit`, `0024_ds_owner_edits_global`, `0021_artifact_concurrency` e `0020_sharing_hardening`;
+>>>>>>> origin/megabrain/ui-revamp
 no 2.0.0 inclui também qualquer migração posterior. A `0019_model_removed` e tudo abaixo ficam. As migrações mais novas são
 desfeitas **antes** de o runner chegar à 0020, então, se a 0020 se recusar depois, elas já se foram: confira a pré-condição antes e
 só comece o rollback quando ela valer.

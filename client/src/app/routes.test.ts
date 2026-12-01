@@ -27,6 +27,14 @@ test('#/history, #/costs and #/projects[/:id] are recognised', () => {
   assert.deepEqual(parseRoute('#/projects/7'), { view: 'projects', projectId: '7' })
 })
 
+test('#/artifacts is recognised and built back (the Artifacts tab)', () => {
+  assert.deepEqual(parseRoute('#/artifacts'), { view: 'artifacts' })
+  assert.deepEqual(parseRoute('#/artifacts/'), { view: 'artifacts' })
+  assert.deepEqual(parseRoute('#/artifacts?kind=deck'), { view: 'artifacts' })
+  assert.equal(routeHash({ view: 'artifacts' }), '#/artifacts')
+  assert.deepEqual(parseRoute('#/artifacts/7'), { view: 'chat', sessionId: null })
+})
+
 test('#/agents is recognised and built back', () => {
   assert.deepEqual(parseRoute('#/agents'), { view: 'agents' })
   assert.deepEqual(parseRoute('#/agents/'), { view: 'agents' })
@@ -52,6 +60,7 @@ test('routeHash builds the hash parseRoute reads back', () => {
     [{ view: 'chat', sessionId: 'a b' }, '#/chat/a%20b'],
     [{ view: 'history' }, '#/history'],
     [{ view: 'costs' }, '#/costs'],
+    [{ view: 'artifacts' }, '#/artifacts'],
     [{ view: 'projects', projectId: null }, '#/projects'],
     [{ view: 'projects', projectId: '7' }, '#/projects/7'],
   ]

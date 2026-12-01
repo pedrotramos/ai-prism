@@ -308,6 +308,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     else if (route.view === 'costs') setView('costs')
     // #/agents: the Shell shows the page only while the server says agents are on, otherwise it stays on the chat
     else if (route.view === 'agents') setView('agents')
+    else if (route.view === 'artifacts') setView('artifacts')
     else if (route.view === 'chat' && route.sessionId) return loadSession(route.sessionId, list)
     else resetToNewChat()
   }
@@ -447,6 +448,12 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     pushHash(routeHash({ view: 'agents' }))
   }
 
+  const openArtifacts = () => {
+    setMissingId(null)
+    setView('artifacts')
+    pushHash(routeHash({ view: 'artifacts' }))
+  }
+
   const retryLoad = () => currentId && loadSession(currentId, null, true)
 
   const removeSession = async (id: Id) => {
@@ -524,7 +531,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects, newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
-    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents,
+    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents, openArtifacts,
     retryLoad, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }
