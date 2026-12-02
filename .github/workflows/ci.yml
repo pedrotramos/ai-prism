@@ -275,6 +275,18 @@ jobs:
         if: steps.creds.outputs.available == 'true'
         run: databricks bundle validate -t "$BUNDLE_TARGET"
 
+      # `validate` does not resolve output-only references such as
+      # ${resources.dashboards.<k>.url}; `plan` does (read-only, no deploy). Both
+      # engines, because they failed differently on a fresh install.
+      - name: databricks bundle plan (direct + terraform)
+        if: steps.creds.outputs.available == 'true'
+        run: |
+          for engine in direct terraform; do
+            echo "::group::bundle plan ($engine)"
+            DATABRICKS_BUNDLE_ENGINE=$engine databricks bundle plan -t "$BUNDLE_TARGET"
+            echo "::endgroup::"
+          done
+
   e2e:
     name: E2E + accessibility (G-e2e)
     # The built client against recorded /api fixtures (client/e2e): user flows,

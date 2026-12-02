@@ -47,6 +47,12 @@ and seeds the person who deployed as the **bootstrap admin**.
   Terraform with `openpgp: key expired` during `bundle deploy`. CLI ≥ 1.8 stores
   the credential in the OS keyring. If an old cached token gets in the way, run
   `databricks auth login` again or export `DATABRICKS_AUTH_STORAGE=plaintext`.
+  **Supported range:** CLI **1.8 or newer**. The bundle is verified (`bundle validate`
+  and `bundle plan`) on **v1.19.0** with both deploy engines. Pick the engine with
+  `DATABRICKS_BUNDLE_ENGINE=direct` or `DATABRICKS_BUNDLE_ENGINE=terraform`; if you
+  don't set it, the CLI uses its own default. `bundle validate` alone does not prove a
+  deploy will work (it does not resolve every reference), so run `databricks bundle plan -p <PROFILE>`
+  before the first deploy.
   ```bash
   # Azure: use your workspace host (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>
@@ -379,6 +385,7 @@ turns verification on). `PG_SSL_VERIFY=0` turns it off for diagnostics.
 |---|---|---|
 | `bundle deploy` fails on Lakebase / endpoint | serverless Postgres resource unavailable in the region or account | confirm Lakebase serverless availability; adjust `databricks.yml` |
 | Deploy stops with "The Lakebase project ... is soft-deleted" (or the API error mentions `delete ... purge`) | a previous `databricks bundle destroy` deleted the `ai-prism` project **reversibly**, and it still holds the name | `deploy.sh`, `deploy.ps1`, and the notebook show both commands. To **recover the data**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. To **delete it for good** (destructive, data lost): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. No script purges on its own |
+| Re-install over an earlier install: deploy fails because a SQL warehouse with the same name already exists (in `dev` mode the name is `[dev <user>] ai-prism`) | the earlier install left the warehouse behind, and the new bundle state does not own it | **keep it:** `databricks warehouses list -p <PROFILE>` to get its id, then `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` and deploy again. **Or delete it** (anything using it stops working): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>`, then deploy again. For a soft-deleted Lakebase project from the same re-install, use the row above (purge) |
 | Deploy stops at "npm run bundle failed" (or "npm not found") | broken build, `npm ci` not done, or a machine without Node | run `npm ci --include=dev` and `npm run bundle` to see the error; to deploy the artifacts already on disk, use `--skip-build` (`-SkipBuild`) |
 | Deploy ends with "smoke FAILED" | the new version is live, but a user path is broken (identity, models, chat, Lakebase, or artifact) | read the smoke table (the **FAIL** row names the step and the error) and the app logs; "could not get an OAuth token" asks for `databricks auth login -p <PROFILE>`. `--skip-smoke` deploys without this check |
 | Cost without the tag you passed | the tag did not reach the app runtime, or it was rejected | check the auto-config log (`AVISO`) and [docs/tags.md](tags.md). Check `AI_PRISM_RESOURCE_TAGS` in `app.yaml`, then run `apps deploy` again |

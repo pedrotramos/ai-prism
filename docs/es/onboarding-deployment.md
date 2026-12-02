@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=d631bff96a9c4086d7e919aa78645da4a935a767 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=573e921eca75cd7ac88348a5a890632e93e41e8c status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -49,6 +49,12 @@ quien hizo el despliegue como **bootstrap de admin**.
   Terraform interno con `openpgp: key expired` durante `bundle deploy`. La CLI ≥ 1.8
   guarda la credencial en el llavero del sistema. Si un token antiguo en caché estorba,
   vuelve a ejecutar `databricks auth login` o exporta `DATABRICKS_AUTH_STORAGE=plaintext`.
+  **Rango compatible:** CLI **1.8 o más reciente**. El bundle está verificado (`bundle validate`
+  y `bundle plan`) en la **v1.19.0** con los dos motores de despliegue. Elige el motor con
+  `DATABRICKS_BUNDLE_ENGINE=direct` o `DATABRICKS_BUNDLE_ENGINE=terraform`; si no lo
+  defines, la CLI usa el suyo por defecto. `bundle validate` por sí solo no garantiza que el
+  despliegue funcione (no resuelve todas las referencias), así que ejecuta
+  `databricks bundle plan -p <PROFILE>` antes del primer despliegue.
   ```bash
   # Azure: usa el host de tu workspace (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>
@@ -371,6 +377,7 @@ verificación). `PG_SSL_VERIFY=0` la desactiva para diagnóstico.
 |---|---|---|
 | `bundle deploy` falla en Lakebase / endpoint | el recurso de Postgres serverless no está disponible en la región o en la cuenta | confirma la disponibilidad de Lakebase serverless; ajusta `databricks.yml` |
 | El despliegue se detiene con "The Lakebase project ... is soft-deleted" (o el error de la API menciona `delete ... purge`) | un `databricks bundle destroy` anterior eliminó el proyecto `ai-prism` de forma **reversible**, y todavía ocupa el nombre | `deploy.sh`, `deploy.ps1` y el notebook muestran los dos comandos. Para **recuperar los datos**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. Para **borrarlo definitivamente** (destructivo, se pierden los datos): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. Ningún script purga por su cuenta |
+| Reinstalación sobre una instalación anterior: el despliegue falla porque ya existe un SQL Warehouse con el mismo nombre (en modo `dev` el nombre es `[dev <user>] ai-prism`) | la instalación anterior dejó el warehouse y el estado del nuevo bundle no lo reconoce como suyo | **conservarlo:** `databricks warehouses list -p <PROFILE>` para obtener el id, luego `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` y vuelve a desplegar. **O eliminarlo** (lo que lo use deja de funcionar): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>` y vuelve a desplegar. Para un proyecto de Lakebase soft-deleted de la misma reinstalación, usa la fila anterior (purge) |
 | El despliegue se detiene en "npm run bundle failed" (o "npm not found") | build roto, `npm ci` sin hacer o una máquina sin Node | ejecuta `npm ci --include=dev` y `npm run bundle` para ver el error; para desplegar los artefactos que ya están en disco, usa `--skip-build` (`-SkipBuild`) |
 | El despliegue termina con "smoke FAILED" | la versión nueva está publicada, pero un recorrido de usuario falla (identidad, modelos, chat, Lakebase o artefacto) | lee la tabla del smoke (la fila **FAIL** indica el paso y el error) y los logs de la app; "could not get an OAuth token" pide `databricks auth login -p <PROFILE>`. `--skip-smoke` despliega sin esta comprobación |
 | Costo sin la etiqueta que pasaste | la etiqueta no llegó al runtime de la app, o fue rechazada | revisa el log de auto-config (`AVISO`) y [docs/tags.md](../tags.md). Verifica `AI_PRISM_RESOURCE_TAGS` en `app.yaml` y luego vuelve a ejecutar `apps deploy` |

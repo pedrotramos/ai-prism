@@ -162,7 +162,9 @@ test('alerts: created paused by default, no "/" in the name, query selects the e
     assert.match(a.query_text, /AS last_failing_trace_id/, `${k}: the alert must hand over the failing trace id`)
     assert.equal(a.warehouse_id, '${resources.sql_warehouses.ai_prism_wh.id}')
     assert.equal(typeof a.evaluation.threshold.value.double_value, 'number')
-    assert.match(a.custom_description, /ai_prism_telemetry\.url/, `${k}: links the dashboard`)
+    // `.url` is not resolvable on CLI v1.19.0 (see tests/bundleInterpolations.test.mjs): host + id instead.
+    assert.match(a.custom_description, /\$\{workspace\.host\}\/dashboardsv3\/\$\{resources\.dashboards\.ai_prism_telemetry\.id\}/, `${k}: links the dashboard`)
+    assert.doesNotMatch(a.custom_description, /ai_prism_telemetry\.url/, k)
   }
 })
 
