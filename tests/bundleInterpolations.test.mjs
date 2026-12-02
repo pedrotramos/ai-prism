@@ -68,7 +68,7 @@ test('every ${resources.*} reference uses an allowlisted, resolvable field', () 
     bad.map((r) => `databricks.yml:${r.line} \${resources.${r.type}.${r.key}.${r.field}}`),
     [],
     'unsupported interpolation: validate passes but plan/deploy fails. ' +
-      'Use an allowlisted field (e.g. dashboards: build the URL from ${workspace.host}/dashboardsv3/<id>).',
+      'Use an allowlisted field (e.g. dashboards: build the URL from ${workspace.host}/sql/dashboardsv3/<id>).',
   )
 })
 

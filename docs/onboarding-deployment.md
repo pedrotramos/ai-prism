@@ -47,12 +47,14 @@ and seeds the person who deployed as the **bootstrap admin**.
   Terraform with `openpgp: key expired` during `bundle deploy`. CLI ≥ 1.8 stores
   the credential in the OS keyring. If an old cached token gets in the way, run
   `databricks auth login` again or export `DATABRICKS_AUTH_STORAGE=plaintext`.
-  **Supported range:** CLI **1.8 or newer**. The bundle is verified (`bundle validate`
-  and `bundle plan`) on **v1.19.0** with both deploy engines. Pick the engine with
-  `DATABRICKS_BUNDLE_ENGINE=direct` or `DATABRICKS_BUNDLE_ENGINE=terraform`; if you
-  don't set it, the CLI uses its own default. `bundle validate` alone does not prove a
-  deploy will work (it does not resolve every reference), so run `databricks bundle plan -p <PROFILE>`
-  before the first deploy.
+  **Supported range:** the bundle is verified (`bundle validate` and `bundle plan`) on
+  CLI **v1.28.0** (recommended; newer 1.x versions should work) with the **direct**
+  engine, and on **v1.19.0** with both the direct and the Terraform engine. Versions
+  between 1.8 and 1.19 are not verified. The Terraform engine exists only in CLI
+  **1.19 and older** (removed in 1.20.0): on a newer CLI, leave
+  `DATABRICKS_BUNDLE_ENGINE` unset or set it to `direct`; `terraform` is an error there.
+  `bundle validate` alone does not prove a deploy will work (it does not resolve every
+  reference), so run `databricks bundle plan -p <PROFILE>` before the first deploy.
   ```bash
   # Azure: use your workspace host (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>

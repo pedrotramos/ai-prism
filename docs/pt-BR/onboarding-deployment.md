@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=573e921eca75cd7ac88348a5a890632e93e41e8c status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2bae91621731efb0e3ec3b88a587f7edc0e1f806 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -46,12 +46,14 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
   com `openpgp: key expired` no `bundle deploy`. A CLI ≥ 1.8 guarda a credencial no
   keyring do SO (se um token antigo em cache atrapalhar, rode `databricks auth login`
   de novo ou exporte `DATABRICKS_AUTH_STORAGE=plaintext`).
-  **Faixa suportada:** CLI **1.8 ou mais nova**. O bundle é verificado (`bundle validate`
-  e `bundle plan`) na **v1.19.0** com os dois engines de deploy. Escolha o engine com
-  `DATABRICKS_BUNDLE_ENGINE=direct` ou `DATABRICKS_BUNDLE_ENGINE=terraform`; se não
-  definir, a CLI usa o padrão dela. O `bundle validate` sozinho não garante que o deploy
-  funcione (ele não resolve todas as referências), então rode `databricks bundle plan -p <PROFILE>`
-  antes do primeiro deploy.
+  **Faixa suportada:** o bundle é verificado (`bundle validate` e `bundle plan`) na CLI
+  **v1.28.0** (recomendada; versões 1.x mais novas devem funcionar) com o engine
+  **direct**, e na **v1.19.0** com os engines direct e Terraform. Versões entre 1.8 e
+  1.19 não foram verificadas. O engine Terraform só existe na CLI **1.19 ou mais
+  antiga** (removido na 1.20.0): numa CLI mais nova, deixe `DATABRICKS_BUNDLE_ENGINE`
+  sem definir ou use `direct`; `terraform` dá erro. O `bundle validate` sozinho não
+  garante que o deploy funcione (ele não resolve todas as referências), então rode
+  `databricks bundle plan -p <PROFILE>` antes do primeiro deploy.
   ```bash
   # Azure: use o host do seu workspace (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>

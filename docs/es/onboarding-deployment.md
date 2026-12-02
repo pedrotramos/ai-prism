@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=573e921eca75cd7ac88348a5a890632e93e41e8c status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2bae91621731efb0e3ec3b88a587f7edc0e1f806 status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -49,12 +49,15 @@ quien hizo el despliegue como **bootstrap de admin**.
   Terraform interno con `openpgp: key expired` durante `bundle deploy`. La CLI ≥ 1.8
   guarda la credencial en el llavero del sistema. Si un token antiguo en caché estorba,
   vuelve a ejecutar `databricks auth login` o exporta `DATABRICKS_AUTH_STORAGE=plaintext`.
-  **Rango compatible:** CLI **1.8 o más reciente**. El bundle está verificado (`bundle validate`
-  y `bundle plan`) en la **v1.19.0** con los dos motores de despliegue. Elige el motor con
-  `DATABRICKS_BUNDLE_ENGINE=direct` o `DATABRICKS_BUNDLE_ENGINE=terraform`; si no lo
-  defines, la CLI usa el suyo por defecto. `bundle validate` por sí solo no garantiza que el
-  despliegue funcione (no resuelve todas las referencias), así que ejecuta
-  `databricks bundle plan -p <PROFILE>` antes del primer despliegue.
+  **Rango compatible:** el bundle está verificado (`bundle validate` y `bundle plan`) en la
+  CLI **v1.28.0** (recomendada; las versiones 1.x más nuevas deberían funcionar) con el
+  motor **direct**, y en la **v1.19.0** con los motores direct y Terraform. Las versiones
+  entre 1.8 y 1.19 no están verificadas. El motor Terraform solo existe en la CLI
+  **1.19 o anterior** (eliminado en 1.20.0): en una CLI más nueva, deja
+  `DATABRICKS_BUNDLE_ENGINE` sin definir o usa `direct`; `terraform` da error.
+  `bundle validate` por sí solo no garantiza que el despliegue funcione (no resuelve
+  todas las referencias), así que ejecuta `databricks bundle plan -p <PROFILE>` antes
+  del primer despliegue.
   ```bash
   # Azure: usa el host de tu workspace (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>

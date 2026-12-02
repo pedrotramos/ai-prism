@@ -270,22 +270,23 @@ jobs:
       - name: Instala a Databricks CLI
         if: steps.creds.outputs.available == 'true'
         uses: databricks/setup-cli@main
+        with:
+          # Pinned to a version this bundle was validated and planned on. Bump it
+          # deliberately (re-run validate + plan), do not float with the action's default.
+          version: 1.28.0
 
       - name: databricks bundle validate
         if: steps.creds.outputs.available == 'true'
         run: databricks bundle validate -t "$BUNDLE_TARGET"
 
       # `validate` does not resolve output-only references such as
-      # ${resources.dashboards.<k>.url}; `plan` does (read-only, no deploy). Both
-      # engines, because they failed differently on a fresh install.
-      - name: databricks bundle plan (direct + terraform)
+      # ${resources.dashboards.<k>.url}; `plan` does (read-only, no deploy). Direct
+      # engine only: Terraform was removed in CLI 1.20.0 and errors on the pinned CLI.
+      - name: databricks bundle plan (direct engine)
         if: steps.creds.outputs.available == 'true'
-        run: |
-          for engine in direct terraform; do
-            echo "::group::bundle plan ($engine)"
-            DATABRICKS_BUNDLE_ENGINE=$engine databricks bundle plan -t "$BUNDLE_TARGET"
-            echo "::endgroup::"
-          done
+        env:
+          DATABRICKS_BUNDLE_ENGINE: direct
+        run: databricks bundle plan -t "$BUNDLE_TARGET"
 
   e2e:
     name: E2E + accessibility (G-e2e)
