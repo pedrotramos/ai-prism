@@ -24,6 +24,7 @@ import pg from 'pg'
 import { trace, context, ROOT_CONTEXT } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { provisionalTitle } from './provisionalTitle.ts'
 
 // Loose: express/db/gateway payloads are untyped JS; this conversion adds types without changing runtime.
 type Loose = any
@@ -1118,12 +1119,31 @@ describe('turn routes', { skip: SKIP }, () => {
           WHERE s.user_email = $1 AND m.role = 'user' AND m.content LIKE $2`,
         [USER, `%${marker}%`]
       )
-      assert.equal(row.title, 'Nova conversa', 'no title written after the cancel')
+      assert.equal(row.title, `Responda OK ${marker}`, 'the provisional title stays: no AI title written after the cancel')
       assert.equal(row.embedded, 0, 'no message embedding written after the cancel')
       assert.equal(row.session_embedded, false, 'no session embedding written after the cancel')
     } finally {
       titleHold.release()
       embedHold.release()
+    }
+  })
+
+  test('a failed AI title keeps the persisted provisional title (and emits no title event)', async () => {
+    const marker = `title-fail-${RUN}`
+    const prompt = `Responda OK ${marker}`
+    const isTitle = (r: Loose) => r.body && !r.body.stream && String(r.body.messages?.[0]?.content || '').includes('You title chat conversations') && lastUser(r.body).includes(marker)
+    const fail = gw.failWhen(isTitle)
+    try {
+      const r = await chat(USER, { prompt })
+      assert.equal(r.status, 200)
+      assert.ok(!r.events.some((e: Loose) => e.type === 'title'), 'no title event when the AI title failed')
+      const [row] = await query(
+        `SELECT s.title FROM chat_sessions s JOIN chat_messages m ON m.session_id = s.id WHERE s.user_email = $1 AND m.role = 'user' AND m.content LIKE $2`,
+        [USER, `%${marker}%`]
+      )
+      assert.equal(row.title, provisionalTitle(prompt, []))
+    } finally {
+      fail.stop()
     }
   })
 

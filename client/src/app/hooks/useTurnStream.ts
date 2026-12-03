@@ -6,6 +6,7 @@ import { insertCompactionDivider, parseCompactCommand } from '../../lib/compacti
 import { reasoningEffortFor } from '../../lib/reasoningEffort.ts'
 import type { useT } from '../../lib/i18n.tsx'
 import type { ToastsState } from '../Toasts.tsx'
+import { withNewSession } from './useSessions.ts'
 import type { ChatMessage, RetryRoute, SessionsState } from './useSessions.ts'
 import type { SettingsState } from './useSettingsState.ts'
 import type { StudiosState } from './useStudios.ts'
@@ -18,7 +19,7 @@ type SetTarget = (patch: Partial<ChatMessage> | ((m: ChatMessage) => ChatMessage
 
 /** The SSE frames the turn routes emit (server/routes). Anything else is ignored by the handler. */
 type TurnEvent =
-  | { type: 'meta'; sessionId: Id; isNew?: boolean }
+  | { type: 'meta'; sessionId: Id; isNew?: boolean; title?: string }
   | { type: 'token'; value: string }
   | { type: 'usage'; usage: { prompt_tokens: number; completion_tokens: number } }
   | { type: 'deck_stream_start'; title?: string; total?: number }
@@ -186,7 +187,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         setTarget((m) => ({
           ...m,
           content: accRef.value,
-          toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running' }],
+          toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running', startedAt: Date.now() }],
         }))
         break
       case 'tool_progress':
@@ -510,6 +511,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           createdId = ev.sessionId
           if (ev.isNew) {
             if (startsTemporary) s.markTemporary?.(ev.sessionId)
+            // the chat is listed now, under its provisional title; the title event renames this same row
+            else if (ev.title) setSessions((prev) => withNewSession(prev, { id: ev.sessionId, title: ev.title, model, system_prompt: systemPrompt, enabled_tools: enabledTools, ephemeral: false, project_id: inProject.projectId ?? null }))
             s.clearPendingProject?.()
             setCurrentId(ev.sessionId)
             // gives the freshly-created session a URL without adding a

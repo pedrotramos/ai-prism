@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 async function openAdmin(browser, baseURL) {
   const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
@@ -16,7 +16,7 @@ async function openAdmin(browser, baseURL) {
   await page.route('**/api/admins/candidates', (r) => r.fulfill({ json: { candidates: [] } }))
   await page.route('**/api/admin/egress/settings', (r) => r.fulfill({ json: view() }))
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
@@ -72,7 +72,7 @@ test('QA r2: an older concurrent save can restore an origin the admin removed', 
     expect(serverHeld).toEqual(['https://first.example.com'])
 
     await page.reload()
-    await page.locator('button[title="Settings"]').first().click()
+    await clickSettings(page)
     const reloaded = page.getByRole('dialog', { name: 'Settings' })
     await reloaded.getByRole('button', { name: 'Administrators', exact: true }).click()
     const reloadedCard = reloaded.getByTestId('egress-origins-admin-card')

@@ -7,7 +7,7 @@
 //   AC5  ink primary buttons in both themes
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, newVariantContext, SCREENS } from './lib.mjs'
+import { AXE_TAGS, clickSettings, newVariantContext, SCREENS } from './lib.mjs'
 
 const LIGHT = { theme: 'light', mobile: false }
 const DARK = { theme: 'dark', mobile: false }
@@ -100,7 +100,7 @@ async function open(browser, variant = LIGHT, opts) {
 
 async function openTab(page, baseURL, tab) {
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: tab, exact: true }).click()
@@ -280,7 +280,7 @@ test('AC4 admin-only: a non-admin sees no Models, Tools or Administrators tab, a
     if (/\/api\/(admin\/|admins)/.test(r.url())) adminCalls.push(r.url())
   })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog.getByRole('button', { name: 'Preferences', exact: true })).toBeVisible()
   for (const name of ['Models (LLM)', 'Tools', 'Administrators']) await expect(dialog.getByRole('button', { name, exact: true })).toHaveCount(0)
@@ -371,7 +371,7 @@ for (const variant of [LIGHT, DARK, MOBILE]) {
     const { ctx, page } = await open(browser, variant)
     await page.route('**/api/tool-policy', (r) => r.fulfill({ json: { policy: {} } }))
     await SCREENS.welcome(page, baseURL)
-    await page.locator('button[title="Settings"]').first().click()
+    await clickSettings(page)
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     await expect(dialog).toBeVisible()
     if (variant.mobile) await dialog.getByRole('group', { name: 'Settings area' }).getByRole('button', { name: 'Organization' }).click()
@@ -397,7 +397,7 @@ for (const variant of [LIGHT, DARK, MOBILE]) {
 test('mobile 390: the models table and the access page do not scroll sideways', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser, MOBILE)
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('group', { name: 'Settings area' }).getByRole('button', { name: 'Organization' }).click()
   for (const name of ['Models (LLM)', 'Administrators', 'Design system']) {

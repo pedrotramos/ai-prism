@@ -23,7 +23,8 @@ test('a malformed block becomes an inline card and the app keeps working', async
   // message-level card today; block-level card once W1-8 wraps each block
   await expect(page.getByRole('alert').filter({ hasText: /Could not display this (message|part of the message)\./ }).first()).toBeVisible()
   await expect(page.locator('textarea').first()).toBeVisible()
-  await expect(page.locator('main header button[aria-label="Settings"]')).toBeVisible()
+  await expect(page.locator('main header')).toBeVisible()
+  await expect(page.locator('main header button[aria-label="Settings"]')).toHaveCount(0) // Settings lives in the sidebar now
   await ctx.close()
 })
 

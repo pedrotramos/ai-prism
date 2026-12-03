@@ -422,6 +422,7 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.shares.hint': 'Solo metadatos, nunca el contenido. Revocar cierra el uso compartido al instante.',
   'admin.shares.empty': 'Ningún uso compartido activo.',
   'admin.shares.meta': 'por {by} · {people} · creado el {created} · caduca el {when}',
+  'admin.shares.metaNever': 'por {by} · {people} · creado el {created} · nunca caduca',
   'admin.shares.revoke': 'Revocar',
   'admin.shares.revokeAria': 'Revocar {what} compartido por {by}',
   'admin.shares.confirmTitle': '¿Revocar este uso compartido?',

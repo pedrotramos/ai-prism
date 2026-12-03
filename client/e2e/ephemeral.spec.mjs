@@ -191,7 +191,7 @@ test('the badge and the + item are localized (pt-BR, es)', async ({ browser, bas
     await page.goto(`${baseURL}/#/chat`)
     await page.locator('textarea').first().waitFor()
     await expect(page.locator('nav [data-temporary-badge]')).toHaveText(word)
-    await page.locator('[aria-haspopup="menu"]').first().click()
+    await page.locator('[aria-haspopup="menu"]:not([data-user-menu-trigger]):not([data-user-menu-rail])').first().click()
     await expect(page.getByRole('menuitem', { name: plus })).toBeVisible()
     await ctx.close()
   }
