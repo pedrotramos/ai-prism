@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=a834afec38ff212c1c5a53ed021014781f1b8d49 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=bfcb61ba3fca935985c0633427f5ff94c2f9bbf6 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -407,6 +407,9 @@ AI_PRISM_TARGET=prod ./deploy.sh <PROFILE>
 **Manual, paso a paso** (la misma secuencia que ejecuta el script; úsala para retomar una
 ejecución fallida). Los PR de funcionalidades no incluyen `client/dist` ni `server-dist` en el
 commit; los PR de release los regeneran y los incluyen.
+
+El gate de release ejecuta `databricks bundle plan -o json` con Databricks CLI ≥ 1.20 (el único motor es el direct), no solo
+`bundle validate`: validate no planifica, así que aprueba configuraciones que fallan al desplegar.
 
 <!-- i18n: code-translated en=19a229b432d5 -->
 ```bash
