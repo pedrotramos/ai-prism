@@ -38,6 +38,13 @@ const PWSH = process.env.PWSH || which('pwsh')
 const FAKE_DATABRICKS = `#!/bin/bash
 echo "databricks $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_DB_FAIL" ] && [[ " $* " == *" $FAKE_DB_FAIL "* ]]; then echo "fake failure: $*" >&2; exit 1; fi
+# FAKE_APP_GET_FAIL_AT=<n>: fail the nth \`apps get\`, used to exercise a missing
+# deployment-status response during the poll (the second \`apps get\` in this flow).
+if [ "$1 $2" = "apps get" ] && [ -n "$FAKE_APP_GET_FAIL_AT" ]; then
+  gets=$(cat "$FAKE_LOG.gets" 2>/dev/null || echo 0)
+  gets=$((gets + 1)); echo "$gets" > "$FAKE_LOG.gets"
+  if [ "$gets" = "$FAKE_APP_GET_FAIL_AT" ]; then echo "fake apps get unavailable" >&2; exit 1; fi
+fi
 # FAKE_SUMMARY_MISMATCH=1: the CLI 1.28 workspace_id mismatch error on \`bundle summary\`.
 # FAKE_DEPLOY_BUSY=<n>: the first <n> \`apps get\` calls report a deployment IN_PROGRESS, and
 # \`apps deploy\` fails the way the platform does until it has cleared.
@@ -133,24 +140,24 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function runSh(args = [], { env = {}, npm = true, node = true } = {}) {
+function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000 } = {}) {
   const box = sandbox('deploy.sh', { npm, node })
   const r = spawnSync(path.join(box.bin, 'bash'), [path.join(box.dir, 'deploy.sh'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
     env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
-    timeout: 60_000,
+    timeout: timeoutMs,
   })
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true } = {}) {
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000 } = {}) {
   const box = sandbox('deploy.ps1', { npm, node })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
     env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
-    timeout: 120_000,
+    timeout: timeoutMs,
   })
   return finish(box, r)
 }
@@ -158,7 +165,7 @@ function runPs1(args = [], { env = {}, npm = true, node = true } = {}) {
 function finish(box, r) {
   const calls = readFileSync(box.log, 'utf8').split('\n').filter(Boolean)
   rmSync(box.dir, { recursive: true, force: true })
-  return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`, calls }
+  return { code: r.status, error: r.error?.code, out: `${r.stdout || ''}${r.stderr || ''}`, calls }
 }
 
 /** Index of the first logged call that starts with `prefix` (-1 when absent). */
@@ -219,10 +226,32 @@ for (const sh of SHELLS) {
     assert.match(res.out, /deployment in progress|waiting/i)
   })
 
+  t('fails closed when deployment status cannot be read during the poll', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_APP_GET_FAIL_AT: '2', AI_PRISM_DEPLOY_POLL_SECS: '0' } })
+    assert.equal(
+      at(res.calls, 'databricks apps deploy'),
+      -1,
+      `apps deploy ran without confirming the deployment was idle:\n${res.calls.join('\n')}`
+    )
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
   t('gives up with a clear message when the deployment never clears', () => {
     const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' } })
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after \d+s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
+  })
+
+  t('the timeout remains bounded when the poll interval is zero', () => {
+    const res = sh.run(['DEV'], {
+      env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '2' },
+      timeoutMs: 6_000,
+    })
+    assert.notEqual(res.error, 'ETIMEDOUT', 'the wrapper hung instead of enforcing its deployment wait limit')
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 2s/)
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 
