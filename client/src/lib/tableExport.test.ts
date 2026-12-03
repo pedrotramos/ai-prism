@@ -82,7 +82,7 @@ test('buildXlsx: numbers are numeric cells, text stays text', async () => {
     ['B', '-7', '3%', '05/03/2024', 'n/d'],
   ], { locale: 'pt', sheetName: 'Receita: por/região?' })
   const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(buf)
+  await wb.xlsx.load(Buffer.from(buf) as never)
   const ws = wb.worksheets[0]!
   assert.equal(ws.name, 'Receita_ por_região_')
   assert.deepEqual((ws.getRow(1).values as unknown[]).slice(1), ['Produto', 'Receita', 'Margem', 'Dia', 'Cod'])
