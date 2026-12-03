@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { generateImageStaged } from './tools.ts'
-import { resolveTurnImageModel } from './turn.ts'
+import { resolveTurnImageModel, resolveTurnImageChoice, applyImageFallbackNotice } from './turn.ts'
 import { DEFAULT_IMAGE_MODEL } from './llm.ts'
 
 const req = { email: 'guard@test.invalid', token: 'tok' }
@@ -18,6 +18,47 @@ test('resolveTurnImageModel: a body.imageModel the admin disabled is replaced by
   const deps = { listOverrides: async () => overridesWith(IMG[1]!), getSaved: async () => null }
   assert.equal(await resolveTurnImageModel(req, 'disabled-image-endpoint', deps), IMG[1])
   assert.equal(await resolveTurnImageModel(req, DEFAULT_IMAGE_MODEL, deps), IMG[1], 'a disabled default is not used either')
+})
+
+test('resolveTurnImageChoice: an explicit disabled/unknown imageModel falls back AND reports who replaced whom (display names)', async () => {
+  const deps = { listOverrides: async () => overridesWith(IMG[1]!), getSaved: async () => null }
+  const unknown = await resolveTurnImageChoice(req, 'disabled-image-endpoint', deps)
+  assert.equal(unknown.model, IMG[1])
+  assert.deepEqual(unknown.fallback, { requestedId: 'disabled-image-endpoint', requestedName: 'Disabled Image Endpoint', usedId: IMG[1], usedName: unknown.fallback!.usedName })
+  assert.ok(unknown.fallback!.usedName && unknown.fallback!.usedName !== IMG[1], 'the used model is shown by its display name, not its id')
+  const curated = await resolveTurnImageChoice(req, DEFAULT_IMAGE_MODEL, deps)
+  assert.equal(curated.model, IMG[1])
+  assert.equal(curated.fallback!.requestedName, 'Nano Banana 2', 'a curated model shows its label')
+})
+
+test('resolveTurnImageChoice: no notice when the choice is valid, absent, or nothing can be used', async () => {
+  const both = { listOverrides: async () => overridesWith(...IMG), getSaved: async () => null }
+  assert.equal((await resolveTurnImageChoice(req, IMG[1], both)).fallback, null, 'enabled explicit choice')
+  assert.equal((await resolveTurnImageChoice(req, undefined, both)).fallback, null, 'no explicit choice (the saved/default pick is not a stale picker)')
+  assert.equal((await resolveTurnImageChoice(req, '', both)).fallback, null)
+  const none = { listOverrides: async () => Object.fromEntries(IMG.map((id) => [id, { endpointId: id, enabled: false }])), getSaved: async () => null }
+  assert.deepEqual(await resolveTurnImageChoice(req, 'gone', none), { model: null, fallback: null }, 'no enabled model: tool absent, no "used Y" notice')
+  const broken = { listOverrides: async () => { throw new Error('db down') }, getSaved: async () => null }
+  assert.deepEqual(await resolveTurnImageChoice(req, 'gone', broken), { model: null, fallback: null })
+})
+
+test('applyImageFallbackNotice: emits a notice event and appends a short localized line (pt/en/es), nothing without a fallback', () => {
+  const fb = { requestedId: 'x', requestedName: 'Old Model', usedId: 'y', usedName: 'New Model' }
+  const want: Record<string, string> = {
+    pt: 'ℹ️ O modelo de imagem Old Model não está mais disponível; usei New Model.',
+    en: 'ℹ️ The image model Old Model is no longer available; I used New Model.',
+    es: 'ℹ️ El modelo de imagen Old Model ya no está disponible; usé New Model.',
+  }
+  for (const lang of ['pt', 'en', 'es']) {
+    const sent: any[] = []
+    const out = applyImageFallbackNotice(fb, 'Aqui está.', (e: any) => sent.push(e), lang)
+    assert.equal(out, `Aqui está.\n\n${want[lang]}`, lang)
+    assert.deepEqual(sent, [{ type: 'notice', code: 'image_model_fallback', message: want[lang], requested: { id: 'x', name: 'Old Model' }, used: { id: 'y', name: 'New Model' } }], lang)
+  }
+  const sent: any[] = []
+  assert.equal(applyImageFallbackNotice(null, 'texto', (e: any) => sent.push(e), 'en'), 'texto')
+  assert.equal(applyImageFallbackNotice(fb, '', () => {}, 'en'), want.en, 'an empty answer is just the notice')
+  assert.deepEqual(sent, [])
 })
 
 test('resolveTurnImageModel: saved selection that is now disabled is ignored; enabled requested wins', async () => {

@@ -180,3 +180,14 @@ test('stripNotices removes the inline ⚠️ notices and keeps the answer', () =
   assert.equal(stripNotices('⚠️ boom'), '')
   assert.equal(stripNotices('plain'), 'plain')
 })
+
+test('a notice event shows inline (ℹ️) in the live answer and is not a failure', () => {
+  const x = harness()
+  x.h({ type: 'token', value: 'Aqui está.' })
+  x.h({ type: 'notice', code: 'image_model_fallback', message: 'ℹ️ The image model A is no longer available; I used B.' })
+  x.h.finalize()
+  assert.equal(x.msg.content, 'Aqui está.\n\nℹ️ The image model A is no longer available; I used B.')
+  assert.deepEqual(x.h.streamErrors, [])
+  assert.deepEqual(x.calls.errors, [])
+  assert.equal(detectTurnFailure({ streamErrors: x.h.streamErrors, text: x.msg.content }), null)
+})
