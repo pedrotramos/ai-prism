@@ -57,8 +57,8 @@ const GATE_TABLE: [sql: string, expected: boolean, why: string][] = [
   // QA r2: line terminators the old scanner did not see
   ['SELECT 1 -- comment\r; DELETE FROM t', false, 'QA r2: CR ends a line comment'],
   ['SELECT 1 -- comment\r\n; DELETE FROM t', false, 'CRLF'],
-  ['SELECT 1 -- comment ; DELETE FROM t', false, 'U+2028'],
-  ['SELECT 1 -- comment ; DELETE FROM t', false, 'U+2029'],
+  ['SELECT 1 -- comment\u2028; DELETE FROM t', false, 'U+2028'],
+  ['SELECT 1 -- comment\u2029; DELETE FROM t', false, 'U+2029'],
   ['SELECT 1 -- comment\u0085; DELETE FROM t', false, 'U+0085 NEL'],
   // QA r2: a comment opener inside dollar quoting; no dollar quote is a string for the gate, any `$` outside a string is refused
   ['SELECT $$ /* $$; DELETE FROM t; /* */', false, 'QA r2: comment opener inside dollar quoting'],
