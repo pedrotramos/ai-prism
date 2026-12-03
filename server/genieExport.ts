@@ -254,12 +254,20 @@ export interface ExportServiceDeps {
   now?: () => number
 }
 
+export interface ExportSource {
+  sessionId: string
+  messageId: string
+  callId: string
+}
+
 interface Entry {
   id: string
   email: string
   token: string
   kind: string
   title: string | null
+  /** the chat, message and tool call the export came from: access to THIS source is re-checked on every request (D24: a removed member loses it) */
+  source: ExportSource
   statementId: string
   state: 'running' | 'ready' | 'failed'
   error?: ExportErrorCode
@@ -420,7 +428,7 @@ export function createExportService(deps: ExportServiceDeps = {}) {
   return {
     registry,
 
-    async start({ email, token, ref, title }: { email: string; token: string; ref: GenieResultRef; title: string | null }): Promise<{ exportId: string }> {
+    async start({ email, token, ref, title, source }: { email: string; token: string; ref: GenieResultRef; title: string | null; source: ExportSource }): Promise<{ exportId: string }> {
       sweep()
       if (ref.kind !== 'genie-one' || !isReadOnlySql(ref.sql)) throw new GenieExportError('not_exportable', 409)
       const warehouse = String(env.SQL_WAREHOUSE_ID || '').trim()
@@ -456,7 +464,7 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       if (state === 'FAILED' || state === 'CANCELED' || state === 'CLOSED') throw failure(j, 200)
 
       const entry: Entry = {
-        id: randomBytes(16).toString('hex'), email, token, kind: ref.kind, title, statementId: String(j.statement_id || ''),
+        id: randomBytes(16).toString('hex'), email, token, kind: ref.kind, title, source, statementId: String(j.statement_id || ''),
         state: 'running', startedAt, expiresAt: startedAt + ttlMs, columns: ref.columns, totalChunks: 0, streaming: false, cancelled: false, ac: new AbortController(),
       }
       if (!entry.statementId) throw new GenieExportError('failed', 502)
@@ -469,6 +477,12 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       sweep()
       const e = registry.get(id)
       return e && e.email === email ? e : null
+    },
+
+    /** Drops an export from the registry (its access was revoked); the caller cancels the statement first. */
+    forget(e: Entry): void {
+      e.ac.abort()
+      registry.delete(e.id)
     },
 
     status(e: Entry) {

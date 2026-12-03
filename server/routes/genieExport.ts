@@ -55,28 +55,48 @@ export default function registerGenieExportRoutes(app: Express, deps: GenieExpor
       if (!call.refs.items.length) return res.status(409).json({ error: 'not_exportable' })
       const ref = call.refs.items[item as number]
       if (!ref) return notFound(res)
-      const { exportId } = await service.start({ email, token, ref, title: call.title })
+      const { exportId } = await service.start({ email, token, ref, title: call.title, source: { sessionId: id!, messageId: messageId!, callId } })
       return res.status(202).json({ exportId })
     } catch (e) {
       return refuse(res, e)
     }
   })
 
-  app.get('/api/full-exports/:exportId', authMw, (req: Request, res: Response) => {
-    if (!enabled()) return notFound(res)
-    const e = service.get(authed(req).email, String(req.params.exportId))
-    if (!e) return notFound(res)
-    res.setHeader('Cache-Control', 'no-store')
-    return res.json(service.status(e))
+  // The export id is only a handle: it is bound to the e-mail that started it AND the caller must still be allowed to read its source (the
+  // same query as the start, with her own token). A member removed from the project, or a chat that is gone, gets 404 at once, and the
+  // statement that was running for her is cancelled. DELETE is exempt on purpose: cancelling one's own statement leaks nothing.
+  async function stillAllowed(req: Request, res: Response) {
+    const { email, token } = authed(req)
+    const e = service.get(email, String(req.params.exportId))
+    if (!e) return void notFound(res)
+    const { sessionId, messageId, callId } = e.source
+    const call = await loadCall(email, token, sessionId, messageId, callId)
+    if (!call) {
+      await service.cancel(e, token)
+      service.forget(e)
+      return void notFound(res)
+    }
+    return e
+  }
+
+  app.get('/api/full-exports/:exportId', authMw, async (req: Request, res: Response) => {
+    try {
+      if (!enabled()) return notFound(res)
+      const e = await stillAllowed(req, res)
+      if (!e) return
+      res.setHeader('Cache-Control', 'no-store')
+      return res.json(service.status(e))
+    } catch (e) {
+      return refuse(res, e)
+    }
   })
 
   app.get('/api/full-exports/:exportId/file', authMw, async (req: Request, res: Response) => {
     try {
       if (!enabled()) return notFound(res)
-      const { email, token } = authed(req)
-      const e = service.get(email, String(req.params.exportId))
-      if (!e) return notFound(res)
-      await service.pipeFile(e, token, res)
+      const e = await stillAllowed(req, res)
+      if (!e) return
+      await service.pipeFile(e, authed(req).token, res)
     } catch (e) {
       if (res.headersSent) return res.destroy()
       return refuse(res, e)
