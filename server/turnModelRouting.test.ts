@@ -384,6 +384,25 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     assert.equal(m.model_route.usage, null)
   })
 
+  test('shadow does not wait for the router before committing the answer', async () => {
+    reset('shadow')
+    const hung = hungRouter()
+    const marker = `commit-hung-${RUN}`
+    const realCommit = turn.turnDeps.commitTurnAnswer
+    let commitStartedWhileRouterPending = false
+    turn.turnDeps.commitTurnAnswer = (...args: Loose[]) => {
+      commitStartedWhileRouterPending = !hung.settled
+      return realCommit(...args)
+    }
+    try {
+      const r = await chat({ prompt: `Responda OK ${marker}`, model: FAST })
+      assert.equal(r.status, 200)
+      assert.equal(commitStartedWhileRouterPending, true, 'shadow commit must not await the router timeout')
+    } finally {
+      turn.turnDeps.commitTurnAnswer = realCommit
+    }
+  })
+
   test('mode on + auto with a router that fails falls back to Balanced with no effort field', async () => {
     reset('on')
     routerImpl = async () => new Response('boom', { status: 500 })
