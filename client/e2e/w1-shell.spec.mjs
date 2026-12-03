@@ -135,9 +135,10 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 
-  test(`collapsed rail (${theme}): gateway icon with the same text as tooltip and label; the avatar opens the same menu`, async ({ browser, baseURL }) => {
+  test(`collapsed rail (${theme}): gateway icon with the same text as tooltip and label, no loose Settings or theme button`, async ({ browser, baseURL }) => {
     const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
     await SCREENS.welcome(page, baseURL, ids)
+    await page.mouse.move(900, 400) // a new page starts the pointer at 0,0, over the rail: park it on the content
     const bar = rail(page)
     const mark = bar.getByTestId('sidebar-powered-by')
     await expect(mark).toBeVisible()
@@ -146,15 +147,56 @@ for (const theme of ['light', 'dark']) {
     await expect(bar.getByRole('button', { name: /switch to (light|dark) theme/i })).toHaveCount(0)
     await expect(bar.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0)
     await expect(page.locator('main header').getByRole('button', { name: /settings/i })).toHaveCount(0)
+    await expect(bar.locator('[data-user-menu-rail]')).toHaveAttribute('aria-haspopup', 'menu')
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
 
-    const avatar = bar.locator('[data-user-menu-rail]')
-    await expect(avatar).toHaveAttribute('aria-haspopup', 'menu')
-    await avatar.click()
+  // Pointing at ANY rail control opens the auto-hide peek, and the peek drawer then paints over the rail, so the
+  // rail avatar is never hit by a pointer for long (Playwright's click() retries forever, as CI showed). What the
+  // user reaches under the pointer is the drawer's own account row, which opens the same menu.
+  test(`collapsed rail (${theme}): pointing at the avatar peeks the sidebar and clicking there opens the account menu`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
+    await SCREENS.welcome(page, baseURL, ids)
+    const avatar = rail(page).locator('[data-user-menu-rail]')
+    const box = await avatar.boundingBox()
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await page.mouse.move(at.x, at.y)
+    const panel = sidebar(page)
+    await expect(panel).toBeVisible()
+    await expect.poll(async () => (await panel.boundingBox()).x).toBe(0) // the slide-in has settled
+    await page.mouse.click(at.x, at.y)
     const menu = page.getByRole('menu', { name: 'Account menu' })
     await expect(menu).toBeVisible()
     await expect(menu.getByTestId('user-menu-email')).toHaveText(EMAIL)
     await menu.getByRole('menuitem', { name: 'Settings', exact: true }).click()
     await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+
+  test(`collapsed rail (${theme}): the rail avatar opens the account menu from the keyboard, even while the peek is still hidden`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
+    await SCREENS.welcome(page, baseURL, ids)
+    await page.mouse.move(900, 400)
+    await expect(sidebar(page)).toBeHidden() // parked: no peek before the keyboard acts
+    // Hold the slide-in: with a transition-delay the drawer keeps visibility:hidden for 300 ms after the peek starts
+    // (what the first frame looks like on any machine), so the menu opens INSIDE a hidden drawer. focus() on a
+    // hidden element is a no-op: a one-shot focus call at the first frame leaves focus outside the menu.
+    await page.addStyleTag({ content: '#app-sidebar { transition-delay: 300ms !important; }' })
+    const avatar = rail(page).locator('[data-user-menu-rail]')
+    await avatar.focus() // the rail's onFocus starts the peek
+    await expect(avatar).toBeFocused()
+    await page.keyboard.press('Enter')
+    const menu = page.getByRole('menu', { name: 'Account menu' })
+    const first = menu.getByRole('menuitem', { name: 'Settings', exact: true })
+    // precondition of this scenario: the menu is open while its drawer is still hidden
+    // (a plain DOM read: role locators skip hidden elements and would wait for the drawer to show)
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[role="menu"] [role^="menuitem"]')).visibility)).toBe('hidden')
+    await expect(first).toBeFocused() // once the drawer shows, focus must have followed
+    await expect(menu.getByTestId('user-menu-email')).toHaveText(EMAIL)
+    await page.keyboard.press('Escape') // one level: the menu closes, focus returns to its trigger
+    await expect(menu).toHaveCount(0)
     expect(errors).toEqual([])
     await ctx.close()
   })
