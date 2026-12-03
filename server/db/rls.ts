@@ -98,6 +98,9 @@ export const RLS_0027_TABLES = Object.freeze(['shares', 'share_recipients'])
 // created with its policy by 0028_uc_skill_prefs (SK2): each user's mode per released UC skill. Direct family: own rows only.
 export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
 
+// created with its policy by 0034_user_tour (w1-tour): where each user is in the first-visit tour. Direct family: own rows only.
+export const RLS_0034_TABLES = Object.freeze(['user_tour'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -109,4 +112,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0025_TABLES,
   ...RLS_0027_TABLES,
   ...RLS_0028_TABLES,
+  ...RLS_0034_TABLES,
 ])

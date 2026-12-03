@@ -26,11 +26,11 @@ async function serve(opts: { failWrites?: boolean } = {}) {
   const rows = new Map<string, TourState>()
   const store: TourStore = {
     async read(email) {
-      return rows.get(email) ?? { ...DEFAULT_TOUR }
+      return rows.get(String(email)) ?? { ...DEFAULT_TOUR }
     },
     async write(email, _token, state) {
       if (opts.failWrites) throw new Error('db down')
-      rows.set(email, { ...state })
+      rows.set(String(email), { ...state })
       return { ...state }
     },
   }

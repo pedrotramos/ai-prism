@@ -1,5 +1,5 @@
 // Portuguese (pt-BR) UI catalog — settings: settings shell, personal preferences, MCP connections, skills, deck templates.
-// Namespaces owned by this file: settings.*, personal.*, mcp.*, skills.*, templates.*, memory.*, templateInspector.*.
+// Namespaces owned by this file: settings.*, personal.*, mcp.*, skills.*, templates.*, memory.*, templateInspector.*, tour.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/settings.ts'
 
@@ -383,6 +383,32 @@ const catalog: Record<keyof typeof en, string> = {
   'ucskills.picker.saveFailed': 'Não foi possível salvar as skills deste chat.',
   'ucskills.applied': 'Skill do Unity Catalog aplicada: {names}',
   'ucskills.appliedTitle': '{title} (versão aprovada {sha})',
+  // first-visit product tour (w1-tour) and its Settings row
+  'tour.progress': "Passo {n} de {total}",
+  'tour.next': "Avançar",
+  'tour.back': "Voltar",
+  'tour.skip': "Pular tour",
+  'tour.finish': "Concluir",
+  'tour.newChat.title': "Comece uma nova conversa",
+  'tour.newChat.body': "Toda conversa começa aqui. Seus chats ficam salvos na lista abaixo, prontos para você retomar.",
+  'tour.composer.title': "Peça com as suas palavras",
+  'tour.composer.body': "Escreva o pedido, anexe arquivos, dite por voz ou digite / para ver os comandos.",
+  'tour.modelPicker.title': "Escolha o modelo",
+  'tour.modelPicker.body': "Troque de modelo quando quiser para equilibrar qualidade, velocidade e custo da tarefa.",
+  'tour.artifacts.title': "Apresentações, planilhas e documentos",
+  'tour.artifacts.body': "O que você cria nos estúdios (apresentações, planilhas e documentos) fica guardado aqui, pronto para reabrir e editar.",
+  'tour.projects.title': "Organize com projetos",
+  'tour.projects.body': "Agrupe chats e arquivos por assunto e trabalhe neles junto com outras pessoas.",
+  'tour.share.title': "Compartilhe um chat",
+  'tour.share.body': "Envie um chat para colegas lerem ou trabalharem com você, com o acesso que você escolher.",
+  'tour.account.title': "Configurações e preferências",
+  'tour.account.body': "Abra este menu para ver as Configurações, o tema e o idioma. Você pode refazer este tour em Configurações, em Preferências.",
+  'tour.settings.title': "Tour do produto",
+  'tour.settings.hint': "Um passeio rápido pelas principais áreas do AI Prism. Ele também roda sozinho no seu primeiro acesso.",
+  'tour.settings.redo': "Refazer tour",
+  'tour.settings.status.not_started': "O tour ainda não foi exibido para você.",
+  'tour.settings.status.skipped': "Você pulou o tour. Refaça quando quiser.",
+  'tour.settings.status.completed': "Você concluiu o tour. Refaça quando quiser.",
 }
 
 export default catalog

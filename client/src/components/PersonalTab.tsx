@@ -8,6 +8,7 @@ import tokensCss from '../styles/tokens.css?raw'
 import { Switch } from './SettingsControls.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
 import MemorySection from './MemorySection.tsx'
+import { useTour } from './tour/TourProvider.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -160,6 +161,9 @@ export default function PersonalTab({
   }))
   const selectedImageModel = imageModel || imageModelDefaultId || ''
 
+  const tour = useTour()
+  const tourId = useId()
+
   const THEMES = [
     { id: 'system', label: t('personal.theme.system') },
     { id: 'light', label: t('personal.theme.light') },
@@ -279,6 +283,44 @@ export default function PersonalTab({
             </p>
           </div>
           <Switch checked={notify} onChange={toggleNotify} labelledBy={notifyId} describedBy={`${notifyId}-hint`} />
+        </div>
+      </div>
+
+      {/* the first-visit tour: redo it now, or skip it (and change your mind later) */}
+      <div className="border-t border-[var(--border)] pt-6" data-testid="tour-settings">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="min-w-0">
+            <div id={tourId} className="flex items-center gap-2 text-body font-medium">
+              <Icon.Play size={16} className="text-[var(--muted)] shrink-0" />
+              {t('tour.settings.title')}
+            </div>
+            <p id={`${tourId}-hint`} className="text-label text-[var(--muted)] mt-0.5">
+              {t('tour.settings.hint')}
+            </p>
+            <p role="status" data-testid="tour-status" className="text-label text-[var(--muted)] mt-1">
+              {tour.status ? t(`tour.settings.status.${tour.status}`) : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={tour.skip}
+              disabled={tour.status !== 'not_started'}
+              aria-describedby={`${tourId}-hint`}
+              className="min-h-10 max-md:min-h-11 px-3 rounded-control border border-[var(--border)] text-label font-medium hover:bg-[var(--surface-3)] disabled:opacity-50 disabled:hover:bg-transparent transition-colors duration-fast"
+            >
+              {t('tour.skip')}
+            </button>
+            <button
+              type="button"
+              onClick={tour.start}
+              disabled={tour.status === null}
+              aria-describedby={`${tourId}-hint`}
+              className="min-h-10 max-md:min-h-11 px-3 rounded-control bg-action text-on-action text-label font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              {t('tour.settings.redo')}
+            </button>
+          </div>
         </div>
       </div>
 

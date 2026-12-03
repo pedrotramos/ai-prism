@@ -1,0 +1,269 @@
+// w1-tour (v2-scope item 26): the first-visit product tour. Spotlight + popover on real elements, keyboard and focus trap, "Skip tour"
+// on every step, Esc leaves, the state lives on the server (a second browser does not replay it), Settings redoes / skips it, and a
+// step whose element is not on screen is dropped. /api/tour is served by an in-memory fake shared by every context of a test.
+import { test, expect } from '@playwright/test'
+import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
+
+const { ids } = loadFixtures()
+const sidebar = (page) => page.locator('#app-sidebar')
+
+/** The server's row for ONE user, shared by every browser context that is given it. */
+function fakeTour(initial = { status: 'not_started', step: 0 }, { failRead = false } = {}) {
+  const server = { state: { ...initial }, puts: [], gets: 0 }
+  server.attach = async (ctx) => {
+    await ctx.route('**/api/tour', async (route) => {
+      const req = route.request()
+      if (req.method() === 'PUT') {
+        const body = JSON.parse(req.postData() || '{}')
+        server.puts.push(body)
+        server.state = { status: body.status, step: body.step ?? 0 }
+        return route.fulfill({ json: server.state })
+      }
+      server.gets++
+      if (failRead) return route.fulfill({ status: 500, json: { error: 'internal_error' } })
+      return route.fulfill({ json: server.state })
+    })
+  }
+  return server
+}
+
+async function open(browser, variant, server, { collapsed = false } = {}) {
+  const ctx = await newVariantContext(browser, variant)
+  if (collapsed) await ctx.addInitScript(() => localStorage.setItem('prism-sidebar-collapsed', '1'))
+  await server.attach(ctx)
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  return { ctx, page, errors }
+}
+const popover = (page) => page.getByTestId('tour-popover')
+const title = (page) => popover(page).getByRole('heading')
+
+for (const theme of ['light', 'dark']) {
+  test(`first visit (${theme}): 5-7 steps on real elements, spotlight + popover, keyboard, focus trap, Skip tour on every step`, async ({ browser, baseURL }, info) => {
+    const server = fakeTour()
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, server)
+    await SCREENS.welcome(page, baseURL, ids)
+
+    await expect(popover(page)).toBeVisible()
+    const dialog = page.getByRole('dialog', { name: 'Start a new chat' })
+    await expect(dialog).toHaveAttribute('aria-modal', 'true')
+    await expect(dialog).toHaveAttribute('aria-describedby', /.+/)
+    const progress = await page.getByTestId('tour-progress').innerText()
+    const total = Number(/of (\d+)/.exec(progress)[1])
+    expect(total).toBeGreaterThanOrEqual(5)
+    expect(total).toBeLessThanOrEqual(7)
+    await expect(page.getByTestId('tour-progress')).toHaveText(`Step 1 of ${total}`)
+
+    // the spotlight sits on the real element of the step
+    const spot = page.getByTestId('tour-spotlight')
+    await expect(spot).toBeVisible()
+    const around = async (anchor) => {
+      const [s, e] = await Promise.all([spot.boundingBox(), page.locator(`[data-tour="${anchor}"]:visible`).first().boundingBox()])
+      expect(s.x).toBeLessThanOrEqual(e.x + 1)
+      expect(s.y).toBeLessThanOrEqual(e.y + 1)
+      expect(s.x + s.width).toBeGreaterThanOrEqual(e.x + e.width - 1)
+      expect(s.y + s.height).toBeGreaterThanOrEqual(e.y + e.height - 1)
+    }
+    await around('new-chat')
+    await page.screenshot({ path: info.outputPath(`tour-step1-${theme}.png`) })
+
+    // focus is inside, Tab wraps inside, the page behind is out of reach
+    await expect(page.getByTestId('tour-next')).toBeFocused()
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab')
+      expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="tour-popover"]'))).toBe(true)
+    }
+
+    // walk with ArrowRight / ArrowLeft; Skip tour is there on every step
+    const seen = []
+    for (let i = 1; i <= total; i++) {
+      seen.push(await popover(page).getAttribute('data-tour-step'))
+      await expect(popover(page).getByTestId('tour-skip')).toBeVisible()
+      await expect(popover(page).getByTestId('tour-skip')).toHaveText('Skip tour')
+      if (i === 1) await expect(page.getByTestId('tour-back')).toHaveCount(0)
+      if (i < total) await page.keyboard.press('ArrowRight')
+    }
+    expect(new Set(seen).size).toBe(total)
+    expect(seen).not.toContain('share') // no open chat on the welcome screen: that step is dropped, not shown on nothing
+    await expect(page.getByTestId('tour-next')).toHaveText('Finish')
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByTestId('tour-progress')).toHaveText(`Step ${total - 1} of ${total}`)
+    await page.keyboard.press('ArrowRight')
+
+    // finishing stores completed, once, and closes the tour with focus handed back to the page
+    await page.getByTestId('tour-next').click()
+    await expect(popover(page)).toHaveCount(0)
+    expect(server.state.status).toBe('completed')
+    expect(server.puts.filter((p) => p.status === 'completed')).toHaveLength(1)
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+}
+
+test('skipping mid-way stores skipped; a reload and a second browser never replay it', async ({ browser, baseURL }) => {
+  const server = fakeTour()
+  const a = await open(browser, { theme: 'light', mobile: false }, server)
+  await SCREENS.welcome(a.page, baseURL, ids)
+  await expect(popover(a.page)).toBeVisible()
+  await a.page.keyboard.press('ArrowRight')
+  await a.page.keyboard.press('ArrowRight')
+  await a.page.getByTestId('tour-skip').click()
+  await expect(popover(a.page)).toHaveCount(0)
+  expect(server.state).toEqual({ status: 'skipped', step: 2 })
+
+  await a.page.reload()
+  await a.page.locator('textarea').first().waitFor()
+  await a.page.waitForTimeout(800)
+  await expect(popover(a.page)).toHaveCount(0)
+
+  const b = await open(browser, { theme: 'dark', mobile: false }, server) // "another browser", same user
+  await SCREENS.welcome(b.page, baseURL, ids)
+  await b.page.waitForTimeout(800)
+  await expect(popover(b.page)).toHaveCount(0)
+  expect(server.puts).toHaveLength(1) // nothing but the one skip was ever written
+  await a.ctx.close()
+  await b.ctx.close()
+})
+
+test('Esc leaves the tour mid-way (stored as skipped) and focus returns to the page', async ({ browser, baseURL }) => {
+  const server = fakeTour()
+  const { ctx, page } = await open(browser, { theme: 'light', mobile: false }, server)
+  await SCREENS.welcome(page, baseURL, ids)
+  await expect(popover(page)).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Escape')
+  await expect(popover(page)).toHaveCount(0)
+  await expect(page.getByTestId('tour-root')).toHaveCount(0)
+  expect(server.state).toEqual({ status: 'skipped', step: 1 })
+  expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="tour-popover"]') === null)).toBe(true)
+  await ctx.close()
+})
+
+test('a user who already finished it does not get it again; a failed read never starts it', async ({ browser, baseURL }) => {
+  for (const server of [fakeTour({ status: 'completed', step: 5 }), fakeTour({ status: 'not_started', step: 0 }, { failRead: true })]) {
+    const { ctx, page } = await open(browser, { theme: 'light', mobile: false }, server)
+    await SCREENS.welcome(page, baseURL, ids)
+    await page.waitForTimeout(800)
+    await expect(popover(page)).toHaveCount(0)
+    await ctx.close()
+  }
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`Settings (${theme}): Redo tour starts it now, Skip tour marks it skipped and you can change your mind`, async ({ browser, baseURL }, info) => {
+    const server = fakeTour({ status: 'skipped', step: 3 })
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, server)
+    await SCREENS.welcome(page, baseURL, ids)
+    await page.waitForTimeout(500)
+    await expect(popover(page)).toHaveCount(0)
+
+    await sidebar(page).locator('[data-user-menu-trigger]').click()
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+    const section = page.getByTestId('tour-settings')
+    await expect(section).toBeVisible()
+    await expect(section.getByTestId('tour-status')).toHaveText('You skipped the tour. Redo it whenever you like.')
+    await expect(section.getByRole('button', { name: 'Skip tour' })).toBeDisabled() // already skipped
+    await section.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: info.outputPath(`tour-settings-${theme}.png`) })
+
+    await section.getByRole('button', { name: 'Redo tour' }).click()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0) // Settings closes, the tour runs over the app
+    await expect(popover(page)).toBeVisible()
+    await expect(page.getByTestId('tour-progress')).toContainText('Step 1 of')
+    expect(server.puts[0]).toEqual({ status: 'not_started', step: 0 })
+
+    // leaving it again, then Settings reads skipped; regretting is one more click
+    await page.getByTestId('tour-skip').click()
+    expect(server.state.status).toBe('skipped')
+
+    // from "not started" Settings can skip it without ever seeing it
+    server.state = { status: 'not_started', step: 0 }
+    await page.reload()
+    await page.locator('textarea').first().waitFor()
+    await expect(popover(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await sidebar(page).locator('[data-user-menu-trigger]').click()
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+    await expect(page.getByTestId('tour-settings').getByTestId('tour-status')).toHaveText('You skipped the tour. Redo it whenever you like.')
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+}
+
+test('Settings: Skip tour on a tour that never got to start stores skipped; Redo tour then still works (regret)', async ({ browser, baseURL }) => {
+  // only the account anchor is on screen, so the automatic start (needs 2 steps) leaves the state at not_started
+  const server = fakeTour()
+  const { ctx, page, errors } = await open(browser, { theme: 'light', mobile: false }, server)
+  await page.addInitScript(() => {
+    const css = document.createElement('style')
+    css.textContent = '[data-tour]:not([data-tour="account"]){visibility:hidden !important}'
+    document.addEventListener('DOMContentLoaded', () => document.head.appendChild(css))
+  })
+  await page.goto(`${baseURL}/#/chat`)
+  await sidebar(page).locator('[data-user-menu-trigger]').waitFor()
+  await page.waitForTimeout(4600) // past the 4 s the tour waits for the page
+  await expect(popover(page)).toHaveCount(0)
+  expect(server.puts).toHaveLength(0)
+
+  await sidebar(page).locator('[data-user-menu-trigger]').click()
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+  const section = page.getByTestId('tour-settings')
+  await expect(section.getByTestId('tour-status')).toHaveText('The tour has not been shown to you yet.')
+  await section.getByRole('button', { name: 'Skip tour' }).click()
+  expect(server.state.status).toBe('skipped')
+  await expect(section.getByTestId('tour-status')).toHaveText('You skipped the tour. Redo it whenever you like.')
+  await expect(section.getByRole('button', { name: 'Skip tour' })).toBeDisabled()
+
+  // changing your mind: Redo tour starts it now
+  await section.getByRole('button', { name: 'Redo tour' }).click()
+  await expect(popover(page)).toBeVisible()
+  expect(server.puts.map((p) => p.status)).toEqual(['skipped', 'not_started'])
+  await page.keyboard.press('Escape')
+  await expect(popover(page)).toHaveCount(0)
+  expect(server.state.status).toBe('skipped')
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('phone width: steps anchored in the closed drawer are dropped; every step shown has its element on screen', async ({ browser, baseURL }, info) => {
+  const server = fakeTour()
+  const { ctx, page, errors } = await open(browser, { theme: 'light', mobile: true }, server)
+  await SCREENS.welcome(page, baseURL, ids)
+  await expect(popover(page)).toBeVisible()
+  const total = Number(/of (\d+)/.exec(await page.getByTestId('tour-progress').innerText())[1])
+  expect(total).toBeGreaterThanOrEqual(1)
+  expect(total).toBeLessThan(7)
+  const vp = page.viewportSize()
+  for (let i = 0; i < total; i++) {
+    const step = await popover(page).getAttribute('data-tour-step')
+    expect(['newChat', 'projects', 'artifacts', 'account', 'share']).not.toContain(step) // drawer-only steps
+    const box = await page.getByTestId('tour-spotlight').boundingBox()
+    expect(box.x + box.width).toBeGreaterThan(0)
+    expect(box.x).toBeLessThan(vp.width)
+    const pb = await popover(page).boundingBox()
+    expect(pb.x).toBeGreaterThanOrEqual(0)
+    expect(pb.x + pb.width).toBeLessThanOrEqual(vp.width + 1)
+    expect(pb.y).toBeGreaterThanOrEqual(0)
+    expect(pb.y + pb.height).toBeLessThanOrEqual(vp.height + 1)
+    if (i === 0) await page.screenshot({ path: info.outputPath('tour-mobile.png') })
+    await page.getByTestId('tour-next').click()
+  }
+  await expect(popover(page)).toHaveCount(0)
+  expect(server.state.status).toBe('completed')
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('collapsed sidebar: the rail carries the sidebar steps, no step points at the hidden expanded sidebar', async ({ browser, baseURL }) => {
+  const server = fakeTour()
+  const { ctx, page } = await open(browser, { theme: 'light', mobile: false }, server, { collapsed: true })
+  await SCREENS.welcome(page, baseURL, ids)
+  await expect(popover(page)).toBeVisible()
+  const spot = page.getByTestId('tour-spotlight')
+  const rail = page.locator('aside').filter({ has: page.getByRole('button', { name: 'Expand sidebar' }) })
+  const railBox = await rail.boundingBox()
+  const first = await spot.boundingBox()
+  expect(first.x).toBeLessThan(railBox.x + railBox.width + 8) // step 1 (new chat) is the rail's button
+  await ctx.close()
+})

@@ -127,6 +127,7 @@ const EXPECTED_ROUTES = [
   'GET /api/tools/mcp/external/search [auth,<anonymous>]',
   'GET /api/tools/search [auth,<anonymous>]',
   'GET /api/tools/vector-search/search [auth,<anonymous>]',
+  'GET /api/tour [auth,<anonymous>]',
   'GET /api/usage/summary [auth,<anonymous>]',
   'PATCH /api/agents/:id [auth,<anonymous>]',
   'PATCH /api/deck-templates/:id [auth,<anonymous>]',
@@ -198,6 +199,7 @@ const EXPECTED_ROUTES = [
   'PUT /api/image-models/selected [auth,<anonymous>]',
   'PUT /api/skills/:id [auth,<anonymous>]',
   'PUT /api/skills/uc/:id/mode [auth,<anonymous>]',
+  'PUT /api/tour [auth,<anonymous>]',
 ]
 
 test('route table: same routes with the same middleware chain', () => {
