@@ -16,6 +16,7 @@ import {
   insertOwnedSpreadsheet,
   insertOwnedToolCalls,
   setOwnedGenieConversation,
+  setOwnedMessageModelRoute,
   setOwnedSkillEmbedding,
   updateOwnedChartCandidates,
   upsertOwnedMessageEmbedding,
@@ -631,6 +632,11 @@ export async function addMessage(userEmail: Ident, userToken: Ident, msg: Parame
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedMessage(c, userEmail, msg))
 }
 
+/** The routing record of a message the caller owns, written after its commit (a shadow router that answered late). */
+export async function setMessageModelRoute(userEmail: Ident, userToken: Ident, messageId: Id, route: unknown): Promise<number> {
+  return withTx(userEmail, userToken, (c: DbClient) => setOwnedMessageModelRoute(c, userEmail, messageId, route))
+}
+
 // Raw row lookup for a single message — used by the edit endpoint to verify
 // role/ownership and to carry over the variant_group + attachment tail.
 export async function getMessageRaw(userEmail: Ident, userToken: Ident, messageId: Id) {
@@ -793,7 +799,8 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     sources: x.sources || null,
     uc_skills: x.uc_skills || null,
     // the smart-routing record of the answer (0037); null for a message without one
-    model_route: x.model_route || null,
+    // owner-only: the routing record is the owner's disclosure; a live-share viewer or a project member reads the answer, not how it was routed
+    model_route: x.session_owner === userEmail ? x.model_route || null : null,
     sent_by: x.sent_by ?? null,
     // what the ledger priced this answer at (NUMERIC arrives as a string); null = no stored figure (older message, unpriced model)
     cost_usd: x.cost_usd != null ? Number(x.cost_usd) : null,

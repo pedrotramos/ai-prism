@@ -160,6 +160,19 @@ export async function activateOwnedVariantGroup(client: Queryable, userEmail: un
   return result.rowCount || 0
 }
 
+/**
+ * Stores the routing record of a message the caller OWNS (0037), once: the record of a shadow turn whose router answered after the
+ * answer committed. Only the session owner's own message, and only while it has no record. Returns how many rows changed.
+ */
+export async function setOwnedMessageModelRoute(client: Queryable, userEmail: unknown, messageId: unknown, route: unknown): Promise<number> {
+  const result = await client.query(
+    `UPDATE chat_messages AS m SET model_route = $3::jsonb
+      WHERE m.id = $1 AND m.model_route IS NULL AND EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = m.session_id AND ${ownSessionSql('os', '$2')})`,
+    [messageId, userEmail, JSON.stringify(route)]
+  )
+  return result.rowCount || 0
+}
+
 /** Grava o embedding de uma skill: globais (escritas só por admin na rota) ou as do próprio usuário. */
 export async function setOwnedSkillEmbedding(client: Queryable, userEmail: unknown, id: unknown, vector: unknown): Promise<number> {
   const result = await client.query(

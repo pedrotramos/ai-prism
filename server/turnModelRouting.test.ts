@@ -377,18 +377,61 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     assert.equal(r.status, 200)
     // the cap ended it: a timeout, never applied
     const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
-    const m = await lastAssistant(sessionId)
+    // the record is written after the commit, once the router's own cap ended it
+    const m: Loose = await waitFor(async () => {
+      const x = await lastAssistant(sessionId)
+      return x?.model_route ? x : null
+    })
+    assert.ok(m, 'the late record is stored')
     assert.equal(m.model, FAST)
     assert.equal(m.model_route.router.status, 'timeout')
     assert.equal(m.model_route.applied, false)
     assert.equal(m.model_route.usage, null)
   })
 
+  test('shadow, router answers after the commit: the record is stored onto the message and its ledger row follows', async () => {
+    reset('shadow')
+    const hung = hungRouter()
+    const marker = `late-${RUN}`
+    const turnP = chat({ prompt: `Responda OK ${marker}`, model: FAST })
+    await waitFor(() => routerCalls.length >= 1)
+    const r = await turnP // the answer committed while the router was still pending
+    assert.equal(r.status, 200)
+    assert.equal(hung.settled, false, 'the router had not answered at commit')
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const before = await lastAssistant(sessionId)
+    assert.equal(before.model_route, null, 'saved without a record: nothing waited for it')
+    assert.equal((await routeRows(sessionId)).length, 0, 'no ledger row without a record')
+    hung.release()
+    const m: Loose = await waitFor(async () => {
+      const x = await lastAssistant(sessionId)
+      return x?.model_route ? x : null
+    })
+    assert.ok(m, 'the record arrives after the fact')
+    assert.equal(m.model_route.router.status, 'ok')
+    assert.equal(m.model_route.applied, false)
+    assert.equal(m.model_route.decision.tier, 'fast')
+    assert.equal(m.model, FAST, 'the model that answered is untouched')
+    assert.ok(await waitFor(async () => (await routeRows(sessionId)).length === 1), 'one ledger row, with the record')
+  })
+
+  test('shadow, router already answered at commit: the record is saved with the answer and the ledger row is buffered with the turn', async () => {
+    reset('shadow')
+    routerImpl = async () => verdict('balanced', 'low')
+    const r = await chat({ prompt: `Responda OK early-${RUN}`, model: FAST })
+    assert.equal(r.status, 200)
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const m = await lastAssistant(sessionId)
+    assert.equal(m.model_route.router.status, 'ok', 'present on the first read')
+    assert.equal(m.model_route.decision.tier, 'balanced')
+    assert.ok(await waitFor(async () => (await routeRows(sessionId)).length === 1))
+  })
+
   test('shadow does not wait for the router before committing the answer', async () => {
     reset('shadow')
     const hung = hungRouter()
     const marker = `commit-hung-${RUN}`
-    const realCommit = turn.turnDeps.commitTurnAnswer
+    const realCommit: Loose = turn.turnDeps.commitTurnAnswer
     let commitStartedWhileRouterPending = false
     turn.turnDeps.commitTurnAnswer = (...args: Loose[]) => {
       commitStartedWhileRouterPending = !hung.settled

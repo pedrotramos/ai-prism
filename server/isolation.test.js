@@ -508,3 +508,14 @@ test('model_route: o registro de roteamento da Ana volta só para ela; a outra u
   await db.addMessage(B, 'token-b', { sessionId: bS, role: 'assistant', content: 'resposta do B', model: 'm1' })
   assert.ok(!JSON.stringify(await db.listMessages(B, 'token-b', bS)).includes(`roteado-${stamp}`))
 })
+
+test('model_route (gravacao tardia): so a dona grava o registro de uma mensagem dela, uma vez; a outra usuaria nao grava nem sobrescreve', { skip }, async () => {
+  const rec = { v: 1, mode: 'shadow', applied: false, tag: `tardio-${stamp}` }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'sem registro', model: 'm1' })
+  assert.equal(await db.setMessageModelRoute(B, 'token-b', m.id, rec), 0, 'B nao grava na mensagem de A')
+  assert.equal((await q(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id]))[0].model_route, null)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, rec), 1, 'A grava na propria')
+  assert.deepEqual((await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id)).model_route, rec)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, { ...rec, tag: 'outro' }), 0, 'uma vez so: nao sobrescreve')
+  assert.equal((await q(`SELECT model_route->>'tag' AS t FROM chat_messages WHERE id = $1`, [m.id]))[0].t, rec.tag)
+})

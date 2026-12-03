@@ -21,6 +21,7 @@ import {
   listModelOverrides,
   getToolPolicy,
   insertCompaction,
+  setMessageModelRoute,
 } from './db.ts'
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
@@ -1409,7 +1410,12 @@ async function beginRouting({ req, opts, route, userText, history, imageCount, s
     if (mode === 'off') return null
     const auto = opts.auto === true
     const call = mode === 'shadow' || auto ? startModelRoute(req.token, routerInputOf(userText, history, imageCount), signal) : null
-    return { mode, route, policy, auto, call, settled: null, decision: null, applied: false, reported: false }
+    const routing: TurnRouting = { mode, route, policy, auto, call, settled: null, decision: null, applied: false, reported: false }
+    // note the answer the moment it lands, so the commit can ask "is it here yet?" without ever waiting for it
+    void call?.answer.then((v) => {
+      routing.settled ??= v
+    })
+    return routing
   } catch {
     return null
   }
@@ -1654,13 +1660,12 @@ function routeOf(req: Loose): string {
 }
 
 /**
- * The turn's routing record (persisted as chat_messages.model_route) and its telemetry event, built once the answer is ready. A shadow
- * turn settles the router here (long since resolved: its own cap is 1 s from t0) and decides what it WOULD have done; an applied
- * turn already decided. The ledger row is reported here for a turn that did not apply the verdict (an applied one reported it at the
- * decision). The event and the record carry decision metadata only, never the message text or the answer.
+ * The turn's routing record (persisted as chat_messages.model_route) and its telemetry event, for an answer the router has already
+ * given: an applied turn decided earlier; a shadow turn decides here what it WOULD have done. Pure of waiting: the caller passes the
+ * settled answer (finishTurn never awaits a shadow router), and the ledger row is the caller's (it must follow the record). The event
+ * and the record carry decision metadata only, never the message text or the answer.
  */
-async function routingRecord(r: TurnRouting, ctx: Loose): Promise<ModelRouteRecord> {
-  const settled = await settleRouting(r)
+async function routingRecord(r: TurnRouting, ctx: Loose, settled: { status: RouterStatus; answer: RouterAnswer | null }): Promise<ModelRouteRecord> {
   if (!r.decision && r.call) {
     r.decision = decideRoute({
       answer: settled.answer,
@@ -1671,7 +1676,6 @@ async function routingRecord(r: TurnRouting, ctx: Loose): Promise<ModelRouteReco
       defaultModel: resolveModelId(undefined),
     })
   }
-  reportRouterUsage(r)
   const answer = settled.answer
   emitModelRouterEvent(
     modelRouterEvent({ mode: r.mode, route: r.route, status: settled.status, ms: answer?.ms ?? null, answer, decision: r.decision, applied: r.applied, explicitModel: !r.auto })
@@ -1686,6 +1690,23 @@ async function routingRecord(r: TurnRouting, ctx: Loose): Promise<ModelRouteReco
     router: { endpoint: r.call ? routerEndpoint() : null, status: settled.status, ms: answer?.ms ?? null },
     usage: answer?.usage ? { prompt_tokens: answer.usage.input_tokens, completion_tokens: answer.usage.output_tokens } : null,
   }
+}
+
+/**
+ * A shadow router that had not answered when the answer committed: the answer is saved without a record, and when the router
+ * settles (its own 1 s cap) the record is written onto the committed message, owner-scoped, off the turn path. The ledger row
+ * follows the record: it is reported only once the record is stored. A failure is logged and costs only the disclosure.
+ */
+function recordRouteLater(r: TurnRouting, ctx: Loose, messageId: unknown): void {
+  void (async () => {
+    try {
+      const record = await routingRecord(r, ctx, await settleRouting(r))
+      const stored = await setMessageModelRoute(ctx.req.email, ctx.req.token, messageId, record)
+      if (stored) reportRouterUsage(r)
+    } catch (e: Loose) {
+      logger.warn('model route record failed', { request_id: String(ctx.req?.id || ''), err: e })
+    }
+  })()
 }
 
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
@@ -1748,7 +1769,11 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   finalContent = applyStoppedEarlyNotice(stoppedEarly, finalContent, send, lang)
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
   finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
-  const modelRoute = routing ? await routingRecord(routing, ctx) : null
+  // a router that has answered by now is recorded with the answer (and its ledger row buffered with the turn); one still pending
+  // (shadow only, an applied decision already waited) is never waited for: recordRouteLater writes it after the commit
+  const routeSettled = routing ? (routing.settled ?? (routing.call ? null : await settleRouting(routing))) : null
+  const modelRoute = routing && routeSettled ? await routingRecord(routing, ctx, routeSettled) : null
+  if (routing && routeSettled) reportRouterUsage(routing)
   // The commit point: the answer (chart candidates, artifact rows, the assistant
   // message, its tool trace) is ONE transaction (server/db/turnCommit.js) whose
   // last step before COMMIT is the cancel check. A cancel before the commit
@@ -1806,6 +1831,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   if (!written.committed) return dropImageFiles(), nothing
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
+  if (routing && !routeSettled) recordRouteLater(routing, ctx, assistantMsg.id)
   blocks = assistantMsg.blocks
   // the turn's usage rows, with the answer they paid for (usage.js bufferTurnUsage);
   // after the commit resolved, never inside it (the callback may rerun, the ledger

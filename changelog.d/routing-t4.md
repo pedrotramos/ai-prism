@@ -12,9 +12,13 @@
   só DDL e idempotente; sem tabela nem política novas). `GET /api/sessions/:id/messages` devolve `model_route`
   (modo, rota, `applied`, decisão, status e latência do roteador, tokens). O custo da chamada entra no razão como o
   tipo `model_route` (como `intent_openjev`), descartado se o turno é cancelado, e o `backfill-usage` o inclui. O
-  evento `model_router` e o registro não levam o texto da mensagem nem da resposta.
+  evento `model_router` e o registro não levam o texto da mensagem nem da resposta. O commit da resposta nunca
+  espera o roteador em sombra: se ele já respondeu, o registro vai junto; senão é gravado na mensagem logo depois
+  (só pela dona, uma vez), e a linha do razão só é escrita com o registro. `model_route` é devolvido apenas à dona
+  da conversa, nunca a quem lê por compartilhamento ao vivo nem a membros de projeto.
 
 ### Changed
 
 - O isolamento entre usuários ganha o caso `model_route` (a outra usuária não lê o registro): `isolation.test.js`
-  passa a ter 21 casos e o CI espera `--expect server/isolation.test.js=21`.
+  passa a ter 22 casos (inclui a gravação tardia só pela dona) e o CI espera `--expect server/isolation.test.js=22`; o
+  caso do leitor por compartilhamento ao vivo está em `isolation.live.test.js`.
