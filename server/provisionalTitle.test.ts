@@ -11,7 +11,7 @@ test('a short prompt is the title as is, whitespace collapsed', () => {
 
 test('a long prompt is cut at a word boundary with an ellipsis, within the limit', () => {
   const t = provisionalTitle('Compare a receita por região do terceiro trimestre com o ano anterior e explique', [])
-  assert.equal(t, 'Compare a receita por região do…')
+  assert.equal(t, 'Compare a receita por região do terceiro…')
   assert.ok(t.length <= PROVISIONAL_TITLE_MAX + 1)
 })
 

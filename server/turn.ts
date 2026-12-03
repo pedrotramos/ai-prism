@@ -5,6 +5,7 @@
 // artifact persistence. Per-turn post-processing must run on all three routes:
 // it lives once in prepareTurn/finishTurn, and a per-session lock
 // (server/turnLock.js) lets only one turn run per session at a time.
+import { provisionalTitle } from './provisionalTitle.ts'
 import {
   createSession,
   getSession,
@@ -1912,7 +1913,7 @@ export default function registerTurnRoutes(app: Loose) {
           sessionId = await createSession(
             req.email,
             req.token,
-            'Nova conversa',
+            provisionalTitle(prompt, attachNames), // the sidebar entry's title until generateTitle() replaces it
             model,
             systemPrompt,
             enabledToolRefs,
@@ -1953,7 +1954,8 @@ export default function registerTurnRoutes(app: Loose) {
       if (!wrote.committed || cancel.gone) return
 
       // request_id: the x-request-id of this response, to find the turn's logs and trace
-      send({ type: 'meta', sessionId: String(sessionId), isNew, request_id: String(req.id || '') })
+      // title: a new chat's provisional one, so the client lists it before the first token
+      send({ type: 'meta', sessionId: String(sessionId), isNew, ...(isNew ? { title: provisionalTitle(prompt, attachNames) } : {}), request_id: String(req.id || '') })
 
       // now resolve everything needed to build the conversation, concurrently:
       // the just-written history plus the chart candidates started above

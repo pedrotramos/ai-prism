@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isMissingConversation, routeLeavesChat, shouldRecordConfirmedStyle, withSessionPrompt } from './useSessions.ts'
+import { isMissingConversation, routeLeavesChat, shouldRecordConfirmedStyle, withNewSession, withSessionPrompt } from './useSessions.ts'
 
 const sessions = [{ id: '24' }, { id: '25' }]
 
@@ -65,12 +65,12 @@ test('routeLeavesChat: another conversation or a new chat leaves the chat; the s
   assert.equal(routeLeavesChat({ view: 'projects', projectId: '3' }, '25'), false)
 })
 
-test('withNewSession puts the new chat first, once, and never reorders or duplicates on a repeat', async () => {
-  const { withNewSession } = await import('./useSessions.ts')
-  const a = withNewSession([{ id: '1', title: 'Old' }], { id: '2', title: 'Compare a receita…', model: 'm' })
+test('withNewSession puts the new chat first, once, and never reorders or duplicates on a repeat', () => {
+  type Row = { id: string | number; title?: string; model?: string }
+  const a: Row[] = withNewSession<Row>([{ id: '1', title: 'Old' }], { id: '2', title: 'Compare a receita…', model: 'm' })
   assert.deepEqual(a.map((s) => s.id), ['2', '1'])
-  assert.equal(a[0].title, 'Compare a receita…')
-  const b = withNewSession(a, { id: 2, title: 'again' })
+  assert.equal(a[0]?.title, 'Compare a receita…')
+  const b = withNewSession<Row>(a, { id: 2, title: 'again' })
   assert.deepEqual(b.map((s) => s.id), ['2', '1'])
-  assert.equal(b[0].title, 'Compare a receita…', 'an entry already there is left untouched')
+  assert.equal(b[0]?.title, 'Compare a receita…', 'an entry already there is left untouched')
 })

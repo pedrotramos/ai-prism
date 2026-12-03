@@ -101,6 +101,14 @@ export function isMissingConversation({ id, sessions = [], messages = [], error 
 }
 
 /**
+ * The list with a just-created chat in front (item 25: the entry shows up before the first token, under its
+ * provisional title). A chat already listed is left untouched, so a repeat never duplicates or reorders.
+ */
+export function withNewSession<T extends { id: Id }>(list: T[], row: T): T[] {
+  return list.some((x) => String(x.id) === String(row.id)) ? list : [row, ...list]
+}
+
+/**
  * The sessions snapshot with a confirmed response style written into the row of that chat. loadSession() reads
  * the prompt from this snapshot, so without it, leaving a chat and opening it again shows what the list held at
  * boot (Default) instead of the style the server accepted. Rows keep their identity; an unknown id changes nothing.
