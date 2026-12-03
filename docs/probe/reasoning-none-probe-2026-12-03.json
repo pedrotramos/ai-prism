@@ -1,32 +1,41 @@
 {
-  "probedAt": "2026-12-03T05:47:24.990Z",
-  "calls": 69,
-  "listPriceSpendUsd": 0.1156,
+  "probedAt": "2026-12-03T06:57:00.107Z",
+  "calls": 74,
+  "listPriceSpendUsd": 0.0832,
   "rows": [
     {
       "model": "databricks-claude-sonnet-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 173,
+        "completion_tokens": 112,
         "prompt_tokens": 35,
-        "total_tokens": 208,
+        "total_tokens": 147,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.0018,
+      "costUsd": 0.00119,
       "error": null
     },
     {
       "model": "databricks-claude-sonnet-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
-      "level": "none",
+      "level": "effort-none",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "none"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -40,6 +49,11 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "thinking-disabled",
+      "sent": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -52,19 +66,51 @@
       "model": "databricks-claude-sonnet-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
-      "level": "low",
+      "level": "between-tools",
+      "sent": {
+        "thinking": {
+          "type": "between_tools"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 199,
-        "prompt_tokens": 35,
-        "total_tokens": 234,
+        "completion_tokens": 90,
+        "prompt_tokens": 33,
+        "total_tokens": 123,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": false,
-      "costUsd": 0.00206,
+      "costUsd": 0.000966,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "low",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 208,
+        "prompt_tokens": 35,
+        "total_tokens": 243,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.00215,
       "error": null
     },
     {
@@ -72,6 +118,14 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "invalid",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "__invalid__"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -85,25 +139,34 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 386,
+        "completion_tokens": 477,
         "prompt_tokens": 35,
-        "total_tokens": 421,
+        "total_tokens": 512,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.00786,
+      "costUsd": 0.00968,
       "error": null
     },
     {
       "model": "databricks-claude-opus-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
-      "level": "none",
+      "level": "effort-none",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "none"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -117,6 +180,11 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "thinking-disabled",
+      "sent": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -129,19 +197,45 @@
       "model": "databricks-claude-opus-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
+      "level": "between-tools",
+      "sent": {
+        "thinking": {
+          "type": "between_tools"
+        }
+      },
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.between_tools\\\\\\\" is not supported for this model.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
       "level": "low",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 87,
+        "completion_tokens": 299,
         "prompt_tokens": 35,
-        "total_tokens": 122,
+        "total_tokens": 334,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.00188,
+      "costUsd": 0.00612,
       "error": null
     },
     {
@@ -149,6 +243,14 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "invalid",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "__invalid__"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -162,25 +264,34 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 154,
+        "completion_tokens": 592,
         "prompt_tokens": 35,
-        "total_tokens": 189,
+        "total_tokens": 627,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.0000805,
+      "costUsd": 0.0002995,
       "error": null
     },
     {
       "model": "databricks-claude-haiku-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
-      "level": "none",
+      "level": "effort-none",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "none"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -194,6 +305,11 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "thinking-disabled",
+      "sent": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -212,19 +328,45 @@
       "model": "databricks-claude-haiku-5-5",
       "provider": "Anthropic",
       "shape": "anthropic",
+      "level": "between-tools",
+      "sent": {
+        "thinking": {
+          "type": "between_tools"
+        }
+      },
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.between_tools\\\\\\\" is not supported for this model.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
       "level": "low",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 590,
+        "completion_tokens": 240,
         "prompt_tokens": 35,
-        "total_tokens": 625,
+        "total_tokens": 275,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.0002985,
+      "costUsd": 0.0001235,
       "error": null
     },
     {
@@ -232,6 +374,14 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "invalid",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "__invalid__"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -245,6 +395,7 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
@@ -273,6 +424,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -286,6 +440,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -299,6 +456,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -312,27 +472,28 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 27,
-        "completion_tokens": 227,
-        "total_tokens": 254,
+        "completion_tokens": 251,
+        "total_tokens": 278,
         "prompt_tokens_details": {
           "cached_tokens": 0,
           "cache_write_tokens": 0,
           "audio_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 217,
+          "reasoning_tokens": 241,
           "audio_tokens": 0,
           "accepted_prediction_tokens": 0,
           "rejected_prediction_tokens": 0
         }
       },
-      "reasoningTokens": 217,
+      "reasoningTokens": 241,
       "hasReasoning": false,
-      "costUsd": 0.001162,
+      "costUsd": 0.001282,
       "error": null
     },
     {
@@ -340,6 +501,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -368,6 +532,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -381,6 +548,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -394,27 +564,28 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 27,
-        "completion_tokens": 201,
-        "total_tokens": 228,
+        "completion_tokens": 204,
+        "total_tokens": 231,
         "prompt_tokens_details": {
           "cached_tokens": 0,
           "cache_write_tokens": 0,
           "audio_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 191,
+          "reasoning_tokens": 194,
           "audio_tokens": 0,
           "accepted_prediction_tokens": 0,
           "rejected_prediction_tokens": 0
         }
       },
-      "reasoningTokens": 191,
+      "reasoningTokens": 194,
       "hasReasoning": false,
-      "costUsd": 0.0001032,
+      "costUsd": 0.0001047,
       "error": null
     },
     {
@@ -422,6 +593,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -450,6 +624,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -463,6 +640,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -476,27 +656,28 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 27,
-        "completion_tokens": 64,
-        "total_tokens": 91,
+        "completion_tokens": 70,
+        "total_tokens": 97,
         "prompt_tokens_details": {
           "cached_tokens": 0,
           "cache_write_tokens": 0,
           "audio_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 54,
+          "reasoning_tokens": 60,
           "audio_tokens": 0,
           "accepted_prediction_tokens": 0,
           "rejected_prediction_tokens": 0
         }
       },
-      "reasoningTokens": 54,
+      "reasoningTokens": 60,
       "hasReasoning": false,
-      "costUsd": 0.00347,
+      "costUsd": 0.00377,
       "error": null
     },
     {
@@ -504,6 +685,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -517,6 +701,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -530,6 +717,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -543,13 +733,14 @@
       "provider": "Google",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 25,
         "completion_tokens": 2,
-        "total_tokens": 289,
-        "reasoning_tokens": 262
+        "total_tokens": 273,
+        "reasoning_tokens": 246
       },
       "reasoningTokens": null,
       "hasReasoning": false,
@@ -561,6 +752,9 @@
       "provider": "Google",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -574,6 +768,9 @@
       "provider": "Google",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -587,6 +784,9 @@
       "provider": "Google",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -600,24 +800,25 @@
       "provider": "Moonshot AI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
-        "completion_tokens": 1024,
+        "completion_tokens": 119,
         "prompt_tokens": 109,
-        "total_tokens": 1133,
+        "total_tokens": 228,
         "cache_read_input_tokens": 0,
-        "reasoning_tokens": 1028,
+        "reasoning_tokens": 108,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 1028
+          "reasoning_tokens": 108
         }
       },
-      "reasoningTokens": 1028,
+      "reasoningTokens": 108,
       "hasReasoning": true,
-      "costUsd": 0.015687,
+      "costUsd": 0.002112,
       "error": null
     },
     {
@@ -625,6 +826,9 @@
       "provider": "Moonshot AI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -646,24 +850,27 @@
       "provider": "Moonshot AI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
-        "completion_tokens": 372,
+        "completion_tokens": 1024,
         "prompt_tokens": 109,
-        "total_tokens": 481,
+        "total_tokens": 1133,
         "cache_read_input_tokens": 0,
-        "reasoning_tokens": 361,
+        "reasoning_tokens": 1025,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 361
+          "reasoning_tokens": 1025
         }
       },
-      "reasoningTokens": 361,
+      "reasoningTokens": 1025,
       "hasReasoning": true,
-      "costUsd": 0.005907,
+      "costUsd": 0.015687,
       "error": null
     },
     {
@@ -671,6 +878,9 @@
       "provider": "Moonshot AI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -684,6 +894,7 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
@@ -691,15 +902,15 @@
         "prompt_tokens": 33,
         "total_tokens": 1057,
         "cache_read_input_tokens": 0,
-        "reasoning_tokens": 1028,
+        "reasoning_tokens": 1025,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 1028
+          "reasoning_tokens": 1025
         }
       },
-      "reasoningTokens": 1028,
+      "reasoningTokens": 1025,
       "hasReasoning": true,
       "costUsd": 0.0045518,
       "error": null
@@ -709,6 +920,9 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -722,6 +936,9 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -729,15 +946,15 @@
         "prompt_tokens": 33,
         "total_tokens": 1057,
         "cache_read_input_tokens": 0,
-        "reasoning_tokens": 1024,
+        "reasoning_tokens": 1026,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 1024
+          "reasoning_tokens": 1026
         }
       },
-      "reasoningTokens": 1024,
+      "reasoningTokens": 1026,
       "hasReasoning": true,
       "costUsd": 0.0045518,
       "error": null
@@ -747,6 +964,9 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -760,6 +980,7 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
@@ -785,6 +1006,9 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -798,6 +1022,9 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -823,6 +1050,9 @@
       "provider": "Zhipu AI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -836,25 +1066,34 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 1024,
+        "completion_tokens": 210,
         "prompt_tokens": 33,
-        "total_tokens": 1057,
+        "total_tokens": 243,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.010306,
+      "costUsd": 0.002166,
       "error": null
     },
     {
       "model": "databricks-claude-sonnet-5",
       "provider": "Anthropic",
       "shape": "anthropic",
-      "level": "none",
+      "level": "effort-none",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "none"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -868,37 +1107,68 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "thinking-disabled",
+      "sent": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 106,
+        "completion_tokens": 3,
         "prompt_tokens": 33,
-        "total_tokens": 139,
+        "total_tokens": 36,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": false,
-      "costUsd": 0.001126,
+      "costUsd": 0.000096,
       "error": null
     },
     {
       "model": "databricks-claude-sonnet-5",
       "provider": "Anthropic",
       "shape": "anthropic",
+      "level": "between-tools",
+      "sent": {
+        "thinking": {
+          "type": "between_tools"
+        }
+      },
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.between_tools\\\\\\\" is not supported for this model.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-sonnet-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
       "level": "low",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 86,
+        "completion_tokens": 3,
         "prompt_tokens": 33,
-        "total_tokens": 119,
+        "total_tokens": 36,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
-      "hasReasoning": true,
-      "costUsd": 0.000926,
+      "hasReasoning": false,
+      "costUsd": 0.000096,
       "error": null
     },
     {
@@ -906,6 +1176,14 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "invalid",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "__invalid__"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -919,25 +1197,34 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 416,
+        "completion_tokens": 372,
         "prompt_tokens": 33,
-        "total_tokens": 449,
+        "total_tokens": 405,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.010565,
+      "costUsd": 0.009465,
       "error": null
     },
     {
       "model": "databricks-claude-opus-5",
       "provider": "Anthropic",
       "shape": "anthropic",
-      "level": "none",
+      "level": "effort-none",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "none"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -951,37 +1238,68 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "thinking-disabled",
+      "sent": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 995,
+        "completion_tokens": 237,
         "prompt_tokens": 33,
-        "total_tokens": 1028,
+        "total_tokens": 270,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": false,
-      "costUsd": 0.02504,
+      "costUsd": 0.00609,
       "error": null
     },
     {
       "model": "databricks-claude-opus-5",
       "provider": "Anthropic",
       "shape": "anthropic",
+      "level": "between-tools",
+      "sent": {
+        "thinking": {
+          "type": "between_tools"
+        }
+      },
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.between_tools\\\\\\\" is not supported for this model.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
       "level": "low",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
       "accepted": true,
       "status": 200,
       "usage": {
         "cache_read_input_tokens": 0,
-        "completion_tokens": 290,
+        "completion_tokens": 273,
         "prompt_tokens": 33,
-        "total_tokens": 323,
+        "total_tokens": 306,
         "cache_creation_input_tokens": 0
       },
       "reasoningTokens": null,
       "hasReasoning": true,
-      "costUsd": 0.007415,
+      "costUsd": 0.00699,
       "error": null
     },
     {
@@ -989,6 +1307,14 @@
       "provider": "Anthropic",
       "shape": "anthropic",
       "level": "invalid",
+      "sent": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "__invalid__"
+        }
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -1002,27 +1328,28 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 27,
-        "completion_tokens": 87,
-        "total_tokens": 114,
+        "completion_tokens": 122,
+        "total_tokens": 149,
         "prompt_tokens_details": {
           "cached_tokens": 0,
           "cache_write_tokens": 0,
           "audio_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 77,
+          "reasoning_tokens": 112,
           "audio_tokens": 0,
           "accepted_prediction_tokens": 0,
           "rejected_prediction_tokens": 0
         }
       },
-      "reasoningTokens": 77,
+      "reasoningTokens": 112,
       "hasReasoning": false,
-      "costUsd": 0.0001098,
+      "costUsd": 0.0001518,
       "error": null
     },
     {
@@ -1030,6 +1357,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -1058,6 +1388,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -1071,6 +1404,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -1084,27 +1420,28 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 27,
-        "completion_tokens": 122,
-        "total_tokens": 149,
+        "completion_tokens": 107,
+        "total_tokens": 134,
         "prompt_tokens_details": {
           "cached_tokens": 0,
           "cache_write_tokens": 0,
           "audio_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 112,
+          "reasoning_tokens": 97,
           "audio_tokens": 0,
           "accepted_prediction_tokens": 0,
           "rejected_prediction_tokens": 0
         }
       },
-      "reasoningTokens": 112,
+      "reasoningTokens": 97,
       "hasReasoning": false,
-      "costUsd": 0.001518,
+      "costUsd": 0.001338,
       "error": null
     },
     {
@@ -1112,6 +1449,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -1140,6 +1480,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -1153,6 +1496,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -1166,27 +1512,28 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "control",
+      "sent": {},
       "accepted": true,
       "status": 200,
       "usage": {
         "prompt_tokens": 27,
-        "completion_tokens": 330,
-        "total_tokens": 357,
+        "completion_tokens": 85,
+        "total_tokens": 112,
         "prompt_tokens_details": {
           "cached_tokens": 0,
           "cache_write_tokens": 0,
           "audio_tokens": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 320,
+          "reasoning_tokens": 75,
           "audio_tokens": 0,
           "accepted_prediction_tokens": 0,
           "rejected_prediction_tokens": 0
         }
       },
-      "reasoningTokens": 320,
+      "reasoningTokens": 75,
       "hasReasoning": false,
-      "costUsd": 0.006708,
+      "costUsd": 0.001808,
       "error": null
     },
     {
@@ -1194,6 +1541,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "none",
+      "sent": {
+        "reasoning_effort": "none"
+      },
       "accepted": true,
       "status": 200,
       "usage": {
@@ -1222,6 +1572,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "minimal",
+      "sent": {
+        "reasoning_effort": "minimal"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,
@@ -1235,6 +1588,9 @@
       "provider": "OpenAI",
       "shape": "openai",
       "level": "invalid",
+      "sent": {
+        "reasoning_effort": "__invalid__"
+      },
       "accepted": false,
       "status": 400,
       "usage": null,

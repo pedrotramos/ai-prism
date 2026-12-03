@@ -7,9 +7,14 @@
 //        [--models id1,id2] [--shape openai|anthropic|gemini|auto] [--out file.json]
 //
 // For each chat model it sends ONE tiny request per level (max_tokens 1024, no tools, no
-// stream): a control without the parameter, the router level `none` (plus `minimal` for the
-// `openai` shape; for `anthropic` also `thinking-disabled`, an explicit thinking:disabled,
-// and `low` as the thinking-on comparator) and an invalid value (`invalid`). `--levels a,b`
+// stream); every candidate body is sent as labelled and recorded in the row as `sent` (the
+// reasoning fields only):
+//   all:       control (field omitted; for anthropic this IS the "omit thinking" candidate),
+//              invalid (negative control)
+//   openai:    none = reasoning_effort:'none', minimal
+//   anthropic: effort-none = thinking adaptive + output_config.effort:'none', thinking-disabled,
+//              between-tools = thinking:{type:'between_tools'}, low (the thinking-on comparator)
+// `--levels a,b`
 // overrides the list (e.g. `--levels low,medium,high` re-runs the original W3-7 probe). By
 // default only models with a catalog `reasoning` flag are probed; `--models` picks others.
 // It writes { model, shape, level, accepted, status, usage, reasoningTokens, hasReasoning,
@@ -82,9 +87,10 @@ async function call(model, extra, price) {
 const rows = []
 const levelsFor = (shape) => {
   if (levelsArg) return [null, ...levelsArg, 'invalid']
-  const l = [null, 'none']
-  if (shape === 'openai') l.push('minimal')
-  if (shape === 'anthropic') l.push('thinking-disabled', 'between-tools', 'low')
+  const l = [null]
+  if (shape === 'openai') l.push('none', 'minimal')
+  else if (shape === 'anthropic') l.push('effort-none', 'thinking-disabled', 'between-tools', 'low')
+  else l.push('none')
   return [...l, 'invalid']
 }
 const fieldsFor = (shape, level, maxOut) => {
@@ -93,7 +99,8 @@ const fieldsFor = (shape, level, maxOut) => {
   if (level === 'thinking-disabled') return { thinking: { type: 'disabled' } }
   if (level === 'between-tools') return { thinking: { type: 'between_tools' } }
   if (level === 'minimal') return { reasoning_effort: 'minimal' }
-  if (level === 'none' && shape === 'openai') return { reasoning_effort: 'none' }
+  if (level === 'effort-none') return { thinking: { type: 'adaptive' }, output_config: { effort: 'none' } }
+  if (level === 'none') return { reasoning_effort: 'none' }
   return reasoningFields(shape, level, maxOut)
 }
 let calls = 0
@@ -103,10 +110,11 @@ for (const m of MODELS.filter((x) => (x.modality || 'chat') === 'chat' && (wante
   // `invalid` is the negative control: an endpoint that validates the field rejects it, so its
   // acceptance of the real levels is meaningful; one that accepts it is ignoring the field
   for (const level of levelsFor(shape)) {
-    const r = await call(m.id, fieldsFor(shape, level, m.maxOut), m).catch((e) => ({ accepted: false, status: 0, usage: null, reasoningTokens: null, hasReasoning: false, costUsd: 0, error: String(e.message).slice(0, 300) }))
+    const sent = fieldsFor(shape, level, m.maxOut)
+    const r = await call(m.id, sent, m).catch((e) => ({ accepted: false, status: 0, usage: null, reasoningTokens: null, hasReasoning: false, costUsd: 0, error: String(e.message).slice(0, 300) }))
     calls++
     spend += r.costUsd
-    rows.push({ model: m.id, provider: m.provider, shape, level: level || 'control', ...r })
+    rows.push({ model: m.id, provider: m.provider, shape, level: level || 'control', sent, ...r })
     console.log(`${m.id.padEnd(34)} ${shape.padEnd(9)} ${(level || 'control').padEnd(17)} ${r.accepted ? 'ACCEPT' : `REJECT ${r.status}`} reasoning_tokens=${r.reasoningTokens ?? '-'}`)
   }
 }

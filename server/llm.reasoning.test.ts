@@ -191,3 +191,25 @@ test('none: reasoningParams sends none only when the flag levels were probed wit
     MODELS.splice(MODELS.findIndex((m) => m.id === 'fx-nonone'), 1)
   }
 })
+
+// Regression guard: the EXACT streamed body for low|medium|high on every real catalog chat model.
+// The fixture was generated from the base (7c96d8ec) llm.ts and is byte-identical to what the head sends,
+// so adding `none` changes nothing for the levels users can pick. Families: openai (GPT, Kimi, GLM, Gemini
+// via the gateway), anthropic (adaptive thinking + output_config.effort); the rest get no reasoning field.
+const exactBodies = JSON.parse(readFileSync(new URL('./__fixtures__/llm-reasoning-bodies.json', import.meta.url), 'utf8'))
+
+test('exact streamed body for low|medium|high on every catalog chat model equals the frozen base body', async () => {
+  assert.deepEqual(Object.keys(exactBodies).sort(), chatModels.map((m) => m.id).sort())
+  const families = new Set<string>()
+  for (const m of chatModels) {
+    for (const effort of ['low', 'medium', 'high']) {
+      assert.deepEqual(await sentBody(m.id, { reasoningEffort: effort }), exactBodies[m.id][effort], `${m.id} ${effort}`)
+    }
+    families.add(m.reasoning?.param ?? 'none')
+  }
+  assert.deepEqual([...families].sort(), ['anthropic', 'none', 'openai'])
+  // spot-pin two literals so the fixture itself cannot drift unnoticed
+  assert.equal(exactBodies['databricks-gpt-6-luna'].medium.reasoning_effort, 'medium')
+  assert.deepEqual(exactBodies['databricks-claude-opus-5-5'].high.output_config, { effort: 'high' })
+  assert.deepEqual(exactBodies['databricks-claude-opus-5-5'].high.thinking, { type: 'adaptive' })
+})
