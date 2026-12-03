@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n, useT } from '../../lib/i18n.tsx'
 import { seedChip } from '../share/shareLogic.ts'
+import { getSnapshot, subscribe } from '../../lib/secondClock.ts'
 import Markdown from './Markdown.tsx'
 import ToolResultView from './ToolResultView.tsx'
 import { extractSql, formatSeconds, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
@@ -44,6 +45,13 @@ function StepIcon({ kind }: { kind: StepKind }) {
   if (kind === 'vector') return <Icon.VectorSearch size={16} />
   if (kind === 'mcp') return <Icon.McpExternal size={16} />
   return <Icon.UcFunctions size={16} />
+}
+
+// The running counter is its own leaf: it alone subscribes to the shared 1 s clock,
+// so a tick re-renders this span and nothing around it (memo(Message) stays intact).
+function LiveSeconds({ tc }: { tc: StepToolCall }) {
+  const now = useSyncExternalStore(subscribe, getSnapshot)
+  return <>{toolCallView(tc, now).seconds}</>
 }
 
 const STATE_KEY = { running: 'message.tool.running', done: 'message.tool.done', failed: 'message.tool.failed' } as const
@@ -148,7 +156,7 @@ function Step({ tc }: { tc: StepToolCall }) {
       </div>
       <span className="step-time tabular-nums">
         {view.state === 'failed' && <Icon.AlertTriangle size={13} className="text-danger inline mr-1 align-middle" />}
-        {view.seconds}
+        {view.state === 'running' && tc.startedAt != null ? <LiveSeconds tc={tc} /> : view.seconds}
       </span>
     </li>
   )
