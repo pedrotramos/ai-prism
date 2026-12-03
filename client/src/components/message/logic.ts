@@ -64,6 +64,8 @@ export interface ToolCallState {
   status?: string
   elapsedMs?: number | null
   durationMs?: number | null
+  /** client clock (Date.now()) when the call started; the running counter is `now - startedAt` */
+  startedAt?: number | null
   result?: unknown
 }
 
@@ -84,9 +86,11 @@ export interface Segment {
  * `done` with its duration, or `failed` with the duration and a one-line
  * reason taken from the result, so the failure reads without expanding.
  */
-export function toolCallView(tc: ToolCallState | null | undefined): ToolCallView {
+export function toolCallView(tc: ToolCallState | null | undefined, now: number = Date.now()): ToolCallView {
   const status = tc?.status
   if (status === 'running') {
+    // the client start time wins: the server's elapsedMs only moves with its ~7 s pings
+    if (tc!.startedAt != null) return { state: 'running', seconds: `${Math.max(0, Math.floor((now - tc!.startedAt) / 1000))}s`, reason: null }
     return { state: 'running', seconds: tc!.elapsedMs != null ? `${Math.round(tc!.elapsedMs / 1000)}s` : null, reason: null }
   }
   const seconds = tc?.durationMs != null ? `${(tc.durationMs / 1000).toFixed(1)}s` : null

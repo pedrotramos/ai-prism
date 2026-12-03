@@ -21,6 +21,7 @@ interface ToolCall {
   args?: unknown
   status?: string
   elapsedMs?: number
+  startedAt?: number
   result?: unknown
   durationMs?: number
 }
