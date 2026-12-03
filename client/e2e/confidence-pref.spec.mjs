@@ -96,6 +96,19 @@ test('AC5 a pt answer under an English UI: the card label is "Confiança: baixa.
   await ctx.close()
 })
 
+test('AC5 short card text inside a pt answer under an English UI still reads "Confiança: baixa."', async ({ browser }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  await page.route('**/api/preferences', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ showConfidence: true }) }))
+  const short = { ...row, blocks: [{ type: 'uncertainty', items: [{ id: 'u1', label: 'Alvo', reason: 'Fonte única indisponível', confidence: 'low', sources: [] }] }] }
+  const body = sessionBody(ids.s3)
+  body.messages = [body.messages[0], short]
+  await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
+  await page.goto(`/#/chat/${ids.s3}`)
+  await expect(card(page).locator('.conf-title')).toHaveText('Confiança: baixa. Alvo')
+  await ctx.close()
+})
+
 // evidence for the PR: CONF_SHOTS=<dir> writes the answer with the preference ON and OFF and the Settings row, light and dark
 if (process.env.CONF_SHOTS) {
   for (const theme of ['light', 'dark']) {

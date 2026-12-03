@@ -2,7 +2,7 @@
 // detectAnswerLocale scores a text against small pt/en/es stopword sets and falls back to the given locale when there is no clear winner.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { detectAnswerLocale } from './answerLocale.ts'
+import { detectAnswerLocale, cardLocale } from './answerLocale.ts'
 import { pt, en, es } from './locales/index.ts'
 
 test('detects pt, en and es from a sentence of the answer', () => {
@@ -23,4 +23,13 @@ test('the card title reads "Confiança: baixa." in pt and "Confianza: baja." in 
   assert.equal(title('pt'), 'Confiança: baixa. Alvo')
   assert.equal(title('es'), 'Confianza: baja. Alvo')
   assert.equal(title('en'), 'Confidence: low. Alvo')
+})
+
+test('short or mixed card text: the answer text decides, so a pt answer never gets an English label', () => {
+  const answer = 'O alvo do Itaú BBA para o Ibovespa aparece com valores diferentes em fontes diferentes, e eu não consegui abrir a matéria original.'
+  // the card alone carries no stopword signal ("Confiança: baixa" + 3 words)
+  assert.equal(detectAnswerLocale('Confiança: baixa. Fonte única indisponível', 'en'), 'en', 'the card alone cannot tell: it falls back')
+  assert.equal(cardLocale(answer, 'Confiança: baixa', 'Fonte única indisponível', 'en'), 'pt', 'with the answer it is pt')
+  assert.equal(cardLocale('The target appears with different values in different sources, and I could not open the original article.', 'Alvo baixo', 'Fonte única', 'pt'), 'en', 'an English answer wins over Portuguese card words')
+  assert.equal(cardLocale('', 'Alvo', 'Fonte', 'es'), 'es', 'nothing to go by: the UI language')
 })

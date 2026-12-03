@@ -1,0 +1,53 @@
+// Race: the boot GET /api/preferences is still pending when the user turns the preference OFF. The late GET answer (stale `true`) must
+// not turn the switch back ON: the user's own change and its PUT win.
+import { test, expect } from '@playwright/test'
+import { loadFixtures, newVariantContext } from './lib.mjs'
+
+const fx = loadFixtures()
+const { ids } = fx
+const sessionBody = (id) => JSON.parse(fx.routes[`GET /api/sessions/${id}/messages`].body)
+const MODEL = sessionBody(ids.s1).messages[1].model
+
+const row = {
+  id: '9100', role: 'assistant', content: 'Restam {{unc:u1|valor}} em aberto.\n\n{{block:0}}', attachments: null, model: MODEL,
+  prompt_tokens: 1, completion_tokens: 1, tool_calls: null, created_at: '2026-11-17T07:09:00.000Z', media_processing: null,
+  intent_classify: null, reasoning: null, sources: [],
+  blocks: [{ type: 'uncertainty', items: [{ id: 'u1', label: 'Alvo', reason: 'Uma fonte indica um valor e outra indica outro. Não consegui confirmar.', confidence: 'low', sources: [] }] }],
+}
+
+test('a late boot GET (stale true) does not undo a toggle made while it was pending', async ({ browser }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  const puts = []
+  let releaseGet
+  const held = new Promise((r) => (releaseGet = r))
+  let getSeen
+  const getArrived = new Promise((r) => (getSeen = r))
+  await page.route('**/api/preferences', async (r) => {
+    if (r.request().method() === 'PUT') {
+      puts.push(r.request().postDataJSON())
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(r.request().postDataJSON()) })
+    }
+    getSeen()
+    await held // the boot read is held until the user has toggled
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ showConfidence: true }) })
+  })
+  const body = sessionBody(ids.s3)
+  body.messages = [body.messages[0], row]
+  await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
+  await page.goto(`/#/chat/${ids.s3}`)
+  await getArrived
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
+  const sw = page.getByRole('switch', { name: /Show confidence level/ })
+  await expect(sw).toBeChecked()
+  await sw.click()
+  await expect(sw).not.toBeChecked()
+  await expect.poll(() => puts).toEqual([{ showConfidence: false }])
+  releaseGet()
+  await page.waitForTimeout(500) // let the stale GET answer land
+  await expect(sw).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-uncertainty-card]')).toHaveCount(0)
+  await ctx.close()
+})

@@ -157,7 +157,7 @@ test('AC4 a non-boolean value is a 400 and changes nothing', { skip: SKIP }, asy
   const a = await serve(A, TOK_A)
   try {
     await a.call('PUT', '/api/preferences', { showConfidence: false })
-    for (const bad of [{ showConfidence: 'no' }, { showConfidence: 0 }, {}, null]) {
+    for (const bad of [{ showConfidence: 'no' }, { showConfidence: 0 }, { showConfidence: null }, {}]) {
       const r = await a.call('PUT', '/api/preferences', bad)
       assert.equal(r.status, 400, JSON.stringify(bad))
     }
