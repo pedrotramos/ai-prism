@@ -15,7 +15,7 @@
 import { test, expect } from '@playwright/test'
 import { startFixtureServer } from './fixture-server.mjs'
 import { startCaptureServer } from '../../tests/helpers/captureServer.mjs'
-import { loadFixtures, newVariantContext, sendPrompt } from './lib.mjs'
+import { loadFixtures, newVariantContext, sendPrompt, clickSettings } from './lib.mjs'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -321,7 +321,7 @@ async function openDsCard(o) {
   )
   await o.page.goto(`${o.app.url}/#/chat`)
   await o.page.locator('textarea').first().waitFor()
-  await o.page.locator('button[title="Settings"]').first().click()
+  await clickSettings(o.page)
   await o.page.getByRole('button', { name: 'Design system', exact: true }).first().click()
   await expect(o.page.frameLocator('iframe[title="Probe DS"]').getByText('DS specimen')).toBeVisible({ timeout: 15_000 })
   await quiesce(o.page)
@@ -429,7 +429,7 @@ test('loading /, the deck studio and the DS settings with an empty allowlist mak
   await d.page.route('**/api/deck-templates', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ templates: [{ id: 501, name: 'Benign DS', scope: 'user', dsCards: [], primaryColor: '#123' }] }) }))
   await d.page.goto(`${d.app.url}/#/chat`)
   await d.page.locator('textarea').first().waitFor()
-  await d.page.locator('button[title="Settings"]').first().click()
+  await clickSettings(d.page)
   await d.page.getByRole('button', { name: 'Design system', exact: true }).first().click()
   await expect(d.page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
   await expect(d.page.locator('option[value="501"]')).toBeAttached({ timeout: 15_000 }) // the DS panel rendered the design system list

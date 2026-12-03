@@ -2,7 +2,7 @@
 // egress endpoint (the recorded fixtures do not carry it), so the shared fixture file and its "no misses" check stay intact.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, newVariantContext, SCREENS } from './lib.mjs'
+import { AXE_TAGS, newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const LIGHT = { theme: 'light', mobile: false }
 
@@ -32,7 +32,7 @@ async function open(browser, baseURL, opts) {
   const calls = []
   await stub(page, { puts, calls, ...opts })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
@@ -59,7 +59,7 @@ test('T3: an admin adds an origin, saves, and sees it persisted (reload keeps it
 
   // reopen: the list comes from the server
   await page.reload()
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const d2 = page.getByRole('dialog', { name: 'Settings' })
   await d2.getByRole('button', { name: 'Administrators', exact: true }).click()
   await expect(d2.getByTestId('egress-origins-admin-card').getByText('https://fonts.example.com', { exact: true })).toBeVisible()
@@ -107,7 +107,7 @@ test('T3: a non-admin never sees the card and the endpoint is never called', asy
   const calls = []
   await stub(page, { me: { email: 'user@example.com', isAdmin: false, isOwner: false }, calls })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog.getByRole('button', { name: 'Administrators', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('egress-origins-admin-card')).toHaveCount(0)
@@ -121,7 +121,7 @@ test('T3: axe finds no violation on the card (light and dark)', async ({ browser
     const page = await ctx.newPage()
     await stub(page, { settings: { origins: ['https://a.example.com'] } })
     await SCREENS.welcome(page, baseURL)
-    await page.locator('button[title="Settings"]').first().click()
+    await clickSettings(page)
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
     await expect(dialog.getByTestId('egress-origins-admin-card')).toBeVisible()

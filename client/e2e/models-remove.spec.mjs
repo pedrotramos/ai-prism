@@ -2,7 +2,7 @@
 // confirm; a custom model is deleted, a curated one is hidden and can be restored from
 // "Removed models". Routes are answered with page.route. EVIDENCE_DIR, when set, saves screenshots.
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const base = { blurb: '', discovered: true, sortOrder: 0, priceIn: null, priceOut: null, inferredPriceIn: null, inferredPriceOut: null, modality: 'chat', removed: false }
 const CUR = { ...base, id: 'databricks-claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5', provider: 'Anthropic', enabled: true, curated: true, inferredPriceIn: 2, inferredPriceOut: 10 }
@@ -34,7 +34,7 @@ async function setup(browser, endpoints = [CUR, CUSTOM, HIDDEN]) {
   })
   await page.route('**/api/admin/mcp-catalog', (r) => r.fulfill({ json: { entries: [], services: [] } }))
   await SCREENS.welcome(page, 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173))
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Models (LLM)', exact: true }).click()
   return { ctx, page, dialog, calls, dialogs }
