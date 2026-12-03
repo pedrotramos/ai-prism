@@ -113,7 +113,13 @@ async function serve(email: string, token: string) {
   const call = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(base + p, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
     const text = await res.text()
-    return { status: res.status, body: text ? JSON.parse(text) : null }
+    let parsed: unknown = null
+    try {
+      parsed = text ? JSON.parse(text) : null
+    } catch {
+      /* the JSON parser's own HTML error page: only the status matters */
+    }
+    return { status: res.status, body: parsed }
   }
   return { call, close: () => new Promise((r) => server.close(r)) }
 }
