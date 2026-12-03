@@ -6,7 +6,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { fitRefsToBudget, REFS_MAX_BYTES, refsBytes } from './resultRefsBudget.ts'
+import fs from 'node:fs'
+import { fitRefsToBudget, REFS_DB_MAX_BYTES, REFS_MAX_BYTES, REFS_MAX_COLUMNS, refsBytes } from './resultRefsBudget.ts'
 import { insertOwnedToolCalls } from './ownerScopedWrites.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- fakes
@@ -69,4 +70,13 @@ test('insertOwnedToolCalls: a ref that is not an object of the expected shape is
   await insertOwnedToolCalls(client, 'ana@example.com', 42, [{ name: 'a', status: 'ok', resultRefs: 'oops' }, { name: 'b', status: 'ok', resultRefs: { items: 'no' } }])
   assert.equal(calls[0].params[11], null)
   assert.equal(calls[1].params[11], null)
+})
+
+test('the app budget and the database CHECK of 0035 agree: the migration text carries the same limit, with headroom for the jsonb text form', () => {
+  const up = fs.readFileSync(new URL('./migrations/0035_tool_call_result_refs.up.sql', import.meta.url), 'utf8')
+  assert.match(up, new RegExp(`octet_length\\(result_refs::text\\) <= ${REFS_DB_MAX_BYTES}\\)`))
+  // the text form adds one space per `:` or `,`; with 4 items, 1,000 columns each and a handful of keys that is far under what is left
+  const spaces = 4 * (REFS_MAX_COLUMNS * 3 + 20)
+  assert.ok(REFS_MAX_BYTES + spaces < REFS_DB_MAX_BYTES, 'headroom')
+  assert.ok(REFS_MAX_BYTES * 2 <= REFS_DB_MAX_BYTES)
 })

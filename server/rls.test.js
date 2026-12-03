@@ -456,9 +456,9 @@ test('chat_tool_calls.result_refs (the stored SQL of a Genie answer): another us
     assert.equal(r.rowCount, 0, 'B updates nothing')
   })
   assert.equal((await refsSeenBy(A))[0].result_refs.items[0].sql, 'SELECT 1', 'and A\'s value is intact')
-  // the size CHECK of the column (0035): a 128 KiB payload is refused by the database itself
+  // the size CHECK of the column (0035): a payload over 1 MiB is refused by the database itself
   await assert.rejects(
-    as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ x: 'y'.repeat(131072) })])),
+    as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ x: 'y'.repeat(1_100_000) })])),
     /chat_tool_calls_result_refs_size|check constraint/
   )
 })

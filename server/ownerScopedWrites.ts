@@ -10,6 +10,7 @@
 // projeto (sessionWritableSql); aqui é sessionAccessSql (abaixo). Os helpers
 // recebem um `client` com `query()` (pg Client/PoolClient ou um fake nos testes)
 // e não importam db.js, então não há ciclo.
+import { fitRefsToBudget } from './resultRefsBudget.ts'
 
 // W2-3 (projetos, design D4): uma conversa pode estar num projeto. Aí quem a
 // usa (lê e posta) são os membros do projeto, pelo papel ATUAL; o criador não
@@ -122,7 +123,11 @@ export async function insertOwnedToolCalls(
         // MCP Apps (0016): the staged UI resource of this call, when it had one
         t.uiResource ? JSON.stringify(t.uiResource) : null,
         // item 34 (0035): what the server needs to re-run a Genie answer's query for the full CSV (SQL stays server-side)
-        t.resultRefs ? JSON.stringify(t.resultRefs) : null,
+        // trimmed to the storage budget here, at write time: a ref can lose its last items but never fails the answer's commit
+        (() => {
+          const refs = fitRefsToBudget(t.resultRefs)
+          return refs ? JSON.stringify(refs) : null
+        })(),
       ]
     )
     written += result.rowCount || 0

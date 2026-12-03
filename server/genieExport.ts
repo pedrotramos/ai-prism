@@ -22,6 +22,7 @@ import type { CsvColumn } from './csvStream.ts'
 import { actorHash } from './audit.ts'
 import { logger } from './log.ts'
 import { queryTagsFor } from './resourceTags.ts'
+import { REFS_MAX_COLUMNS, REFS_MAX_NAME_CHARS } from './resultRefsBudget.ts'
 
 // ---- what is stored with a tool call (chat_tool_calls.result_refs, migration 0035) ------------------------------------------------
 
@@ -154,7 +155,7 @@ export async function buildGenieOneRefs(
           }
           return {
             kind: 'genie-one', conversationId, responseId, itemId: q.item_id, sql: q.sql,
-            columns: got?.columns ?? [],
+            columns: (got?.columns ?? []).slice(0, REFS_MAX_COLUMNS).map((c) => ({ name: String(c.name).slice(0, REFS_MAX_NAME_CHARS), ...(c.type ? { type: String(c.type).slice(0, REFS_MAX_NAME_CHARS) } : {}) })),
             inlineRows: got?.totalRowCount ?? 0,
             truncated: got ? got.truncated === true : true,
           }
