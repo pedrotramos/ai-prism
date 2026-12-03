@@ -50,6 +50,8 @@ export default {
   'personal.imageModel.none': 'No image model available',
   'personal.notifyRow.title': 'Notify when finished',
   'personal.notifyRow.hint': 'Browser alert when the response is ready (with the tab in the background).',
+  'personal.confidenceRow.title': 'Show confidence level',
+  'personal.confidenceRow.hint': 'Highlights provisional figures in the answer and shows the confidence block that explains them. Saved to your account.',
   'personal.notify.unsupported': "This browser doesn't support notifications.",
   'personal.notify.blocked': 'Notifications blocked — enable them in your browser permissions for this site.',
   'personal.notify.denied': 'Notification permission denied.',

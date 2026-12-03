@@ -203,7 +203,7 @@ const catalog: Record<keyof typeof en, string> = {
   'message.unc.levelMedium': 'media',
   'message.unc.reviewBy': 'Revisar el',
   'message.unc.sources': 'Fuentes',
-  'message.unc.cardTitle': 'Confianza {level}. {label}',
+  'message.unc.cardTitle': 'Confianza: {level}. {label}',
   'message.unc.meterAria': 'Confianza {level}, {n} de 3',
   'message.unc.markAria': '{value}, valor provisional, confianza {level}',
 }
