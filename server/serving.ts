@@ -551,6 +551,11 @@ export function imageGenerationEnabled(): boolean {
   return process.env.IMAGE_GENERATION !== 'off'
 }
 
+/** How a model is shown to the user: the admin's display name, else the curated label, else one derived from the id. */
+export function imageModelDisplayName(id: string, overrides?: ModelOverrides | null): string {
+  return (overrides as Record<string, { displayName?: string | null }> | null | undefined)?.[id]?.displayName || CURATED[id]?.label || deriveLabel(id)
+}
+
 /**
  * The one image model a call may use. Only ids in `enabledIds` (the admin's enabled set) are ever returned:
  * requested, else the saved selection, else DEFAULT_IMAGE_MODEL, else the first enabled one, else null.

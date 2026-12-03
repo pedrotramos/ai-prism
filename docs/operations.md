@@ -1112,7 +1112,7 @@ The turn decides what it is about (deck, document, spreadsheet, image, company d
 
 ### 6.19 Image generation: kill switch and the enabled set
 
-The image model of a turn is always one the admin has enabled (Settings → models): the client's choice, else the user's saved one, else the org default (`databricks-gemini-3-1-flash-image`), else the first enabled; a disabled id is never sent to the gateway. If the admin disables every image model, image generation is off (no curated fallback); a failed read of the catalog also offers no image model for that turn. `PUT /api/image-models/selected` answers 400 for an id outside the enabled set.
+The image model of a turn is always one the admin has enabled (Settings → models): the client's choice, else the user's saved one, else the org default (`databricks-gemini-3-1-flash-image`), else the first enabled; a disabled id is never sent to the gateway. When the client names an image model that is no longer enabled (a stale picker), the turn does not fail: it uses the fallback above and adds a short line to the answer (`The image model X is no longer available; I used Y.`, also sent as a `notice` event) on chat, continue and regenerate. If the admin disables every image model, image generation is off (no curated fallback); a failed read of the catalog also offers no image model for that turn. `PUT /api/image-models/selected` answers 400 for an id outside the enabled set.
 
 `IMAGE_GENERATION=off` (exact literal, in the `env` of `app.yaml`, then redeploy: it is read per request) turns image generation off: the `generate_image` tool is not offered and `GET /api/image-models` returns an empty list. Any other value, or unset, leaves it on.
 

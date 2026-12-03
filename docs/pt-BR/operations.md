@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=59a1cb5cf5c343c9437c878ff981bbedda6b584e status=current -->
+<!-- i18n: source=docs/operations.md source-hash=654a75ed2323ea07600b0d66bf345efc89a34a3c status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1126,7 +1126,7 @@ O turno decide sobre o que ele trata (deck, documento, planilha, imagem, dados d
 
 ### 6.19 Geração de imagem: chave geral e o conjunto habilitado
 
-O modelo de imagem de um turno é sempre um que o admin habilitou (Configurações → modelos): a escolha do cliente, senão a salva do usuário, senão o padrão da organização (`databricks-gemini-3-1-flash-image`), senão o primeiro habilitado; um id desabilitado nunca vai ao gateway. Se o admin desabilitar todos os modelos de imagem, a geração de imagem fica desligada (sem fallback curado); uma falha ao ler o catálogo também não oferece modelo de imagem naquele turno. `PUT /api/image-models/selected` responde 400 para um id fora do conjunto habilitado.
+O modelo de imagem de um turno é sempre um que o admin habilitou (Configurações → modelos): a escolha do cliente, senão a salva do usuário, senão o padrão da organização (`databricks-gemini-3-1-flash-image`), senão o primeiro habilitado; um id desabilitado nunca vai ao gateway. Quando o cliente indica um modelo de imagem que não está mais habilitado (seletor desatualizado), o turno não falha: usa o fallback acima e acrescenta uma linha curta à resposta (`O modelo de imagem X não está mais disponível; usei Y.`, enviada também como evento `notice`) no chat, no continuar e no regenerar. Se o admin desabilitar todos os modelos de imagem, a geração de imagem fica desligada (sem fallback curado); uma falha ao ler o catálogo também não oferece modelo de imagem naquele turno. `PUT /api/image-models/selected` responde 400 para um id fora do conjunto habilitado.
 
 `IMAGE_GENERATION=off` (literal exato, no `env` do `app.yaml`; é lido a cada requisição) desliga a geração de imagem: a tool `generate_image` não é oferecida e `GET /api/image-models` devolve lista vazia. Qualquer outro valor, ou ausente, mantém ligada.
 
