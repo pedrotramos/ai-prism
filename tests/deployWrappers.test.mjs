@@ -65,6 +65,7 @@ fi
 dep='"active_deployment":{"status":{"state":"SUCCEEDED"}}'
 if [ "$busy" = 1 ]; then dep='"pending_deployment":{"status":{"state":"IN_PROGRESS"}}'; fi
 case "$1 $2" in
+  "--version ") echo "Databricks CLI v\${FAKE_DB_VERSION:-1.20.0}" ;;
   "postgres get-project") exit 1 ;;
   "bundle summary") echo '{"workspace":{"file_path":"/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files"},"resources":{"jobs":{"ai_prism_auto_config":{"id":"42"}}}}' ;;
   "apps get") echo '{"name":"ai-prism",'"$dep"',"url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
@@ -330,6 +331,21 @@ for (const sh of SHELLS) {
     const res = sh.run(['DEV'], { env: { AI_PRISM_SKIP_BUILD: '1', AI_PRISM_SKIP_SMOKE: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.equal(at(res.calls, 'npm '), -1, `npm ran:\n${res.calls.join('\n')}`)
+  })
+
+  t('a Databricks CLI older than 1.20 fails before deploying and names the minimum', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DB_VERSION: '1.19.0' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(at(res.calls, 'databricks bundle deploy'), -1, `deployed:\n${res.calls.join('\n')}`)
+    assert.match(res.out, /1\.20/)
+  })
+
+  t('Databricks CLI 1.20.0 and 1.28.0 are accepted (the minor is compared as a number, not as text)', () => {
+    for (const v of ['1.20.0', '1.28.0']) {
+      const res = sh.run(['DEV'], { env: { FAKE_DB_VERSION: v } })
+      assert.equal(res.code, 0, `CLI ${v}: ${res.out}`)
+      assert.notEqual(at(res.calls, 'databricks bundle deploy'), -1, `CLI ${v} did not deploy:\n${res.calls.join('\n')}`)
+    }
   })
 
   t('without npm on PATH it fails before deploying and names the escape flags', () => {
