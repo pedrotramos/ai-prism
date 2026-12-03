@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=d51a15c06d42c25d72e999d13931e183c4b11e4f status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=ea4efc59b71f0c3c3e77c168ca8dd0356fac4dca status=current -->
 # Modelo de amenazas de AI Prism
 
 [English](../security-threat-model.md) · [Português (Brasil)](../pt-BR/security-threat-model.md) · **Español**
