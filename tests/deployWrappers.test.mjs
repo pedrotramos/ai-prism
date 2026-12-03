@@ -294,6 +294,16 @@ for (const sh of SHELLS) {
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 
+  t('a negative wait limit means no waiting: it stops at once, with the same message', () => {
+    const res = sh.run(['DEV'], {
+      env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '-5' },
+      timeoutMs: 20_000,
+    })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 0s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+  })
+
   t('a failed build stops the run before anything is deployed', () => {
     const res = sh.run(['DEV'], { env: { FAKE_NPM_FAIL: 'bundle' } })
     assert.notEqual(res.code, 0, res.out)

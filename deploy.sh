@@ -318,11 +318,14 @@ bundle_summary() { # <extra bundle args...>
 # Fails closed: if the state cannot be read, it stops instead of deploying blind.
 wait_for_idle_deployment() {
   local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0 raw
-  [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
-  [[ "$step" =~ ^[0-9]+$ ]] || step=5 # not a number: the default
-  step=$((10#$step))
+  # integers only (optional leading minus); anything else falls back to the default
+  [[ "$limit" =~ ^-?[0-9]+$ ]] || limit=600
+  [[ "$step" =~ ^-?[0-9]+$ ]] || step=5
+  # base 10 (a leading zero is not octal); keep the sign out of the 10# prefix
+  case "$limit" in -*) limit=$((-(10#${limit#-}))) ;; *) limit=$((10#$limit)) ;; esac
+  case "$step" in -*) step=$((-(10#${step#-}))) ;; *) step=$((10#$step)) ;; esac
+  [ "$limit" -ge 0 ] || limit=0 # a negative limit means no waiting
   [ "$step" -ge 1 ] || step=1 # a number below 1 never advances the wait: clamp to 1
-  limit=$((10#$limit))
   while :; do
     raw=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null) || raw=""
     busy=$(printf '%s' "$raw" | python3 -c "

@@ -123,7 +123,8 @@ function Get-BundleSummary($extra) {
 # Fails closed: if the state cannot be read, it stops instead of deploying blind.
 function Wait-IdleDeployment {
   $limit = 600; $step = 5; $n = 0
-  if ($env:AI_PRISM_DEPLOY_WAIT_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_WAIT_SECS, [ref]$n) -and $n -ge 0) { $limit = $n }
+  if ($env:AI_PRISM_DEPLOY_WAIT_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_WAIT_SECS, [ref]$n)) { $limit = $n }
+  if ($limit -lt 0) { $limit = 0 } # a negative limit means no waiting
   if ($env:AI_PRISM_DEPLOY_POLL_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_POLL_SECS, [ref]$n)) { $step = $n }
   if ($step -lt 1) { $step = 1 } # never 0: the wait must advance
   $waited = 0; $announced = $false
