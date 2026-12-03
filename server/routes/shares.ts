@@ -5,11 +5,11 @@
 //
 //   GET    /api/shares/preview?mode=&sessionId= | artifactKind=&artifactId=   { dataSources (with keys), requiresAcknowledgment, sharedToolPayloads,
 //                                                                              toolPayloadsPresent, snapshotBytes, existingShares }
-//   POST   /api/shares                         { mode?, kind, sessionId | artifact, recipients, expiresInDays?, includeToolPayloads?, acknowledgedSources }
+//   POST   /api/shares                         { mode?, kind, sessionId | artifact, recipients, expiresIn?: {value, unit: hours|days}|null (null = never), expiresInDays? (legacy), includeToolPayloads?, acknowledgedSources }
 //                                              → 201 { token, url, mode, expiresAt, dataSources }
 //   GET    /api/shares?direction=out|in&sourceKind=&cursor=&limit=      { items: ShareSummary[], nextCursor }
 //   GET    /api/shares/:token                  the snapshot (or the live pointer); ONE 404 body for every way of not being able to read it
-//   PATCH  /api/shares/:token                  owner: { expiresInDays }
+//   PATCH  /api/shares/:token                  owner: { expiresIn } | { expiresInDays }  → { expiresAt: string | null }
 //   DELETE /api/shares/:token                  owner: revoke, idempotent → 204
 //   GET    /api/shares/:token/recipients       rank >= 1
 //   POST   /api/shares/:token/recipients       { kind, principal, role? } snapshot: the owner only, role 'view'
@@ -18,7 +18,7 @@
 //   POST   /api/shares/:token/fork             rank >= 1, policy allowCopy: a chat or artifact of the caller's own → 201
 //   GET    /api/shares/:token/images/:imageId  an image of the snapshot, by its id only
 //
-// Errors: 400 sources_changed | invalid_recipient | invalid_role | expiry_out_of_range | snapshot_too_large (and the malformed-request
+// Errors: 400 sources_changed | invalid_recipient | invalid_role | expiry_out_of_range | never_expire_disabled | snapshot_too_large (and the malformed-request
 // codes), 403 sharing_disabled | not_owner | role_not_allowed | copy_disabled, 404 source_not_found (a source that is not the caller's) or
 // share_not_found (every failure to read a share: missing, malformed, expired, revoked, not a recipient, mode switched off: the same body),
 // 409 use_project_membership | ephemeral_chat | too_many_recipients, 503 scim_unavailable.
@@ -35,6 +35,7 @@ import { getImageBytes as realGetImageBytes, putImageDataUrl } from '../imageSto
 import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { previewSession } from '../db/sharePreview.ts'
 import * as shares from '../db/shares.ts'
+import { resolveExpiry } from '../shareExpiry.ts'
 import { isShareToken, roleRank, SHARE_ROLES } from '../shareAccess.ts'
 import type { ShareRole } from '../shareAccess.ts'
 import { snapshotImageFile, SHARE_SNAPSHOT_MAX_BYTES } from '../shareSnapshot.ts'
@@ -185,14 +186,14 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
       const ack = b.acknowledgedSources
       if (!Array.isArray(ack) || ack.length > 200 || ack.some((x) => typeof x !== 'string')) return res.status(400).json({ error: 'invalid_request' })
       if (b.includeToolPayloads !== undefined && typeof b.includeToolPayloads !== 'boolean') return res.status(400).json({ error: 'invalid_request' })
-      const days = b.expiresInDays
-      if (days !== undefined && (typeof days !== 'number' || !Number.isInteger(days))) return res.status(400).json({ error: 'expiry_out_of_range' })
+      const expiry = { expiresIn: b.expiresIn, expiresInDays: b.expiresInDays }
       await ensureReady(authed(req))
 
       // the source and the admin policy first: nothing about recipients is looked up for a source that is not hers
       const ok = await shares.authorizeCreate(email, authed(req).token, { mode, source: src.source, includeToolPayloads: b.includeToolPayloads === true, recipients: rec.recipients })
       if (shares.isRefusal(ok)) return send(res, ok)
-      if (days !== undefined && (days < 1 || days > ok.policy.maxExpiryDays)) return res.status(400).json({ error: 'expiry_out_of_range' })
+      const checked = resolveExpiry(expiry, ok.policy)
+      if (!checked.ok) return res.status(400).json({ error: checked.error })
 
       // recipients: SCIM with the caller's token, fail closed
       let principals: string[]
@@ -209,7 +210,7 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
         mode,
         source: src.source,
         recipients,
-        expiresInDays: days as number | undefined,
+        expiry,
         includeToolPayloads: b.includeToolPayloads === true,
         acknowledgedSources: ack as string[],
         maxSnapshotBytes: maxSnapshotBytes() ?? SHARE_SNAPSHOT_MAX_BYTES,
@@ -280,10 +281,10 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
     try {
       const t = req.params.token
       if (!isShareToken(t)) return await notFound(req, res, null)
-      const days = obj(req.body).expiresInDays
+      const body = obj(req.body)
       await ensureReady(authed(req))
-      if (typeof days !== 'number' || !Number.isInteger(days)) return res.status(400).json({ error: 'expiry_out_of_range' })
-      const out = await shares.setExpiry(authed(req).email, authed(req).token, t, days)
+      if (body.expiresIn === undefined && typeof body.expiresInDays !== 'number') return res.status(400).json({ error: 'expiry_out_of_range' })
+      const out = await shares.setExpiry(authed(req).email, authed(req).token, t, { expiresIn: body.expiresIn, expiresInDays: body.expiresInDays })
       if (shares.isRefusal(out)) return await refusal(req, res, out, out.status === 403 ? await idOf(req, t) : null)
       res.json(out)
     } catch (e) {

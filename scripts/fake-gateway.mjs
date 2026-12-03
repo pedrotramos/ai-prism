@@ -254,7 +254,7 @@ async function readBody(req) {
  * `requests` records { method, path, body, authorization } for every call (newest last).
  */
 export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = false } = {}) {
-  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [] }
+  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [], failures: [] }
 
   // Parks the request while a matching hold is closed. Resolves true when the
   // hold opens, false when the caller went away first (recorded in `aborted`).
@@ -291,7 +291,7 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
     if (!streaming && !(await parkIfHeld(rec, res))) return
 
     if (req.method === 'POST' && url.pathname === '/serving-endpoints/chat/completions') {
-      const plan = planReply(body)
+      const plan = state.failures.some((match) => match(rec)) ? { error: true } : planReply(body)
       if (plan.error) return sendJson(res, 503, { error_code: 'TEMPORARILY_UNAVAILABLE', message: 'fake gateway: upstream model temporarily unavailable' })
       if (body?.stream) {
         const chunks = streamChunks(body, plan)
@@ -364,6 +364,11 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
      * release } — `entered` resolves with the first held request, `aborted`
      * with the first held request whose caller went away ({ ...request, at }).
      */
+    /** Answers every request for which match(request) is true with the gateway 503; returns { stop() }. */
+    failWhen(match) {
+      state.failures.push(match)
+      return { stop: () => void state.failures.splice(state.failures.indexOf(match), 1) }
+    },
     hold(match) {
       let enter
       let abort

@@ -21,6 +21,8 @@ export interface SharingPolicy {
   sharedToolPayloads: 'author_only' | 'all'
   recipients: 'users_and_groups' | 'users_only'
   maxExpiryDays: number
+  /** w1-share: an owner may share with no expiry date (`expiresIn: null`); default true */
+  allowNeverExpire: boolean
 }
 
 export const SHARING_DEFAULTS: Readonly<SharingPolicy> = Object.freeze({
@@ -35,6 +37,7 @@ export const SHARING_DEFAULTS: Readonly<SharingPolicy> = Object.freeze({
   sharedToolPayloads: 'author_only',
   recipients: 'users_and_groups',
   maxExpiryDays: 90,
+  allowNeverExpire: true,
 })
 
 export const MAX_EXPIRY_DAYS = 365
@@ -63,6 +66,7 @@ export function normalizeSharing(raw: unknown): SharingPolicy {
   }
   if (validExpiry(raw.maxExpiryDays)) out.maxExpiryDays = raw.maxExpiryDays
   if (typeof raw.allowCopy === 'boolean') out.allowCopy = raw.allowCopy
+  if (typeof raw.allowNeverExpire === 'boolean') out.allowNeverExpire = raw.allowNeverExpire
   return out as unknown as SharingPolicy
 }
 
@@ -71,8 +75,8 @@ export function validateSharingPatch(body: unknown): { patch: Partial<SharingPol
   if (!isObj(body)) return { error: 'sharing must be an object' }
   const patch: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(body)) {
-    if (k === 'allowCopy') {
-      if (typeof v !== 'boolean') return { error: 'sharing.allowCopy must be true or false' }
+    if (k === 'allowCopy' || k === 'allowNeverExpire') {
+      if (typeof v !== 'boolean') return { error: `sharing.${k} must be true or false` }
       patch[k] = v
     } else if (k === 'maxExpiryDays') {
       if (!validExpiry(v)) return { error: `sharing.maxExpiryDays must be an integer 1..${MAX_EXPIRY_DAYS}` }

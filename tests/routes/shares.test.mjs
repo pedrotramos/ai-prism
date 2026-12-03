@@ -582,6 +582,83 @@ test('expiry: only the owner changes it, within the policy; a recipient is 403 n
   assert.deepEqual((await call('PATCH', `/api/shares/${token}`, OUTSIDER, { expiresInDays: 90 })).body, NOT_FOUND)
 })
 
+test('expiresIn (w1-share): custom hours and days, validation edges, never (null) only while the policy allows it; the legacy expiresInDays still works', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  const post = (extra) => call('POST', '/api/shares', OWNER, createBody(chat, { expiresInDays: undefined, ...extra }))
+  const within = (iso, ms) => Math.abs(Date.parse(iso) - (Date.now() + ms)) < 120_000
+  const eight = await post({ expiresIn: { value: 8, unit: 'hours' } })
+  assert.equal(eight.status, 201, eight.text)
+  assert.ok(within(eight.body.expiresAt, 8 * 3600_000))
+  const d45 = await post({ expiresIn: { value: 45, unit: 'days' } })
+  assert.equal(d45.status, 201)
+  assert.ok(within(d45.body.expiresAt, 45 * 86400_000))
+  assert.ok(within((await post({ expiresIn: { value: 1, unit: 'hours' } })).body.expiresAt, 3600_000), '1 hour is the minimum')
+  assert.equal((await post({ expiresIn: { value: 90, unit: 'days' } })).status, 201, 'the default policy maximum (90 days)')
+  assert.equal((await post({ expiresIn: { value: 2160, unit: 'hours' } })).status, 201)
+  for (const bad of [{ value: 0, unit: 'hours' }, { value: 91, unit: 'days' }, { value: 2161, unit: 'hours' }, { value: 1.5, unit: 'hours' }, { value: 2, unit: 'weeks' }, { value: '2', unit: 'hours' }, 'never', {}]) {
+    const r = await post({ expiresIn: bad })
+    assert.deepEqual([r.status, r.body], [400, { error: 'expiry_out_of_range' }], JSON.stringify(bad))
+  }
+  const legacy = await post({ expiresInDays: 7 })
+  assert.ok(within(legacy.body.expiresAt, 7 * 86400_000), 'legacy expiresInDays')
+  // never: expires_at NULL, answered as null
+  const never = await post({ expiresIn: null })
+  assert.equal(never.status, 201, never.text)
+  assert.equal(never.body.expiresAt, null)
+  assert.equal((await q(`SELECT expires_at FROM shares WHERE token = $1`, [never.body.token]))[0].expires_at, null)
+  // the recipient still reads it (the database treats NULL as live)
+  assert.equal((await call('GET', `/api/shares/${never.body.token}`, BOB)).status, 200)
+  const listed = (await call('GET', '/api/shares?direction=out', OWNER)).body.items.find((x) => x.token === never.body.token)
+  assert.equal(listed.expiresAt, null)
+  try {
+    await setSharing({ allowNeverExpire: false })
+    const r = await post({ expiresIn: null })
+    assert.deepEqual([r.status, r.body], [400, { error: 'never_expire_disabled' }])
+    assert.equal((await post({ expiresIn: { value: 8, unit: 'hours' } })).status, 201, 'finite expiries are unaffected')
+    await setSharing({ maxExpiryDays: 10 })
+    assert.equal((await post({ expiresIn: { value: 240, unit: 'hours' } })).status, 201, 'the custom maximum is the admin policy maximum')
+    assert.deepEqual((await post({ expiresIn: { value: 241, unit: 'hours' } })).body, { error: 'expiry_out_of_range' })
+  } finally {
+    await setSharing({})
+  }
+})
+
+test('expiresIn on PATCH (w1-share): the owner sets hours, days or never; never needs the policy; the audit records the choice; a recipient is still 403', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  const { token } = await share(chat, {})
+  const patch = (body, as = OWNER) => call('PATCH', `/api/shares/${token}`, as, body)
+  const h = await patch({ expiresIn: { value: 6, unit: 'hours' } })
+  assert.equal(h.status, 200, h.text)
+  assert.ok(Math.abs(Date.parse(h.body.expiresAt) - (Date.now() + 6 * 3600_000)) < 120_000)
+  assert.deepEqual((await patch({ expiresIn: { value: 0, unit: 'hours' } })).body, { error: 'expiry_out_of_range' })
+  assert.deepEqual((await patch({ expiresIn: { value: 91, unit: 'days' } })).body, { error: 'expiry_out_of_range' })
+  const n = await patch({ expiresIn: null })
+  assert.deepEqual([n.status, n.body], [200, { expiresAt: null }])
+  assert.equal((await q(`SELECT expires_at FROM shares WHERE token = $1`, [token]))[0].expires_at, null)
+  assert.deepEqual([(await patch({ expiresIn: null }, BOB)).status, (await patch({ expiresIn: null }, BOB)).body.error], [403, 'not_owner'])
+  assert.deepEqual((await patch({ expiresIn: null }, OUTSIDER)).body, NOT_FOUND)
+  try {
+    await setSharing({ allowNeverExpire: false })
+    assert.deepEqual((await patch({ expiresIn: null })).body, { error: 'never_expire_disabled' })
+  } finally {
+    await setSharing({})
+  }
+  const rows = await q(`SELECT details FROM admin_audit WHERE action = 'share.expiry_change' AND target = $1 ORDER BY id`, [`share:${(await q(`SELECT id FROM shares WHERE token = $1`, [token]))[0].id}`])
+  assert.deepEqual(rows.map((x) => x.details.expiresIn), [{ value: 6, unit: 'hours' }, 'never'])
+})
+
+test('preview carries the expiry policy the dialog needs: the maximum and whether never is offered', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER)
+  const url = `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`
+  try {
+    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: false, maxRole: 'manage', maxExpiryDays: 90, allowNeverExpire: true })
+    await setSharing({ maxExpiryDays: 14, allowNeverExpire: false })
+    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: false, maxRole: 'manage', maxExpiryDays: 14, allowNeverExpire: false })
+  } finally {
+    await setSharing({})
+  }
+})
+
 test('revoke: only the owner, idempotent, and the recipient is a 404 at once; a recipient is 403, a stranger 404', { skip: SKIP }, async () => {
   const chat = await seedChat(OWNER)
   const { token } = await share(chat, {})
@@ -721,9 +798,9 @@ test('preview (SH8): carries the admin policy the dialog needs: live only while 
   const url = `/api/shares/preview?mode=snapshot&sessionId=${chat.s}`
   try {
     await setSharing({ live: 'off', maxRole: 'manage' })
-    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: false, maxRole: 'manage' })
+    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: false, maxRole: 'manage', maxExpiryDays: 90, allowNeverExpire: true })
     await setSharing({ live: 'on', maxRole: 'edit' })
-    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: true, maxRole: 'edit' })
+    assert.deepEqual((await call('GET', url, OWNER)).body.policy, { live: true, maxRole: 'edit', maxExpiryDays: 90, allowNeverExpire: true })
     const stranger = await call('GET', url, OUTSIDER)
     assert.equal(stranger.status, 404)
     assert.ok(!('policy' in (stranger.body || {})), 'a stranger learns nothing')
@@ -751,11 +828,11 @@ test('audit: counts and kinds only (never an address or content); a view is reco
   const rows = await q(`SELECT action, target, details FROM admin_audit WHERE action LIKE 'share.%' ORDER BY id`)
   const by = (a) => rows.filter((x) => x.action === a)
   assert.equal(by('share.create').length, 1)
-  assert.deepEqual(by('share.create')[0].details, { mode: 'snapshot', kind: 'chat', recipients: 2, roles: { view: 2, edit: 0, manage: 0 }, sourceKinds: ['uc-table'], includeToolPayloads: false, expiresInDays: 30 })
+  assert.deepEqual(by('share.create')[0].details, { mode: 'snapshot', kind: 'chat', recipients: 2, roles: { view: 2, edit: 0, manage: 0 }, sourceKinds: ['uc-table'], includeToolPayloads: false, expiresIn: { value: 30, unit: 'days' } })
   assert.equal(by('share.create')[0].target, `share:${id}`)
   assert.equal(by('share.view').length, 2, 'once per recipient per share per day, and never the owner')
   assert.equal(by('share.expiry_change').length, 1)
-  assert.deepEqual(by('share.expiry_change')[0].details, { by: 'owner' })
+  assert.deepEqual(by('share.expiry_change')[0].details, { by: 'owner', expiresIn: { value: 10, unit: 'days' } })
   assert.equal(by('share.fork').length, 1)
   assert.equal(by('share.leave').length, 1)
   assert.deepEqual(by('share.revoke').map((x) => x.details), [{ by: 'owner' }])

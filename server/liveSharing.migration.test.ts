@@ -19,7 +19,8 @@ const REPO = path.join(HERE, '..')
 const MIGRATIONS = path.join(HERE, 'migrations')
 const THIS = 30
 const ups = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4)))
-const ABOVE = (n: number) => ups().filter((v) => v > n).sort((a, b) => a - b)
+// these tests pin the schema AT 0030: later migrations (0031 rewrites two of 0030's functions) have their own test
+const ABOVE = (n: number) => ups().filter((v) => v > n && v <= THIS).sort((a, b) => a - b)
 const PREV = () => Math.max(...ups().filter((v) => v < THIS))
 
 const env = process.env
@@ -106,7 +107,7 @@ test('0030 up: the maxRole cap, the two F1 policies and the per-rank column guar
     const { migrateDown, migrateUp } = await import('./db/migrate.ts')
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r) // the schema WITHOUT 0030 (every migration below it)
-    await migrateUp(c, { log: quiet })
+    await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const up = await level(c)
     assert.ok(up.functions.includes('aip_sharing_max_rank()'))
     // (policies of tables a LATER migration creates are not this migration's: only tables that already existed without 0030 count)
@@ -126,7 +127,7 @@ test('0030 up: the maxRole cap, the two F1 policies and the per-rank column guar
     assert.deepEqual(await level(c), up, 'idempotent')
 
     // down through the runner: every migration above the previous one, newest first
-    const d = await migrateDown(c, { to: PREV(), log: quiet })
+    const d = await migrateDown(c, { to: PREV(), dir: upTo(THIS), log: quiet })
     assert.deepEqual(d.reverted, ABOVE(PREV()).reverse())
     assert.deepEqual(await level(c), before, 'down: the schema as it was without 0030, 0027’s function bodies and guard included')
     assert.ok(!(await level(c)).triggers.includes('shares.aips_live_share_chat_lock'), 'down: the F2 trigger is gone')
@@ -135,7 +136,7 @@ test('0030 up: the maxRole cap, the two F1 policies and the per-rank column guar
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0030_live_sharing.down.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await level(c), before)
-    const u = await migrateUp(c, { log: quiet })
+    const u = await migrateUp(c, { dir: upTo(THIS), log: quiet })
     assert.deepEqual(u.applied, ABOVE(PREV()))
     assert.deepEqual(await level(c), up, 'up again: the identity')
   } finally {
