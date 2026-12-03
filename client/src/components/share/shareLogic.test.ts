@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ackKeys, authorCount, createBody, createBodyLive, customExpiryError, DEFAULT_EXPIRY, expiresInOf, expiryOptions, EXPIRY_PRESETS, neverExpires, liveState, needsAck, parseRecipientInput, previewUrl, retryAfterSeconds, rowActions, shareErrorKey, showsRoster, shareLink, SHARE_ERROR_CODES,
+  ackKeys, authorCount, createBody, customExpiryError, DEFAULT_EXPIRY, expiresInOf, expiryOptions, EXPIRY_PRESETS, neverExpires, liveState, needsAck, parseRecipientInput, previewUrl, retryAfterSeconds, rowActions, shareErrorKey, showsRoster, shareLink, SHARE_ERROR_CODES,
 } from './shareLogic.ts'
 
 const chat = { kind: 'chat', sessionId: '42' } as const
@@ -109,10 +109,10 @@ test('SH8 the roles a sharer may hand out: up to the admin maxRole and to their 
 })
 
 test('SH8 a live create body carries the mode and each recipient\'s role; a snapshot body still has none', () => {
-  const body = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }], days: 7, ack: ['k'] })
+  const body = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }], expiry: { kind: 'preset', days: 7 }, ack: ['k'] })
   assert.equal(body.mode, 'live')
   assert.deepEqual(body.recipients, [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }])
-  assert.equal(createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], days: 7, ack: [] }).mode, 'snapshot')
+  assert.equal(createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], expiry: { kind: 'preset', days: 7 }, ack: [] }).mode, 'snapshot')
 })
 
 test('SH8 what a chat lets the caller do, by the share carried in the session payload', () => {

@@ -6,8 +6,9 @@ import { ghostBtn, iconBtn, inputCls, primaryBtn, selectCls } from '../projects/
 import ManageSharesPanel from './ManageSharesPanel.tsx'
 import ShareInfoPopover from './ShareInfoPopover.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
-import { DEFAULT_EXPIRY, EXPIRY_PRESETS, ackKeys, allowedRoles, authorCount, createBody, createBodyLive, liveDialogState, needsAck, parseRecipientInput, shareErrorKey } from './shareLogic.ts'
-import type { LiveRole, Preview, Recipient, Source } from './shareLogic.ts'
+import ExpiryPicker, { expiryError } from './ExpiryPicker.tsx'
+import { DEFAULT_EXPIRY_CHOICE, ackKeys, allowedRoles, authorCount, createBody, createBodyLive, liveDialogState, needsAck, parseRecipientInput, shareErrorKey } from './shareLogic.ts'
+import type { ExpiryChoice, LiveRole, Preview, Recipient, Source } from './shareLogic.ts'
 
 // Share a chat or an artifact (ui-polish-r3 SH6/SH8, design section 2 "UX"). Snapshot is the default and has no role select, only a fixed
 // "View" (D87). Live (SH8) is offered while the admin switch `sharing.live` is on (the preview carries it) and shows a role select per
@@ -42,7 +43,7 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
   const [previewError, setPreviewError] = useState<ShareApiError | null>(null)
   const [recipients, setRecipients] = useState<Recipient[]>([])
   const [text, setText] = useState('')
-  const [days, setDays] = useState<number>(DEFAULT_EXPIRY)
+  const [expiry, setExpiry] = useState<ExpiryChoice>(DEFAULT_EXPIRY_CHOICE)
   const [understood, setUnderstood] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ShareApiError | null>(null)
@@ -74,7 +75,8 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
   const isChat = source.kind === 'chat'
   const authors = preview ? authorCount(preview) : 1
   const acknowledged = !preview || !needsAck(preview) || understood
-  const canSubmit = !!preview && recipients.length > 0 && acknowledged && !busy && waitSeconds === 0
+  const expiryBad = expiryError(expiry, preview?.policy) !== null
+  const canSubmit = !!preview && recipients.length > 0 && acknowledged && !expiryBad && !busy && waitSeconds === 0
 
   const addRecipient = () => {
     const r = parseRecipientInput(text)
@@ -89,7 +91,7 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
     setError(null)
     try {
       const build = isLive ? createBodyLive : createBody
-      const out = await shareApi.create(build({ source, recipients, days, ack: ackKeys(preview) }))
+      const out = await shareApi.create(build({ source, recipients, expiry, ack: ackKeys(preview) }))
       setCreated(out.token)
       setTab('manage')
       onChanged?.()
@@ -111,6 +113,21 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
     }
   }
 
+  // ARIA tabs pattern: roving tabindex, ArrowLeft/ArrowRight (wrapping), Home and End move the selection and the focus
+  const TAB_IDS = ['new', 'manage'] as const
+  const selectTab = (id: 'new' | 'manage') => {
+    setTab(id)
+    queueMicrotask(() => document.getElementById(`${titleId}-tab-${id}`)?.focus())
+  }
+  const tabKeys = (id: 'new' | 'manage', key: string) => {
+    const i = TAB_IDS.indexOf(id)
+    const next = key === 'ArrowRight' ? TAB_IDS[(i + 1) % TAB_IDS.length] : key === 'ArrowLeft' ? TAB_IDS[(i + TAB_IDS.length - 1) % TAB_IDS.length] : key === 'Home' ? TAB_IDS[0] : key === 'End' ? TAB_IDS[TAB_IDS.length - 1] : null
+    if (!next) return false
+    selectTab(next)
+    return true
+  }
+  // The selected tab sits ON the divider: a flush accent bar under it (square, no rounded underline), a quiet fill and full-strength text;
+  // the others are muted and light up on hover. The focus ring is an inset outline so the dialog's scroll box never clips it. Theme tokens only.
   const tabBtn = (id: 'new' | 'manage', label: string) => (
     <button
       type="button"
@@ -121,13 +138,11 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
       tabIndex={tab === id ? 0 : -1}
       onClick={() => setTab(id)}
       onKeyDown={(e) => {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-          e.preventDefault()
-          setTab(id === 'new' ? 'manage' : 'new')
-          queueMicrotask(() => document.getElementById(`${titleId}-tab-${id === 'new' ? 'manage' : 'new'}`)?.focus())
-        }
+        if (tabKeys(id, e.key)) e.preventDefault()
       }}
-      className={`min-h-9 px-3 rounded-control text-label font-semibold border-b-2 [@media(hover:none)]:min-h-11 ${tab === id ? 'border-[var(--accent)] text-[var(--text)]' : 'border-transparent text-[var(--muted)] hover:text-[var(--text)]'}`}
+      className={`relative -mb-px min-h-10 px-4 rounded-t-control rounded-b-none border-b-2 text-label font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:none)]:min-h-11 ${
+        tab === id ? 'border-[var(--accent)] bg-[var(--surface-2)] text-[var(--text)]' : 'border-transparent text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+      }`}
     >
       {label}
     </button>
@@ -238,13 +253,7 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
               <label htmlFor={expiryId} className="text-label font-semibold text-[var(--text)]">
                 {t('share.expiry.label')}
               </label>
-              <select id={expiryId} value={days} onChange={(e) => setDays(Number(e.target.value))} className={selectCls}>
-                {EXPIRY_PRESETS.map((d) => (
-                  <option key={d} value={d}>
-                    {t('share.expiry.days', { n: d })}
-                  </option>
-                ))}
-              </select>
+              <ExpiryPicker id={expiryId} value={expiry} onChange={setExpiry} policy={preview?.policy} />
             </div>
 
             <section aria-labelledby={`${titleId}-sources`} className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--surface-2)] p-3">

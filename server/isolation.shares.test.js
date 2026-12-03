@@ -680,8 +680,9 @@ test('a share with expires_at NULL never expires: its recipient reads it and the
     for (const s of [live, snap, dead]) assert.equal(await count(c, `SELECT 1 FROM shares WHERE id = $1`, [s.id]), 1)
   })
   // a live NULL-expiry share keeps a chat out of a project, like any live share (F2 trigger)
+  const pn = String((await q(`INSERT INTO projects (name, created_by) VALUES ('Pn', $1) RETURNING id`, [OWNER]))[0].id)
   await asIdentity(OWNER, async (c) => {
-    const p = String((await c.query(`INSERT INTO projects (name, created_by) VALUES ('Pn', $1) RETURNING id`, [OWNER])).rows[0].id)
+    const p = pn
     await assert.rejects(c.query(`UPDATE chat_sessions SET project_id = $1 WHERE id = $2`, [p, chat.s]), /live_shared|live share/)
   })
   // the retention sweep never takes a share that has no expiry and is not revoked

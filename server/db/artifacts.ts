@@ -180,7 +180,7 @@ export async function countChatSnapshotsTx(c: DbClient, email: Ident, kind: Arti
   if (sessionId == null) return null
   const r = await c.query(
     `SELECT count(*)::int AS n FROM shares s
-      WHERE s.session_id = $1 AND s.kind = 'chat' AND s.mode = 'snapshot' AND s.revoked_at IS NULL AND s.expires_at > now()
+      WHERE s.session_id = $1 AND s.kind = 'chat' AND s.mode = 'snapshot' AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now())
         AND s.snapshot -> 'artifacts' @> $2::jsonb`,
     [sessionId, JSON.stringify([{ kind, id: String(id) }])]
   )

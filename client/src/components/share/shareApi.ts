@@ -39,7 +39,7 @@ export interface RecipientRow extends Recipient {
 }
 export interface CreatedShare {
   token: string
-  expiresAt: string
+  expiresAt: string | null
 }
 export interface SnapshotView {
   messages: { role: string; content: string; sentBy: string | null; createdAt: string | null; toolCalls?: { name: string; label: string | null; status: string | null }[] }[]
@@ -52,7 +52,7 @@ export interface ReceivedShare {
   title?: string
   owner?: string
   createdAt?: string
-  expiresAt?: string
+  expiresAt?: string | null
   myRole?: string
   snapshot?: SnapshotView
   /** live: the chat to open, or the artifact it points at (SH7 body of GET /api/shares/:token) */
@@ -67,7 +67,7 @@ export interface AdminShareRow {
   artifactKind: string | null
   createdBy: string
   createdAt: string
-  expiresAt: string
+  expiresAt: string | null
   recipients: number
 }
 
@@ -80,7 +80,7 @@ export const shareApi = {
   setRecipientRole: (token: string, r: Recipient, role: LiveRole) => call<unknown>('PATCH', `/api/shares/${enc(token)}/recipients/${enc(r.kind)}/${enc(r.principal)}`, { role }),
   listIn: (sourceKind?: 'chat' | 'artifact') => call<{ items: ShareSummary[]; nextCursor: string | null }>('GET', `/api/shares?direction=in${sourceKind ? `&sourceKind=${sourceKind}` : ''}`),
   removeRecipient: (token: string, r: Recipient) => call<void>('DELETE', `/api/shares/${enc(token)}/recipients/${enc(r.kind)}/${enc(r.principal)}`),
-  setExpiry: (token: string, days: number) => call<{ expiresAt: string }>('PATCH', `/api/shares/${enc(token)}`, { expiresInDays: days }),
+  setExpiry: (token: string, expiresIn: { value: number; unit: 'hours' | 'days' } | null) => call<{ expiresAt: string | null }>('PATCH', `/api/shares/${enc(token)}`, { expiresIn }),
   revoke: (token: string) => call<void>('DELETE', `/api/shares/${enc(token)}`),
   read: (token: string) => call<ReceivedShare>('GET', `/api/shares/${enc(token)}`),
   fork: (token: string) => call<{ sessionId?: string; artifact?: { kind: string; id: string } }>('POST', `/api/shares/${enc(token)}/fork`),

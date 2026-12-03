@@ -33,6 +33,7 @@ const PREVIEW = {
   snapshotBytes: 1200,
   authorCount: 1,
   existingShares: [],
+  policy: { maxExpiryDays: 90, allowNeverExpire: true },
 }
 const SUMMARY = (over = {}) => ({ token: TOKEN, mode: 'snapshot', kind: 'chat', title: 'Revenue by region', owner: 'e2e-user@example.com', createdAt: at(-1), expiresAt: at(29), revokedAt: null, recipients: 1, myRole: 'owner', lastViewedAt: null, ...over })
 
@@ -66,7 +67,8 @@ function makeServer(over = {}) {
       }
       if (req.method() === 'PATCH' && p === TOKEN) {
         s.expiry.push(req.postDataJSON())
-        return route.fulfill({ json: { expiresAt: at(req.postDataJSON().expiresInDays) } })
+        const e = req.postDataJSON().expiresIn
+        return route.fulfill({ json: { expiresAt: e === null ? null : at(e.unit === 'hours' ? e.value / 24 : e.value) } })
       }
       if (req.method() === 'DELETE' && p === TOKEN) {
         s.revoked++
@@ -125,7 +127,7 @@ test('the dialog: snapshot is the default, live is disabled while the preview sa
   await expect(d.getByRole('radio', { name: /Live/ })).toBeDisabled()
   await expect(d.getByText('Live sharing is turned off by your administrator.')).toBeVisible()
   await expect(d.getByRole('combobox', { name: /role/i })).toHaveCount(0)
-  await expect(d.getByLabel('Expires in')).toHaveValue('30')
+  await expect(d.getByLabel('Expires in')).toHaveValue('p30')
   await d.getByRole('button', { name: 'About sharing modes' }).click()
   await expect(d.getByText(/exactly as it is now/)).toBeVisible()
   await expect(d.getByText(/Raw tool SQL and results are not shown to others/)).toBeVisible()
@@ -153,7 +155,7 @@ test('sharing needs a recipient and the acknowledgment, posts the snapshot body,
   await submit.click()
   await expect(d.getByRole('button', { name: 'Copy link' })).toBeVisible()
   expect(server.posts).toHaveLength(1)
-  expect(server.posts[0]).toMatchObject({ mode: 'snapshot', kind: 'chat', sessionId: String(ids.s1), expiresInDays: 30, recipients: [{ kind: 'user', principal: 'ana.lima@example.com' }], acknowledgedSources: ['genie-one:Sales dashboard', 'file:plan.pdf'] })
+  expect(server.posts[0]).toMatchObject({ mode: 'snapshot', kind: 'chat', sessionId: String(ids.s1), expiresIn: { value: 30, unit: 'days' }, recipients: [{ kind: 'user', principal: 'ana.lima@example.com' }], acknowledgedSources: ['genie-one:Sales dashboard', 'file:plan.pdf'] })
   expect(server.posts[0].recipients[0].role).toBeUndefined()
   await expect(d.getByText('Last access')).toHaveCount(0)
   await shot(page, 'after-desktop-manage-after-share')
@@ -198,9 +200,9 @@ test('the manage panel: people, add, remove, expiry, revoke; no last-access', as
   await expect(row.getByText('bob@example.com')).toBeVisible()
   await row.getByRole('button', { name: 'Remove ana.lima@example.com' }).click()
   await expect(row.getByText('ana.lima@example.com')).toHaveCount(0)
-  await row.getByLabel('Expires in').selectOption('90')
+  await row.getByLabel('Expires in').selectOption({ label: '90 days' })
   await row.getByRole('button', { name: 'Update expiry' }).click()
-  await expect.poll(() => server.expiry).toEqual([{ expiresInDays: 90 }])
+  await expect.poll(() => server.expiry).toEqual([{ expiresIn: { value: 90, unit: 'days' } }])
   await shot(page, 'after-desktop-manage')
   await row.getByRole('button', { name: 'Revoke' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
@@ -396,3 +398,103 @@ for (const [name, variant] of [['dark-desktop', DESKTOP], ['dark-mobile', MOBILE
     await ctx.close()
   })
 }
+
+// ---- w1-share: tabs and custom / never expiry ------------------------------------------------------------------------------------
+
+const addAna = async (d) => {
+  await d.getByRole('textbox', { name: 'Add people or groups' }).fill('ana.lima@example.com')
+  await d.getByRole('button', { name: 'Add', exact: true }).click()
+  await d.getByRole('checkbox', { name: /I understand/ }).check()
+}
+
+test('expiry: a custom 8 hours is sent as { value: 8, unit: hours }; an out-of-range custom blocks Share and says why', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await openDialog(page)
+  const d = dialog(page)
+  await addAna(d)
+  await d.getByLabel('Expires in').selectOption('custom')
+  await d.getByLabel('Amount').fill('0')
+  await expect(d.getByText('Enter a whole number, 1 or more.')).toBeVisible()
+  await expect(d.getByRole('button', { name: 'Share', exact: true })).toBeDisabled()
+  await d.getByLabel('Amount').fill('91')
+  await d.getByLabel('Unit').selectOption('days')
+  await expect(d.getByText('The limit is 90 days.')).toBeVisible()
+  await expect(d.getByRole('button', { name: 'Share', exact: true })).toBeDisabled()
+  await d.getByLabel('Amount').fill('8')
+  await d.getByLabel('Unit').selectOption('hours')
+  await shot(page, 'after-desktop-custom-expiry')
+  await d.getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(d.getByRole('button', { name: 'Copy link' })).toBeVisible()
+  expect(server.posts).toHaveLength(1)
+  expect(server.posts[0].expiresIn).toEqual({ value: 8, unit: 'hours' })
+  expect(server.posts[0].expiresInDays).toBeUndefined()
+  await ctx.close()
+})
+
+test('expiry: Never is sent as expiresIn null and the manage row says "Never expires"; the option is hidden while the admin policy forbids it', async ({ browser, baseURL }) => {
+  const server = makeServer()
+  const { ctx, page } = await open(browser, baseURL, server)
+  await openDialog(page)
+  const d = dialog(page)
+  await addAna(d)
+  await d.getByLabel('Expires in').selectOption('never')
+  await d.getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(d.getByRole('button', { name: 'Copy link' })).toBeVisible()
+  expect(server.posts[0].expiresIn).toBeNull()
+  await ctx.close()
+
+  const never = makeServer({ existing: [SUMMARY({ expiresAt: null })] })
+  const o = await open(browser, baseURL, never)
+  await openDialog(o.page)
+  const nd = dialog(o.page)
+  await nd.getByRole('tab', { name: /Shared/ }).click()
+  await expect(nd.getByText('Never expires', { exact: true })).toBeVisible()
+  await expect(nd.getByText(/never expires/)).toBeVisible()
+  await expect(nd.getByText('Expired', { exact: true })).toHaveCount(0)
+  await o.ctx.close()
+
+  const off = makeServer({ preview: { ...PREVIEW, policy: { maxExpiryDays: 90, allowNeverExpire: false } } })
+  const f = await open(browser, baseURL, off)
+  await openDialog(f.page)
+  await expect(dialog(f.page).getByLabel('Expires in').locator('option[value="never"]')).toHaveCount(0)
+  await f.ctx.close()
+})
+
+test('tabs: a clear selected state, a visible focus ring, arrow / Home / End navigation; axe is clean in light and dark', async ({ browser, baseURL }) => {
+  for (const variant of [DESKTOP, LIGHT]) {
+    const server = makeServer()
+    const { ctx, page } = await open(browser, baseURL, server, variant)
+    await openDialog(page)
+    const d = dialog(page)
+    const tabNew = d.getByRole('tab', { name: 'New share' })
+    const tabManage = d.getByRole('tab', { name: /Shared \(/ })
+    await expect(tabNew).toHaveAttribute('aria-selected', 'true')
+    await tabNew.focus()
+    // the selected tab has its flush accent bar; the others do not
+    expect(await tabNew.evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('2px')
+    expect(await tabManage.evaluate((el) => getComputedStyle(el).borderBottomColor)).not.toBe(await tabNew.evaluate((el) => getComputedStyle(el).borderBottomColor))
+    await page.waitForTimeout(300) // the colour transition settles before the screenshot
+    await shot(page, `after-${variant.theme}-tabs-new`)
+    await page.keyboard.press('ArrowRight')
+    await expect(tabManage).toHaveAttribute('aria-selected', 'true')
+    await expect(tabManage).toBeFocused()
+    // reached by keyboard: :focus-visible matches and draws a real outline (never removed)
+    expect(await tabManage.evaluate((el) => ({ fv: el.matches(':focus-visible'), style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth }))).toMatchObject({ fv: true, style: 'solid', width: '2px' })
+    await page.waitForTimeout(300)
+    await shot(page, `after-${variant.theme}-tabs-manage`)
+    await page.keyboard.press('ArrowRight') // wraps
+    await expect(tabNew).toBeFocused()
+    await page.keyboard.press('End')
+    await expect(tabManage).toBeFocused()
+    await page.keyboard.press('Home')
+    await expect(tabNew).toBeFocused()
+    await page.keyboard.press('ArrowLeft') // wraps
+    await expect(tabManage).toBeFocused()
+    await tabNew.click()
+    await expect(d.getByLabel('Expires in')).toBeVisible()
+    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
+    await ctx.close()
+  }
+})
