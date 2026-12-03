@@ -74,5 +74,5 @@ test('isKnownModelId and the display name read own properties only: inherited ke
   }
   assert.equal(isKnownModelId(ENABLED), true, 'a curated id is still known')
   assert.equal(isKnownModelId('custom-image-x', { 'custom-image-x': { endpointId: 'custom-image-x', enabled: false } }), true, 'an override row is known')
-  assert.notMatch(imageModelDisplayName('constructor'), /function|native/i)
+  assert.doesNotMatch(imageModelDisplayName('constructor'), /function|native/i)
 })

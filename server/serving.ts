@@ -301,7 +301,8 @@ export function deriveLabel(id?: string | null): string {
   const out: string[] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!
-    const fam = FAMILY_LABEL[t.toLowerCase()]
+    const key = t.toLowerCase()
+    const fam = Object.hasOwn(FAMILY_LABEL, key) ? FAMILY_LABEL[key] : undefined
     if (fam) {
       out.push(fam)
       continue
@@ -321,7 +322,8 @@ export function deriveLabel(id?: string | null): string {
 }
 
 // The static MODELS list keyed by id, for the curated-flag layer.
-const CURATED: Record<string, (typeof MODELS)[number]> = Object.fromEntries(MODELS.map((m) => [m.id, m]))
+// Null prototype: an id like `constructor` or `__proto__` is a plain missing key, never an inherited member.
+const CURATED: Record<string, (typeof MODELS)[number]> = Object.assign(Object.create(null), Object.fromEntries(MODELS.map((m) => [m.id, m])))
 
 // Every [in, out] pair a curated model has ever shipped with (git history of
 // MODELS). Up to 1.3.0 the seed copied the curated price INTO the admin
@@ -379,7 +381,7 @@ export function recommendedModelIds(overrides?: ModelOverrides | null): string[]
 const isToolPriceRow = (id: unknown) => String(id).startsWith('tool:')
 
 function modelOverrides(overrides?: ModelOverrides | null): ModelOverrides {
-  const out: ModelOverrides = {}
+  const out: ModelOverrides = Object.create(null)
   for (const [id, o] of Object.entries(overrides || {})) if (!isToolPriceRow(id)) out[id] = o
   return out
 }
@@ -454,16 +456,16 @@ export function buildAdminCatalog(discovered: { id: string }[], rawOverrides?: M
 // Single source for the picker's estimate AND the server-side cost ledger.
 // Internal endpoints that never appear in a picker but still cost money.
 // Without an entry the embedding model would fall into the /qwen/ chat tier.
-const INTERNAL_PRICES: Record<string, { in: number; out: number }> = {
+const INTERNAL_PRICES: Record<string, { in: number; out: number }> = Object.assign(Object.create(null), {
   'databricks-qwen3-embedding-0-6b': { in: 0.02, out: 0 },
   // OpenJev (Qwen3.5 4B, System One) intent router: 0.6 DBU per 1M input tokens x US$ 0.07/DBU
   // (TYPESAFE_MODEL_SERVING list price), output free. Never a chat model, so never in the picker.
   'system.ai.openjev-qwen35-4b': { in: 0.042, out: 0 },
   'databricks-openjev-qwen35-4b': { in: 0.042, out: 0 },
-}
+})
 
 export function resolvePrice(id: string, overrides?: PriceOverrides | null): { in: number; out: number } | null {
-  const o = overrides?.[id]
+  const o = overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined
   const cur: { in?: number; out?: number } = CURATED[id] || INTERNAL_PRICES[id] || {}
   const fam: (number | undefined)[] = derivePrice(id) || [undefined, undefined]
   // Gateway list rates are SUGGESTIONS only: never read here, so every instance prices
@@ -578,13 +580,14 @@ export function safeModelName(raw: unknown, max = 60): string {
 
 /** Is `id` a model the catalog knows (curated, or an admin override row)? Only those may be named in a notice. */
 export function isKnownModelId(id: string, overrides?: ModelOverrides | null): boolean {
-  return !!(CURATED[id] || (overrides && Object.prototype.hasOwnProperty.call(overrides, id)))
+  return Object.hasOwn(CURATED, id) || (!!overrides && Object.hasOwn(overrides, id))
 }
 
 /** How a known model is shown to the user: the admin's display name, else the curated label, else one derived from the id (sanitized). */
 export function imageModelDisplayName(id: string, overrides?: ModelOverrides | null): string {
-  const ov = (overrides as Record<string, { displayName?: string | null }> | null | undefined)?.[id]
-  return safeModelName(ov?.displayName || CURATED[id]?.label || deriveLabel(id)) || safeModelName(deriveLabel(id)) || 'image'
+  const ov = overrides && Object.hasOwn(overrides, id) ? (overrides as Record<string, { displayName?: string | null }>)[id] : undefined
+  const cur = Object.hasOwn(CURATED, id) ? CURATED[id] : undefined
+  return safeModelName(ov?.displayName || cur?.label || deriveLabel(id)) || safeModelName(deriveLabel(id)) || 'image'
 }
 
 /**
