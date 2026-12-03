@@ -1,3 +1,6 @@
+import { useRef } from 'react'
+import TableExport from './TableExport.tsx'
+import { tableFromElement } from '../../lib/tableExport.ts'
 import { useT, useI18n } from '../../lib/i18n.tsx'
 import { pivotMatrix, formatChartValue } from '../../../../shared/chartValue.js'
 import type { Series } from '../../../../shared/chartValue.js'
@@ -14,11 +17,13 @@ export default function PivotBlock({ block }: { block: ChartBlockData }) {
   // the sanitizer guarantees value points for pivot series
   const m = pivotMatrix((block.series || []) as Series[])
   const fmt = (v: number | null | undefined) => formatChartValue(v, locale)
+  const tableRef = useRef<HTMLTableElement>(null)
   const corner = [block.rowLabel, block.colLabel].filter(Boolean).join(' / ')
 
   return (
+    <>
     <div className="table-scroll" tabIndex={0} role="region" aria-label={block.title || t('chart.type.pivot')}>
-      <table>
+      <table ref={tableRef}>
         {block.valueLabel && <caption className="sr-only">{block.valueLabel}</caption>}
         <thead>
           <tr>
@@ -63,5 +68,7 @@ export default function PivotBlock({ block }: { block: ChartBlockData }) {
         </tfoot>
       </table>
     </div>
+    <TableExport read={() => (tableRef.current ? tableFromElement(tableRef.current) : null)} caption={block.title} />
+    </>
   )
 }

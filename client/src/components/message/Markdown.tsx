@@ -6,6 +6,8 @@ import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
+import TableExport from '../blocks/TableExport.tsx'
+import { tableFromElement } from '../../lib/tableExport.ts'
 import { safeMessageMarkdown } from './safeMessageMarkdown.ts'
 import { holdBackPartialMark, remarkCitationMarks } from './citationMarks.ts'
 import { CiteMark, UncMark } from './SourcePopover.tsx'
@@ -96,10 +98,14 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 // users can scroll it too.
 function MarkdownTable({ node, children, ...rest }: ComponentPropsWithoutRef<'table'> & { node?: unknown }) {
   const t = useT()
+  const ref = useRef<HTMLTableElement>(null)
   return (
-    <div className="table-scroll" tabIndex={0} role="region" aria-label={t('message.tableRegion')}>
-      <table {...rest}>{children}</table>
-    </div>
+    <>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label={t('message.tableRegion')}>
+        <table ref={ref} {...rest}>{children}</table>
+      </div>
+      <TableExport read={() => (ref.current ? tableFromElement(ref.current) : null)} />
+    </>
   )
 }
 
