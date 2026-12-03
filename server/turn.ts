@@ -18,14 +18,16 @@ import {
   getSelectedDeckTemplate,
   listUserMcpConnections,
   getSelectedImageModel,
+  listModelOverrides,
   getToolPolicy,
   insertCompaction,
 } from './db.ts'
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
+import { buildUserImageModels, cleanImageModelParam, imageGenerationEnabled, imageModelDisplayName, isKnownModelId, resolveImageModel } from './serving.ts'
 import { routeIntent } from './intentRouter.ts'
 import { modelById, streamChat, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
-import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope } from './usage.ts'
+import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
 import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
@@ -359,6 +361,7 @@ const SERVER_MESSAGES: Loose = {
       'aqui; o que faltou pode ser pedido em seguida, com uma nova mensagem.',
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ A resposta trouxe ${n} ${n === 1 ? 'bloco a mais' : 'blocos a mais'} que o limite de ${max} por mensagem; ${n === 1 ? 'ele foi omitido' : 'eles foram omitidos'}. Peça o que faltou em uma nova mensagem.`,
+    imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ O modelo de imagem ${x} não está mais disponível; usei ${y}.` : `ℹ️ O modelo de imagem solicitado não está mais disponível; usei ${y}.`),
     imageWriteFailed: 'Falha ao gravar a imagem no Volume',
     imageReadFailed: 'Falha ao ler a imagem do Volume',
     imageEndpointFailed: 'O modelo de imagem retornou um erro',
@@ -383,6 +386,7 @@ const SERVER_MESSAGES: Loose = {
       'far; ask me to continue for anything missing.',
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ The reply had ${n} more ${n === 1 ? 'block' : 'blocks'} than the limit of ${max} per message; ${n === 1 ? 'it was' : 'they were'} left out. Ask for what is missing in a new message.`,
+    imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ The image model ${x} is no longer available; I used ${y}.` : `ℹ️ The requested image model is no longer available; I used ${y}.`),
     imageWriteFailed: 'Failed to write the image to the Volume',
     imageReadFailed: 'Failed to read the image from the Volume',
     imageEndpointFailed: 'The image model returned an error',
@@ -407,6 +411,7 @@ const SERVER_MESSAGES: Loose = {
       'obtenidos hasta aquí; pídeme que continúe si falta algo.',
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ La respuesta traía ${n} ${n === 1 ? 'bloque' : 'bloques'} más que el límite de ${max} por mensaje; ${n === 1 ? 'se omitió' : 'se omitieron'}. Pide lo que falte en un mensaje nuevo.`,
+    imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ El modelo de imagen ${x} ya no está disponible; usé ${y}.` : `ℹ️ El modelo de imagen solicitado ya no está disponible; usé ${y}.`),
     imageWriteFailed: 'No se pudo escribir la imagen en el Volume',
     imageReadFailed: 'No se pudo leer la imagen del Volume',
     imageEndpointFailed: 'El modelo de imagen devolvió un error',
@@ -926,6 +931,17 @@ function applyStoppedEarlyNotice(stoppedEarly: Loose, content: Loose, send: Loos
   return content ? `${content}\n\n${notice}` : notice
 }
 
+/** An explicit turn imageModel the admin no longer offers was replaced (never silently): a `notice` event + a short line in the answer. */
+// `requestedId`/`requestedName` are null when the requested id is not a catalog model: untrusted text is never echoed.
+export interface ImageFallback { requestedId: string | null; requestedName: string | null; usedId: string; usedName: string }
+export function applyImageFallbackNotice(fallback: ImageFallback | null | undefined, content: Loose, send: Loose, lang = 'pt') {
+  if (!fallback) return content
+  const message = serverMsg(lang, 'imageFallback')(fallback.requestedName, fallback.usedName)
+  // names are already sanitized (serving.safeModelName); the line is one paragraph so it stays the trailing notice card
+  send({ type: 'notice', code: 'image_model_fallback', message, requested: { id: fallback.requestedId, name: fallback.requestedName }, used: { id: fallback.usedId, name: fallback.usedName } })
+  return content ? `${content}\n\n${message}` : message
+}
+
 // Deck generation Phase 2 (opção 1 — por slide). When the turn's answer carries a
 // compact `deck-outline` plan, materialize each slide in its own bounded model
 // call and splice a `deck-html` fence over the outline span, so the rest of the
@@ -982,7 +998,14 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
 // Indirection for the heavy deck-template read so the route tests can count
 // loads; production code always calls through this object.
 // `now` is the clock the uncertainty review-date window reads (a test pins it)
-export const turnDeps = { getSelectedDeckTemplate, commitTurnAnswer, invokeTool, now: (): Date => new Date() }
+// `imageModels` is where the per-turn image model choice reads the admin's overrides and the user's saved pick
+export const turnDeps = {
+  getSelectedDeckTemplate,
+  commitTurnAnswer,
+  invokeTool,
+  now: (): Date => new Date(),
+  imageModels: { listOverrides: listModelOverrides, getSaved: getSelectedImageModel } as ImageModelDeps,
+}
 
 // Context providers: extra system messages for a turn (e.g. user memory),
 // registered once at boot. Each runs as
@@ -1069,6 +1092,48 @@ function rejectBadReasoningEffort(res: Loose, opts: Loose, body: Loose = {}) {
   return true
 }
 
+type ImageModelDeps = { listOverrides: (email: string, token: string) => Promise<any>; getSaved: (email: string, token: string) => Promise<string | null> }
+
+/**
+ * The image model a turn may use, validated against the enabled set (never a disabled id), plus — when the client sent an
+ * explicit `imageModel` that is not enabled (a stale picker) and another model took its place — who replaced whom, so the
+ * turn can say so. `model: null` → no image tool (and no notice: there is no replacement to announce).
+ */
+export async function resolveTurnImageChoice(
+  req: { email: string; token: string },
+  requested: string | null | undefined,
+  deps: ImageModelDeps = turnDeps.imageModels
+): Promise<{ model: string | null; fallback: ImageFallback | null }> {
+  if (!imageGenerationEnabled()) return { model: null, fallback: null }
+  requested = cleanImageModelParam(requested) // a non-string / oversized value is absent, never a crash
+  // fail closed: an unreadable catalog must not fall back to the curated default (a model the admin may have disabled)
+  let overrides: Parameters<typeof buildUserImageModels>[0]
+  try {
+    overrides = await deps.listOverrides(req.email, req.token)
+  } catch {
+    return { model: null, fallback: null }
+  }
+  const enabledIds = buildUserImageModels(overrides).map((m: { id: string }) => m.id)
+  const saved = await deps.getSaved(req.email, req.token).catch(() => null)
+  const model = resolveImageModel(requested, enabledIds, { saved })
+  if (!model || !requested || enabledIds.includes(requested)) return { model, fallback: null }
+  const known = isKnownModelId(requested, overrides)
+  return {
+    model,
+    fallback: {
+      requestedId: known ? requested : null,
+      requestedName: known ? imageModelDisplayName(requested, overrides) : null,
+      usedId: model,
+      usedName: imageModelDisplayName(model, overrides),
+    },
+  }
+}
+
+/** The image model id only (see resolveTurnImageChoice); null → none. */
+export async function resolveTurnImageModel(req: { email: string; token: string }, requested: string | null | undefined, deps?: ImageModelDeps): Promise<string | null> {
+  return (await resolveTurnImageChoice(req, requested, deps)).model
+}
+
 // Per-turn options from the request body (JSON on /continue and /regenerate,
 // the multipart `payload` on /api/chat). Call after getUserModels(req), which
 // warms the enabled-models cache resolveModelId validates against.
@@ -1087,7 +1152,7 @@ function readTurnOptions(body: Loose = {}) {
     uiLang: body.uiLang,
     enabledToolRefs: Array.isArray(body.enabledTools) ? body.enabledTools : [],
     skills: body.skills,
-    imageModel: body.imageModel,
+    imageModel: cleanImageModelParam(body.imageModel),
   }
 }
 
@@ -1380,12 +1445,16 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // pasted/attached images → vision input on the turn being answered
   attachImagesToLastUserTurn(apiMessages, imageAttachments)
 
+  // Which image model generate_image uses this turn: always one the admin has enabled (client choice, else the
+  // saved one, else the org default, else the first enabled); none (or IMAGE_GENERATION=off) → no image tool.
+  const imageChoice = caps.image ? await resolveTurnImageChoice(req, opts.imageModel) : { model: null, fallback: null }
+  const imageModel = imageChoice.model ?? undefined
   // tools: the built-in Python UC function is provisioned lazily once per
   // process; additional tools are whichever UC Functions the user attached
   // to this session. Skip entirely for models flagged tools:false or if
   // provisioning failed (e.g. no SQL_WAREHOUSE_ID / no CREATE FUNCTION grant).
   const { toolDefs, toolResolvers, toolGuide } = await resolveToolDefs(req, model, opts.enabledToolRefs, {
-    includeImage: caps.image,
+    includeImage: caps.image && !!imageModel,
     suppressDataTools: caps.suppressDataTools,
     artifacts: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document, known: knownArtifacts(history) },
     toolPolicy,
@@ -1415,13 +1484,6 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // evidence: none
   if (langDir) apiMessages.push({ role: 'system', content: langDir })
 
-  // Which image model the generate_image tool should use, if this turn calls
-  // it: the client's per-turn choice, else the user's saved preference, else
-  // the org default (resolved inside the tool). Only fetched when relevant.
-  const imageModel = caps.image
-    ? (opts.imageModel || (await getSelectedImageModel(req.email, req.token).catch(() => null)) || undefined)
-    : undefined
-
   return {
     // runAssistantTurn arguments
     req,
@@ -1436,6 +1498,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     sessionId,
     chartState,
     imageModel,
+    imageFallback: imageChoice.fallback,
     baseImages: imageAttachments,
     lang: msgLang(opts.responseLang, opts.uiLang),
     signal,
@@ -1474,7 +1537,7 @@ function routeOf(req: Loose): string {
 }
 
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1532,6 +1595,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   finalContent = applyTruncationNotice(truncated, finalContent, send, lang)
   finalContent = applyStoppedEarlyNotice(stoppedEarly, finalContent, send, lang)
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
+  finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
   // The commit point: the answer (chart candidates, artifact rows, the assistant
   // message, its tool trace) is ONE transaction (server/db/turnCommit.js) whose
   // last step before COMMIT is the cancel check. A cancel before the commit
@@ -1559,6 +1623,8 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
             model,
             promptTokens: hadUsage ? usage.prompt_tokens : null,
             completionTokens: hadUsage ? usage.completion_tokens : null,
+            // priced like the ledger rows it will flush (cache discount included): the footer and the month figure agree
+            costUsd: turnAnswerCost(req.usageScope),
             ...message,
             // disclose the intent-classifier hop + its (tiny) token spend so it folds
             // into the shown cost estimate, per the design decision to make the

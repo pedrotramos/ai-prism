@@ -379,3 +379,25 @@ test('without a workspace id the page says infrastructure is not shown (fail clo
   await expect(ok.page.getByTestId('costs-infra-unavailable')).toHaveCount(0)
   await ok.ctx.close()
 })
+
+// w1-cost-audit: the tab says its figures are billed cost from the system tables, which arrive late, and why the
+// sidebar estimate is expected to be higher
+for (const [locale, label, tip, shot] of [
+  ['en', 'Billed (system tables, delayed)', 'about an hour after it happens', 'light'],
+  ['pt-BR', 'Faturado (system tables, com atraso)', 'cerca de uma hora depois', 'light'],
+  ['es', 'Facturado (system tables, con retraso)', 'cerca de una hora después', 'light'],
+]) {
+  test(`the Costs tab is labelled billed and delayed, with a tooltip on why (${locale})`, async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ ...contextOptions({ theme: shot }), locale })
+    await ctx.addInitScript(FETCH_SHIM)
+    await ctx.clock.setFixedTime(NOW)
+    const page = await ctx.newPage()
+    await routeCosts(page)
+    await page.goto(`${baseURL}/#/costs`)
+    const main = page.getByRole('main')
+    const badge = main.getByTestId('costs-billed-label')
+    await expect(badge).toHaveText(label)
+    await expect(badge).toHaveAttribute('title', new RegExp(tip))
+    await ctx.close()
+  })
+}

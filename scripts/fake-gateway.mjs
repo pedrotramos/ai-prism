@@ -84,6 +84,8 @@ function lastUserText(messages = []) {
 const DOC_RE = /\b(documento|document|relat[óo]rio|report)\b/i
 const DECK_RE = /\b(apresenta[çc][ãa]o|deck|slides?)\b/i
 const SHEET_RE = /\b(planilha|spreadsheet|excel|xlsx)\b/i
+// the intent classifier answers image:true only for an explicit marker, so no existing prompt turns the image tool on
+const IMAGE_RE = /\[fake:image\]/
 // the user turn of a per-slide materialization call (server/deckHtmlGenerate.js)
 const SLIDE_RE = /<section> do slide (\d+):\s*$/
 const roughTokens = (s) => Math.max(1, Math.ceil(String(s).length / 4))
@@ -175,8 +177,9 @@ function nonStreamingText(body) {
     const doc = DOC_RE.test(prompt)
     const deck = DECK_RE.test(prompt)
     const sheet = SHEET_RE.test(prompt)
+    const image = IMAGE_RE.test(prompt)
     // the client sends stop:["}"], which the real gateway strips from the output
-    return `{"deck":${deck},"spreadsheet":${sheet},"image":false,"document":${doc},"data":false`
+    return `{"deck":${deck},"spreadsheet":${sheet},"image":${image},"document":${doc},"data":false`
   }
   if (/title chat conversations/i.test(system)) return '🧪 Fake conversation'
   if (/memory extractor/i.test(system)) {
