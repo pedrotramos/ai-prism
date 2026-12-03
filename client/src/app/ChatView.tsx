@@ -37,6 +37,7 @@ import ShareDialog from '../components/share/ShareDialog.tsx'
 import { chatAccess } from '../components/share/shareLogic.ts'
 import { useLiveChat } from '../components/share/useLiveChat.ts'
 import NotFound from './NotFound.tsx'
+import { TableExportTitleContext } from '../components/blocks/TableExport.tsx'
 
 // "Stick to bottom" driven by user intent, not by content: a scroll listener
 // releases the auto-follow the moment the user moves away from the bottom and
@@ -376,6 +377,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       )}
       {costSummary && <CostDialog summary={costSummary} onClose={() => setCostSummary(null)} />}
 
+      <TableExportTitleContext.Provider value={currentSession?.title || ''}>
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {s.loadingSession ? (
           <SessionSkeleton />
@@ -454,6 +456,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           </ErrorBoundary>
         )}
       </div>
+      </TableExportTitleContext.Provider>
 
       {!home && (
         <div className="shrink-0 pb-2">
