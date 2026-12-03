@@ -117,7 +117,15 @@ export default function UserMenu({
   // focus goes into the menu when it opens and back to the trigger when it closes
   useEffect(() => {
     if (open) {
-      const id = requestAnimationFrame(() => itemsOf(menuRef.current)[0]?.focus())
+      let id = 0
+      let frames = 0
+      const focusFirst = () => {
+        itemsOf(menuRef.current)[0]?.focus()
+        // opened from the collapsed rail, the menu sits in the parked peek drawer, which is visibility:hidden for the
+        // first frame of its slide-in, and focus() on a hidden element does nothing: try again for a few frames
+        if (!menuRef.current?.contains(document.activeElement) && frames++ < 30) id = requestAnimationFrame(focusFirst)
+      }
+      id = requestAnimationFrame(focusFirst)
       wasOpen.current = true
       return () => cancelAnimationFrame(id)
     }
