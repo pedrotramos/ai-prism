@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { detectAnswerLocale } from './answerLocale.ts'
-import { translate } from './i18n.tsx'
+import { pt, en, es } from './locales/index.ts'
 
 test('detects pt, en and es from a sentence of the answer', () => {
   assert.equal(detectAnswerLocale('Uma fonte indica 185 mil pontos e outra, de 19/11, indica 195 mil. Não consegui abrir a matéria original para confirmar qual é a mais recente.', 'en'), 'pt')
@@ -18,8 +18,9 @@ test('no clear signal (numbers, names, empty): the fallback wins', () => {
 })
 
 test('the card title reads "Confiança: baixa." in pt and "Confianza: baja." in es, "Confidence: low." in en', () => {
-  const title = (l: string, level: string) => translate(l, 'message.unc.cardTitle', { level: translate(l, level), label: 'Alvo' })
-  assert.equal(title('pt', 'message.unc.levelLow'), 'Confiança: baixa. Alvo')
-  assert.equal(title('es', 'message.unc.levelLow'), 'Confianza: baja. Alvo')
-  assert.equal(title('en', 'message.unc.levelLow'), 'Confidence: low. Alvo')
+  const cat: Record<string, Record<string, string>> = { pt, en, es }
+  const title = (l: string) => cat[l]!['message.unc.cardTitle']!.replace('{level}', cat[l]!['message.unc.levelLow']!).replace('{label}', 'Alvo')
+  assert.equal(title('pt'), 'Confiança: baixa. Alvo')
+  assert.equal(title('es'), 'Confianza: baja. Alvo')
+  assert.equal(title('en'), 'Confidence: low. Alvo')
 })

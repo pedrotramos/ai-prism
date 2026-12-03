@@ -11,6 +11,7 @@ import type { StepToolCall } from './message/ReasoningCard.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
 import SourceStrip from './message/SourceStrip.tsx'
 import UncertaintyCard from './blocks/UncertaintyCard.tsx'
+import { useShowConfidence } from '../lib/preferences.ts'
 import { CitationsContext, liveNumbers, uncItemsFromBlocks } from './message/citationMarks.ts'
 import type { CitationCtx, ClientSource } from './message/citationMarks.ts'
 import { codeRanges, stripMarks } from '../../../shared/citations.ts'
@@ -322,9 +323,11 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const segments = isUser ? [] : splitSegments(body, msg.blocks, toolCalls, streaming)
   // what the chips, the strip and the uncertainty marks read: only sources this message really has
   const sources = useMemo(() => (Array.isArray(msg.sources) ? msg.sources.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string') : []), [msg.sources])
+  const showConfidence = useShowConfidence()
   const citeCtx = useMemo<CitationCtx>(
-    () => ({ sources, numbers: liveNumbers(isUser ? '' : body, sources), unc: uncItemsFromBlocks(msg.blocks) }),
-    [sources, body, isUser, msg.blocks]
+    // the viewer's own preference: OFF drops the dotted highlight (a mark with no item renders as plain text)
+    () => ({ sources, numbers: liveNumbers(isUser ? '' : body, sources), unc: showConfidence ? uncItemsFromBlocks(msg.blocks) : new Map() }),
+    [sources, body, isUser, msg.blocks, showConfidence]
   )
   // which heavy artifact (if any) this turn is generating — turns a silent
   // "Thinking…" into a purposeful "Designing your deck…" during long generations
@@ -522,7 +525,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
     const seg = segments[item.index]!
     if (seg.kind === 'md') return <Markdown key={i} text={seg.text} streaming={!!streaming} />
     if (seg.kind === 'block' && seg.block?.type === 'uncertainty')
-      return (
+      return !showConfidence ? null : (
         <BlockErrorBoundary key={i} blockType="uncertainty" resetKey={seg.block}>
           <UncertaintyCard block={seg.block} />
         </BlockErrorBoundary>

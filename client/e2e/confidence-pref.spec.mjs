@@ -95,3 +95,35 @@ test('AC5 a pt answer under an English UI: the card label is "Confiança: baixa.
   await expect(card(page).getByRole('img', { name: /Confiança baixa, 1 de 3/ })).toBeVisible()
   await ctx.close()
 })
+
+// evidence for the PR: CONF_SHOTS=<dir> writes the answer with the preference ON and OFF and the Settings row, light and dark
+if (process.env.CONF_SHOTS) {
+  for (const theme of ['light', 'dark']) {
+    test(`screenshots (${theme})`, async ({ browser }) => {
+      const ctx = await newVariantContext(browser, { theme, mobile: false })
+      const page = await ctx.newPage()
+      const state = { showConfidence: true }
+      await page.route('**/api/preferences', (r) => {
+        if (r.request().method() === 'PUT') state.showConfidence = r.request().postDataJSON().showConfidence
+        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) })
+      })
+      const body = sessionBody(ids.s3)
+      body.messages = [body.messages[0], row]
+      await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
+      await page.goto(`/#/chat/${ids.s3}`)
+      const msg = page.locator('[data-msg-role="assistant"]').first()
+      await expect(card(page)).toBeVisible()
+      await msg.screenshot({ path: `${process.env.CONF_SHOTS}/${theme}-on.png` })
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
+      const sw = page.getByRole('switch', { name: /Show confidence level/ })
+      await sw.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: `${process.env.CONF_SHOTS}/${theme}-settings.png` })
+      await sw.click()
+      await page.keyboard.press('Escape')
+      await expect(card(page)).toHaveCount(0)
+      await msg.screenshot({ path: `${process.env.CONF_SHOTS}/${theme}-off.png` })
+      await ctx.close()
+    })
+  }
+}
