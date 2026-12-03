@@ -167,12 +167,13 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
           </div>
         )}
 
-        {tab === 'manage' ? (
-          <div role={manageOnly ? undefined : 'tabpanel'} id={`${titleId}-panel-manage`} aria-labelledby={manageOnly ? undefined : `${titleId}-tab-manage`}>
-            <ManageSharesPanel source={source} received={manageOnly} openToken={created} onChanged={() => { onChanged?.(); loadPreview() }} />
-          </div>
-        ) : (
-          <div role="tabpanel" id={`${titleId}-panel-new`} aria-labelledby={`${titleId}-tab-new`} className="space-y-4">
+        {/* Both panels stay in the DOM (the inactive one is `hidden`) so every tab's aria-controls resolves. The manage list loads only while its
+            tab is open (it fetches on mount); the new-share form keeps its state while hidden. */}
+        <div role={manageOnly ? undefined : 'tabpanel'} id={`${titleId}-panel-manage`} aria-labelledby={manageOnly ? undefined : `${titleId}-tab-manage`} hidden={tab !== 'manage'}>
+          {tab === 'manage' && <ManageSharesPanel source={source} received={manageOnly} openToken={created} onChanged={() => { onChanged?.(); loadPreview() }} />}
+        </div>
+        {!manageOnly && (
+          <div role="tabpanel" id={`${titleId}-panel-new`} aria-labelledby={`${titleId}-tab-new`} hidden={tab !== 'new'} className="space-y-4">
             <fieldset className="space-y-2">
               <legend className="text-label font-semibold text-[var(--text)]">{t('share.mode.label')}</legend>
               <div className="flex flex-wrap items-center gap-2">

@@ -401,6 +401,9 @@ for (const [name, variant] of [['dark-desktop', DESKTOP], ['dark-mobile', MOBILE
 
 // ---- w1-share: tabs and custom / never expiry ------------------------------------------------------------------------------------
 
+// every CSS transition / animation on the page has finished (the tab colour transition), so a screenshot never catches a half-faded state
+const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
+
 const addAna = async (d) => {
   await d.getByRole('textbox', { name: 'Add people or groups' }).fill('ana.lima@example.com')
   await d.getByRole('button', { name: 'Add', exact: true }).click()
@@ -474,14 +477,14 @@ test('tabs: a clear selected state, a visible focus ring, arrow / Home / End nav
     // the selected tab has its flush accent bar; the others do not
     expect(await tabNew.evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('2px')
     expect(await tabManage.evaluate((el) => getComputedStyle(el).borderBottomColor)).not.toBe(await tabNew.evaluate((el) => getComputedStyle(el).borderBottomColor))
-    await page.waitForTimeout(300) // the colour transition settles before the screenshot
+    await settled(page)
     await shot(page, `after-${variant.theme}-tabs-new`)
     await page.keyboard.press('ArrowRight')
     await expect(tabManage).toHaveAttribute('aria-selected', 'true')
     await expect(tabManage).toBeFocused()
     // reached by keyboard: :focus-visible matches and draws a real outline (never removed)
     expect(await tabManage.evaluate((el) => ({ fv: el.matches(':focus-visible'), style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth }))).toMatchObject({ fv: true, style: 'solid', width: '2px' })
-    await page.waitForTimeout(300)
+    await settled(page)
     await shot(page, `after-${variant.theme}-tabs-manage`)
     await page.keyboard.press('ArrowRight') // wraps
     await expect(tabNew).toBeFocused()
