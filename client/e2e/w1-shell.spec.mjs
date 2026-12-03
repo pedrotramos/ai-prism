@@ -175,18 +175,25 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 
-  test(`collapsed rail (${theme}): the rail avatar opens the account menu from the keyboard`, async ({ browser, baseURL }) => {
+  test(`collapsed rail (${theme}): the rail avatar opens the account menu from the keyboard, even while the peek is still hidden`, async ({ browser, baseURL }) => {
     const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
     await SCREENS.welcome(page, baseURL, ids)
     await page.mouse.move(900, 400)
     await expect(sidebar(page)).toBeHidden() // parked: no peek before the keyboard acts
+    // Hold the slide-in: with a transition-delay the drawer keeps visibility:hidden for 300 ms after the peek starts
+    // (what the first frame looks like on any machine), so the menu opens INSIDE a hidden drawer. focus() on a
+    // hidden element is a no-op: a one-shot focus call at the first frame leaves focus outside the menu.
+    await page.addStyleTag({ content: '#app-sidebar { transition-delay: 300ms !important; }' })
     const avatar = rail(page).locator('[data-user-menu-rail]')
-    await avatar.focus()
+    await avatar.focus() // the rail's onFocus starts the peek
     await expect(avatar).toBeFocused()
-    await page.keyboard.press('Enter') // activates the avatar's own handler, whatever the peek paints over it
+    await page.keyboard.press('Enter')
     const menu = page.getByRole('menu', { name: 'Account menu' })
-    await expect(menu).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
+    const first = menu.getByRole('menuitem', { name: 'Settings', exact: true })
+    // precondition of this scenario: the menu is open while its drawer is still hidden
+    // (a plain DOM read: role locators skip hidden elements and would wait for the drawer to show)
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[role="menu"] [role^="menuitem"]')).visibility)).toBe('hidden')
+    await expect(first).toBeFocused() // once the drawer shows, focus must have followed
     await expect(menu.getByTestId('user-menu-email')).toHaveText(EMAIL)
     await page.keyboard.press('Escape') // one level: the menu closes, focus returns to its trigger
     await expect(menu).toHaveCount(0)
