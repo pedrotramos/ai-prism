@@ -106,12 +106,11 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r)
     assert.equal(before.nullable, 'NO')
-    await migrateUp(c, { log: quiet })
+    // up to THIS migration only: a later migration (it adds its own table and policy) is not 0031's to answer for
+    await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const up = await level(c)
     assert.equal(up.nullable, 'YES', 'expires_at may be NULL')
-    // scoped to the share tables 0031 touches: a LATER migration (new tables, new policies) must not break this guard
-    const ofShares = (ps: string[]) => ps.filter((p) => /^shares?(_recipients)?\./.test(p))
-    assert.deepEqual(ofShares(up.policies), ofShares(before.policies), 'no policy is added or dropped on the share tables')
+    assert.deepEqual(up.policies, before.policies, 'no policy is added or dropped')
     assert.deepEqual(up.functions, before.functions, 'no function is added or dropped')
     for (const fn of NAMES) {
       assert.match(up.bodies[fn]!, /expires_at IS NULL OR [a-z.]*expires_at > now\(\)/, `${fn}: NULL is live`)
@@ -132,7 +131,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await c.query(`INSERT INTO chat_sessions (id, user_email, title, model) VALUES (910001, 'o@x.invalid', 't', 'm')`)
     await c.query(`INSERT INTO shares (token, mode, kind, session_id, title, created_by, expires_at, snapshot) VALUES ('NEVERTOKEN000000000000', 'snapshot', 'chat', 910001, 't', 'o@x.invalid', NULL, '{"v":1,"messages":[],"artifacts":[],"images":[]}'::jsonb)`)
     const d = await migrateDown(c, { to: PREV(), log: quiet })
-    assert.deepEqual(d.reverted, ABOVE(PREV()).reverse(), 'every migration above the previous one, newest first (a later one rides along)')
+    assert.deepEqual(d.reverted, [31])
     assert.deepEqual(await level(c), before, 'down: the schema as it was without 0031')
     const row = (await c.query(`SELECT expires_at > now() AS future FROM shares WHERE token = 'NEVERTOKEN000000000000'`)).rows[0]
     assert.equal(row.future, true, 'the NULL row got a finite, future expiry')
@@ -141,8 +140,8 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0031_share_never_expires.down.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await level(c), before)
-    const u = await migrateUp(c, { log: quiet })
-    assert.deepEqual(u.applied, ABOVE(PREV()))
+    const u = await migrateUp(c, { dir: upTo(THIS), log: quiet })
+    assert.deepEqual(u.applied, [31])
     assert.deepEqual(await level(c), up, 'up again: the identity')
   } finally {
     await c.end().catch(() => {})
