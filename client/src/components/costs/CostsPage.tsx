@@ -275,7 +275,12 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
                   {t('costs.title')}
                 </h1>
                 <p className="mt-1 text-body text-[var(--muted)] max-w-3xl">{t('costs.subtitle')}</p>
-                <p className="mt-1 text-label text-[var(--faint)]">{t('costs.lag')}</p>
+                <p className="mt-1 text-label text-[var(--faint)]">
+                  <span data-testid="costs-billed-label" className="font-semibold text-[var(--muted)]" title={t('costs.billedTip')}>
+                    {t('costs.billedLabel')}
+                  </span>{' '}
+                  {t('costs.lag')}
+                </p>
                 <p className="mt-1 text-label text-[var(--faint)]">{t('costs.estimateNote')}</p>
                 {meta?.infraAvailable === false && (
                   <p role="status" data-testid="costs-infra-unavailable" className="mt-1 text-label text-[var(--warning)]">
@@ -333,7 +338,9 @@ export default function CostsPage({ onBack }: { onBack: () => void }) {
 
               <section aria-label={t('costs.total')} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className={`${card} px-4 py-3`}>
-                  <div className="text-label text-[var(--muted)]">{t('costs.total')}</div>
+                  <div className="text-label text-[var(--muted)]" title={t('costs.billedTip')}>
+                    {t('costs.total')} · {t('costs.billedLabel')}
+                  </div>
                   <div data-testid="costs-total" className="mt-1 text-heading font-bold tabular-nums">
                     {totals ? formatUsd(totals.usd, loc) : '—'}
                   </div>

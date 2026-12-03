@@ -144,7 +144,7 @@ test('external MCP: the title is the tool label, never result text', () => {
 test('Python, image generation and artifact tools are never sources', async () => {
   for (const k of ['python', 'image-gen', 'mcp-external-error']) assert.equal(SOURCE_TOOL_KINDS.has(k), false, k)
   for (const k of ['genie', 'genie-one', 'vector-search', 'web-search', 'web-fetch', 'uc', 'mcp-external']) assert.equal(SOURCE_TOOL_KINDS.has(k), true, k)
-  const out = await generateImageStaged('tok', { prompt: 'p' }, { email: 'a@b.c', lang: 'en' }, {
+  const out = await generateImageStaged('tok', { prompt: 'p' }, { email: 'a@b.c', lang: 'en', imageModel: 'img-enabled' }, {
     generateImage: async () => ({ dataUrls: ['data:image/png;base64,AAAA'], usage: null }),
     putImageDataUrl: async () => ({ volumePath: '/v/x.png', contentType: 'image/png' }),
     deleteImageFile: async () => {},

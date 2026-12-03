@@ -8,6 +8,7 @@ import tokensCss from '../styles/tokens.css?raw'
 import { Switch } from './SettingsControls.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
 import MemorySection from './MemorySection.tsx'
+import { setShowConfidence, useShowConfidence } from '../lib/preferences.ts'
 import { useTour } from './tour/TourProvider.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
@@ -143,6 +144,8 @@ export default function PersonalTab({
 }: PersonalTabProps) {
   const t = useT() as Translate
   const notifyId = useId()
+  const confidenceId = useId()
+  const showConfidence = useShowConfidence()
   const appearanceId = useId()
   const [notifHint, setNotifHint] = useState('')
 
@@ -283,6 +286,18 @@ export default function PersonalTab({
             </p>
           </div>
           <Switch checked={notify} onChange={toggleNotify} labelledBy={notifyId} describedBy={`${notifyId}-hint`} />
+        </div>
+        <div className="py-3 flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div id={confidenceId} className="flex items-center gap-2 text-body font-medium">
+              <Icon.Gauge size={16} className="text-[var(--muted)] shrink-0" />
+              {t('personal.confidenceRow.title')}
+            </div>
+            <p id={`${confidenceId}-hint`} className="text-label text-[var(--muted)] mt-0.5">
+              {t('personal.confidenceRow.hint')}
+            </p>
+          </div>
+          <Switch checked={showConfidence} onChange={() => void setShowConfidence(!showConfidence)} labelledBy={confidenceId} describedBy={`${confidenceId}-hint`} />
         </div>
       </div>
 

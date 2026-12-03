@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { setExternalAssetOrigins } from '../../lib/egressPolicy.ts'
 import { getJSON } from '../../api.ts'
+import { loadPreferences } from '../../lib/preferences.ts'
 
 // Who the user is, what the org enabled (models, file types, tool policy) and
 // the personal preferences kept in localStorage (theme, response language,
@@ -117,6 +118,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
         if (im.selected) setImageModel(im.selected)
       })
       .catch(() => {})
+    loadPreferences()
     // absent keys mean enabled, so a failure leaves everything available
     getJSON<{ policy?: Record<string, boolean>; webSearch?: boolean }>('/api/tool-policy')
       .then((tp) => {

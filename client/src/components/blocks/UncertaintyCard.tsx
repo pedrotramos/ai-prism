@@ -39,22 +39,18 @@ export default function UncertaintyCard({ block }: { block: { type?: string; ite
             <span className="conf-ico" aria-hidden>
               <Icon.Gauge size={18} />
             </span>
-            <div className="conf-body">
-              <div className="conf-top">
-                <h4 className="conf-title">{t('message.unc.cardTitle', { level, label: it.label })}</h4>
-                <span className="conf-meter" role="img" aria-label={t('message.unc.meterAria', { level, n: filled(it.confidence) })}>
-                  {Array.from({ length: STEPS }, (_, i) => (
-                    <i key={i} className={i < filled(it.confidence) ? 'on' : undefined} />
-                  ))}
-                </span>
-              </div>
-              <p className="conf-reason">{it.reason}</p>
-              {review && (
-                <p className="conf-review">
-                  {t('message.unc.reviewBy')}: {review}
-                </p>
-              )}
-            </div>
+            <h4 className="conf-title">{t('message.unc.cardTitle', { level, label: it.label })}</h4>
+            <span className="conf-meter" role="img" aria-label={t('message.unc.meterAria', { level, n: filled(it.confidence) })}>
+              {Array.from({ length: STEPS }, (_, i) => (
+                <i key={i} className={i < filled(it.confidence) ? 'on' : undefined} />
+              ))}
+            </span>
+            <p className="conf-reason">{it.reason}</p>
+            {review && (
+              <p className="conf-review">
+                {t('message.unc.reviewBy')}: {review}
+              </p>
+            )}
           </div>
         )
       })}

@@ -39,6 +39,8 @@ interface UsageScope {
   held: UsageRow[] | null
   turnRows: UsageRow[] | null
   dropTurn: boolean
+  // what the turn's own model calls ('chat' rows) cost so far: the cost the answer message is stored with (turnAnswerCost)
+  answer?: { usd: number; unpriced: boolean } | null
   // set only by runWithUsageScope (an unattended run, W4-4b)
   tags?: Readonly<Record<string, string>> | null
   onCost?: ((costUsd: number | null, tokens: number) => void) | null
@@ -144,6 +146,17 @@ export function dropTurnUsage(store?: UsageScope | null): void {
   if (!store) return
   store.turnRows = null
   store.dropTurn = true
+}
+
+/**
+ * What the model calls of this turn cost, priced exactly like their ledger rows (cache discount, Gemini/image output):
+ * the figure the answer message is stored with and its footer shows. null when nothing was recorded or any call was
+ * unpriced (an incomplete figure must not read as a total; the client falls back to its list-price estimate).
+ */
+export function turnAnswerCost(store?: UsageScope | null): number | null {
+  const a = store?.answer
+  if (!a || a.unpriced) return null
+  return Math.round(a.usd * 1e6) / 1e6
 }
 
 /** The store of the current scope (a request's, or a run's), for the turn engine; null outside any scope. */
@@ -341,6 +354,11 @@ export function recordUsage(kind: string, model: string, usage?: GatewayUsage | 
     costUsd,
   }
   notifyCost(s, costUsd, n.prompt + n.output)
+  if (row.kind === 'chat') {
+    const acc = (s.answer ??= { usd: 0, unpriced: false })
+    if (costUsd == null) acc.unpriced = true
+    else acc.usd += costUsd
+  }
   if (s.dropTurn) return costUsd // a cancelled turn's late call: priced for its span, never written
   if (s.turnRows) s.turnRows.push(row)
   else emitRow(s, row)

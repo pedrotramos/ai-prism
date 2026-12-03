@@ -53,6 +53,8 @@ const catalog: Record<keyof typeof en, string> = {
   'personal.imageModel.none': 'Ningún modelo de imagen disponible',
   'personal.notifyRow.title': 'Notificar al terminar',
   'personal.notifyRow.hint': 'Aviso del navegador cuando la respuesta está lista (con la pestaña en segundo plano).',
+  'personal.confidenceRow.title': 'Mostrar nivel de confianza',
+  'personal.confidenceRow.hint': 'Resalta los valores provisionales en la respuesta y muestra el bloque de confianza que los explica. Se guarda en tu cuenta.',
   'personal.notify.unsupported': 'Este navegador no admite notificaciones.',
   'personal.notify.blocked': 'Notificaciones bloqueadas — habilítalas en los permisos del navegador para este sitio.',
   'personal.notify.denied': 'Permiso de notificación denegado.',

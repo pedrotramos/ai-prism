@@ -105,6 +105,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/skills(\/|$)/,
   /^GET \/api\/(models|image-models|tool-policy|usage\/summary|costs|costs\/meta|health|me|keepalive)$/, // usage/summary sums the caller's own ledger rows
   /^PUT \/api\/image-models\/selected$/,
+  /^(GET|PUT) \/api\/preferences$/, // the caller's own display preferences
   /^(GET|PUT) \/api\/tour$/, // the caller's own first-visit tour state (user_tour, owner-only)
   /^GET \/api\/tools\//, // the tool catalogs and their search
   /^(GET|POST|PATCH|DELETE|PUT) \/api\/projects(\/:id)?(\/(files|members)(\/.*)?)?$/, // projects, their files and members (membership routes of SH1)
