@@ -149,6 +149,11 @@ for (const theme of ['light', 'dark']) {
 
     const avatar = bar.locator('[data-user-menu-rail]')
     await expect(avatar).toHaveAttribute('aria-haspopup', 'menu')
+    // CI state: the pointer is already over the rail (a new page starts it at 0,0 and a slow runner
+    // delivers that move late), so the auto-hide peek is open and covers the avatar
+    const box = await avatar.boundingBox()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(sidebar(page)).toBeVisible()
     await avatar.click()
     const menu = page.getByRole('menu', { name: 'Account menu' })
     await expect(menu).toBeVisible()
