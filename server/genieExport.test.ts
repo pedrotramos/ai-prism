@@ -46,6 +46,115 @@ test('read-only gate: a keyword inside a string, a backtick name, a comment, or 
   ]) assert.equal(isReadOnlySql(sql), true, sql)
 })
 
+test('read-only gate rejects a second statement after a CR-terminated line comment', () => {
+  assert.equal(isReadOnlySql('SELECT 1 -- comment\r; DELETE FROM t'), false)
+})
+
+// The gate is an allowlist that fails closed (server/readOnlySql.ts): ONE tokenizer for comments, strings, quoted names and unknown quote forms;
+// exactly one statement that starts with SELECT or WITH; no write/DDL/utility keyword; anything ambiguous is refused. One row per input, so a
+// failure lists every mismatch at once. `true` rows guard against over-rejecting what Genie really writes.
+const GATE_TABLE: [sql: string, expected: boolean, why: string][] = [
+  // QA r2: line terminators the old scanner did not see
+  ['SELECT 1 -- comment\r; DELETE FROM t', false, 'QA r2: CR ends a line comment'],
+  ['SELECT 1 -- comment\r\n; DELETE FROM t', false, 'CRLF'],
+  ['SELECT 1 -- comment ; DELETE FROM t', false, 'U+2028'],
+  ['SELECT 1 -- comment ; DELETE FROM t', false, 'U+2029'],
+  ['SELECT 1 -- comment\u0085; DELETE FROM t', false, 'U+0085 NEL'],
+  // QA r2: a comment opener inside dollar quoting; no dollar quote is a string for the gate, any `$` outside a string is refused
+  ['SELECT $$ /* $$; DELETE FROM t; /* */', false, 'QA r2: comment opener inside dollar quoting'],
+  ['SELECT $tag$ x $tag$', false, 'tagged dollar quote: unknown quote form'],
+  ['SELECT $1', false, '$ alone'],
+  // control characters other than tab and newline
+  ['SELECT 1\u0000', false, 'NUL'],
+  ['SELECT\u000b1', false, 'VT'],
+  ['SELECT\f1', false, 'FF'],
+  ['SELECT 1\u0007', false, 'BEL'],
+  ['SELECT 1\u001b[0m', false, 'ESC'],
+  ['SELECT 1\u007f', false, 'DEL'],
+  ["SELECT 'a\u0000b' AS s", false, 'NUL even inside a string'],
+  // anything outside a quoted token must be plain ASCII
+  ['SELECT ção FROM t', false, 'non-ASCII bare word'],
+  ['SELECT 1', false, 'NBSP as a separator'],
+  ['SELECT​1', false, 'zero-width space'],
+  ['SELECT 1 \\', false, 'backslash outside a string'],
+  ['SELECT 1 # comment', false, 'hash comment form'],
+  ['SELECT {1}', false, 'brace'],
+  ['SELECT @x', false, 'at sign'],
+  // comments
+  ['SELECT 1 /* a /* b */ ; DELETE FROM t /* c */', false, 'nested block comment: ambiguous'],
+  ['SELECT 1 /* never closed', false, 'unterminated block comment'],
+  ["SELECT 'never closed", false, 'unterminated string'],
+  ['SELECT `never closed', false, 'unterminated quoted name'],
+  // backslash before the quote: the engine and the gate could disagree on where the string ends
+  ["SELECT '\\'; DELETE FROM t; --'", false, 'backslash-quote'],
+  ['SELECT "\\"; DELETE FROM t; --"', false, 'backslash-double-quote'],
+  ["SELECT '\\\\\\'; DELETE FROM t; --'", false, 'odd run of backslashes before the quote'],
+  // one statement
+  ['SELECT 1; SELECT 2', false, 'two statements'],
+  ['SELECT 1;;', false, 'two semicolons'],
+  ['SELECT 1; ;', false, 'two semicolons, spaced'],
+  ['; SELECT 1', false, 'leading semicolon'],
+  ['SELECT 1; DELETE FROM t', false, 'second statement'],
+  ['SELECT 1 /* x */ ; DELETE FROM t', false, 'comment before the separator'],
+  // first keyword
+  ['', false, 'empty'],
+  ['   \n\t ', false, 'blank'],
+  ['-- only a comment', false, 'only a comment'],
+  ['DROP TABLE x', false, 'DROP'],
+  ['EXPLAIN SELECT 1', false, 'EXPLAIN'],
+  ['SHOW TABLES', false, 'SHOW'],
+  ['USE CATALOG x', false, 'USE'],
+  ['COPY INTO t FROM s', false, 'COPY'],
+  ['COPY t FROM s', false, 'COPY (other form)'],
+  ['CALL proc()', false, 'CALL'],
+  ['SELECT 1; CALL proc()', false, 'CALL as a second statement'],
+  // write keywords behind a SELECT/WITH, at any depth
+  ['SELECT * INTO t2 FROM t', false, 'SELECT ... INTO'],
+  ['WITH c AS (SELECT 1) DELETE FROM target', false, 'CTE then DELETE'],
+  ['with c as (select 1) delete from t', false, 'CTE then delete, lower case'],
+  ['WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c', false, 'CTE then INSERT'],
+  ['WITH c AS (SELECT 1) UPDATE t SET a = 1', false, 'CTE then UPDATE'],
+  ['WITH c AS (SELECT 1) MERGE INTO t USING c ON 1=1 WHEN MATCHED THEN DELETE', false, 'CTE then MERGE'],
+  ['WITH c AS (SELECT 1)\nDeLeTe FROM t', false, 'mixed case across a newline'],
+  ['WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) DELETE FROM t', false, 'nested CTE then DELETE'],
+  ['WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) INSERT INTO t SELECT * FROM a', false, 'nested CTE then INSERT'],
+  ['WITH a AS (SELECT 1), b AS (SELECT 2) UPDATE t SET x = 1', false, 'two CTEs then UPDATE'],
+  ['WITH c AS (SELECT 1) /* hide */ DELETE /* hide */ FROM t', false, 'comments around the keyword'],
+  ['SELECT * FROM (SELECT 1) TRUNCATE TABLE t', false, 'TRUNCATE'],
+  ["SELECT reflect('java.lang.Runtime', 'getRuntime')", false, 'reflect: runs code'],
+  ['SELECT 1 GRANT SELECT ON t TO u', false, 'GRANT'],
+  // what Genie really writes
+  ['SELECT 1', true, 'plain'],
+  ['select * from t', true, 'lower case'],
+  ['WITH a AS (SELECT 1) SELECT * FROM a', true, 'CTE'],
+  ['WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) SELECT * FROM a', true, 'nested CTE'],
+  ['SELECT 1;', true, 'one trailing semicolon'],
+  ['SELECT 1;\n', true, 'trailing semicolon and newline'],
+  ['SELECT 1 ; -- trailing comment', true, 'semicolon then a comment'],
+  ['SELECT 1; /* c */', true, 'semicolon then a block comment'],
+  ['  /* c */ -- x\nSELECT 1', true, 'comments before'],
+  ['SELECT 1 -- ; DELETE FROM t', true, 'a keyword in a line comment'],
+  ['SELECT 1 -- ; DELETE\r\n, 2', true, 'a CRLF line comment ends cleanly'],
+  ['SELECT 1 /* ; DELETE FROM t */', true, 'a keyword in a block comment'],
+  ['SELECT 1 /*+ BROADCAST(t) */ FROM t', true, 'a hint'],
+  ["SELECT ';' AS x", true, 'semicolon in a string'],
+  ["SELECT 'a''b; DELETE' AS x", true, 'doubled quote and keyword in a string'],
+  ["SELECT * FROM t WHERE action = 'delete'", true, 'keyword as a value'],
+  ['SELECT `a;b`, `delete`, `update` FROM t', true, 'keywords as quoted names'],
+  ['SELECT update_date, deleted_at, insert_ts, merge_key FROM t', true, 'keywords as part of longer words'],
+  ['SELECT\t1\nFROM\tt', true, 'tab and newline'],
+  ["SELECT '\\\\' AS bs", true, 'an even run of backslashes before the quote'],
+  ["SELECT 'ção, açaí' AS s", true, 'non-ASCII inside a string'],
+  ['SELECT `coluna ção` FROM t', true, 'non-ASCII inside a quoted name'],
+  ['SELECT a::int, b:c, x[1], -y, a<>b, a!=b, a||b FROM t', true, 'operators and paths'],
+]
+
+test('read-only gate (allowlist, fails closed): the table of what is refused and what passes', () => {
+  const wrong = GATE_TABLE.filter(([sql, expected]) => isReadOnlySql(sql) !== expected).map(([sql, expected, why]) => `${expected ? 'REFUSED a good one' : 'ACCEPTED a bad one'}: ${why}: ${JSON.stringify(sql).slice(0, 100)}`)
+  assert.deepEqual(wrong, [])
+  for (const v of [null, undefined, 42, {}, [], true]) assert.equal(isReadOnlySql(v as never), false)
+})
+
 // ---- the refs of a Genie One answer ----------------------------------------------------------------------------------------------
 const HOST = 'https://adb-1.example.com'
 const structured = (over: Loose = {}) => ({

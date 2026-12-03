@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import fs from 'node:fs'
-import { fitRefsToBudget, REFS_DB_MAX_BYTES, REFS_MAX_BYTES, REFS_MAX_COLUMNS, refsBytes } from './resultRefsBudget.ts'
+import { fitRefsToBudget, REFS_DB_MAX_BYTES, REFS_MAX_BYTES, REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS, refsBytes } from './resultRefsBudget.ts'
 import { insertOwnedToolCalls } from './ownerScopedWrites.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- fakes
@@ -23,6 +23,12 @@ test('a ref inside the budget is returned untouched, with no log', () => {
   const out = fitRefsToBudget(refs, { log: (m: string, f: Loose) => logs.push([m, f]) })
   assert.deepEqual(out, refs)
   assert.equal(logs.length, 0)
+})
+
+test('a same-workspace deep link cannot exceed the application and database storage budgets', () => {
+  const deepLink = `https://adb-1.example.com/${'x'.repeat(1_100_000)}`
+  const out = fitRefsToBudget({ deepLink, items: [] })
+  assert.ok(out === null || refsBytes(out) <= REFS_MAX_BYTES, `kept ${refsBytes(out)} bytes`)
 })
 
 test('four maximum-length items fit the budget (the QA case: 4 x 20,000 chars of escaped backslashes)', () => {
@@ -47,11 +53,76 @@ test('over the budget the LAST items are dropped, a reason is logged, and the lo
   assert.ok(!JSON.stringify(logs).includes('SELECT'), 'no SQL in the log')
 })
 
-test('one item that alone is over the budget leaves only the deep link, or nothing', () => {
-  const huge = { ...item(0), columns: Array.from({ length: 3000 }, (_, k) => ({ name: `c${k}_${'y'.repeat(250)}`, type: 'STRING' })) }
-  assert.ok(refsBytes({ deepLink: null, items: [huge] }) > REFS_MAX_BYTES)
-  assert.deepEqual(fitRefsToBudget({ deepLink: 'https://adb-1.example.com/x', items: [huge] }), { deepLink: 'https://adb-1.example.com/x', items: [] })
-  assert.equal(fitRefsToBudget({ deepLink: null, items: [huge] }), null)
+// An item whose fields are all inside their caps but whose JSON is still huge: every column name is 256 control characters, each 6 bytes in JSON
+const heavy = (i: number) => ({ ...item(i), columns: Array.from({ length: REFS_MAX_COLUMNS }, () => ({ name: '\u0001'.repeat(REFS_MAX_NAME_CHARS), type: 'STRING' })) })
+
+test('one item that alone is over the budget is dropped; the deep link stays, or nothing', () => {
+  assert.ok(refsBytes({ deepLink: null, items: [heavy(0)] }) > REFS_MAX_BYTES)
+  assert.deepEqual(fitRefsToBudget({ deepLink: 'https://adb-1.example.com/x', items: [heavy(0)] }, { log: () => {} }), { deepLink: 'https://adb-1.example.com/x', items: [] })
+  assert.equal(fitRefsToBudget({ deepLink: null, items: [heavy(0)] }, { log: () => {} }), null)
+})
+
+// ---- round 3 (QA r2, blocker 2): EVERY field that counts toward the stored size is capped or dropped at write time -----------------------
+
+const worstLink = `https://adb-1.example.com/${'x'.repeat(1_100_000)}`
+
+test('a deep link over its cap is dropped (the items stay); a normal one is kept as it is', () => {
+  const kept = fitRefsToBudget({ deepLink: worstLink, items: [item(0)] }, { log: () => {} })
+  assert.equal(kept?.deepLink, null)
+  assert.equal(kept?.items.length, 1)
+  const ok = `https://adb-1.example.com/one/chat/threads/abc?o=123&utm_source=genie_chat_mcp`
+  assert.ok(ok.length < REFS_MAX_LINK_CHARS)
+  assert.equal(fitRefsToBudget({ deepLink: ok, items: [item(0)] })?.deepLink, ok)
+  assert.equal(fitRefsToBudget({ deepLink: worstLink, items: [] }, { log: () => {} }), null, 'nothing left to keep')
+})
+
+test('item fields: more than the item cap are cut; an id, or a SQL, over its cap drops THAT item; unknown keys never reach the row', () => {
+  const log = () => {}
+  const many = fitRefsToBudget({ deepLink: null, items: Array.from({ length: REFS_MAX_ITEMS + 3 }, (_, i) => item(i)) }, { log })
+  assert.equal(many?.items.length, REFS_MAX_ITEMS)
+  const bigId = { ...item(1), itemId: 'q'.repeat(100_000) }
+  const bigSql = { ...item(2), sql: `SELECT '${'a'.repeat(REFS_MAX_SQL_CHARS)}'` }
+  const out = fitRefsToBudget({ deepLink: null, items: [item(0), bigId, bigSql, item(3)] }, { log })
+  assert.deepEqual((out?.items as Loose[]).map((i) => i.itemId), ['q0', 'q3'])
+  const extra = fitRefsToBudget({ deepLink: null, items: [{ ...item(0), junk: 'j'.repeat(2_000_000), nested: { a: 'b'.repeat(10_000) } }], more: 'x'.repeat(2_000_000) } as never, { log }) as Loose
+  assert.ok(!('junk' in extra.items[0]) && !('nested' in extra.items[0]) && !('more' in extra), 'only the known keys are kept')
+  assert.ok(refsBytes(extra) < 5_000)
+})
+
+test('columns: at most the column cap; a name and a type are cut at their caps; a column with no name is dropped', () => {
+  const cols = [...Array.from({ length: REFS_MAX_COLUMNS + 50 }, (_, k) => ({ name: `c${k}`, type: 'STRING' })), { type: 'INT' }]
+  const out = fitRefsToBudget({ deepLink: null, items: [{ ...item(0), columns: cols }] }, { log: () => {} }) as Loose
+  assert.equal(out.items[0].columns.length, REFS_MAX_COLUMNS)
+  const long = fitRefsToBudget({ deepLink: null, items: [{ ...item(0), columns: [{ name: 'n'.repeat(5000), type: 't'.repeat(5000) }] }] }, { log: () => {} }) as Loose
+  assert.equal(long.items[0].columns[0].name.length, REFS_MAX_NAME_CHARS)
+  assert.equal(long.items[0].columns[0].type.length, REFS_MAX_TYPE_CHARS)
+  const noName = fitRefsToBudget({ deepLink: null, items: [{ ...item(0), columns: [{ type: 'INT' }, { name: 'ok', type: 'INT' }] }] }) as Loose
+  assert.deepEqual(noName.items[0].columns, [{ name: 'ok', type: 'INT' }])
+})
+
+test('a string Postgres jsonb refuses (NUL, a lone surrogate) is cleaned before the INSERT, so the commit cannot fail on it', () => {
+  const out = fitRefsToBudget({ deepLink: 'https://adb-1.example.com/a\u0000b', items: [{ ...item(0), conversationId: 'c\u0000x', columns: [{ name: 'a\ud800b', type: 'STRING' }] }] }, { log: () => {} }) as Loose
+  const text = JSON.stringify(out)
+  assert.ok(!text.includes('\\u0000') && !/\\ud[89ab][0-9a-f]{2}/i.test(text), text.slice(0, 200))
+  assert.equal(out.items[0].conversationId, 'cx')
+})
+
+test('worst case: whatever is passed in, the stored refs fit the app budget AND, with the spaces jsonb adds, the 1 MiB CHECK', () => {
+  const nasty = '\u0001'.repeat(REFS_MAX_NAME_CHARS)
+  const cases: Loose[] = [
+    { deepLink: worstLink, items: [] },
+    { deepLink: worstLink, items: [0, 1, 2, 3, 4, 5].map(heavy) },
+    { deepLink: `https://adb-1.example.com/${'"\\'.repeat(REFS_MAX_LINK_CHARS)}`, items: [0, 1, 2, 3].map((i) => ({ ...item(i, REFS_MAX_SQL_CHARS), columns: Array.from({ length: REFS_MAX_COLUMNS }, () => ({ name: nasty, type: nasty })) })) },
+    { deepLink: null, items: [0, 1, 2, 3].map((i) => ({ ...item(i, REFS_MAX_SQL_CHARS), sql: '你'.repeat(REFS_MAX_SQL_CHARS), columns: Array.from({ length: REFS_MAX_COLUMNS }, (_, k) => ({ name: `你${k}`.repeat(100), type: 'DECIMAL(38,18)' })) })) },
+  ]
+  for (const refs of cases) {
+    const out = fitRefsToBudget(refs, { log: () => {} })
+    if (out === null) continue
+    const json = JSON.stringify(out)
+    const jsonbText = Buffer.byteLength(json) + (json.match(/[,:]/g) || []).length // jsonb text puts one space after every `:` and `,`; counting those inside strings too only overcounts
+    assert.ok(Buffer.byteLength(json) <= REFS_MAX_BYTES, `JSON ${Buffer.byteLength(json)} bytes`)
+    assert.ok(jsonbText <= REFS_DB_MAX_BYTES, `jsonb text ${jsonbText} bytes over the CHECK of ${REFS_DB_MAX_BYTES}`)
+  }
 })
 
 test('insertOwnedToolCalls: an oversized ref is trimmed before the INSERT and never throws; the turn still commits', async () => {
