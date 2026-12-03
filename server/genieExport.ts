@@ -398,10 +398,11 @@ export function createExportService(deps: ExportServiceDeps = {}) {
           return
         }
         if (now() >= deadline) {
+          // cancel FIRST: an export that reports `failed: timeout` has already had its statement cancelled
+          await cancelStatement(e)
           e.state = 'failed'
           e.error = 'timeout'
           e.endedAt = now()
-          await cancelStatement(e)
           return
         }
         await new Promise((r) => setTimeout(r, pollMs))
@@ -419,10 +420,11 @@ export function createExportService(deps: ExportServiceDeps = {}) {
     } catch {
       if (!e.cancelled && e.state === 'running') {
         const late = deadlineSignal?.aborted === true
+        if (late) await cancelStatement(e) // before the state flips: `failed: timeout` means the cancel went out
+        if (e.cancelled || e.state !== 'running') return
         e.state = 'failed'
         e.error = late ? 'timeout' : 'failed'
         e.endedAt = now()
-        if (late) await cancelStatement(e)
       }
     } finally {
       // the token is only needed while preparing and for a cancel; the file request brings its own

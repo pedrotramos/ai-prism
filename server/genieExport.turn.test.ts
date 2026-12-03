@@ -15,7 +15,9 @@ type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+// The port comes ONLY from the environment (your own throwaway cluster, or the CI service). There is no default on purpose: a default
+// would land this test on whatever listens there, possibly a database that is not a test one. Unset is an error, not a skip.
+if (!env.PGPORT) throw new Error('PGPORT is not set: point this test at your own throwaway Postgres (see tests/run.mjs); it has no default port')
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
