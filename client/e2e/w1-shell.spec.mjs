@@ -80,13 +80,17 @@ for (const theme of ['light', 'dark']) {
     // Appearance is a submenu row: current value underneath, opens on ArrowRight/click, Esc closes one level
     await trigger.click()
     await expect(menu).toBeVisible()
-    const row = (name) => menu.getByRole('menuitem', { name })
+    const row = (name) => menu.getByRole('menuitem', typeof name === 'string' ? { name, exact: true } : { name })
     await expect(menu.getByRole('menuitemradio')).toHaveCount(0) // options are not inline any more
     const appearance = row(/^Appearance/)
     await expect(appearance).toHaveAttribute('aria-haspopup', 'menu')
     await expect(appearance).toHaveAttribute('aria-expanded', 'false')
     await expect(appearance).toContainText(theme === 'dark' ? 'Dark' : 'Light')
-    await appearance.focus()
+    // the menu moves focus to its first item on the next frame: wait for it, then walk by keyboard
+    // (focusing the row first raced with that and ArrowRight went to the wrong item)
+    await expect(row('Settings')).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(appearance).toBeFocused()
     await page.keyboard.press('ArrowRight')
     const sub = page.getByRole('menu', { name: 'Appearance', exact: true })
     await expect(sub).toBeVisible()
@@ -155,3 +159,22 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 }
+
+test('Appearance row names what System resolves to, live (light OS)', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser, { theme: 'dark', mobile: false })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await SCREENS.welcome(page, baseURL, ids)
+  await sidebar(page).getByTestId('sidebar-account').click()
+  const menu = page.getByRole('menu', { name: 'Account menu' })
+  const appearance = menu.getByRole('menuitem', { name: /^Appearance/ })
+  await expect(appearance).toContainText('Dark') // the context starts on an explicit dark theme
+  await appearance.click()
+  await page.getByRole('menu', { name: 'Appearance', exact: true }).getByRole('menuitemradio', { name: 'System', exact: true }).click()
+  await expect.poll(() => themeAttr(page)).toBe('light')
+  await expect(appearance).toContainText('System (Light)')
+  // the OS flips mid-session: the row follows without a reload
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(appearance).toContainText('System (Dark)')
+  expect(errors).toEqual([])
+  await ctx.close()
+})

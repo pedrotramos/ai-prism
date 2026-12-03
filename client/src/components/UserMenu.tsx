@@ -54,6 +54,21 @@ interface Option {
   label: string
 }
 
+/** Whether the OS prefers dark, live: the 'System' row names what it resolves to, from state and not from the DOM. */
+function useOsDark(): boolean {
+  const query = '(prefers-color-scheme: dark)'
+  const [dark, setDark] = useState(() => !!window.matchMedia?.(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia?.(query)
+    if (!mq) return undefined
+    const on = () => setDark(mq.matches)
+    on()
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return dark
+}
+
 export default function UserMenu({
   email,
   displayName,
@@ -75,6 +90,7 @@ export default function UserMenu({
   const rowRefs = useRef<Record<SubKey, HTMLButtonElement | null>>({ appearance: null, language: null })
   const wasOpen = useRef(false)
   const [sub, setSub] = useState<SubKey | null>(null)
+  const osDark = useOsDark()
   // distance from the wrapper's bottom edge, so the submenu's bottom lines up with its parent row
   const [subBottom, setSubBottom] = useState(0)
 
@@ -166,9 +182,7 @@ export default function UserMenu({
   ]
   const labelOf = (list: Option[], id: string) => list.find((x) => x.id === id)?.label ?? id
   // 'system' shows what it resolves to right now: "System (Dark)"
-  const painted = typeof document !== 'undefined' ? document.documentElement.getAttribute('data-theme') : null
-  const themeValue =
-    theme === 'system' && painted ? `${labelOf(themes, 'system')} (${labelOf(themes, painted === 'dark' ? 'dark' : 'light')})` : labelOf(themes, theme)
+  const themeValue = theme === 'system' ? `${labelOf(themes, 'system')} (${labelOf(themes, osDark ? 'dark' : 'light')})` : labelOf(themes, theme)
 
   const subRow = (key: SubKey, title: string, value: string) => (
     <button
