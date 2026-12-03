@@ -293,6 +293,52 @@ PY
 RESOURCE_TAGS_JSON="$(apply_resource_tags "$TARGET")"
 export BUNDLE_VAR_resource_tags_json="$RESOURCE_TAGS_JSON"
 
+# `databricks bundle summary` as JSON. CLI 1.28 refuses it when the profile's workspace_id
+# differs from the workspace it connects to; say how to fix that instead of the raw error.
+bundle_summary() { # <extra bundle args...>
+  local err out rc=0
+  err=$(mktemp)
+  out=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "$@" -o json 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    cat "$err" >&2
+    if grep -q "workspace_id" "$err"; then
+      echo "" >&2
+      echo "The workspace_id saved in profile '$PROFILE' does not match the workspace it connects to." >&2
+      echo "Fix: run \`databricks auth login --profile $PROFILE\` (it rewrites the profile with the right workspace_id)," >&2
+      echo "or remove the stale workspace_id line from that profile in ~/.databrickscfg, then rerun ./deploy.sh." >&2
+    fi
+    rm -f "$err"
+    return "$rc"
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
+# Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
+# and `apps deploy` fails with "active deployment in progress" while it runs.
+wait_for_idle_deployment() {
+  local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0
+  while :; do
+    busy=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(0); sys.exit()
+def st(k):
+    return ((d.get(k) or {}).get('status') or {}).get('state')
+print(1 if 'IN_PROGRESS' in (st('pending_deployment'), st('active_deployment')) else 0)" 2>/dev/null) || busy=0
+    [ "$busy" = 1 ] || return 0
+    if [ "$waited" -ge "$limit" ]; then
+      echo "The app's deployment is still in progress after ${limit}s, so \`apps deploy\` would be rejected." >&2
+      echo "Check it with \`databricks apps get $APP -p $PROFILE\`, wait for it to finish and rerun ./deploy.sh" >&2
+      echo "(or raise AI_PRISM_DEPLOY_WAIT_SECS)." >&2
+      return 1
+    fi
+    if [ "$announced" = 0 ]; then echo "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; announced=1; fi
+    sleep "$step"; waited=$((waited + step))
+  done
+}
+
 echo "==> bundle deploy"
 databricks bundle deploy -p "$PROFILE" -t "$TARGET" "${VARS[@]}"
 
@@ -305,7 +351,7 @@ if [ -z "$CLASSIC" ]; then
 else
   # same task as the job (parameters already resolved by the bundle), as a one-off
   # run on the classic cluster: the bundle job would use serverless compute
-  JOB_ID=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "${VARS[@]}" -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['resources']['jobs']['$JOB']['id'])")
+  JOB_ID=$(bundle_summary "${VARS[@]}" | python3 -c "import sys,json; print(json.load(sys.stdin)['resources']['jobs']['$JOB']['id'])")
   SUBMIT=$(mktemp)
   databricks jobs get "$JOB_ID" -p "$PROFILE" -o json | python3 -c "
 import sys, json
@@ -442,7 +488,9 @@ else
   echo "schema and this run will fail at the end (install Node 22 and rerun ./deploy.sh)." >&2
 fi
 
-SRC=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])")
+SUMMARY_JSON=$(bundle_summary) || exit 1
+SRC=$(printf '%s' "$SUMMARY_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])")
+wait_for_idle_deployment || exit 1
 echo "==> apps deploy ($SRC)"
 databricks apps deploy "$APP" --source-code-path "$SRC" -p "$PROFILE" >/dev/null
 PUBLISHED=1

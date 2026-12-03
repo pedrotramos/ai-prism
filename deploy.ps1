@@ -88,6 +88,46 @@ function Invoke-DatabricksCli($cliArgs) {
   $std = @($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
   [pscustomobject]@{ Code = $code; Out = ($std -join "`n") }
 }
+# `databricks bundle summary` as an object. CLI 1.28 refuses it when the profile's workspace_id
+# differs from the workspace it connects to; say how to fix that instead of the raw error.
+function Get-BundleSummary($extra) {
+  $r = Invoke-DatabricksCli (@('bundle', 'summary', '-p', $Perfil, '-t', $Target) + @($extra) + @('-o', 'json'))
+  if ($r.Code -ne 0) {
+    $hint = ''
+    if ($r.Out -match 'workspace_id') {
+      $hint = "`nThe workspace_id saved in profile '$Perfil' does not match the workspace it connects to." +
+        "`nFix: run 'databricks auth login --profile $Perfil' (it rewrites the profile with the right workspace_id)," +
+        "`nor remove the stale workspace_id line from that profile in ~/.databrickscfg, then rerun .\deploy.ps1."
+    }
+    throw "databricks bundle summary failed (exit code $($r.Code)): $($r.Out)$hint"
+  }
+  $r.Out | ConvertFrom-Json
+}
+# Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
+# and `apps deploy` fails with "active deployment in progress" while it runs.
+function Wait-IdleDeployment {
+  $limit = if ($env:AI_PRISM_DEPLOY_WAIT_SECS) { [int]$env:AI_PRISM_DEPLOY_WAIT_SECS } else { 600 }
+  $step = if ($env:AI_PRISM_DEPLOY_POLL_SECS) { [int]$env:AI_PRISM_DEPLOY_POLL_SECS } else { 5 }
+  $waited = 0; $announced = $false
+  while ($true) {
+    $busy = $false
+    $r = Invoke-DatabricksCli @('apps', 'get', $App, '-p', $Perfil, '-o', 'json')
+    if ($r.Code -eq 0) {
+      try {
+        $d = $r.Out | ConvertFrom-Json
+        $busy = ($d.pending_deployment.status.state -eq 'IN_PROGRESS') -or ($d.active_deployment.status.state -eq 'IN_PROGRESS')
+      } catch { $busy = $false }
+    }
+    if (-not $busy) { return }
+    if ($waited -ge $limit) {
+      throw ("The app's deployment is still in progress after ${limit}s, so 'apps deploy' would be rejected. " +
+        "Check it with 'databricks apps get $App -p $Perfil', wait for it to finish and rerun .\deploy.ps1 " +
+        '(or raise AI_PRISM_DEPLOY_WAIT_SECS).')
+    }
+    if (-not $announced) { Write-Host "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; $announced = $true }
+    Start-Sleep -Seconds $step; $waited += $step
+  }
+}
 function Read-Text($path) { [System.IO.File]::ReadAllText($path, $Utf8) }
 function Write-Text($path, $text) { [System.IO.File]::WriteAllText($path, $text, $Utf8) }
 
@@ -253,7 +293,7 @@ if (-not $ClusterClassico) {
 } else {
   # same task as the job (parameters already resolved by the bundle), as a one-off
   # run on the classic cluster: the bundle job would use serverless compute
-  $JobId = (Get-DbJson bundle summary -p $Perfil -t $Target @Vars -o json).resources.jobs.$Job.id
+  $JobId = (Get-BundleSummary $Vars).resources.jobs.$Job.id
   $task = (Get-DbJson jobs get $JobId -p $Perfil -o json).settings.tasks[0]
   $submit = @{ run_name = 'ai-prism auto-config (classic cluster)'; tasks = @(@{
       task_key = $task.task_key; notebook_task = $task.notebook_task; existing_cluster_id = $ClusterClassico }) }
@@ -373,7 +413,8 @@ try {
       'and this run will fail at the end (install Node 22 and rerun .\deploy.ps1).')
   }
 
-  $Src = (Get-DbJson bundle summary -p $Perfil -t $Target -o json).workspace.file_path
+  $Src = (Get-BundleSummary @()).workspace.file_path
+  Wait-IdleDeployment
   Write-Host "==> apps deploy ($Src)"
   $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   & databricks apps deploy $App --source-code-path $Src -p $Perfil > $null

@@ -488,6 +488,8 @@ server/migrations/NNNN_<name>.down.sql   its rollback (required)
 The `schema_migrations(version, name, checksum, applied_at)` table records what has been
 applied. Version `0001_baseline` is exactly the schema 1.4 created at boot.
 
+**The numbering has intentional gaps.** The versions `0004`, `0013`, `0022` and `0023` do not exist (they were reserved and never shipped), so `0001`..`0030` is **26 migrations**, not 30. A count of 26 rows in `schema_migrations` after a fresh install is correct, not a failure.
+
 **At boot (automatic).** The first request of each process runs `ensureSchema`, which
 applies the pending migrations in order. Each one runs in a transaction together with its
 `schema_migrations` row: it is either fully applied and recorded, or not applied. A

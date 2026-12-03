@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=2bae91621731efb0e3ec3b88a587f7edc0e1f806 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=b12486441e726432aaf5bdbb67867e66b4336a2d status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -177,6 +177,8 @@ Ejecuta el mismo `deploy.sh` en un cluster, que normalmente no tiene Node: allí
 despliegue usa los artefactos ya compilados del zip de release y necesita
 `AI_PRISM_SKIP_BUILD=1` y `AI_PRISM_SKIP_SMOKE=1` (ejecuta el smoke después, desde una
 máquina con Node, como en la Opción B).
+
+**Opcional: `APP_AUDIT_HASH_KEY`.** No es necesaria para desplegar. Si la conecta a un recurso de secret (vea el ejemplo comentado en `app.yaml`), la pista de auditoría del admin guarda hashes *con clave* de los identificadores, que un diccionario de correos no puede revertir. Sin ella, la app usa el digest heredado sin clave y solo registra el aviso de arranque `APP_AUDIT_HASH_KEY is not set`; nada más cambia. Conserve la misma clave entre despliegues: una clave nueva cambia todo hash nuevo.
 
 ### Opción B: comandos manuales
 
@@ -383,6 +385,8 @@ verificación). `PG_SSL_VERIFY=0` la desactiva para diagnóstico.
 | Reinstalación sobre una instalación anterior: el despliegue falla porque ya existe un SQL Warehouse con el mismo nombre (en modo `dev` el nombre es `[dev <user>] ai-prism`) | la instalación anterior dejó el warehouse y el estado del nuevo bundle no lo reconoce como suyo | **conservarlo:** `databricks warehouses list -p <PROFILE>` para obtener el id, luego `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` y vuelve a desplegar. **O eliminarlo** (lo que lo use deja de funcionar): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>` y vuelve a desplegar. Para un proyecto de Lakebase soft-deleted de la misma reinstalación, usa la fila anterior (purge) |
 | El despliegue se detiene en "npm run bundle failed" (o "npm not found") | build roto, `npm ci` sin hacer o una máquina sin Node | ejecuta `npm ci --include=dev` y `npm run bundle` para ver el error; para desplegar los artefactos que ya están en disco, usa `--skip-build` (`-SkipBuild`) |
 | El despliegue termina con "smoke FAILED" | la versión nueva está publicada, pero un recorrido de usuario falla (identidad, modelos, chat, Lakebase o artefacto) | lee la tabla del smoke (la fila **FAIL** indica el paso y el error) y los logs de la app; "could not get an OAuth token" pide `databricks auth login -p <PROFILE>`. `--skip-smoke` despliega sin esta comprobación |
+| El despliegue se detiene en `bundle summary` con "workspace_id … does not match the connected workspace" (Databricks CLI 1.28) | el perfil en `~/.databrickscfg` tiene un `workspace_id` desactualizado (por ejemplo, se copió el perfil de otro workspace) | el script muestra la solución: ejecute `databricks auth login --profile <PERFIL>` (reescribe el perfil con el `workspace_id` correcto) o borre la línea `workspace_id` antigua y vuelva a ejecutar `./deploy.sh` |
+| El despliegue se detiene con "The app's deployment is still in progress after …s" | `apps start` dispara un despliegue y `apps deploy` se rechaza mientras corre; el script espera hasta 600 s (`AI_PRISM_DEPLOY_WAIT_SECS`, consulta cada `AI_PRISM_DEPLOY_POLL_SECS`, por defecto 5) | revise `databricks apps get ai-prism -p <PERFIL>`, espere a que termine el despliegue y vuelva a ejecutar `./deploy.sh` |
 | Costo sin la etiqueta que pasaste | la etiqueta no llegó al runtime de la app, o fue rechazada | revisa el log de auto-config (`AVISO`) y [docs/tags.md](../tags.md). Verifica `AI_PRISM_RESOURCE_TAGS` en `app.yaml` y luego vuelve a ejecutar `apps deploy` |
 | `migrations: 0002 schema_ai_prism deferred … ownership not normalized` en el log de la app | el traspaso de propiedad no se ejecutó antes de publicar el código nuevo (despliegue manual, o un `deploy.sh` antiguo) | ejecuta el job de auto-config (o `node scripts/migrate.mjs prepare --role <SP>` como dueño de la base); la app lo reintenta en menos de un minuto; luego `node scripts/migrate.mjs grants --role <SP>`. Ver [Sobre los roles y permisos de Lakebase](#sobre-los-roles-y-permisos-de-lakebase) |
 | El chat falla con **"External authorization failed"** / 0 tablas en Lakebase | el login del SP en Lakebase fue rechazado (SQLSTATE 28000): no se creó el rol del SP, o `PGHOST` apunta a otro Lakebase (¡nunca escribas el host en `app.yaml`!) | ejecuta `databricks bundle run ai_prism_auto_config` (crea el rol del SP). Confirma que el recurso `lakebase` está conectado a la App |
