@@ -47,12 +47,12 @@ for (const v of VARIANTS) {
         const first = range.getClientRects()[0]
         return { ico: mid(ico), title: mid(first), meter: mid(meter), lines: range.getClientRects().length, titleBottom: title.getBoundingClientRect().bottom, reasonTop: el.querySelector('.conf-reason').getBoundingClientRect().top, cardRight: el.getBoundingClientRect().right, meterRight: meter.right }
       })
+      if (process.env.CONF_SHOTS) await card.screenshot({ path: `${process.env.CONF_SHOTS}/${v.theme}-${v.mobile ? "mobile" : "desktop"}-${name}.png` })
       expect(Math.abs(m.ico - m.title)).toBeLessThanOrEqual(1)
       expect(Math.abs(m.meter - m.title)).toBeLessThanOrEqual(1)
       expect(m.meterRight).toBeLessThanOrEqual(m.cardRight)
       expect(m.reasonTop).toBeGreaterThanOrEqual(m.titleBottom - 1)
       if (name === 'long' && v.mobile) expect(m.lines).toBeGreaterThan(1)
-      if (process.env.CONF_SHOTS) await card.screenshot({ path: `${process.env.CONF_SHOTS}/${v.theme}-${v.mobile ? 'mobile' : 'desktop'}-${name}.png` })
       await ctx.close()
     })
   }

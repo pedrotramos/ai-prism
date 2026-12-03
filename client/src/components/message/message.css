@@ -640,32 +640,38 @@
 }
 
 /* the confidence card: a provisional value, its 3-step meter and why */
+/* the card sits inside .prose-chat: its h4/p rules (0,1,1) would win over bare .conf-* selectors, so the
+   title and text rules are scoped under .conf-card */
 .conf-card {
+  /* one row: icon | title | meter. Icon and meter get a box as tall as one title line and center in it, so
+     they stay on the title's FIRST line's axis even when a long title wraps. The reason and the review
+     date sit under the title (column 2 onward). */
+  --conf-line: calc(var(--font-size-label) * 1.4);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
   margin: 0 0 var(--space-4);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-card);
   background: var(--warning-soft);
 }
+.conf-ico,
+.conf-meter {
+  display: inline-flex;
+  align-items: center;
+  height: var(--conf-line);
+}
 .conf-ico {
-  margin-top: 2px;
   color: var(--warning);
 }
-.conf-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-.conf-title {
+.conf-card .conf-title {
   margin: 0;
   font-size: var(--font-size-label);
+  line-height: var(--conf-line);
   font-weight: 600;
 }
 .conf-meter {
-  display: inline-flex;
   gap: 3px;
 }
 .conf-meter i {
@@ -677,14 +683,18 @@
 .conf-meter i.on {
   background: var(--warning);
 }
-.conf-reason {
-  margin: 4px 0 0;
+.conf-card .conf-reason,
+.conf-card .conf-review {
+  grid-column: 2 / -1;
+}
+.conf-card .conf-reason {
+  margin: 0;
   color: var(--muted);
   font-size: var(--font-size-label);
   line-height: 1.55;
 }
-.conf-review {
-  margin: 4px 0 0;
+.conf-card .conf-review {
+  margin: 0;
   color: var(--faint);
   font-size: var(--font-size-caption);
 }
