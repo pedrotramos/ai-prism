@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=bfcb61ba3fca935985c0633427f5ff94c2f9bbf6 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=53affe90beeca9dc2de34b838437a4997ef0d29b status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1123,6 +1123,12 @@ O turno decide sobre o que ele trata (deck, documento, planilha, imagem, dados d
 - **Ledger:** cada chamada ao OpenJev é uma linha `intent_openjev` (entrada US$ 0,042 por 1M de tokens, saída 0). O modelo não é de chat e nunca aparece no seletor. A chamada não leva `usage_context`, então não entra no escopo por app do dashboard de custos.
 - **Telemetria:** um span `intent_router` por turno classificado, com `mode`, `gate`, `regex`, `haiku`, `openjev_probs`, `resolved`, `confident`, `chosen_source` (`openjev`, `haiku` ou `regex`), `ms_openjev`, `ms_haiku`, `haiku_empty`. Leva só probabilidades e decisões, nunca o texto da mensagem.
 - **Antes de `race` virar o padrão:** compare `resolved` com `haiku` no shadow (concordância nas políticas de artefato, parcela de turnos `confident`, p95 de `ms_openjev`).
+
+### 6.19 Geração de imagem: chave geral e o conjunto habilitado
+
+O modelo de imagem de um turno é sempre um que o admin habilitou (Configurações → modelos): a escolha do cliente, senão a salva do usuário, senão o padrão da organização (`databricks-gemini-3-1-flash-image`), senão o primeiro habilitado; um id desabilitado nunca vai ao gateway. Quando o cliente indica um modelo de imagem que não está mais habilitado (seletor desatualizado), o turno não falha: usa o fallback acima e acrescenta uma linha curta à resposta (`O modelo de imagem X não está mais disponível; usei Y.`, enviada também como evento `notice`; X só aparece quando o id pedido é um modelo do catálogo, senão a linha diz "o modelo de imagem solicitado", então nenhum texto da requisição chega à resposta salva; um `imageModel` que não seja texto ou seja longo demais é ignorado) no chat, no continuar e no regenerar. Se o admin desabilitar todos os modelos de imagem, a geração de imagem fica desligada (sem fallback curado); uma falha ao ler o catálogo também não oferece modelo de imagem naquele turno. `PUT /api/image-models/selected` responde 400 para um id fora do conjunto habilitado.
+
+`IMAGE_GENERATION=off` (literal exato, no `env` do `app.yaml`; é lido a cada requisição) desliga a geração de imagem: a tool `generate_image` não é oferecida e `GET /api/image-models` devolve lista vazia. Qualquer outro valor, ou ausente, mantém ligada.
 
 ---
 

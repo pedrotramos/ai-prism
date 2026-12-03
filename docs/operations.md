@@ -1110,6 +1110,12 @@ The turn decides what it is about (deck, document, spreadsheet, image, company d
 - **Telemetry:** one `intent_router` span per classified turn with `mode`, `gate`, `regex`, `haiku`, `openjev_probs`, `resolved`, `confident`, `chosen_source` (`openjev`, `haiku` or `regex`), `ms_openjev`, `ms_haiku`, `haiku_empty`. It carries probabilities and decisions only, never the message text.
 - **Before `race` is the default:** compare `resolved` with `haiku` in shadow (agreement on the artifact policies, share of `confident` turns, p95 of `ms_openjev`).
 
+### 6.19 Image generation: kill switch and the enabled set
+
+The image model of a turn is always one the admin has enabled (Settings → models): the client's choice, else the user's saved one, else the org default (`databricks-gemini-3-1-flash-image`), else the first enabled; a disabled id is never sent to the gateway. When the client names an image model that is no longer enabled (a stale picker), the turn does not fail: it uses the fallback above and adds a short line to the answer (`The image model X is no longer available; I used Y.`, also sent as a `notice` event; X is shown only when the requested id is a model of the catalog, otherwise the line says "the requested image model", so text from the request never reaches the saved answer; a non-text or oversized `imageModel` is ignored) on chat, continue and regenerate. If the admin disables every image model, image generation is off (no curated fallback); a failed read of the catalog also offers no image model for that turn. `PUT /api/image-models/selected` answers 400 for an id outside the enabled set.
+
+`IMAGE_GENERATION=off` (exact literal, in the `env` of `app.yaml`, then redeploy: it is read per request) turns image generation off: the `generate_image` tool is not offered and `GET /api/image-models` returns an empty list. Any other value, or unset, leaves it on.
+
 ---
 
 ## 7. Scale and known limits

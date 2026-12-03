@@ -118,6 +118,11 @@ function parseArgs(argv) {
   return out
 }
 
+/** The environment the test processes run in: CI's per-job database is disposable (see tests/helpers/disposableDb.mjs). */
+export function testChildEnv(env) {
+  return String(env.CI ?? '').trim().toLowerCase() === 'true' ? { ...env, AI_PRISM_TEST_DISPOSABLE_DB: '1' } : env
+}
+
 function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   let args
@@ -158,7 +163,15 @@ function main() {
         ...files,
       ],
       // a hung DB connection must not eat the whole CI job budget
-      { cwd: root, stdio: 'inherit', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' }
+      // CI's database is a per-job service container, so tests that write org-wide rows (tests/helpers/disposableDb.mjs)
+      // may run there; locally the guard skips them on the persistent dev database (127.0.0.1:55432/ai_prism)
+      {
+        cwd: root,
+        stdio: 'inherit',
+        timeout: RUN_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        env: testChildEnv(process.env),
+      }
     )
     if (run.error?.code === 'ETIMEDOUT') process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
     const summary = summarizeEvents(readFileSync(eventsFile, 'utf8'), root)

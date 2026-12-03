@@ -7,7 +7,7 @@
 // so a brand-new endpoint served in the gateway shows up on the admin's Models
 // tab automatically (with a derived label), the admin flips it on and names it,
 // and only enabled endpoints reach regular users via GET /api/models.
-import { MODELS, deriveMaxOut } from './llm.ts'
+import { MODELS, deriveMaxOut, DEFAULT_IMAGE_MODEL } from './llm.ts'
 
 // Image-generation endpoints are served through the SAME task=llm/v1/chat as
 // chat models (sondado ao vivo), so discovery can't tell them apart by task —
@@ -296,12 +296,13 @@ const FAMILY_LABEL: Record<string, string> = { gpt: 'GPT', claude: 'Claude', gem
 // maps the family token to its display form, joins adjacent numbers with a dot
 // (5-6 -> 5.6), Title-Cases the rest. Conservative — the admin can always edit.
 export function deriveLabel(id?: string | null): string {
-  let s = (id || '').replace(/^databricks-/, '')
+  let s = (typeof id === 'string' ? id : '').replace(/^databricks-/, '')
   const tokens = s.split('-').filter(Boolean)
   const out: string[] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!
-    const fam = FAMILY_LABEL[t.toLowerCase()]
+    const key = t.toLowerCase()
+    const fam = Object.hasOwn(FAMILY_LABEL, key) ? FAMILY_LABEL[key] : undefined
     if (fam) {
       out.push(fam)
       continue
@@ -317,11 +318,12 @@ export function deriveLabel(id?: string | null): string {
     }
     out.push(t.charAt(0).toUpperCase() + t.slice(1))
   }
-  return out.join(' ') || (id as string)
+  return out.join(' ') || (typeof id === 'string' ? id : '')
 }
 
 // The static MODELS list keyed by id, for the curated-flag layer.
-const CURATED: Record<string, (typeof MODELS)[number]> = Object.fromEntries(MODELS.map((m) => [m.id, m]))
+// Null prototype: an id like `constructor` or `__proto__` is a plain missing key, never an inherited member.
+const CURATED: Record<string, (typeof MODELS)[number]> = Object.assign(Object.create(null), Object.fromEntries(MODELS.map((m) => [m.id, m])))
 
 // Every [in, out] pair a curated model has ever shipped with (git history of
 // MODELS). Up to 1.3.0 the seed copied the curated price INTO the admin
@@ -379,7 +381,7 @@ export function recommendedModelIds(overrides?: ModelOverrides | null): string[]
 const isToolPriceRow = (id: unknown) => String(id).startsWith('tool:')
 
 function modelOverrides(overrides?: ModelOverrides | null): ModelOverrides {
-  const out: ModelOverrides = {}
+  const out: ModelOverrides = Object.create(null)
   for (const [id, o] of Object.entries(overrides || {})) if (!isToolPriceRow(id)) out[id] = o
   return out
 }
@@ -454,16 +456,16 @@ export function buildAdminCatalog(discovered: { id: string }[], rawOverrides?: M
 // Single source for the picker's estimate AND the server-side cost ledger.
 // Internal endpoints that never appear in a picker but still cost money.
 // Without an entry the embedding model would fall into the /qwen/ chat tier.
-const INTERNAL_PRICES: Record<string, { in: number; out: number }> = {
+const INTERNAL_PRICES: Record<string, { in: number; out: number }> = Object.assign(Object.create(null), {
   'databricks-qwen3-embedding-0-6b': { in: 0.02, out: 0 },
   // OpenJev (Qwen3.5 4B, System One) intent router: 0.6 DBU per 1M input tokens x US$ 0.07/DBU
   // (TYPESAFE_MODEL_SERVING list price), output free. Never a chat model, so never in the picker.
   'system.ai.openjev-qwen35-4b': { in: 0.042, out: 0 },
   'databricks-openjev-qwen35-4b': { in: 0.042, out: 0 },
-}
+})
 
 export function resolvePrice(id: string, overrides?: PriceOverrides | null): { in: number; out: number } | null {
-  const o = overrides?.[id]
+  const o = overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined
   const cur: { in?: number; out?: number } = CURATED[id] || INTERNAL_PRICES[id] || {}
   const fam: (number | undefined)[] = derivePrice(id) || [undefined, undefined]
   // Gateway list rates are SUGGESTIONS only: never read here, so every instance prices
@@ -520,11 +522,14 @@ function buildEnabledByModality(rawOverrides: ModelOverrides | null | undefined,
   const curatedOfModality = curatedKept.length ? curatedKept : MODELS.filter((m) => (m.modality || 'chat') === modality && isKept(m))
   const hasAny = overrides && Object.keys(overrides).length > 0
   if (!hasAny) return curatedOfModality
-  const enabled = Object.values(overrides)
-    .filter((o) => o.enabled && !o.removed)
-    .map(mapOverrideToModel)
-    .filter((m) => (m.modality || 'chat') === modality)
-  if (!enabled.length) return curatedOfModality // never strand the org with zero
+  const ofModality = Object.values(overrides)
+    .filter((o) => !o.removed)
+    .map((o) => ({ o, m: mapOverrideToModel(o) }))
+    .filter(({ m }) => (m.modality || 'chat') === modality)
+  const enabled = ofModality.filter(({ o }) => o.enabled).map(({ m }) => m)
+  // An admin who disabled EVERY image model turned image generation off: no curated fallback for image.
+  // (Chat never strands; image overrides that were never touched also keep the curated defaults.)
+  if (!enabled.length) return modality === 'image' && ofModality.length > 0 ? [] : curatedOfModality
   enabled.sort((a, b) => {
     const ao = overrides[a.id]?.sortOrder ?? 1e9
     const bo = overrides[b.id]?.sortOrder ?? 1e9
@@ -539,5 +544,61 @@ export function buildUserModels(overrides?: ModelOverrides | null) {
 
 // The image-generation models the user can pick from (Settings → image model).
 export function buildUserImageModels(overrides?: ModelOverrides | null) {
+  if (!imageGenerationEnabled()) return []
   return buildEnabledByModality(overrides, 'image')
+}
+
+// Kill switch: IMAGE_GENERATION=off (exact literal) offers no image tool and lists no image model.
+export function imageGenerationEnabled(): boolean {
+  return process.env.IMAGE_GENERATION !== 'off'
+}
+
+/** The longest `imageModel` a request may carry; anything else is treated as absent. */
+export const MAX_IMAGE_MODEL_PARAM = 200
+
+/** Route boundary: the per-turn `imageModel` is a non-empty string up to the cap, else it is absent. */
+export function cleanImageModelParam(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 && v.length <= MAX_IMAGE_MODEL_PARAM ? v : undefined
+}
+
+/**
+ * A model name that is safe inside a persisted answer (it is rendered as Markdown in shared chats, exports and the
+ * studio). Whitelist: letters, digits, spaces, hyphen, plus, and a dot between digits ("5.6"). Everything else
+ * (newlines, brackets, backticks, colons, slashes, `www.` dots, control and bidi characters) becomes a space, then
+ * whitespace collapses and the result is capped.
+ */
+export function safeModelName(raw: unknown, max = 60): string {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw
+    .normalize('NFKC')
+    // allowed: letters, digits, space, +, -, and a dot only between two digits; every other character becomes a space
+    .replace(/(?<!\d)\.|\.(?!\d)|[^\p{L}\p{N} +.-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned.length > max ? cleaned.slice(0, max).trim() : cleaned
+}
+
+/** Is `id` a model the catalog knows (curated, or an admin override row)? Only those may be named in a notice. */
+export function isKnownModelId(id: string, overrides?: ModelOverrides | null): boolean {
+  return Object.hasOwn(CURATED, id) || (!!overrides && Object.hasOwn(overrides, id))
+}
+
+/** How a known model is shown to the user: the admin's display name, else the curated label, else one derived from the id (sanitized). */
+export function imageModelDisplayName(id: string, overrides?: ModelOverrides | null): string {
+  const ov = overrides && Object.hasOwn(overrides, id) ? (overrides as Record<string, { displayName?: string | null }>)[id] : undefined
+  const cur = Object.hasOwn(CURATED, id) ? CURATED[id] : undefined
+  return safeModelName(ov?.displayName || cur?.label || deriveLabel(id)) || safeModelName(deriveLabel(id)) || 'image'
+}
+
+/**
+ * The one image model a call may use. Only ids in `enabledIds` (the admin's enabled set) are ever returned:
+ * requested, else the saved selection, else DEFAULT_IMAGE_MODEL, else the first enabled one, else null.
+ */
+export function resolveImageModel(
+  requested: string | null | undefined,
+  enabledIds: readonly string[],
+  { saved = null, defaultId = DEFAULT_IMAGE_MODEL }: { saved?: string | null; defaultId?: string } = {}
+): string | null {
+  for (const id of [requested, saved, defaultId]) if (id && enabledIds.includes(id)) return id
+  return enabledIds[0] ?? null
 }
