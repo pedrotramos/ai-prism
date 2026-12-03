@@ -272,7 +272,7 @@ export async function getSession(userEmail: Ident, userToken: Ident, sessionId: 
               END AS live_rank,
               CASE WHEN s.project_id IS NULL AND lower(s.user_email) = lower($2::text) AND ai_prism.aip_sharing_on('live', 'chat') THEN
                 (SELECT count(DISTINCT r.kind || ':' || r.principal)::int FROM shares sh JOIN share_recipients r ON r.share_id = sh.id
-                  WHERE sh.session_id = s.id AND sh.kind = 'chat' AND sh.mode = 'live' AND sh.revoked_at IS NULL AND sh.expires_at > now()
+                  WHERE sh.session_id = s.id AND sh.kind = 'chat' AND sh.mode = 'live' AND sh.revoked_at IS NULL AND (sh.expires_at IS NULL OR sh.expires_at > now())
                     AND sh.created_by = lower($2::text))
               END AS live_people
          FROM chat_sessions s

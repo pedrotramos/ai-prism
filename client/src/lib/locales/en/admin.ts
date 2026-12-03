@@ -421,6 +421,7 @@ export default {
   'admin.shares.hint': 'Metadata only, never the content. Revoking closes the share at once.',
   'admin.shares.empty': 'No active shares.',
   'admin.shares.meta': 'by {by} · {people} · created {created} · expires {when}',
+  'admin.shares.metaNever': 'by {by} · {people} · created {created} · never expires',
   'admin.shares.revoke': 'Revoke',
   'admin.shares.revokeAria': 'Revoke {what} shared by {by}',
   'admin.shares.confirmTitle': 'Revoke this share?',

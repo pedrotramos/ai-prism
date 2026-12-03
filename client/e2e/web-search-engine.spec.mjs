@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import fs from 'node:fs'
-import { AXE_TAGS, newVariantContext, SCREENS } from './lib.mjs'
+import { AXE_TAGS, newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const STATUS = {
   mode: 'auto',
@@ -36,7 +36,7 @@ async function open(browser, baseURL, { engine = 'native', engineStatus = 200 } 
     return r.fulfill({ json: { engine: state.engine, options: OPTIONS } })
   })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
   const card = dialog.getByRole('region', { name: 'Web Search' })

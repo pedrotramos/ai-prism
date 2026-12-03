@@ -4,7 +4,7 @@
 //   - a design system the user cannot edit shows the logos read-only
 // Built client + page.route stubs (no backend). E2E_EVIDENCE_DIR/E2E_EVIDENCE_PHASE save screenshots for the PR.
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const svg = (fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" rx="6" fill="${fill}"/></svg>`)
 const COLOR = svg('#0E6B5C')
@@ -51,7 +51,7 @@ async function open(browser, tpl, onLogoPatch) {
   await page.route('**/api/mcp/connections*', (r) => r.fulfill({ json: { connections: [] } }))
   await page.route('**/api/admin/**', (r) => r.fulfill({ json: {} }))
   await SCREENS.welcome(page, 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173))
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Design system', exact: true }).click()
   await dialog.getByRole('tab', { name: 'Assets' }).click()

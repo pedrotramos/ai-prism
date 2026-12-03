@@ -4,7 +4,7 @@
 // honestly: "preview off" and "schema missing" look the same, so the message names both.
 // Built client + recorded fixtures; the admin endpoints are answered with page.route.
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const SOURCE = 'uc-skills:main.skills'
 const release = (over = {}) => ({
@@ -38,7 +38,7 @@ async function open(browser, { probe = { state: 'on' }, skills, releases = [rele
 
 async function openSkills(page, baseURL) {
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Skills', exact: true }).click()

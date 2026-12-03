@@ -7,7 +7,7 @@
 // that COUNT requests: nothing here reaches a real network.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { loadFixtures, newVariantContext, AXE_TAGS, sendPrompt, SCREENS } from './lib.mjs'
+import { loadFixtures, newVariantContext, AXE_TAGS, sendPrompt, SCREENS, clickSettings } from './lib.mjs'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -179,7 +179,7 @@ test('design system README: images show the placeholder', async ({ browser }) =>
   await page.route('**/api/skills', (r) => r.fulfill({ json: { skills: [], isAdmin: true } }))
   await page.route('**/api/mcp/connections*', (r) => r.fulfill({ json: { connections: [] } }))
   await SCREENS.welcome(page, 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173))
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Design system', exact: true }).click()
   await dialog.getByRole('button', { name: 'Inspect design system' }).click()

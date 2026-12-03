@@ -48,7 +48,7 @@ export function artifactWriteSql(alias: string, emailParam: string, kind: Artifa
 /** The artifact is shared LIVE with somebody (a valid live share of its chat or of itself): a save then names its base revision (SH4). */
 export function liveSharedArtifactSql(alias: string, kind: ArtifactKind): string {
   return (
-    `EXISTS (SELECT 1 FROM shares ls WHERE ls.mode = 'live' AND ls.revoked_at IS NULL AND ls.expires_at > now() AND ` +
+    `EXISTS (SELECT 1 FROM shares ls WHERE ls.mode = 'live' AND ls.revoked_at IS NULL AND (ls.expires_at IS NULL OR ls.expires_at > now()) AND ` +
     `((ls.kind = 'chat' AND ls.session_id = ${alias}.session_id) OR (ls.kind = 'artifact' AND ls.artifact_kind = '${kind}' AND ls.artifact_id = ${alias}.id)))`
   )
 }

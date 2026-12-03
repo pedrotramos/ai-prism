@@ -28,7 +28,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/operations.md` | `bfcb61b` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `d51a15c` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-threat-model.md` | `ea4efc5` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/tags.md` | `3df825e` | [current](pt-BR/tags.md) | [machine](es/tags.md) (English changed) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |
 | `docs/user-guide.md` | `0d1e424` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |
