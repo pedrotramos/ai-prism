@@ -1,0 +1,25 @@
+// AC5: the confidence card is part of the answer, so its label speaks the answer's language, not only the UI's.
+// detectAnswerLocale scores a text against small pt/en/es stopword sets and falls back to the given locale when there is no clear winner.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { detectAnswerLocale } from './answerLocale.ts'
+import { translate } from './i18n.tsx'
+
+test('detects pt, en and es from a sentence of the answer', () => {
+  assert.equal(detectAnswerLocale('Uma fonte indica 185 mil pontos e outra, de 19/11, indica 195 mil. Não consegui abrir a matéria original para confirmar qual é a mais recente.', 'en'), 'pt')
+  assert.equal(detectAnswerLocale('One source says 185 thousand points and another one says 195 thousand. I could not open the original article to confirm which is the most recent.', 'pt'), 'en')
+  assert.equal(detectAnswerLocale('Una fuente indica 185 mil puntos y otra indica 195 mil. No pude abrir la nota original para confirmar cuál es la más reciente.', 'en'), 'es')
+})
+
+test('no clear signal (numbers, names, empty): the fallback wins', () => {
+  assert.equal(detectAnswerLocale('', 'es'), 'es')
+  assert.equal(detectAnswerLocale('185 / 195', 'pt'), 'pt')
+  assert.equal(detectAnswerLocale('Ibovespa', 'en'), 'en')
+})
+
+test('the card title reads "Confiança: baixa." in pt and "Confianza: baja." in es, "Confidence: low." in en', () => {
+  const title = (l: string, level: string) => translate(l, 'message.unc.cardTitle', { level: translate(l, level), label: 'Alvo' })
+  assert.equal(title('pt', 'message.unc.levelLow'), 'Confiança: baixa. Alvo')
+  assert.equal(title('es', 'message.unc.levelLow'), 'Confianza: baja. Alvo')
+  assert.equal(title('en', 'message.unc.levelLow'), 'Confidence: low. Alvo')
+})
