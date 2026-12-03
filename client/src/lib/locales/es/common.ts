@@ -54,6 +54,8 @@ const catalog: Record<keyof typeof en, string> = {
   'meter.month': 'Mes',
   'meter.monthLabel': 'Gasto del mes',
   'meter.sessionLabel': 'Esta conversación',
+  'meter.session.thisMonth': 'Este mes',
+  'meter.session.total': 'Total del chat',
   'meter.resets': 'Se renueva el {date}',
   'meter.kind.chat': 'Respuestas',
   'meter.kind.tweak': 'Ediciones con IA',

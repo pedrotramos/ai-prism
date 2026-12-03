@@ -51,6 +51,8 @@ export default {
   'meter.month': 'Month',
   'meter.monthLabel': 'Spent this month',
   'meter.sessionLabel': 'This conversation',
+  'meter.session.thisMonth': 'This month',
+  'meter.session.total': 'Chat total',
   'meter.resets': 'Resets on {date}',
   'meter.kind.chat': 'Answers',
   'meter.kind.tweak': 'AI edits',

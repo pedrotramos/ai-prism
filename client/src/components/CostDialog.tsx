@@ -64,7 +64,7 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
             <Icon.Close size={18} />
           </button>
         </div>
-        <div className="flex items-baseline justify-between">
+        <div data-testid="meter-month" className="flex items-baseline justify-between">
           <span className="text-[var(--muted)]">{t('meter.monthLabel')}</span>
           <span className="text-title font-semibold tabular-nums">
             {approx}
@@ -87,8 +87,20 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
 
         {session && (
           <div className="space-y-1.5 border-t border-[var(--border)] pt-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-[var(--muted)]">{t('meter.sessionLabel')}</span>
+            <div className="text-[var(--muted)]">{t('meter.sessionLabel')}</div>
+            {session.monthUsd !== undefined && (
+              // the part of this chat inside the sidebar's month (same window and time zone): Σ chats' "this month" +
+              // the unattributed spend = the sidebar figure
+              <div data-testid="meter-session-month" className="flex items-baseline justify-between">
+                <span className="text-[var(--muted)]">{t('meter.session.thisMonth')}</span>
+                <span className="font-semibold tabular-nums">
+                  {approx}
+                  {money(session.monthUsd)}
+                </span>
+              </div>
+            )}
+            <div data-testid="meter-session-total" className="flex items-baseline justify-between">
+              <span className="text-[var(--muted)]">{t('meter.session.total')}</span>
               <span className="font-semibold tabular-nums">
                 {approx}
                 {money(session.usd)}

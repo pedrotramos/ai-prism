@@ -82,5 +82,6 @@ interface UsageBucket {
 
 export interface UsageSummary {
   month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number }
-  session?: (UsageBucket & { byKind: Record<string, KindUsage> }) | null
+  /** `usd` is the chat's whole life; `monthUsd` the part of it inside the same month window as `month` */
+  session?: (UsageBucket & { monthUsd?: number; byKind: Record<string, KindUsage> }) | null
 }

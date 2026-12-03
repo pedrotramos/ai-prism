@@ -1816,27 +1816,32 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
          FROM usage_ledger WHERE user_email = $1 AND created_at >= $2`,
       [userEmail, since]
     )
-    let session: { usd: number; answersUsd: number; overheadUsd: number; byKind: Record<string, { usd: number; calls: number }>; estimated: boolean; unpriced: boolean } | null = null
+    let session: { usd: number; monthUsd: number; answersUsd: number; overheadUsd: number; byKind: Record<string, { usd: number; calls: number }>; estimated: boolean; unpriced: boolean } | null = null
     if (sessionId) {
       const r = await c.query(
         `SELECT kind, COALESCE(SUM(cost_usd), 0)::float8 AS usd, COUNT(*)::int AS calls,
+                COALESCE(SUM(cost_usd) FILTER (WHERE created_at >= $3), 0)::float8 AS month_usd,
                 COALESCE(BOOL_OR(estimated), false) AS estimated,
                 COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced
            FROM usage_ledger WHERE user_email = $1 AND session_id = $2 GROUP BY kind`,
-        [userEmail, sessionId]
+        [userEmail, sessionId, since]
       )
       const byKind: Record<string, { usd: number; calls: number }> = {}
       let usd = 0
+      let monthUsd = 0
       let estimated = false
       let unpriced = false
       for (const x of r.rows) {
         byKind[x.kind] = { usd: x.usd, calls: x.calls }
         usd += x.usd
+        monthUsd += x.month_usd
         estimated ||= x.estimated
         unpriced ||= x.unpriced
       }
       const answersUsd = byKind.chat?.usd ?? 0
-      session = { usd, answersUsd, overheadUsd: usd - answersUsd, byKind, estimated, unpriced }
+      // usd = the chat's whole life (every row of the chat); monthUsd = the part of it inside the sidebar's month window
+      // (same `since`, same time zone), so Σ chats' monthUsd + the month's unattributedUsd = the sidebar total
+      session = { usd, monthUsd, answersUsd, overheadUsd: usd - answersUsd, byKind, estimated, unpriced }
     }
     const m = month.rows[0]
     // answers = the model calls that wrote the chats' answers (kind 'chat'); overhead = everything else the ledger holds
