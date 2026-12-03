@@ -62,6 +62,7 @@ export default function ProductTour({ steps, index, onBack, onNext, onSkip, onMi
   const step = steps[index]
   const dialogRef = useRef<HTMLDivElement>(null)
   const nextRef = useRef<HTMLButtonElement>(null)
+  const spotRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const bodyId = useId()
   const [box, setBox] = useState<Box | null>(null)
@@ -100,6 +101,23 @@ export default function ProductTour({ steps, index, onBack, onNext, onSkip, onMi
     setPos(place(box, { width: pop.offsetWidth, height: pop.offsetHeight }, window.innerWidth, window.innerHeight))
   }, [box, index])
 
+  // the measured rectangles are applied to the elements directly (they change on every scroll and resize, and a style prop per
+  // render would be a one-off style on the page)
+  useLayoutEffect(() => {
+    const el = spotRef.current
+    if (!el || !box) return
+    el.style.top = `${box.top}px`
+    el.style.left = `${box.left}px`
+    el.style.width = `${box.width}px`
+    el.style.height = `${box.height}px`
+  }, [box])
+  useLayoutEffect(() => {
+    const el = dialogRef.current
+    if (!el || !pos) return
+    el.style.top = `${pos.top}px`
+    el.style.left = `${pos.left}px`
+  }, [pos])
+
   if (!step) return null
   const last = index === steps.length - 1
   const onKey = (e: ReactKeyboardEvent) => {
@@ -119,10 +137,10 @@ export default function ProductTour({ steps, index, onBack, onNext, onSkip, onMi
       <div className="absolute inset-0" aria-hidden />
       {box && (
         <div
+          ref={spotRef}
           aria-hidden
           data-testid="tour-spotlight"
-          className="absolute rounded-card pointer-events-none transition-all duration-base ring-2 ring-[var(--accent)]"
-          /* data */ style={{ top: box.top, left: box.left, width: box.width, height: box.height, boxShadow: '0 0 0 100vmax var(--scrim)' }}
+          className="absolute rounded-card pointer-events-none transition-all duration-base ring-2 ring-[var(--accent)] shadow-[0_0_0_100vmax_var(--scrim)]"
         />
       )}
       {!box && <div aria-hidden className="absolute inset-0 bg-[var(--scrim)]" />}
@@ -136,8 +154,7 @@ export default function ProductTour({ steps, index, onBack, onNext, onSkip, onMi
         data-tour-step={step.id}
         tabIndex={-1}
         onKeyDown={onKey}
-        className={`absolute w-[min(20rem,calc(100vw-1.5rem))] rounded-card border border-[var(--border)] bg-raised text-fg shadow-raised p-4 ${pos ? '' : 'opacity-0'}`}
-        /* data */ style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0 }}
+        className={`absolute top-0 left-0 w-[min(20rem,calc(100vw-1.5rem))] rounded-card border border-[var(--border)] bg-raised text-fg shadow-raised p-4 ${pos ? '' : 'opacity-0'}`}
       >
         <div className="text-caption text-[var(--muted)] mb-1" data-testid="tour-progress">
           {progress}
