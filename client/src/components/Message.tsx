@@ -11,6 +11,7 @@ import type { StepToolCall } from './message/ReasoningCard.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
 import SourceStrip from './message/SourceStrip.tsx'
 import UncertaintyCard from './blocks/UncertaintyCard.tsx'
+import { useShowConfidence } from '../lib/preferences.ts'
 import { CitationsContext, liveNumbers, uncItemsFromBlocks } from './message/citationMarks.ts'
 import type { CitationCtx, ClientSource } from './message/citationMarks.ts'
 import { codeRanges, stripMarks } from '../../../shared/citations.ts'
@@ -93,6 +94,8 @@ interface MessageData {
   model?: string
   prompt_tokens?: number
   completion_tokens?: number
+  // what the server's ledger priced this answer at (cache discount included); absent on older messages
+  cost_usd?: number | null
   created_at?: string
   error?: string | { message?: string; prompt?: string } | null
   reasoning?: string
@@ -322,9 +325,11 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const segments = isUser ? [] : splitSegments(body, msg.blocks, toolCalls, streaming)
   // what the chips, the strip and the uncertainty marks read: only sources this message really has
   const sources = useMemo(() => (Array.isArray(msg.sources) ? msg.sources.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string') : []), [msg.sources])
+  const showConfidence = useShowConfidence()
   const citeCtx = useMemo<CitationCtx>(
-    () => ({ sources, numbers: liveNumbers(isUser ? '' : body, sources), unc: uncItemsFromBlocks(msg.blocks) }),
-    [sources, body, isUser, msg.blocks]
+    // the viewer's own preference: OFF drops the dotted highlight (a mark with no item renders as plain text)
+    () => ({ sources, numbers: liveNumbers(isUser ? '' : body, sources), unc: showConfidence ? uncItemsFromBlocks(msg.blocks) : new Map() }),
+    [sources, body, isUser, msg.blocks, showConfidence]
   )
   // which heavy artifact (if any) this turn is generating — turns a silent
   // "Thinking…" into a purposeful "Designing your deck…" during long generations
@@ -355,7 +360,9 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const ct = msg.completion_tokens
   // only estimate when the model actually has list prices — an uncurated,
   // unpriced endpoint has meta.in/out undefined, which would render "$NaN".
-  const cost = estimateCost({ prompt_tokens: pt, completion_tokens: ct }, meta)
+  // the ledger's own figure when the server stored one (same source as the sidebar and /cost); the list-price
+  // estimate only for older messages
+  const cost = typeof msg.cost_usd === 'number' ? msg.cost_usd : estimateCost({ prompt_tokens: pt, completion_tokens: ct }, meta)
 
   if (isUser) {
     const commitEdit = () => {
@@ -522,7 +529,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
     const seg = segments[item.index]!
     if (seg.kind === 'md') return <Markdown key={i} text={seg.text} streaming={!!streaming} />
     if (seg.kind === 'block' && seg.block?.type === 'uncertainty')
-      return (
+      return !showConfidence ? null : (
         <BlockErrorBoundary key={i} blockType="uncertainty" resetKey={seg.block}>
           <UncertaintyCard block={seg.block} />
         </BlockErrorBoundary>

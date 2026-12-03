@@ -29,6 +29,11 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"models\":[{\"id\":\"databricks-gemini-3-1-flash-image\",\"label\":\"Nano Banana 2\",\"provider\":\"Google\",\"blurb\":\"Gemini 3.1 Flash — geração de imagem rápida\",\"in\":0.5,\"out\":60,\"modality\":\"image\",\"vision\":true,\"noTemperature\":true,\"tools\":false,\"maxOut\":8192}],\"selected\":null,\"defaultId\":\"databricks-gemini-3-1-flash-image\"}"
   },
+  "GET /api/preferences": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"showConfidence\":true}"
+  },
   "GET /api/tool-policy": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

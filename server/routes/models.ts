@@ -24,7 +24,9 @@ import { webSearchEngine } from '../webSearchEngine.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
 import { deriveModality, buildUserModels, listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
 import { appServiceToken } from '../db/pool.ts'
-import { getUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
+import { getUserModels as realGetUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
+import { getRoutingPolicy as realGetRoutingPolicy } from '../db/modelRouting.ts'
+import { DEFAULT_ROUTING_POLICY, resolveTiers, routingAvailable } from '../modelRoutingPolicy.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
@@ -42,6 +44,10 @@ interface ModelRouteDeps {
   fetchRates?: typeof fetchListRatesDetailed
   removeModelOverride?: typeof db_removeModelOverride
   restoreModelOverride?: typeof db_restoreModelOverride
+  /** the enabled chat models and the org routing policy behind `routing` (tests inject; production reads the cached ones) */
+  getUserModels?: typeof realGetUserModels
+  getRoutingPolicy?: typeof realGetRoutingPolicy
+  env?: Record<string, string | undefined>
 }
 
 interface AdminCatalogRow {
@@ -66,6 +72,9 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     fetchRates = fetchListRatesDetailed,
     removeModelOverride = db_removeModelOverride,
     restoreModelOverride = db_restoreModelOverride,
+    getUserModels = realGetUserModels,
+    getRoutingPolicy = realGetRoutingPolicy,
+    env = process.env,
   } = deps
   // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
   // Stale seeded prices are blanked in memory only, like reconcileSeededPrices would persist.
@@ -87,10 +96,13 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     // file picker doesn't invite an upload the workspace can't process. The two
     // lists are kept separate on the wire so the client can label media distinctly.
     const mediaExtensions = transcriptionEnabled() ? MEDIA_EXTENSIONS : []
+    // smart routing (routing T2): the picker offers Auto only when `available`. A policy that cannot be read is "not available".
+    const policy = await getRoutingPolicy(authed(req).email, authed(req).token).catch(() => DEFAULT_ROUTING_POLICY)
     res.json({
       models,
       supported_extensions: SUPPORTED_EXTENSIONS,
       media_extensions: mediaExtensions,
+      routing: { available: routingAvailable(policy, models, env), tiers: resolveTiers(policy, models) },
     })
   })
 
@@ -100,8 +112,9 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
   app.get('/api/image-models', auth, async (req, res) => {
     try {
       await ensureReady(authed(req))
-      const overrides = await listModelOverrides(authed(req).email, authed(req).token).catch(() => ({}))
-      const models = buildUserImageModels(overrides)
+      // fail closed: if the catalog cannot be read, no image model is offered (not the curated defaults)
+      const overrides = await listModelOverrides(authed(req).email, authed(req).token).catch(() => null)
+      const models = overrides ? buildUserImageModels(overrides) : []
       const selected = await getSelectedImageModel(authed(req).email, authed(req).token).catch(() => null)
       // Which model "Padrão" actually resolves to, so the UI can name it
       // explicitly instead of an opaque "Default". Matches the tool's fallback
@@ -121,6 +134,10 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       await ensureReady(authed(req))
       const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId : ''
       if (!modelId) return res.status(400).json({ error: 'modelId obrigatório' })
+      const overrides = await listModelOverrides(authed(req).email, authed(req).token) // a read error is a 500, never "enabled"
+      if (!buildUserImageModels(overrides).some((m) => m.id === modelId)) {
+        return res.status(400).json({ error: 'modelo de imagem não habilitado' })
+      }
       await setSelectedImageModel(authed(req).email, authed(req).token, modelId)
       res.json({ ok: true, selected: modelId })
     } catch (e) {

@@ -733,7 +733,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by,
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd,
             s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
@@ -799,6 +799,8 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     sources: x.sources || null,
     uc_skills: x.uc_skills || null,
     sent_by: x.sent_by ?? null,
+    // what the ledger priced this answer at (NUMERIC arrives as a string); null = no stored figure (older message, unpriced model)
+    cost_usd: x.cost_usd != null ? Number(x.cost_usd) : null,
   })
 
   // group every row (active or not) by slot, so each active row can carry
@@ -1814,33 +1816,54 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
     const month = await c.query(
       `SELECT COALESCE(SUM(cost_usd), 0)::float8 AS usd,
               COALESCE(BOOL_OR(estimated), false) AS estimated,
-              COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced
+              COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced,
+              COALESCE(SUM(cost_usd) FILTER (WHERE kind = 'chat'), 0)::float8 AS answers_usd,
+              COALESCE(SUM(cost_usd) FILTER (WHERE session_id IS NULL), 0)::float8 AS unattributed_usd
          FROM usage_ledger WHERE user_email = $1 AND created_at >= $2`,
       [userEmail, since]
     )
-    let session: { usd: number; byKind: Record<string, { usd: number; calls: number }>; estimated: boolean; unpriced: boolean } | null = null
+    let session: { usd: number; monthUsd: number; answersUsd: number; overheadUsd: number; byKind: Record<string, { usd: number; calls: number }>; estimated: boolean; unpriced: boolean } | null = null
     if (sessionId) {
       const r = await c.query(
         `SELECT kind, COALESCE(SUM(cost_usd), 0)::float8 AS usd, COUNT(*)::int AS calls,
+                COALESCE(SUM(cost_usd) FILTER (WHERE created_at >= $3), 0)::float8 AS month_usd,
                 COALESCE(BOOL_OR(estimated), false) AS estimated,
                 COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced
            FROM usage_ledger WHERE user_email = $1 AND session_id = $2 GROUP BY kind`,
-        [userEmail, sessionId]
+        [userEmail, sessionId, since]
       )
       const byKind: Record<string, { usd: number; calls: number }> = {}
       let usd = 0
+      let monthUsd = 0
       let estimated = false
       let unpriced = false
       for (const x of r.rows) {
         byKind[x.kind] = { usd: x.usd, calls: x.calls }
         usd += x.usd
+        monthUsd += x.month_usd
         estimated ||= x.estimated
         unpriced ||= x.unpriced
       }
-      session = { usd, byKind, estimated, unpriced }
+      const answersUsd = byKind.chat?.usd ?? 0
+      // usd = the chat's whole life (every row of the chat); monthUsd = the part of it inside the sidebar's month window
+      // (same `since`, same time zone), so Σ chats' monthUsd + the month's unattributedUsd = the sidebar total
+      session = { usd, monthUsd, answersUsd, overheadUsd: usd - answersUsd, byKind, estimated, unpriced }
     }
     const m = month.rows[0]
-    return { month: { usd: m.usd, estimated: m.estimated, unpriced: m.unpriced }, session }
+    // answers = the model calls that wrote the chats' answers (kind 'chat'); overhead = everything else the ledger holds
+    // (intent, titles, embeddings, media, images, studio tweaks, web search); unattributed = rows with no chat (a failed
+    // first turn, a deleted chat: SET NULL keeps the spend), already inside usd
+    return {
+      month: {
+        usd: m.usd,
+        estimated: m.estimated,
+        unpriced: m.unpriced,
+        answersUsd: m.answers_usd,
+        overheadUsd: m.usd - m.answers_usd,
+        unattributedUsd: m.unattributed_usd,
+      },
+      session,
+    }
   })
 }
 

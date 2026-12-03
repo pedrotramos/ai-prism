@@ -32,6 +32,7 @@ type TurnEvent =
   | { type: 'source'; toolCallId?: string | null; sources: StreamSource[] }
   | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
   | { type: 'title'; sessionId: Id; title: string }
+  | { type: 'notice'; code?: string; message: string }
   | { type: 'error'; error: string }
 
 // One entry of the turn's source registry as the server streams it (server MessageSource). Only `id` is read
@@ -235,6 +236,13 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'title':
         onTitle?.(ev)
+        break
+      case 'notice':
+        // an informational line the server also persists in the answer (e.g. the image model it replaced): inline, not a failure
+        if (ev.message) {
+          accRef.value += (accRef.value ? '\n\n' : '') + ev.message
+          setTarget({ content: accRef.value })
+        }
         break
       case 'error':
         streamErrors.push(ev.error)

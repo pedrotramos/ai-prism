@@ -106,7 +106,8 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r)
     assert.equal(before.nullable, 'NO')
-    await migrateUp(c, { dir: upTo(THIS), log: quiet }) // this file proves 0031; a newer migration is proved by its own test
+    // up to THIS migration only: a later migration (it adds its own table and policy) is not 0031's to answer for
+    await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const up = await level(c)
     assert.equal(up.nullable, 'YES', 'expires_at may be NULL')
     assert.deepEqual(up.policies, before.policies, 'no policy is added or dropped')

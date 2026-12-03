@@ -246,6 +246,8 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
   // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction
   'PUT /api/admin/egress/settings': 'egress.settings',
+  // v2-scope routing T2: writeRoutingPolicyTx writes the policy and its audit row in one transaction
+  'PUT /api/admin/model-routing': 'model_routing.update',
   // P6: writeWebSearchEngine writes the engine and its audit row in one transaction
   'PUT /api/admin/web-search/engine': 'web_search.engine',
   // SH6: aip_admin_revoke_share + its audit row (share.revoke { by: 'admin' }) in one transaction (server/db/adminShares.ts)
