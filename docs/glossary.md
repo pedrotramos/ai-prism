@@ -125,7 +125,7 @@ Product and platform names, and terms the UI keeps in English in every language:
 | Spreadsheet Studio | Estúdio de Planilhas | Estudio de Hojas de Cálculo | `sheetStudio.title` |
 | Open in Slides Studio | Abrir no Estúdio de Slides | Abrir en el Estudio de Diapositivas | `deckBlock.openStudio` |
 | Open studio | Abrir estúdio | Abrir estudio | `spreadsheetBlock.openStudio` |
-| Present (fullscreen) | Apresentar (fullscreen) | Presentar (pantalla completa) | `deckStudio.toolbar.present` |
+| Present | Apresentar | Presentar | `deckStudio.toolbar.present` |
 | Export PPTX | Exportar PPTX | Exportar PPTX | `deckStudio.exportPptx` |
 | Export DOCX | Exportar DOCX | Exportar DOCX | `docStudio.exportDocx` |
 | Edit with AI | Editar com IA | Editar con IA | `docStudio.aiTitle` |
