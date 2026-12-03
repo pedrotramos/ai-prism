@@ -38,10 +38,27 @@ const PWSH = process.env.PWSH || which('pwsh')
 const FAKE_DATABRICKS = `#!/bin/bash
 echo "databricks $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_DB_FAIL" ] && [[ " $* " == *" $FAKE_DB_FAIL "* ]]; then echo "fake failure: $*" >&2; exit 1; fi
+# FAKE_SUMMARY_MISMATCH=1: the CLI 1.28 workspace_id mismatch error on \`bundle summary\`.
+# FAKE_DEPLOY_BUSY=<n>: the first <n> \`apps get\` calls report a deployment IN_PROGRESS, and
+# \`apps deploy\` fails the way the platform does until it has cleared.
+busy=0
+if [ -n "$FAKE_DEPLOY_BUSY" ]; then
+  n=$(cat "$FAKE_LOG.busy" 2>/dev/null || echo 0)
+  if [ "$1 $2" = "apps get" ]; then n=$((n + 1)); echo "$n" > "$FAKE_LOG.busy"; fi
+  if [ "$n" -le "$FAKE_DEPLOY_BUSY" ]; then busy=1; fi
+fi
+if [ "$1 $2" = "apps deploy" ] && [ "$busy" = 1 ]; then
+  echo "Error: Cannot deploy app ai-prism as there is an active deployment in progress." >&2; exit 1
+fi
+if [ "$1 $2" = "bundle summary" ] && [ -n "$FAKE_SUMMARY_MISMATCH" ]; then
+  echo "Error: workspace_id 111 in your configuration does not match the connected workspace (ID: 222); remove or correct workspace_id in your profile or bundle config to disambiguate" >&2; exit 1
+fi
+dep='"active_deployment":{"status":{"state":"SUCCEEDED"}}'
+if [ "$busy" = 1 ]; then dep='"pending_deployment":{"status":{"state":"IN_PROGRESS"}}'; fi
 case "$1 $2" in
   "postgres get-project") exit 1 ;;
   "bundle summary") echo '{"workspace":{"file_path":"/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files"},"resources":{"jobs":{"ai_prism_auto_config":{"id":"42"}}}}' ;;
-  "apps get") echo '{"name":"ai-prism","url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
+  "apps get") echo '{"name":"ai-prism",'"$dep"',"url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
   "auth token") echo '{"access_token":"${FAKE_TOKEN}","token_type":"Bearer","expires_in":3599,"expiry":"2099-01-01T00:00:00Z"}' ;;
   "postgres get-endpoint") echo '{"status":{"hosts":{"host":"fake-pg-host.example"}}}' ;;
   "postgres generate-database-credential") echo '{"token":"${FAKE_PG_TOKEN}","expire_time":"2099-01-01T00:00:00Z"}' ;;
@@ -182,6 +199,31 @@ for (const sh of SHELLS) {
 
   t('builds before bundle deploy and runs the smoke against the app URL after the auto-config', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
+  })
+
+  // Setup gap 1: CLI 1.28 rejects \`bundle summary\` when the profile's workspace_id
+  // is stale; the raw error does not say how to fix it.
+  t('a workspace_id mismatch from bundle summary prints the auth login fix and stops before apps deploy', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_SUMMARY_MISMATCH: '1' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /databricks auth login (--profile|-p) \S+/)
+    assert.match(res.out, /workspace_id/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy ran after the summary failed')
+  })
+
+  // Setup gap 2: \`apps start\` triggers a deployment; \`apps deploy\` fails while it runs.
+  t('waits for the in-progress deployment to clear before apps deploy', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '4', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '30' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks apps deploy') >= 0, res.calls.join('\n'))
+    assert.match(res.out, /deployment in progress|waiting/i)
+  })
+
+  t('gives up with a clear message when the deployment never clears', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after \d+s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 
   t('a failed build stops the run before anything is deployed', () => {
