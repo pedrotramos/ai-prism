@@ -3,7 +3,7 @@
 //  2. the same, but the PUT FAILS: the write never reached the server, so the pending GET is still the truth and must be applied
 //     (the UI must not disagree with the saved value).
 import { test, expect } from '@playwright/test'
-import { loadFixtures, newVariantContext } from './lib.mjs'
+import { loadFixtures, newVariantContext, clickSettings } from './lib.mjs'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -18,17 +18,20 @@ const row = {
 }
 
 /** Opens the chat with the boot GET held; `getBody` is what it answers once released, `putStatus` what the PUT answers. */
-async function openWithHeldGet(browser, { getBody, putStatus }) {
+async function openWithHeldGet(browser, { getBody, putStatus, holdPut = false }) {
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
   const page = await ctx.newPage()
   const puts = []
   let releaseGet
   const held = new Promise((r) => (releaseGet = r))
+  let releasePut
+  const putHeld = holdPut ? new Promise((r) => (releasePut = r)) : null
   let getSeen
   const getArrived = new Promise((r) => (getSeen = r))
   await page.route('**/api/preferences', async (r) => {
     if (r.request().method() === 'PUT') {
       puts.push(r.request().postDataJSON())
+      if (putHeld) await putHeld // the write answers only when the test says so
       return r.fulfill({ status: putStatus, contentType: 'application/json', body: JSON.stringify(putStatus === 200 ? r.request().postDataJSON() : { error: 'internal_error' }) })
     }
     getSeen()
@@ -40,7 +43,7 @@ async function openWithHeldGet(browser, { getBody, putStatus }) {
   await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
   await page.goto(`/#/chat/${ids.s3}`)
   await getArrived
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await clickSettings(page)
   await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
   const sw = page.getByRole('switch', { name: /Show confidence level/ })
   await expect(sw).toBeChecked() // the default, while the read is pending
@@ -52,7 +55,7 @@ async function openWithHeldGet(browser, { getBody, putStatus }) {
     // two frames: the fetch continuation and the state update it triggers have run
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   }
-  return { ctx, page, sw, puts, release }
+  return { ctx, page, sw, puts, release, releasePut: () => releasePut?.() }
 }
 
 test('a late boot GET (stale true) does not undo a toggle made while it was pending', async ({ browser }) => {
@@ -69,12 +72,41 @@ test('a late boot GET (stale true) does not undo a toggle made while it was pend
 
 test('a FAILED PUT while the boot GET is pending: the GET answer (saved false) is still applied, the UI agrees with the saved value', async ({ browser }) => {
   const { ctx, page, sw, puts, release } = await openWithHeldGet(browser, { getBody: { showConfidence: false }, putStatus: 500 })
-  await sw.click() // optimistic OFF, then the write fails and the local value goes back to the default (ON)
+  await sw.click() // optimistic OFF; the write fails (the app then asks the server what is saved)
   await expect.poll(() => puts).toEqual([{ showConfidence: false }])
-  await expect(sw).toBeChecked()
   await release() // the server says OFF: that is what is saved
   await expect(sw).not.toBeChecked()
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-uncertainty-card]')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('a failed PUT after the pending GET has already resolved applies the saved GET value (never the local previous default)', async ({ browser }) => {
+  // saved = false, default = true: GET and PUT are both held; the user clicks OFF; the GET answers (false) while the PUT is pending;
+  // then the PUT fails. The UI must show what the server holds (OFF), not the restored default (ON).
+  const { ctx, page, sw, puts, release, releasePut } = await openWithHeldGet(browser, { getBody: { showConfidence: false }, putStatus: 500, holdPut: true })
+  await sw.click()
+  await expect(sw).not.toBeChecked()
+  await expect.poll(() => puts).toEqual([{ showConfidence: false }])
+  await release()
+  await expect(sw).not.toBeChecked()
+  releasePut() // the write fails
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  await expect(sw).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-uncertainty-card]')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('a failed PUT when the server holds ON: the refetch puts the switch back ON', async ({ browser }) => {
+  // the saved value is true, the user turns OFF, the write fails: the switch must end ON, from the server's answer
+  const { ctx, page, sw, puts, release, releasePut } = await openWithHeldGet(browser, { getBody: { showConfidence: true }, putStatus: 500, holdPut: true })
+  await sw.click()
+  await expect(sw).not.toBeChecked()
+  await expect.poll(() => puts).toEqual([{ showConfidence: false }])
+  await release() // stale-by-version: the boot answer is ignored while the write is in flight
+  await expect(sw).not.toBeChecked()
+  releasePut()
+  await expect(sw).toBeChecked()
   await ctx.close()
 })

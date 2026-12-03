@@ -1,7 +1,7 @@
 // "Show confidence level" preference (v2-scope item 5, AC4/AC5): default ON; OFF hides BOTH the dotted highlight and the confidence
 // block, ON restores them without a reload; the card label follows the UI language.
 import { test, expect } from '@playwright/test'
-import { loadFixtures, newVariantContext } from './lib.mjs'
+import { loadFixtures, newVariantContext, clickSettings } from './lib.mjs'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -70,7 +70,7 @@ test('saved OFF: neither the dotted highlight nor the block render; the value st
 test('the Settings toggle turns both off and on again without a reload, and is saved server-side', async ({ browser }) => {
   const { ctx, page, puts } = await open(browser, true)
   await expect(card(page)).toBeVisible()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await clickSettings(page)
   await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
   const sw = page.getByRole('switch', { name: /Show confidence level/ })
   await expect(sw).toBeChecked()
@@ -80,7 +80,7 @@ test('the Settings toggle turns both off and on again without a reload, and is s
   await page.keyboard.press('Escape')
   await expect(card(page)).toHaveCount(0)
   await expect(mark(page)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await clickSettings(page)
   await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
   await page.getByRole('switch', { name: /Show confidence level/ }).click()
   expect(puts).toEqual([{ showConfidence: false }, { showConfidence: true }])
@@ -121,7 +121,7 @@ if (process.env.CONF_SHOTS) {
       const msg = page.locator('[data-msg-role="assistant"]').first()
       await expect(card(page)).toBeVisible()
       await msg.screenshot({ path: `${process.env.CONF_SHOTS}/${theme}-on.png` })
-      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await clickSettings(page)
       await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
       const sw = page.getByRole('switch', { name: /Show confidence level/ })
       await sw.scrollIntoViewIfNeeded()
