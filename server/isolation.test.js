@@ -250,17 +250,20 @@ test('full export (result_refs): the owner and the members of a project chat rea
   assert.equal(n, 1)
 
   // D24: in a project chat every member may export, each with her own identity; a non-member still gets nothing
-  const proj = await db.createProject(A, 'token-a', { name: `export-${stamp}` })
-  await db.addMember(A, 'token-a', proj.id, { kind: 'user', principal: B, role: 'view' })
-  await db.attachSession(A, 'token-a', proj.id, fx.sA)
+  const projects = await import('./db/projects.ts')
+  const proj = await projects.createProject(A, 'token-a', { name: `export-${stamp}` })
+  const added = await projects.addMember(A, 'token-a', proj.id, { kind: 'user', principal: B, role: 'view' })
+  assert.ok(!added?.error, JSON.stringify(added))
+  const attached = await projects.attachSession(A, 'token-a', proj.id, fx.sA, { acknowledge: true })
+  assert.ok(!attached?.error, JSON.stringify(attached))
   const asMember = await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1')
   assert.equal(asMember?.refs.items[0].itemId, 'i1', 'a project member can export')
   const C = `isolation-c-${stamp}@test.invalid`
   assert.equal(await getExportableToolCall(C, 'token-c', fx.sA, msg.id, 'gx1'), null, 'a non-member never can')
   // leaving the project takes the access with it (the role is the CURRENT one)
-  await db.removeMember(A, 'token-a', proj.id, { kind: 'user', principal: B })
+  await projects.removeMember(A, 'token-a', proj.id, { kind: 'user', principal: B })
   assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
-  await db.detachSession(A, 'token-a', proj.id, fx.sA)
+  await projects.detachSession(A, 'token-a', proj.id, fx.sA)
 })
 
 test('memória: embeddings alheios não são sobrescritos nem retornados pela busca', { skip }, async () => {

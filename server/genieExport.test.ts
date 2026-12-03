@@ -6,6 +6,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
@@ -62,7 +64,7 @@ test('refs: at most 4 items, an oversized SQL is dropped, a read-only violation 
   assert.equal((await buildGenieOneRefs(structured({ query_items: many }), { host: HOST, probe: probeOk }))?.items.length, 4)
   const mixed = [{ item_id: 'big', sql: `SELECT '${'x'.repeat(20001)}'` }, { item_id: 'bad', sql: 'DROP TABLE t' }, { item_id: 'ok', sql: 'SELECT 1' }]
   const refs = await buildGenieOneRefs(structured({ query_items: mixed }), { host: HOST, probe: probeOk })
-  assert.deepEqual(refs?.items.map((i) => i.itemId), ['ok'])
+  assert.deepEqual(refs?.items.map((i) => (i as Loose).itemId), ['ok'])
 })
 
 test('refs: an agent-routed answer (no query items) keeps only the deep link; a foreign-host link is dropped; nothing to keep is null', async () => {
@@ -114,7 +116,7 @@ const REFS = { deepLink: null, items: [ITEM] }
 interface World {
   base: string
   ws: { posts: Loose[]; gets: string[]; cancels: string[]; chunkLinkCalls: number[]; state: string; manifest: Loose; failWith: { status: number; body: Loose } | null; rejectChunkLinkOnce: Set<number> }
-  storage: { requests: { url: string; headers: Loose }[]; mode: 'ok' | 'stall'; chunks: string[]; aborted: number; forbidOnce: Set<number> }
+  storage: { requests: { url: string; headers: Loose }[]; mode: 'ok' | 'stall'; chunks: string[]; aborted: number; forbidOnce: Set<number>; bigChunkBytes: number; bigWrites: number }
   close(): Promise<void>
   call(method: string, path: string, email?: string, body?: Loose, signal?: AbortSignal): Promise<globalThis.Response>
   audits: Loose[]
@@ -126,7 +128,7 @@ const rowsOf = (from: number, n: number) => Array.from({ length: n }, (_, i) => 
 
 async function world(opts: { loadCall?: Loose; env?: Record<string, string | undefined>; allowInsecureLinks?: boolean; prepareDeadlineMs?: number; maxConcurrent?: number } = {}): Promise<World> {
   const ws: World['ws'] = { posts: [], gets: [], cancels: [], chunkLinkCalls: [], state: 'SUCCEEDED', manifest: { total_chunk_count: 2, total_row_count: 6000, truncated: false, schema: { columns: [{ name: 'a', type_name: 'STRING' }, { name: 'n', type_name: 'INT' }, { name: 'b', type_name: 'STRING' }] } }, failWith: null, rejectChunkLinkOnce: new Set() }
-  const storage: World['storage'] = { requests: [], mode: 'ok', chunks: [header + rowsOf(0, 3000), rowsOf(3000, 3000)], aborted: 0, forbidOnce: new Set() }
+  const storage: World['storage'] = { requests: [], mode: 'ok', chunks: [header + rowsOf(0, 3000), rowsOf(3000, 3000)], aborted: 0, forbidOnce: new Set(), bigChunkBytes: 0, bigWrites: 0 }
 
   const storageServer = http.createServer((req, res) => {
     storage.requests.push({ url: req.url || '', headers: req.headers })
@@ -134,6 +136,22 @@ async function world(opts: { loadCall?: Loose; env?: Record<string, string | und
     req.on('close', () => { if (!res.writableEnded) storage.aborted++ })
     if (storage.forbidOnce.has(i)) { storage.forbidOnce.delete(i); res.writeHead(403); return res.end('expired') }
     res.writeHead(200, { 'content-type': 'text/csv' })
+    if (storage.bigChunkBytes > 0) {
+      // generated on the fly, honouring back-pressure: the mock never holds the file either
+      const row = Buffer.from('some text,1,another ordinary text value to give the row a little weight\n')
+      const block = Buffer.concat(Array.from({ length: 1024 }, () => row))
+      let sent = 0
+      if (i === 0) res.write(header)
+      const pump = () => {
+        while (sent < storage.bigChunkBytes) {
+          sent += block.length
+          storage.bigWrites++
+          if (!res.write(block)) return void res.once('drain', pump)
+        }
+        res.end()
+      }
+      return pump()
+    }
     if (storage.mode === 'stall') { res.write(storage.chunks[i]!.slice(0, 100)); return } // never ends
     res.end(storage.chunks[i])
   })
@@ -218,15 +236,17 @@ test('start → ready → file: the whole result streams, header once, BOM once,
     assert.match(r.headers.get('content-type') || '', /^text\/csv; charset=utf-8/)
     assert.match(r.headers.get('content-disposition') || '', /^attachment; filename="[^"\r\n/\\]+\.csv"/)
     assert.equal(r.headers.get('cache-control'), 'no-store')
-    const text = await r.text()
-    assert.equal(text.split('﻿').length - 1, 1, 'one BOM')
+    const raw = Buffer.from(await r.arrayBuffer()) // .text() would strip the BOM: look at the bytes
+    assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'starts with the BOM')
+    const text = raw.toString('utf8')
+    assert.equal(text.split('\ufeff').length - 1, 1, 'one BOM')
     assert.equal(text.split('a,n,b\n').length - 1, 1, 'header once')
-    const lines = text.replace('﻿', '').split('\n').filter(Boolean)
+    const lines = text.replace('\ufeff', '').split('\n').filter(Boolean)
     assert.equal(lines.length - 1, 6000)
     assert.equal(lines[1], "'=cmd,0,t0", 'the formula in a STRING column is neutralised')
     assert.equal(lines[2], 'v1,1,t1')
     assert.deepEqual(w.ws.chunkLinkCalls, [0, 1], 'chunks read in order, each link fetched just in time')
-    assert.equal(w.audits.length, 1)
+    await until(() => w.audits.length === 1, 'the audit event') // written right after the last byte
     assert.equal(w.audits[0].event, 'genie_full_export')
     assert.equal(w.audits[0].rows, 6000)
     assert.ok(!JSON.stringify(w.audits[0]).includes('SELECT'), 'the audit never carries the SQL')
@@ -448,7 +468,7 @@ test('a presigned link that expired (403 from storage) is fetched again once, ju
   try {
     const { exportId } = await startAndWait(w)
     const text = await (await w.call('GET', `/api/full-exports/${exportId}/file`)).text()
-    assert.equal(text.replace('﻿', '').split('\n').filter(Boolean).length - 1, 6000)
+    assert.equal(text.split('\n').filter(Boolean).length - 1, 6000)
     assert.deepEqual(w.ws.chunkLinkCalls, [0, 1, 1])
   } finally {
     await w.close()
@@ -483,6 +503,49 @@ test('the export file name comes from the table, safe for a header (no quotes, s
     const { exportId } = await startAndWait(w)
     const cd = (await w.call('GET', `/api/full-exports/${exportId}/file`)).headers.get('content-disposition') || ''
     assert.match(cd, /^attachment; filename="[^"\r\n/\\]+\.csv"$/)
+  } finally {
+    await w.close()
+  }
+})
+
+// garbage is not a buffer: collect before looking at RSS, so the figure is memory the app still HOLDS
+v8.setFlagsFromString('--expose-gc')
+const collect = () => { try { (vm.runInNewContext('gc') as () => void)() } catch { /* no gc: the figure includes garbage */ } }
+
+test('memory: a 300 MB result streams through the route (mock storage, slow reader): the storage never runs far ahead of the client and RSS growth stays under 64 MB', async (t) => {
+  const w = await world()
+  w.storage.bigChunkBytes = 100 * 1024 * 1024
+  w.ws.manifest = { ...w.ws.manifest, total_chunk_count: 3, total_row_count: 4_500_000 }
+  try {
+    const { exportId } = await startAndWait(w)
+    collect()
+    const before = process.memoryUsage().rss
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    assert.equal(r.status, 200)
+    const reader = r.body!.getReader()
+    const blockBytes = 1024 * Buffer.byteLength('some text,1,another ordinary text value to give the row a little weight\n')
+    let total = 0
+    let peakAhead = 0
+    let peakRss = 0
+    let n = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.length
+      // back-pressure end to end: what the storage has written minus what the client has read
+      peakAhead = Math.max(peakAhead, w.storage.bigWrites * blockBytes - total)
+      if (++n % 200 === 0) {
+        collect()
+        peakRss = Math.max(peakRss, process.memoryUsage().rss - before)
+        await new Promise((res) => setImmediate(res)) // a reader that is not infinitely fast
+      }
+    }
+    t.diagnostic(`300 MB route stream: received ${(total / 1048576).toFixed(0)} MB, storage peak ahead ${(peakAhead / 1048576).toFixed(1)} MB, live RSS growth peak ${(peakRss / 1048576).toFixed(1)} MB, ${w.storage.bigWrites} storage writes`)
+    assert.ok(total >= 300 * 1024 * 1024, `received ${total} bytes`)
+    assert.deepEqual(w.ws.chunkLinkCalls, [0, 1, 2])
+    assert.ok(w.storage.bigWrites >= 3 * 1000, 'many writes, not one buffer')
+    assert.ok(peakAhead < 32 * 1024 * 1024, `the storage ran ${(peakAhead / 1048576).toFixed(1)} MB ahead of the client: the app buffers`)
+    assert.ok(peakRss < 64 * 1024 * 1024, `RSS held ${(peakRss / 1048576).toFixed(1)} MB above the start`)
   } finally {
     await w.close()
   }

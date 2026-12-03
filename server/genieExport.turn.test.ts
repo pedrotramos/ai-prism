@@ -190,7 +190,7 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
     env.DATABRICKS_HOST = `http://127.0.0.1:${(httpServer.address() as Loose).port}`
     delete env.GENIE_ONE_MCP_URL
     try {
-      const out: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'Todas as linhas' }, { sessionId: null, email: USER })
+      const out: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'Todas as linhas' }, { email: USER })
       assert.equal(out.resultRefs.items.length, 1)
       assert.deepEqual(out.resultRefs.items[0], { kind: 'genie-one', conversationId: 'conv-x', responseId: 'resp-x', itemId: 'q1', sql: 'SELECT a FROM t', columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true })
       assert.equal(out.resultRefs.deepLink, `${env.DATABRICKS_HOST}/genie/rooms/r/chats/c`)

@@ -1,0 +1,573 @@
+// Full Genie result export (item 34): re-run the SQL a Genie One answer ran, as the CALLER, and stream the complete result as CSV.
+//
+// What Genie shows the app is 50 sample rows (5,000 in its own inline chunk). The complete result is obtained by running the stored SQL
+// again on the Statement Execution API (EXTERNAL_LINKS + CSV) with the caller's OWN token, so Unity Catalog row filters and masks apply
+// exactly as they do in Genie, and streamed to the browser with back-pressure (server/csvStream.ts); the file is never held in memory.
+//
+// Safety rules, each with a test (server/genieExport.test.ts):
+//   - the SQL is stored server-side at tool time and never sent to the client; the client names (message, call, item), never SQL;
+//   - the stored SQL came from an LLM: it must be ONE SELECT/WITH statement (isReadOnlySql) before it runs, even as the user;
+//   - the user token goes only to the workspace host (DATABRICKS_HOST); the presigned storage links are fetched WITHOUT Authorization,
+//     must be https, are fetched just in time, and are never returned to the client or logged;
+//   - an export belongs to its starter (in-memory registry bound to the e-mail, random 128-bit id, 15-minute TTL);
+//   - a client that leaves, a deadline that passes, or a DELETE cancels the statement;
+//   - the file is capped (GENIE_EXPORT_MAX_BYTES, default and ceiling 1 GiB, like Genie's own export).
+import { createHash, randomBytes } from 'node:crypto'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { Response } from 'express'
+
+import { CsvGuard } from './csvStream.ts'
+import type { CsvColumn } from './csvStream.ts'
+import { actorHash } from './audit.ts'
+import { logger } from './log.ts'
+import { queryTagsFor } from './resourceTags.ts'
+
+// ---- what is stored with a tool call (chat_tool_calls.result_refs, migration 0035) ------------------------------------------------
+
+export type ResultColumn = CsvColumn
+export type GenieResultRef =
+  | { kind: 'genie-one'; conversationId: string; responseId: string; itemId: string; sql: string; columns: ResultColumn[]; inlineRows: number; truncated: boolean }
+  | { kind: 'genie-space'; spaceId: string; conversationId: string; messageId: string; attachmentId: string; columns: ResultColumn[]; inlineRows: number; truncated: boolean }
+export interface ToolResultRefs {
+  deepLink: string | null
+  items: GenieResultRef[]
+}
+
+export const MAX_REF_ITEMS = 4
+export const MAX_REF_SQL_CHARS = 20_000
+const GIB = 1024 ** 3
+
+// ---- the read-only gate -------------------------------------------------------------------------------------------------------------
+
+/**
+ * True for exactly one SELECT or WITH statement. Comments are ignored, a `;` inside a string, an identifier in backticks or a comment
+ * is not a separator, one trailing `;` is fine. The SQL came from an LLM (even though it runs as the user), so anything else is refused.
+ */
+export function isReadOnlySql(sql: unknown): boolean {
+  if (typeof sql !== 'string' || !sql.trim()) return false
+  let out = ''
+  let i = 0
+  const n = sql.length
+  while (i < n) {
+    const ch = sql[i]!
+    const next = sql[i + 1]
+    if (ch === '-' && next === '-') {
+      while (i < n && sql[i] !== '\n') i++
+      out += ' '
+    } else if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2)
+      i = end < 0 ? n : end + 2
+      out += ' '
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      // a quoted literal or identifier: its content cannot end the statement (\x escapes and doubled quotes stay inside)
+      const q = ch
+      i++
+      while (i < n) {
+        if (sql[i] === '\\' && q !== '`') i += 2
+        else if (sql[i] === q) {
+          if (sql[i + 1] === q) i += 2
+          else break
+        } else i++
+      }
+      i++
+      out += `${q}${q}`
+    } else {
+      out += ch
+      i++
+    }
+  }
+  const body = out.trim().replace(/;\s*$/, '').trim()
+  if (!body || body.includes(';')) return false
+  return /^(select|with)\b/i.test(body)
+}
+
+// ---- capture at tool time -----------------------------------------------------------------------------------------------------------
+
+export interface QueryProbe {
+  columns: ResultColumn[]
+  totalRowCount: number | null
+  truncated: boolean
+}
+interface GenieOneStructured {
+  conversation_id?: unknown
+  response_id?: unknown
+  deep_link?: unknown
+  query_items?: unknown
+}
+
+function sameWorkspaceLink(link: unknown, host: string): string | null {
+  if (typeof link !== 'string' || !link) return null
+  try {
+    const u = new URL(link)
+    const h = new URL(host.startsWith('http') ? host : `https://${host}`)
+    if (u.protocol !== h.protocol || u.host !== h.host) return null
+    return u.toString()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The refs of a Genie One answer, from its final structuredContent: the deep link (same workspace host only) and every query item that is
+ * one read-only statement (at most 4). `probe` asks genie_get_query_result for 1 row to learn the columns and whether Genie's own copy
+ * is truncated; a probe that fails never fails the turn (the item stays, flagged truncated, with no columns). Null when there is nothing
+ * to keep (no link and no item).
+ */
+export async function buildGenieOneRefs(
+  structured: GenieOneStructured | null | undefined,
+  { host, probe }: { host: string; probe: (itemId: string) => Promise<QueryProbe | null> }
+): Promise<ToolResultRefs | null> {
+  if (!structured || typeof structured !== 'object') return null
+  const deepLink = sameWorkspaceLink(structured.deep_link, host)
+  const conversationId = typeof structured.conversation_id === 'string' ? structured.conversation_id : ''
+  const responseId = typeof structured.response_id === 'string' ? structured.response_id : ''
+  const raw = Array.isArray(structured.query_items) ? structured.query_items : []
+  const picked = raw
+    .filter((q): q is { item_id: string; sql: string } => !!q && typeof q.item_id === 'string' && !!q.item_id && typeof q.sql === 'string' && q.sql.length <= MAX_REF_SQL_CHARS && isReadOnlySql(q.sql))
+    .slice(0, MAX_REF_ITEMS)
+  const items: GenieResultRef[] = conversationId && responseId
+    ? await Promise.all(
+        picked.map(async (q): Promise<GenieResultRef> => {
+          let got: QueryProbe | null = null
+          try {
+            got = await probe(q.item_id)
+          } catch {
+            got = null
+          }
+          return {
+            kind: 'genie-one', conversationId, responseId, itemId: q.item_id, sql: q.sql,
+            columns: got?.columns ?? [],
+            inlineRows: got?.totalRowCount ?? 0,
+            truncated: got ? got.truncated === true : true,
+          }
+        })
+      )
+    : []
+  if (!deepLink && !items.length) return null
+  return { deepLink, items }
+}
+
+/** What GET messages may say about a call's refs: never the SQL, only what the buttons need. */
+export function summarizeRefs(refs: unknown): { deepLink: string | null; items: { item: number; columns: string[]; inlineRows: number; truncated: boolean }[] } | null {
+  const r = refs as ToolResultRefs | null
+  if (!r || typeof r !== 'object' || !Array.isArray(r.items)) return null
+  return {
+    deepLink: typeof r.deepLink === 'string' ? r.deepLink : null,
+    items: r.items.map((it, item) => ({ item, columns: (it.columns || []).map((c) => c.name), inlineRows: Number(it.inlineRows) || 0, truncated: it.truncated === true })),
+  }
+}
+
+// ---- the link between a `table` block and a result ----------------------------------------------------------------------------------
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase()
+
+/** The same set of column names (case-insensitive, trimmed, any order); an empty set never matches. */
+export function columnsMatch(blockColumns: unknown[], refColumns: { name: string }[]): boolean {
+  if (!blockColumns.length || blockColumns.length !== refColumns.length) return false
+  const a = blockColumns.map(norm).sort()
+  const b = refColumns.map((c) => norm(c.name)).sort()
+  return a.every((x, i) => x === b[i])
+}
+
+export interface CallRefsForBlocks {
+  callId: string
+  items: { columns: { name: string }[]; inlineRows: number; truncated: boolean }[]
+}
+export interface FullResultLink {
+  callId: string
+  item: number
+  inlineRows: number
+  truncated: boolean
+}
+
+/**
+ * Adds `fullResult` to the `table` blocks of a turn whose column set equals a ref's column set from the same turn. Deterministic: the
+ * model is never asked. A block that matches nothing is returned as it is (the button still lives on the Genie tool step).
+ */
+export function linkFullResults<B extends { type?: string; columns?: unknown }>(blocks: B[], calls: CallRefsForBlocks[]): (B & { fullResult?: FullResultLink })[] {
+  return blocks.map((b) => {
+    if (b?.type !== 'table' || !Array.isArray(b.columns)) return b
+    for (const call of calls) {
+      const item = call.items.findIndex((it) => columnsMatch(b.columns as unknown[], it.columns))
+      if (item >= 0) {
+        const it = call.items[item]!
+        return { ...b, fullResult: { callId: call.callId, item, inlineRows: it.inlineRows, truncated: it.truncated } }
+      }
+    }
+    return b
+  })
+}
+
+// ---- the export service -------------------------------------------------------------------------------------------------------------
+
+export type ExportErrorCode = 'not_exportable' | 'too_many' | 'no_warehouse' | 'permission' | 'timeout' | 'failed' | 'cancelled' | 'not_ready' | 'busy'
+export class GenieExportError extends Error {
+  readonly code: ExportErrorCode
+  readonly status: number
+  constructor(code: ExportErrorCode, status: number, message?: string) {
+    super(message || code)
+    this.code = code
+    this.status = status
+  }
+}
+
+export interface ExportAuditEvent {
+  event: 'genie_full_export'
+  actorHash: string
+  kind: string
+  outcome: 'completed' | 'aborted' | 'failed'
+  rows: number
+  bytes: number
+  truncated: boolean
+  durationMs: number
+  statementHash: string
+}
+
+export interface ExportServiceDeps {
+  fetch?: typeof fetch
+  env?: Record<string, string | undefined>
+  allowInsecureLinks?: boolean
+  audit?: (e: ExportAuditEvent) => void
+  pollMs?: number
+  prepareDeadlineMs?: number
+  idleTimeoutMs?: number
+  maxConcurrent?: number
+  ttlMs?: number
+  now?: () => number
+}
+
+interface Entry {
+  id: string
+  email: string
+  token: string
+  kind: string
+  title: string | null
+  statementId: string
+  state: 'running' | 'ready' | 'failed'
+  error?: ExportErrorCode
+  startedAt: number
+  endedAt?: number
+  expiresAt: number
+  rows?: number
+  bytes?: number
+  truncated?: boolean
+  columns: ResultColumn[]
+  totalChunks: number
+  streaming: boolean
+  cancelled: boolean
+  ac: AbortController
+}
+
+interface StatementJson {
+  statement_id?: string
+  status?: { state?: string; error?: { error_code?: string; message?: string } }
+  manifest?: { total_chunk_count?: number; total_row_count?: number; truncated?: boolean; schema?: { columns?: { name: string; type_name?: string; type_text?: string }[] } }
+  external_links?: { external_link?: string; http_headers?: Record<string, string> }[]
+  error_code?: string
+  message?: string
+}
+
+const TTL_MS = 15 * 60 * 1000
+const PERMISSION_RE = /permission|not authorized|unauthori[sz]ed|does not have|insufficient|access denied|denied/i
+
+/** The byte cap: 1 GiB by default and as a ceiling; GENIE_EXPORT_MAX_BYTES can only lower it. */
+export function exportMaxBytes(env: Record<string, string | undefined>): number {
+  const n = Number(env.GENIE_EXPORT_MAX_BYTES)
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), GIB) : GIB
+}
+
+/** A header-safe .csv name from a chat title: ASCII letters, digits, space, dot, dash and underscore. */
+export function exportFileName(title: string | null | undefined): string {
+  const base = String(title || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^A-Za-z0-9._ -]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+  return `${base && /[A-Za-z0-9]/.test(base) ? base : 'resultado-genie'}.csv`
+}
+
+function hostOf(env: Record<string, string | undefined>): string {
+  let h = String(env.DATABRICKS_HOST || '').trim()
+  if (h && !h.startsWith('http')) h = `https://${h}`
+  return h.replace(/\/+$/, '')
+}
+
+export function createExportService(deps: ExportServiceDeps = {}) {
+  const env = deps.env ?? process.env
+  const doFetch = deps.fetch ?? fetch
+  const pollMs = deps.pollMs ?? 2000
+  const prepareDeadlineMs = deps.prepareDeadlineMs ?? 10 * 60 * 1000
+  const idleTimeoutMs = deps.idleTimeoutMs ?? 60_000
+  const maxConcurrent = deps.maxConcurrent ?? 2
+  const ttlMs = deps.ttlMs ?? TTL_MS
+  const now = deps.now ?? Date.now
+  const audit = deps.audit ?? ((e: ExportAuditEvent) => logger.info('genie_full_export', e as unknown as Record<string, unknown>))
+  const registry = new Map<string, Entry>()
+
+  const ws = (token: string, path: string, init: RequestInit = {}, signal?: AbortSignal) =>
+    doFetch(`${hostOf(env)}${path}`, {
+      ...init,
+      signal,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
+    })
+
+  function sweep() {
+    const t = now()
+    for (const [id, e] of registry) {
+      if (e.expiresAt > t) continue
+      if (e.state === 'running') void cancelStatement(e)
+      e.ac.abort()
+      registry.delete(id)
+    }
+  }
+
+  async function cancelStatement(e: Entry): Promise<void> {
+    try {
+      await ws(e.token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/cancel`, { method: 'POST', body: '{}' })
+    } catch {
+      /* best effort: the statement also times out on its own */
+    }
+  }
+
+  const failure = (j: StatementJson | null, status: number): GenieExportError => {
+    const code = j?.error_code || j?.status?.error?.error_code || ''
+    const text = `${j?.message || ''} ${j?.status?.error?.message || ''}`
+    if (status === 401 || status === 403 || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|UNAUTHORIZED/i.test(code) || (status >= 400 && PERMISSION_RE.test(text) && /permission|does not have|not authorized/i.test(text))) {
+      return new GenieExportError('permission', 403)
+    }
+    return new GenieExportError('failed', 502)
+  }
+
+  function finishReady(e: Entry, j: StatementJson) {
+    const m = j.manifest || {}
+    e.columns = (m.schema?.columns || []).map((c) => ({ name: c.name, type: c.type_name || c.type_text }))
+    e.totalChunks = Number(m.total_chunk_count) || 0
+    e.rows = Number(m.total_row_count) || 0
+    e.truncated = m.truncated === true
+    e.state = 'ready'
+    e.endedAt = now()
+  }
+
+  async function prepare(e: Entry, first: StatementJson) {
+    try {
+      let j = first
+      const deadline = e.startedAt + prepareDeadlineMs
+      for (;;) {
+        const state = j.status?.state
+        if (e.cancelled) return
+        if (state === 'SUCCEEDED') return finishReady(e, j)
+        if (state === 'FAILED' || state === 'CANCELED' || state === 'CLOSED') {
+          e.state = 'failed'
+          e.error = failure(j, 200).code
+          e.endedAt = now()
+          return
+        }
+        if (now() >= deadline) {
+          e.state = 'failed'
+          e.error = 'timeout'
+          e.endedAt = now()
+          await cancelStatement(e)
+          return
+        }
+        await new Promise((r) => setTimeout(r, pollMs))
+        if (e.cancelled) return
+        const r = await ws(e.token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}`, {}, e.ac.signal)
+        const body = (await r.json().catch(() => ({}))) as StatementJson
+        if (!r.ok) {
+          e.state = 'failed'
+          e.error = failure(body, r.status).code
+          e.endedAt = now()
+          return
+        }
+        j = body
+      }
+    } catch {
+      if (!e.cancelled && e.state === 'running') {
+        e.state = 'failed'
+        e.error = 'failed'
+        e.endedAt = now()
+      }
+    } finally {
+      // the token is only needed while preparing and for a cancel; the file request brings its own
+      if (e.state !== 'running') e.token = ''
+    }
+  }
+
+  const activeFor = (email: string) => [...registry.values()].filter((e) => e.email === email && (e.state === 'running' || e.streaming)).length
+
+  return {
+    registry,
+
+    async start({ email, token, ref, title }: { email: string; token: string; ref: GenieResultRef; title: string | null }): Promise<{ exportId: string }> {
+      sweep()
+      if (ref.kind !== 'genie-one' || !isReadOnlySql(ref.sql)) throw new GenieExportError('not_exportable', 409)
+      const warehouse = String(env.SQL_WAREHOUSE_ID || '').trim()
+      if (!warehouse || !hostOf(env)) throw new GenieExportError('no_warehouse', 503)
+      if (activeFor(email) >= maxConcurrent) throw new GenieExportError('too_many', 429)
+
+      const body = {
+        warehouse_id: warehouse,
+        statement: ref.sql,
+        disposition: 'EXTERNAL_LINKS',
+        format: 'CSV',
+        wait_timeout: '10s',
+        on_wait_timeout: 'CONTINUE',
+        byte_limit: exportMaxBytes(env),
+        query_tags: queryTagsFor(),
+      }
+      let r: globalThis.Response
+      try {
+        r = await ws(token, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) })
+      } catch {
+        throw new GenieExportError('failed', 502)
+      }
+      const j = (await r.json().catch(() => ({}))) as StatementJson
+      if (!r.ok) throw failure(j, r.status)
+      const state = j.status?.state
+      if (state === 'FAILED' || state === 'CANCELED' || state === 'CLOSED') throw failure(j, 200)
+
+      const entry: Entry = {
+        id: randomBytes(16).toString('hex'), email, token, kind: ref.kind, title, statementId: String(j.statement_id || ''),
+        state: 'running', startedAt: now(), expiresAt: now() + ttlMs, columns: ref.columns, totalChunks: 0, streaming: false, cancelled: false, ac: new AbortController(),
+      }
+      if (!entry.statementId) throw new GenieExportError('failed', 502)
+      registry.set(entry.id, entry)
+      void prepare(entry, j)
+      return { exportId: entry.id }
+    },
+
+    get(email: string, id: string): Entry | null {
+      sweep()
+      const e = registry.get(id)
+      return e && e.email === email ? e : null
+    },
+
+    status(e: Entry) {
+      return {
+        state: e.state,
+        elapsedMs: (e.endedAt ?? now()) - e.startedAt,
+        ...(e.state === 'ready' ? { rows: e.rows, truncated: e.truncated === true, ...(e.bytes != null ? { bytes: e.bytes } : {}) } : {}),
+        ...(e.state === 'failed' ? { error: e.error ?? 'failed' } : {}),
+      }
+    },
+
+    async cancel(e: Entry, token: string): Promise<void> {
+      e.cancelled = true
+      e.ac.abort()
+      if (e.state === 'running') {
+        e.state = 'failed'
+        e.error = 'cancelled'
+        e.endedAt = now()
+      }
+      e.token = token
+      await cancelStatement(e)
+      e.token = ''
+    },
+
+    /** Streams the CSV of a ready export to `res`, chunk by chunk, with the caller's own token on the workspace and none on storage. */
+    async pipeFile(e: Entry, token: string, res: Response): Promise<void> {
+      if (e.state !== 'ready') throw new GenieExportError('not_ready', 409)
+      if (e.streaming) throw new GenieExportError('busy', 409)
+      e.streaming = true
+      const started = now()
+      const fileAc = new AbortController()
+      const guard = new CsvGuard({ columns: e.columns, maxBytes: exportMaxBytes(env) })
+      let outcome: ExportAuditEvent['outcome'] = 'completed'
+      let gone = false
+      const onClose = () => {
+        if (res.writableFinished) return
+        gone = true
+        outcome = 'aborted'
+        fileAc.abort()
+        void ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/cancel`, { method: 'POST', body: '{}' }).catch(() => {})
+      }
+      res.on('close', onClose)
+      try {
+        const openChunk = async (i: number): Promise<globalThis.Response> => {
+          for (let attempt = 0; ; attempt++) {
+            const lr = await ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/result/chunks/${i}`, {}, fileAc.signal)
+            const lj = (await lr.json().catch(() => ({}))) as StatementJson
+            if (!lr.ok) throw failure(lj, lr.status)
+            const link = lj.external_links?.[0]
+            const url = (() => {
+              try {
+                const u = new URL(String(link?.external_link || ''))
+                return u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:') ? u : null
+              } catch {
+                return null
+              }
+            })()
+            if (!url) throw new GenieExportError('failed', 502)
+            // only the link's own headers; an Authorization one is never forwarded, ours included
+            const headers: Record<string, string> = {}
+            for (const [k, v] of Object.entries(link?.http_headers || {})) if (typeof v === 'string' && k.toLowerCase() !== 'authorization') headers[k] = v
+            const sr = await doFetch(url, { headers, signal: fileAc.signal })
+            if (sr.status === 403 && attempt === 0) {
+              await sr.body?.cancel().catch(() => {})
+              continue // expired link: ask for a fresh one once
+            }
+            if (!sr.ok || !sr.body) throw new GenieExportError('failed', 502)
+            return sr
+          }
+        }
+
+        // nothing is sent before the first chunk is in hand, so a refusal is still a clean HTTP error
+        const firstResponse = e.totalChunks > 0 ? await openChunk(0) : null
+        const source = (async function* () {
+          if (!firstResponse) {
+            yield Buffer.from(`${e.columns.map((c) => `"${c.name.replace(/"/g, '""')}"`).join(',')}\n`)
+            return
+          }
+          for (let i = 0; i < e.totalChunks; i++) {
+            const sr = i === 0 ? firstResponse : await openChunk(i)
+            const it = Readable.fromWeb(sr.body as never)[Symbol.asyncIterator]()
+            for (;;) {
+              const timer = setTimeout(() => fileAc.abort(new Error('idle')), idleTimeoutMs)
+              let next: IteratorResult<Buffer>
+              try {
+                next = await it.next()
+              } finally {
+                clearTimeout(timer)
+              }
+              if (next.done) break
+              yield next.value
+            }
+          }
+        })()
+
+        res.status(200)
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+        res.setHeader('Content-Disposition', `attachment; filename="${exportFileName(e.title)}"`)
+        res.setHeader('Cache-Control', 'no-store')
+        res.setHeader('X-Content-Type-Options', 'nosniff')
+        await pipeline(Readable.from(source), guard, res)
+        e.bytes = guard.stats.bytes
+        e.rows = guard.stats.rows
+        if (guard.stats.truncated) e.truncated = true
+      } catch (err) {
+        outcome = gone ? 'aborted' : 'failed'
+        if (!res.headersSent) throw err
+        res.destroy()
+      } finally {
+        e.streaming = false
+        res.off('close', onClose)
+        audit({
+          event: 'genie_full_export',
+          actorHash: actorHash(e.email),
+          kind: e.kind,
+          outcome,
+          rows: guard.stats.rows,
+          bytes: guard.stats.bytes,
+          truncated: e.truncated === true || guard.stats.truncated,
+          durationMs: now() - started,
+          statementHash: createHash('sha256').update(e.statementId).digest('hex').slice(0, 12),
+        })
+      }
+    },
+  }
+}
+
+export type ExportService = ReturnType<typeof createExportService>

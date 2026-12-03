@@ -98,14 +98,14 @@ export async function insertOwnedToolCalls(
   client: Queryable,
   userEmail: unknown,
   messageId: unknown,
-  trace: { id?: unknown; name?: unknown; label?: unknown; args?: unknown; result?: unknown; status?: unknown; durationMs?: unknown; uiResource?: unknown }[]
+  trace: { id?: unknown; name?: unknown; label?: unknown; args?: unknown; result?: unknown; status?: unknown; durationMs?: unknown; uiResource?: unknown; resultRefs?: unknown }[]
 ): Promise<number> {
   let seq = 0
   let written = 0
   for (const t of trace) {
     const result = await client.query(
-      `INSERT INTO chat_tool_calls (message_id, seq, call_id, tool_name, tool_label, arguments, result, status, duration_ms, ui_resource)
-       SELECT m.id, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb
+      `INSERT INTO chat_tool_calls (message_id, seq, call_id, tool_name, tool_label, arguments, result, status, duration_ms, ui_resource, result_refs)
+       SELECT m.id, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb, $12::jsonb
          FROM chat_messages m
         WHERE m.id = $1 AND ${ownedSessionSql('m.session_id', '$10')}`,
       [
@@ -121,6 +121,8 @@ export async function insertOwnedToolCalls(
         userEmail,
         // MCP Apps (0016): the staged UI resource of this call, when it had one
         t.uiResource ? JSON.stringify(t.uiResource) : null,
+        // item 34 (0035): what the server needs to re-run a Genie answer's query for the full CSV (SQL stays server-side)
+        t.resultRefs ? JSON.stringify(t.resultRefs) : null,
       ]
     )
     written += result.rowCount || 0
