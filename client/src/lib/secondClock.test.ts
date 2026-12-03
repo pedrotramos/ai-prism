@@ -17,7 +17,7 @@ test('no interval runs while nothing subscribes', () => {
 })
 
 test('N subscribers share one interval that notifies each second', () => {
-  mock.timers.enable({ apis: ['setInterval', 'clearInterval', 'Date'], now: 2_000_000 })
+  mock.timers.enable({ apis: ['setInterval', 'Date'], now: 2_000_000 })
   try {
     let a = 0
     let b = 0
@@ -43,7 +43,7 @@ test('N subscribers share one interval that notifies each second', () => {
 })
 
 test('unsubscribing twice is harmless and a resubscribe restarts the clock fresh', () => {
-  mock.timers.enable({ apis: ['setInterval', 'clearInterval', 'Date'], now: 3_000_000 })
+  mock.timers.enable({ apis: ['setInterval', 'Date'], now: 3_000_000 })
   try {
     let n = 0
     const off = subscribe(() => n++)

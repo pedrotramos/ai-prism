@@ -186,7 +186,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         setTarget((m) => ({
           ...m,
           content: accRef.value,
-          toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running' }],
+          toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running', startedAt: Date.now() }],
         }))
         break
       case 'tool_progress':
