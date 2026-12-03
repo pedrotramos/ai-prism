@@ -230,6 +230,39 @@ test('tool calls: não entram numa mensagem alheia', { skip }, async () => {
   assert.equal(n, 1)
 })
 
+test('full export (result_refs): the owner and the members of a project chat read the refs with their OWN identity; a stranger never does', { skip }, async () => {
+  const { getExportableToolCall } = await import('./db/genieExport.ts')
+  const refs = { deepLink: null, items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'i1', sql: 'SELECT 1 AS x', columns: [{ name: 'x', type: 'INT' }], inlineRows: 1, truncated: true }] }
+  const msg = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'com refs', model: 'm1' })
+  await db.addToolCalls(A, 'token-a', msg.id, [{ id: 'gx1', name: 'genie-one', args: {}, status: 'ok', result: 'r', resultRefs: refs }])
+
+  // the owner reads her own refs, SQL included (the server needs it; the client never gets it)
+  const own = await getExportableToolCall(A, 'token-a', fx.sA, msg.id, 'gx1')
+  assert.equal(own?.refs.items[0].sql, 'SELECT 1 AS x')
+  // B, with A's real ids: nothing, and no way to tell a missing call from a forbidden one
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'nope'), null)
+  // a message id of A with the session id of B's own chat does not cross over either
+  const bS = await db.createSession(B, 'token-b', 'Sessão do Bruno (export)', 'm1', null, [])
+  assert.equal(await getExportableToolCall(B, 'token-b', bS, msg.id, 'gx1'), null)
+  // nothing of A's row changed
+  const [{ n }] = await q(`SELECT COUNT(*)::int AS n FROM chat_tool_calls WHERE message_id = $1 AND result_refs IS NOT NULL`, [msg.id])
+  assert.equal(n, 1)
+
+  // D24: in a project chat every member may export, each with her own identity; a non-member still gets nothing
+  const proj = await db.createProject(A, 'token-a', { name: `export-${stamp}` })
+  await db.addMember(A, 'token-a', proj.id, { kind: 'user', principal: B, role: 'view' })
+  await db.attachSession(A, 'token-a', proj.id, fx.sA)
+  const asMember = await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1')
+  assert.equal(asMember?.refs.items[0].itemId, 'i1', 'a project member can export')
+  const C = `isolation-c-${stamp}@test.invalid`
+  assert.equal(await getExportableToolCall(C, 'token-c', fx.sA, msg.id, 'gx1'), null, 'a non-member never can')
+  // leaving the project takes the access with it (the role is the CURRENT one)
+  await db.removeMember(A, 'token-a', proj.id, { kind: 'user', principal: B })
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
+  await db.detachSession(A, 'token-a', proj.id, fx.sA)
+})
+
 test('memória: embeddings alheios não são sobrescritos nem retornados pela busca', { skip }, async () => {
   const before = await q(`SELECT embedding::text AS e FROM chat_message_embeddings WHERE message_id = $1`, [fx.mA])
   await db.setMessageEmbedding(B, 'token-b', fx.sA, fx.mA, VEC.map((x) => -x))

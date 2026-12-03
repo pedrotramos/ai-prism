@@ -443,6 +443,25 @@ test('as the app role: no identity → 0 rows; another user → 0 rows in every 
   })
 })
 
+test('chat_tool_calls.result_refs (the stored SQL of a Genie answer): another user\'s role reads none of it and cannot rewrite it', { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  const { m } = await seedA(db)
+  await as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ deepLink: null, items: [{ sql: 'SELECT 1' }] })]))
+  const refsSeenBy = (email) => asApp(db, sp, email, async (c) => (await c.query(`SELECT result_refs FROM chat_tool_calls WHERE message_id = $1`, [m])).rows)
+  assert.deepEqual(await refsSeenBy(B), [], 'B reads no row, so no result_refs')
+  assert.equal((await refsSeenBy(A))[0].result_refs.items[0].sql, 'SELECT 1', 'A reads her own')
+  await asApp(db, sp, B, async (c) => {
+    const r = await c.query(`UPDATE chat_tool_calls SET result_refs = '{}'::jsonb WHERE message_id = $1`, [m])
+    assert.equal(r.rowCount, 0, 'B updates nothing')
+  })
+  assert.equal((await refsSeenBy(A))[0].result_refs.items[0].sql, 'SELECT 1', 'and A\'s value is intact')
+  // the size CHECK of the column (0035): a 128 KiB payload is refused by the database itself
+  await assert.rejects(
+    as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ x: 'y'.repeat(131072) })])),
+    /chat_tool_calls_result_refs_size|check constraint/
+  )
+})
+
 test('WITH CHECK: the app role cannot write a row for another user, nor into her session', { skip: SKIP }, async () => {
   const { sp, db } = await deployment()
   const { s, m } = await seedA(db)

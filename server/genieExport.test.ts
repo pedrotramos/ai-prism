@@ -1,0 +1,489 @@
+// Full Genie result export (item 34, T1): the read-only SQL gate, the refs captured from a Genie One answer, the table link, and the four
+// routes against a mock workspace (Statement Execution API) and a mock cloud storage (the presigned links).
+// Identity is mocked (x-test-email / x-forwarded-access-token); no database, no real workspace.
+//
+//   node --test server/genieExport.test.ts
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import express from 'express'
+import type { NextFunction, Request, Response } from 'express'
+import type { AddressInfo } from 'node:net'
+
+import { isReadOnlySql, buildGenieOneRefs, columnsMatch, linkFullResults } from './genieExport.ts'
+import registerGenieExportRoutes from './routes/genieExport.ts'
+
+type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- request bodies of the mock servers
+
+// ---- the read-only gate --------------------------------------------------------------------------------------------------------
+test('read-only gate: one SELECT/WITH statement passes, comments and quoted semicolons do not count', () => {
+  for (const sql of ['SELECT 1', 'select * from t', 'WITH a AS (SELECT 1) SELECT * FROM a', '  /* c */ -- x\nSELECT 1', 'SELECT 1;', 'SELECT 1; ', "SELECT ';' AS x", 'SELECT 1 -- ; DROP TABLE x', 'SELECT 1 /* ; DROP */', 'SELECT `a;b` FROM t']) {
+    assert.equal(isReadOnlySql(sql), true, sql)
+  }
+})
+
+test('read-only gate: anything that is not a single SELECT/WITH is refused', () => {
+  for (const sql of ['', '   ', 'DROP TABLE x', 'INSERT INTO t SELECT 1', 'SELECT 1; DROP TABLE x', 'SELECT 1;SELECT 2', 'EXPLAIN SELECT 1', 'MERGE INTO t USING s ON 1=1 WHEN MATCHED THEN DELETE', 'CREATE TABLE t AS SELECT 1', '-- SELECT\nDELETE FROM t', 'USE CATALOG x', "/* SELECT */ UPDATE t SET a = 1", null, undefined, 42]) {
+    assert.equal(isReadOnlySql(sql as never), false, String(sql))
+  }
+})
+
+// ---- the refs of a Genie One answer ----------------------------------------------------------------------------------------------
+const HOST = 'https://adb-1.example.com'
+const structured = (over: Loose = {}) => ({
+  status: 'COMPLETED', conversation_id: 'conv-1', response_id: 'resp-1',
+  deep_link: `${HOST}/genie/rooms/r1/chats/c1`,
+  query_items: [{ item_id: 'q1', sql: 'SELECT a, n FROM t' }, { item_id: 'q2', sql: 'SELECT 2' }],
+  ...over,
+})
+const probeOk = async () => ({ columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }], totalRowCount: 5000, truncated: true })
+
+test('refs: every query item becomes a genie-one ref with its SQL, columns, inline rows and truncated flag; limit 1 probe per item', async () => {
+  const seen: string[] = []
+  const refs = await buildGenieOneRefs(structured(), { host: HOST, probe: async (id: string) => (seen.push(id), probeOk()) })
+  assert.equal(refs?.deepLink, `${HOST}/genie/rooms/r1/chats/c1`)
+  assert.equal(refs?.items.length, 2)
+  assert.deepEqual(refs?.items[0], {
+    kind: 'genie-one', conversationId: 'conv-1', responseId: 'resp-1', itemId: 'q1', sql: 'SELECT a, n FROM t',
+    columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }], inlineRows: 5000, truncated: true,
+  })
+  assert.deepEqual(seen.sort(), ['q1', 'q2'])
+})
+
+test('refs: a failing probe never fails the turn; the item stays, flagged truncated, with no columns', async () => {
+  const refs = await buildGenieOneRefs(structured(), { host: HOST, probe: async () => { throw new Error('boom') } })
+  assert.equal(refs?.items.length, 2)
+  assert.equal(refs?.items[0]?.truncated, true)
+  assert.deepEqual(refs?.items[0]?.columns, [])
+})
+
+test('refs: at most 4 items, an oversized SQL is dropped, a read-only violation is kept out', async () => {
+  const many = Array.from({ length: 6 }, (_, i) => ({ item_id: `q${i}`, sql: `SELECT ${i}` }))
+  assert.equal((await buildGenieOneRefs(structured({ query_items: many }), { host: HOST, probe: probeOk }))?.items.length, 4)
+  const mixed = [{ item_id: 'big', sql: `SELECT '${'x'.repeat(20001)}'` }, { item_id: 'bad', sql: 'DROP TABLE t' }, { item_id: 'ok', sql: 'SELECT 1' }]
+  const refs = await buildGenieOneRefs(structured({ query_items: mixed }), { host: HOST, probe: probeOk })
+  assert.deepEqual(refs?.items.map((i) => i.itemId), ['ok'])
+})
+
+test('refs: an agent-routed answer (no query items) keeps only the deep link; a foreign-host link is dropped; nothing to keep is null', async () => {
+  const routed = await buildGenieOneRefs(structured({ query_items: [] }), { host: HOST, probe: probeOk })
+  assert.deepEqual(routed, { deepLink: `${HOST}/genie/rooms/r1/chats/c1`, items: [] })
+  const foreign = await buildGenieOneRefs(structured({ deep_link: 'https://evil.example.net/x', query_items: [] }), { host: HOST, probe: probeOk })
+  assert.equal(foreign, null)
+  assert.equal(await buildGenieOneRefs(null, { host: HOST, probe: probeOk }), null)
+  const insecure = await buildGenieOneRefs(structured({ deep_link: 'javascript:alert(1)', query_items: [] }), { host: HOST, probe: probeOk })
+  assert.equal(insecure, null)
+})
+
+// ---- the table link --------------------------------------------------------------------------------------------------------------
+test('columnsMatch: same set of names, case-insensitive and trimmed; a different set or an empty one never matches', () => {
+  const cols = [{ name: 'Region' }, { name: 'Total ' }]
+  assert.equal(columnsMatch(['region', ' total'], cols), true)
+  assert.equal(columnsMatch(['Total', 'Region'], cols), true)
+  assert.equal(columnsMatch(['Region'], cols), false)
+  assert.equal(columnsMatch(['Region', 'Other'], cols), false)
+  assert.equal(columnsMatch([], []), false)
+})
+
+test('linkFullResults: a table block whose columns equal a ref of the turn gets fullResult; the ones that do not stay as they are', () => {
+  const calls = [{ callId: 'tc1', items: [{ columns: [{ name: 'a' }, { name: 'n' }], inlineRows: 5000, truncated: true }] }]
+  const blocks = [{ type: 'table', columns: ['A', 'N'], rows: [['x', '1']] }, { type: 'table', columns: ['z'], rows: [] }, { type: 'chart' }] as Loose[]
+  const out = linkFullResults(blocks, calls)
+  assert.deepEqual(out[0].fullResult, { callId: 'tc1', item: 0, inlineRows: 5000, truncated: true })
+  assert.equal('fullResult' in out[1], false)
+  assert.equal('fullResult' in out[2], false)
+})
+
+// ---- the routes ------------------------------------------------------------------------------------------------------------------
+const OWNER = 'owner@example.com'
+const MEMBER = 'member@example.com'
+const STRANGER = 'stranger@example.com'
+const TOKENS: Record<string, string> = { [OWNER]: 'tok-owner-not-a-secret', [MEMBER]: 'tok-member-not-a-secret', [STRANGER]: 'tok-stranger-not-a-secret' }
+
+function fakeAuth(req: Request, res: Response, next: NextFunction) {
+  const email = req.headers['x-test-email']
+  const token = req.headers['x-forwarded-access-token']
+  if (!email || !token) return res.status(401).json({ error: 'no identity' })
+  Object.assign(req, { email, token })
+  next()
+}
+
+const ITEM = { kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'q1', sql: 'SELECT a, n, b FROM t', columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }, { name: 'b', type: 'STRING' }], inlineRows: 5000, truncated: true }
+const REFS = { deepLink: null, items: [ITEM] }
+
+interface World {
+  base: string
+  ws: { posts: Loose[]; gets: string[]; cancels: string[]; chunkLinkCalls: number[]; state: string; manifest: Loose; failWith: { status: number; body: Loose } | null; rejectChunkLinkOnce: Set<number> }
+  storage: { requests: { url: string; headers: Loose }[]; mode: 'ok' | 'stall'; chunks: string[]; aborted: number; forbidOnce: Set<number> }
+  close(): Promise<void>
+  call(method: string, path: string, email?: string, body?: Loose, signal?: AbortSignal): Promise<globalThis.Response>
+  audits: Loose[]
+  storageUrl: string
+}
+
+const header = 'a,n,b\n'
+const rowsOf = (from: number, n: number) => Array.from({ length: n }, (_, i) => `${from + i === 0 ? '=cmd' : `v${from + i}`},${from + i},t${from + i}\n`).join('')
+
+async function world(opts: { loadCall?: Loose; env?: Record<string, string | undefined>; allowInsecureLinks?: boolean; prepareDeadlineMs?: number; maxConcurrent?: number } = {}): Promise<World> {
+  const ws: World['ws'] = { posts: [], gets: [], cancels: [], chunkLinkCalls: [], state: 'SUCCEEDED', manifest: { total_chunk_count: 2, total_row_count: 6000, truncated: false, schema: { columns: [{ name: 'a', type_name: 'STRING' }, { name: 'n', type_name: 'INT' }, { name: 'b', type_name: 'STRING' }] } }, failWith: null, rejectChunkLinkOnce: new Set() }
+  const storage: World['storage'] = { requests: [], mode: 'ok', chunks: [header + rowsOf(0, 3000), rowsOf(3000, 3000)], aborted: 0, forbidOnce: new Set() }
+
+  const storageServer = http.createServer((req, res) => {
+    storage.requests.push({ url: req.url || '', headers: req.headers })
+    const i = Number((req.url || '').split('/').pop())
+    req.on('close', () => { if (!res.writableEnded) storage.aborted++ })
+    if (storage.forbidOnce.has(i)) { storage.forbidOnce.delete(i); res.writeHead(403); return res.end('expired') }
+    res.writeHead(200, { 'content-type': 'text/csv' })
+    if (storage.mode === 'stall') { res.write(storage.chunks[i]!.slice(0, 100)); return } // never ends
+    res.end(storage.chunks[i])
+  })
+  await new Promise<void>((r) => storageServer.listen(0, '127.0.0.1', r))
+  const storageUrl = `http://127.0.0.1:${(storageServer.address() as AddressInfo).port}`
+
+  const wsServer = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const url = req.url || ''
+      const json = (status: number, body: Loose) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
+      if (req.method === 'POST' && url === '/api/2.0/sql/statements') {
+        ws.posts.push({ body, headers: req.headers })
+        if (ws.failWith) return json(ws.failWith.status, ws.failWith.body)
+        return json(200, { statement_id: 'st-1', status: { state: ws.state === 'SUCCEEDED' ? 'SUCCEEDED' : 'PENDING' }, ...(ws.state === 'SUCCEEDED' ? { manifest: ws.manifest } : {}) })
+      }
+      if (req.method === 'POST' && /\/api\/2\.0\/sql\/statements\/[^/]+\/cancel$/.test(url)) { ws.cancels.push(url); return json(200, {}) }
+      const chunk = url.match(/\/api\/2\.0\/sql\/statements\/[^/]+\/result\/chunks\/(\d+)$/)
+      if (req.method === 'GET' && chunk) {
+        const i = Number(chunk[1])
+        ws.chunkLinkCalls.push(i)
+        return json(200, { external_links: [{ chunk_index: i, external_link: `${storageUrl}/chunk/${i}`, expiration: '2099-01-01T00:00:00Z' }] })
+      }
+      if (req.method === 'GET' && /\/api\/2\.0\/sql\/statements\/[^/]+$/.test(url)) {
+        ws.gets.push(url)
+        return json(200, { statement_id: 'st-1', status: { state: ws.state }, ...(ws.state === 'SUCCEEDED' ? { manifest: ws.manifest } : {}) })
+      }
+      json(404, { message: 'not found' })
+    })
+  })
+  await new Promise<void>((r) => wsServer.listen(0, '127.0.0.1', r))
+
+  const audits: Loose[] = []
+  const app = express()
+  registerGenieExportRoutes(app, {
+    auth: fakeAuth,
+    loadCall: opts.loadCall ?? (async (email: string) => (email === STRANGER ? null : { refs: REFS })),
+    env: { DATABRICKS_HOST: `http://127.0.0.1:${(wsServer.address() as AddressInfo).port}`, SQL_WAREHOUSE_ID: 'wh-1', ...(opts.env || {}) },
+    allowInsecureLinks: opts.allowInsecureLinks ?? true,
+    audit: (e: Loose) => audits.push(e),
+    pollMs: 10,
+    prepareDeadlineMs: opts.prepareDeadlineMs ?? 5000,
+    maxConcurrent: opts.maxConcurrent ?? 2,
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((r) => server.once('listening', r))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const call: World['call'] = (method, path, email = OWNER, body, signal) =>
+    fetch(base + path, { method, signal, headers: { 'x-test-email': email, 'x-forwarded-access-token': TOKENS[email]!, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
+  const closeAll = (s: http.Server) => new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()) })
+  return { base, ws, storage, call, audits, storageUrl, close: async () => { await closeAll(server); await closeAll(wsServer); await closeAll(storageServer) } }
+}
+
+const START = '/api/sessions/7/messages/9/tool-calls/call-1/full-export'
+const until = async (fn: () => boolean | Promise<boolean>, what: string, ms = 3000) => {
+  const t0 = Date.now()
+  while (!(await fn())) {
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((r) => setTimeout(r, 15))
+  }
+}
+async function startAndWait(w: World, email = OWNER) {
+  const r = await w.call('POST', START, email, { item: 0 })
+  assert.equal(r.status, 202, await r.clone().text())
+  const { exportId } = (await r.json()) as { exportId: string }
+  let st: Loose = null
+  await until(async () => ((st = await (await w.call('GET', `/api/full-exports/${exportId}`, email)).json()), st.state !== 'running'), 'export ready')
+  return { exportId, st }
+}
+
+test('start → ready → file: the whole result streams, header once, BOM once, string formulas guarded, more than 5,000 rows', async () => {
+  const w = await world()
+  try {
+    const { exportId, st } = await startAndWait(w)
+    assert.equal(st.state, 'ready')
+    assert.equal(st.rows, 6000)
+    assert.equal(st.truncated, false)
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    assert.equal(r.status, 200)
+    assert.match(r.headers.get('content-type') || '', /^text\/csv; charset=utf-8/)
+    assert.match(r.headers.get('content-disposition') || '', /^attachment; filename="[^"\r\n/\\]+\.csv"/)
+    assert.equal(r.headers.get('cache-control'), 'no-store')
+    const text = await r.text()
+    assert.equal(text.split('﻿').length - 1, 1, 'one BOM')
+    assert.equal(text.split('a,n,b\n').length - 1, 1, 'header once')
+    const lines = text.replace('﻿', '').split('\n').filter(Boolean)
+    assert.equal(lines.length - 1, 6000)
+    assert.equal(lines[1], "'=cmd,0,t0", 'the formula in a STRING column is neutralised')
+    assert.equal(lines[2], 'v1,1,t1')
+    assert.deepEqual(w.ws.chunkLinkCalls, [0, 1], 'chunks read in order, each link fetched just in time')
+    assert.equal(w.audits.length, 1)
+    assert.equal(w.audits[0].event, 'genie_full_export')
+    assert.equal(w.audits[0].rows, 6000)
+    assert.ok(!JSON.stringify(w.audits[0]).includes('SELECT'), 'the audit never carries the SQL')
+    assert.ok(!JSON.stringify(w.audits[0]).includes(w.storageUrl), 'nor a link')
+  } finally {
+    await w.close()
+  }
+})
+
+test('the statement is the stored SQL, EXTERNAL_LINKS + CSV on the warehouse, with the CALLER token; the storage fetch carries NO Authorization header', async () => {
+  const w = await world()
+  try {
+    const { exportId } = await startAndWait(w)
+    await (await w.call('GET', `/api/full-exports/${exportId}/file`)).text()
+    const post = w.ws.posts[0]
+    assert.equal(post.body.statement, ITEM.sql)
+    assert.equal(post.body.disposition, 'EXTERNAL_LINKS')
+    assert.equal(post.body.format, 'CSV')
+    assert.equal(post.body.warehouse_id, 'wh-1')
+    assert.equal(post.body.on_wait_timeout, 'CONTINUE')
+    assert.equal(post.body.byte_limit, 1024 ** 3)
+    assert.equal(post.headers.authorization, `Bearer ${TOKENS[OWNER]}`)
+    assert.ok(w.storage.requests.length >= 2)
+    for (const r of w.storage.requests) assert.equal(r.headers.authorization, undefined, `storage request ${r.url} must not carry Authorization`)
+  } finally {
+    await w.close()
+  }
+})
+
+test('a project member exports with HER OWN token, never the owner’s (D24)', async () => {
+  const w = await world()
+  try {
+    await startAndWait(w, MEMBER)
+    assert.equal(w.ws.posts[0].headers.authorization, `Bearer ${TOKENS[MEMBER]}`)
+    assert.ok(!JSON.stringify(w.ws.posts).includes(TOKENS[OWNER]!))
+  } finally {
+    await w.close()
+  }
+})
+
+test('no response of any route ever carries a storage link', async () => {
+  const w = await world()
+  try {
+    const r = await w.call('POST', START, OWNER, { item: 0 })
+    const started = await r.text()
+    const { exportId } = JSON.parse(started)
+    await until(async () => (await (await w.call('GET', `/api/full-exports/${exportId}`)).json()).state === 'ready', 'ready')
+    const status = await (await w.call('GET', `/api/full-exports/${exportId}`)).text()
+    for (const t of [started, status]) assert.ok(!t.includes(w.storageUrl) && !t.includes('external_link') && !t.includes('/chunk/'), t)
+  } finally {
+    await w.close()
+  }
+})
+
+test('IDOR: a caller with no access gets 404 (no call, no ref, wrong item); another user cannot read, download or cancel an export id', async () => {
+  const w = await world()
+  try {
+    assert.equal((await w.call('POST', START, STRANGER, { item: 0 })).status, 404)
+    assert.equal((await w.call('POST', START, OWNER, { item: 5 })).status, 404, 'an item the call does not have')
+    assert.equal((await w.call('POST', START, OWNER, { item: 'x' })).status, 400)
+    assert.equal(w.ws.posts.length, 0, 'the workspace was never called')
+    const { exportId } = await startAndWait(w)
+    for (const [m, p] of [['GET', `/api/full-exports/${exportId}`], ['GET', `/api/full-exports/${exportId}/file`], ['DELETE', `/api/full-exports/${exportId}`]] as const) {
+      assert.equal((await w.call(m, p, STRANGER)).status, 404, `${m} ${p}`)
+    }
+    assert.equal((await w.call('GET', '/api/full-exports/does-not-exist')).status, 404)
+    assert.equal((await w.call('GET', `/api/full-exports/${exportId}`)).status, 200, 'the owner still can')
+  } finally {
+    await w.close()
+  }
+})
+
+test('409 not_exportable: an agent-routed answer (no items) and a SQL that is not a single SELECT; the workspace is never called', async () => {
+  const routed = await world({ loadCall: async () => ({ refs: { deepLink: 'https://x.example.com/g', items: [] } }) })
+  try {
+    const r = await routed.call('POST', START, OWNER, { item: 0 })
+    assert.deepEqual([r.status, (await r.json()).error], [409, 'not_exportable'])
+    assert.equal((await routed.call('POST', START, OWNER, {})).status, 400, 'a body without an item')
+    assert.equal(routed.ws.posts.length, 0)
+  } finally {
+    await routed.close()
+  }
+  const bad = await world({ loadCall: async () => ({ refs: { deepLink: null, items: [{ ...ITEM, sql: 'DROP TABLE t' }] } }) })
+  try {
+    const r = await bad.call('POST', START, OWNER, { item: 0 })
+    assert.deepEqual([r.status, (await r.json()).error], [409, 'not_exportable'])
+    assert.equal(bad.ws.posts.length, 0)
+  } finally {
+    await bad.close()
+  }
+})
+
+test('429 too_many: a third running export of the same user is refused; another user is not affected', async () => {
+  const w = await world()
+  w.ws.state = 'RUNNING'
+  try {
+    assert.equal((await w.call('POST', START, OWNER, { item: 0 })).status, 202)
+    assert.equal((await w.call('POST', START, OWNER, { item: 0 })).status, 202)
+    const third = await w.call('POST', START, OWNER, { item: 0 })
+    assert.deepEqual([third.status, (await third.json()).error], [429, 'too_many'])
+    assert.equal((await w.call('POST', START, MEMBER, { item: 0 })).status, 202)
+  } finally {
+    await w.close()
+  }
+})
+
+test('503 no_warehouse: SQL_WAREHOUSE_ID unset', async () => {
+  const w = await world({ env: { SQL_WAREHOUSE_ID: '' } })
+  try {
+    const r = await w.call('POST', START, OWNER, { item: 0 })
+    assert.deepEqual([r.status, (await r.json()).error], [503, 'no_warehouse'])
+    assert.equal(w.ws.posts.length, 0)
+  } finally {
+    await w.close()
+  }
+})
+
+test('403 permission: the workspace refuses the statement (no CAN USE on the warehouse, or no SELECT on a table)', async () => {
+  const w = await world()
+  w.ws.failWith = { status: 403, body: { error_code: 'PERMISSION_DENIED', message: 'User does not have USE CATALOG on Catalog x' } }
+  try {
+    const r = await w.call('POST', START, OWNER, { item: 0 })
+    assert.deepEqual([r.status, (await r.json()).error], [403, 'permission'])
+  } finally {
+    await w.close()
+  }
+})
+
+test('GET file before the export is ready: 409 not_ready; nothing is fetched from storage', async () => {
+  const w = await world()
+  w.ws.state = 'RUNNING'
+  try {
+    const { exportId } = (await (await w.call('POST', START, OWNER, { item: 0 })).json()) as { exportId: string }
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    assert.deepEqual([r.status, (await r.json()).error], [409, 'not_ready'])
+    assert.equal(w.storage.requests.length, 0)
+  } finally {
+    await w.close()
+  }
+})
+
+test('the 10-minute deadline (injected small): the statement is cancelled and the export fails with timeout', async () => {
+  const w = await world({ prepareDeadlineMs: 120 })
+  w.ws.state = 'RUNNING'
+  try {
+    const { exportId } = (await (await w.call('POST', START, OWNER, { item: 0 })).json()) as { exportId: string }
+    let st: Loose = null
+    await until(async () => ((st = await (await w.call('GET', `/api/full-exports/${exportId}`)).json()), st.state === 'failed'), 'failed')
+    assert.equal(st.error, 'timeout')
+    assert.equal(w.ws.cancels.length, 1)
+  } finally {
+    await w.close()
+  }
+})
+
+test('DELETE cancels the statement and answers 204; the export is then cancelled', async () => {
+  const w = await world()
+  w.ws.state = 'RUNNING'
+  try {
+    const { exportId } = (await (await w.call('POST', START, OWNER, { item: 0 })).json()) as { exportId: string }
+    assert.equal((await w.call('DELETE', `/api/full-exports/${exportId}`)).status, 204)
+    assert.equal(w.ws.cancels.length, 1)
+    const st = await (await w.call('GET', `/api/full-exports/${exportId}`)).json()
+    assert.deepEqual([st.state, st.error], ['failed', 'cancelled'])
+  } finally {
+    await w.close()
+  }
+})
+
+test('the client disconnecting mid-download aborts the storage fetch and cancels the statement', async () => {
+  const w = await world()
+  w.storage.mode = 'stall'
+  try {
+    const { exportId } = await startAndWait(w)
+    const ac = new AbortController()
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`, OWNER, undefined, ac.signal)
+    const reader = r.body!.getReader()
+    await reader.read() // the first bytes arrived
+    ac.abort()
+    await until(() => w.ws.cancels.length >= 1 && w.storage.aborted >= 1, 'cancel + abort')
+  } finally {
+    await w.close()
+  }
+})
+
+test('the manifest says truncated (over the byte limit): the status reports it and the file still ends cleanly', async () => {
+  const w = await world()
+  w.ws.manifest = { ...w.ws.manifest, truncated: true, total_row_count: 6000 }
+  try {
+    const { exportId, st } = await startAndWait(w)
+    assert.equal(st.truncated, true)
+    const text = await (await w.call('GET', `/api/full-exports/${exportId}/file`)).text()
+    assert.ok(text.endsWith('\n'))
+  } finally {
+    await w.close()
+  }
+})
+
+test('GENIE_EXPORT_MAX_BYTES can only LOWER the 1 GiB cap', async () => {
+  const lower = await world({ env: { GENIE_EXPORT_MAX_BYTES: '1000000' } })
+  try {
+    await startAndWait(lower)
+    assert.equal(lower.ws.posts[0].body.byte_limit, 1000000)
+  } finally {
+    await lower.close()
+  }
+  const higher = await world({ env: { GENIE_EXPORT_MAX_BYTES: String(5 * 1024 ** 3) } })
+  try {
+    await startAndWait(higher)
+    assert.equal(higher.ws.posts[0].body.byte_limit, 1024 ** 3)
+  } finally {
+    await higher.close()
+  }
+})
+
+test('a presigned link that expired (403 from storage) is fetched again once, just in time', async () => {
+  const w = await world()
+  w.storage.forbidOnce.add(1)
+  try {
+    const { exportId } = await startAndWait(w)
+    const text = await (await w.call('GET', `/api/full-exports/${exportId}/file`)).text()
+    assert.equal(text.replace('﻿', '').split('\n').filter(Boolean).length - 1, 6000)
+    assert.deepEqual(w.ws.chunkLinkCalls, [0, 1, 1])
+  } finally {
+    await w.close()
+  }
+})
+
+test('a non-https link is refused in production mode (allowInsecureLinks off): 502 failed, the user token never leaves for it', async () => {
+  const w = await world({ allowInsecureLinks: false })
+  try {
+    const { exportId } = await startAndWait(w)
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    assert.deepEqual([r.status, (await r.json()).error], [502, 'failed'])
+    assert.equal(w.storage.requests.length, 0)
+  } finally {
+    await w.close()
+  }
+})
+
+test('GENIE_FULL_EXPORT=off is the kill switch: 404 on the start route', async () => {
+  const w = await world({ env: { GENIE_FULL_EXPORT: 'off' } })
+  try {
+    assert.equal((await w.call('POST', START, OWNER, { item: 0 })).status, 404)
+    assert.equal(w.ws.posts.length, 0)
+  } finally {
+    await w.close()
+  }
+})
+
+test('the export file name comes from the table, safe for a header (no quotes, slashes or newlines)', async () => {
+  const w = await world({ loadCall: async () => ({ refs: { deepLink: null, items: [ITEM] }, title: 'Vendas "Sul"/2026\r\nX' }) })
+  try {
+    const { exportId } = await startAndWait(w)
+    const cd = (await w.call('GET', `/api/full-exports/${exportId}/file`)).headers.get('content-disposition') || ''
+    assert.match(cd, /^attachment; filename="[^"\r\n/\\]+\.csv"$/)
+  } finally {
+    await w.close()
+  }
+})
