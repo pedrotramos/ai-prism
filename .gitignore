@@ -25,3 +25,6 @@ scratch-decks/
 
 # kilobrain workspace
 .kilobrain/
+
+# kilobrain orchestration notes
+.kilobrain/

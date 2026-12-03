@@ -160,3 +160,34 @@ test('AC2: the other gateway calls never carry the USER turn effort (classifyInt
   assert.deepEqual(intent!.output_config, { effort: 'low' })
   assert.equal(JSON.stringify(intent).includes('high'), false)
 })
+
+// routing-t1: the router's abstract level `none` (answer directly) is mapped per wire param, and only
+// sent to a model whose probed `levels` include it. The user-facing parser stays low|medium|high.
+test('none: parseReasoningEffort and REASONING_LEVELS stay low|medium|high (user-facing, unchanged)', () => {
+  assert.deepEqual(REASONING_LEVELS, ['low', 'medium', 'high'])
+  assert.equal(parseReasoningEffort('none').ok, false)
+  assert.equal(parseReasoningEffort('minimal').ok, false)
+})
+
+test('none: reasoningFields maps none per param (openai raw, anthropic no thinking field)', () => {
+  assert.deepEqual(llm.reasoningFields('openai', 'none', 32768), { reasoning_effort: 'none' })
+  assert.deepEqual(llm.reasoningFields('anthropic', 'none', 32768), {})
+  assert.deepEqual(llm.reasoningFields('anthropic-budget', 'none', 32768), {})
+  assert.deepEqual(llm.reasoningFields('gemini', 'none', 32768), {})
+  assert.deepEqual(llm.reasoningFields('openai', 'low', 32768), { reasoning_effort: 'low' })
+})
+
+test('none: reasoningParams sends none only when the flag levels were probed with none', () => {
+  const withLevels = (id: string, param: string, levels: string[]) => MODELS.push(asModel({ id, reasoning: { param, levels }, maxOut: 32768 }))
+  withLevels('fx-none', 'openai', ['none', 'low', 'medium', 'high'])
+  withLevels('fx-nonone', 'openai', ['low', 'medium', 'high'])
+  try {
+    assert.deepEqual(reasoningParams('fx-none', 'none'), { reasoning_effort: 'none' })
+    assert.deepEqual(reasoningParams('fx-nonone', 'none'), {}) // never sent raw without evidence
+    assert.deepEqual(reasoningParams('fx-none', 'low'), { reasoning_effort: 'low' })
+    assert.deepEqual(reasoningParams('fx-none', 'bogus'), {})
+  } finally {
+    MODELS.splice(MODELS.findIndex((m) => m.id === 'fx-none'), 1)
+    MODELS.splice(MODELS.findIndex((m) => m.id === 'fx-nonone'), 1)
+  }
+})
