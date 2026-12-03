@@ -31,7 +31,7 @@ test('a stored message with attachments as objects does not blank the app', asyn
   expect(errors).toEqual([])
   // the rest of the shell keeps working
   await expect(page.locator('textarea').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.locator('#app-sidebar [data-user-menu-trigger]')).toBeVisible()
   await expect(page.locator('main').getByText(body.messages[1].content.slice(0, 20), { exact: false }).first()).toBeVisible()
   await ctx.close()
 })
@@ -142,16 +142,13 @@ for (const variant of VARIANTS.filter((v) => v.mobile)) {
         return {
           vw: window.innerWidth,
           overflow: [...header.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5).length,
-          settings: box(header.querySelector('button[aria-label="Settings"]')),
           menu: box(header.querySelector('button[aria-label="Open menu"]')),
         }
       })
       expect(probe.overflow, `${screen}: header buttons past the viewport`).toBe(0)
-      expect(probe.settings.right).toBeLessThanOrEqual(probe.vw)
-      expect(probe.settings.width).toBeGreaterThanOrEqual(44)
-      expect(probe.settings.height).toBeGreaterThanOrEqual(44)
+      expect(probe.menu.right).toBeLessThanOrEqual(probe.vw)
       // every header control is a 44 px touch target on a phone (coarse pointer)
-      for (const [name, b] of Object.entries({ settings: probe.settings, menu: probe.menu })) {
+      for (const [name, b] of Object.entries({ menu: probe.menu })) {
         expect(b.width, `${screen}: ${name} width`).toBeGreaterThanOrEqual(44)
         expect(b.height, `${screen}: ${name} height`).toBeGreaterThanOrEqual(44)
       }
