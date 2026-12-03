@@ -229,7 +229,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0027_TABLES], ['shares', 'share_recipients'])
   assert.deepEqual([...rls.RLS_0028_TABLES], ['user_skill_prefs'])
   assert.deepEqual([...rls.RLS_0033_TABLES], ['user_preferences'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES]
+  assert.deepEqual([...rls.RLS_0036_TABLES], ['artifact_versions', 'share_versions'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0036_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -272,6 +273,11 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   for (const t of rls.RLS_0028_TABLES) {
     assert.ok(up28.includes(`ai_prism.${t}`), `0028 up creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up28), `0028 up forces RLS on ${t}`)
+  }
+  const up36 = fs.readFileSync(path.join(MIGRATIONS, '0036_artifact_versions.up.sql'), 'utf8')
+  for (const t of rls.RLS_0036_TABLES) {
+    assert.ok(up36.includes(`ai_prism.${t}`), `0036 up creates ${t}`)
+    assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up36), `0036 up forces RLS on ${t}`)
   }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
@@ -400,10 +406,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // A dropped or duplicated policy changes this
     // 0033 (user_preferences, w1-confidence): the owner policy on user_preferences = 1.
     // 0030 (live sharing): aips_live_post_update on chat_sessions and on chat_messages = 2 (F1: UPDATE live(2); the 0027 live(3) update stays)
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1, 'exactly 174 policies')
+    // 0036 (artifact versions, versioning-v1): artifact_versions 7 (aipv_parent_read_deck / _spreadsheet / _document, aipv_share_read, and the trigger-only
+    // aipv_trigger_insert / _update / _delete) + share_versions 2 (aipsv_read, aipsv_insert) = 9.
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9, 'exactly 183 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      174,
+      183,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

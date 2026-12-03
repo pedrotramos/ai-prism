@@ -1,4 +1,4 @@
-// v2-scope versioning-v1: server/artifactLease.ts, the lease module item 15 (the visual review) and V2 (the write paths) build on.
+// v2-scope versioning-v1: server/artifactLease.ts (the lease module item 15 (the visual review) and V2 (the write paths) build on.
 //
 //   claimArtifact       one conditional UPDATE: a deck, a spreadsheet or a document of the caller, at `baseRevision`, with no live lease.
 //                       A held lease is answered { busy, phase, until } (the phase the UI shows), a missing / stale / not-yours one null.
@@ -7,6 +7,7 @@
 //   releaseArtifact     idempotent, holder-only, puts the phase back to idle
 //   withLeaseWrite      the transaction-local settings the head trigger reads (holder claim, version source, DB gate on)
 //   claimDeckTweak / releaseDeckTweak (server/db.ts) delegate here and keep their contract ({ claim, revision } | null)
+// and the read helpers of server/db/artifactVersions.ts (state, version list, one version; a legacy head reads as a synthetic v1).
 //
 // Scratch database migrated as the owner, db.ts connected as the app role (scripts/ci/pg-roles.sql). No Postgres with pgvector → skipped.
 //
@@ -226,7 +227,7 @@ test('claimDeckTweak / releaseDeckTweak delegate to artifactLease and keep their
   assert.equal(await dbmod.claimDeckTweak(B, 'tok', id, 1), null)
   await dbmod.releaseDeckTweak(B, 'tok', id, got.claim) // a stranger cannot release
   assert.equal((await row('deck', id)).tweak_claim, got.claim)
-  await dbmod.releaseDeckTweak(A, 'tok', id, 'not-the-claim'.padEnd(36, '0').replace(/[^0-9a-f-]/g, 'a')) // another token cannot either
+  await dbmod.releaseDeckTweak(A, 'tok', id, crypto.randomUUID()) // another token cannot either
   assert.equal((await row('deck', id)).tweak_claim, got.claim)
   await dbmod.releaseDeckTweak(A, 'tok', id, got.claim)
   const r = await row('deck', id)
@@ -239,4 +240,53 @@ test('claimDeckTweak / releaseDeckTweak delegate to artifactLease and keep their
   assert.equal((await row('spreadsheet', sid)).version_phase, 'generating')
   await dbmod.releaseSpreadsheetTweak(A, 'tok', sid, sc.claim)
   assert.equal((await row('spreadsheet', sid)).version_phase, 'idle')
+})
+
+test('read helpers: state, the sealed version list (newest first, paged), one version; an open version and a stranger read as nothing; a legacy head is a synthetic v1', { skip: SKIP }, async () => {
+  const { getArtifactState, listArtifactVersionMetas, getArtifactVersion } = await import('./db/artifactVersions.ts')
+  const id = await seed('deck')
+  for (let n = 2; n <= 4; n++) await q(`UPDATE chat_decks SET slides = $2::jsonb, version_no = $3 WHERE id = $1`, [id, JSON.stringify([{ n }]), n])
+  const read = (email: string, fn: (c: any) => Promise<any>): Promise<any> => withTx(email, 'tok', fn) // any: each helper returns its own shape
+  const state = await read(A, (c) => getArtifactState(c, A, 'deck', id))
+  assert.deepEqual(state, { phase: 'idle', phaseUntil: null, versionNo: 4, revision: 1, draft: false })
+  const page1 = await read(A, (c) => listArtifactVersionMetas(c, A, 'deck', id, { limit: 2 }))
+  assert.deepEqual(page1!.items.map((v: any) => v.versionNo), [4, 3])
+  assert.equal(page1!.nextCursor, '3')
+  assert.ok(!('content' in page1!.items[0]!), 'the list carries no content')
+  const page2 = await read(A, (c) => listArtifactVersionMetas(c, A, 'deck', id, { limit: 2, cursor: page1!.nextCursor }))
+  assert.deepEqual(page2!.items.map((v: any) => v.versionNo), [2, 1])
+  assert.equal(page2!.nextCursor, null)
+  const v3 = await read(A, (c) => getArtifactVersion(c, A, 'deck', id, 3))
+  assert.deepEqual(v3!.content, { slides: [{ n: 3 }], meta: {} })
+  assert.equal(v3!.sealed, true)
+  // another user: the same nothing as for a missing id
+  for (const fn of [(c: any) => getArtifactState(c, B, 'deck', id), (c: any) => listArtifactVersionMetas(c, B, 'deck', id), (c: any) => getArtifactVersion(c, B, 'deck', id, 1)]) assert.equal(await read(B, fn), null)
+  assert.equal(await read(A, (c) => getArtifactVersion(c, A, 'deck', id, 99)), null)
+  // an open version is not readable, and the state shows the phase while the lease holds
+  const got = await lease.claimArtifact(A, 'tok', 'deck', id, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  await withTx(A, 'tok', async (c: any) => {
+    await lease.withLeaseWrite(c, got.lease, 'chat_edit')
+    await c.query(`UPDATE chat_decks SET slides = '[{"n":5}]'::jsonb, version_no = 5 WHERE id = $1`, [id])
+  })
+  assert.equal(await read(A, (c) => getArtifactVersion(c, A, 'deck', id, 5)), null, 'v5 is open')
+  assert.deepEqual((await read(A, (c) => listArtifactVersionMetas(c, A, 'deck', id)))!.items.map((v: any) => v.versionNo), [4, 3, 2, 1], 'the open version is not listed')
+  const during = await read(A, (c) => getArtifactState(c, A, 'deck', id))
+  assert.equal(during!.phase, 'generating')
+  assert.ok(during!.phaseUntil)
+  await lease.releaseArtifact(got.lease)
+  assert.equal((await read(A, (c) => getArtifactVersion(c, A, 'deck', id, 5)))!.review, 'none', 'sealed by the release')
+  // legacy: a row that predates the migration has no version row and version_no 0 (inserted with the triggers off, as the old code did)
+  const sid = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [A]))[0].id
+  await raw.query('BEGIN')
+  await raw.query(`SET LOCAL session_replication_role = replica`)
+  const legacy = String((await raw.query(`INSERT INTO chat_decks (session_id, user_email, title, slides, version_no) VALUES ($1, $2, 'Old', '[{"n":0}]'::jsonb, 0) RETURNING id`, [sid, A])).rows[0].id)
+  await raw.query('COMMIT')
+  const lp = await read(A, (c) => listArtifactVersionMetas(c, A, 'deck', legacy))
+  assert.deepEqual(lp!.items.map((v: any) => [v.versionNo, v.source, v.sealed]), [[1, 'legacy', true]])
+  assert.equal((await read(A, (c) => getArtifactState(c, A, 'deck', legacy)))!.versionNo, 1)
+  const l1 = await read(A, (c) => getArtifactVersion(c, A, 'deck', legacy, 1))
+  assert.deepEqual(l1!.content, { slides: [{ n: 0 }], meta: {} })
+  assert.equal(await read(A, (c) => getArtifactVersion(c, A, 'deck', legacy, 2)), null)
+  assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_id = $1 AND artifact_kind = 'deck'`, [legacy]))[0].n, 0, 'reading seals nothing')
 })

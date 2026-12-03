@@ -472,7 +472,7 @@ test('14 a share_versions row cannot be added outside the share\'s own transacti
   const id = await mkDeck(d, a, sid)
   await asApp(d, a, (c) => c.query(`UPDATE chat_decks SET slides = '[{"n":2}]'::jsonb, version_no = 2 WHERE id = $1`, [id]))
   const [v1, v2] = (await versions(d, 'deck', id)).map((v) => Number(v.id))
-  const shareId = await shareVersions(d, a, sid, id, [v1]) // the positive control: inside the share's transaction it is admitted
+  const shareId = await shareVersions(d, a, sid, id, [v1!]) // the positive control: inside the share's transaction it is admitted
   assert.deepEqual((await sup(d, `SELECT version_id FROM share_versions WHERE share_id = $1`, [shareId])).rows.map((r) => Number(r.version_id)), [v1])
   const later = await refused(d, a, (c) => c.query(`INSERT INTO share_versions (share_id, version_id) VALUES ($1, $2)`, [shareId, v2]))
   assert.ok(later, 'a later transaction cannot widen the share')
@@ -515,14 +515,14 @@ test('15 a share_versions row must name a SEALED version of the SAME artifact, o
     await c.query(`INSERT INTO share_versions (share_id, version_id) VALUES ($1, $2)`, [s.rows[0].id, openVersion])
   })
   assert.ok(unsealed, 'an open version cannot be shared')
-  // somebody else's share is not mine to fill
+  // the control: the right version of the right artifact, sealed, goes through
+  const ok = await shareVersions(d, a, sid, id, [mine!])
+  assert.ok(ok > 0)
+  // somebody else's share is not mine to fill: a stranger cannot attach a version to the sharer's share, even in a transaction of his own
   const bShare = await refused(d, b, async (c) => {
-    await c.query(`INSERT INTO share_versions (share_id, version_id) VALUES ((SELECT min(id) FROM shares), $1)`, [mine])
+    await c.query(`INSERT INTO share_versions (share_id, version_id) VALUES ($1, $2)`, [ok, mine])
   })
   assert.ok(bShare, 'a stranger cannot attach versions to anyone\'s share')
-  // the control: the right version of the right artifact, sealed, goes through
-  const ok = await shareVersions(d, a, sid, id, [mine])
-  assert.ok(ok > 0)
 })
 
 test('16 the share read policy is an InitPlan id set, not a per-row function call', { skip: SKIP }, async () => {
@@ -530,7 +530,7 @@ test('16 the share read policy is an InitPlan id set, not a per-row function cal
   const a = user('a')
   await mkDeck(d, a, await mkChat(d, a))
   const pol = (await sup(d, `SELECT pg_get_expr(polqual, polrelid) AS q FROM pg_policy WHERE polrelid = 'ai_prism.artifact_versions'::regclass AND polname = 'aipv_share_read'`)).rows[0]
-  assert.match(pol.q, /\(SELECT ai_prism\.aip_my_shared_version_ids\(\)\)/, 'the policy wraps the id set in a scalar subquery')
+  assert.match(pol.q, /\( SELECT (ai_prism\.)?aip_my_shared_version_ids\(\)/, 'the policy wraps the id set in a scalar subquery')
   const plan = await asApp(d, a, async (c) => (await c.query(`EXPLAIN (VERBOSE, COSTS OFF) SELECT id FROM artifact_versions WHERE artifact_kind = 'deck'`)).rows.map((r) => r['QUERY PLAN']).join('\n'))
   assert.match(plan, /InitPlan/, plan)
   assert.equal((plan.match(/aip_my_shared_version_ids/g) || []).length, 1, 'the function is evaluated once per statement\n' + plan)

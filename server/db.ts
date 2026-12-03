@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
 import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
@@ -28,6 +27,8 @@ import {
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
+import { claimArtifact, releaseArtifact } from './artifactLease.ts'
+import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
@@ -2185,24 +2186,13 @@ export const DECK_TWEAK_LEASE_SECONDS = 120
  * The lease is not an edit: revision and updated_at stay as they were.
  */
 export async function claimDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, baseRevision: number | null = null) {
-  const claim = randomUUID()
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(
-      `UPDATE chat_decks SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND ${artifactWriteSql('chat_decks', '$2', 'deck')} AND ($5::int IS NULL OR revision = $5::int)
-          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
-        RETURNING revision`,
-      [deckId, userEmail, claim, String(DECK_TWEAK_LEASE_SECONDS), baseRevision]
-    )
-    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
-  })
+  const got = await claimArtifact(String(userEmail), userToken, 'deck', deckId, { baseRevision, phase: 'generating', seconds: DECK_TWEAK_LEASE_SECONDS })
+  return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null // busy reads as null here: the route reads the deck again to tell which
 }
 
 /** Gives the lease back (an edit that ended without writing). Only the holder's own claim is cleared. */
 export async function releaseDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, claim: unknown) {
-  await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE chat_decks SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND ${artifactWriteSql('chat_decks', '$2', 'deck')} AND tweak_claim = $3`, [deckId, userEmail, claim])
-  )
+  await releaseArtifact({ email: String(userEmail), token: userToken, kind: 'deck', id: String(deckId), claim: String(claim), revision: 0 })
 }
 
 // ---- spreadsheets (see sanitizeSpreadsheet in blocks.js) — mirrors the deck
@@ -2264,23 +2254,12 @@ export const SPREADSHEET_TWEAK_LEASE_SECONDS = 120
 export const DOCUMENT_TWEAK_LEASE_SECONDS = 120
 
 async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, baseRevision: number | null, seconds: number) {
-  const claim = randomUUID()
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(
-      `UPDATE ${table} SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND ${artifactWriteSql(table, '$2', KIND_OF_TABLE[table] as ArtifactKind)} AND ($5::int IS NULL OR revision = $5::int)
-          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
-        RETURNING revision`,
-      [id, userEmail, claim, String(seconds), baseRevision]
-    )
-    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
-  })
+  const got = await claimArtifact(String(userEmail), userToken, KIND_OF_TABLE[table] as VersionedKind, id, { baseRevision, phase: 'generating', seconds })
+  return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null
 }
 
 async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, claim: unknown) {
-  await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND ${artifactWriteSql(table, '$2', KIND_OF_TABLE[table] as ArtifactKind)} AND tweak_claim = $3`, [id, userEmail, claim])
-  )
+  await releaseArtifact({ email: String(userEmail), token: userToken, kind: KIND_OF_TABLE[table] as VersionedKind, id: String(id), claim: String(claim), revision: 0 })
 }
 
 /**
