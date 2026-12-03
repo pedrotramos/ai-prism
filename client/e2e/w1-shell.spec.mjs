@@ -50,7 +50,7 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 
-  test(`account menu (${theme}): keyboard, Settings, Appearance, Language, budget slot empty`, async ({ browser, baseURL }) => {
+  test(`account menu (${theme}): keyboard, Appearance and Language submenus, Settings, budget slot empty`, async ({ browser, baseURL }) => {
     const { ctx, page, errors } = await open(browser, { theme, mobile: false })
     const budgetCalls = []
     page.on('request', (r) => /budget/i.test(r.url()) && budgetCalls.push(r.url()))
@@ -70,24 +70,52 @@ for (const theme of ['light', 'dark']) {
     expect(await head.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
     await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
     await page.keyboard.press('ArrowDown')
-    await expect(menu.getByRole('menuitemradio').first()).toBeFocused()
+    await expect(menu.getByRole('menuitem', { name: /^Appearance/ })).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
     await expect(trigger).toBeFocused()
 
-    // Appearance: shows the current value and changes the theme, also reflected in Settings
+    // Appearance is a submenu row: current value underneath, opens on ArrowRight/click, Esc closes one level
     await trigger.click()
+    await expect(menu).toBeVisible()
+    const row = (name) => menu.getByRole('menuitem', { name })
+    await expect(menu.getByRole('menuitemradio')).toHaveCount(0) // options are not inline any more
+    const appearance = row(/^Appearance/)
+    await expect(appearance).toHaveAttribute('aria-haspopup', 'menu')
+    await expect(appearance).toHaveAttribute('aria-expanded', 'false')
+    await expect(appearance).toContainText(theme === 'dark' ? 'Dark' : 'Light')
+    await appearance.focus()
+    await page.keyboard.press('ArrowRight')
+    const sub = page.getByRole('menu', { name: 'Appearance', exact: true })
+    await expect(sub).toBeVisible()
+    await expect(appearance).toHaveAttribute('aria-expanded', 'true')
+    await expect(sub.getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light' })).toBeFocused()
+    await expect(sub.getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light' })).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Escape') // one level: the submenu closes, the menu stays
+    await expect(sub).toHaveCount(0)
+    await expect(menu).toBeVisible()
+    await expect(appearance).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(sub.locator('[aria-checked="true"]')).toBeFocused()
+    await page.keyboard.press('ArrowLeft') // also closes it back to the parent
+    await expect(sub).toHaveCount(0)
+    await expect(appearance).toBeFocused()
     const other = theme === 'dark' ? 'Light' : 'Dark'
-    await expect(menu.getByRole('group', { name: /Appearance/ }).getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light' })).toHaveAttribute('aria-checked', 'true')
-    await menu.getByRole('menuitemradio', { name: other, exact: true }).click()
+    await appearance.click()
+    await sub.getByRole('menuitemradio', { name: other, exact: true }).click()
     await expect.poll(() => themeAttr(page)).toBe(other.toLowerCase())
+    await expect(row(/^Appearance/)).toContainText(other)
 
-    // Language: the interface language switches from the menu
-    await menu.getByRole('menuitemradio', { name: 'Español', exact: true }).click()
-    await expect(page.getByRole('menu', { name: 'Menú de la cuenta' })).toBeVisible()
-    await page.getByRole('menu', { name: 'Menú de la cuenta' }).getByRole('menuitemradio', { name: 'English', exact: true }).click()
+    // Language: another submenu; picking a language switches the interface and the value shows under the row
+    await row(/^Interface language/).click()
+    await page.getByRole('menu', { name: 'Interface language', exact: true }).getByRole('menuitemradio', { name: 'Español', exact: true }).click()
+    const menuEs = page.getByRole('menu', { name: 'Menú de la cuenta' })
+    await expect(menuEs).toBeVisible()
+    await expect(menuEs.getByRole('menuitem', { name: /Idioma de la interfaz/ })).toContainText('Español')
+    await menuEs.getByRole('menuitem', { name: /Idioma de la interfaz/ }).click()
+    await page.getByRole('menu', { name: 'Idioma de la interfaz' }).getByRole('menuitemradio', { name: 'English', exact: true }).click()
     await expect(menu).toBeVisible()
 
     // Settings opens from the menu, and Appearance there still works

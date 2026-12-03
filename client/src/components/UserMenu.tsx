@@ -1,12 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import * as Icon from './Icons.tsx'
 import { useI18n } from '../lib/i18n.tsx'
 
 // The account menu: a popover that opens ABOVE the name/e-mail row at the bottom of
 // the sidebar (the avatar button on the collapsed rail opens the same menu). It
-// gathers the basics: the full name and e-mail, Settings, Appearance and the
-// interface language, each showing its current value. There is no Sign out (a
+// gathers the basics: the full name and e-mail, Settings, and two rows that open
+// a submenu (Appearance, Interface language), each showing its current value. There is no Sign out (a
 // Databricks App has no sign-out path of its own) and no Help link (the app has
 // no docs URL of its own), so neither is rendered.
 
@@ -48,6 +48,12 @@ export interface UserMenuProps {
 
 const ITEM = 'w-full min-h-11 flex items-center gap-2.5 px-3 rounded-control text-label text-left text-[var(--text)] hover:bg-[var(--surface-3)] focus-visible:bg-[var(--surface-3)] transition-colors duration-fast'
 
+type SubKey = 'appearance' | 'language'
+interface Option {
+  id: string
+  label: string
+}
+
 export default function UserMenu({
   email,
   displayName,
@@ -65,19 +71,41 @@ export default function UserMenu({
   const { t } = useI18n() as { t: Translate }
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const subRef = useRef<HTMLDivElement>(null)
+  const rowRefs = useRef<Record<SubKey, HTMLButtonElement | null>>({ appearance: null, language: null })
   const wasOpen = useRef(false)
+  const [sub, setSub] = useState<SubKey | null>(null)
+  // distance from the wrapper's bottom edge, so the submenu's bottom lines up with its parent row
+  const [subBottom, setSubBottom] = useState(0)
 
-  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
+  const itemsOf = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
+
+  const openSub = (key: SubKey, focus: boolean) => {
+    const wrap = wrapRef.current?.getBoundingClientRect()
+    const row = rowRefs.current[key]?.getBoundingClientRect()
+    if (wrap && row) setSubBottom(Math.max(0, wrap.bottom - row.bottom))
+    setSub(key)
+    if (focus) {
+      requestAnimationFrame(() => {
+        const list = itemsOf(subRef.current)
+        ;(list.find((el) => el.getAttribute('aria-checked') === 'true') ?? list[0])?.focus()
+      })
+    }
+  }
+  const closeSub = (focusRow: boolean) => {
+    const key = sub
+    setSub(null)
+    if (focusRow && key) rowRefs.current[key]?.focus()
+  }
 
   // focus goes into the menu when it opens and back to the trigger when it closes
   useEffect(() => {
     if (open) {
-      const id = requestAnimationFrame(() => {
-        items()[0]?.focus()
-      })
+      const id = requestAnimationFrame(() => itemsOf(menuRef.current)[0]?.focus())
       wasOpen.current = true
       return () => cancelAnimationFrame(id)
     }
+    setSub(null)
     if (wasOpen.current) {
       wasOpen.current = false
       wrapRef.current?.querySelector<HTMLElement>('[data-user-menu-trigger]')?.focus()
@@ -95,17 +123,8 @@ export default function UserMenu({
     return () => document.removeEventListener('mousedown', onDown)
   }, [open, onOpenChange])
 
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation() // the sidebar's own Esc (peek, drawer) must not also fire
-      onOpenChange(false)
-      return
-    }
-    if (e.key === 'Tab') {
-      onOpenChange(false)
-      return
-    }
-    const list = items()
+  const moveFocus = (e: ReactKeyboardEvent, root: HTMLElement | null) => {
+    const list = itemsOf(root)
     const at = list.indexOf(document.activeElement as HTMLElement)
     let next = -1
     if (e.key === 'ArrowDown') next = (at + 1) % list.length
@@ -118,37 +137,76 @@ export default function UserMenu({
     }
   }
 
-  const themes = [
+  const onMenuKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation() // the sidebar's own Esc (peek, drawer) must not also fire
+      onOpenChange(false)
+    } else if (e.key === 'Tab') onOpenChange(false)
+    else moveFocus(e, menuRef.current)
+  }
+  const onSubKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Escape' || e.key === 'ArrowLeft') {
+      e.stopPropagation() // one level only: the parent menu stays open
+      e.preventDefault()
+      closeSub(true)
+    } else if (e.key === 'Tab') onOpenChange(false)
+    else moveFocus(e, subRef.current)
+  }
+
+  const themes: Option[] = [
     { id: 'system', label: t('personal.theme.system') },
     { id: 'light', label: t('personal.theme.light') },
     { id: 'dark', label: t('personal.theme.dark') },
   ]
-  const langs = [
+  const langs: Option[] = [
     { id: 'auto', label: t('personal.uiLang.auto') },
     { id: 'pt-BR', label: 'Português' },
     { id: 'en', label: 'English' },
     { id: 'es', label: 'Español' },
   ]
-  const valueOf = (list: { id: string; label: string }[], id: string) => list.find((x) => x.id === id)?.label ?? id
+  const labelOf = (list: Option[], id: string) => list.find((x) => x.id === id)?.label ?? id
+  // 'system' shows what it resolves to right now: "System (Dark)"
+  const painted = typeof document !== 'undefined' ? document.documentElement.getAttribute('data-theme') : null
+  const themeValue =
+    theme === 'system' && painted ? `${labelOf(themes, 'system')} (${labelOf(themes, painted === 'dark' ? 'dark' : 'light')})` : labelOf(themes, theme)
 
-  const radioGroup = (labelId: string, list: { id: string; label: string }[], current: string, pick: (id: string) => void) => (
-    <div role="group" aria-labelledby={labelId}>
-      {list.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          role="menuitemradio"
-          aria-checked={current === o.id}
-          tabIndex={-1}
-          onClick={() => pick(o.id)}
-          className={`${ITEM} pl-9`}
-        >
-          <span className="flex-1 min-w-0 truncate">{o.label}</span>
-          {current === o.id && <Icon.Check size={14} className="text-[var(--accent)] shrink-0" />}
-        </button>
-      ))}
-    </div>
+  const subRow = (key: SubKey, title: string, value: string) => (
+    <button
+      ref={(el) => {
+        rowRefs.current[key] = el
+      }}
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      aria-haspopup="menu"
+      aria-expanded={sub === key}
+      aria-controls={sub === key ? `${menuId}-sub` : undefined}
+      data-user-menu-sub={key}
+      onClick={() => openSub(key, true)}
+      onMouseEnter={() => openSub(key, false)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault()
+          openSub(key, true)
+        }
+      }}
+      className={`${ITEM} ${sub === key ? 'bg-[var(--surface-3)]' : ''}`}
+    >
+      <span className="flex-1 min-w-0 leading-tight">
+        <span className="block">{title}</span>
+        <span className="block text-caption text-[var(--muted)] truncate">{value}</span>
+      </span>
+      <Icon.ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />
+    </button>
   )
+
+  const subOptions: Option[] = sub === 'appearance' ? themes : langs
+  const subCurrent = sub === 'appearance' ? theme : uiLang
+  const subPick = (id: string) => {
+    if (sub === 'appearance') onSetTheme(id)
+    else onSetUiLang(id)
+    closeSub(true)
+  }
 
   return (
     <div ref={wrapRef} className="relative">
@@ -159,7 +217,7 @@ export default function UserMenu({
           id={menuId}
           role="menu"
           aria-label={t('sidebar.accountMenu')}
-          onKeyDown={onKeyDown}
+          onKeyDown={onMenuKeyDown}
           className="absolute z-popover bottom-full left-0 right-0 mb-2 rounded-card border border-[var(--border)] bg-[var(--raised)] shadow-modal p-1.5 max-h-[70vh] overflow-y-auto animate-fade-in"
         >
           <div className="px-3 py-2 border-b border-[var(--border-soft)] mb-1.5">
@@ -173,6 +231,7 @@ export default function UserMenu({
               type="button"
               role="menuitem"
               tabIndex={-1}
+              onMouseEnter={() => setSub(null)}
               onClick={() => {
                 onOpenChange(false)
                 onOpenSettings()
@@ -183,21 +242,36 @@ export default function UserMenu({
               {t('settings.title')}
             </button>
           )}
-          <div className="mt-1 border-t border-[var(--border-soft)] pt-1">
-            <div id={`${menuId}-appearance`} className="px-3 pt-1.5 pb-1 flex items-center gap-2 text-caption text-[var(--muted)]">
-              <span className="flex-1">{t('personal.appearance')}</span>
-              <span className="text-[var(--faint)]">{valueOf(themes, theme)}</span>
-            </div>
-            {radioGroup(`${menuId}-appearance`, themes, theme, onSetTheme)}
-          </div>
-          <div className="mt-1 border-t border-[var(--border-soft)] pt-1">
-            <div id={`${menuId}-lang`} className="px-3 pt-1.5 pb-1 flex items-center gap-2 text-caption text-[var(--muted)]">
-              <span className="flex-1">{t('personal.uiLangRow.title')}</span>
-              <span className="text-[var(--faint)]">{valueOf(langs, uiLang)}</span>
-            </div>
-            {radioGroup(`${menuId}-lang`, langs, uiLang, onSetUiLang)}
-          </div>
+          {subRow('appearance', t('personal.appearance'), themeValue)}
+          {subRow('language', t('personal.uiLangRow.title'), labelOf(langs, uiLang))}
           <UserMenuBudgetSlot budgets={budgets} />
+        </div>
+      )}
+      {open && sub && (
+        <div
+          ref={subRef}
+          id={`${menuId}-sub`}
+          role="menu"
+          aria-label={sub === 'appearance' ? t('personal.appearance') : t('personal.uiLangRow.title')}
+          onKeyDown={onSubKeyDown}
+          style={{ bottom: subBottom }}
+          // beside the parent on a desktop, over it on a phone (the drawer leaves no room at its side)
+          className="absolute z-popover left-full ml-2 w-56 max-[760px]:left-0 max-[760px]:right-0 max-[760px]:ml-0 max-[760px]:w-auto rounded-card border border-[var(--border)] bg-[var(--raised)] shadow-modal p-1.5 animate-fade-in"
+        >
+          {subOptions.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={subCurrent === o.id}
+              tabIndex={-1}
+              onClick={() => subPick(o.id)}
+              className={ITEM}
+            >
+              <span className="flex-1 min-w-0 truncate">{o.label}</span>
+              {subCurrent === o.id && <Icon.Check size={14} className="text-[var(--accent)] shrink-0" />}
+            </button>
+          ))}
         </div>
       )}
     </div>
