@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import fs from 'node:fs'
 import path from 'node:path'
-import { newVariantContext, SCREENS, loadFixtures } from './lib.mjs'
+import { newVariantContext, SCREENS, loadFixtures, clickSettings } from './lib.mjs'
 
 const { ids } = loadFixtures()
 const DESKTOP = { theme: 'dark', mobile: false }
@@ -360,7 +360,7 @@ test('the admin sharing card lists metadata only (no title) and revokes after a 
     return r.fulfill({ json: { items: rows, nextCursor: null } })
   })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await settings.getByRole('button', { name: /^Tools/ }).first().click()
   const card = settings.getByRole('region', { name: 'Shared items' })

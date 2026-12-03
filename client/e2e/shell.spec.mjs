@@ -76,7 +76,8 @@ test('Settings is reachable from the sidebar footer on a phone', async ({ browse
   const { ctx, page, errors } = await open(browser, MOBILE)
   await SCREENS.welcome(page, baseURL, ids)
   await page.locator('header button').first().click()
-  const settings = sidebar(page).getByRole('button', { name: 'Open settings' })
+  await sidebar(page).locator('[data-user-menu-trigger]').click()
+  const settings = page.getByRole('menuitem', { name: 'Settings', exact: true })
   expect(await settings.count()).toBeGreaterThan(0)
   const r = await settings.boundingBox()
   expect(r.width).toBeGreaterThanOrEqual(44)
@@ -335,7 +336,7 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
-test('sidebar footer: month spend for everyone, theme toggle, name and Settings', async ({ browser, baseURL }) => {
+test('sidebar footer: month spend for everyone, name and Settings (no theme toggle)', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser)
   await SCREENS.welcome(page, baseURL, ids)
   const bar = sidebar(page)
@@ -344,15 +345,8 @@ test('sidebar footer: month spend for everyone, theme toggle, name and Settings'
   await expect(spend).toContainText('Spent in')
   await expect(spend).toContainText('$0.09')
   await expect(spend).toContainText('Estimate at list price')
-  // the toggle sets an explicit theme, the opposite of the painted one
-  const before = await page.evaluate(() => document.documentElement.getAttribute('data-theme'))
-  expect(before).toBe('dark')
-  await bar.getByRole('button', { name: 'Switch to light theme' }).click()
-  await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('light')
-  expect(await page.evaluate(() => localStorage.getItem('prism-theme'))).toBe('light')
-  await bar.getByRole('button', { name: 'Switch to dark theme' }).click()
-  await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('dark')
-  await expect(bar.getByRole('button', { name: 'Open settings' })).toBeVisible()
+  await expect(bar.getByRole('button', { name: /switch to (light|dark) theme/i })).toHaveCount(0)
+  await expect(bar.locator('[data-user-menu-trigger]')).toBeVisible()
   expect(errors).toEqual([])
   await ctx.close()
 })

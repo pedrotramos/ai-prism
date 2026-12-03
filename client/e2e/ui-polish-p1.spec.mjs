@@ -2,7 +2,7 @@
 // no cost chip in the chat header, and composer menus that stay fully inside the viewport.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { newVariantContext, SCREENS, loadFixtures } from './lib.mjs'
+import { newVariantContext, SCREENS, loadFixtures, clickSettings } from './lib.mjs'
 
 const { ids } = loadFixtures()
 const DESKTOP = { theme: 'dark', mobile: false }
@@ -37,7 +37,7 @@ test('item 3: one pin toggle (aria-pressed) in the pinned sidebar and in the aut
 test('item 7: the Admin group is a header with a shield and no second "Admin" chip', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await SCREENS.welcome(page, baseURL, ids)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await clickSettings(page)
   const group = page.getByRole('group', { name: 'Admin' })
   await expect(group).toBeVisible()
   await expect(group.locator('[id$="-g-admin"]')).toHaveText('Admin') // the label only, no chip repeating it

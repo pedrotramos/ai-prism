@@ -14,7 +14,7 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { readFileSync } from 'node:fs'
-import { AXE_TAGS, VARIANTS, newVariantContext, variantName } from './lib.mjs'
+import { AXE_TAGS, VARIANTS, clickSettings, newVariantContext, variantName } from './lib.mjs'
 
 const FX = JSON.parse(readFileSync(new URL('./fixtures/agents.json', import.meta.url), 'utf8'))
 // the real server compares canonical (key-sorted) JSON, so key order never voids an approval
@@ -150,8 +150,7 @@ const nav = (page) => page.getByRole('button', { name: 'Agents', exact: true })
 // Settings tabs are buttons (aria-current) in a rail; on a phone the Organization area holds the admin group
 const openAdminTab = async (page) => {
   const phone = (page.viewportSize()?.width ?? 1440) < 768
-  if (phone) await page.getByRole('button', { name: 'Open menu' }).first().click() // the sidebar is a drawer on a phone
-  await page.getByRole('button', { name: 'Open settings' }).first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog')
   if (phone) await dialog.getByRole('button', { name: 'Organization', exact: true }).click()
   await dialog.getByRole('button', { name: 'Agents', exact: true }).click()
@@ -161,11 +160,11 @@ test('AC1: with the status off there is no nav entry, no route content and no ad
   for (const status of [{ enabled: false, reason: 'env_off' }, { enabled: false, reason: 'admin_off' }]) {
     const server = makeServer({ status })
     const { ctx, page } = await open(browser, server)
-    await expect(page.getByRole('button', { name: 'Open settings' }).first()).toBeVisible()
+    await expect(page.locator('[data-user-menu-trigger]').first()).toBeVisible()
     await expect(nav(page)).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toHaveCount(0)
     expect(server.calls.filter((c) => /\/api\/agents/.test(c))).toEqual([])
-    await page.getByRole('button', { name: 'Open settings' }).first().click()
+    await clickSettings(page)
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect(page.getByRole('dialog').getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0)
     await ctx.close()
@@ -179,7 +178,7 @@ test('AC1: a failing status call reads as off (fail closed)', async ({ browser }
   await install(page, server)
   await page.route('**/api/agents/status', (r) => r.fulfill({ status: 500, json: { error: 'boom' } }))
   await page.goto('/#/agents')
-  await expect(page.getByRole('button', { name: 'Open settings' }).first()).toBeVisible()
+  await expect(page.locator('[data-user-menu-trigger]').first()).toBeVisible()
   await expect(nav(page)).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toHaveCount(0)
   await ctx.close()

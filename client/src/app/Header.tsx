@@ -98,9 +98,6 @@ export default function Header({ cfg, s, layout, onOpenMenu, title, crumbs, pane
             <PanelRight />
           </button>
         )}
-        <button type="button" onClick={() => cfg.openSettings()} className={ghostBtn} aria-label={t('settings.title')} title={t('settings.title')}>
-          <Icon.Settings size={19} />
-        </button>
       </div>
     </header>
   )
