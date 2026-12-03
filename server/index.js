@@ -38,6 +38,7 @@ import registerAgentRoutes from './routes/agents.js'
 import registerAdminAgentRoutes from './routes/adminAgents.js'
 import registerMcpAppsRoutes from './routes/mcpApps.js'
 import registerEgressRoutes from './routes/egress.ts'
+import registerModelRoutingRoutes from './routes/modelRouting.ts'
 import registerShareRoutes from './routes/shares.ts'
 import registerArtifactRoutes from './routes/artifacts.ts'
 import registerAdminShareRoutes from './routes/adminShares.ts'
@@ -100,6 +101,7 @@ const routes = [
   registerAdminAgentRoutes,
   registerMcpAppsRoutes,
   registerEgressRoutes,
+  registerModelRoutingRoutes,
   registerShareRoutes,
   registerArtifactRoutes,
   registerAdminShareRoutes,

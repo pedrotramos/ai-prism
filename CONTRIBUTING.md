@@ -256,7 +256,7 @@ Everything below runs **offline, without a workspace**. CI runs the same checks
 npm run local:up        # Postgres 17 + pgvector on 127.0.0.1:55432 (once)
 npm test                # discovers and runs everything; prints files, totals and skips
 node tests/run.mjs --list                                          # only list the files
-node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # same as CI: fails on any skip except '[infra-skip:' ones (warnings)
+node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=20 --expect server/rls.test.js=17   # same as CI: fails on any skip except '[infra-skip:' ones (warnings)
 ```
 
 Always use `npm test` (or `node tests/run.mjs`), not a bare `node --test`. With no file

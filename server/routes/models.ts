@@ -24,7 +24,9 @@ import { webSearchEngine } from '../webSearchEngine.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../mcpWarm.ts'
 import { deriveModality, buildUserModels, listChatEndpoints, buildAdminCatalog, buildUserImageModels, recommendedModelIds, staleSeededPriceIds, fetchListRatesDetailed, listRateServiceName } from '../serving.ts'
 import { appServiceToken } from '../db/pool.ts'
-import { getUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
+import { getUserModels as realGetUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
+import { getRoutingPolicy as realGetRoutingPolicy } from '../db/modelRouting.ts'
+import { DEFAULT_ROUTING_POLICY, resolveTiers, routingAvailable } from '../modelRoutingPolicy.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
@@ -42,6 +44,10 @@ interface ModelRouteDeps {
   fetchRates?: typeof fetchListRatesDetailed
   removeModelOverride?: typeof db_removeModelOverride
   restoreModelOverride?: typeof db_restoreModelOverride
+  /** the enabled chat models and the org routing policy behind `routing` (tests inject; production reads the cached ones) */
+  getUserModels?: typeof realGetUserModels
+  getRoutingPolicy?: typeof realGetRoutingPolicy
+  env?: Record<string, string | undefined>
 }
 
 interface AdminCatalogRow {
@@ -66,6 +72,9 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     fetchRates = fetchListRatesDetailed,
     removeModelOverride = db_removeModelOverride,
     restoreModelOverride = db_restoreModelOverride,
+    getUserModels = realGetUserModels,
+    getRoutingPolicy = realGetRoutingPolicy,
+    env = process.env,
   } = deps
   // READ-ONLY catalog for the rates suggestions: no seeding, no price reconcile, no audit row.
   // Stale seeded prices are blanked in memory only, like reconcileSeededPrices would persist.
@@ -87,10 +96,13 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
     // file picker doesn't invite an upload the workspace can't process. The two
     // lists are kept separate on the wire so the client can label media distinctly.
     const mediaExtensions = transcriptionEnabled() ? MEDIA_EXTENSIONS : []
+    // smart routing (routing T2): the picker offers Auto only when `available`. A policy that cannot be read is "not available".
+    const policy = await getRoutingPolicy(authed(req).email, authed(req).token).catch(() => DEFAULT_ROUTING_POLICY)
     res.json({
       models,
       supported_extensions: SUPPORTED_EXTENSIONS,
       media_extensions: mediaExtensions,
+      routing: { available: routingAvailable(policy, models, env), tiers: resolveTiers(policy, models) },
     })
   })
 
