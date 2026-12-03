@@ -106,7 +106,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r)
     assert.equal(before.nullable, 'NO')
-    await migrateUp(c, { log: quiet })
+    await migrateUp(c, { dir: upTo(THIS), log: quiet }) // this file proves 0031; a newer migration is proved by its own test
     const up = await level(c)
     assert.equal(up.nullable, 'YES', 'expires_at may be NULL')
     assert.deepEqual(up.policies, before.policies, 'no policy is added or dropped')
@@ -129,7 +129,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     // a NULL row, then down: it gets a finite expiry and NOT NULL is back
     await c.query(`INSERT INTO chat_sessions (id, user_email, title, model) VALUES (910001, 'o@x.invalid', 't', 'm')`)
     await c.query(`INSERT INTO shares (token, mode, kind, session_id, title, created_by, expires_at, snapshot) VALUES ('NEVERTOKEN000000000000', 'snapshot', 'chat', 910001, 't', 'o@x.invalid', NULL, '{"v":1,"messages":[],"artifacts":[],"images":[]}'::jsonb)`)
-    const d = await migrateDown(c, { to: PREV(), log: quiet })
+    const d = await migrateDown(c, { to: PREV(), dir: upTo(THIS), log: quiet })
     assert.deepEqual(d.reverted, [31])
     assert.deepEqual(await level(c), before, 'down: the schema as it was without 0031')
     const row = (await c.query(`SELECT expires_at > now() AS future FROM shares WHERE token = 'NEVERTOKEN000000000000'`)).rows[0]
@@ -139,7 +139,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0031_share_never_expires.down.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await level(c), before)
-    const u = await migrateUp(c, { log: quiet })
+    const u = await migrateUp(c, { dir: upTo(THIS), log: quiet })
     assert.deepEqual(u.applied, [31])
     assert.deepEqual(await level(c), up, 'up again: the identity')
   } finally {

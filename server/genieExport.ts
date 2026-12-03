@@ -396,7 +396,9 @@ export function createExportService(deps: ExportServiceDeps = {}) {
     }
   }
 
-  const activeFor = (email: string) => [...registry.values()].filter((e) => e.email === email && (e.state === 'running' || e.streaming)).length
+  // starts that passed the cap check and are still waiting for the workspace: counted too, so two at once cannot both slip under it
+  const starting = new Map<string, number>()
+  const activeFor = (email: string) => [...registry.values()].filter((e) => e.email === email && (e.state === 'running' || e.streaming)).length + (starting.get(email) || 0)
 
   return {
     registry,
@@ -418,20 +420,27 @@ export function createExportService(deps: ExportServiceDeps = {}) {
         byte_limit: exportMaxBytes(env),
         query_tags: queryTagsFor(),
       }
+      const startedAt = now() // the user's clock starts when she clicked, not when the warehouse answered
+      starting.set(email, (starting.get(email) || 0) + 1)
       let r: globalThis.Response
+      let j: StatementJson
       try {
-        r = await ws(token, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) })
-      } catch {
-        throw new GenieExportError('failed', 502)
+        try {
+          r = await ws(token, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) })
+        } catch {
+          throw new GenieExportError('failed', 502)
+        }
+        j = (await r.json().catch(() => ({}))) as StatementJson
+      } finally {
+        starting.set(email, (starting.get(email) || 1) - 1)
       }
-      const j = (await r.json().catch(() => ({}))) as StatementJson
       if (!r.ok) throw failure(j, r.status)
       const state = j.status?.state
       if (state === 'FAILED' || state === 'CANCELED' || state === 'CLOSED') throw failure(j, 200)
 
       const entry: Entry = {
         id: randomBytes(16).toString('hex'), email, token, kind: ref.kind, title, statementId: String(j.statement_id || ''),
-        state: 'running', startedAt: now(), expiresAt: now() + ttlMs, columns: ref.columns, totalChunks: 0, streaming: false, cancelled: false, ac: new AbortController(),
+        state: 'running', startedAt, expiresAt: startedAt + ttlMs, columns: ref.columns, totalChunks: 0, streaming: false, cancelled: false, ac: new AbortController(),
       }
       if (!entry.statementId) throw new GenieExportError('failed', 502)
       registry.set(entry.id, entry)
