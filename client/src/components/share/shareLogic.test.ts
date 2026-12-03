@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ackKeys, authorCount, createBody, DEFAULT_EXPIRY, EXPIRY_PRESETS, liveState, needsAck, parseRecipientInput, previewUrl, retryAfterSeconds, rowActions, shareErrorKey, showsRoster, shareLink, SHARE_ERROR_CODES,
+  ackKeys, authorCount, createBody, createBodyLive, customExpiryError, DEFAULT_EXPIRY, expiresInOf, expiryOptions, EXPIRY_PRESETS, neverExpires, liveState, needsAck, parseRecipientInput, previewUrl, retryAfterSeconds, rowActions, shareErrorKey, showsRoster, shareLink, SHARE_ERROR_CODES,
 } from './shareLogic.ts'
 
 const chat = { kind: 'chat', sessionId: '42' } as const
@@ -42,9 +42,9 @@ test('the author count only counts past one', () => {
 })
 
 test('create body: snapshot, no role on recipients, the acknowledged keys', () => {
-  const body = createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], days: 30, ack: ['genie:Sales'] })
-  assert.deepEqual(body, { mode: 'snapshot', kind: 'chat', sessionId: '42', recipients: [{ kind: 'user', principal: 'a@x.com' }], expiresInDays: 30, acknowledgedSources: ['genie:Sales'] })
-  const art = createBody({ source: deck, recipients: [{ kind: 'group', principal: 'g' }], days: 7, ack: [] })
+  const body = createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], expiry: { kind: 'preset', days: 30 }, ack: ['genie:Sales'] })
+  assert.deepEqual(body, { mode: 'snapshot', kind: 'chat', sessionId: '42', recipients: [{ kind: 'user', principal: 'a@x.com' }], expiresIn: { value: 30, unit: 'days' }, acknowledgedSources: ['genie:Sales'] })
+  const art = createBody({ source: deck, recipients: [{ kind: 'group', principal: 'g' }], expiry: { kind: 'preset', days: 7 }, ack: [] })
   assert.deepEqual(art.artifact, { kind: 'deck', id: '7' })
   assert.equal(art.kind, 'artifact')
   assert.ok(!('role' in (art.recipients as object[])[0]!))
@@ -142,4 +142,46 @@ test('SH8 the Genie seed chip names the size and the source, and is absent when 
   assert.deepEqual(seedChip({ contextSeed: 'abc', contextSeedChars: 1200, contextSeedSource: 'compaction' }), { chars: 1200, source: 'compaction' })
   assert.deepEqual(seedChip({ contextSeed: 'abcd' }), { chars: 4, source: null })
   assert.deepEqual(seedChip({ contextSeed: 'abc', contextSeedChars: 5, contextSeedSource: 'weird' }), { chars: 5, source: null })
+})
+
+test('expiresInOf: a preset is days, a custom is its own value and unit, never is null (the API meaning of "no expiry")', () => {
+  assert.deepEqual(expiresInOf({ kind: 'preset', days: 7 }), { value: 7, unit: 'days' })
+  assert.deepEqual(expiresInOf({ kind: 'custom', value: 8, unit: 'hours' }), { value: 8, unit: 'hours' })
+  assert.equal(expiresInOf({ kind: 'never' }), null)
+})
+
+test('create bodies carry expiresIn: a custom 8 hours, and null for never (live too)', () => {
+  const custom = createBody({ source: chat, recipients: [], expiry: { kind: 'custom', value: 8, unit: 'hours' }, ack: [] })
+  assert.deepEqual(custom.expiresIn, { value: 8, unit: 'hours' })
+  assert.ok(!('expiresInDays' in custom))
+  const never = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com', role: 'edit' }], expiry: { kind: 'never' }, ack: [] })
+  assert.ok('expiresIn' in never && never.expiresIn === null)
+  assert.equal(never.mode, 'live')
+})
+
+test('customExpiryError: whole numbers from 1 up to the admin maximum, in hours or days', () => {
+  assert.equal(customExpiryError(8, 'hours', 90), null)
+  assert.equal(customExpiryError(45, 'days', 90), null)
+  assert.equal(customExpiryError(90, 'days', 90), null)
+  assert.equal(customExpiryError(2160, 'hours', 90), null)
+  assert.equal(customExpiryError(91, 'days', 90), 'too_long')
+  assert.equal(customExpiryError(2161, 'hours', 90), 'too_long')
+  for (const v of [0, -1, 1.5, NaN]) assert.equal(customExpiryError(v, 'hours', 90), 'invalid', String(v))
+})
+
+test('expiryOptions: the presets within the admin maximum, "never" only while the policy allows it (a preview without a policy fails closed)', () => {
+  assert.deepEqual(expiryOptions({ maxExpiryDays: 90, allowNeverExpire: true }), { presets: [7, 30, 90], never: true, maxDays: 90 })
+  assert.deepEqual(expiryOptions({ maxExpiryDays: 30, allowNeverExpire: false }), { presets: [7, 30], never: false, maxDays: 30 })
+  assert.deepEqual(expiryOptions({ maxExpiryDays: 5 }), { presets: [5], never: false, maxDays: 5 })
+  assert.deepEqual(expiryOptions(undefined), { presets: [7, 30, 90], never: false, maxDays: 90 })
+})
+
+test('neverExpires: a share with no expiry date', () => {
+  assert.equal(neverExpires({ expiresAt: null }), true)
+  assert.equal(neverExpires({ expiresAt: '2026-01-01T00:00:00Z' }), false)
+})
+
+test('the never-expire refusal has its own catalog key', () => {
+  assert.ok(SHARE_ERROR_CODES.includes('never_expire_disabled'))
+  assert.equal(shareErrorKey({ status: 400, code: 'never_expire_disabled' }), 'share.error.never_expire_disabled')
 })

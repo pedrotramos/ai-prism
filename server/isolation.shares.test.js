@@ -164,7 +164,7 @@ async function seedShare({ mode = 'live', chat, artifact = null, recipients = []
     (
       await q(
         `INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, revoked_at, snapshot)
-         VALUES ($1, $2, $3, $4, $5, $6, 't', $7, now() + $8::interval, $9, $10::jsonb) RETURNING id`,
+         VALUES ($1, $2, $3, $4, $5, $6, 't', $7, CASE WHEN $8::text IS NULL THEN NULL ELSE now() + $8::interval END, $9, $10::jsonb) RETURNING id`,
         [t, mode, artifact ? 'artifact' : 'chat', chat.s, artifact?.[0] ?? null, artifact?.[1] ?? null, by, expires, revoked ? new Date() : null, snapshot]
       )
     )[0].id
@@ -653,4 +653,48 @@ test('the live set functions are computed once per statement, whatever the numbe
   const many = await calls(60)
   assert.deepEqual(few, { set: 1, rank: 0 }, 'the set function ran once for the statement and no per-row rank call')
   assert.deepEqual(many, few, 'the same calls at 5 and at 60 messages')
+})
+
+// ---- never expires (w1-share, migration 0031: expires_at NULL) -------------------------
+
+test('a share with expires_at NULL never expires: its recipient reads it and the chat, a non-recipient nothing, a revoked one is dead, retention keeps it', { skip: SKIP }, async () => {
+  const chat = await seedChat(OWNER, null, 'never')
+  const live = await seedShare({ chat, expires: null, recipients: [['user', EDITOR, 'edit'], ['group', GROUP, 'view']] })
+  const snap = await seedShare({ mode: 'snapshot', chat, expires: null, recipients: [['user', VIEWER, 'view']] })
+  const dead = await seedShare({ chat: await seedChat(OWNER, null, 'never revoked'), expires: null, revoked: true, recipients: [['user', EDITOR, 'manage']] })
+  await asIdentity(EDITOR, async (c) => {
+    assert.equal(await count(c, `SELECT 1 FROM shares WHERE id = $1`, [live.id]), 1)
+    assert.deepEqual(await visibleOf(c, chat), LIVE_READ, 'a live NULL-expiry share opens the chat')
+    assert.equal(await count(c, `SELECT 1 FROM shares WHERE id = $1`, [dead.id]), 0, 'revoked: dead whatever its expiry')
+  })
+  await asIdentity(GROUPIE, async (c) => assert.deepEqual(await visibleOf(c, chat), LIVE_READ), { groups: [GROUP] })
+  await asIdentity(VIEWER, async (c) => {
+    assert.equal(await count(c, `SELECT 1 FROM shares WHERE id = $1`, [snap.id]), 1)
+    assert.deepEqual(await visibleOf(c, chat), NONE, 'a snapshot opens the share row only')
+  })
+  await asIdentity(STRANGER, async (c) => {
+    for (const s of [live, snap, dead]) assert.equal(await count(c, `SELECT 1 FROM shares WHERE id = $1`, [s.id]), 0)
+    assert.deepEqual(await visibleOf(c, chat), NONE)
+  })
+  await asIdentity(OWNER, async (c) => {
+    for (const s of [live, snap, dead]) assert.equal(await count(c, `SELECT 1 FROM shares WHERE id = $1`, [s.id]), 1)
+  })
+  // a live NULL-expiry share keeps a chat out of a project, like any live share (F2 trigger)
+  await asIdentity(OWNER, async (c) => {
+    const p = String((await c.query(`INSERT INTO projects (name, created_by) VALUES ('Pn', $1) RETURNING id`, [OWNER])).rows[0].id)
+    await assert.rejects(c.query(`UPDATE chat_sessions SET project_id = $1 WHERE id = $2`, [p, chat.s]), /live_shared|live share/)
+  })
+  // the retention sweep never takes a share that has no expiry and is not revoked
+  await app.query('BEGIN')
+  try {
+    await app.query(`SELECT set_config('app.user_email', '', true), set_config('app.maintenance', 'on', true)`)
+    assert.equal((await app.query(`DELETE FROM shares WHERE id = ANY($1)`, [[live.id, snap.id]])).rowCount, 0)
+  } finally {
+    await app.query('ROLLBACK')
+  }
+  // the creator may set an expiry on it and clear it again
+  await asIdentity(OWNER, async (c) => {
+    assert.equal((await c.query(`UPDATE shares SET expires_at = now() + interval '1 hour' WHERE id = $1`, [live.id])).rowCount, 1)
+    assert.equal((await c.query(`UPDATE shares SET expires_at = NULL WHERE id = $1`, [live.id])).rowCount, 1)
+  })
 })
