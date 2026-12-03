@@ -435,7 +435,7 @@ export async function attachSession(userEmail: Ident, userToken: Ident, projectI
     const personal = await c.query(`SELECT 1 FROM chat_sessions WHERE id = $1 AND user_email = $2 AND project_id IS NULL FOR UPDATE`, [sessionId, userEmail])
     if (!personal.rows.length) return refuse(404, 'session_not_found')
     // F2 (SH7): a chat with a valid live share stays out of projects: moving it would cut its recipients off. Revoke the share first.
-    const liveShared = await c.query(`SELECT 1 FROM shares WHERE session_id = $1 AND mode = 'live' AND revoked_at IS NULL AND expires_at > now() LIMIT 1`, [sessionId])
+    const liveShared = await c.query(`SELECT 1 FROM shares WHERE session_id = $1 AND mode = 'live' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) LIMIT 1`, [sessionId])
     if (liveShared.rows.length) return refuse(409, 'live_shared')
     const sources = (await sessionDataSources(c, userEmail, sessionId)) || []
     const obo = sources.filter((d) => d.obo)

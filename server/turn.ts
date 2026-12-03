@@ -5,6 +5,7 @@
 // artifact persistence. Per-turn post-processing must run on all three routes:
 // it lives once in prepareTurn/finishTurn, and a per-session lock
 // (server/turnLock.js) lets only one turn run per session at a time.
+import { provisionalTitle } from './provisionalTitle.ts'
 import {
   createSession,
   getSession,
@@ -23,7 +24,7 @@ import {
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
 import { routeIntent } from './intentRouter.ts'
-import { modelById, streamChat, generateTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
+import { modelById, streamChat, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
@@ -1912,7 +1913,7 @@ export default function registerTurnRoutes(app: Loose) {
           sessionId = await createSession(
             req.email,
             req.token,
-            'Nova conversa',
+            provisionalTitle(prompt, attachNames), // the sidebar entry's title until generateTitle() replaces it
             model,
             systemPrompt,
             enabledToolRefs,
@@ -1953,7 +1954,8 @@ export default function registerTurnRoutes(app: Loose) {
       if (!wrote.committed || cancel.gone) return
 
       // request_id: the x-request-id of this response, to find the turn's logs and trace
-      send({ type: 'meta', sessionId: String(sessionId), isNew, request_id: String(req.id || '') })
+      // title: a new chat's provisional one, so the client lists it before the first token
+      send({ type: 'meta', sessionId: String(sessionId), isNew, ...(isNew ? { title: provisionalTitle(prompt, attachNames) } : {}), request_id: String(req.id || '') })
 
       // now resolve everything needed to build the conversation, concurrently:
       // the just-written history plus the chart candidates started above
@@ -2014,9 +2016,14 @@ export default function registerTurnRoutes(app: Loose) {
       const msgIndexTask = isEphemeral ? null : indexSessionMessages(req, sessionId, { signal }).catch(quiet('message embedding index failed'))
       const titleTask: Loose = (async () => {
         if (isNew) {
-          const title = await generateTitle(req.token, prompt || attachNames.join(', '), result.answer, { signal })
-          await cancel.guard(() => updateSession(req.email, req.token, sessionId, { title }))
-          send({ type: 'title', title, sessionId: String(sessionId) })
+          const title = await generateAiTitle(req.token, prompt || attachNames.join(', '), result.answer, { signal })
+          if (title) {
+            await cancel.guard(() => updateSession(req.email, req.token, sessionId, { title }))
+            send({ type: 'title', title, sessionId: String(sessionId) })
+          } else {
+            // no AI title: the persisted provisional title stays; only bump the session
+            await cancel.guard(() => updateSession(req.email, req.token, sessionId, {}))
+          }
         } else {
           await cancel.guard(() => updateSession(req.email, req.token, sessionId, {}))
         }

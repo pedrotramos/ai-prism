@@ -5,8 +5,9 @@ import { shortMessageDate } from '../../lib/date.ts'
 import { ConfirmDialog, ghostBtn, iconBtn, inputCls, selectCls } from '../projects/ui.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
 import type { RecipientRow } from './shareApi.ts'
-import { DEFAULT_EXPIRY, EXPIRY_PRESETS, allowedRoles, parseRecipientInput, rowActions, shareErrorKey, showsRoster } from './shareLogic.ts'
-import type { ArtifactKind, LiveRole, ShareSummary, Source } from './shareLogic.ts'
+import ExpiryPicker, { expiryError } from './ExpiryPicker.tsx'
+import { DEFAULT_EXPIRY_CHOICE, allowedRoles, expiresInOf, neverExpires, parseRecipientInput, rowActions, shareErrorKey, showsRoster } from './shareLogic.ts'
+import type { ArtifactKind, ExpiryChoice, LiveRole, Preview, ShareSummary, Source } from './shareLogic.ts'
 import { useCopyLink } from './useCopyLink.ts'
 
 // The manage view (design section 2): one row per share with its mode, dates and people; expanding shows who has access. Only the owner
@@ -32,6 +33,8 @@ export default function ManageSharesPanel({ source, sourceKind, received = false
   const { t } = useI18n()
   const [rows, setRows] = useState<ShareSummary[] | null>(null)
   const [maxRole, setMaxRole] = useState<LiveRole | undefined>(undefined)
+  // the expiry limits of the admin policy (from the preview; a list without a source has none: "never" stays hidden, the server decides)
+  const [policy, setPolicy] = useState<Preview['policy']>(undefined)
   const [error, setError] = useState<ShareApiError | null>(null)
   const { copied, copy } = useCopyLink()
   const load = useCallback(async () => {
@@ -43,6 +46,7 @@ export default function ManageSharesPanel({ source, sourceKind, received = false
       } else if (source) {
         const p = await shareApi.preview(source)
         setMaxRole(p.policy?.maxRole)
+        setPolicy(p.policy)
         setRows(p.existingShares ?? [])
       } else {
         setRows((await shareApi.listOut(sourceKind)).items)
@@ -76,6 +80,7 @@ export default function ManageSharesPanel({ source, sourceKind, received = false
               key={r.token}
               row={r}
               maxRole={maxRole}
+              policy={policy}
               artifactKind={r.artifact?.kind ?? null}
               startOpen={r.token === openToken || received}
               onCopy={() => void copy(r.token)}
@@ -95,6 +100,7 @@ export default function ManageSharesPanel({ source, sourceKind, received = false
 interface RowProps {
   row: ShareSummary
   maxRole: LiveRole | undefined
+  policy: Preview['policy']
   artifactKind: ArtifactKind | null
   startOpen: boolean
   onCopy: () => void
@@ -102,7 +108,7 @@ interface RowProps {
   onChanged: (patch: Partial<ShareSummary>) => void
 }
 
-function ShareRow({ row, maxRole, artifactKind, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
+function ShareRow({ row, maxRole, policy, artifactKind, startOpen, onCopy, onRevoked, onChanged }: RowProps) {
   const { t, locale } = useI18n()
   const can = rowActions(row)
   const roster = showsRoster(row)
@@ -115,7 +121,7 @@ function ShareRow({ row, maxRole, artifactKind, startOpen, onCopy, onRevoked, on
   const [people, setPeople] = useState<RecipientRow[] | null>(null)
   const [error, setError] = useState<ShareApiError | null>(null)
   const [text, setText] = useState('')
-  const [days, setDays] = useState<number>(DEFAULT_EXPIRY)
+  const [expiry, setExpiryChoice] = useState<ExpiryChoice>(DEFAULT_EXPIRY_CHOICE)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const addId = useId()
@@ -163,7 +169,7 @@ function ShareRow({ row, maxRole, artifactKind, startOpen, onCopy, onRevoked, on
     })
   const setExpiry = () =>
     void run(async () => {
-      const out = await shareApi.setExpiry(row.token, days)
+      const out = await shareApi.setExpiry(row.token, expiresInOf(expiry))
       onChanged({ expiresAt: out.expiresAt })
     })
   const revoke = async () => {
@@ -180,18 +186,20 @@ function ShareRow({ row, maxRole, artifactKind, startOpen, onCopy, onRevoked, on
     }
   }
 
-  const expired = new Date(row.expiresAt).getTime() <= Date.now()
+  const never = neverExpires(row)
+  const expired = !never && new Date(row.expiresAt as string).getTime() <= Date.now()
   return (
     <li className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-2">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <div className="min-w-0 flex-1">
           <p className="text-body font-semibold text-[var(--text)] break-words">{row.title}</p>
           <p className="text-label text-[var(--muted)]">
-            {t('share.manage.meta', { created: shortMessageDate(row.createdAt, locale), expires: shortMessageDate(row.expiresAt, locale) })}
+            {never ? t('share.manage.metaNever', { created: shortMessageDate(row.createdAt, locale) }) : t('share.manage.meta', { created: shortMessageDate(row.createdAt, locale), expires: shortMessageDate(row.expiresAt as string, locale) })}
             {roster && ` · ${t(row.recipients === 1 ? 'share.manage.people.one' : 'share.manage.people.other', { n: row.recipients })}`}
           </p>
         </div>
         <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(`share.mode.${row.mode}`)}</span>
+        {never && !row.revokedAt && <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('share.manage.neverExpires')}</span>}
         {expired && <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('share.manage.expired')}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -265,14 +273,8 @@ function ShareRow({ row, maxRole, artifactKind, startOpen, onCopy, onRevoked, on
           {can.expiry && (
             <div className="flex flex-wrap items-center gap-2">
               <label htmlFor={expId} className="text-label text-[var(--muted)]">{t('share.expiry.label')}</label>
-              <select id={expId} value={days} onChange={(e) => setDays(Number(e.target.value))} className={selectCls}>
-                {EXPIRY_PRESETS.map((d) => (
-                  <option key={d} value={d}>
-                    {t('share.expiry.days', { n: d })}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className={ghostBtn} onClick={setExpiry} disabled={busy}>
+              <ExpiryPicker id={expId} value={expiry} onChange={setExpiryChoice} policy={policy} />
+              <button type="button" className={ghostBtn} onClick={setExpiry} disabled={busy || expiryError(expiry, policy) !== null}>
                 {t('share.manage.expiry')}
               </button>
             </div>

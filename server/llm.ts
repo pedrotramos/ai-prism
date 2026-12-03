@@ -922,7 +922,9 @@ export function sanitizeTitle(raw: string): string {
 
 // `signal` (the turn's): a client that leaves during the tail aborts the request;
 // the fallback title is then returned and the caller writes nothing.
-export async function generateTitle(token: string, firstUserMessage: string, assistantAnswer = '', { signal }: { signal?: AbortSignal } = {}): Promise<string> {
+// Returns null when the model gave no usable title (gateway error, empty or letterless reply): the turn then
+// keeps the chat's persisted provisional title instead of overwriting it with a heuristic one.
+export async function generateAiTitle(token: string, firstUserMessage: string, assistantAnswer = '', { signal }: { signal?: AbortSignal } = {}): Promise<string | null> {
   const snippet = (firstUserMessage || '').slice(0, 1500)
   const answerSnippet = (assistantAnswer || '').slice(0, 800)
   try {
@@ -954,8 +956,15 @@ export async function generateTitle(token: string, firstUserMessage: string, ass
     // a model reply with no letter (a stray digit, a bare symbol) is not a title
     if (clean && /\p{L}/u.test(clean)) return clean
   } catch {
-    // fall through to heuristic
+    // no title
   }
+  return null
+}
+
+export async function generateTitle(token: string, firstUserMessage: string, assistantAnswer = '', { signal }: { signal?: AbortSignal } = {}): Promise<string> {
+  const ai = await generateAiTitle(token, firstUserMessage, assistantAnswer, { signal })
+  if (ai) return ai
+  const snippet = (firstUserMessage || '').slice(0, 1500)
   const fallback = snippet.replace(/\s+/g, ' ').trim().slice(0, 40)
   return sanitizeTitle(fallback) || 'Nova conversa'
 }

@@ -117,7 +117,7 @@ export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts,
       <div className="w-full max-w-3xl mx-auto px-4 md:px-8 py-6 md:py-8 space-y-5">
         <div className="space-y-1">
           <h1 id={titleId} tabIndex={-1} className="text-heading font-bold text-[var(--text)] break-words">{share.title}</h1>
-          <p className="text-label text-[var(--muted)]">{t('share.shared.banner', { name: who(share.owner), when: shortMessageDate(share.expiresAt, locale) })}</p>
+          <p className="text-label text-[var(--muted)]">{share.expiresAt ? t('share.shared.banner', { name: who(share.owner), when: shortMessageDate(share.expiresAt, locale) }) : t('share.shared.bannerNever', { name: who(share.owner) })}</p>
           <p className="text-label text-[var(--muted)]">{t('share.shared.viewOnly')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
