@@ -732,7 +732,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd,
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd, m.model_route,
             s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
@@ -792,6 +792,8 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     reasoning: x.reasoning || null,
     sources: x.sources || null,
     uc_skills: x.uc_skills || null,
+    // the smart-routing record of the answer (0037); null for a message without one
+    model_route: x.model_route || null,
     sent_by: x.sent_by ?? null,
     // what the ledger priced this answer at (NUMERIC arrives as a string); null = no stored figure (older message, unpriced model)
     cost_usd: x.cost_usd != null ? Number(x.cost_usd) : null,
