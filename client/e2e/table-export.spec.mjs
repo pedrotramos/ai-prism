@@ -20,8 +20,8 @@ const BLOCKS = [
   { type: 'chart', chartType: 'pivot', title: 'Receita por região e canal', rowLabel: 'Região', colLabel: 'Canal', valueLabel: 'Receita', series: PIVOT },
 ]
 
-async function open(browser) {
-  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+async function open(browser, locale = 'en-US') {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false, locale })
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -60,7 +60,7 @@ test('every table has keyboard-reachable CSV and Excel buttons', async ({ browse
   await ctx.close()
 })
 
-test('markdown table: CSV is RFC 4180 with BOM, Excel has numeric cells', async ({ browser }) => {
+test('markdown table (en UI): comma CSV with BOM, Excel has numeric cells', async ({ browser }) => {
   const { ctx, page, errors } = await open(browser)
   const g = page.locator('.prose-chat [data-table-export]').first()
   const csv = await download(page, g.getByRole('button', { name: 'CSV' }))
@@ -82,6 +82,19 @@ test('markdown table: CSV is RFC 4180 with BOM, Excel has numeric cells', async 
   expect(ws.getCell('D2').value).toBeInstanceOf(Date)
   expect(ws.getCell('D3').value).toBe('05/03/2024')
   expect(ws.getCell('B3').value).toBe(-7)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('markdown table (pt-BR UI): semicolon CSV opens in Excel by double-click', async ({ browser }) => {
+  const { ctx, page, errors } = await open(browser, 'pt-BR')
+  const g = page.locator('.prose-chat [data-table-export]').first()
+  await expect(g).toHaveAttribute('aria-label', 'Exportar tabela')
+  const csv = await download(page, g.getByRole('button', { name: 'CSV' }))
+  expect([...csv.buf.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+  const text = csv.buf.toString('utf8').slice(1)
+  expect(text).toBe('Produto;Receita;Margem;Dia\r\n"Café, ""premium""";R$ 1.234,56;12,5%;2024-03-05\r\n' + 'Chá;-7;3%;05/03/2024\r\n')
+  expect(text).not.toMatch(/sep=/)
   expect(errors).toEqual([])
   await ctx.close()
 })

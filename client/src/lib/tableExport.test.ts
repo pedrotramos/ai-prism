@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ExcelJS from 'exceljs'
-import { parseCell, toCsv, exportFileName, buildXlsx, CSV_BOM } from './tableExport.ts'
+import { parseCell, toCsv, csvDelimiter, exportFileName, buildXlsx, CSV_BOM } from './tableExport.ts'
 
 const num = (s: string, locale = 'pt') => {
   const c = parseCell(s, locale)
@@ -49,18 +49,28 @@ test('parseCell: ISO dates become dates, other dates stay text', () => {
   assert.equal(parseCell('05/03/2024', 'pt').kind, 'text')
 })
 
-test('toCsv: RFC 4180 quoting, CRLF, BOM', () => {
-  const csv = toCsv(['Nome', 'Nota, final'], [['Ana "A"', '1,5'], ['linha\nquebrada', ''], ['plain', 'x']])
-  assert.equal(CSV_BOM, '﻿')
-  assert.ok(csv.startsWith('﻿'))
-  assert.equal(
-    csv.slice(1),
-    'Nome,"Nota, final"\r\n"Ana ""A""","1,5"\r\n"linha\nquebrada",\r\nplain,x\r\n',
-  )
+test('csvDelimiter: ";" for pt and es, "," for en', () => {
+  assert.equal(csvDelimiter('pt'), ';')
+  assert.equal(csvDelimiter('es'), ';')
+  assert.equal(csvDelimiter('en'), ',')
+})
+
+test('toCsv (en): comma delimiter, RFC 4180 quoting, CRLF, BOM', () => {
+  const csv = toCsv(['Nome', 'Nota, final'], [['Ana "A"', '1,5'], ['linha\nquebrada', ''], ['plain', 'x;y']], { locale: 'en' })
+  assert.equal(CSV_BOM, '\uFEFF')
+  assert.ok(csv.startsWith('\uFEFF'))
+  assert.equal(csv.slice(1), 'Nome,"Nota, final"\r\n"Ana ""A""","1,5"\r\n"linha\nquebrada",\r\nplain,x;y\r\n')
+})
+
+test('toCsv (pt): semicolon delimiter, numbers as displayed, no sep= line', () => {
+  const csv = toCsv(['Produto', 'Receita; total'], [['Café "A"', 'R$ 1.234,56'], ['a;b', '12,5%'], ['x', '1,5']], { locale: 'pt' })
+  assert.equal(csv.slice(1), 'Produto;"Receita; total"\r\n"Café ""A""";R$ 1.234,56\r\n"a;b";12,5%\r\nx;1,5\r\n')
+  assert.ok(!/sep=/.test(csv))
+  assert.equal(toCsv(['a'], [['1,5']], { locale: 'es' }).slice(1), 'a\r\n1,5\r\n')
 })
 
 test('toCsv: neutralises spreadsheet formulas but keeps negative numbers', () => {
-  const csv = toCsv(['a'], [['=SUM(A1)'], ['@x'], ['-12,5'], ['-cmd|calc']])
+  const csv = toCsv(['a'], [['=SUM(A1)'], ['@x'], ['-12,5'], ['-cmd|calc']], { locale: 'en' })
   const lines = csv.slice(1).split('\r\n')
   assert.equal(lines[1], "'=SUM(A1)")
   assert.equal(lines[2], "'@x")

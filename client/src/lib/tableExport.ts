@@ -112,17 +112,24 @@ export function parseCell(raw: string, locale: TableLocale = 'pt'): ParsedCell {
   return grouped ? { kind: 'number', value, numFmt: grouped } : { kind: 'number', value }
 }
 
-// RFC 4180: CRLF rows, a field with a comma, quote or line break is quoted with
-// "" doubling. A text cell that a spreadsheet would run as a formula (= @, or a
+// The CSV delimiter follows the UI locale so a double-click opens in Excel:
+// ";" for pt and es (their decimal separator is a comma), "," otherwise.
+export function csvDelimiter(locale: TableLocale = 'pt'): ';' | ',' {
+  return locale === 'pt' || locale === 'es' ? ';' : ','
+}
+
+// RFC 4180 (with the locale's delimiter): CRLF rows, a field with the delimiter,
+// a quote or a line break is quoted with "" doubling. Values stay as displayed. A text cell that a spreadsheet would run as a formula (= @, or a
 // +/- that is not a number) gets a leading apostrophe: the table is model output.
 export function toCsv(headers: string[], rows: string[][], opts: { locale?: TableLocale } = {}): string {
   const locale = opts.locale ?? 'pt'
+  const delim = csvDelimiter(locale)
   const field = (raw: string) => {
     let v = String(raw ?? '')
     if (/^[=@\t\r]/.test(v) || (/^[+\-−]/.test(v) && parseCell(v, locale).kind === 'text')) v = `'${v}`
-    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+    return v.includes(delim) || /["\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
   }
-  const line = (cells: string[]) => cells.map(field).join(',') + '\r\n'
+  const line = (cells: string[]) => cells.map(field).join(delim) + '\r\n'
   return CSV_BOM + line(headers) + rows.map(line).join('')
 }
 
