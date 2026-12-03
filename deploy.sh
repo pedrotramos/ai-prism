@@ -319,7 +319,10 @@ bundle_summary() { # <extra bundle args...>
 wait_for_idle_deployment() {
   local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0 raw
   [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
-  [[ "$step" =~ ^[0-9]+$ ]] && [ "$step" -ge 1 ] || step=1 # never 0: the wait must advance
+  [[ "$step" =~ ^[0-9]+$ ]] || step=5 # not a number: the default
+  step=$((10#$step))
+  [ "$step" -ge 1 ] || step=1 # a number below 1 never advances the wait: clamp to 1
+  limit=$((10#$limit))
   while :; do
     raw=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null) || raw=""
     busy=$(printf '%s' "$raw" | python3 -c "
