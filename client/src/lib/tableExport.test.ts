@@ -85,7 +85,7 @@ test('buildXlsx: numbers are numeric cells, text stays text', async () => {
   await wb.xlsx.load(buf)
   const ws = wb.worksheets[0]!
   assert.equal(ws.name, 'Receita_ por_região_')
-  assert.deepEqual(ws.getRow(1).values, [undefined, 'Produto', 'Receita', 'Margem', 'Dia', 'Cod'])
+  assert.deepEqual((ws.getRow(1).values as unknown[]).slice(1), ['Produto', 'Receita', 'Margem', 'Dia', 'Cod'])
   const r2 = ws.getRow(2)
   assert.equal(r2.getCell(2).value, 1234.56)
   assert.equal(typeof r2.getCell(2).value, 'number')
