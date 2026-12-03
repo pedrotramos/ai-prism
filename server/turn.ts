@@ -24,7 +24,7 @@ import {
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
 import { routeIntent } from './intentRouter.ts'
-import { modelById, streamChat, generateTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
+import { modelById, streamChat, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
@@ -2016,9 +2016,14 @@ export default function registerTurnRoutes(app: Loose) {
       const msgIndexTask = isEphemeral ? null : indexSessionMessages(req, sessionId, { signal }).catch(quiet('message embedding index failed'))
       const titleTask: Loose = (async () => {
         if (isNew) {
-          const title = await generateTitle(req.token, prompt || attachNames.join(', '), result.answer, { signal })
-          await cancel.guard(() => updateSession(req.email, req.token, sessionId, { title }))
-          send({ type: 'title', title, sessionId: String(sessionId) })
+          const title = await generateAiTitle(req.token, prompt || attachNames.join(', '), result.answer, { signal })
+          if (title) {
+            await cancel.guard(() => updateSession(req.email, req.token, sessionId, { title }))
+            send({ type: 'title', title, sessionId: String(sessionId) })
+          } else {
+            // no AI title: the persisted provisional title stays; only bump the session
+            await cancel.guard(() => updateSession(req.email, req.token, sessionId, {}))
+          }
         } else {
           await cancel.guard(() => updateSession(req.email, req.token, sessionId, {}))
         }

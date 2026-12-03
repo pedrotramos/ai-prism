@@ -32,3 +32,23 @@ test('nothing to go on keeps the default title', () => {
   assert.equal(provisionalTitle('', []), 'Nova conversa')
   assert.equal(provisionalTitle(undefined, undefined), 'Nova conversa')
 })
+
+test('a cut never leaves an unpaired surrogate from an emoji', () => {
+  const t = provisionalTitle('a'.repeat(39) + '😀 beyond the limit', [])
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(t), 'no lone surrogate')
+  assert.ok(Array.from(t).length <= PROVISIONAL_TITLE_MAX + 1)
+  const t2 = provisionalTitle('😀'.repeat(60), [])
+  assert.equal(t2, '😀'.repeat(PROVISIONAL_TITLE_MAX) + '…')
+})
+
+test('leading markdown markers are stripped; URLs and RTL are untouched', () => {
+  assert.equal(provisionalTitle('# Resumo das vendas', []), 'Resumo das vendas')
+  assert.equal(provisionalTitle('**Resumo** das vendas', []), 'Resumo das vendas')
+  assert.equal(provisionalTitle('__Resumo__ das vendas', []), 'Resumo das vendas')
+  assert.equal(provisionalTitle('> citação importante', []), 'citação importante')
+  assert.equal(provisionalTitle('- primeiro item', []), 'primeiro item')
+  assert.equal(provisionalTitle('1. primeiro item', []), 'primeiro item')
+  assert.equal(provisionalTitle('```sql\nSELECT 1', []), 'SELECT 1')
+  assert.equal(provisionalTitle('https://example.com/a-b', []), 'https://example.com/a-b')
+  assert.equal(provisionalTitle('مرحبا بالعالم', []), 'مرحبا بالعالم')
+})
