@@ -20,9 +20,12 @@
 -- TRIGGERS (all pinned search_path)
 --   aipv_head_before  BEFORE INSERT OR UPDATE on the 3 heads: version_no rules (INSERT = 1; UPDATE stays or +1; a legacy 0 becomes 1 when its content is
 --                     unchanged, or 2), head_dirty, the phase, and the LOCK: while the lease is live a content or version write that is not the holder's
---                     raises 55006 (object_in_use) with the phase in DETAIL. The lock is armed by the transaction (`app.lease_gate = 'on'`, set by
---                     server/artifactLease.ts withLeaseWrite), so today's write paths, which do not set it, are unchanged until versioning-v2 routes them
---                     through withLeaseWrite. The holder is the transaction's `app.artifact_claim` equal to the live tweak_claim.
+--                     raises 55006 (object_in_use) with the phase in DETAIL. The lock is ON BY DEFAULT: a write path that forgot every helper is
+--                     refused too (a backstop must guard the path that forgot). The holder is exempt: the transaction's `app.artifact_claim` equal
+--                     to the live tweak_claim (server/artifactLease.ts withLeaseWrite, and the claim-fenced final write of the AI edits in db.ts).
+--                     V1-ONLY OPT-OUT: a transaction that sets `app.lease_gate = 'legacy'` (server/artifactLease.ts markLegacyWrite) skips the lock;
+--                     today's unclaimed manual save and autosave use it, so V1 changes no behaviour. versioning-v2 removes every caller and ships a
+--                     migration that drops the branch from this function: a setting that switches the lock off must not outlive its last caller.
 --   aipv_head_after   AFTER INSERT OR UPDATE, SECURITY DEFINER: INSERT writes v1 (sealed); a bump writes vN+1 (sealed, or OPEN while the lease phase is not
 --                     idle); the holder's later content writes AMEND the open row; the phase going back to idle SEALS it; an open row whose lease lapsed
 --                     is sealed review = 'incomplete' by the next write; a legacy row is sealed as v1 `legacy` first. The source comes from
@@ -42,7 +45,8 @@
 --   policy: rows go by cascade only.
 --   Every share validity check goes through aip_share_valid (via aip_my_share_ids), so w1-share's NULL "never expires" (0031) is inherited.
 --
--- Not here: aip_share_access() (the names of a share's grant, versioning-v5); the owner-run backfill (versioning-v7).
+-- aip_share_access(kind, mode, snapshot, role) names a share's grant in one place (design §4.5; item 28 and the API use it). IMMUTABLE, no table access.
+-- Not here: the owner-run backfill (versioning-v7).
 -- DDL only (after 0003 a migration never touches rows), idempotent (IF NOT EXISTS, CREATE OR REPLACE, drop + create). Down: 0036_artifact_versions.down.sql.
 
 -- ---- head columns ----------------------------------------------------------------------
@@ -132,8 +136,8 @@ BEGIN
   changed := (to_jsonb(OLD) ->> 'title') IS DISTINCT FROM (to_jsonb(NEW) ->> 'title')
           OR ai_prism.aipv_body(k, to_jsonb(OLD)) IS DISTINCT FROM ai_prism.aipv_body(k, to_jsonb(NEW));
 
-  -- the lock: a content or version write under a live lease that is not the holder's. Armed per transaction (see the header).
-  IF coalesce(current_setting('app.lease_gate', true), '') = 'on' AND live AND NOT holder
+  -- the lock: a content or version write under a live lease that is not the holder's. On by default; only the V1 legacy opt-out skips it (see the header).
+  IF coalesce(current_setting('app.lease_gate', true), '') <> 'legacy' AND live AND NOT holder
      AND (changed OR NEW.version_no IS DISTINCT FROM OLD.version_no) THEN
     RAISE EXCEPTION 'the artifact is being edited' USING ERRCODE = '55006', DETAIL = OLD.version_phase;
   END IF;
@@ -287,6 +291,24 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_my_shared_version_ids() RETURNS bigint[]
     SELECT coalesce(array_agg(DISTINCT sv.version_id ORDER BY sv.version_id), '{}'::bigint[])
       FROM ai_prism.share_versions sv
      WHERE sv.share_id = ANY (ai_prism.aip_my_share_ids())
+  $fn$;
+
+-- the name of a share's grant, from the columns of a share and the role of its recipient: chat_snapshot, chat_live_{view,edit,manage}, and for an artifact
+-- all_versions (live, view), edit / manage (live), versions (a snapshot whose manifest is v2: the list is in share_versions) and legacy_snapshot (a content
+-- copy, v1 or no manifest). NULL for anything that is not a grant. A snapshot recipient is always `view` (the role guard of 0027), so its role is not read.
+CREATE OR REPLACE FUNCTION ai_prism.aip_share_access(p_kind text, p_mode text, p_snapshot jsonb, p_role text) RETURNS text
+  LANGUAGE sql IMMUTABLE
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+    SELECT CASE
+      WHEN p_kind = 'chat' AND p_mode = 'snapshot' AND p_role IN ('view') THEN 'chat_snapshot'
+      WHEN p_kind = 'chat' AND p_mode = 'live' AND p_role IN ('view', 'edit', 'manage') THEN 'chat_live_' || p_role
+      WHEN p_kind = 'artifact' AND p_mode = 'live' AND p_role = 'view' THEN 'all_versions'
+      WHEN p_kind = 'artifact' AND p_mode = 'live' AND p_role IN ('edit', 'manage') THEN p_role
+      WHEN p_kind = 'artifact' AND p_mode = 'snapshot' AND coalesce(p_role, 'view') = 'view'
+        THEN CASE WHEN p_snapshot ->> 'v' = '2' THEN 'versions' ELSE 'legacy_snapshot' END
+      ELSE NULL
+    END
   $fn$;
 
 -- ---- triggers ---------------------------------------------------------------------------

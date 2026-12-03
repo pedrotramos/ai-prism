@@ -141,10 +141,10 @@ test('0036 up: the columns, the two tables, the head triggers and the nine polic
     }
     assert.ok(up.triggers.includes('artifact_versions.aipv_version_guard'))
     assert.ok(up.functions.includes('aip_my_shared_version_ids()'))
-    assert.ok(up.functions.includes('aip_share_access(text, text, jsonb, text)'))
+    assert.ok(up.functions.includes('aip_share_access(p_kind text, p_mode text, p_snapshot jsonb, p_role text)'))
     // invariant (delta b): exactly ONE BEFORE DELETE trigger per head, aipv_head_delete; a BEFORE DELETE trigger that could skip the row would
     // leave the head alive without its history
-    const bd = await c.query(`SELECT tgrelid::regclass::text AS t, array_agg(tgname ORDER BY tgname) AS names FROM pg_trigger
+    const bd = await c.query(`SELECT tgrelid::regclass::text AS t, array_agg(tgname::text ORDER BY tgname)::text[] AS names FROM pg_trigger
         WHERE tgrelid IN ('ai_prism.chat_decks'::regclass, 'ai_prism.chat_spreadsheets'::regclass, 'ai_prism.chat_documents'::regclass)
           AND NOT tgisinternal AND (tgtype & 2) = 2 AND (tgtype & 8) = 8 GROUP BY 1 ORDER BY 1`)
     assert.deepEqual(bd.rows.map((r) => [r.t, r.names]), [['chat_decks', ['aipv_head_delete']], ['chat_documents', ['aipv_head_delete']], ['chat_spreadsheets', ['aipv_head_delete']]])
@@ -223,7 +223,7 @@ test('aip_share_access names a share\'s grant (design §4.5): the mapping table,
     await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const acc = async (kind: string | null, mode: string | null, snap: unknown, role: string | null) =>
       (await c.query(`SELECT ai_prism.aip_share_access($1, $2, $3::jsonb, $4) AS a`, [kind, mode, snap == null ? null : JSON.stringify(snap), role])).rows[0].a
-    const table: [string, string, unknown, string | null, string | null][] = [
+    const table: [string | null, string, unknown, string | null, string | null][] = [
       ['chat', 'snapshot', { v: 1 }, 'view', 'chat_snapshot'],
       ['chat', 'live', null, 'view', 'chat_live_view'],
       ['chat', 'live', null, 'edit', 'chat_live_edit'],

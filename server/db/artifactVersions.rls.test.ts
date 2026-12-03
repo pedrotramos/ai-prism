@@ -351,7 +351,7 @@ test('8 a content write under a live lease that is not the writer\'s raises 5500
   await asApp(d, a, (c) => c.query(`UPDATE chat_decks SET slides = '[{"n":1}]'::jsonb WHERE id = $1`, [id]))
     .then(() => assert.fail('control: still refused'), (e) => assert.equal(e.code, '55006'))
   assert.equal(await refused(d, a, write, { 'app.lease_gate': 'legacy' }), null, 'the legacy opt-out passes')
-  assert.equal((await refused(d, a, write, { 'app.lease_gate': 'on' }))?.code, '55006', "'on' is not an opt-out: only 'legacy' is")
+  assert.equal((await refused(d, a, (c) => c.query(`UPDATE chat_decks SET slides = '[{"n":8}]'::jsonb WHERE id = $1`, [id]), { 'app.lease_gate': 'on' }))?.code, '55006', "'on' is not an opt-out: only 'legacy' is")
   // a lapsed lease blocks nobody
   await sup(d, `UPDATE chat_decks SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
   assert.equal(await refused(d, a, write), null, 'lease lapsed')

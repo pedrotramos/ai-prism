@@ -18,6 +18,7 @@ DROP TABLE IF EXISTS ai_prism.share_versions;
 DROP TABLE IF EXISTS ai_prism.artifact_versions;
 
 DROP FUNCTION IF EXISTS ai_prism.aip_my_shared_version_ids();
+DROP FUNCTION IF EXISTS ai_prism.aip_share_access(text, text, jsonb, text);
 DROP FUNCTION IF EXISTS ai_prism.aipv_head_before();
 DROP FUNCTION IF EXISTS ai_prism.aipv_head_after();
 DROP FUNCTION IF EXISTS ai_prism.aipv_head_delete();

@@ -27,7 +27,7 @@ import {
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
-import { claimArtifact, releaseArtifact } from './artifactLease.ts'
+import { claimArtifact, HOLDER_SQL, LEGACY_WRITE_SQL, markLegacyWrite, releaseArtifact } from './artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
@@ -2140,6 +2140,8 @@ export function deckEditStatements(
   if (claim != null) params.push(claim)
   const claimParam = claim != null ? '$' + params.length : null
   return [
+    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save is V1's legacy opt-out (markLegacyWrite)
+    claim != null ? [HOLDER_SQL, [claim]] : [LEGACY_WRITE_SQL, []],
     [touchSessionOfArtifact('chat_decks'), [deckId, userEmail]],
     [
       `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
@@ -2242,6 +2244,8 @@ function artifactEditSql(table: string, sets: string, setParams: unknown[], id: 
 
 async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    if (claim != null) await c.query(HOLDER_SQL, [claim]) // the claim-fenced AI edit is the lease holder
+    else await markLegacyWrite(c) // a manual save: V1 keeps overwriting under a lease; versioning-v2 replaces this with the 409 <kind>_busy
     await c.query(touchSessionOfArtifact(table), [id, userEmail]) // see updateDeckSlides
     const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim)
     const r = await c.query(sql, params)

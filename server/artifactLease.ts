@@ -87,10 +87,11 @@ export async function setArtifactPhase(lease: ArtifactLease, phase: 'generating'
   const table = tableOf(lease.kind)
   return withTx(lease.email, lease.token, async (c: DbClient) => {
     if (review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [review])
-    await c.query(`SELECT set_config('app.artifact_claim', $1, true)`, [lease.claim])
+    await c.query(HOLDER_SQL, [lease.claim])
+    // an expired lease is already lost: it is never revived before a successor claims it
     const r = await c.query(
       `UPDATE ${table} SET version_phase = $4, tweak_claim_until = now() + ($5 || ' seconds')::interval
-        WHERE id = $1 AND ${artifactWriteSql(table, '$2', lease.kind)} AND tweak_claim = $3::uuid RETURNING id`,
+        WHERE id = $1 AND ${artifactWriteSql(table, '$2', lease.kind)} AND tweak_claim = $3::uuid AND tweak_claim_until > now() RETURNING id`,
       [lease.id, lease.email, lease.claim, phase, String(seconds)]
     )
     return r.rows.length > 0
@@ -101,9 +102,11 @@ export async function setArtifactPhase(lease: ArtifactLease, phase: 'generating'
 export async function renewArtifactLease(lease: ArtifactLease, seconds = ARTIFACT_LEASE_SECONDS): Promise<boolean> {
   const table = tableOf(lease.kind)
   return withTx(lease.email, lease.token, async (c: DbClient) => {
+    // the holder's claim, so the trigger knows this is the holder and leaves its open version open; and only an unexpired claim renews
+    await c.query(HOLDER_SQL, [lease.claim])
     const r = await c.query(
       `UPDATE ${table} SET tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND ${artifactWriteSql(table, '$2', lease.kind)} AND tweak_claim = $3::uuid RETURNING id`,
+        WHERE id = $1 AND ${artifactWriteSql(table, '$2', lease.kind)} AND tweak_claim = $3::uuid AND tweak_claim_until > now() RETURNING id`,
       [lease.id, lease.email, lease.claim, String(seconds)]
     )
     return r.rows.length > 0
@@ -117,7 +120,7 @@ export async function renewArtifactLease(lease: ArtifactLease, seconds = ARTIFAC
 export async function releaseArtifact(lease: ArtifactLease): Promise<void> {
   const table = tableOf(lease.kind)
   await withTx(lease.email, lease.token, async (c: DbClient) => {
-    await c.query(`SELECT set_config('app.artifact_claim', $1, true)`, [lease.claim])
+    await c.query(HOLDER_SQL, [lease.claim])
     await c.query(
       `UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL, version_phase = 'idle'
         WHERE id = $1 AND ${artifactWriteSql(table, '$2', lease.kind)} AND tweak_claim = $3::uuid`,
@@ -126,11 +129,22 @@ export async function releaseArtifact(lease: ArtifactLease): Promise<void> {
   })
 }
 
+/** Declares the transaction the HOLDER's: the head trigger then lets its content write through the lock and keeps its open version open. */
+export const HOLDER_SQL = `SELECT set_config('app.artifact_claim', $1, true)`
+/** V1-ONLY: skips the database lock for a write that holds no lease (today's manual save and autosave). `grep -rn markLegacyWrite server` lists every opt-out. */
+export const LEGACY_WRITE_SQL = `SELECT set_config('app.lease_gate', 'legacy', true)`
+
 /**
- * Arms the database lock for the content write that follows on `c` (same transaction): the head trigger then refuses it (55006) unless `lease` is the
- * live lease, and records `source` on the version it writes. `lease` null = a write that holds no lease (a manual save). Transaction-local settings:
- * a client cannot set them, and they vanish with the transaction.
+ * Declares the content write that follows on `c` (same transaction) the holder's, or a manual write: the head trigger refuses (55006) a write under a
+ * live lease unless `lease` is it, and records `source` on the version it writes. `lease` null = a write that holds no lease: refused while another
+ * edit holds one. The lock is on by default; this only says who is writing. Transaction-local settings: a client cannot set them, and they vanish
+ * with the transaction.
  */
 export async function withLeaseWrite(c: DbClient, lease: ArtifactLease | null, source: VersionSource): Promise<void> {
-  await c.query(`SELECT set_config('app.lease_gate', 'on', true), set_config('app.artifact_claim', $1, true), set_config('app.version_source', $2, true)`, [lease?.claim ?? '', source])
+  await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', $2, true)`, [lease?.claim ?? '', source])
+}
+
+/** V1-ONLY (versioning-v2 removes every caller): the unclaimed manual save and autosave keep today's behaviour, overwriting under a lease. */
+export async function markLegacyWrite(c: DbClient): Promise<void> {
+  await c.query(LEGACY_WRITE_SQL)
 }
