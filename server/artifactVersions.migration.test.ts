@@ -141,6 +141,13 @@ test('0036 up: the columns, the two tables, the head triggers and the nine polic
     }
     assert.ok(up.triggers.includes('artifact_versions.aipv_version_guard'))
     assert.ok(up.functions.includes('aip_my_shared_version_ids()'))
+    assert.ok(up.functions.includes('aip_share_access(text, text, jsonb, text)'))
+    // invariant (delta b): exactly ONE BEFORE DELETE trigger per head, aipv_head_delete; a BEFORE DELETE trigger that could skip the row would
+    // leave the head alive without its history
+    const bd = await c.query(`SELECT tgrelid::regclass::text AS t, array_agg(tgname ORDER BY tgname) AS names FROM pg_trigger
+        WHERE tgrelid IN ('ai_prism.chat_decks'::regclass, 'ai_prism.chat_spreadsheets'::regclass, 'ai_prism.chat_documents'::regclass)
+          AND NOT tgisinternal AND (tgtype & 2) = 2 AND (tgtype & 8) = 8 GROUP BY 1 ORDER BY 1`)
+    assert.deepEqual(bd.rows.map((r) => [r.t, r.names]), [['chat_decks', ['aipv_head_delete']], ['chat_documents', ['aipv_head_delete']], ['chat_spreadsheets', ['aipv_head_delete']]])
     // ENABLE + FORCE on the two new tables
     const rls = (await c.query(`SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid IN ('ai_prism.artifact_versions'::regclass, 'ai_prism.share_versions'::regclass) ORDER BY 1`)).rows
     assert.deepEqual(rls, [
@@ -204,6 +211,40 @@ test('0036 on a database with legacy rows: nothing is rewritten, the rows read a
     await migrateUp(c, { dir: upTo(THIS), log: quiet })
     assert.deepEqual(await snap(), content)
     for (const t of HEADS) assert.equal((await c.query(`SELECT version_no FROM ai_prism.${t}`)).rows[0].version_no, 0, `${t}: still legacy after up again`)
+  } finally {
+    await c.end().catch(() => {})
+  }
+})
+
+test('aip_share_access names a share\'s grant (design §4.5): the mapping table, and nothing else', { skip: SKIP }, async () => {
+  const c = await connect(`av1m_acc_${stamp}`)
+  try {
+    const { migrateUp } = await import('./db/migrate.ts')
+    await migrateUp(c, { dir: upTo(THIS), log: quiet })
+    const acc = async (kind: string | null, mode: string | null, snap: unknown, role: string | null) =>
+      (await c.query(`SELECT ai_prism.aip_share_access($1, $2, $3::jsonb, $4) AS a`, [kind, mode, snap == null ? null : JSON.stringify(snap), role])).rows[0].a
+    const table: [string, string, unknown, string | null, string | null][] = [
+      ['chat', 'snapshot', { v: 1 }, 'view', 'chat_snapshot'],
+      ['chat', 'live', null, 'view', 'chat_live_view'],
+      ['chat', 'live', null, 'edit', 'chat_live_edit'],
+      ['chat', 'live', null, 'manage', 'chat_live_manage'],
+      ['artifact', 'live', null, 'view', 'all_versions'],
+      ['artifact', 'live', null, 'edit', 'edit'],
+      ['artifact', 'live', null, 'manage', 'manage'],
+      ['artifact', 'snapshot', { v: 2, versions: 'ref' }, 'view', 'versions'],
+      ['artifact', 'snapshot', { v: 1 }, 'view', 'legacy_snapshot'],
+      ['artifact', 'snapshot', { title: 'old' }, 'view', 'legacy_snapshot'],
+      ['artifact', 'snapshot', null, 'view', 'legacy_snapshot'],
+      // not a grant: unknown words and impossible combinations name nothing
+      ['artifact', 'live', null, 'owner', null],
+      ['chat', 'snapshot', null, 'edit', null],
+      ['artifact', 'bogus', null, 'view', null],
+      ['image', 'live', null, 'view', null],
+      [null, 'live', null, 'view', null],
+    ]
+    for (const [kind, mode, snap, role, want] of table) assert.equal(await acc(kind, mode, snap, role), want, JSON.stringify([kind, mode, snap, role]))
+    const f = (await c.query(`SELECT provolatile, prosecdef FROM pg_proc WHERE pronamespace = 'ai_prism'::regnamespace AND proname = 'aip_share_access'`)).rows[0]
+    assert.deepEqual(f, { provolatile: 'i', prosecdef: false }, 'IMMUTABLE, no table access, not a definer')
   } finally {
     await c.end().catch(() => {})
   }

@@ -290,3 +290,60 @@ test('read helpers: state, the sealed version list (newest first, paged), one ve
   assert.equal(await read(A, (c) => getArtifactVersion(c, A, 'deck', legacy, 2)), null)
   assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_id = $1 AND artifact_kind = 'deck'`, [legacy]))[0].n, 0, 'reading seals nothing')
 })
+
+test('renewing a live lease preserves its open version', { skip: SKIP }, async () => {
+  const id = await seed('deck')
+  const got = await lease.claimArtifact(A, 'tok', 'deck', id, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  await withTx(A, 'tok', async (c: any) => {
+    await lease.withLeaseWrite(c, got.lease, 'chat_edit')
+    await c.query(`UPDATE chat_decks SET slides = '[{"n":2}]'::jsonb, version_no = version_no + 1 WHERE id = $1`, [id])
+  })
+  assert.equal((await q(`SELECT sealed_at FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 2`, [id]))[0].sealed_at, null)
+  assert.equal(await lease.renewArtifactLease(got.lease), true)
+  assert.equal(await lease.setArtifactPhase(got.lease, 'reviewing'), true)
+  const open = (await q(`SELECT sealed_at, review FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 2`, [id]))[0]
+  assert.equal(open.sealed_at, null, 'a holder renewal or phase change must not seal its in-progress version')
+  assert.equal(open.review, 'none')
+  await lease.releaseArtifact(got.lease)
+})
+
+test('an expired lease cannot be renewed or moved back to a live phase', { skip: SKIP }, async () => {
+  const id1 = await seed('deck')
+  const id2 = await seed('deck')
+  const first = await lease.claimArtifact(A, 'tok', 'deck', id1, { phase: 'generating' })
+  const second = await lease.claimArtifact(A, 'tok', 'deck', id2, { phase: 'generating' })
+  assert.ok(first && 'lease' in first)
+  assert.ok(second && 'lease' in second)
+  await q(`UPDATE chat_decks SET tweak_claim_until = now() - interval '1 second' WHERE id = ANY($1::bigint[])`, [[id1, id2]])
+  const renewed = await lease.renewArtifactLease(first.lease)
+  const phased = await lease.setArtifactPhase(second.lease, 'reviewing')
+  assert.deepEqual({ renewed, phased }, { renewed: false, phased: false }, 'expired leases are already lost')
+  const r = await q(`SELECT tweak_claim_until < now() AS lapsed, version_phase FROM chat_decks WHERE id = ANY($1::bigint[]) ORDER BY id`, [[id1, id2]])
+  assert.deepEqual(r.map((x: any) => x.lapsed), [true, true], 'nothing was revived')
+  assert.equal(r[1].version_phase, 'generating', 'the phase did not move')
+  await lease.releaseArtifact(first.lease)
+  await lease.releaseArtifact(second.lease)
+})
+
+test('markLegacyWrite: the V1-only opt-out of the gate, enumerable by one grep (versioning-v2 removes every caller)', { skip: SKIP }, async () => {
+  const id = await seed('spreadsheet')
+  const got = await lease.claimArtifact(A, 'tok', 'spreadsheet', id, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  const write = (c: any) => c.query(`UPDATE chat_spreadsheets SET spec = '{"x":1}'::jsonb WHERE id = $1`, [id])
+  await assert.rejects(withTx(A, 'tok', write), (e: any) => e.code === '55006', 'default: refused')
+  await withTx(A, 'tok', async (c: any) => {
+    await lease.markLegacyWrite(c)
+    await write(c)
+  })
+  assert.deepEqual((await q(`SELECT spec FROM chat_spreadsheets WHERE id = $1`, [id]))[0].spec, { x: 1 })
+  // a claim-fenced write is the holder's: it passes with no opt-out, through the real db.ts statement
+  const saved = await dbmod.updateSpreadsheet(A, 'tok', id, 'T', { x: 2 }, null, got.lease.claim)
+  assert.ok(saved)
+  assert.deepEqual((await q(`SELECT spec FROM chat_spreadsheets WHERE id = $1`, [id]))[0].spec, { x: 2 })
+  // an unclaimed manual save (today's PATCH) keeps today's behaviour: it still overwrites, through markLegacyWrite
+  const claim2 = await lease.claimArtifact(A, 'tok', 'spreadsheet', id, { phase: 'generating' })
+  assert.ok(claim2 && 'lease' in claim2)
+  assert.ok(await dbmod.updateSpreadsheet(A, 'tok', id, 'T', { x: 3 }, null, null), 'a manual save under a lease is unchanged in V1')
+  await lease.releaseArtifact(claim2.lease)
+})

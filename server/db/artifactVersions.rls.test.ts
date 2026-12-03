@@ -201,7 +201,7 @@ async function openV2(d: Deployment, email: string, claim: string) {
     d,
     email,
     (c) => c.query(`UPDATE chat_decks SET slides = '[{"n":2}]'::jsonb, version_no = version_no + 1 WHERE id = $1`, [id]),
-    { 'app.lease_gate': 'on', 'app.artifact_claim': claim, 'app.version_source': 'chat_edit' }
+    { 'app.artifact_claim': claim, 'app.version_source': 'chat_edit' }
   )
   return { sid, id }
 }
@@ -319,7 +319,6 @@ test('7 the lease holder amends the open version: same row, still open', { skip:
   assert.equal(vs[1].sealed_at, null, 'v2 is open while the lease holds')
   assert.equal(vs[1].source, 'chat_edit')
   await asApp(d, a, (c) => c.query(`UPDATE chat_decks SET slides = '[{"n":2,"fixed":true}]'::jsonb, version_phase = 'reviewing' WHERE id = $1`, [id]), {
-    'app.lease_gate': 'on',
     'app.artifact_claim': claim,
   })
   vs = await versions(d, 'deck', id)
@@ -331,7 +330,7 @@ test('7 the lease holder amends the open version: same row, still open', { skip:
   assert.equal(h.version_no, 2)
 })
 
-test('8 a content write under a live lease that is not the writer\'s raises 55006 (object_in_use)', { skip: SKIP }, async () => {
+test('8 a content write under a live lease that is not the writer\'s raises 55006 (object_in_use), with no settings at all; only the holder and the V1-only legacy opt-out pass', { skip: SKIP }, async () => {
   const d = await shared()
   const a = user('a')
   const claim = uuid()
@@ -339,15 +338,23 @@ test('8 a content write under a live lease that is not the writer\'s raises 5500
   const id = await mkDeck(d, a, sid)
   await asApp(d, a, (c) => c.query(`UPDATE chat_decks SET tweak_claim = $1::uuid, tweak_claim_until = now() + interval '120 seconds', version_phase = 'generating' WHERE id = $2`, [claim, id]))
   const write = (c: pg.Client) => c.query(`UPDATE chat_decks SET slides = '[{"n":7}]'::jsonb WHERE id = $1`, [id])
-  const noClaim = await refused(d, a, write, { 'app.lease_gate': 'on', 'app.artifact_claim': '' })
+  const bare = await refused(d, a, write) // the gate is ON by default: a path that forgot every helper is refused
+  assert.equal(bare?.code, '55006', 'no settings at all')
+  assert.equal(bare?.message, 'the artifact is being edited', 'the message carries no content')
+  const noClaim = await refused(d, a, write, { 'app.artifact_claim': '' })
   assert.equal(noClaim?.code, '55006', 'a manual save under the lease')
-  const wrong = await refused(d, a, write, { 'app.lease_gate': 'on', 'app.artifact_claim': uuid() })
+  const wrong = await refused(d, a, write, { 'app.artifact_claim': uuid() })
   assert.equal(wrong?.code, '55006', 'another holder\'s token')
   assert.deepEqual((await head(d, id)).slides, [{ n: 1 }], 'nothing was written')
-  assert.equal(await refused(d, a, write, { 'app.lease_gate': 'on', 'app.artifact_claim': claim }), null, 'the holder writes')
+  assert.equal(await refused(d, a, write, { 'app.artifact_claim': claim }), null, 'the holder writes')
+  // 'legacy' is the V1-only opt-out of today\'s manual save and autosave statements (markLegacyWrite); versioning-v2 removes it
+  await asApp(d, a, (c) => c.query(`UPDATE chat_decks SET slides = '[{"n":1}]'::jsonb WHERE id = $1`, [id]))
+    .then(() => assert.fail('control: still refused'), (e) => assert.equal(e.code, '55006'))
+  assert.equal(await refused(d, a, write, { 'app.lease_gate': 'legacy' }), null, 'the legacy opt-out passes')
+  assert.equal((await refused(d, a, write, { 'app.lease_gate': 'on' }))?.code, '55006', "'on' is not an opt-out: only 'legacy' is")
   // a lapsed lease blocks nobody
   await sup(d, `UPDATE chat_decks SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
-  assert.equal(await refused(d, a, write, { 'app.lease_gate': 'on', 'app.artifact_claim': '' }), null, 'lease lapsed')
+  assert.equal(await refused(d, a, write), null, 'lease lapsed')
 })
 
 test('9 the phase going back to idle seals the open version, with the review outcome of the transaction', { skip: SKIP }, async () => {
@@ -356,7 +363,6 @@ test('9 the phase going back to idle seals the open version, with the review out
   const claim = uuid()
   const { id } = await openV2(d, a, claim)
   await asApp(d, a, (c) => c.query(`UPDATE chat_decks SET tweak_claim = NULL, tweak_claim_until = NULL, version_phase = 'idle' WHERE id = $1`, [id]), {
-    'app.lease_gate': 'on',
     'app.artifact_claim': claim,
     'app.version_review': 'fixed',
   })
