@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveTurnImageChoice, applyImageFallbackNotice } from './turn.ts'
-import { cleanImageModelParam, deriveLabel, safeModelName } from './serving.ts'
+import { cleanImageModelParam, deriveLabel, safeModelName, isKnownModelId, imageModelDisplayName } from './serving.ts'
 
 const req = { email: 'safety@test.invalid', token: 'tok' }
 const ENABLED = 'databricks-gemini-3-1-flash-image'
