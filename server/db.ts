@@ -27,7 +27,7 @@ import {
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
-import { claimArtifact, HOLDER_SQL, LEGACY_WRITE_SQL, markLegacyWrite, releaseArtifact } from './artifactLease.ts'
+import { claimArtifact, HOLDER_SQL, markLegacyWrite, releaseArtifact } from './artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
@@ -2140,8 +2140,6 @@ export function deckEditStatements(
   if (claim != null) params.push(claim)
   const claimParam = claim != null ? '$' + params.length : null
   return [
-    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save is V1's legacy opt-out (markLegacyWrite)
-    claim != null ? [HOLDER_SQL, [claim]] : [LEGACY_WRITE_SQL, []],
     [touchSessionOfArtifact('chat_decks'), [deckId, userEmail]],
     [
       `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
@@ -2170,6 +2168,9 @@ export async function updateDeckSlides(
 ) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     let last: { rows: Row[] } | undefined
+    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save is V1's legacy opt-out
+    if (claim != null) await c.query(HOLDER_SQL, [claim])
+    else await markLegacyWrite(c)
     for (const [sql, params] of deckEditStatements(deckId, userEmail, title, slides, meta, baseRevision, claim)) last = await c.query(sql, params)
     const done = (last as { rows: Row[] }).rows
     return done.length ? { revision: Number((done[0] as Row).revision) } : null

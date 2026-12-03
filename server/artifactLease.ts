@@ -6,7 +6,9 @@
 // 120 s TTL, so a crashed process frees the artifact on its own and an open version it left is sealed `incomplete` by the next write.
 //
 // Who enforces it. The routes check the lease and answer 409 `<kind>_busy {phase}`; the head trigger (aipv_head_before) raises 55006 as the backstop,
-// but only for a transaction that armed it with withLeaseWrite (app.lease_gate = 'on'). A write path that does not call withLeaseWrite is unchanged.
+// ON BY DEFAULT: a content write under a live lease is refused unless the transaction is the holder's (`app.artifact_claim` = the live claim: withLeaseWrite,
+// or the claim-fenced final write in db.ts). The one exception is V1-only: today's unclaimed manual save and autosave go through markLegacyWrite, the ONLY
+// place that sets `app.lease_gate` (a test scans server/ for any other setter); `grep -rn markLegacyWrite server` lists every caller. versioning-v2 removes them.
 //
 // This module reads and writes only through withTx (identity + RLS) and repeats the write rule in every WHERE (artifactWriteSql): isolation is
 // app-level too. It must not import server/db.ts (db.ts delegates here).
@@ -131,8 +133,8 @@ export async function releaseArtifact(lease: ArtifactLease): Promise<void> {
 
 /** Declares the transaction the HOLDER's: the head trigger then lets its content write through the lock and keeps its open version open. */
 export const HOLDER_SQL = `SELECT set_config('app.artifact_claim', $1, true)`
-/** V1-ONLY: skips the database lock for a write that holds no lease (today's manual save and autosave). `grep -rn markLegacyWrite server` lists every opt-out. */
-export const LEGACY_WRITE_SQL = `SELECT set_config('app.lease_gate', 'legacy', true)`
+/** V1-ONLY: the statement behind markLegacyWrite (module-private: the helper is the only setter). */
+const LEGACY_WRITE_SQL = `SELECT set_config('app.lease_gate', 'legacy', true)`
 
 /**
  * Declares the content write that follows on `c` (same transaction) the holder's, or a manual write: the head trigger refuses (55006) a write under a
