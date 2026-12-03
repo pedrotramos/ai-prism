@@ -104,6 +104,7 @@ const EXPECTED_ROUTES = [
   'GET /api/me [auth,<anonymous>]',
   'GET /api/memory [auth,<anonymous>]',
   'GET /api/models [auth,<anonymous>]',
+  'GET /api/preferences [auth,<anonymous>]',
   'GET /api/projects [auth,<anonymous>]',
   'GET /api/projects/:id [auth,<anonymous>]',
   'GET /api/projects/:id/files [auth,<anonymous>]',
@@ -198,6 +199,7 @@ const EXPECTED_ROUTES = [
   'PUT /api/admin/web-search/engine [auth,requireAdmin,webSearchEnginePut]',
   'PUT /api/deck-templates/default [auth,requireAdmin,<anonymous>]',
   'PUT /api/image-models/selected [auth,<anonymous>]',
+  'PUT /api/preferences [auth,<anonymous>]',
   'PUT /api/skills/:id [auth,<anonymous>]',
   'PUT /api/skills/uc/:id/mode [auth,<anonymous>]',
 ]

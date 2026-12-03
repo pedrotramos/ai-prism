@@ -207,6 +207,7 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/web-search/engine', 'default'),
   // models, sessions, messages
   route('PUT', '/api/image-models/selected', 'default'),
+  route('PUT', '/api/preferences', 'default'),
   route('POST', '/api/sessions/:id/compact', 'default'),
   route('PATCH', '/api/sessions/:id', 'default'),
   route('DELETE', '/api/sessions/:id', 'default'),
