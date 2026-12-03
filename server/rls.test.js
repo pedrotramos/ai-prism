@@ -21,6 +21,7 @@ import pg from 'pg'
 
 import { loadMigrations, migrateDown, migrateUp } from './db/migrate.ts'
 import { APP_TABLES, applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
+import { isReadOnlySql } from './genieExport.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -459,6 +460,33 @@ test('chat_tool_calls.result_refs (the stored SQL of a Genie answer): another us
   await assert.rejects(
     as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ x: 'y'.repeat(131072) })])),
     /chat_tool_calls_result_refs_size|check constraint/
+  )
+})
+
+test('result_refs accepts four maximum-length SQL items that pass the application gate', { skip: SKIP }, async () => {
+  const { db } = await deployment()
+  const { m } = await seedA(db)
+  const quote = String.fromCharCode(39)
+  const slash = String.fromCharCode(92)
+  const sql = `SELECT ${quote}${slash.repeat(19990)}${quote} `
+  assert.equal(sql.length, 20_000)
+  assert.equal(isReadOnlySql(sql), true)
+  const refs = {
+    deepLink: null,
+    items: Array.from({ length: 4 }, (_, i) => ({
+      kind: 'genie-one',
+      conversationId: `c${i}`,
+      responseId: `r${i}`,
+      itemId: `q${i}`,
+      sql,
+      columns: [],
+      inlineRows: 0,
+      truncated: false,
+    })),
+  }
+  await assert.doesNotReject(
+    as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify(refs)])),
+    'the accepted per-item limits must fit the migration size constraint'
   )
 })
 

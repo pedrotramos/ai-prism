@@ -34,6 +34,34 @@ test('an input that already starts with a BOM does not get a second one', async 
   assert.equal(text.split(BOM).length - 1, 1)
 })
 
+test('an input BOM split across source chunks does not get duplicated', async () => {
+  const { text } = await run([Buffer.from([0xef]), Buffer.from([0xbb, 0xbf]), Buffer.from('a,n,b\nx,1,y\n')])
+  assert.equal(text.split(BOM).length - 1, 1)
+})
+
+test('a split input BOM, however it is cut, gives one BOM and a clean first header field', async () => {
+  const cuts: Buffer[][] = [
+    [Buffer.from([0xef, 0xbb]), Buffer.from([0xbf]), Buffer.from('a,n,b\nx,1,y\n')],
+    [Buffer.from([0xef]), Buffer.from([0xbb]), Buffer.from([0xbf]), Buffer.from('a,n,b\nx,1,y\n')],
+    [Buffer.from([0xef, 0xbb, 0xbf, 0x61]), Buffer.from(',n,b\nx,1,y\n')],
+    [Buffer.from([0xef]), Buffer.from([0xbb, 0xbf, 0x61, 0x2c, 0x6e, 0x2c, 0x62, 0x0a, 0x78, 0x2c, 0x31, 0x2c, 0x79, 0x0a])],
+  ]
+  for (const chunks of cuts) {
+    const { text } = await run(chunks)
+    assert.equal(text.split(BOM).length - 1, 1)
+    assert.ok(text.startsWith(`${BOM}a,n,b\n`), JSON.stringify(text))
+  }
+})
+
+test('bytes that only LOOK like the start of a BOM are data, not dropped: a first chunk of one 0xEF byte followed by something else is kept', async () => {
+  const { text } = await run([Buffer.from([0xc3]), Buffer.from([0xa7, 0x2c, 0x31, 0x2c, 0x62, 0x0a])], [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }, { name: 'b', type: 'STRING' }])
+  assert.ok(text.includes('ç,1,b\n'), JSON.stringify(text))
+  const empty = await run([])
+  assert.equal(empty.text, BOM, 'an empty input is just the BOM')
+  const lone = await run([Buffer.from([0xef])])
+  assert.ok(lone.text.length > 1, 'a lone 0xEF is not swallowed')
+})
+
 test('formula guard: = + - @ TAB CR at the start of a STRING field get a leading quote', async () => {
   const rows = ['=1+1', '+1', '-1', '@SUM(A1)', '\tx']
   const { text } = await run(['a,n,b\n', ...rows.map((r) => `${r.startsWith('\t') ? r : r},1,ok\n`)])

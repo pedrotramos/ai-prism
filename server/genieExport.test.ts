@@ -25,9 +25,25 @@ test('read-only gate: one SELECT/WITH statement passes, comments and quoted semi
 })
 
 test('read-only gate: anything that is not a single SELECT/WITH is refused', () => {
-  for (const sql of ['', '   ', 'DROP TABLE x', 'INSERT INTO t SELECT 1', 'SELECT 1; DROP TABLE x', 'SELECT 1;SELECT 2', 'EXPLAIN SELECT 1', 'MERGE INTO t USING s ON 1=1 WHEN MATCHED THEN DELETE', 'CREATE TABLE t AS SELECT 1', '-- SELECT\nDELETE FROM t', 'USE CATALOG x', "/* SELECT */ UPDATE t SET a = 1", null, undefined, 42]) {
+  for (const sql of ['', '   ', 'DROP TABLE x', 'INSERT INTO t SELECT 1', 'SELECT 1; DROP TABLE x', 'SELECT 1;SELECT 2', 'EXPLAIN SELECT 1', 'MERGE INTO t USING s ON 1=1 WHEN MATCHED THEN DELETE', 'CREATE TABLE t AS SELECT 1', '-- SELECT\nDELETE FROM t', 'USE CATALOG x', "/* SELECT */ UPDATE t SET a = 1", 'WITH c AS (SELECT 1) DELETE FROM target', null, undefined, 42]) {
     assert.equal(isReadOnlySql(sql as never), false, String(sql))
   }
+})
+
+test('read-only gate (fail closed): DML/DDL keywords anywhere, in any case, behind a CTE, a comment or a newline, are refused', () => {
+  for (const sql of [
+    'WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c', 'WITH c AS (SELECT 1) UPDATE t SET a = 1', 'with c as (select 1) delete from t',
+    'WITH c AS (SELECT 1) MERGE INTO t USING c ON 1=1 WHEN MATCHED THEN DELETE', 'WITH c AS (SELECT 1)\nDeLeTe FROM t', 'SELECT 1 /* x */ ; DELETE FROM t',
+    'WITH c AS (SELECT 1) /* hide */ DELETE /* hide */ FROM t', 'SELECT * FROM (SELECT 1) TRUNCATE TABLE t', 'SELECT 1 UNION ALL SELECT 2 ; DROP TABLE t',
+    "SELECT 'unterminated", 'SELECT 1 /* never closed', 'SELECT `never closed', 'WITH c AS (SELECT 1) CREATE TABLE t AS SELECT 1', 'SELECT 1 GRANT SELECT ON t TO u',
+  ]) assert.equal(isReadOnlySql(sql), false, sql)
+})
+
+test('read-only gate: a keyword inside a string, a backtick name, a comment, or as part of a longer word is not a statement', () => {
+  for (const sql of [
+    "SELECT * FROM t WHERE action = 'delete'", "SELECT 'insert into x; drop table y' AS s", 'SELECT `update`, `delete` FROM t', 'SELECT update_date, deleted_at, created_by, settings FROM t',
+    'SELECT 1 -- delete from t', 'SELECT 1 /* drop table t */', "WITH c AS (SELECT 'x' AS merge_key) SELECT * FROM c",
+  ]) assert.equal(isReadOnlySql(sql), true, sql)
 })
 
 // ---- the refs of a Genie One answer ----------------------------------------------------------------------------------------------
@@ -115,7 +131,7 @@ const REFS = { deepLink: null, items: [ITEM] }
 
 interface World {
   base: string
-  ws: { posts: Loose[]; gets: string[]; cancels: string[]; chunkLinkCalls: number[]; state: string; manifest: Loose; failWith: { status: number; body: Loose } | null; rejectChunkLinkOnce: Set<number> }
+  ws: { posts: Loose[]; gets: string[]; cancels: string[]; chunkLinkCalls: number[]; state: string; manifest: Loose; failWith: { status: number; body: Loose } | null; rejectChunkLinkOnce: Set<number>; holdStatusPoll: boolean; holdPost: boolean }
   storage: { requests: { url: string; headers: Loose }[]; mode: 'ok' | 'stall'; chunks: string[]; aborted: number; forbidOnce: Set<number>; bigChunkBytes: number; bigWrites: number }
   close(): Promise<void>
   call(method: string, path: string, email?: string, body?: Loose, signal?: AbortSignal): Promise<globalThis.Response>
@@ -127,7 +143,7 @@ const header = 'a,n,b\n'
 const rowsOf = (from: number, n: number) => Array.from({ length: n }, (_, i) => `${from + i === 0 ? '=cmd' : `v${from + i}`},${from + i},t${from + i}\n`).join('')
 
 async function world(opts: { loadCall?: Loose; env?: Record<string, string | undefined>; allowInsecureLinks?: boolean; prepareDeadlineMs?: number; maxConcurrent?: number } = {}): Promise<World> {
-  const ws: World['ws'] = { posts: [], gets: [], cancels: [], chunkLinkCalls: [], state: 'SUCCEEDED', manifest: { total_chunk_count: 2, total_row_count: 6000, truncated: false, schema: { columns: [{ name: 'a', type_name: 'STRING' }, { name: 'n', type_name: 'INT' }, { name: 'b', type_name: 'STRING' }] } }, failWith: null, rejectChunkLinkOnce: new Set() }
+  const ws: World['ws'] = { posts: [], gets: [], cancels: [], chunkLinkCalls: [], state: 'SUCCEEDED', manifest: { total_chunk_count: 2, total_row_count: 6000, truncated: false, schema: { columns: [{ name: 'a', type_name: 'STRING' }, { name: 'n', type_name: 'INT' }, { name: 'b', type_name: 'STRING' }] } }, failWith: null, rejectChunkLinkOnce: new Set(), holdStatusPoll: false, holdPost: false }
   const storage: World['storage'] = { requests: [], mode: 'ok', chunks: [header + rowsOf(0, 3000), rowsOf(3000, 3000)], aborted: 0, forbidOnce: new Set(), bigChunkBytes: 0, bigWrites: 0 }
 
   const storageServer = http.createServer((req, res) => {
@@ -167,6 +183,7 @@ async function world(opts: { loadCall?: Loose; env?: Record<string, string | und
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
       if (req.method === 'POST' && url === '/api/2.0/sql/statements') {
         ws.posts.push({ body, headers: req.headers })
+        if (ws.holdPost) return
         if (ws.failWith) return json(ws.failWith.status, ws.failWith.body)
         return json(200, { statement_id: 'st-1', status: { state: ws.state === 'SUCCEEDED' ? 'SUCCEEDED' : 'PENDING' }, ...(ws.state === 'SUCCEEDED' ? { manifest: ws.manifest } : {}) })
       }
@@ -179,6 +196,7 @@ async function world(opts: { loadCall?: Loose; env?: Record<string, string | und
       }
       if (req.method === 'GET' && /\/api\/2\.0\/sql\/statements\/[^/]+$/.test(url)) {
         ws.gets.push(url)
+        if (ws.holdStatusPoll) return
         return json(200, { statement_id: 'st-1', status: { state: ws.state }, ...(ws.state === 'SUCCEEDED' ? { manifest: ws.manifest } : {}) })
       }
       json(404, { message: 'not found' })
@@ -319,6 +337,70 @@ test('IDOR: a caller with no access gets 404 (no call, no ref, wrong item); anot
   }
 })
 
+test('a project member whose membership is revoked after start can no longer download the export', async () => {
+  let admitted = true
+  const w = await world({ loadCall: async () => admitted ? { refs: REFS } : null })
+  try {
+    const { exportId } = await startAndWait(w, MEMBER)
+    admitted = false
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`, MEMBER)
+    assert.equal(r.status, 404, 'a former project member must not receive the stored result')
+  } finally {
+    await w.close()
+  }
+})
+
+test('revoked membership: the status route answers 404 too, and the running statement is cancelled', async () => {
+  let admitted = true
+  const w = await world({ loadCall: async () => (admitted ? { refs: REFS } : null) })
+  w.ws.state = 'RUNNING'
+  try {
+    const { exportId } = (await (await w.call('POST', START, MEMBER, { item: 0 })).json()) as { exportId: string }
+    assert.equal((await w.call('GET', `/api/full-exports/${exportId}`, MEMBER)).status, 200)
+    admitted = false
+    assert.equal((await w.call('GET', `/api/full-exports/${exportId}`, MEMBER)).status, 404)
+    await until(() => w.ws.cancels.length === 1, 'the statement cancel')
+    admitted = true
+    assert.equal((await w.call('GET', `/api/full-exports/${exportId}`, MEMBER)).status, 404, 'the export is gone, not paused')
+  } finally {
+    await w.close()
+  }
+})
+
+test('every status and file request re-checks the SAME source (session, message, call) the start used, with the caller token', async () => {
+  const seen: unknown[][] = []
+  const w = await world({ loadCall: async (...a: unknown[]) => (seen.push(a), { refs: REFS }) })
+  try {
+    const { exportId } = await startAndWait(w, MEMBER)
+    await (await w.call('GET', `/api/full-exports/${exportId}/file`, MEMBER)).text()
+    assert.ok(seen.length >= 3, `start + status + file, saw ${seen.length}`)
+    for (const a of seen) assert.deepEqual([a[0], a[1], a[2], a[3], a[4]], [MEMBER, TOKENS[MEMBER], '7', '9', 'call-1'])
+  } finally {
+    await w.close()
+  }
+})
+
+test('the export start fetch is bounded by the deadline too: a workspace that never answers gives 504 timeout and leaves nothing running', async () => {
+  const w = await world({ prepareDeadlineMs: 80 })
+  w.ws.holdPost = true
+  try {
+    const r = await w.call('POST', START, OWNER, { item: 0 })
+    assert.deepEqual([r.status, (await r.json()).error], [504, 'timeout'])
+    const again = await w.call('POST', START, OWNER, { item: 0 })
+    assert.equal(again.status, 504, 'and it did not count against the running cap')
+  } finally {
+    await w.close()
+  }
+})
+
+test('the turn test never defaults its Postgres port to 55432: the port comes from the environment or the file errors', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('./genieExport.turn.test.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(src, /PGPORT\s*\|\|=\s*['"]55432['"]/)
+  assert.match(src, /PGPORT/)
+  assert.match(src, /throw new Error\([^)]*PGPORT/)
+})
+
 test('409 not_exportable: an agent-routed answer (no items) and a SQL that is not a single SELECT; the workspace is never called', async () => {
   const routed = await world({ loadCall: async () => ({ refs: { deepLink: 'https://x.example.com/g', items: [] } }) })
   try {
@@ -395,6 +477,21 @@ test('the 10-minute deadline (injected small): the statement is cancelled and th
     const { exportId } = (await (await w.call('POST', START, OWNER, { item: 0 })).json()) as { exportId: string }
     let st: Loose = null
     await until(async () => ((st = await (await w.call('GET', `/api/full-exports/${exportId}`)).json()), st.state === 'failed'), 'failed')
+    assert.equal(st.error, 'timeout')
+    assert.equal(w.ws.cancels.length, 1)
+  } finally {
+    await w.close()
+  }
+})
+
+test('the preparation deadline still cancels if a workspace status fetch hangs', async () => {
+  const w = await world({ prepareDeadlineMs: 80 })
+  w.ws.state = 'RUNNING'
+  w.ws.holdStatusPoll = true
+  try {
+    const { exportId } = (await (await w.call('POST', START, OWNER, { item: 0 })).json()) as { exportId: string }
+    let st: Loose = null
+    await until(async () => ((st = await (await w.call('GET', `/api/full-exports/${exportId}`)).json()), st.state === 'failed'), 'deadline cancellation', 400)
     assert.equal(st.error, 'timeout')
     assert.equal(w.ws.cancels.length, 1)
   } finally {
