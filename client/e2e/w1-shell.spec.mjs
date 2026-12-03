@@ -135,9 +135,10 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 
-  test(`collapsed rail (${theme}): gateway icon with the same text as tooltip and label; the avatar opens the same menu`, async ({ browser, baseURL }) => {
+  test(`collapsed rail (${theme}): gateway icon with the same text as tooltip and label, no loose Settings or theme button`, async ({ browser, baseURL }) => {
     const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
     await SCREENS.welcome(page, baseURL, ids)
+    await page.mouse.move(900, 400) // a new page starts the pointer at 0,0, over the rail: park it on the content
     const bar = rail(page)
     const mark = bar.getByTestId('sidebar-powered-by')
     await expect(mark).toBeVisible()
@@ -146,20 +147,49 @@ for (const theme of ['light', 'dark']) {
     await expect(bar.getByRole('button', { name: /switch to (light|dark) theme/i })).toHaveCount(0)
     await expect(bar.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0)
     await expect(page.locator('main header').getByRole('button', { name: /settings/i })).toHaveCount(0)
+    await expect(bar.locator('[data-user-menu-rail]')).toHaveAttribute('aria-haspopup', 'menu')
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
 
-    const avatar = bar.locator('[data-user-menu-rail]')
-    await expect(avatar).toHaveAttribute('aria-haspopup', 'menu')
-    // CI state: the pointer is already over the rail (a new page starts it at 0,0 and a slow runner
-    // delivers that move late), so the auto-hide peek is open and covers the avatar
+  // Pointing at ANY rail control opens the auto-hide peek, and the peek drawer then paints over the rail, so the
+  // rail avatar is never hit by a pointer for long (Playwright's click() retries forever, as CI showed). What the
+  // user reaches under the pointer is the drawer's own account row, which opens the same menu.
+  test(`collapsed rail (${theme}): pointing at the avatar peeks the sidebar and clicking there opens the account menu`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
+    await SCREENS.welcome(page, baseURL, ids)
+    const avatar = rail(page).locator('[data-user-menu-rail]')
     const box = await avatar.boundingBox()
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await expect(sidebar(page)).toBeVisible()
-    await avatar.click()
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await page.mouse.move(at.x, at.y)
+    const panel = sidebar(page)
+    await expect(panel).toBeVisible()
+    await expect.poll(async () => (await panel.boundingBox()).x).toBe(0) // the slide-in has settled
+    await page.mouse.click(at.x, at.y)
     const menu = page.getByRole('menu', { name: 'Account menu' })
     await expect(menu).toBeVisible()
     await expect(menu.getByTestId('user-menu-email')).toHaveText(EMAIL)
     await menu.getByRole('menuitem', { name: 'Settings', exact: true }).click()
     await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+
+  test(`collapsed rail (${theme}): the rail avatar opens the account menu from the keyboard`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
+    await SCREENS.welcome(page, baseURL, ids)
+    await page.mouse.move(900, 400)
+    await expect(sidebar(page)).toBeHidden() // parked: no peek before the keyboard acts
+    const avatar = rail(page).locator('[data-user-menu-rail]')
+    await avatar.focus()
+    await expect(avatar).toBeFocused()
+    await page.keyboard.press('Enter') // activates the avatar's own handler, whatever the peek paints over it
+    const menu = page.getByRole('menu', { name: 'Account menu' })
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
+    await expect(menu.getByTestId('user-menu-email')).toHaveText(EMAIL)
+    await page.keyboard.press('Escape') // one level: the menu closes, focus returns to its trigger
+    await expect(menu).toHaveCount(0)
     expect(errors).toEqual([])
     await ctx.close()
   })
