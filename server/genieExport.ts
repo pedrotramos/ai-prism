@@ -40,9 +40,19 @@ const GIB = 1024 ** 3
 
 // ---- the read-only gate -------------------------------------------------------------------------------------------------------------
 
+// Every keyword that starts or makes a statement that writes, changes a schema, a grant or the session. A SELECT or a WITH may not contain any
+// of them, as a bare word, anywhere (a CTE can end in INSERT/UPDATE/DELETE/MERGE). Fail closed: a column that is literally named like one is
+// refused unless it is in backticks (stripped below), which is the price of not trusting an LLM's SQL. The statement still runs as the caller.
+const WRITE_KEYWORDS = new Set([
+  'insert', 'update', 'delete', 'merge', 'upsert', 'drop', 'create', 'alter', 'truncate', 'grant', 'revoke', 'deny', 'copy', 'call', 'execute', 'exec',
+  'use', 'set', 'reset', 'unset', 'optimize', 'vacuum', 'refresh', 'repair', 'msck', 'restore', 'undrop', 'into', 'overwrite', 'rename', 'declare', 'begin',
+])
+
 /**
- * True for exactly one SELECT or WITH statement. Comments are ignored, a `;` inside a string, an identifier in backticks or a comment
- * is not a separator, one trailing `;` is fine. The SQL came from an LLM (even though it runs as the user), so anything else is refused.
+ * True only for exactly ONE read statement: it starts with SELECT or WITH, has no second statement, and contains no write/DDL keyword anywhere.
+ * Comments, string literals ('..' and ".." with doubled quotes or backslash escapes) and backtick names are blanked first, so a keyword hidden in
+ * them neither passes a bad statement nor blocks a good one. An unterminated string, name or comment is refused (fail closed). The SQL came from an
+ * LLM; even though it runs with the caller's own token, anything that is not a plain read is refused before it is stored or run.
  */
 export function isReadOnlySql(sql: unknown): boolean {
   if (typeof sql !== 'string' || !sql.trim()) return false
@@ -57,19 +67,24 @@ export function isReadOnlySql(sql: unknown): boolean {
       out += ' '
     } else if (ch === '/' && next === '*') {
       const end = sql.indexOf('*/', i + 2)
-      i = end < 0 ? n : end + 2
+      if (end < 0) return false
+      i = end + 2
       out += ' '
     } else if (ch === "'" || ch === '"' || ch === '`') {
-      // a quoted literal or identifier: its content cannot end the statement (\x escapes and doubled quotes stay inside)
       const q = ch
       i++
+      let closed = false
       while (i < n) {
         if (sql[i] === '\\' && q !== '`') i += 2
         else if (sql[i] === q) {
           if (sql[i + 1] === q) i += 2
-          else break
+          else {
+            closed = true
+            break
+          }
         } else i++
       }
+      if (!closed) return false
       i++
       out += `${q}${q}`
     } else {
@@ -79,7 +94,9 @@ export function isReadOnlySql(sql: unknown): boolean {
   }
   const body = out.trim().replace(/;\s*$/, '').trim()
   if (!body || body.includes(';')) return false
-  return /^(select|with)\b/i.test(body)
+  if (!/^(select|with)\b/i.test(body)) return false
+  for (const word of body.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) || []) if (WRITE_KEYWORDS.has(word)) return false
+  return true
 }
 
 // ---- capture at tool time -----------------------------------------------------------------------------------------------------------
