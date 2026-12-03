@@ -23,7 +23,7 @@ import {
 } from './db.ts'
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
-import { buildUserImageModels, imageGenerationEnabled, imageModelDisplayName, resolveImageModel } from './serving.ts'
+import { buildUserImageModels, cleanImageModelParam, imageGenerationEnabled, imageModelDisplayName, isKnownModelId, resolveImageModel } from './serving.ts'
 import { routeIntent } from './intentRouter.ts'
 import { modelById, streamChat, generateTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope } from './usage.ts'
@@ -360,7 +360,7 @@ const SERVER_MESSAGES: Loose = {
       'aqui; o que faltou pode ser pedido em seguida, com uma nova mensagem.',
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ A resposta trouxe ${n} ${n === 1 ? 'bloco a mais' : 'blocos a mais'} que o limite de ${max} por mensagem; ${n === 1 ? 'ele foi omitido' : 'eles foram omitidos'}. Peça o que faltou em uma nova mensagem.`,
-    imageFallback: (x: Loose, y: Loose) => `ℹ️ O modelo de imagem ${x} não está mais disponível; usei ${y}.`,
+    imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ O modelo de imagem ${x} não está mais disponível; usei ${y}.` : `ℹ️ O modelo de imagem solicitado não está mais disponível; usei ${y}.`),
     imageWriteFailed: 'Falha ao gravar a imagem no Volume',
     imageReadFailed: 'Falha ao ler a imagem do Volume',
     imageEndpointFailed: 'O modelo de imagem retornou um erro',
@@ -385,7 +385,7 @@ const SERVER_MESSAGES: Loose = {
       'far; ask me to continue for anything missing.',
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ The reply had ${n} more ${n === 1 ? 'block' : 'blocks'} than the limit of ${max} per message; ${n === 1 ? 'it was' : 'they were'} left out. Ask for what is missing in a new message.`,
-    imageFallback: (x: Loose, y: Loose) => `ℹ️ The image model ${x} is no longer available; I used ${y}.`,
+    imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ The image model ${x} is no longer available; I used ${y}.` : `ℹ️ The requested image model is no longer available; I used ${y}.`),
     imageWriteFailed: 'Failed to write the image to the Volume',
     imageReadFailed: 'Failed to read the image from the Volume',
     imageEndpointFailed: 'The image model returned an error',
@@ -410,7 +410,7 @@ const SERVER_MESSAGES: Loose = {
       'obtenidos hasta aquí; pídeme que continúe si falta algo.',
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ La respuesta traía ${n} ${n === 1 ? 'bloque' : 'bloques'} más que el límite de ${max} por mensaje; ${n === 1 ? 'se omitió' : 'se omitieron'}. Pide lo que falte en un mensaje nuevo.`,
-    imageFallback: (x: Loose, y: Loose) => `ℹ️ El modelo de imagen ${x} ya no está disponible; usé ${y}.`,
+    imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ El modelo de imagen ${x} ya no está disponible; usé ${y}.` : `ℹ️ El modelo de imagen solicitado ya no está disponible; usé ${y}.`),
     imageWriteFailed: 'No se pudo escribir la imagen en el Volume',
     imageReadFailed: 'No se pudo leer la imagen del Volume',
     imageEndpointFailed: 'El modelo de imagen devolvió un error',
@@ -931,10 +931,12 @@ function applyStoppedEarlyNotice(stoppedEarly: Loose, content: Loose, send: Loos
 }
 
 /** An explicit turn imageModel the admin no longer offers was replaced (never silently): a `notice` event + a short line in the answer. */
-export interface ImageFallback { requestedId: string; requestedName: string; usedId: string; usedName: string }
+// `requestedId`/`requestedName` are null when the requested id is not a catalog model: untrusted text is never echoed.
+export interface ImageFallback { requestedId: string | null; requestedName: string | null; usedId: string; usedName: string }
 export function applyImageFallbackNotice(fallback: ImageFallback | null | undefined, content: Loose, send: Loose, lang = 'pt') {
   if (!fallback) return content
   const message = serverMsg(lang, 'imageFallback')(fallback.requestedName, fallback.usedName)
+  // names are already sanitized (serving.safeModelName); the line is one paragraph so it stays the trailing notice card
   send({ type: 'notice', code: 'image_model_fallback', message, requested: { id: fallback.requestedId, name: fallback.requestedName }, used: { id: fallback.usedId, name: fallback.usedName } })
   return content ? `${content}\n\n${message}` : message
 }
@@ -1102,6 +1104,7 @@ export async function resolveTurnImageChoice(
   deps: ImageModelDeps = turnDeps.imageModels
 ): Promise<{ model: string | null; fallback: ImageFallback | null }> {
   if (!imageGenerationEnabled()) return { model: null, fallback: null }
+  requested = cleanImageModelParam(requested) // a non-string / oversized value is absent, never a crash
   // fail closed: an unreadable catalog must not fall back to the curated default (a model the admin may have disabled)
   let overrides: Parameters<typeof buildUserImageModels>[0]
   try {
@@ -1113,9 +1116,15 @@ export async function resolveTurnImageChoice(
   const saved = await deps.getSaved(req.email, req.token).catch(() => null)
   const model = resolveImageModel(requested, enabledIds, { saved })
   if (!model || !requested || enabledIds.includes(requested)) return { model, fallback: null }
+  const known = isKnownModelId(requested, overrides)
   return {
     model,
-    fallback: { requestedId: requested, requestedName: imageModelDisplayName(requested, overrides), usedId: model, usedName: imageModelDisplayName(model, overrides) },
+    fallback: {
+      requestedId: known ? requested : null,
+      requestedName: known ? imageModelDisplayName(requested, overrides) : null,
+      usedId: model,
+      usedName: imageModelDisplayName(model, overrides),
+    },
   }
 }
 
@@ -1142,7 +1151,7 @@ function readTurnOptions(body: Loose = {}) {
     uiLang: body.uiLang,
     enabledToolRefs: Array.isArray(body.enabledTools) ? body.enabledTools : [],
     skills: body.skills,
-    imageModel: body.imageModel,
+    imageModel: cleanImageModelParam(body.imageModel),
   }
 }
 

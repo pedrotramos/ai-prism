@@ -296,7 +296,7 @@ const FAMILY_LABEL: Record<string, string> = { gpt: 'GPT', claude: 'Claude', gem
 // maps the family token to its display form, joins adjacent numbers with a dot
 // (5-6 -> 5.6), Title-Cases the rest. Conservative — the admin can always edit.
 export function deriveLabel(id?: string | null): string {
-  let s = (id || '').replace(/^databricks-/, '')
+  let s = (typeof id === 'string' ? id : '').replace(/^databricks-/, '')
   const tokens = s.split('-').filter(Boolean)
   const out: string[] = []
   for (let i = 0; i < tokens.length; i++) {
@@ -317,7 +317,7 @@ export function deriveLabel(id?: string | null): string {
     }
     out.push(t.charAt(0).toUpperCase() + t.slice(1))
   }
-  return out.join(' ') || (id as string)
+  return out.join(' ') || (typeof id === 'string' ? id : '')
 }
 
 // The static MODELS list keyed by id, for the curated-flag layer.
@@ -551,9 +551,40 @@ export function imageGenerationEnabled(): boolean {
   return process.env.IMAGE_GENERATION !== 'off'
 }
 
-/** How a model is shown to the user: the admin's display name, else the curated label, else one derived from the id. */
+/** The longest `imageModel` a request may carry; anything else is treated as absent. */
+export const MAX_IMAGE_MODEL_PARAM = 200
+
+/** Route boundary: the per-turn `imageModel` is a non-empty string up to the cap, else it is absent. */
+export function cleanImageModelParam(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 && v.length <= MAX_IMAGE_MODEL_PARAM ? v : undefined
+}
+
+/**
+ * A model name that is safe inside a persisted answer (it is rendered as Markdown in shared chats, exports and the
+ * studio). Whitelist: letters, digits, spaces, hyphen, plus, and a dot between digits ("5.6"). Everything else
+ * (newlines, brackets, backticks, colons, slashes, `www.` dots, control and bidi characters) becomes a space, then
+ * whitespace collapses and the result is capped.
+ */
+export function safeModelName(raw: unknown, max = 60): string {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw
+    .normalize('NFKC')
+    // allowed: letters, digits, space, +, -, and a dot only between two digits; every other character becomes a space
+    .replace(/(?<!\d)\.|\.(?!\d)|[^\p{L}\p{N} +.-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned.length > max ? cleaned.slice(0, max).trim() : cleaned
+}
+
+/** Is `id` a model the catalog knows (curated, or an admin override row)? Only those may be named in a notice. */
+export function isKnownModelId(id: string, overrides?: ModelOverrides | null): boolean {
+  return !!(CURATED[id] || (overrides && Object.prototype.hasOwnProperty.call(overrides, id)))
+}
+
+/** How a known model is shown to the user: the admin's display name, else the curated label, else one derived from the id (sanitized). */
 export function imageModelDisplayName(id: string, overrides?: ModelOverrides | null): string {
-  return (overrides as Record<string, { displayName?: string | null }> | null | undefined)?.[id]?.displayName || CURATED[id]?.label || deriveLabel(id)
+  const ov = (overrides as Record<string, { displayName?: string | null }> | null | undefined)?.[id]
+  return safeModelName(ov?.displayName || CURATED[id]?.label || deriveLabel(id)) || safeModelName(deriveLabel(id)) || 'image'
 }
 
 /**
