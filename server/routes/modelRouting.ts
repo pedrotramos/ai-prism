@@ -12,6 +12,8 @@ import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import { getRoutingPolicy, saveRoutingPolicy, invalidateRoutingPolicy } from '../db/modelRouting.ts'
 import { getUserModels } from '../models.ts'
+import { listModelOverrides } from '../db.ts'
+import { buildUserModels } from '../serving.ts'
 import { effectiveMode, tierStatuses, validateRoutingPatch } from '../modelRoutingPolicy.ts'
 import type { ModelRoutingPolicy } from '../modelRoutingPolicy.ts'
 import { logger } from '../log.ts'
@@ -32,9 +34,25 @@ export interface ModelRoutingRouteDeps {
   auth?: RequestHandler
   requireAdmin?: RequestHandler
   store?: RoutingStore
-  /** the enabled CHAT models (the admin's catalog after overrides) */
+  /** the enabled CHAT models for the GET view (the picker list: it may be the static fallback after a failed read) */
   listEnabled?: (req: Parameters<RequestHandler>[0]) => Promise<EnabledModel[]>
+  /** the org-enabled chat models the PUT validates against: read from the catalog overrides, rejects when it cannot be read */
+  readEnabled?: (req: Parameters<RequestHandler>[0]) => Promise<EnabledModel[]>
   env?: Record<string, string | undefined>
+}
+
+/**
+ * The chat models the org really has enabled, read straight from model_catalog_overrides. Unlike getUserModels (which keeps the
+ * static catalog when a read fails, so the picker never empties) this REJECTS on a failed read: an admin write must not be
+ * validated against a fallback that can include disabled models.
+ */
+export async function readEnabledChatModels(
+  email: string,
+  token: string | null,
+  listOverrides: (email: string, token: string | null) => Promise<Record<string, any>> = listModelOverrides as never
+): Promise<EnabledModel[]> {
+  const overrides = await listOverrides(email, token)
+  return buildUserModels(overrides) as EnabledModel[]
 }
 
 const defaultStore: RoutingStore = { get: getRoutingPolicy, save: saveRoutingPolicy, invalidate: invalidateRoutingPolicy }
@@ -45,6 +63,7 @@ export default function registerModelRoutingRoutes(app: Express, deps: ModelRout
   const store = deps.store || defaultStore
   const env = deps.env || process.env
   const listEnabled = deps.listEnabled || ((req) => getUserModels(authed(req)) as Promise<EnabledModel[]>)
+  const readEnabled = deps.readEnabled || ((req) => readEnabledChatModels(authed(req).email, authed(req).token))
 
   app.get('/api/admin/model-routing', auth, requireAdmin, async (req, res) => {
     try {
@@ -58,7 +77,14 @@ export default function registerModelRoutingRoutes(app: Express, deps: ModelRout
 
   app.put('/api/admin/model-routing', auth, requireAdmin, async (req, res) => {
     try {
-      const enabled = await listEnabled(req)
+      // fail closed: no catalog read, no write
+      let enabled: EnabledModel[]
+      try {
+        enabled = await readEnabled(req)
+      } catch (e) {
+        logger.warn('model routing: enabled catalog unreadable', { err: e })
+        return res.status(503).json({ error: 'catalog_unavailable', code: 'catalog_unavailable' })
+      }
       const ids = new Set(enabled.filter((m) => m.modality !== 'image').map((m) => m.id))
       const v = validateRoutingPatch(req.body, ids)
       if ('error' in v) return res.status(400).json({ error: 'invalid_routing', code: v.error })

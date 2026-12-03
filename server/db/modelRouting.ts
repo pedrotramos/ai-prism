@@ -43,18 +43,24 @@ export interface RoutingPolicyStore {
 /** A 30 s cache of the org-wide policy (one entry, not per user). A failed read serves the last good value, else the default. */
 export function createRoutingPolicyStore({ read = readStored, now = Date.now }: { read?: (email: string, token: string | null) => Promise<unknown>; now?: () => number } = {}): RoutingPolicyStore {
   let cached: { policy: ModelRoutingPolicy; ts: number } | null = null
+  // bumped by invalidate(): a read that started before it must not write its (possibly old) result into the cache
+  let generation = 0
   return {
     async get(email, token) {
       if (cached && now() - cached.ts < ROUTING_POLICY_TTL_MS) return cached.policy
+      const gen = generation
+      let policy: ModelRoutingPolicy
       try {
-        cached = { policy: normalizeRoutingPolicy(await read(email, token)), ts: now() }
+        policy = normalizeRoutingPolicy(await read(email, token))
       } catch (e) {
         logger.warn('model routing policy read failed', { err: e })
-        cached = { policy: cached?.policy ?? normalizeRoutingPolicy(undefined), ts: now() }
+        policy = cached?.policy ?? normalizeRoutingPolicy(undefined)
       }
-      return cached.policy
+      if (gen === generation) cached = { policy, ts: now() }
+      return policy
     },
     invalidate() {
+      generation++
       cached = null
     },
   }

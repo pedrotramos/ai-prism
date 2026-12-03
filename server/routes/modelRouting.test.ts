@@ -101,7 +101,7 @@ test('PUT: a valid body is saved as the admin (admin flag true) and the policy c
     const r = await s.call('PUT', URL, { mode: 'on', tiers: FULL })
     assert.equal(r.status, 200)
     assert.deepEqual(r.body, { ok: true })
-    assert.deepEqual(s.calls, [`save:${ADMIN}:admin=true`, 'invalidate'])
+    assert.deepEqual(s.calls, ['readEnabled', `save:${ADMIN}:admin=true`, 'invalidate'])
     assert.deepEqual(s.state.policy, { mode: 'on', tiers: FULL })
     assert.equal((await s.call('GET', URL)).body.mode, 'on')
   } finally { await s.close() }
@@ -122,7 +122,7 @@ test('PUT: each refusal is 400 {error:"invalid_routing", code} and nothing is wr
       assert.equal(r.status, 400, code)
       assert.deepEqual(r.body, { error: 'invalid_routing', code })
     }
-    assert.deepEqual(s.calls, [])
+    assert.deepEqual(s.calls.filter((c) => c !== 'readEnabled'), [])
   } finally { await s.close() }
 })
 
