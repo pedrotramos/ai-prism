@@ -84,6 +84,20 @@ test('tool chip: running shows the live elapsed seconds', () => {
   assert.deepEqual(toolCallView({ status: 'running' }), { state: 'running', seconds: null, reason: null })
 })
 
+test('tool chip: a running call with a client start time counts from it, not from the server ping', () => {
+  // the last server ping said 7 s, but the clock has moved on to 12 s since the call started
+  const tc = { status: 'running', startedAt: 1_000, elapsedMs: 7000 }
+  assert.equal(toolCallView(tc, 13_000).seconds, '12s')
+  assert.equal(toolCallView(tc, 13_999).seconds, '12s')
+  assert.equal(toolCallView(tc, 14_000).seconds, '13s')
+  assert.equal(toolCallView({ status: 'running', startedAt: 5_000 }, 4_000).seconds, '0s', 'never negative')
+})
+
+test('tool chip: a finished call freezes at its final duration whatever the clock says', () => {
+  assert.equal(toolCallView({ status: 'ok', startedAt: 1_000, durationMs: 2500 }, 99_000).seconds, '2.5s')
+  assert.equal(toolCallView({ status: 'error', startedAt: 1_000, durationMs: 800, result: 'x' }, 99_000).seconds, '0.8s')
+})
+
 test('tool chip: done shows the duration with one decimal', () => {
   assert.deepEqual(toolCallView({ status: 'ok', durationMs: 612 }), { state: 'done', seconds: '0.6s', reason: null })
   assert.deepEqual(toolCallView({ status: 'ok' }), { state: 'done', seconds: null, reason: null })

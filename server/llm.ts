@@ -7,6 +7,9 @@ import type { Span } from '@opentelemetry/api'
 interface ReasoningFlag {
   param: string
   levels: string[]
+  // Wire body that turns thinking off for `none`, for shapes where it is not a plain level (anthropic).
+  // Present only where the probe saw it accepted AND the thinking disappear (see docs/).
+  noneFields?: Record<string, unknown>
 }
 interface ModelInfo {
   id: string
@@ -90,7 +93,16 @@ type Payload = any
 // Not flagged on purpose: Gemini 4 Argon (400 on both shapes), Llama 4 Maverick and
 // Qwen3.5 (validate the field but no effect is demonstrable), Claude Haiku 4.5 and the
 // Fable models (400/404 here), image models.
-const effortFlag = (param: string): ReasoningFlag => ({ param, levels: ['low', 'medium', 'high'] })
+// `none` (routing-t1 probe, 2026-12-03, docs/probe/): levels gain `none` only where it was accepted AND the
+// reasoning tokens vanished. Rejected: GPT-6.1 Sol, GPT-6 Astra, Gemini 3.8 Flash, GLM-5.3 (+Flash), and the
+// anthropic `output_config.effort:none` on every Claude. Claude has no plain level: omitting `thinking` does NOT
+// stop it thinking, so each model carries the body its endpoint accepted (`noneFields`). Claude Opus 5.5 has no off switch, so no `none`.
+// `none`: true = reasoning_effort:'none' accepted; an object = the probed anthropic body that disables thinking.
+const effortFlag = (param: string, none?: true | Record<string, unknown>): ReasoningFlag => ({
+  param,
+  levels: none ? ['none', 'low', 'medium', 'high'] : ['low', 'medium', 'high'],
+  ...(none && none !== true ? { noneFields: none } : {}),
+})
 
 export const MODELS: ModelInfo[] = [
   // Geração atual (nov/2026) — habilitada por padrão. A PRIMEIRA entrada é o
@@ -98,17 +110,17 @@ export const MODELS: ModelInfo[] = [
   // toda a geração nova rejeita temperature custom exceto GLM; todas aceitam
   // max_tokens ≥32768; Gemini segue rejeitando stream_options (mas devolve usage
   // no stream mesmo assim); GLM-5.3 (não o Flash) recusa imagem.
-  { id: 'databricks-claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
+  { id: 'databricks-claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
   { id: 'databricks-claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
   { id: 'databricks-claude-fable-5-1', label: 'Claude Fable 5.1', provider: 'Anthropic', blurb: 'O topo da família Claude: raciocínio profundo e escrita criativa', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true },
-  { id: 'databricks-claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'Anthropic', blurb: 'Rápido e muito econômico', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
+  { id: 'databricks-claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'Anthropic', blurb: 'Rápido e muito econômico', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-gpt-6-1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', blurb: 'Agentes, código e raciocínio longo com ótimo custo', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
-  { id: 'databricks-gpt-6-1-terra', label: 'GPT-6.1 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade para o dia a dia', in: 1, out: 5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
-  { id: 'databricks-gpt-6-luna', label: 'GPT-6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família GPT-6', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
+  { id: 'databricks-gpt-6-1-terra', label: 'GPT-6.1 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade para o dia a dia', in: 1, out: 5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-6-luna', label: 'GPT-6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família GPT-6', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
   { id: 'databricks-gpt-6-astra', label: 'GPT-6 Astra', provider: 'OpenAI', blurb: 'Carro-chefe da OpenAI para os problemas mais difíceis', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
   { id: 'databricks-gemini-4-argon', label: 'Gemini 4 Argon', provider: 'Google', blurb: 'Multimodal de fronteira do Google, contexto longo', in: 4, out: 20, vision: true, streamUsage: false, noTemperature: true, tools: true, maxOut: 32768 },
   { id: 'databricks-gemini-3-8-flash', label: 'Gemini 3.8 Flash', provider: 'Google', blurb: 'Multimodal, rápido e eficiente para alto volume', in: 0.75, out: 3.75, vision: true, streamUsage: false, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
-  { id: 'databricks-kimi-k3', label: 'Kimi K3', provider: 'Moonshot AI', blurb: 'Contexto longo, multimodal e forte em trabalho agentivo', in: 3, out: 15, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
+  { id: 'databricks-kimi-k3', label: 'Kimi K3', provider: 'Moonshot AI', blurb: 'Contexto longo, multimodal e forte em trabalho agentivo', in: 3, out: 15, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
   { id: 'databricks-glm-5-3', label: 'GLM-5.3', provider: 'Zhipu AI', blurb: 'Aberto, forte em raciocínio e código', in: 1.4, out: 4.4, vision: false, streamUsage: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
   { id: 'databricks-glm-5-3-flash', label: 'GLM-5.3 Flash', provider: 'Zhipu AI', blurb: 'Aberto, leve e multimodal a custo mínimo', in: 0.15, out: 0.5, vision: true, streamUsage: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
   { id: 'databricks-llama-4-maverick', label: 'Llama 4 Maverick', provider: 'Meta', blurb: 'Pesos abertos, modelo geral robusto', in: 0.5, out: 1.5, vision: false, streamUsage: false, tools: true, maxOut: 8192 },
@@ -116,13 +128,13 @@ export const MODELS: ModelInfo[] = [
   // Geração anterior — continua curada (flags e preço conhecidos), mas
   // `defaultOn:false`: não entra habilitada num catálogo novo e fica a um clique
   // no "Add model" da aba de admin, com o preço já preenchido.
-  { id: 'databricks-claude-sonnet-5', label: 'Claude Sonnet 5', provider: 'Anthropic', blurb: 'Geração anterior do Sonnet', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic') },
-  { id: 'databricks-claude-opus-5', label: 'Claude Opus 5', provider: 'Anthropic', blurb: 'Geração anterior do Opus', in: 5, out: 25, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic') },
+  { id: 'databricks-claude-sonnet-5', label: 'Claude Sonnet 5', provider: 'Anthropic', blurb: 'Geração anterior do Sonnet', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
+  { id: 'databricks-claude-opus-5', label: 'Claude Opus 5', provider: 'Anthropic', blurb: 'Geração anterior do Opus', in: 5, out: 25, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-claude-fable-5', label: 'Claude Fable 5', provider: 'Anthropic', blurb: 'Geração anterior do Fable', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false },
   { id: 'databricks-claude-haiku-4-5', label: 'Claude Haiku 4.5', provider: 'Anthropic', blurb: 'Rápido e econômico (geração anterior)', in: 1, out: 5, vision: true, streamUsage: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false },
-  { id: 'databricks-gpt-5-6-luna', label: 'GPT-5.6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família 5.6', in: 0.2, out: 1.2, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai') },
-  { id: 'databricks-gpt-5-6-terra', label: 'GPT-5.6 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade da família 5.6', in: 2, out: 12, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai') },
-  { id: 'databricks-gpt-5-6-sol', label: 'GPT-5.6 Sol', provider: 'OpenAI', blurb: 'O topo da família 5.6', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai') },
+  { id: 'databricks-gpt-5-6-luna', label: 'GPT-5.6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família 5.6', in: 0.2, out: 1.2, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-5-6-terra', label: 'GPT-5.6 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade da família 5.6', in: 2, out: 12, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-5-6-sol', label: 'GPT-5.6 Sol', provider: 'OpenAI', blurb: 'O topo da família 5.6', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
   { id: 'databricks-gemini-3-6-flash', label: 'Gemini 3.6 Flash', provider: 'Google', blurb: 'Geração anterior do Gemini Flash', in: 1.5, out: 7.5, vision: true, streamUsage: false, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false },
   { id: 'databricks-glm-5-2', label: 'GLM-5.2', provider: 'Zhipu AI', blurb: 'Geração anterior do GLM', in: 1.4, out: 4.4, vision: false, streamUsage: true, tools: true, maxOut: 32768, defaultOn: false },
   // Image-generation endpoints. Sondado ao vivo (jul/2026, e2-demo-field-eng):
@@ -246,12 +258,15 @@ export function parseReasoningEffort(raw: unknown): { ok: boolean; value: string
 /** Whether `effort` is a level this model really accepts (flag present + level probed). */
 export function supportsReasoning(model: string, effort: string): boolean {
   const r = modelById(model).reasoning
-  return !!r && REASONING_LEVELS.includes(effort) && (r.levels || REASONING_LEVELS).includes(effort)
+  // `none` is a router-only level (never a user value): it counts only when the flag was probed with it
+  return !!r && (REASONING_LEVELS.includes(effort) || effort === 'none') && (r.levels || REASONING_LEVELS).includes(effort)
 }
 
 /** Body fields for one provider shape + level (the probe script reuses this). */
 export function reasoningFields(param: string, effort: string, maxOut = 8192): Record<string, unknown> {
   // thinking budgets must stay under the output ceiling
+  // `none` = thinking off: a plain wire value for openai, nothing generic for the other shapes (see ReasoningFlag.noneFields)
+  if (effort === 'none') return param === 'openai' ? { reasoning_effort: 'none' } : {}
   const budget = Math.max(1024, Math.min(THINKING_BUDGET[effort]!, maxOut - 1024))
   switch (param) {
     case 'openai':
@@ -271,6 +286,7 @@ export function reasoningFields(param: string, effort: string, maxOut = 8192): R
 export function reasoningParams(model: string, effort: string): Record<string, unknown> {
   if (!supportsReasoning(model, effort)) return {}
   const info = modelById(model)
+  if (effort === 'none' && info.reasoning!.noneFields) return { ...info.reasoning!.noneFields }
   return reasoningFields(info.reasoning!.param, effort, info.maxOut) // supportsReasoning checked the flag
 }
 

@@ -42,15 +42,14 @@ and seeds the person who deployed as the **bootstrap admin**.
 - A **Databricks workspace** (AWS, Azure, or GCP) with Unity Catalog enabled.
 - **AI Gateway / Foundation Model APIs** available in your region (endpoints
   `databricks-claude-*`, `databricks-gpt-*`, and so on).
-- A **recent Databricks CLI (≥ ~1.x; ideally ≥ 1.8)**, authenticated to a profile
+- A **Databricks CLI ≥ 1.20** (required; `./deploy.sh` stops on an older one), authenticated to a profile
   for the workspace. Old CLIs (for example, 0.29x) fail to download the internal
-  Terraform with `openpgp: key expired` during `bundle deploy`. CLI ≥ 1.8 stores
+  Terraform with `openpgp: key expired` during `bundle deploy`. CLI ≥ 1.20 stores
   the credential in the OS keyring. If an old cached token gets in the way, run
   `databricks auth login` again or export `DATABRICKS_AUTH_STORAGE=plaintext`.
   **Supported range:** the bundle is verified (`bundle validate` and `bundle plan`) on
   CLI **v1.28.0** (recommended; newer 1.x versions should work) with the **direct**
-  engine, and on **v1.19.0** with both the direct and the Terraform engine. Versions
-  between 1.8 and 1.19 are not verified. The Terraform engine exists only in CLI
+  engine. Versions below 1.20 are refused by `./deploy.sh` and `deploy.ps1`. The Terraform engine exists only in CLI
   **1.19 and older** (removed in 1.20.0): on a newer CLI, leave
   `DATABRICKS_BUNDLE_ENGINE` unset or set it to `direct`; `terraform` is an error there.
   `bundle validate` alone does not prove a deploy will work (it does not resolve every
@@ -72,7 +71,7 @@ and seeds the person who deployed as the **bootstrap admin**.
 
 > **Note (cloud-agnostic):** `databricks.yml` does **not** pin a workspace host.
 > The deploy target comes entirely from the profile in `-p <PROFILE>`. The same
-> bundle deploys to AWS, Azure, or GCP without editing any file. If your CLI ≥ 1.8
+> bundle deploys to AWS, Azure, or GCP without editing any file. If your CLI ≥ 1.20
 > complains about a credential cached by an older version, export
 > `DATABRICKS_AUTH_STORAGE=plaintext` or run `databricks auth login` again.
 
