@@ -1,0 +1,1247 @@
+{
+  "probedAt": "2026-12-03T05:47:24.990Z",
+  "calls": 69,
+  "listPriceSpendUsd": 0.1156,
+  "rows": [
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 173,
+        "prompt_tokens": 35,
+        "total_tokens": 208,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.0018,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `none`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 258\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "thinking-disabled",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"To turn thinking off on this model, send \\\\\\\"thinking\\\\\\\": {\\\\\\\"type\\\\\\\": \\\\\\\"between_tools\\\\\\\"} instead of {\\\\\\\"type\\\\\\\": \\\\\\\"disabled\\\\\\\"}. The model does not think before responding. The short updates it writes between tool calls come back as "
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "low",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 199,
+        "prompt_tokens": 35,
+        "total_tokens": 234,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.00206,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 386,
+        "prompt_tokens": 35,
+        "total_tokens": 421,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.00786,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `none`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 258\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "thinking-disabled",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.disabled\\\\\\\" is not supported for this model. Use \\\\\\\"thinking.type.adaptive\\\\\\\" and \\\\\\\"output_config.effort\\\\\\\" to control thinking behavior.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "low",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 87,
+        "prompt_tokens": 35,
+        "total_tokens": 122,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.00188,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 154,
+        "prompt_tokens": 35,
+        "total_tokens": 189,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.0000805,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `none`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 258\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "thinking-disabled",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 3,
+        "prompt_tokens": 33,
+        "total_tokens": 36,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.000004800000000000001,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "low",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 590,
+        "prompt_tokens": 35,
+        "total_tokens": 625,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.0002985,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-gpt-6-1-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 64,
+        "total_tokens": 91,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 54,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 54,
+      "hasReasoning": false,
+      "costUsd": 0.000694,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-6-1-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\n \\\"code\\\":"
+    },
+    {
+      "model": "databricks-gpt-6-1-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\n \\\"code"
+    },
+    {
+      "model": "databricks-gpt-6-1-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\n \\\""
+    },
+    {
+      "model": "databricks-gpt-6-1-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 227,
+        "total_tokens": 254,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 217,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 217,
+      "hasReasoning": false,
+      "costUsd": 0.001162,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-6-1-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 4,
+        "total_tokens": 31,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 0,
+      "hasReasoning": false,
+      "costUsd": 0.000047,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-6-1-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\"
+    },
+    {
+      "model": "databricks-gpt-6-1-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort"
+    },
+    {
+      "model": "databricks-gpt-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 201,
+        "total_tokens": 228,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 191,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 191,
+      "hasReasoning": false,
+      "costUsd": 0.0001032,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 4,
+        "total_tokens": 31,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 0,
+      "hasReasoning": false,
+      "costUsd": 0.0000047,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\"
+    },
+    {
+      "model": "databricks-gpt-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort"
+    },
+    {
+      "model": "databricks-gpt-6-astra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 64,
+        "total_tokens": 91,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 54,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 54,
+      "hasReasoning": false,
+      "costUsd": 0.00347,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-6-astra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\n \\\"code\\\":"
+    },
+    {
+      "model": "databricks-gpt-6-astra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\n \\\"code"
+    },
+    {
+      "model": "databricks-gpt-6-astra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\n \\\""
+    },
+    {
+      "model": "databricks-gemini-3-8-flash",
+      "provider": "Google",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 25,
+        "completion_tokens": 2,
+        "total_tokens": 289,
+        "reasoning_tokens": 262
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.00002625,
+      "error": null
+    },
+    {
+      "model": "databricks-gemini-3-8-flash",
+      "provider": "Google",
+      "shape": "openai",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"code\\\": 400,\\n \\\"message\\\": \\\"Invalid value at 'generation_config.thinking_config.thinking_level' (type.googleapis.com/google.cloud.aiplatform.v1.GenerationConfig.ThinkingConfig.ThinkingLevel), \\\",\\n \\\"status\\\": \\\"INVALID_ARGUMENT\\\",\\n \\\"de"
+    },
+    {
+      "model": "databricks-gemini-3-8-flash",
+      "provider": "Google",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"code\\\": 400,\\n \\\"message\\\": \\\"Thinking level is unsupported: THINKING_LEVEL_MINIMAL\\\",\\n \\\"status\\\": \\\"INVALID_ARGUMENT\\\"\\n }\\n}\\n\"}"
+    },
+    {
+      "model": "databricks-gemini-3-8-flash",
+      "provider": "Google",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"code\\\": 400,\\n \\\"message\\\": \\\"Invalid value at 'generation_config.thinking_config.thinking_level' (type.googleapis.com/google.cloud.aiplatform.v1.GenerationConfig.ThinkingConfig.ThinkingLevel), \\\",\\n \\\"status\\\": \\\"INVALID_ARGUMENT\\\",\\n \\\"de"
+    },
+    {
+      "model": "databricks-kimi-k3",
+      "provider": "Moonshot AI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 1024,
+        "prompt_tokens": 109,
+        "total_tokens": 1133,
+        "cache_read_input_tokens": 0,
+        "reasoning_tokens": 1028,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1028
+        }
+      },
+      "reasoningTokens": 1028,
+      "hasReasoning": true,
+      "costUsd": 0.015687,
+      "error": null
+    },
+    {
+      "model": "databricks-kimi-k3",
+      "provider": "Moonshot AI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 8,
+        "prompt_tokens": 42,
+        "total_tokens": 50,
+        "cache_read_input_tokens": 0,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.000246,
+      "error": null
+    },
+    {
+      "model": "databricks-kimi-k3",
+      "provider": "Moonshot AI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 372,
+        "prompt_tokens": 109,
+        "total_tokens": 481,
+        "cache_read_input_tokens": 0,
+        "reasoning_tokens": 361,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 361
+        }
+      },
+      "reasoningTokens": 361,
+      "hasReasoning": true,
+      "costUsd": 0.005907,
+      "error": null
+    },
+    {
+      "model": "databricks-kimi-k3",
+      "provider": "Moonshot AI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"error\\\":\\\"Bad request: parameter \\\\\\\"reasoning_effort\\\\\\\" must be \\\\\\\"minimal\\\\\\\", \\\\\\\"low\\\\\\\", \\\\\\\"medium\\\\\\\", \\\\\\\"high\\\\\\\", \\\\\\\"xhigh\\\\\\\", \\\\\\\"max\\\\\\\", \\\\\\\"none\\\\\\\", or \\\\\\\"disabled\\\\\\\"; got \\\\\\\"__invalid__\\\\\\\"\\\"}\"}"
+    },
+    {
+      "model": "databricks-glm-5-3",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 1024,
+        "prompt_tokens": 33,
+        "total_tokens": 1057,
+        "cache_read_input_tokens": 0,
+        "reasoning_tokens": 1028,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1028
+        }
+      },
+      "reasoningTokens": 1028,
+      "hasReasoning": true,
+      "costUsd": 0.0045518,
+      "error": null
+    },
+    {
+      "model": "databricks-glm-5-3",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"error\\\":\\\"Unable to format the chat request for this model. Check message roles and content, tool definitions, and tool-call arguments.\\\"}\"}"
+    },
+    {
+      "model": "databricks-glm-5-3",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 1024,
+        "prompt_tokens": 33,
+        "total_tokens": 1057,
+        "cache_read_input_tokens": 0,
+        "reasoning_tokens": 1024,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1024
+        }
+      },
+      "reasoningTokens": 1024,
+      "hasReasoning": true,
+      "costUsd": 0.0045518,
+      "error": null
+    },
+    {
+      "model": "databricks-glm-5-3",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"error\\\":\\\"Bad request: parameter \\\\\\\"reasoning_effort\\\\\\\" must be \\\\\\\"minimal\\\\\\\", \\\\\\\"low\\\\\\\", \\\\\\\"medium\\\\\\\", \\\\\\\"high\\\\\\\", \\\\\\\"xhigh\\\\\\\", \\\\\\\"max\\\\\\\", \\\\\\\"none\\\\\\\", or \\\\\\\"disabled\\\\\\\"; got \\\\\\\"__invalid__\\\\\\\"\\\"}\"}"
+    },
+    {
+      "model": "databricks-glm-5-3-flash",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 1024,
+        "prompt_tokens": 33,
+        "total_tokens": 1057,
+        "cache_read_input_tokens": 0,
+        "reasoning_tokens": 1025,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1025
+        }
+      },
+      "reasoningTokens": 1025,
+      "hasReasoning": true,
+      "costUsd": 0.0005169500000000001,
+      "error": null
+    },
+    {
+      "model": "databricks-glm-5-3-flash",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"error\\\":\\\"Unable to format the chat request for this model. Check message roles and content, tool definitions, and tool-call arguments.\\\"}\"}"
+    },
+    {
+      "model": "databricks-glm-5-3-flash",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "completion_tokens": 1024,
+        "prompt_tokens": 33,
+        "total_tokens": 1057,
+        "cache_read_input_tokens": 0,
+        "reasoning_tokens": 1024,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1024
+        }
+      },
+      "reasoningTokens": 1024,
+      "hasReasoning": true,
+      "costUsd": 0.0005169500000000001,
+      "error": null
+    },
+    {
+      "model": "databricks-glm-5-3-flash",
+      "provider": "Zhipu AI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"error\\\":\\\"Bad request: parameter \\\\\\\"reasoning_effort\\\\\\\" must be \\\\\\\"minimal\\\\\\\", \\\\\\\"low\\\\\\\", \\\\\\\"medium\\\\\\\", \\\\\\\"high\\\\\\\", \\\\\\\"xhigh\\\\\\\", \\\\\\\"max\\\\\\\", \\\\\\\"none\\\\\\\", or \\\\\\\"disabled\\\\\\\"; got \\\\\\\"__invalid__\\\\\\\"\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-sonnet-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 1024,
+        "prompt_tokens": 33,
+        "total_tokens": 1057,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.010306,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `none`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 258\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-sonnet-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "thinking-disabled",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 106,
+        "prompt_tokens": 33,
+        "total_tokens": 139,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.001126,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "low",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 86,
+        "prompt_tokens": 33,
+        "total_tokens": 119,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.000926,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 416,
+        "prompt_tokens": 33,
+        "total_tokens": 449,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.010565,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-opus-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "none",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `none`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 258\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "thinking-disabled",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 995,
+        "prompt_tokens": 33,
+        "total_tokens": 1028,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.02504,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-opus-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "low",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 290,
+        "prompt_tokens": 33,
+        "total_tokens": 323,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.007415,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-opus-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-gpt-5-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 87,
+        "total_tokens": 114,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 77,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 77,
+      "hasReasoning": false,
+      "costUsd": 0.0001098,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-5-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 4,
+        "total_tokens": 31,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 0,
+      "hasReasoning": false,
+      "costUsd": 0.000010199999999999999,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-5-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\"
+    },
+    {
+      "model": "databricks-gpt-5-6-luna",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort"
+    },
+    {
+      "model": "databricks-gpt-5-6-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 122,
+        "total_tokens": 149,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 112,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 112,
+      "hasReasoning": false,
+      "costUsd": 0.001518,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-5-6-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 10,
+        "total_tokens": 37,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 0,
+      "hasReasoning": false,
+      "costUsd": 0.000174,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-5-6-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\"
+    },
+    {
+      "model": "databricks-gpt-5-6-terra",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort"
+    },
+    {
+      "model": "databricks-gpt-5-6-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 330,
+        "total_tokens": 357,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 320,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 320,
+      "hasReasoning": false,
+      "costUsd": 0.006708,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-5-6-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "none",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 4,
+        "total_tokens": 31,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "reasoningTokens": 0,
+      "hasReasoning": false,
+      "costUsd": 0.000188,
+      "error": null
+    },
+    {
+      "model": "databricks-gpt-5-6-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "minimal",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support 'minimal' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort\\\",\\"
+    },
+    {
+      "model": "databricks-gpt-5-6-sol",
+      "provider": "OpenAI",
+      "shape": "openai",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\n \\\"error\\\": {\\n \\\"message\\\": \\\"Unsupported value: 'reasoning_effort' does not support '__invalid__' with this model. Supported values are: 'none', 'low', 'medium', 'high', and 'xhigh'.\\\",\\n \\\"type\\\": \\\"invalid_request_error\\\",\\n \\\"param\\\": \\\"reasoning_effort"
+    }
+  ]
+}

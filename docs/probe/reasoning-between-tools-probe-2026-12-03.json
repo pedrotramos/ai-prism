@@ -1,0 +1,148 @@
+{
+  "probedAt": "2026-12-03T05:48:43.567Z",
+  "calls": 9,
+  "listPriceSpendUsd": 0.0055,
+  "rows": [
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 108,
+        "prompt_tokens": 35,
+        "total_tokens": 143,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.00115,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "between-tools",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 3,
+        "prompt_tokens": 33,
+        "total_tokens": 36,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0.000096,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-sonnet-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 195,
+        "prompt_tokens": 35,
+        "total_tokens": 230,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.00404,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "between-tools",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.between_tools\\\\\\\" is not supported for this model.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-opus-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "control",
+      "accepted": true,
+      "status": 200,
+      "usage": {
+        "cache_read_input_tokens": 0,
+        "completion_tokens": 479,
+        "prompt_tokens": 35,
+        "total_tokens": 514,
+        "cache_creation_input_tokens": 0
+      },
+      "reasoningTokens": null,
+      "hasReasoning": true,
+      "costUsd": 0.000243,
+      "error": null
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "between-tools",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"\\\\\\\"thinking.type.between_tools\\\\\\\" is not supported for this model.\\\"}\"}"
+    },
+    {
+      "model": "databricks-claude-haiku-5-5",
+      "provider": "Anthropic",
+      "shape": "anthropic",
+      "level": "invalid",
+      "accepted": false,
+      "status": 400,
+      "usage": null,
+      "reasoningTokens": null,
+      "hasReasoning": false,
+      "costUsd": 0,
+      "error": "{\"error_code\":\"BAD_REQUEST\",\"message\":\"{\\\"message\\\":\\\"unknown variant `__invalid__`, expected one of `low`, `medium`, `high`, `xhigh`, `max`, `Unhandled` at line 1 column 265\\\"}\"}"
+    }
+  ]
+}
