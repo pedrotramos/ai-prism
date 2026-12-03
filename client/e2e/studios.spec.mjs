@@ -1074,6 +1074,23 @@ test('deck: the panel header names the kind, shows undo/redo only while editing 
   await ctx.close()
 })
 
+test('deck: the toolbar has a labelled "Present" button (slideshow icon + text) that enters the fullscreen presentation and Esc leaves it (item 22)', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser, DESKTOP)
+  const root = await openStudio(page, baseURL, 'deck')
+  const present = root.getByRole('button', { name: 'Present', exact: true })
+  await expect(present).toBeVisible()
+  await expect(present).toHaveText('Present')
+  await expect(present.locator('svg[data-icon="present"]')).toHaveCount(1)
+  await expect(present).toHaveAttribute('title', /fullscreen/i)
+  await present.click()
+  const dialog = page.getByRole('dialog').last()
+  await expect(dialog.frameLocator('iframe').first().locator('body')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.z-fullscreen')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
 test('deck editor: Slides | Layers tabs work from the keyboard, and a selected layer offers the quick actions that run the element-scope AI', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser, DESKTOP)
   let body = null
