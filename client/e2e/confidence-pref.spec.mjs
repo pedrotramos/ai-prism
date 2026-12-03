@@ -1,5 +1,5 @@
 // "Show confidence level" preference (v2-scope item 5, AC4/AC5): default ON; OFF hides BOTH the dotted highlight and the confidence
-// block, ON restores them without a reload; the card label follows the answer's language (pt answer under an English UI).
+// block, ON restores them without a reload; the card label follows the UI language.
 import { test, expect } from '@playwright/test'
 import { loadFixtures, newVariantContext } from './lib.mjs'
 
@@ -15,8 +15,9 @@ const row = {
   blocks: [{ type: 'uncertainty', items: [{ id: 'u1', label: 'Alvo do Itaú BBA para o Ibovespa', reason: 'Uma fonte indica 185 mil pontos e outra indica 195 mil. Não consegui abrir a matéria original para confirmar qual é a mais recente.', confidence: 'low', sources: [] }] }],
 }
 
-async function open(browser, saved) {
+async function open(browser, saved, uiLang = 'en') {
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   const page = await ctx.newPage()
   const state = { showConfidence: saved }
   const puts = []
@@ -89,24 +90,17 @@ test('the Settings toggle turns both off and on again without a reload, and is s
   await ctx.close()
 })
 
-test('AC5 a pt answer under an English UI: the card label is "Confiança: baixa."', async ({ browser }) => {
-  const { ctx, page } = await open(browser, true)
-  await expect(card(page).locator('.conf-title')).toHaveText('Confiança: baixa. Alvo do Itaú BBA para o Ibovespa')
-  await expect(card(page).getByRole('img', { name: /Confiança baixa, 1 de 3/ })).toBeVisible()
-  await ctx.close()
-})
-
-test('AC5 short card text inside a pt answer under an English UI still reads "Confiança: baixa."', async ({ browser }) => {
-  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
-  const page = await ctx.newPage()
-  await page.route('**/api/preferences', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ showConfidence: true }) }))
-  const short = { ...row, blocks: [{ type: 'uncertainty', items: [{ id: 'u1', label: 'Alvo', reason: 'Fonte única indisponível', confidence: 'low', sources: [] }] }] }
-  const body = sessionBody(ids.s3)
-  body.messages = [body.messages[0], short]
-  await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
-  await page.goto(`/#/chat/${ids.s3}`)
-  await expect(card(page).locator('.conf-title')).toHaveText('Confiança: baixa. Alvo')
-  await ctx.close()
+test('AC5 the card label follows the UI language, like the popover: "Confidence: low." in en, "Confiança: baixa." in pt, "Confianza: baja." in es', async ({ browser }) => {
+  for (const [lang, title, meter] of [
+    ['en', 'Confidence: low. Alvo do Itaú BBA para o Ibovespa', /Confidence low, 1 of 3/],
+    ['pt-BR', 'Confiança: baixa. Alvo do Itaú BBA para o Ibovespa', /Confiança baixa, 1 de 3/],
+    ['es', 'Confianza: baja. Alvo do Itaú BBA para o Ibovespa', /Confianza baja, 1 de 3/],
+  ]) {
+    const { ctx, page } = await open(browser, true, lang)
+    await expect(card(page).locator('.conf-title')).toHaveText(title)
+    await expect(card(page).getByRole('img', { name: meter })).toBeVisible()
+    await ctx.close()
+  }
 })
 
 // evidence for the PR: CONF_SHOTS=<dir> writes the answer with the preference ON and OFF and the Settings row, light and dark

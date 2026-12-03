@@ -109,7 +109,9 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await migrateUp(c, { log: quiet })
     const up = await level(c)
     assert.equal(up.nullable, 'YES', 'expires_at may be NULL')
-    assert.deepEqual(up.policies, before.policies, 'no policy is added or dropped')
+    // scoped to the share tables 0031 touches: a LATER migration (new tables, new policies) must not break this guard
+    const ofShares = (ps: string[]) => ps.filter((p) => /^shares?(_recipients)?\./.test(p))
+    assert.deepEqual(ofShares(up.policies), ofShares(before.policies), 'no policy is added or dropped on the share tables')
     assert.deepEqual(up.functions, before.functions, 'no function is added or dropped')
     for (const fn of NAMES) {
       assert.match(up.bodies[fn]!, /expires_at IS NULL OR [a-z.]*expires_at > now\(\)/, `${fn}: NULL is live`)
