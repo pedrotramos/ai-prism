@@ -106,9 +106,8 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r)
     assert.equal(before.nullable, 'NO')
-    // pinned to THIS migration: a later one (0032…) must not be applied to the database under test
-    const thisDir = upTo(THIS)
-    await migrateUp(c, { dir: thisDir, log: quiet })
+    // up to THIS migration only: a later migration (it adds its own table and policy) is not 0031's to answer for
+    await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const up = await level(c)
     assert.equal(up.nullable, 'YES', 'expires_at may be NULL')
     assert.deepEqual(up.policies, before.policies, 'no policy is added or dropped')
@@ -141,7 +140,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0031_share_never_expires.down.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await level(c), before)
-    const u = await migrateUp(c, { dir: thisDir, log: quiet })
+    const u = await migrateUp(c, { dir: upTo(THIS), log: quiet })
     assert.deepEqual(u.applied, [31])
     assert.deepEqual(await level(c), up, 'up again: the identity')
   } finally {
