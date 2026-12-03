@@ -198,20 +198,51 @@ export class CsvGuard extends Transform {
     }
   }
 
+  // The first bytes are held until the BOM question is settled: a source BOM may arrive in pieces (EF | BB BF), and a prefix that turns out not
+  // to be a BOM is data and goes through the parser untouched.
+  private head: Buffer = Buffer.alloc(0)
+  private bomDecided = false
+
+  private consume(buf: Buffer): Error | null {
+    for (let i = 0; i < buf.length; i++) {
+      this.feed(buf[i]!)
+      if (this.done) break
+      if (this.rowLen > this.maxRowBytes) return new Error('row_too_large')
+    }
+    return null
+  }
+
   _transform(chunk: Buffer, _enc: BufferEncoding, cb: TransformCallback): void {
     if (this.done) return cb()
-    let i = 0
-    // an input BOM is dropped: the output gets its own, once
-    if (!this.started && this.row === 0 && this.col === 0 && this.rowBuf.length === 0 && this.rowParts.length === 0 && chunk.length >= 3 && chunk[0] === 0xef && chunk[1] === 0xbb && chunk[2] === 0xbf) i = 3
-    for (; i < chunk.length; i++) {
-      this.feed(chunk[i]!)
-      if (this.done) break
-      if (this.rowLen > this.maxRowBytes) return cb(new Error('row_too_large'))
+    let buf = chunk
+    if (!this.bomDecided) {
+      const all = Buffer.concat([this.head, chunk])
+      const n = Math.min(all.length, BOM.length)
+      if (!all.subarray(0, n).equals(BOM.subarray(0, n))) {
+        this.bomDecided = true // not a BOM: all of it is data
+        this.head = Buffer.alloc(0)
+        buf = all
+      } else if (all.length >= BOM.length) {
+        this.bomDecided = true // a BOM: dropped, the output gets its own, once
+        this.head = Buffer.alloc(0)
+        buf = all.subarray(BOM.length)
+      } else {
+        this.head = all // still a possible BOM (a prefix of it): wait for more bytes
+        return cb()
+      }
     }
-    cb()
+    cb(this.consume(buf))
   }
 
   _flush(cb: TransformCallback): void {
+    if (!this.bomDecided && this.head.length) {
+      // the input ended inside what could have been a BOM: those bytes are data
+      this.bomDecided = true
+      const held = this.head
+      this.head = Buffer.alloc(0)
+      const err = this.consume(held)
+      if (err) return cb(err)
+    }
     if (!this.done) {
       // a last row with no terminator
       if (this.pendingCR) {
