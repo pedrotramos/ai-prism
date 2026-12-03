@@ -33,10 +33,12 @@ interface GenieOneState {
   status?: string
   conversation_id: string
   response_id?: string
+  error?: string | { type?: string; error?: string }
 }
 interface GenieApiResponse {
   message?: string
-  error?: string
+  // the HTTP error body carries a string; a FAILED message carries { type, error } (type: EXCEEDED_MAX_TOKEN_LENGTH_EXCEPTION, ...)
+  error?: string | { type?: string; error?: string; message?: string }
   spaces?: GenieSpace[]
   next_page_token?: string | null
   conversation_id?: string
@@ -63,8 +65,10 @@ async function apiFetch(path: string, opts: RequestInit, token: string): Promise
   })
   const json: GenieApiResponse = await res.json().catch(() => ({}))
   if (!res.ok) {
-    const msg = json?.message || json?.error || `HTTP ${res.status}`
-    throw new Error(`Genie API: ${msg}`)
+    const raw = json?.error
+    const msg = json?.message || (typeof raw === 'string' ? raw : raw?.error || raw?.message) || `HTTP ${res.status}`
+    // `status` lets the seeded ask tell a refused question (4xx) from an outage (SH2)
+    throw Object.assign(new Error(`Genie API: ${msg}`), { status: res.status })
   }
   return json
 }
@@ -122,7 +126,9 @@ const TERMINAL_STATES = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'QUERY_RESU
 // start, complex plan) isn't cut off mid-flight — NOT a latency target. It only
 // exists so a wedged request can't block the turn forever. The live progress
 // events (onProgress → tool_progress SSE) keep the wait from feeling stuck.
-const GENIE_DEADLINE_MS = 5 * 60 * 1000
+export const GENIE_DEADLINE_MS = 5 * 60 * 1000
+// SH2: how long a first-call claim is honoured: the longest ask Genie allows plus a margin, so a takeover never overlaps a live ask
+export const GENIE_CLAIM_LEASE_SECONDS = Math.ceil(GENIE_DEADLINE_MS / 1000) + 60
 
 async function pollMessage(
   token: string,
@@ -227,7 +233,8 @@ export async function askGenie(
 
   const msg = await pollMessage(token, spaceId, convId, messageId, Date.now() + GENIE_DEADLINE_MS, onProgress)
   if (msg.status !== 'COMPLETED') {
-    throw new Error(`Genie não conseguiu responder (status: ${msg.status}).`)
+    const errorType = typeof msg.error === 'object' ? msg.error?.type : undefined
+    throw Object.assign(new Error(`Genie não conseguiu responder (status: ${msg.status}).`), errorType ? { errorType } : {})
   }
 
   const texts: string[] = []
@@ -357,6 +364,20 @@ export function parseMarkdownTableRows(markdown: unknown, maxRows = 2000): Query
  * Genie yields) so the caller can build real chart candidates from it too.
  * Returns { conversationId, resultText, queryRows }.
  */
+// A failed ask carries Genie's STRUCTURED error type as `errorType` (the seeded ask retries without its context only on the size
+// types, SH2). The type is never read from text: the MCP layer flattens errors to text that can echo the user's own question.
+export function genieOneError(message: string, errorType?: string): Error {
+  return Object.assign(new Error(message), errorType ? { errorType } : {})
+}
+
+// A terminal state other than COMPLETED is a failed ask, never a normal result: the model must not read it as an answer.
+export function assertGenieOneNotFailed(state: GenieOneState): void {
+  const status = state.status
+  if (!status || !TERMINAL_STATES.has(status) || status === 'COMPLETED') return
+  const err = state.error
+  throw genieOneError(`Genie One não conseguiu responder (status: ${status}).`, typeof err === 'object' ? err?.type : undefined)
+}
+
 export async function askGenieOne(
   token: string,
   question: string,
@@ -369,7 +390,8 @@ export async function askGenieOne(
     ...(conversationId ? { conversation_id: conversationId } : {}),
   })
   let state = asked.structuredContent as GenieOneState | null
-  if (!state) throw new Error(asked.text || 'Genie One não respondeu.')
+  if (!state) throw genieOneError(asked.text || 'Genie One não respondeu.')
+  assertGenieOneNotFailed(state)
 
   let resultText = asked.text
   if (state.status === 'in_progress') {
@@ -382,9 +404,10 @@ export async function askGenieOne(
         conversation_id: state.conversation_id,
         response_id: state.response_id,
       })
-      if (!polled.structuredContent) throw new Error(polled.text || 'Genie One não respondeu.')
+      if (!polled.structuredContent) throw genieOneError(polled.text || 'Genie One não respondeu.')
       state = polled.structuredContent as unknown as GenieOneState // SDK type is Record<string, unknown>
       resultText = polled.text
+      assertGenieOneNotFailed(state)
     }
     if (state.status === 'in_progress') {
       throw new Error('Genie One demorou demais para responder.')

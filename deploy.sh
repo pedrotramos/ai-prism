@@ -103,18 +103,6 @@ if [ -n "${LAKEBASE_SUSPEND_MINUTES:-}" ]; then
 fi
 [ "$SKIP_BUILD" = 1 ] || [ "$SKIP_BUILD" = true ] && SKIP_BUILD=1 || SKIP_BUILD=0
 [ "$SKIP_SMOKE" = 1 ] || [ "$SKIP_SMOKE" = true ] && SKIP_SMOKE=1 || SKIP_SMOKE=0
-# Databricks CLI >= 1.20: from there the only bundle engine is the direct one (no Terraform), and
-# this bundle's configuration is planned for it. Older CLIs fail later with obscure errors.
-CLI_VERSION="$(databricks --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
-if [ -z "$CLI_VERSION" ]; then
-  echo "databricks CLI not found (or its version could not be read): install Databricks CLI >= 1.20." >&2
-  exit 1
-fi
-CLI_MAJOR="${CLI_VERSION%%.*}"; CLI_REST="${CLI_VERSION#*.}"; CLI_MINOR="${CLI_REST%%.*}"
-if [ "$CLI_MAJOR" -lt 1 ] || { [ "$CLI_MAJOR" -eq 1 ] && [ "$CLI_MINOR" -lt 20 ]; }; then
-  echo "Databricks CLI $CLI_VERSION is too old: this release needs >= 1.20. Upgrade it (https://docs.databricks.com/dev-tools/cli/install) and run again; nothing was deployed." >&2
-  exit 1
-fi
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
 if { [ "$SKIP_BUILD" = 0 ] || [ "$SKIP_SMOKE" = 0 ]; } && ! command -v npm >/dev/null 2>&1; then
   echo "npm not found: install Node 22 and run \`npm ci\` so the deploy can build the app and smoke it," >&2
@@ -305,6 +293,68 @@ PY
 RESOURCE_TAGS_JSON="$(apply_resource_tags "$TARGET")"
 export BUNDLE_VAR_resource_tags_json="$RESOURCE_TAGS_JSON"
 
+# `databricks bundle summary` as JSON. CLI 1.28 refuses it when the profile's workspace_id
+# differs from the workspace it connects to; say how to fix that instead of the raw error.
+bundle_summary() { # <extra bundle args...>
+  local err out rc=0 right
+  err=$(mktemp)
+  out=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "$@" -o json 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    cat "$err" >&2
+    if grep -q "workspace_id" "$err"; then
+      right=$(sed -n 's/.*connected workspace (ID: \([0-9][0-9]*\)).*/\1/p' "$err" | head -n 1)
+      echo "" >&2
+      echo "The workspace_id saved for profile '$PROFILE' does not match the workspace it connects to." >&2
+      echo "Fix: in ~/.databrickscfg, correct or remove the workspace_id line of the [$PROFILE] profile${right:+ (the connected workspace is $right)}, then rerun ./deploy.sh." >&2
+    fi
+    rm -f "$err"
+    return "$rc"
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
+# Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
+# and `apps deploy` fails with "active deployment in progress" while it runs.
+# Fails closed: if the state cannot be read, it stops instead of deploying blind.
+wait_for_idle_deployment() {
+  local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0 raw
+  # integers only (optional leading minus); anything else falls back to the default
+  [[ "$limit" =~ ^-?[0-9]+$ ]] || limit=600
+  [[ "$step" =~ ^-?[0-9]+$ ]] || step=5
+  # base 10 (a leading zero is not octal); keep the sign out of the 10# prefix
+  case "$limit" in -*) limit=$((-(10#${limit#-}))) ;; *) limit=$((10#$limit)) ;; esac
+  case "$step" in -*) step=$((-(10#${step#-}))) ;; *) step=$((10#$step)) ;; esac
+  [ "$limit" -ge 0 ] || limit=0 # a negative limit means no waiting
+  [ "$step" -ge 1 ] || step=1 # a number below 1 never advances the wait: clamp to 1
+  while :; do
+    raw=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null) || raw=""
+    busy=$(printf '%s' "$raw" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    assert isinstance(d, dict)
+except Exception:
+    print('unknown'); sys.exit()
+def st(k):
+    return ((d.get(k) or {}).get('status') or {}).get('state')
+print(1 if 'IN_PROGRESS' in (st('pending_deployment'), st('active_deployment')) else 0)" 2>/dev/null) || busy=unknown
+    if [ "$busy" != 0 ] && [ "$busy" != 1 ]; then
+      echo "Could not read the app's deployment status (databricks apps get $APP -p $PROFILE); not running apps deploy blind." >&2
+      echo "Check your connection and the profile, then rerun ./deploy.sh." >&2
+      return 1
+    fi
+    [ "$busy" = 1 ] || return 0
+    if [ "$waited" -ge "$limit" ]; then
+      echo "The app's deployment is still in progress after ${limit}s, so \`apps deploy\` would be rejected." >&2
+      echo "Check it with \`databricks apps get $APP -p $PROFILE\`, wait for it to finish and rerun ./deploy.sh" >&2
+      echo "(or raise AI_PRISM_DEPLOY_WAIT_SECS)." >&2
+      return 1
+    fi
+    if [ "$announced" = 0 ]; then echo "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; announced=1; fi
+    sleep "$step"; waited=$((waited + step))
+  done
+}
+
 echo "==> bundle deploy"
 databricks bundle deploy -p "$PROFILE" -t "$TARGET" "${VARS[@]}"
 
@@ -317,7 +367,7 @@ if [ -z "$CLASSIC" ]; then
 else
   # same task as the job (parameters already resolved by the bundle), as a one-off
   # run on the classic cluster: the bundle job would use serverless compute
-  JOB_ID=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "${VARS[@]}" -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['resources']['jobs']['$JOB']['id'])")
+  JOB_ID=$(bundle_summary "${VARS[@]}" | python3 -c "import sys,json; print(json.load(sys.stdin)['resources']['jobs']['$JOB']['id'])")
   SUBMIT=$(mktemp)
   databricks jobs get "$JOB_ID" -p "$PROFILE" -o json | python3 -c "
 import sys, json
@@ -454,7 +504,9 @@ else
   echo "schema and this run will fail at the end (install Node 22 and rerun ./deploy.sh)." >&2
 fi
 
-SRC=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])")
+SUMMARY_JSON=$(bundle_summary) || exit 1
+SRC=$(printf '%s' "$SUMMARY_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])")
+wait_for_idle_deployment || exit 1
 echo "==> apps deploy ($SRC)"
 databricks apps deploy "$APP" --source-code-path "$SRC" -p "$PROFILE" >/dev/null
 PUBLISHED=1

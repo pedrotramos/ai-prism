@@ -25,38 +25,20 @@ test('sidebar spend does not let an older request overwrite a newer refresh', as
   await page.route('**/api/usage/summary', (route) => requests.push(route))
   await page.goto(`${baseURL}/#/history`)
   await expect(page.getByText('Hiring plan Q1').first()).toBeVisible()
-  // StrictMode runs the initial effect twice; both old responses stay pending.
-  await expect.poll(() => requests.length).toBe(2)
+  // the sidebar's spend is the only reader now (no header chip); its old response stays pending.
+  await expect.poll(() => requests.length).toBe(1)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect.poll(() => requests.length).toBe(3)
+  await expect.poll(() => requests.length).toBe(2)
 
   const summary = (usd) => ({
     month: { start: '2026-11-01T00:00:00.000Z', resetsAt: '2026-12-01T00:00:00.000Z', timezone: 'UTC', usd, estimated: false, unpriced: false },
   })
-  await requests[2].fulfill({ json: summary(2) })
+  await requests[1].fulfill({ json: summary(2) })
   const spend = page.locator('#app-sidebar').getByTestId('sidebar-spend')
   await expect(spend).toContainText('$2.00')
   await requests[0].fulfill({ json: summary(1) })
-  await requests[1].fulfill({ json: summary(1) })
   await page.waitForLoadState('networkidle')
   await expect(spend).toContainText('$2.00')
-  await ctx.close()
-})
-
-test('on mobile the cost pill announces the active chat spend', async ({ browser, baseURL }) => {
-  const ctx = await newVariantContext(browser, { theme: 'light', mobile: true })
-  const page = await ctx.newPage()
-  await page.route(/\/api\/usage\/summary\?sessionId=25$/, (r) =>
-    r.fulfill({
-      json: {
-        month: { start: '2026-11-01T00:00:00.000Z', resetsAt: '2026-12-01T00:00:00.000Z', timezone: 'UTC', usd: 9.99, estimated: false, unpriced: false },
-        session: { id: '25', usd: 0.12, byKind: { chat: { usd: 0.12, calls: 1 } }, estimated: false, unpriced: false },
-      },
-    }),
-  )
-  await SCREENS['chat-rich'](page, baseURL, ids)
-  const pill = page.locator('main header button[title^="Cost meter"]')
-  await expect(pill).toHaveAccessibleName(/0\.12.*this chat/i)
   await ctx.close()
 })
 

@@ -117,7 +117,7 @@ export default function ProjectPicker({ projects, onStartInProject, selectedId }
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={t('welcome.project.trigger', { name: current ? current.name : t('welcome.project.none') })}
-        className="inline-flex items-center gap-2 min-h-9 [@media(pointer:coarse)]:min-h-11 max-w-full rounded-pill border border-[var(--border)] bg-raised hover:bg-[var(--surface-2)] px-3 text-label font-medium transition-colors duration-fast"
+        className="inline-flex items-center gap-2 min-h-9 [@media(pointer:coarse)]:min-h-11 max-w-full rounded-pill border border-[var(--border)] bg-raised hover:bg-[var(--surface-2)] px-3 chevron-inset text-label font-medium transition-colors duration-fast"
       >
         {current ? (
           <span aria-hidden className={`w-2.5 h-2.5 rounded-pill shrink-0 ${projectDotClass(current.id)}`} />

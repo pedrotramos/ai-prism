@@ -65,14 +65,18 @@ export async function newVariantContext(browser, variant) {
   return c
 }
 
-/** Types into the composer and sends: retries the fill until Send is enabled (a fill that lands before the composer settles is lost in a full run) */
+/**
+ * Types into the composer and sends. Fill, enabled check and click are ONE retried unit: a draft the composer
+ * resets while it settles (a full run, a loaded runner) can disable Send between the check and the click, and a
+ * click outside the retry then waits on a disabled button until the test timeout. A click that lands ends the loop.
+ */
 export async function sendPrompt(page, text) {
   const send = page.locator('button[title="Send"]')
   await expect(async () => {
     await page.locator('textarea').first().fill(text)
     await expect(send).toBeEnabled({ timeout: 1000 })
-  }).toPass({ timeout: 15_000 })
-  await send.click()
+    await send.click({ timeout: 1000 })
+  }).toPass({ timeout: 30_000 })
 }
 
 const settle = (p, ms = 600) => p.waitForTimeout(ms)

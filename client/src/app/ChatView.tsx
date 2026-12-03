@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import type { ChatMessage, SessionsState } from './hooks/useSessions.ts'
 import type { SettingsState } from './hooks/useSettingsState.ts'
@@ -11,6 +11,9 @@ import ModelPicker from '../components/ModelPicker.tsx'
 import ToolsPicker from '../components/ToolsPicker.tsx'
 import StylePicker from '../components/StylePicker.tsx'
 import SourceChips from '../components/composer/SourceChips.tsx'
+import UcSkillsPicker from '../components/composer/UcSkillsPicker.tsx'
+import { useUcSkills } from './hooks/useUcSkills.ts'
+import { slashSkillsFrom } from '../lib/ucSkills.ts'
 import Message from '../components/Message.tsx'
 import Welcome from '../components/Welcome.tsx'
 import SessionSkeleton from '../components/SessionSkeleton.tsx'
@@ -18,6 +21,9 @@ import CompactionDivider from '../components/CompactionDivider.tsx'
 import * as Icon from '../components/Icons.tsx'
 import { COMPACTION_ROLE } from '../lib/compaction.ts'
 import { friendlyError } from '../lib/errors.ts'
+import { getJSON } from '../api.ts'
+import CostDialog from '../components/CostDialog.tsx'
+import type { UsageSummary } from '../components/CostMeter.tsx'
 import { useI18n, useT } from '../lib/i18n.tsx'
 import { normalizeSlash } from '../lib/slashCommands.ts'
 import { latestArtifact } from './artifacts.ts'
@@ -26,6 +32,10 @@ import Header from './Header.tsx'
 import ProjectChatBar from '../components/projects/ProjectChatBar.tsx'
 import { useSessionBusy } from '../components/projects/useSessionBusy.ts'
 import { can } from '../components/projects/projectsLogic.ts'
+import { LiveChatBar, LiveComposerHint, LiveReadOnlyNotice } from '../components/share/LiveChatBar.tsx'
+import ShareDialog from '../components/share/ShareDialog.tsx'
+import { chatAccess } from '../components/share/shareLogic.ts'
+import { useLiveChat } from '../components/share/useLiveChat.ts'
 import NotFound from './NotFound.tsx'
 
 // "Stick to bottom" driven by user intent, not by content: a scroll listener
@@ -99,12 +109,17 @@ interface ChatViewProps {
   onShare?: () => void
   /** Share was clicked and waits for the projects list */
   sharePending?: boolean
+  /** bumped when the sharing dialog changed something: the chat reads its live-share state again */
+  shareVersion?: number
 }
 
-export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false }: ChatViewProps) {
+export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false, shareVersion = 0 }: ChatViewProps) {
   const { t, locale } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
   const { messages, streaming, stickToBottomRef } = s
+  // the released Unity Catalog skills of this chat (SK2): the "/" menu, the per-chat picker and what travels with a send
+  const uc = useUcSkills(s.currentId)
+  const slashSkills = useMemo(() => slashSkillsFrom(uc.list), [uc.list])
 
   // MCP Apps (W4-5): a View's `ui/message` lands in the composer; the user reads it and presses Send (never auto-sent)
   useEffect(() => {
@@ -137,7 +152,16 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   const projectName = projectId != null ? projects.find((p) => String(p.id) === String(projectId))?.name : null
   const shared = s.currentId != null && projectId != null
   const live = useSessionBusy({ sessionId: s.currentId, enabled: shared, streaming, email: cfg.email })
-  const canRewrite = !shared || (live.role != null && can(live.role, 'edit'))
+  // SH8: a chat shared LIVE (never a project chat, D88): the caller's role decides what she may do (design section 2)
+  const liveChat = useLiveChat({ sessionId: s.currentId, streaming, email: cfg.email, version: shareVersion, onTurnFinished: s.refreshMessages })
+  const access = chatAccess(liveChat.share)
+  const [manageOpen, setManageOpen] = useState(false)
+  useEffect(() => setManageOpen(false), [s.currentId])
+  const canRewrite = (!shared || (live.role != null && can(live.role, 'edit'))) && access.rewrite
+  // the settings controls (style, tools, model) are manage and up in a live chat
+  const settingsLocked = streaming || !access.settings
+  // the per-chat skill modes are the creator's alone on the server (a live manager gets 403 not_owner): in a live chat only the owner changes them
+  const skillsLocked = access.live && access.role !== 'owner'
   // a message sent from the not-found screen starts a new chat: show it
   const missing = (s.missingId != null || !!s.loadError) && messages.length === 0
   const goHistory = () => s.openHistory()
@@ -182,6 +206,15 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       pending.delete(mine)
     }
   }
+  // /cost: the details of this chat's and the month's spend; it never outlives the conversation it describes
+  const [costSummary, setCostSummary] = useState<UsageSummary | null>(null)
+  // each /cost request takes a ticket; changing chat (or asking again) voids the pending ones, so a late response
+  // for the previous conversation is dropped instead of opening its dialog over this one
+  const costTicket = useRef(0)
+  useEffect(() => {
+    costTicket.current += 1
+    setCostSummary(null)
+  }, [routeKey, s.currentId])
   const runCommand = (id: string, arg: string = '') => {
     if (id === 'new') return s.newChat()
     if (id === 'history') return s.openHistory()
@@ -196,8 +229,17 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       return notify(t(q ? 'composer.slash.model.noMatch' : 'composer.slash.model.pick', { q: arg.trim() }))
     }
     if (id === 'cost') {
-      // the header's cost meter owns its popover: open it the way a click does
-      return document.querySelector<HTMLButtonElement>(`header button[title="${t('meter.title')}"]`)?.click()
+      // the header no longer carries a cost chip (the sidebar shows the month): the details open in a dialog
+      const q = s.currentId ? `?sessionId=${encodeURIComponent(s.currentId)}` : ''
+      const ticket = ++costTicket.current
+      return getJSON<UsageSummary>(`/api/usage/summary${q}`).then(
+        (d) => {
+          if (ticket === costTicket.current) setCostSummary(d)
+        },
+        () => {
+          if (ticket === costTicket.current) notify({ message: t('sidebar.spendError'), tone: 'error' })
+        }
+      )
     }
     if (id === 'context') {
       const last = [...messages].reverse().find((m) => m.role === 'assistant' && (m.prompt_tokens ?? 0) > 0)
@@ -225,11 +267,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   }
   const crumbs = shared && projectName ? [{ label: projectName, onClick: () => s.openProjects(String(projectId)) }] : undefined
   const panelToggle = anyStudioOpen || artifact ? { open: anyStudioOpen, onToggle: togglePanel } : null
+  // a live manager is not the owner: Share opens the people of the live shares she manages (never above her rank); edit and view have none
+  const managerShare = access.live && access.role === 'manage'
   const shareAction =
-    onShare && s.currentId != null && messages.length > 0 ? (
+    (managerShare || (onShare && (!access.live || access.role === 'owner'))) && s.currentId != null && messages.length > 0 ? (
       <button
         type="button"
-        onClick={onShare}
+        onClick={managerShare ? () => setManageOpen(true) : onShare}
         data-topbar-share
         aria-busy={sharePending}
         title={t('shell.shareTitle')}
@@ -241,11 +285,18 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
 
   // Home (an empty chat) centres the composer inside the welcome screen; a thread keeps it at the bottom
   const home = !s.loadingSession && !missing && messages.length === 0
-  const composerNode = (
+  // a viewer of a live chat has nothing to type into (the server also answers 403 share_read_only); an editor sees her role and who sees what she asks
+  const readOnlyLive = access.live && !access.post
+  const composerNode = readOnlyLive ? (
+    <LiveReadOnlyNotice owner={liveChat.owner} />
+  ) : (
+    <>
+    {access.live && <LiveComposerHint access={access} />}
     <Composer
       value={s.input}
       onChange={s.setInput}
-      onSend={(text: string, f: File[]) => turn.sendMessage(text, f)}
+      onSend={(text: string, f: File[], o?: { skills: (string | number)[] }) => turn.sendMessage(text, f, { skills: o?.skills, skillModes: uc.modes })}
+      skills={slashSkills}
       onStop={turn.stop}
       streaming={streaming}
       files={s.files}
@@ -256,21 +307,24 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       onCommand={runCommand}
       models={cfg.models}
       onStartTemporary={s.currentEphemeral || streaming ? undefined : s.startTemporaryChat}
-      sourceChips={<SourceChips tools={s.enabledTools} onChange={s.changeTools} disabled={streaming} />}
+      sourceChips={<SourceChips tools={s.enabledTools} onChange={s.changeTools} disabled={settingsLocked} />}
       toolsButton={
         <ToolsPicker
           modelSupportsTools={cfg.models.find((m) => m.id === cfg.model)?.tools !== false}
           enabledTools={s.enabledTools}
           onChange={s.changeTools}
-          disabled={streaming}
+          disabled={settingsLocked}
           toolPolicy={cfg.toolPolicy}
+          webSearchAvailable={cfg.webSearchAvailable}
           onOpenMcpSettings={() => cfg.openSettings('mcp')}
           placement="up"
         />
       }
-      styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={streaming} />}
-      modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={streaming} placement="up" />}
+      skillsButton={<UcSkillsPicker skills={uc.list} onChange={uc.setMode} onOpenSettings={() => cfg.openSettings('skills')} onFailed={() => notify({ message: t('ucskills.picker.saveFailed'), tone: 'error' })} disabled={streaming || skillsLocked} />}
+      styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={settingsLocked} />}
+      modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={settingsLocked} placement="up" />}
     />
+    </>
   )
   // the composer moves from the welcome screen to the bottom on the first message: keep the caret in it
   const wasHome = useRef(home)
@@ -314,6 +368,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       {!home && !missing && <h1 className="sr-only">{s.currentTitle || t('shell.chatHeading')}</h1>}
       <Header cfg={cfg} s={s} layout={layout} onOpenMenu={onOpenMenu} routeKey={routeKey} crumbs={crumbs} panelToggle={panelToggle} actions={shareAction} />
       {shared && <ProjectChatBar projectName={projectName} answeringBy={live.answeringBy} />}
+      {access.live && <LiveChatBar access={access} answeringBy={liveChat.answeringBy} />}
+      {manageOpen && (
+        <div className="relative z-dialog">
+          <ShareDialog source={{ kind: 'chat', sessionId: String(s.currentId) }} manageOnly onClose={() => setManageOpen(false)} />
+        </div>
+      )}
+      {costSummary && <CostDialog summary={costSummary} onClose={() => setCostSummary(null)} />}
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {s.loadingSession ? (
@@ -363,8 +424,9 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                           onOpenDeck={studios.openDeck as (id: unknown) => void}
                           onOpenSpreadsheet={studios.openSpreadsheet as (id: unknown) => void}
                           onOpenDocument={studios.openDocument as (id: unknown) => void}
-                          isLatest={i === messages.length - 1 && !streaming}
-                          onSubmitAnswers={turn.submitQuestionAnswers}
+                          // a questions block answers by rewriting history (manage and up in a live chat): below it, it reads as answered text
+                          isLatest={i === messages.length - 1 && !streaming && access.rewrite}
+                          onSubmitAnswers={access.rewrite ? turn.submitQuestionAnswers : undefined}
                         />
                       </ErrorBoundary>
                     )}

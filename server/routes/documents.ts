@@ -1,5 +1,5 @@
 import { authed } from './authed.ts'
-import type { Express, RequestHandler } from 'express'
+import type { Express, Request, RequestHandler, Response } from 'express'
 import * as db from '../db.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
@@ -11,6 +11,8 @@ import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
 import { extractJson } from '../lib/tweak.ts'
 import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
+import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
+import { logger } from '../log.ts'
 
 interface DocumentRouteDeps {
   auth?: RequestHandler
@@ -18,6 +20,8 @@ interface DocumentRouteDeps {
   artifactSessionId?: typeof db.artifactSessionId
   getDocument?: typeof db.getDocument
   updateDocument?: typeof db.updateDocument
+  claimDocumentTweak?: typeof db.claimDocumentTweak
+  releaseDocumentTweak?: typeof db.releaseDocumentTweak
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
@@ -28,6 +32,8 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
     artifactSessionId = db.artifactSessionId,
     getDocument = db.getDocument,
     updateDocument = db.updateDocument,
+    claimDocumentTweak = db.claimDocumentTweak,
+    releaseDocumentTweak = db.releaseDocumentTweak,
   } = deps
   // ---- documents (prose sibling of decks/spreadsheets) ----
   app.get('/api/documents/:id', auth, async (req, res) => {
@@ -41,6 +47,23 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
     }
   })
 
+  // The write matched no row: someone saved first (a stale base), the AI-edit lease was no longer ours
+  // (`fenced`), or the row is gone (swept by the retention job since the read).
+  async function afterLostWrite(req: Request, res: Response, base: number | null | undefined, fenced = false) {
+    const now = await getDocument(authed(req).email, authed(req).token, (req.params.id as string))
+    if (!now) return res.status(404).json({ error: 'documento não encontrado' })
+    if (base != null && now.revision !== base) return sendConflict(res, 'document', now)
+    if (fenced) return sendBusy(res, 'document') // the lease lapsed during a slow model call and a successor holds it
+    return res.status(404).json({ error: 'documento não encontrado' })
+  }
+  const releaseLease = async (req: Request, claim: unknown) => {
+    try {
+      await releaseDocumentTweak(authed(req).email, authed(req).token, (req.params.id as string), claim)
+    } catch (e) {
+      logger.warn('document tweak lease release failed', { err: e })
+    }
+  }
+
   // Studio: persist an edited document (title + markdown), revalidated by the same
   // sanitizer as generation so a hand-edit can't write an empty/oversized doc.
   app.patch('/api/documents/:id', auth, async (req, res) => {
@@ -49,13 +72,16 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       const existing = await getDocument(authed(req).email, authed(req).token, (req.params.id as string))
       if (!existing) return res.status(404).json({ error: 'documento não encontrado' })
       if (refuseReadOnly(res, existing)) return
+      // optimistic concurrency (SH4): the save names the revision it was based on
+      const rev = readBaseRevision(req)
+      if (refuseBadRevision(res, 'document', rev)) return
+      if (refuseMissingBase(res, rev, existing)) return // live-shared: a save names its base (SH7)
+      if (rev.base == null) warnMissingBase('document', 'PATCH /api/documents/:id')
       const sanitized = sanitizeDocument({ type: 'document', title: req.body?.title, markdown: req.body?.markdown })
       if (!sanitized) return res.status(400).json({ error: 'documento inválido' })
-      // false: no row matched (swept by the retention job since the read above)
-      if (!(await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown))) {
-        return res.status(404).json({ error: 'documento não encontrado' })
-      }
-      res.json({ document: { id: String((req.params.id as string)), title: sanitized.title, markdown: sanitized.markdown } })
+      const saved = await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown, rev.base as null)
+      if (!saved) return afterLostWrite(req, res, rev.base)
+      res.json({ document: { id: String((req.params.id as string)), title: sanitized.title, markdown: sanitized.markdown, revision: saved.revision } })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
@@ -66,11 +92,27 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
   // revalidated and persisted. Synchronous, non-streaming.
   const DOC_TWEAK_MAX_TOKENS = 32768
   app.post('/api/documents/:id/tweak', auth, async (req, res) => {
+    // the AI-edit lease this request holds (SH4); see POST /api/spreadsheets/:id/tweak
+    let held: { claim: string; revision: number } | null = null
+    const sendJson = res.json.bind(res)
+    res.json = (body: unknown) => {
+      if (!held) return sendJson(body)
+      const lease = held
+      held = null
+      releaseLease(req, lease.claim).finally(() => sendJson(body))
+      return res
+    }
     try {
       await ensureReady(authed(req))
       const doc = await getDocument(authed(req).email, authed(req).token, (req.params.id as string))
       if (!doc) return res.status(404).json({ error: 'documento não encontrado' })
       if (refuseReadOnly(res, doc)) return // before any model call
+      // a tweak based on a document that has moved on conflicts before the model is called
+      const rev = readBaseRevision(req)
+      if (refuseBadRevision(res, 'document', rev)) return
+      if (refuseMissingBase(res, rev, doc)) return
+      if (rev.base == null) warnMissingBase('document', 'POST /api/documents/:id/tweak')
+      else if (rev.base !== doc.revision) return sendConflict(res, 'document', doc)
       setUsageKind('tweak') // cost ledger: an AI edit, charged to the document's chat
       setUsageSession(await artifactSessionId(authed(req).email, authed(req).token, 'document', (req.params.id as string)))
       const instruction = String(req.body?.instruction || '').trim().slice(0, 2000)
@@ -86,6 +128,18 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
         '{"title":"...","markdown":"..."} — sem cercas de markdown ao redor do JSON e sem comentários.'
       const user = `Documento atual (JSON):\n${JSON.stringify({ title: doc.title, markdown: doc.markdown })}\n\nInstrução: ${instruction}`
 
+      // Preview mode (mirrors decks/spreadsheets): return the edited document WITHOUT persisting so the
+      // Studio can show it with Accept/Discard; the client persists on accept via PATCH. Only a plain
+      // (non-preview) tweak saves here, and only that one takes the lease, BEFORE the model is called.
+      const preview = req.body?.preview === true
+      if (!preview) {
+        const got = await claimDocumentTweak(authed(req).email, authed(req).token, (req.params.id as string), rev.base as null)
+        if (!got) return afterLostWrite(req, res, rev.base, true)
+        held = got
+      }
+      // the final write must still find the revision the lease was taken at (a save in between wins)
+      const writeBase = held ? held.revision : rev.base
+
       await getUserModels(authed(req))
       const model = resolveModelId(req.body?.model)
       const { text: out, usage: docUsage } = await completeWithUsage(authed(req).token, model, [
@@ -97,18 +151,20 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       if (parsed == null) return res.status(422).json({ error: 'o modelo não devolveu um JSON válido — tente reformular a instrução' })
       const sanitized = sanitizeDocument({ type: 'document', title: parsed.title || doc.title, markdown: parsed.markdown })
       if (!sanitized) return res.status(422).json({ error: 'a edição resultou em um documento inválido' })
-      // Preview mode (mirrors decks/spreadsheets): return the edited document
-      // WITHOUT persisting so the Studio can show it with Accept/Discard; the
-      // client persists on accept via PATCH /api/documents/:id. Only a plain
-      // (non-preview) tweak saves here.
-      const preview = req.body?.preview === true
-      // the model call took seconds: the chat may have been swept meanwhile — 404, not a fake 200
-      if (!preview && !(await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown))) {
-        return res.status(404).json({ error: 'documento não encontrado' })
+      // the model call took seconds: someone may have saved, or the chat been swept, meanwhile
+      let revision = doc.revision
+      if (!preview) {
+        const saved = await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown, writeBase as null, (held?.claim ?? null) as null)
+        if (!saved) return afterLostWrite(req, res, writeBase, held != null)
+        held = null // the write cleared the lease
+        revision = saved.revision
       }
-      res.json({ document: { id: String((req.params.id as string)), title: sanitized.title, markdown: sanitized.markdown }, usage: docUsage, model, preview })
+      res.json({ document: { id: String((req.params.id as string)), title: sanitized.title, markdown: sanitized.markdown, revision }, usage: docUsage, model, preview })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
+    } finally {
+      // a way out that sent no answer through res.json: still give the lease back
+      if (held) await releaseLease(req, held.claim)
     }
   })
 

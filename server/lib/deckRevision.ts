@@ -46,6 +46,19 @@ export function warnMissingBase(route: string): void {
   logger.warn(`deck_revision_missing: ${route} had no base revision (a client from before the revision check)`)
 }
 
+export const REVISION_REQUIRED = 'revision_required'
+
+/**
+ * SH7: once an artifact is shared LIVE (several people save it), a write that names no base revision is refused with 428 revision_required:
+ * "accepted and logged" was for tabs opened before SH4 shipped, and with live edit on a silent last-writer-wins would lose someone's work.
+ * An artifact nobody shares keeps the old tolerance. Returns true so a route can `if (refuseMissingBase(res, rev, current)) return`.
+ */
+export function refuseMissingBase(res: ResLike, parsed: BaseRevision, artifact: { live_shared?: unknown } | null | undefined): boolean {
+  if (parsed.invalid || parsed.base != null || artifact?.live_shared !== true) return false
+  res.status(428).json({ error: REVISION_REQUIRED, code: REVISION_REQUIRED, message: 'este artefato é compartilhado ao vivo: envie a revisão em que a edição se baseia' })
+  return true
+}
+
 /** Sends 409 deck_conflict with the current deck (already owner/member-scoped by getDeck). */
 export function sendDeckConflict(res: ResLike, current: { revision?: unknown }): void {
   res.status(409).json({

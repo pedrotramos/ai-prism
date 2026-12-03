@@ -88,18 +88,76 @@ function Invoke-DatabricksCli($cliArgs) {
   $std = @($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
   [pscustomobject]@{ Code = $code; Out = ($std -join "`n") }
 }
+# Like Invoke-DatabricksCli, but keeps stderr as text (Err) instead of dropping it, so a
+# caller can read the CLI's error message. Out stays stdout only (safe to parse as JSON).
+function Invoke-DatabricksCliText($cliArgs) {
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $all = @(& databricks @cliArgs 2>&1)
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  $err = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { $_.ToString() })
+  $std = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $code; Out = ($std -join "`n"); Err = ($err -join "`n") }
+}
+# `databricks bundle summary` as an object. CLI 1.28 refuses it when the profile's workspace_id
+# differs from the workspace it connects to; say how to fix that instead of the raw error.
+function Get-BundleSummary($extra) {
+  $r = Invoke-DatabricksCliText (@('bundle', 'summary', '-p', $Perfil, '-t', $Target) + @($extra) + @('-o', 'json'))
+  if ($r.Code -ne 0) {
+    $text = (($r.Err, $r.Out) | Where-Object { $_ }) -join "`n"
+    $hint = ''
+    if ($text -match 'workspace_id') {
+      $right = ''
+      if ($text -match 'connected workspace \(ID: (\d+)\)') { $right = " (the connected workspace is $($Matches[1]))" }
+      $hint = "`nThe workspace_id saved for profile '$Perfil' does not match the workspace it connects to." +
+        "`nFix: in ~/.databrickscfg, correct or remove the workspace_id line of the [$Perfil] profile$right, then rerun .\deploy.ps1."
+    }
+    # the hint goes out with Write-Host: a thrown message gets re-wrapped by the console
+    if ($hint) { Write-Host $hint }
+    throw "databricks bundle summary failed (exit code $($r.Code)): $text"
+  }
+  $r.Out | ConvertFrom-Json
+}
+# Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
+# and `apps deploy` fails with "active deployment in progress" while it runs.
+# Fails closed: if the state cannot be read, it stops instead of deploying blind.
+function Wait-IdleDeployment {
+  $limit = 600; $step = 5; $n = 0
+  if ($env:AI_PRISM_DEPLOY_WAIT_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_WAIT_SECS, [ref]$n)) { $limit = $n }
+  if ($limit -lt 0) { $limit = 0 } # a negative limit means no waiting
+  if ($env:AI_PRISM_DEPLOY_POLL_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_POLL_SECS, [ref]$n)) { $step = $n }
+  if ($step -lt 1) { $step = 1 } # never 0: the wait must advance
+  $waited = 0; $announced = $false
+  while ($true) {
+    $r = Invoke-DatabricksCli @('apps', 'get', $App, '-p', $Perfil, '-o', 'json')
+    $busy = $null
+    if ($r.Code -eq 0) {
+      try {
+        $d = $r.Out | ConvertFrom-Json
+        if ($d -is [pscustomobject]) {
+          $busy = ($d.pending_deployment.status.state -eq 'IN_PROGRESS') -or ($d.active_deployment.status.state -eq 'IN_PROGRESS')
+        }
+      } catch { $busy = $null }
+    }
+    if ($null -eq $busy) {
+      throw ("Could not read the app's deployment status (databricks apps get $App -p $Perfil); not running apps deploy blind. " +
+        'Check your connection and the profile, then rerun .\deploy.ps1.')
+    }
+    if (-not $busy) { return }
+    if ($waited -ge $limit) {
+      throw ("The app's deployment is still in progress after ${limit}s, so 'apps deploy' would be rejected. " +
+        "Check it with 'databricks apps get $App -p $Perfil', wait for it to finish and rerun .\deploy.ps1 " +
+        '(or raise AI_PRISM_DEPLOY_WAIT_SECS).')
+    }
+    if (-not $announced) { Write-Host "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; $announced = $true }
+    Start-Sleep -Seconds $step; $waited += $step
+  }
+}
 function Read-Text($path) { [System.IO.File]::ReadAllText($path, $Utf8) }
 function Write-Text($path, $text) { [System.IO.File]::WriteAllText($path, $text, $Utf8) }
 
 if (-not (Get-Command databricks -ErrorAction SilentlyContinue)) {
   throw 'Databricks CLI not found. Install it with: winget install Databricks.DatabricksCLI (and open a new PowerShell).'
-}
-# Databricks CLI >= 1.20: from there the only bundle engine is the direct one (no Terraform).
-$cliVersion = ((& databricks --version 2>$null) -join ' ') | Select-String -Pattern '(\d+)\.(\d+)' | Select-Object -First 1
-if (-not $cliVersion) { throw 'Could not read the Databricks CLI version: install Databricks CLI >= 1.20.' }
-$cliMajor = [int]$cliVersion.Matches[0].Groups[1].Value; $cliMinor = [int]$cliVersion.Matches[0].Groups[2].Value
-if ($cliMajor -lt 1 -or ($cliMajor -eq 1 -and $cliMinor -lt 20)) {
-  throw "Databricks CLI $($cliVersion.Matches[0].Value) is too old: this release needs >= 1.20. Upgrade it and run again; nothing was deployed."
 }
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
 if ((-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
@@ -260,7 +318,7 @@ if (-not $ClusterClassico) {
 } else {
   # same task as the job (parameters already resolved by the bundle), as a one-off
   # run on the classic cluster: the bundle job would use serverless compute
-  $JobId = (Get-DbJson bundle summary -p $Perfil -t $Target @Vars -o json).resources.jobs.$Job.id
+  $JobId = (Get-BundleSummary $Vars).resources.jobs.$Job.id
   $task = (Get-DbJson jobs get $JobId -p $Perfil -o json).settings.tasks[0]
   $submit = @{ run_name = 'ai-prism auto-config (classic cluster)'; tasks = @(@{
       task_key = $task.task_key; notebook_task = $task.notebook_task; existing_cluster_id = $ClusterClassico }) }
@@ -380,7 +438,8 @@ try {
       'and this run will fail at the end (install Node 22 and rerun .\deploy.ps1).')
   }
 
-  $Src = (Get-DbJson bundle summary -p $Perfil -t $Target -o json).workspace.file_path
+  $Src = (Get-BundleSummary @()).workspace.file_path
+  Wait-IdleDeployment
   Write-Host "==> apps deploy ($Src)"
   $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   & databricks apps deploy $App --source-code-path $Src -p $Perfil > $null

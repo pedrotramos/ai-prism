@@ -7,7 +7,7 @@
 //        undeclared domain are blocked by CSP (a violation is logged); a View tools/call asks first with the full arguments and
 //        Cancel sends nothing; ui/message fills the composer without sending; a fourth View cannot open while three are
 //        active; axe is clean
-import { test, expect } from '@playwright/test'
+import { test, expect } from './isolated.mjs'
 import AxeBuilder from '@axe-core/playwright'
 import { loadFixtures, newVariantContext, AXE_TAGS } from './lib.mjs'
 

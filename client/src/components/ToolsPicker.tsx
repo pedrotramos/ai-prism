@@ -1,12 +1,11 @@
-import { useState, useRef, useEffect, useId, useLayoutEffect } from 'react'
+import { useState, useRef, useEffect, useId } from 'react'
 import type { ReactNode } from 'react'
 import * as Icon from './Icons.tsx'
 import { getJSON } from '../api.ts'
 import { mcpTitle } from '../lib/mcp.ts'
 import { useT } from '../lib/i18n.tsx'
 import { McpMark } from './ProviderMark.tsx'
-import { toolsPopoverFit } from './toolsPlacement.ts'
-import type { Fit } from './toolsPlacement.ts'
+import { usePopoverFit } from './usePopoverFit.ts'
 
 // A tool reference as the session stores it (and as the search routes return it);
 // which fields are present depends on `kind`.
@@ -168,6 +167,7 @@ function StackIcon({ kind }: { kind: string }) {
   if (kind === 'python') return <Icon.Terminal size={15} />
   if (kind === 'genie-one' || kind === 'genie') return <Icon.Database size={15} />
   if (kind === 'image-gen') return <Icon.Image size={15} />
+  if (kind === 'web-search') return <Icon.Globe2 size={15} />
   if (kind === 'vector-search') return <Icon.Search size={15} />
   if (kind === 'uc') return <Icon.Wrench size={15} />
   if (kind === 'mcp-external') return <McpMark size={15} />
@@ -191,35 +191,27 @@ interface ToolsPickerProps {
   disabled?: boolean
   onOpenMcpSettings?: () => void
   toolPolicy?: Record<string, boolean>
+  /** The user's turns can offer web search now (org policy on and a backend up); it is listed only then. */
+  webSearchAvailable?: boolean
   /** Which way the popover opens: 'up' from the composer, 'down' elsewhere (default). */
   placement?: 'up' | 'down'
 }
 
-export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange, disabled, onOpenMcpSettings, toolPolicy, placement = 'down' }: ToolsPickerProps) {
+export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange, disabled, onOpenMcpSettings, toolPolicy, webSearchAvailable = false, placement = 'down' }: ToolsPickerProps) {
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
   const [open, setOpen] = useState(false)
+  // availability is cached server-side and warms after the first read: re-read it when the menu opens
+  const [webAvail, setWebAvail] = useState(webSearchAvailable)
+  useEffect(() => setWebAvail(webSearchAvailable), [webSearchAvailable])
+  const [webDown, setWebDown] = useState(false)
   const [adoptedMcp, setAdoptedMcp] = useState<McpConnection[] | null>(null) // connections the user has connected
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   // the room above/below the trigger decides the side and the height (measured when it opens and when the window resizes)
-  const [fit, setFit] = useState<Fit | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (!open) return
-    const measure = () => {
-      const r = triggerRef.current?.getBoundingClientRect()
-      if (!r) return
-      const next = toolsPopoverFit({ placement, triggerTop: r.top, triggerBottom: r.bottom, viewportH: window.innerHeight })
-      setFit(next)
-      panelRef.current?.style.setProperty('--tools-max-h', `${Math.round(next.maxHeight)}px`)
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [open, placement])
-  const side = fit?.side ?? placement
+  const side = usePopoverFit(open, placement, triggerRef, panelRef)
 
   // keyboard focus moved to something outside this picker (e.g. its twin): close, so one dialog is open at a time
   const onFocusOut = (e: React.FocusEvent) => {
@@ -252,6 +244,12 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
   // default on. Auto-enable any adopted-but-not-yet-in-session connection.
   useEffect(() => {
     if (!open) return
+    getJSON<{ webSearch?: boolean; webSearchUnavailable?: boolean }>('/api/tool-policy')
+      .then((r) => {
+        setWebAvail(r.webSearch === true)
+        setWebDown(r.webSearch !== true && r.webSearchUnavailable === true)
+      })
+      .catch(() => {})
     getJSON<{ connections?: McpConnection[] }>('/api/mcp/connections')
       .then((r) => {
         const adopted = (r.connections || []).filter((c) => c.adopted)
@@ -283,6 +281,13 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
   // what is on, counted like the icon stack: Python is always on for a model that takes tools
   const genieOneEnabled = isEnabled({ kind: 'genie-one' })
   const imageGenEnabled = isEnabled({ kind: 'image-gen' })
+  // web search is on by default for a conversation that can use it; a recorded { off: true } ref opts out (like an adopted MCP)
+  const webSearchListed = modelSupportsTools && webAvail && toolPolicy?.['web-search'] !== false
+  const webSearchEnabled = webSearchListed && !enabledTools.some((e) => e.kind === 'web-search' && e.off)
+  const toggleWebSearch = () => {
+    const rest = enabledTools.filter((e) => e.kind !== 'web-search')
+    onChange(webSearchEnabled ? [...rest, { kind: 'web-search', off: true }] : rest)
+  }
   // org policy: a tool group set to false by an admin is hidden entirely.
   const allowed = (key: string) => toolPolicy?.[key] !== false
   // MCP connections render in their own adopted-toggle section, and genie-one /
@@ -295,12 +300,13 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
     ...(pythonOn ? ['python'] : []),
     ...(modelSupportsTools && genieOneEnabled && allowed('genie-one') ? ['genie-one'] : []),
     ...(modelSupportsTools && imageGenEnabled && allowed('image-gen') ? ['image-gen'] : []),
-    ...enabledTools.filter((e) => !e.off && !['genie-one', 'image-gen'].includes(e.kind)).map((e) => e.kind),
+    ...(webSearchEnabled ? ['web-search'] : []),
+    ...enabledTools.filter((e) => !e.off && !['genie-one', 'image-gen', 'web-search'].includes(e.kind)).map((e) => e.kind),
   ].filter((k, i, all) => all.indexOf(k) === i).slice(0, 4)
-  const activeCount = enabledTools.filter((e) => !e.off).length + (pythonOn ? 1 : 0)
+  const activeCount = enabledTools.filter((e) => !e.off && e.kind !== 'web-search').length + (pythonOn ? 1 : 0) + (webSearchEnabled ? 1 : 0)
   const chosenOf = (kind: string) => enabledTools.filter((e) => e.kind === kind && !e.off).length
   const removableTools = enabledTools.filter(
-    (t) => t.kind !== 'genie-one' && t.kind !== 'image-gen' && t.kind !== 'mcp-external'
+    (t) => t.kind !== 'genie-one' && t.kind !== 'image-gen' && t.kind !== 'web-search' && t.kind !== 'mcp-external'
   )
 
   return (
@@ -320,7 +326,7 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
         aria-controls={open ? panelId : undefined}
         // the name starts with the visible text ("2 tools"), as WCAG 2.5.3 asks
         aria-label={activeCount > 0 ? t(activeCount === 1 ? 'composer.tools.countOne' : 'composer.tools.count', { n: activeCount }) : t('tools.title')}
-        className="relative shrink-0 flex items-center gap-1.5 min-w-9 min-h-9 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:min-h-11 justify-center rounded-control bg-sunk hover:bg-[var(--surface-3)] px-2 text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
+        className="relative shrink-0 flex items-center gap-1.5 min-w-9 min-h-9 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:min-h-11 justify-center rounded-control bg-sunk hover:bg-[var(--surface-3)] px-2 [@container(min-width:520px)]:chevron-inset text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
         title={t('tools.title')}
       >
         <span className="flex items-center gap-1 text-muted" aria-hidden>
@@ -348,7 +354,7 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
           role="dialog"
           aria-label={t('tools.title')}
           ref={panelRef}
-          className={`fixed left-3 right-3 w-auto ${side === 'up' ? 'bottom-28 md:bottom-full md:mb-2' : 'top-16 md:top-full md:mt-2'} md:absolute md:left-0 md:right-auto md:w-96 z-dropdown max-h-[70vh] md:max-h-[var(--tools-max-h,70vh)] overflow-y-auto rounded-card border border-[var(--border)] bg-raised shadow-overlay p-1.5 animate-fade-in`}
+          className={`fixed left-3 right-3 w-auto bottom-28 ${side === 'up' ? 'md:bottom-full md:mb-2' : 'md:bottom-auto md:top-full md:mt-2'} md:absolute md:left-0 md:right-auto md:w-96 z-dropdown max-h-[min(70vh,calc(100dvh-7rem-var(--topbar-h)-0.5rem))] md:max-h-[var(--pop-max-h,70vh)] overflow-y-auto rounded-card border border-[var(--border)] bg-raised shadow-overlay p-1.5 animate-fade-in`}
         >
           <div className="px-3 py-2 text-caption uppercase tracking-wide font-semibold text-[var(--faint)]">
             {t('tools.enabledHeading')}
@@ -420,6 +426,45 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
                     <span
                       className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-on-accent transition-transform ${
                         imageGenEnabled ? 'translate-x-4' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+
+              {modelSupportsTools && !webAvail && webDown && toolPolicy?.['web-search'] !== false && (
+                <div role="status" className="flex items-start gap-2.5 rounded-card px-3 py-2.5 bg-sunk text-[var(--faint)] mb-1" data-tool="web-search-unavailable">
+                  <Icon.AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-body font-semibold">{t('tools.webSearchUnavailable')}</span>
+                    <span className="block text-label">{t('tools.webSearchUnavailableDesc')}</span>
+                  </span>
+                </div>
+              )}
+
+              {webSearchListed && (
+                <div className="flex items-center gap-2.5 rounded-card px-3 py-2.5 bg-sunk mb-1" data-tool="web-search">
+                  <Icon.Globe2 size={17} className="text-[var(--accent)] shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-body font-semibold">{t('tools.webSearch')}</span>
+                    <span className="block text-label text-[var(--faint)]">
+                      {t('tools.webSearchDesc')}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={webSearchEnabled}
+                    aria-label={t('tools.webSearch')}
+                    onClick={toggleWebSearch}
+                    className={`shrink-0 w-9 h-5 rounded-full transition relative ${
+                      webSearchEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--border)]'
+                    }`}
+                    title={webSearchEnabled ? t('tools.webSearchDisable') : t('tools.webSearchEnable')}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-on-accent transition-transform ${
+                        webSearchEnabled ? 'translate-x-4' : ''
                       }`}
                     />
                   </button>

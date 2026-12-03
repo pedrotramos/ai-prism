@@ -303,6 +303,71 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
       release?.()
     }
   })
+
+  test('P5 AC3: an approved agent whose saved model was removed uses the app default', async () => {
+    const models = await import('./models.ts')
+    const previous = (await query(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL]))[0]
+    const auditFloor = String((await query(`SELECT COALESCE(MAX(id), 0)::text AS n FROM admin_audit`))[0]!.n) // undo the audit row the removal writes
+    await db.removeModelOverride(OWNER, SP, MODEL, { hide: true }, { admin: true })
+    models.invalidateUserModels()
+    try {
+      const fallback = (await models.getUserModels({ email: OWNER, token: SP }))[0]!.id
+      assert.notEqual(fallback, MODEL)
+      const definition = {
+        instructions: 'Follow the owner-approved instructions.',
+        prompt: `Responda OK (${RUN}-removed-agent-model)`,
+        model: MODEL,
+        reasoningEffort: null,
+        tools: [],
+        schedule: null,
+        lang: 'en' as const,
+      }
+      const claimed = {
+        runId: `removed-${RUN}`,
+        agentId: `removed-agent-${RUN}`,
+        agentName: 'Removed model test',
+        ownerEmail: OWNER,
+        trigger: 'manual' as const,
+        slotAt: new Date().toISOString(),
+        approvalHash: approvalHash(definition),
+        definition,
+        instanceId: 'test-instance',
+      }
+      let sessionModel = ''
+      let turnModel = ''
+      const outcome = await executeAgentRun(claimed, {
+        signal: new AbortController().signal,
+        maxRunCostUsd: 10,
+        timeoutMs: 5_000,
+        deps: {
+          spToken: async () => SP,
+          readAgent: async () => ({
+            status: 'approved',
+            approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+            definition,
+          }),
+          admissionContext: async () => ({ toolPolicy: {}, catalog: new Map() }),
+          createSession: async (_email, _token, o) => { sessionModel = o.model; return 'removed-model-session' },
+          addUserMessage: async () => {},
+          runTurn: async (input) => {
+            turnModel = input.opts.model
+            return { status: 'ok', messageId: 'message', finishReason: 'stop', stoppedEarly: null, toolNames: [], errorCode: null }
+          },
+        },
+      })
+      assert.equal(outcome.status, 'succeeded', JSON.stringify(outcome))
+      assert.equal(sessionModel, fallback)
+      assert.equal(turnModel, fallback)
+    } finally {
+      if (previous) {
+        await query(`UPDATE model_catalog_overrides SET enabled = $2, removed = $3 WHERE endpoint_id = $1`, [MODEL, previous.enabled, previous.removed])
+      } else {
+        await query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL])
+      }
+      await query(`DELETE FROM admin_audit WHERE id > $1::bigint AND action = 'model_endpoints.remove' AND target = $2`, [auditFloor, MODEL])
+      models.invalidateUserModels()
+    }
+  })
 })
 
 describe('personal credentials under app_sp', { skip: SKIP }, () => {

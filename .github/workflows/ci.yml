@@ -94,8 +94,8 @@ jobs:
         # --fail-on-skip: the suites that need Postgres
         # (isolation, rls, routes) must run here, against the service above.
         # --expect: the two-user isolation suite (as the non-owner app role, under
-        # FORCE ROW LEVEL SECURITY) must pass all 19 cases, the RLS suite all 16.
-        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16
+        # FORCE ROW LEVEL SECURITY) must pass all 20 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 16.
+        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=20 --expect server/rls.test.js=16
 
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
@@ -270,10 +270,23 @@ jobs:
       - name: Instala a Databricks CLI
         if: steps.creds.outputs.available == 'true'
         uses: databricks/setup-cli@main
+        with:
+          # Pinned to a version this bundle was validated and planned on. Bump it
+          # deliberately (re-run validate + plan), do not float with the action's default.
+          version: 1.28.0
 
       - name: databricks bundle validate
         if: steps.creds.outputs.available == 'true'
         run: databricks bundle validate -t "$BUNDLE_TARGET"
+
+      # `validate` does not resolve output-only references such as
+      # ${resources.dashboards.<k>.url}; `plan` does (read-only, no deploy). Direct
+      # engine only: Terraform was removed in CLI 1.20.0 and errors on the pinned CLI.
+      - name: databricks bundle plan (direct engine)
+        if: steps.creds.outputs.available == 'true'
+        env:
+          DATABRICKS_BUNDLE_ENGINE: direct
+        run: databricks bundle plan -t "$BUNDLE_TARGET"
 
   e2e:
     name: E2E + accessibility (G-e2e)

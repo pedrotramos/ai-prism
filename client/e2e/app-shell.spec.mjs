@@ -143,7 +143,6 @@ for (const variant of VARIANTS.filter((v) => v.mobile)) {
           vw: window.innerWidth,
           overflow: [...header.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5).length,
           settings: box(header.querySelector('button[aria-label="Settings"]')),
-          meter: box(header.querySelector('button[title^="Cost meter"]')),
           menu: box(header.querySelector('button[aria-label="Open menu"]')),
         }
       })
@@ -152,11 +151,10 @@ for (const variant of VARIANTS.filter((v) => v.mobile)) {
       expect(probe.settings.width).toBeGreaterThanOrEqual(44)
       expect(probe.settings.height).toBeGreaterThanOrEqual(44)
       // every header control is a 44 px touch target on a phone (coarse pointer)
-      for (const [name, b] of Object.entries({ settings: probe.settings, meter: probe.meter, menu: probe.menu })) {
+      for (const [name, b] of Object.entries({ settings: probe.settings, menu: probe.menu })) {
         expect(b.width, `${screen}: ${name} width`).toBeGreaterThanOrEqual(44)
         expect(b.height, `${screen}: ${name} height`).toBeGreaterThanOrEqual(44)
       }
-      expect(probe.meter.width, 'cost meter collapses to its icon').toBeLessThanOrEqual(48)
     }
     await ctx.close()
   })
@@ -174,41 +172,15 @@ for (const variant of VARIANTS) {
   })
 }
 
-test('topbar: the cost pill is a dialog trigger (Escape closes, focus returns) and the pickers are not in the header', async ({ browser, baseURL }) => {
+test('topbar: the pickers are not in the header and there is no cost chip (the sidebar shows the month)', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await SCREENS['chat-rich'](page, baseURL, ids)
   const header = page.locator('main header')
   // the model and Tools pickers live in the composer (W1-3), never in the topbar
   await expect(header.locator('button[aria-label^="Model:"]')).toHaveCount(0)
   await expect(header.locator('button[title="Tools"]')).toHaveCount(0)
+  await expect(header.locator('button[title^="Cost meter"]')).toHaveCount(0)
   expect((await header.boundingBox()).height).toBe(54)
-  const trigger = header.locator('button[title^="Cost meter"]').first()
-  // the pill reads "<spend> this chat" once a chat has a summary, as the mockup
-  await expect(trigger).toContainText('this chat')
-  await trigger.click()
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  const dialog = page.locator(`[id="${await trigger.getAttribute('aria-controls')}"]`)
-  await expect(dialog).toHaveAttribute('role', 'dialog')
-  await expect(dialog).toContainText('Spent this month')
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
-  await expect(trigger).toBeFocused()
-  await ctx.close()
-})
-
-test('the cost popover closes when the conversation changes', async ({ browser, baseURL }) => {
-  const { ctx, page } = await open(browser)
-  await SCREENS['chat-rich'](page, baseURL, ids)
-  const meter = page.locator('main header button[title^="Cost meter"]')
-  await meter.click()
-  await expect(page.getByRole('dialog', { name: 'Spent this month' })).toBeVisible()
-  // browser back/forward (no click outside the popover to close it)
-  await page.evaluate((id) => {
-    history.pushState(null, '', `#/chat/${id}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, ids.s3)
-  await expect(page.getByText('Fix flaky pytest in ingestion job').last()).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'Spent this month' })).toHaveCount(0)
   await ctx.close()
 })
 

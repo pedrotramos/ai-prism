@@ -162,9 +162,9 @@ test('alerts: created paused by default, no "/" in the name, query selects the e
     assert.match(a.query_text, /AS last_failing_trace_id/, `${k}: the alert must hand over the failing trace id`)
     assert.equal(a.warehouse_id, '${resources.sql_warehouses.ai_prism_wh.id}')
     assert.equal(typeof a.evaluation.threshold.value.double_value, 'number')
-    // `.url` is not a field of the direct engine's dashboard state (CLI >= 1.20): `bundle plan` fails on it; `.id` resolves
-    assert.match(a.custom_description, /ai_prism_telemetry\.id/, `${k}: names the dashboard by id`)
-    assert.doesNotMatch(a.custom_description, /ai_prism_telemetry\.url/, `${k}: the direct engine cannot resolve .url`)
+    // `.url` is not resolvable on CLI v1.19.0 (see tests/bundleInterpolations.test.mjs): host + id instead.
+    assert.match(a.custom_description, /\$\{workspace\.host\}\/sql\/dashboardsv3\/\$\{resources\.dashboards\.ai_prism_telemetry\.id\}/, `${k}: links the dashboard`)
+    assert.doesNotMatch(a.custom_description, /ai_prism_telemetry\.url/, k)
   }
 })
 
@@ -180,12 +180,4 @@ test('A2 can fire: it counts 5xx/302/401 server spans on /api and has a volume g
   assert.ok(guard >= 1 && guard <= 20, `volume guard ${guard}`)
   // 1 failure out of `guard` requests is already above 5%: the guard never hides a real incident
   assert.ok(100 / guard > a.evaluation.threshold.value.double_value)
-})
-
-// CLI >= 1.20 only has the direct engine, which cannot resolve `.url` of a dashboard: `bundle plan` and `bundle deploy`
-// abort, while `bundle validate` passes. Scan the whole file, not just the alerts.
-test('databricks.yml never interpolates a dashboard url (the direct engine cannot resolve it)', () => {
-  const text = readFileSync(path.join(ROOT, 'databricks.yml'), 'utf8')
-  const hits = text.match(/\$\{resources\.dashboards\.[^}]+\.url\}/g) || []
-  assert.deepEqual(hits, [], 'interpolate ${resources.dashboards.<name>.id} instead of .url')
 })

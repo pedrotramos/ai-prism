@@ -107,6 +107,7 @@ export default function StudioAIPanel({
             <button
               type="button"
               onClick={preview.onAccept}
+              data-studio-ai-accept=""
               disabled={preview.saving}
               className="flex-1 min-h-8 inline-flex items-center justify-center gap-1.5 rounded-control bg-action text-on-action hover:opacity-90 text-label font-semibold px-3 disabled:bg-disabled disabled:text-disabled-text"
             >

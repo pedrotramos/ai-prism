@@ -7,11 +7,13 @@ import rehypeHighlight from 'rehype-highlight'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import { safeMessageMarkdown } from './safeMessageMarkdown.ts'
+import { holdBackPartialMark, remarkCitationMarks } from './citationMarks.ts'
+import { CiteMark, UncMark } from './SourcePopover.tsx'
 import { imageVerdict, isInlineDataImage, useEgressPolicy } from '../../lib/egressPolicy.ts'
 
 // Plugin lists are module constants so a memoised segment re-renders only when
 // its own text changes (a fresh array per render would defeat memo).
-const REMARK = [remarkGfm]
+const REMARK = [remarkGfm, remarkCitationMarks]
 const REHYPE_FINAL = [rehypeHighlight]
 const REHYPE_NONE: Options['rehypePlugins'] = []
 
@@ -164,7 +166,8 @@ function MarkdownLink({ node, children, ...rest }: ComponentPropsWithoutRef<'a'>
 
 // one object so every markdown renderer (chat, document page, DS README) applies the same policy
 export const MARKDOWN_COMPONENTS: Components = { pre: CodeBlock, table: MarkdownTable, img: MarkdownImage, a: MarkdownLink }
-const COMPONENTS = MARKDOWN_COMPONENTS
+// the chat also renders citation chips and uncertainty marks (the remark plugin emits these two elements)
+const COMPONENTS = { ...MARKDOWN_COMPONENTS, 'cite-mark': CiteMark, 'unc-mark': UncMark } as Components
 
 /**
  * Chat markdown — the one renderer for answer prose, tool questions and tool
@@ -174,12 +177,13 @@ const COMPONENTS = MARKDOWN_COMPONENTS
  * every render, so it is skipped while streaming (O(n²) for nobody's benefit)
  * and applied once the answer is final. Memoised: while one answer streams,
  * only its last segment's text changes, so earlier segments are not re-parsed
- * on every frame.
+ * on every frame. While streaming, an unclosed citation marker at the end is held
+ * back so raw `[[S1` syntax never shows.
  */
 const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   return (
     <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={streaming ? REHYPE_NONE : REHYPE_FINAL} components={COMPONENTS} urlTransform={markdownUrlTransform}>
-      {safeMessageMarkdown(text)}
+      {safeMessageMarkdown(streaming ? holdBackPartialMark(text) : text)}
     </ReactMarkdown>
   )
 })
