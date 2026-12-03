@@ -347,3 +347,24 @@ test('markLegacyWrite: the V1-only opt-out of the gate, enumerable by one grep (
   assert.ok(await dbmod.updateSpreadsheet(A, 'tok', id, 'T', { x: 3 }, null, null), 'a manual save under a lease is unchanged in V1')
   await lease.releaseArtifact(claim2.lease)
 })
+
+test('markLegacyWrite is the ONLY setter of app.lease_gate: no other non-test file under server/ sets it or uses LEGACY_WRITE_SQL (V2 removes the opt-outs by grepping the helper)', () => {
+  const own = path.join(HERE, 'artifactLease.ts')
+  const offenders: string[] = []
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue
+      const f = path.join(dir, e.name)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(ts|js|mjs|mts)$/.test(e.name) && !/\.test\.[mc]?[jt]s$/.test(e.name) && f !== own) {
+        const src = fs.readFileSync(f, 'utf8')
+        if (/lease_gate|LEGACY_WRITE_SQL/.test(src)) offenders.push(path.relative(REPO, f))
+      }
+    }
+  }
+  walk(HERE) // server/ (migrations are .sql, the trigger reads the setting there)
+  assert.deepEqual(offenders, [])
+  // and the helper's own module sets it exactly once
+  const mod = fs.readFileSync(own, 'utf8')
+  assert.equal((mod.match(/set_config\('app\.lease_gate'/g) || []).length, 1)
+})
