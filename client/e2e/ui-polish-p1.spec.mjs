@@ -22,7 +22,10 @@ test('item 3: one pin toggle (aria-pressed) in the pinned sidebar and in the aut
   await expect(pin).toHaveAttribute('aria-pressed', 'true')
   await pin.click() // unpin: the sidebar becomes the auto-hide rail
   expect(await page.evaluate(() => localStorage.getItem('prism-sidebar-collapsed'))).toBe('1')
-  await page.getByRole('button', { name: 'Expand sidebar' }).hover() // peek
+  // Peek: move the real mouse onto the rail button. hover() would keep retrying, because the peek drawer
+  // it opens overlays the very button it targets.
+  const rail = await page.getByRole('button', { name: 'Expand sidebar' }).boundingBox()
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2)
   const peekPin = page.getByRole('button', { name: 'Pin sidebar' })
   await expect(peekPin).toBeVisible()
   await expect(peekPin).toHaveAttribute('aria-pressed', 'false')
