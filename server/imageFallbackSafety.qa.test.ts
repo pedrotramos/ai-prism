@@ -59,3 +59,20 @@ test('cleanImageModelParam: only a non-empty string up to the cap survives the r
   assert.equal(cleanImageModelParam('databricks-x'), 'databricks-x')
   for (const bad of [{}, [], 7, null, undefined, '', 'x'.repeat(201), true]) assert.equal(cleanImageModelParam(bad), undefined)
 })
+
+test('isKnownModelId and the display name read own properties only: inherited keys are never catalog models', async () => {
+  const INHERITED = ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', 'isPrototypeOf']
+  for (const id of INHERITED) {
+    assert.equal(isKnownModelId(id), false, id)
+    assert.equal(isKnownModelId(id, {}), false, `${id} with an empty overrides map`)
+    const { model, fallback } = await resolveTurnImageChoice(req, id, deps())
+    assert.equal(model, ENABLED)
+    assert.equal(fallback!.requestedId, null, `${id}: not echoed`)
+    assert.equal(fallback!.requestedName, null, `${id}: not named`)
+    const out = applyImageFallbackNotice(fallback, '', () => {}, 'en')
+    assert.doesNotMatch(out, /constructor|function|native|toString|proto/i, out)
+  }
+  assert.equal(isKnownModelId(ENABLED), true, 'a curated id is still known')
+  assert.equal(isKnownModelId('custom-image-x', { 'custom-image-x': { endpointId: 'custom-image-x', enabled: false } }), true, 'an override row is known')
+  assert.notMatch(imageModelDisplayName('constructor'), /function|native/i)
+})
