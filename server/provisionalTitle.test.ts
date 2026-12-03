@@ -1,0 +1,34 @@
+// The title a new chat gets the moment its first message is written (item 25):
+// the first ~40 characters of the prompt, until the model's title replaces it.
+//   node --test server/provisionalTitle.test.ts
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { provisionalTitle, PROVISIONAL_TITLE_MAX } from './provisionalTitle.ts'
+
+test('a short prompt is the title as is, whitespace collapsed', () => {
+  assert.equal(provisionalTitle('  Resumo   das\nvendas\tde Q3 ', []), 'Resumo das vendas de Q3')
+})
+
+test('a long prompt is cut at a word boundary with an ellipsis, within the limit', () => {
+  const t = provisionalTitle('Compare a receita por região do terceiro trimestre com o ano anterior e explique', [])
+  assert.equal(t, 'Compare a receita por região do…')
+  assert.ok(t.length <= PROVISIONAL_TITLE_MAX + 1)
+})
+
+test('one very long word is hard-cut', () => {
+  const t = provisionalTitle('x'.repeat(100), [])
+  assert.equal(t, 'x'.repeat(PROVISIONAL_TITLE_MAX) + '…')
+})
+
+test('a cut never leaves trailing punctuation before the ellipsis', () => {
+  assert.equal(provisionalTitle('Explique, em detalhes, o que, de fato, acontece aqui ok', []), 'Explique, em detalhes, o que, de fato…')
+})
+
+test('attachments-only prompt uses the attachment names', () => {
+  assert.equal(provisionalTitle('   ', ['q3.xlsx', 'notes.pdf']), 'q3.xlsx, notes.pdf')
+})
+
+test('nothing to go on keeps the default title', () => {
+  assert.equal(provisionalTitle('', []), 'Nova conversa')
+  assert.equal(provisionalTitle(undefined, undefined), 'Nova conversa')
+})

@@ -64,3 +64,13 @@ test('routeLeavesChat: another conversation or a new chat leaves the chat; the s
   assert.equal(routeLeavesChat({ view: 'history' }, '25'), false)
   assert.equal(routeLeavesChat({ view: 'projects', projectId: '3' }, '25'), false)
 })
+
+test('withNewSession puts the new chat first, once, and never reorders or duplicates on a repeat', async () => {
+  const { withNewSession } = await import('./useSessions.ts')
+  const a = withNewSession([{ id: '1', title: 'Old' }], { id: '2', title: 'Compare a receita…', model: 'm' })
+  assert.deepEqual(a.map((s) => s.id), ['2', '1'])
+  assert.equal(a[0].title, 'Compare a receita…')
+  const b = withNewSession(a, { id: 2, title: 'again' })
+  assert.deepEqual(b.map((s) => s.id), ['2', '1'])
+  assert.equal(b[0].title, 'Compare a receita…', 'an entry already there is left untouched')
+})
