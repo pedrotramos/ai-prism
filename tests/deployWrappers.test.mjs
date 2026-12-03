@@ -110,11 +110,16 @@ exit $rc
 
 const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head', 'sleep']
 
-function sandbox(script, { npm = true, node = true } = {}) {
+function sandbox(script, { npm = true, node = true, fakeSleep = false } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-deploy-'))
   const bin = path.join(dir, 'bin')
   mkdirSync(bin)
   for (const tool of SYSTEM_TOOLS) {
+    if (tool === 'sleep' && fakeSleep) {
+      writeFileSync(path.join(bin, tool), '#!/bin/bash\necho "sleep $*" >> "$FAKE_LOG"\n')
+      chmodSync(path.join(bin, tool), 0o755)
+      continue
+    }
     const p = which(tool)
     if (p) symlinkSync(realpathSync(p), path.join(bin, tool))
   }
@@ -142,8 +147,8 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000 } = {}) {
-  const box = sandbox('deploy.sh', { npm, node })
+function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false } = {}) {
+  const box = sandbox('deploy.sh', { npm, node, fakeSleep })
   const r = spawnSync(path.join(box.bin, 'bash'), [path.join(box.dir, 'deploy.sh'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
@@ -458,6 +463,28 @@ for (const sh of SHELLS) {
     assert.match(res.out, /skip-?smoke/i)
   })
 }
+
+test('deploy.sh: clamps a negative numeric poll interval to one second', () => {
+  const res = runSh(['DEV'], {
+    env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '-1', AI_PRISM_DEPLOY_WAIT_SECS: '1' },
+    fakeSleep: true,
+  })
+  assert.notEqual(res.code, 0, res.out)
+  assert.match(res.out, /still in progress after 1s/)
+  assert.ok(res.calls.includes('sleep 1'), `expected a one-second clamp:\n${res.calls.join('\n')}`)
+  assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+})
+
+test('deploy.sh: parses a leading-zero poll interval as base 10', () => {
+  const res = runSh(['DEV'], {
+    env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '08', AI_PRISM_DEPLOY_WAIT_SECS: '1' },
+    fakeSleep: true,
+  })
+  assert.notEqual(res.code, 0, res.out)
+  assert.match(res.out, /still in progress after 1s/)
+  assert.ok(res.calls.includes('sleep 8'), `expected decimal interval 8:\n${res.calls.join('\n')}`)
+  assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+})
 
 test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
   const res = runSh(['--help'])
