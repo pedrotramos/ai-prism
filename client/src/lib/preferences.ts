@@ -19,11 +19,16 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l)
 }
 
-/** Reads the saved preferences once at boot. Best-effort: any failure leaves the defaults. */
+// Bumped by every local change. A boot read that started before a change must not overwrite it: the user's click (and its PUT) is newer
+// than whatever the GET saw, so a late GET answer is dropped once `version` moved.
+let version = 0
+
+/** Reads the saved preferences once at boot. Best-effort: any failure leaves the defaults; a toggle made meanwhile wins. */
 export async function loadPreferences(): Promise<void> {
+  const started = version
   try {
     const p = await getJSON<Partial<Preferences>>('/api/preferences')
-    if (typeof p?.showConfidence === 'boolean') set({ ...state, showConfidence: p.showConfidence })
+    if (version === started && typeof p?.showConfidence === 'boolean') set({ ...state, showConfidence: p.showConfidence })
   } catch {
     /* keep the defaults */
   }
@@ -31,11 +36,14 @@ export async function loadPreferences(): Promise<void> {
 
 export async function setShowConfidence(value: boolean): Promise<void> {
   const previous = state.showConfidence
+  const mine = ++version
   set({ ...state, showConfidence: value })
   try {
-    await putJSON('/api/preferences', { showConfidence: value })
+    const saved = await putJSON<Partial<Preferences>>('/api/preferences', { showConfidence: value })
+    // the PUT answer is the source of truth, unless a newer change already took over
+    if (version === mine && typeof saved?.showConfidence === 'boolean') set({ ...state, showConfidence: saved.showConfidence })
   } catch {
-    set({ ...state, showConfidence: previous })
+    if (version === mine) set({ ...state, showConfidence: previous })
   }
 }
 

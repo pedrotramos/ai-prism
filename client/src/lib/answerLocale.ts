@@ -24,3 +24,12 @@ export function detectAnswerLocale(text: string, fallback: string): string {
   const [best, second] = [ranked[0]!, ranked[1]!]
   return best[1] >= 2 && best[1] > second[1] ? best[0] : fallback
 }
+
+/**
+ * The language of a confidence card. The card's own text is short (a label and a one-line reason), so it often carries no stopword
+ * signal; the answer it sits in is the better evidence. The answer text and the card text are scored together, with the UI language
+ * as the fallback.
+ */
+export function cardLocale(answerText: string, label: string, reason: string, fallback: string): string {
+  return detectAnswerLocale(`${answerText}\n${label}. ${reason}`, fallback)
+}

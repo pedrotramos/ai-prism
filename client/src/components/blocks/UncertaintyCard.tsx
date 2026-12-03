@@ -1,6 +1,6 @@
 import * as Icon from '../Icons.tsx'
 import { useI18n, translate } from '../../lib/i18n.tsx'
-import { detectAnswerLocale } from '../../lib/answerLocale.ts'
+import { cardLocale } from '../../lib/answerLocale.ts'
 import { uncItemsFromBlocks } from '../message/citationMarks.ts'
 import type { UncItem } from '../message/citationMarks.ts'
 
@@ -25,15 +25,15 @@ function reviewDate(iso: string | undefined, locale: string): string | null {
  * (never a percentage: only low and medium exist, a confident value is not flagged), the reason, and the
  * review date when the evidence had one. No "notify me" action.
  */
-export default function UncertaintyCard({ block }: { block: { type?: string; items?: unknown } }) {
+export default function UncertaintyCard({ block, answerText = '' }: { block: { type?: string; items?: unknown }; answerText?: string }) {
   const { locale: uiLocale } = useI18n()
   const items = [...uncItemsFromBlocks([block]).values()]
   if (items.length === 0) return null
   return (
     <>
       {items.map((it) => {
-        // the card is part of the answer: it speaks the answer's language (the UI language when that is not clear)
-        const locale = detectAnswerLocale(`${it.label}. ${it.reason}`, uiLocale)
+        // the card is part of the answer: it speaks the answer's language, read from the message text plus the card's own (the UI language when that is not clear)
+        const locale = cardLocale(answerText, it.label, it.reason, uiLocale)
         const t: Translate = (key, vars) => translate(locale, key, vars)
         const level = t(it.confidence === 'low' ? 'message.unc.levelLow' : 'message.unc.levelMedium')
         const review = reviewDate(it.reviewBy, locale)

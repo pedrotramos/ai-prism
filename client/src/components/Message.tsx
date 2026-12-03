@@ -527,7 +527,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
     if (seg.kind === 'block' && seg.block?.type === 'uncertainty')
       return !showConfidence ? null : (
         <BlockErrorBoundary key={i} blockType="uncertainty" resetKey={seg.block}>
-          <UncertaintyCard block={seg.block} />
+          <UncertaintyCard block={seg.block} answerText={body} />
         </BlockErrorBoundary>
       )
     if (seg.kind === 'block')
