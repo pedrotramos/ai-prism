@@ -113,31 +113,52 @@ const read = (c: pg.Client, email: string) => c.query(READ_TOUR_SQL, [email]).th
 test('each user reads and writes only their own row; no row reads as empty', { skip: SKIP }, async () => {
   const d = await deployment()
   assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [])
-  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6]))
-  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 2])) // the upsert replaces
+  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6, 1]))
+  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 2, 2])) // the upsert replaces
   assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'skipped', step: 2 }])
   // Bia sees nothing of Ana's, even naming her address
   assert.deepEqual(await asApp(d, BIA, (c) => read(c, ANA)), [])
   assert.deepEqual(await asApp(d, BIA, (c) => read(c, BIA)), [])
   // and cannot write a row in Ana's name (WITH CHECK)
-  await assert.rejects(asApp(d, BIA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6])), /row-level security/i)
+  await assert.rejects(asApp(d, BIA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6, 1])), /row-level security/i)
   assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'skipped', step: 2 }])
 })
 
 test('the CHECK constraints refuse an unknown status and a step out of range', { skip: SKIP }, async () => {
   const d = await deployment()
-  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'in_progress', 0])), /check constraint/i)
-  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', -1])), /check constraint/i)
-  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 21])), /check constraint/i)
+  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'in_progress', 0, 1])), /check constraint/i)
+  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', -1, 1])), /check constraint/i)
+  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 21, 1])), /check constraint/i)
 })
 
-test('0034 down then up again is clean (idempotent DDL)', { skip: SKIP }, async () => {
+test('a write older than the stored one changes nothing (late Redo cannot undo a later Skip); an equal or newer one applies', { skip: SKIP }, async () => {
   const d = await deployment()
-  const sql = (n: string) => import('node:fs').then((fs) => fs.readFileSync(new URL(`../migrations/${n}`, import.meta.url), 'utf8'))
-  const up = await sql('0034_user_tour.up.sql')
+  const write = (status: string, step: number, seq: number) => asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, status, step, seq]).then((r) => r.rows))
+  assert.deepEqual(await write('skipped', 2, 20), [{ status: 'skipped', step: 2 }])
+  assert.deepEqual(await write('not_started', 0, 15), [], 'older: no row returned, nothing changed')
+  assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'skipped', step: 2 }])
+  assert.deepEqual(await write('completed', 5, 20), [{ status: 'completed', step: 5 }], 'equal applies')
+  assert.deepEqual(await write('not_started', 0, 21), [{ status: 'not_started', step: 0 }], 'newer applies')
+})
+
+test('0034 down drops the table and its policy; up again recreates them; a second up changes nothing', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const fs = await import('node:fs')
+  const sql = (n: string) => fs.readFileSync(new URL(`../migrations/${n}`, import.meta.url), 'utf8')
+  const exists = async (c: pg.Client) => (await c.query(`SELECT to_regclass('ai_prism.user_tour') IS NOT NULL AS t`)).rows[0].t
+  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6, 1]))
   await as(d.db, SUPERUSER, async (c) => {
-    await c.query(up) // a second apply changes nothing
+    assert.equal(await exists(c), true)
+    await c.query(sql('0034_user_tour.down.sql'))
+    assert.equal(await exists(c), false, 'down drops the table')
+    await c.query(sql('0034_user_tour.down.sql')) // down is idempotent
+    await c.query(sql('0034_user_tour.up.sql'))
+    assert.equal(await exists(c), true, 'up again recreates it')
+    assert.equal((await c.query(`SELECT count(*)::int AS n FROM user_tour`)).rows[0].n, 0, 'the data went with the table')
+    await c.query(sql('0034_user_tour.up.sql')) // a second apply changes nothing
     const pol = await c.query(`SELECT count(*)::int AS n FROM pg_policy WHERE polrelid = 'ai_prism.user_tour'::regclass`)
     assert.equal(pol.rows[0].n, 1)
+    const rls = await c.query(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'ai_prism.user_tour'::regclass`)
+    assert.deepEqual(rls.rows[0], { relrowsecurity: true, relforcerowsecurity: true })
   })
 })

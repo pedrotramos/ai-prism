@@ -24,12 +24,19 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 
 async function serve(opts: { failWrites?: boolean } = {}) {
   const rows = new Map<string, TourState>()
+  const seqAt = new Map<string, number>()
+  const seqs: Array<number | undefined> = []
   const store: TourStore = {
     async read(email) {
       return rows.get(String(email)) ?? { ...DEFAULT_TOUR }
     },
-    async write(email, _token, state) {
+    async write(email, _token, state, seq) {
       if (opts.failWrites) throw new Error('db down')
+      seqs.push(seq)
+      // the contract: a write older than the stored one (lower seq) changes nothing and answers with what is stored
+      const at = seqAt.get(String(email)) ?? -1
+      if (seq !== undefined && seq < at) return rows.get(String(email)) ?? { ...DEFAULT_TOUR }
+      if (seq !== undefined) seqAt.set(String(email), seq)
       rows.set(String(email), { ...state })
       return { ...state }
     },
@@ -45,7 +52,7 @@ async function serve(opts: { failWrites?: boolean } = {}) {
       headers: { 'content-type': 'application/json', ...(email ? { 'x-test-email': email } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-  return { call, rows, close: () => new Promise((r) => server.close(r)) }
+  return { call, rows, seqs, close: () => new Promise((r) => server.close(r)) }
 }
 
 test('a user who never touched the tour reads not_started at step 0', async () => {
@@ -97,4 +104,27 @@ test('no identity is 401, a failing store is a 500 without detail', async () => 
 
 test('PUT /api/tour has a body-limit class (the default 1 mb)', () => {
   assert.ok(JSON_ROUTE_LIMITS.some((r) => r.method === 'PUT' && r.path === '/api/tour' && r.class === 'default'))
+})
+
+test('PUT takes an optional seq (a non-negative safe integer) and hands it to the store; a stale one answers with the stored state', async () => {
+  const s = await serve()
+  await s.call('PUT', 'ana@example.com', { status: 'not_started', seq: 10 })
+  assert.deepEqual(await (await s.call('PUT', 'ana@example.com', { status: 'skipped', step: 2, seq: 20 })).json(), { status: 'skipped', step: 2 })
+  // the late Redo (seq 15) must not undo the later Skip (seq 20)
+  assert.deepEqual(await (await s.call('PUT', 'ana@example.com', { status: 'not_started', seq: 15 })).json(), { status: 'skipped', step: 2 })
+  assert.deepEqual(await (await s.call('GET', 'ana@example.com')).json(), { status: 'skipped', step: 2 })
+  assert.deepEqual(s.seqs, [10, 20, 15])
+  await s.call('PUT', 'ana@example.com', { status: 'skipped' })
+  assert.equal(s.seqs.at(-1), undefined) // no seq: the store treats it as "now"
+  await s.close()
+})
+
+test('PUT rejects a seq that is not a non-negative safe integer (400, nothing stored)', async () => {
+  const s = await serve()
+  for (const seq of [-1, 1.5, '3', null, 2 ** 60, true]) {
+    const r = await s.call('PUT', 'ana@example.com', { status: 'skipped', seq })
+    assert.equal(r.status, 400, String(seq))
+  }
+  assert.equal(s.rows.size, 0)
+  await s.close()
 })
