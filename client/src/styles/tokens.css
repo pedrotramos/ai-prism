@@ -26,6 +26,7 @@
   --muted: #4b5360; /* 6.5–7.8:1 */
   --faint: #616975; /* 4.6–5.3:1 (mockup #7A828F: 3.3–3.9:1; design note ★ #646C78 is 4.44:1 on --surface-3) */
 
+  --chevron-inset: 12px; /* gap between a dropdown chevron and the control's right edge: native selects (index.css) and custom triggers (chevron-inset) */
   --accent: #3d4fd6; /* indigo: selection, toggles, links, focus, strokes and icons */
   --accent-strong: #3442b8; /* filled accent controls: white label 8.0:1 */
   --accent-soft: #e8eafb; /* selected-row / active-tab fill */

@@ -471,6 +471,111 @@ describe('turn routes', { skip: SKIP }, () => {
     assert.equal(r.body?.session, undefined)
   })
 
+  test('D84 author-only: model history includes a clear recap when a member payload is hidden', async () => {
+    const sessionId = await newSession(`seed model history (${RUN})`)
+    const assistantId = await lastAssistantId(sessionId)
+    const projectRes = await fetch(
+      `${base}/api/projects`,
+      as(USER, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: `history-${RUN}` }),
+      })
+    )
+    assert.equal(projectRes.status, 201)
+    const project = (await projectRes.json()).project
+    try {
+      await query(`INSERT INTO project_members (project_id, kind, principal, role) VALUES ($1, 'user', $2, 'view')`, [project.id, OTHER])
+      const attached = await fetch(
+        `${base}/api/projects/${project.id}/sessions`,
+        as(USER, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId }),
+        })
+      )
+      assert.equal(attached.status, 200, await attached.text())
+      await query(
+        `INSERT INTO chat_tool_calls (message_id, seq, call_id, tool_name, arguments, result, status)
+         VALUES ($1, 0, $2, 'uc__main__sales__private', $3::jsonb, $4, 'ok')`,
+        [assistantId, `recap-${RUN}`, JSON.stringify({ ownerOnly: `ARGS-${RUN}` }), `RESULT-${RUN}`]
+      )
+
+      const marker = `member-history-${RUN}`
+      const response = await chat(OTHER, { prompt: `follow up ${marker}`, sessionId })
+      assert.equal(response.status, 200)
+      const round = roundsFor(marker).at(-1)
+      assert.ok(round, 'the member turn reached the model')
+      const replay = JSON.stringify(round.body.messages)
+      assert.match(replay, /run by another participant of this chat; its arguments and result are not available to this user/)
+      assert.doesNotMatch(replay, new RegExp(`ARGS-${RUN}|RESULT-${RUN}`))
+    } finally {
+      await fetch(`${base}/api/projects/${project.id}`, as(USER, { method: 'DELETE' })).catch(() => {})
+    }
+  })
+
+  test('D84 compaction isolation: a summary created before sharing is withheld from a project member', async () => {
+    const sessionId = await newSession(`seed stale compaction (${RUN})`)
+    const assistantId = await lastAssistantId(sessionId)
+    const canary = `STALE-COMPACTION-CANARY-${RUN}`
+    await query(
+      `INSERT INTO chat_compactions (session_id, upto_message_id, content, model, messages)
+       VALUES ($1, $2, $3, $4, 2)`,
+      [sessionId, assistantId, `Prior tool output: ${canary}`, MODEL]
+    )
+
+    const projectRes = await fetch(
+      `${base}/api/projects`,
+      as(USER, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: `stale-compaction-${RUN}` }),
+      })
+    )
+    assert.equal(projectRes.status, 201)
+    const project = (await projectRes.json()).project
+    try {
+      await query(`INSERT INTO project_members (project_id, kind, principal, role) VALUES ($1, 'user', $2, 'view')`, [project.id, OTHER])
+      const ownHistory = await getJson(`/api/sessions/${sessionId}/messages`, USER)
+      assert.equal(ownHistory.status, 200)
+      assert.match(JSON.stringify(ownHistory.body.messages), new RegExp(canary))
+
+      const attached = await fetch(
+        `${base}/api/projects/${project.id}/sessions`,
+        as(USER, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId, acknowledge: true }),
+        })
+      )
+      assert.equal(attached.status, 200, await attached.text())
+
+      const memberHistory = await getJson(`/api/sessions/${sessionId}/messages`, OTHER)
+      assert.equal(memberHistory.status, 200)
+      const memberResponse = JSON.stringify(memberHistory.body.messages)
+      const marker = `stale-compaction-replay-${RUN}`
+      const turnResponse = await chat(OTHER, { prompt: `follow up ${marker}`, sessionId })
+      assert.equal(turnResponse.status, 200)
+      const round = roundsFor(marker).at(-1)
+      assert.ok(round, 'the viewer turn reached the model')
+      const modelHistory = JSON.stringify(round.body.messages)
+
+      const outsiderHistory = await getJson(`/api/sessions/${sessionId}/messages`, `outsider-${RUN}@test.invalid`)
+      const outsiderResponse = JSON.stringify(outsiderHistory.body?.messages ?? [])
+      assert.deepEqual(
+        {
+          ownerCanRead: new RegExp(canary).test(JSON.stringify(ownHistory.body.messages)),
+          memberApiLeaks: new RegExp(canary).test(memberResponse),
+          memberModelLeaks: new RegExp(canary).test(modelHistory),
+          outsiderLeaks: new RegExp(canary).test(outsiderResponse),
+        },
+        { ownerCanRead: true, memberApiLeaks: false, memberModelLeaks: false, outsiderLeaks: false }
+      )
+    } finally {
+      await fetch(`${base}/api/projects/${project.id}`, as(USER, { method: 'DELETE' })).catch(() => {})
+    }
+  })
+
   // ------------------------------------------------------------ AC5: registry
 
   test('context providers run after the skills, with req, sessionId and history', async () => {
@@ -655,6 +760,37 @@ describe('turn routes', { skip: SKIP }, () => {
       const doc = r.events.filter((e: Loose) => e.type === 'blocks').flatMap((e: Loose) => e.blocks).find((b: Loose) => b.type === 'document')
       assert.ok(doc?.documentId, 'document block persisted')
       assert.equal(doc.title, 'Paridade')
+    }
+  })
+
+  test('3-route parity with INTENT_ROUTER=race: the same single OpenJev request, the same skills and artifact on /chat, /continue and /regenerate', async () => {
+    const prev = process.env.INTENT_ROUTER
+    process.env.INTENT_ROUTER = 'race'
+    try {
+      const marker = `route-${RUN}`
+      const prompt = `Crie um documento curto com título "Paridade ${marker}" e um parágrafo de uma frase.`
+      const sessionId = await newSession()
+      const systemOne = () => gw.requests.filter((r: Loose) => r.path === '/ai-gateway/typesafe/v1/systemone' && String(r.body?.state?.message).includes(marker))
+      const viaChat = await chat(USER, { prompt, sessionId })
+      assert.equal(systemOne().length, 1, '/chat: one batched OpenJev request')
+      const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
+      assert.equal(systemOne().length, 2, '/regenerate: one more')
+      await appendUserMessage(sessionId, prompt)
+      const viaCont = await cont(USER, sessionId)
+      assert.equal(systemOne().length, 3, '/continue: one more')
+      for (const [name, r] of [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]]) {
+        assert.equal(r.status, 200, `${name}: ${JSON.stringify(r.body)}`)
+        const active = r.events.find((e: Loose) => e.type === 'skill_active')
+        assert.ok(active?.skills?.some((x: Loose) => x.name === 'document-generation'), `${name}: document policy on`)
+        assert.ok(!active.skills.some((x: Loose) => x.name === 'deck-generation'), `${name}: deck policy off`)
+        const doc = r.events.filter((e: Loose) => e.type === 'blocks').flatMap((e: Loose) => e.blocks).find((b: Loose) => b.type === 'document')
+        assert.ok(doc?.documentId, `${name}: document persisted`)
+      }
+      // the confident OpenJev verdict decided: the same request carries one question per route
+      assert.deepEqual(Object.keys(systemOne()[0].body.questions), ['deck', 'document', 'spreadsheet', 'image', 'web', 'data'])
+    } finally {
+      if (prev === undefined) delete process.env.INTENT_ROUTER
+      else process.env.INTENT_ROUTER = prev
     }
   })
 
@@ -982,7 +1118,7 @@ describe('turn routes', { skip: SKIP }, () => {
           WHERE s.user_email = $1 AND m.role = 'user' AND m.content LIKE $2`,
         [USER, `%${marker}%`]
       )
-      assert.equal(row.title, '💬 Nova conversa', 'no title written after the cancel')
+      assert.equal(row.title, 'Nova conversa', 'no title written after the cancel')
       assert.equal(row.embedded, 0, 'no message embedding written after the cancel')
       assert.equal(row.session_embedded, false, 'no session embedding written after the cancel')
     } finally {

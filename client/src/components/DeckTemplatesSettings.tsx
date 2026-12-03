@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import * as Icon from './Icons.tsx'
 import DeckTemplateInspector from './DeckTemplateInspector.tsx'
+import { effectiveLogoMarks, LOGO_VARIANTS } from '../../../shared/logoMarks.ts'
+import type { LogoMark, LogoVariant } from '../../../shared/logoMarks.ts'
 import type { DsTemplate } from './DeckTemplateInspector.tsx'
-import { getJSON, postJSON, patchJSON, del } from '../api.ts'
+import { getJSON, postJSON, patchJSON, putJSON, del } from '../api.ts'
 import { EMPTY_TEMPLATE, extractFromFiles, mergeTemplate, stripExt, rasterizeToPng } from '../lib/pptxMining.ts'
 import { useT } from '../lib/i18n.tsx'
 import { DS_FALLBACK } from '../lib/dsDefaults.ts'
@@ -37,10 +39,12 @@ type FormAsset = FormTemplate['iconAssets'][number]
 
 // One row of GET /api/deck-templates (a summary: no readme or specimen cards).
 interface TemplateRow extends DsTemplate {
+  logoMarks?: LogoMark[] | null
   id: TemplateId
   scope?: string
   canEdit?: boolean
   isSelected?: boolean
+  isDefault?: boolean
   hasDsCards?: boolean
   previewCardHtml?: string
 }
@@ -799,6 +803,42 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
     }
   }
 
+  // Admin: which global design system users with no selection of their own start on (click again to remove; server re-checks).
+  const setDefault = async (tpl: TemplateRow, on: boolean) => {
+    setTemplates((prev) => prev.map((x) => ({ ...x, isDefault: on && x.id === tpl.id })))
+    try {
+      await putJSON('/api/deck-templates/default', { id: on ? tpl.id : null })
+    } catch {
+      load()
+    }
+  }
+
+  // Mark / unmark brand logos among the uploaded assets (owner, or admin on a global DS; the server re-checks).
+  // `next` is the full list: an unmarked asset is simply absent, so the same call covers mark, unmark, variant and label.
+  const [logoError, setLogoError] = useState('')
+  // Each save carries the FULL list, so the newest request FOR THAT TEMPLATE is authoritative: an older request that
+  // settles after a newer one started must neither roll back nor overwrite the newer state (it only reports its
+  // failure). The order is per template id: a save on another design system never suppresses this one's rollback.
+  const logoSeq = useRef(new Map<TemplateId, number>())
+  const saveLogoMarks = async (tpl: TemplateRow, next: LogoMark[]) => {
+    setLogoError('')
+    const seq = (logoSeq.current.get(tpl.id) ?? 0) + 1
+    logoSeq.current.set(tpl.id, seq)
+    const isLatest = () => logoSeq.current.get(tpl.id) === seq
+    const before = tpl.logoMarks ?? null
+    setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: next } : x)))
+    try {
+      const r = await patchJSON<{ logoMarks?: LogoMark[]; logoDataUrl?: string; logoLightDataUrl?: string }>(`/api/deck-templates/${tpl.id}/logos`, {
+        marks: next.map((m) => ({ assetId: m.assetId ?? m.id, variant: m.variant, label: m.label || '' })),
+      })
+      if (!isLatest()) return
+      setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: r.logoMarks ?? next, logoDataUrl: r.logoDataUrl ?? '', logoLightDataUrl: r.logoLightDataUrl ?? '' } : x)))
+    } catch {
+      if (isLatest()) setTemplates((prev) => prev.map((x) => (x.id === tpl.id ? { ...x, logoMarks: before } : x)))
+      setLogoError(t('dsSettings.logos.saveError'))
+    }
+  }
+
   // the grid holds summary rows — keep local updates summary-shaped so a
   // just-imported bundle (readme/dsCards can be several MB) doesn't sit in
   // the list state after saving
@@ -877,6 +917,47 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
   const assets = current?.iconAssets || []
   const byKind = (k: string) => assets.filter((a) => (a.kind || 'icon') === k)
   const watermarks = byKind('watermark')
+  // logos in force: the marked ones, or (never curated) the importer's guess as the initial suggestion
+  const logos = effectiveLogoMarks(current)
+  const suggested = !!current && !Array.isArray(current.logoMarks)
+  const canEditLogos = !!current && current.canEdit !== false
+  // The importer's guesses carry the synthetic ids `logo` / `logo-light`: they are the same bytes as an uploaded asset, so
+  // that asset's tile counts as marked too (list and tiles share one identity).
+  const LEGACY_IDS = new Set(['logo', 'logo-light'])
+  const marksOfAsset = (a: { id?: string | number; dataUrl?: unknown }) =>
+    logos.filter((m) => (m.assetId ?? m.id) === String(a.id) || (LEGACY_IDS.has(m.assetId ?? m.id) && !!a.dataUrl && m.dataUrl === a.dataUrl))
+  const isMarked = (a: { id?: string | number; dataUrl?: unknown }) => marksOfAsset(a).length > 0
+  const toggleLogo = (a: { id?: string | number; dataUrl?: unknown; label?: string }) => {
+    if (!current || !a.id) return
+    const id = String(a.id)
+    const hit = new Set(marksOfAsset(a))
+    saveLogoMarks(
+      current,
+      hit.size ? logos.filter((m) => !hit.has(m)) : [...logos, { id: `logo:${id}`, assetId: id, variant: 'color', label: '', dataUrl: String(a.dataUrl || '') }],
+    )
+  }
+  const markBtn = (a: { id?: string | number; dataUrl?: unknown; label?: string }, compact = false) =>
+    canEditLogos && a.id && compact ? (
+      <button
+        type="button"
+        aria-pressed={isMarked(a)}
+        aria-label={isMarked(a) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
+        title={isMarked(a) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
+        onClick={() => toggleLogo(a)}
+        className={`absolute top-1 right-1 grid place-items-center w-6 h-6 rounded-control border transition duration-fast ${isMarked(a) ? 'border-[var(--accent)] text-[var(--text)] bg-[var(--surface-3)]' : 'border-[var(--border)] text-[var(--muted)] bg-raised hover:text-[var(--text)]'}`}
+      >
+        {isMarked(a) ? <Icon.Check size={12} /> : <Icon.Plus size={12} />}
+      </button>
+    ) : canEditLogos && a.id ? (
+      <button
+        type="button"
+        aria-pressed={isMarked(a)}
+        onClick={() => toggleLogo(a)}
+        className={`mt-1 w-full rounded-control border text-caption px-1 min-h-7 transition duration-fast ${isMarked(a) ? 'border-[var(--accent)] text-[var(--text)] bg-[var(--surface-3)]' : 'border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]'}`}
+      >
+        {isMarked(a) ? t('dsSettings.logos.marked') : t('dsSettings.logos.mark')}
+      </button>
+    ) : null
   const palette = (current?.palette || []).filter((p) => p?.varName && p.value)
   const chartColors = chartColorsOf(current)
   const coreColors: [keyof Pick<TemplateRow, 'primaryColor' | 'secondaryColor' | 'accentColor' | 'backgroundColor'>, string][] = [
@@ -924,11 +1005,11 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                     const next = templates.find((x) => String(x.id) === ev.target.value)
                     if (next) select(next.id)
                   }}
-                  className="appearance-none max-w-[min(100%,22rem)] rounded-control border border-[var(--border)] bg-raised pl-3 pr-9 min-h-10 text-body font-medium text-[var(--text)] focus:border-[var(--accent)] disabled:opacity-60"
+                  className="appearance-none max-w-[min(100%,32rem)] rounded-control border border-[var(--border)] bg-raised pl-3 pr-9 min-h-10 text-body font-medium text-[var(--text)] focus:border-[var(--accent)] disabled:opacity-60"
                 >
                   {templates.map((x) => (
                     <option key={x.id} value={String(x.id)}>
-                      {(x.name || t('templates.unnamed')) + (x.scope === 'global' ? ` — ${t('templates.orgDefault')}` : '')}
+                      {(x.name || t('templates.unnamed')) + (x.scope === 'global' ? ` — ${t('templates.orgDefault')}` : '') + (x.isDefault ? ` · ${t('templates.defaultBadge')}` : '')}
                     </option>
                   ))}
                 </select>
@@ -957,6 +1038,18 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                       aria-label={current.scope === 'global' ? t('templates.makePersonal') : t('templates.makeGlobal')}
                     >
                       <Icon.Globe2 size={15} />
+                    </button>
+                  )}
+                  {isAdmin && current.scope === 'global' && (
+                    <button
+                      type="button"
+                      onClick={() => setDefault(current, !current.isDefault)}
+                      aria-pressed={!!current.isDefault}
+                      className={`${iconBtn} ${current.isDefault ? '!text-[var(--accent-text)] !bg-[var(--accent-soft)]' : ''}`}
+                      title={current.isDefault ? t('templates.unsetDefault') : t('templates.setDefault')}
+                      aria-label={current.isDefault ? t('templates.unsetDefault') : t('templates.setDefault')}
+                    >
+                      <Icon.Star size={15} />
                     </button>
                   )}
                   {current.canEdit !== false && (
@@ -1080,7 +1173,7 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                             {current.scope === 'global' && (
                               <div className="flex items-center gap-1 mt-1 text-caption text-[var(--accent-text)]">
                                 <Icon.Globe2 size={12} className="shrink-0" />
-                                <span className="truncate">{t('templates.orgDefault')}</span>
+                                <span className="truncate">{t('templates.orgDefault')}{current.isDefault ? ` · ${t('templates.defaultBadge')}` : ''}</span>
                               </div>
                             )}
                             <div className="mt-1 text-caption text-[var(--muted)] truncate">
@@ -1110,24 +1203,64 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                 {tab === 'assets' && current && (
                   <>
                     <section aria-labelledby="ds-logo">
-                      <h4 id="ds-logo" className="text-body font-semibold mb-2">
+                      <h4 id="ds-logo" className="text-body font-semibold mb-1">
                         {t('templateInspector.logo')}
                       </h4>
-                      {current.logoDataUrl || current.logoLightDataUrl ? (
-                        <div className="flex flex-wrap gap-2.5">
-                          {[
-                            [current.logoDataUrl, t('templateInspector.logoDarkAlt')],
-                            [current.logoLightDataUrl, t('templateInspector.logoLightAlt')],
-                          ].map(([src, alt]) =>
-                            src ? (
-                              <div key={alt} className="rounded-card border border-[var(--border)] bg-raised p-4 grid place-items-center min-w-44">
-                                <img src={src} alt={alt} className="h-9 object-contain" />
-                              </div>
-                            ) : null
-                          )}
-                        </div>
+                      {canEditLogos && <p className="text-label text-[var(--muted)] mb-2">{t('dsSettings.logos.hint')}</p>}
+                      {logos.length > 0 ? (
+                        <>
+                          {suggested && canEditLogos && <p className="text-label text-[var(--muted)] mb-2">{t('dsSettings.logos.suggested')}</p>}
+                          <ul className="flex flex-wrap gap-2.5">
+                            {logos.map((m, i) => {
+                              const name = m.label || m.assetId || m.id
+                              return (
+                                <li key={m.id} className="rounded-card border border-[var(--border)] bg-raised p-3 w-56 min-w-0 flex flex-col gap-2">
+                                  <div className="grid place-items-center rounded-control bg-[var(--surface-3)] p-2">
+                                    <img src={m.dataUrl} alt={name} className="h-9 object-contain" />
+                                  </div>
+                                  {canEditLogos ? (
+                                    <>
+                                      <select
+                                        value={m.variant}
+                                        aria-label={t('dsSettings.logos.variant', { name })}
+                                        onChange={(e) => saveLogoMarks(current, logos.map((x, j) => (j === i ? { ...x, variant: e.target.value as LogoVariant } : x)))}
+                                        className="rounded-control border border-[var(--border)] bg-[var(--surface)] text-label px-2 min-h-9"
+                                      >
+                                        {LOGO_VARIANTS.map((v) => (
+                                          <option key={v} value={v}>
+                                            {t(`dsSettings.logos.variant.${v}`)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <input
+                                        type="text"
+                                        defaultValue={m.label}
+                                        maxLength={60}
+                                        placeholder={t('dsSettings.logos.label')}
+                                        aria-label={t('dsSettings.logos.label')}
+                                        onBlur={(e) => e.target.value.trim() !== m.label && saveLogoMarks(current, logos.map((x, j) => (j === i ? { ...x, label: e.target.value.trim() } : x)))}
+                                        className="rounded-control border border-[var(--border)] bg-[var(--surface)] text-label px-2 min-h-9"
+                                      />
+                                      <button type="button" onClick={() => saveLogoMarks(current, logos.filter((_, j) => j !== i))} className={quietBtn}>
+                                        {t('dsSettings.logos.remove')}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <div className="text-caption text-[var(--muted)] truncate">{t(`dsSettings.logos.variant.${m.variant}`)}</div>
+                                  )}
+                                </li>
+                              )
+                            })}
+                          </ul>
+                          {canEditLogos && <p className="text-caption text-[var(--muted)] mt-2">{t('dsSettings.logos.pickHint')}</p>}
+                        </>
                       ) : (
                         <p className="text-label text-[var(--muted)] rounded-card border border-dashed border-[var(--border)] px-3 py-3">{t('dsSettings.assets.noLogo')}</p>
+                      )}
+                      {logoError && (
+                        <p role="alert" className="text-label text-[var(--danger)] mt-2">
+                          {logoError}
+                        </p>
                       )}
                     </section>
 
@@ -1139,8 +1272,9 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                         </h4>
                         <ul className="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-2.5">
                           {byKind('icon').map((a) => (
-                            <li key={a.id} title={a.label || a.id} className="aspect-square rounded-card border border-[var(--border)] bg-raised grid place-items-center p-3">
+                            <li key={a.id} title={a.label || a.id} className="relative aspect-square rounded-card border border-[var(--border)] bg-raised grid place-items-center p-3">
                               <img src={a.dataUrl} alt={a.label || ''} className="w-full h-full object-contain" />
+                              {markBtn(a, true)}
                             </li>
                           ))}
                         </ul>
@@ -1160,6 +1294,7 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                               <li key={a.id} title={a.label || a.id} className="rounded-card border border-[var(--border)] bg-raised p-2 min-w-0">
                                 <img src={a.dataUrl} alt={a.label || ''} className="w-full h-16 object-contain" />
                                 <div className="mt-1 text-caption text-[var(--muted)] truncate text-center">{a.label || '—'}</div>
+                                {markBtn(a)}
                               </li>
                             ))}
                           </ul>

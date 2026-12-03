@@ -20,6 +20,9 @@ const META = {
   tagKeys: ['cost_center', 'ai_prism_app'],
   defaultPeriod: { from: '2026-10-20', to: '2026-11-18' },
   maxDays: 366,
+  build: { version: '2.0.0', commit: 'abcdef1234567890' },
+  costTag: 'ai-prism-preview',
+  lakebase: 'tag',
 }
 
 const DATA = {
@@ -330,3 +333,49 @@ for (const v of VARIANTS) {
     await ctx.close()
   })
 }
+
+test('footer shows the running build and the cost tag; the AI estimate and the untagged-Lakebase caveat are stated', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeCosts(page)
+  await page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+  const main = page.getByRole('main')
+  const footer = main.getByTestId('costs-footer')
+  await expect(footer).toContainText('2.0.0 · abcdef1')
+  await expect(footer).toContainText('ai-prism-preview')
+  await expect(main.getByText('The AI part is an estimate at list price', { exact: false })).toBeVisible()
+  await expect(main.getByText('untagged Lakebase is excluded', { exact: false })).toBeVisible()
+  if (process.env.P7_SHOT) {
+    await footer.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: process.env.P7_SHOT, fullPage: false })
+  }
+  await ctx.close()
+})
+
+test('the untagged-Lakebase caveat is hidden only when Lakebase is identified (project or instance)', async ({ browser, baseURL }) => {
+  for (const [lakebase, shown] of [['tag', true], ['project', false], ['instance', false]]) {
+    const { ctx, page } = await open(browser)
+    await routeCosts(page)
+    await page.route('**/api/costs/meta', (route) => route.fulfill({ json: { ...META, lakebase } }))
+    await page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+    const main = page.getByRole('main')
+    await expect(main.getByTestId('costs-footer')).toBeVisible()
+    await expect(main.getByText('untagged Lakebase is excluded', { exact: false })).toHaveCount(shown ? 1 : 0)
+    await ctx.close()
+  }
+})
+
+test('without a workspace id the page says infrastructure is not shown (fail closed)', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeCosts(page)
+  await page.route('**/api/costs/meta', (route) => route.fulfill({ json: { ...META, infraAvailable: false } }))
+  await page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+  const main = page.getByRole('main')
+  await expect(main.getByTestId('costs-infra-unavailable')).toContainText('Infrastructure cost is not shown')
+  await ctx.close()
+  const ok = await open(browser)
+  await routeCosts(ok.page)
+  await ok.page.goto(`${baseURL}/#/costs`, { waitUntil: 'domcontentloaded' })
+  await expect(ok.page.getByTestId('costs-footer')).toBeVisible()
+  await expect(ok.page.getByTestId('costs-infra-unavailable')).toHaveCount(0)
+  await ok.ctx.close()
+})

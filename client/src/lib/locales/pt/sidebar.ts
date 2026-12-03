@@ -13,7 +13,7 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.yesterday': 'ONTEM',
   'sidebar.poweredBy': 'Powered by Databricks AI Gateway',
   'sidebar.expand': 'Expandir barra lateral',
-  'sidebar.collapse': 'Colapsar barra lateral',
+  'sidebar.pin': 'Fixar barra lateral',
   'sidebar.empty': 'Nenhuma conversa ainda.',
   'sidebar.deleting': 'Excluindo…',
   'sidebar.rename': 'Renomear',
@@ -59,6 +59,8 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.spendError': 'Não foi possível carregar o gasto.',
   'sidebar.spendStale': 'Desatualizado.',
   'sidebar.spendRetry': 'Tentar de novo',
+  'sidebar.sharedWithMe': 'Compartilhados comigo',
+  'sidebar.sharedFrom': 'de {name}',
 }
 
 export default catalog

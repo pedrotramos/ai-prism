@@ -22,6 +22,8 @@ export interface McpAppToolCall {
   hasUi?: boolean
   uiServiceName?: string
   uiToolCallId?: string
+  /** D84: another participant's call; the server serves neither its View nor its data */
+  payloadHidden?: boolean
   uiCsp?: { connectDomains?: string[]; resourceDomains?: string[]; frameDomains?: string[] }
 }
 
@@ -154,6 +156,17 @@ export default function McpAppFrame({ tc }: { tc: McpAppToolCall }) {
   }, [open, id])
 
   if (!tc.hasUi || !enabled) return null
+
+  if (tc.payloadHidden) {
+    return (
+      <div className="my-2 rounded-card border border-[var(--border)] bg-[var(--surface)] p-2" data-mcp-app-host="" data-mcp-app-hidden="">
+        <p className="text-label text-[var(--muted)]">
+          <Icon.McpExternal size={14} className="mr-1 inline" />
+          {t('mcpApps.otherParticipant', { service: serviceName })}
+        </p>
+      </div>
+    )
+  }
 
   const domains = declaredDomains(tc.uiCsp)
   const atLimit = !open && total >= MCP_APP_LIMITS.maxActive

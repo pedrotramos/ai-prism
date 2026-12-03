@@ -1,0 +1,230 @@
+{
+  "note": "Recorded from the real server by server/turnSources.client.test.ts (UPDATE_REAL_TURN=1 rewrites it).",
+  "events": [
+    {
+      "type": "tool_call",
+      "id": "call_fake_1",
+      "name": "genie__fake-space",
+      "label": "Genie · fake · Fake space",
+      "args": {
+        "question": "fake"
+      }
+    },
+    {
+      "type": "tool_result",
+      "id": "call_fake_1",
+      "status": "ok",
+      "result": "A margem bruta do Sul caiu 3,3 p.p.[[S1]] O frete pesou — água e prazo.[[S2,S1]] A política limita o desconto.[[S3]] Houve reajuste.[[S9]] Fim.",
+      "durationMs": 1
+    },
+    {
+      "type": "source",
+      "toolCallId": "call_fake_1",
+      "sources": [
+        {
+          "kind": "uc-table",
+          "title": "fato_margem_regional",
+          "via": "Genie Agent Vendas",
+          "fullName": "varejo_prd.vendas.fato_margem_regional",
+          "rows": 1284,
+          "id": "S1",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "uc-table",
+          "title": "custo_pedido_mensal",
+          "via": "Genie Agent Vendas",
+          "fullName": "logistica_prd.frete.custo_pedido_mensal",
+          "rows": 18,
+          "id": "S2",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "document",
+          "title": "Política comercial 2026.pdf",
+          "via": "Índice Política comercial",
+          "page": "14",
+          "id": "S3",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "web",
+          "title": "Reajuste das transportadoras",
+          "via": "docs.external.example",
+          "publishedAt": "2026-07-04",
+          "url": "https://docs.external.example/frete",
+          "host": "docs.external.example",
+          "id": "S4",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        }
+      ]
+    },
+    {
+      "type": "token",
+      "value": "The tool returned: A mar"
+    },
+    {
+      "type": "token",
+      "value": "gem bruta do Sul caiu 3,"
+    },
+    {
+      "type": "token",
+      "value": "3 p.p.[[S1]] O frete pes"
+    },
+    {
+      "type": "token",
+      "value": "ou — água e prazo.[[S2,S"
+    },
+    {
+      "type": "token",
+      "value": "1]] A política limita o "
+    },
+    {
+      "type": "token",
+      "value": "desconto.[[S3]] Houve re"
+    },
+    {
+      "type": "token",
+      "value": "ajuste.[[S9]] Fim.\n\n[Fon"
+    },
+    {
+      "type": "token",
+      "value": "tes deste resultado: S1 "
+    },
+    {
+      "type": "token",
+      "value": "= tabela varejo_prd.vend"
+    },
+    {
+      "type": "token",
+      "value": "as.fato_margem_regional;"
+    },
+    {
+      "type": "token",
+      "value": " S2 = tabela logistica_p"
+    },
+    {
+      "type": "token",
+      "value": "rd.frete.custo_pedido_me"
+    },
+    {
+      "type": "token",
+      "value": "nsal; S3 = documento Pol"
+    },
+    {
+      "type": "token",
+      "value": "ítica comercial 2026.pdf"
+    },
+    {
+      "type": "token",
+      "value": ", 14; S4 = web Reajuste "
+    },
+    {
+      "type": "token",
+      "value": "das transportadoras]"
+    },
+    {
+      "type": "blocks",
+      "sessionId": "1",
+      "blocks": [],
+      "sources": [
+        {
+          "kind": "uc-table",
+          "title": "fato_margem_regional",
+          "via": "Genie Agent Vendas",
+          "fullName": "varejo_prd.vendas.fato_margem_regional",
+          "rows": 1284,
+          "id": "S1",
+          "n": 1,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "uc-table",
+          "title": "custo_pedido_mensal",
+          "via": "Genie Agent Vendas",
+          "fullName": "logistica_prd.frete.custo_pedido_mensal",
+          "rows": 18,
+          "id": "S2",
+          "n": 2,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "document",
+          "title": "Política comercial 2026.pdf",
+          "via": "Índice Política comercial",
+          "page": "14",
+          "id": "S3",
+          "n": 3,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "web",
+          "title": "Reajuste das transportadoras",
+          "via": "docs.external.example",
+          "publishedAt": "2026-07-04",
+          "url": "https://docs.external.example/frete",
+          "host": "docs.external.example",
+          "id": "S4",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        }
+      ],
+      "content": "{{toolcall:call_fake_1}}\n\nThe tool returned: A margem bruta do Sul caiu 3,3 p.p.{{cite:1}} O frete pesou — água e prazo.{{cite:2,1}} A política limita o desconto.{{cite:3}} Houve reajuste. Fim.\n\n[Fontes deste resultado: S1 = tabela varejo_prd.vendas.fato_margem_regional; S2 = tabela logistica_prd.frete.custo_pedido_mensal; S3 = documento Política comercial 2026.pdf, 14; S4 = web Reajuste das transportadoras]"
+    },
+    {
+      "type": "done"
+    }
+  ],
+  "tokenText": "The tool returned: A margem bruta do Sul caiu 3,3 p.p.[[S1]] O frete pesou — água e prazo.[[S2,S1]] A política limita o desconto.[[S3]] Houve reajuste.[[S9]] Fim.\n\n[Fontes deste resultado: S1 = tabela varejo_prd.vendas.fato_margem_regional; S2 = tabela logistica_prd.frete.custo_pedido_mensal; S3 = documento Política comercial 2026.pdf, 14; S4 = web Reajuste das transportadoras]",
+  "reloaded": {
+    "role": "assistant",
+    "content": "{{toolcall:call_fake_1}}\n\nThe tool returned: A margem bruta do Sul caiu 3,3 p.p.{{cite:1}} O frete pesou — água e prazo.{{cite:2,1}} A política limita o desconto.{{cite:3}} Houve reajuste. Fim.\n\n[Fontes deste resultado: S1 = tabela varejo_prd.vendas.fato_margem_regional; S2 = tabela logistica_prd.frete.custo_pedido_mensal; S3 = documento Política comercial 2026.pdf, 14; S4 = web Reajuste das transportadoras]",
+    "sources": [
+      {
+        "n": 1,
+        "id": "S1",
+        "via": "Genie Agent Vendas",
+        "kind": "uc-table",
+        "rows": 1284,
+        "title": "fato_margem_regional",
+        "fullName": "varejo_prd.vendas.fato_margem_regional",
+        "toolCallId": "call_fake_1"
+      },
+      {
+        "n": 2,
+        "id": "S2",
+        "via": "Genie Agent Vendas",
+        "kind": "uc-table",
+        "rows": 18,
+        "title": "custo_pedido_mensal",
+        "fullName": "logistica_prd.frete.custo_pedido_mensal",
+        "toolCallId": "call_fake_1"
+      },
+      {
+        "n": 3,
+        "id": "S3",
+        "via": "Índice Política comercial",
+        "kind": "document",
+        "page": "14",
+        "title": "Política comercial 2026.pdf",
+        "toolCallId": "call_fake_1"
+      },
+      {
+        "n": null,
+        "id": "S4",
+        "url": "https://docs.external.example/frete",
+        "via": "docs.external.example",
+        "host": "docs.external.example",
+        "kind": "web",
+        "title": "Reajuste das transportadoras",
+        "toolCallId": "call_fake_1",
+        "publishedAt": "2026-07-04"
+      }
+    ],
+    "blocks": []
+  }
+}

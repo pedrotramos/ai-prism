@@ -94,6 +94,46 @@ Notes:
 - Tagging functions requires Databricks Runtime 18.1 or later. On runtimes that do not support
   the operation, the auto-config **warns and continues** (it does not fail the deploy).
 
+### Cost tag per installation (`AI_PRISM_COST_TAG`)
+
+The value of `ai_prism_app` defaults to the app name, so a preview app and the live app already
+differ when they have different names. To pin a value that does not depend on the name, set the
+app environment variable `AI_PRISM_COST_TAG` (same character rules as any tag value; an invalid
+value is ignored). The same value stamps the AI Gateway `usage_context`, filters the Costs page
+(`/#/costs`) and is the default of the `app_tag` parameter of the `ai-costs` dashboard (change the
+parameter in the dashboard if you set a different value). The Costs page footer shows the cost tag
+and the running build (version and commit, from `AI_PRISM_COMMIT`).
+
+### Lakebase attribution
+
+`system.billing.usage` is account-wide, so every infrastructure row is first restricted to this
+workspace (`workspace_id` = the app's `DATABRICKS_WORKSPACE_ID`). **Without a valid workspace id
+the infrastructure query is not run**: the page shows AI model cost only and says that
+infrastructure is not shown (fail closed; Databricks Apps always provide the variable). Inside the
+workspace a row counts when it carries the cost tag, is the app itself, or is Lakebase usage the
+page can identify:
+
+- **Autoscaling projects** (`projects/<name>/branches/<branch>/...`): billing rows carry the
+  project **UID** in `usage_metadata.project_id` and the branch **UID** in
+  `usage_metadata.branch_id` (`database_instance_id` is empty, and the rows are usually untagged).
+  Preview and live installs usually share one project, each on its own branch, so the page matches
+  **both** UIDs: it counts the app's own branch, never the whole project. Each UID is read from
+  `AI_PRISM_LAKEBASE_PROJECT_ID` / `AI_PRISM_LAKEBASE_BRANCH_ID` (write them at deploy; the branch
+  UID looks like `br-...`) or, at runtime, from `GET /api/2.0/postgres/projects/<name>` and
+  `.../branches/<branch>` (`uid`) with the app's service principal, where the names come from the
+  `PG_ENDPOINT` the `lakebase` resource injects; results are cached. If the branch cannot be
+  resolved, Lakebase is **not counted** (it never falls back to the whole project) and the note
+  below stays visible.
+- **Provisioned instances**: set `AI_PRISM_LAKEBASE_INSTANCE_ID` to the instance id
+  (`usage_metadata.database_instance_id`).
+- Alternatively tag the project and branches with `ai_prism_app=<cost tag>` (an infrastructure
+  change by the operator).
+
+When none of these identifies the Lakebase, untagged Lakebase is **excluded** and the page says
+so; the note is hidden only when the project and branch UIDs, or the instance id, are actually in
+effect. The AI part is always an **estimate at list price** (the app's share of each endpoint's
+tokens that day × the endpoint's list-price cost; invoice discounts are not applied).
+
 ## Reading the cost from the system tables
 
 The examples assume the tags were passed as `cost_center` and `area`. To see the exact names

@@ -298,7 +298,7 @@ test('AC2 design system: the picker, three tabs over the existing template data,
   const dialog = await openTab(page, baseURL, 'Design system')
   const picker = dialog.getByRole('combobox', { name: 'Design system' })
   await expect(picker).toHaveValue('11')
-  await expect(picker.locator('option')).toHaveText(['Org brand — Organization default', 'Personal kit'])
+  await expect(picker.locator('option')).toHaveText(['Org brand — Shared with everyone', 'Personal kit'])
 
   const tabs = dialog.getByRole('tablist', { name: 'Design system sections' })
   await expect(tabs.getByRole('tab')).toHaveText(['Brand', 'Assets', 'Charts'])

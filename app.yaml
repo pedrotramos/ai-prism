@@ -50,6 +50,12 @@ env:
     value: 'ai-prism'
   - name: PORT
     value: '8000'
+  # Intent router (docs/operations.md §6.18). Unset = `race` (OpenJev decides the confident turns,
+  # Haiku the rest). To go back to the Haiku classifier alone, uncomment and redeploy the SAME build;
+  # `shadow` keeps Haiku deciding and only logs OpenJev. A workspace without the OpenJev endpoint
+  # (HTTP 404) falls back to Haiku on its own with one log line; INTENT_OPENJEV_ENDPOINT changes it.
+  # - name: INTENT_ROUTER
+  #   value: 'haiku'
   - name: PGPORT
     value: '5432'
   # Time zone (IANA) where the taxímetro's billing month rolls over, e.g.
@@ -93,6 +99,13 @@ env:
   # ai_prism_app. Lido em runtime por server/resourceTags.js (usage_context do AI
   # Gateway e query_tags do SQL Warehouse) — ver docs/tags.md. Sem deploy por
   # wrapper, fica o padrão abaixo (só a tag embutida).
+  # Optional: a distinct cost-tag value per installation (preview vs live), default =
+  # the app name. Also AI_PRISM_LAKEBASE_INSTANCE_ID to attribute untagged Lakebase
+  # compute by instance id (Provisioned), or AI_PRISM_LAKEBASE_PROJECT_ID +
+  # AI_PRISM_LAKEBASE_BRANCH_ID (project and branch UIDs, Autoscaling; otherwise resolved at
+  # runtime from PG_ENDPOINT). See docs/tags.md.
+  # - name: AI_PRISM_COST_TAG
+  #   value: 'ai-prism-preview'
   - name: AI_PRISM_RESOURCE_TAGS
     value: '{"ai_prism_app": "ai-prism"}'
   # Admin audit hash key (W2-17, docs/security-threat-model.md G8). With it, the

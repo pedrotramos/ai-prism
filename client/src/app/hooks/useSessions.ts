@@ -132,6 +132,8 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const [loadError, setLoadError] = useState<unknown>(null)
   const [deletingId, setDeletingId] = useState<Id | null>(null)
   const [view, setView] = useState<Route['view']>('chat')
+  // the token of the received share on screen (view 'share')
+  const [shareToken, setShareToken] = useState<string | null>(null)
   // Projects (W3-2): the project open on #/projects/:id, and the project the next new chat is created in
   const [projectId, setProjectId] = useState<string | null>(null)
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
@@ -227,6 +229,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const hashOfScreen = () => {
     if (view === 'projects') return routeHash({ view: 'projects', projectId })
     if (view === 'chat') return routeHash({ view: 'chat', sessionId: currentId })
+    if (view === 'share' && shareToken) return routeHash({ view: 'share', token: shareToken })
     return routeHash({ view } as Route)
   }
   // a navigation that closes studios, behind the guard. `go` runs from the latest render's closures (the state may have
@@ -259,6 +262,22 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     setInput('')
     setFiles([])
     setView('chat')
+  }
+
+  // SH8: another participant's turn in a live chat finished: read the thread again, in place (no skeleton, no scroll jump). It never
+  // runs over my own streaming turn, and an answer for a chat I have left is dropped.
+  const openIdRef = useRef(currentId)
+  openIdRef.current = currentId
+  const refreshMessages = async () => {
+    const id = currentId
+    if (id == null || streaming || loadingSession) return
+    try {
+      const r = await getJSON<{ messages: ChatMessage[] }>(`/api/sessions/${id}/messages`)
+      if (String(openIdRef.current) !== String(id) || r.messages.length === 0) return
+      setMessages(r.messages)
+    } catch {
+      // the next poll or turn reads it again
+    }
   }
 
   const loadSession = async (id: Id, sessionsOverride?: Session[] | null, force: boolean = false) => {
@@ -308,6 +327,12 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     else if (route.view === 'costs') setView('costs')
     // #/agents: the Shell shows the page only while the server says agents are on, otherwise it stays on the chat
     else if (route.view === 'agents') setView('agents')
+    else if (route.view === 'artifacts') setView('artifacts')
+    else if (route.view === 'share') {
+      setMissingId(null)
+      setShareToken(route.token)
+      setView('share')
+    }
     else if (route.view === 'chat' && route.sessionId) return loadSession(route.sessionId, list)
     else resetToNewChat()
   }
@@ -447,6 +472,19 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     pushHash(routeHash({ view: 'agents' }))
   }
 
+  const openArtifacts = () => {
+    setMissingId(null)
+    setView('artifacts')
+    pushHash(routeHash({ view: 'artifacts' }))
+  }
+
+  const openShare = (token: string) => {
+    setMissingId(null)
+    setShareToken(token)
+    setView('share')
+    pushHash(routeHash({ view: 'share', token }))
+  }
+
   const retryLoad = () => currentId && loadSession(currentId, null, true)
 
   const removeSession = async (id: Id) => {
@@ -524,8 +562,8 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects, newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
-    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents,
-    retryLoad, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
+    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents, openArtifacts, openShare, shareToken,
+    retryLoad, refreshMessages, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }
 }

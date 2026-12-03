@@ -10,7 +10,7 @@ export default {
   'sidebar.yesterday': 'YESTERDAY',
   'sidebar.poweredBy': 'Powered by Databricks AI Gateway',
   'sidebar.expand': 'Expand sidebar',
-  'sidebar.collapse': 'Collapse sidebar',
+  'sidebar.pin': 'Pin sidebar',
   'sidebar.empty': 'No conversations yet.',
   'sidebar.deleting': 'Deleting…',
   'sidebar.rename': 'Rename',
@@ -56,4 +56,6 @@ export default {
   'sidebar.spendError': 'Could not load spend.',
   'sidebar.spendStale': 'Out of date.',
   'sidebar.spendRetry': 'Try again',
+  'sidebar.sharedWithMe': 'Shared with me',
+  'sidebar.sharedFrom': 'from {name}',
 }

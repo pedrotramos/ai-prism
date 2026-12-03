@@ -28,9 +28,20 @@ type TurnEvent =
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
   | { type: 'tool_progress'; id: string; elapsedMs?: number }
   | { type: 'tool_result'; id: string; status?: string; result?: unknown; durationMs?: number }
-  | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[] }
+  | { type: 'source'; toolCallId?: string | null; sources: StreamSource[] }
+  | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
   | { type: 'title'; sessionId: Id; title: string }
   | { type: 'error'; error: string }
+
+// One entry of the turn's source registry as the server streams it (server MessageSource). Only `id` is read
+// here; the chat row reads the rest (message/citationMarks.ts).
+interface StreamSource {
+  id: string
+  n: number | null
+  [key: string]: unknown
+}
+// the chat row carries the registry next to its other fields (ChatMessage is owned by useSessions.ts)
+type WithSources = ChatMessage & { sources?: StreamSource[] }
 
 // what the SSE parser hands over: a frame whose shape the server owns
 interface RawStreamEvent {
@@ -192,12 +203,25 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
           ),
         }))
         break
+      case 'source':
+        // sources a tool produced this turn: known ids are what lets a live [[S1]] become a chip
+        setTarget((m) => {
+          const have = (m as WithSources).sources || []
+          const add = (ev.sources || []).filter((x) => x && typeof x.id === 'string' && !have.some((h) => h.id === x.id))
+          const next: WithSources = { ...m, sources: [...have, ...add] }
+          return next
+        })
+        break
       case 'blocks':
         // backend swaps the raw ```prism-block fences for {{block:N}}
         // placeholders in `content` — replace wholesale so it matches exactly
-        // what gets persisted/reloaded
+        // what gets persisted/reloaded. `sources` (when the turn had any) is the
+        // final registry with the display numbers of the cited ones.
         accRef.value = ev.content
-        setTarget({ content: ev.content, blocks: ev.blocks })
+        setTarget((m) => {
+          const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
+          return next
+        })
         {
           const freshDeck = ev.blocks.find((b) => (b.type === 'deck' || b.type === 'deck-html') && b.deckId)
           if (freshDeck) {
@@ -419,7 +443,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
 
   // core: send a turn, stream the answer, resolve with final text (for voice)
   const sendMessage = useCallback(
-    async (text: string, fileList: File[] = [], { keepDraft = false }: { keepDraft?: boolean } = {}): Promise<string> => {
+    async (text: string, fileList: File[] = [], { keepDraft = false, skills, skillModes }: { keepDraft?: boolean; skills?: (string | number)[]; skillModes?: Record<string, string> } = {}): Promise<string> => {
       const prompt = (text || '').trim()
       if ((!prompt && fileList.length === 0) || streaming) return ''
       const compactInstructions = fileList.length === 0 ? parseCompactCommand(prompt) : null
@@ -478,7 +502,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       // `projectId` too: a new chat started from a project's "new chat" lives in that project (W3-2).
       // A temporary chat can never be in a project, so it never carries one.
       const inProject = !currentId && !startsTemporary && s.pendingProjectId ? { projectId: s.pendingProjectId } : {}
-      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...turnBody, prompt }))
+      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...(skills?.length ? { skills } : {}), ...(!currentId && skillModes && Object.keys(skillModes).length ? { skillModes } : {}), ...turnBody, prompt }))
       for (const f of uploadFiles) fd.append('files', f)
 
       const handler = handlerFor(setLast, {
@@ -541,7 +565,11 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           next[i] = typeof patch === 'function' ? patch(next[i]!) : { ...next[i]!, ...patch } // i is in range
           return next
         })
-      setTarget({ content: '', blocks: undefined, toolCalls: undefined, activeSkills: undefined, reasoning: undefined, error: undefined, streaming: true })
+      // the new variant gets its own sources: the previous answer's registry must not linger
+      setTarget((m) => {
+        const next: WithSources = { ...m, content: '', blocks: undefined, toolCalls: undefined, activeSkills: undefined, reasoning: undefined, error: undefined, streaming: true, sources: undefined }
+        return next
+      })
       setStreaming(true)
       const ctrl = new AbortController()
       abortRef.current = ctrl

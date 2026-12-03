@@ -132,11 +132,12 @@ let DB: string
 let raw: pg.Client
 let server: http.Server | undefined
 let base: string
-let gw: { url: string; close: () => Promise<void> } // any-shaped fake gateway (scripts/fake-gateway.mjs is untyped JS)
+let gw: { url: string; requests: any[]; close: () => Promise<void> } // any-shaped fake gateway (scripts/fake-gateway.mjs is untyped JS)
 let proxy: http.Server
 let tweakBarrier: TweakBarrier | null = null // { seen, released, releaseBoth }: parks tweak model calls until two arrived (or released)
 let tweakFail = false // the next tweak model calls answer 500
 const modelCalls: string[] = [] // chat completions that reached the gateway (the tweak must not make one when stale)
+const modelIds: string[] = [] // model ids used by AI edits
 
 if (!SKIP) {
   DB = await scratch()
@@ -155,14 +156,18 @@ if (!SKIP) {
     req.on('end', async () => {
       const buf = Buffer.concat(chunks)
       let tweak = false
+      let model = ''
       try {
-        const msgs = JSON.parse(buf.toString('utf8') || '{}').messages || []
+        const body = JSON.parse(buf.toString('utf8') || '{}')
+        model = body.model || ''
+        const msgs = body.messages || []
         const last = [...msgs].reverse().find((m: { role?: string }) => m?.role === 'user')
         const text = typeof last?.content === 'string' ? last.content : JSON.stringify(last?.content || '')
         tweak = /<section> novo:/.test(text)
       } catch {}
       if (tweak) {
         modelCalls.push('tweak')
+        modelIds.push(model)
         if (tweakBarrier) {
           tweakBarrier.seen++
           const seen = tweakBarrier.seen
@@ -415,6 +420,77 @@ test('AI edit: a stale base conflicts before the model is called (preview or not
   const row = await dbSlides(id)
   assert.equal(row.revision, 2)
   assert.match(JSON.stringify(row.slides), /other-tab/)
+})
+
+test('P5 AC3: a deck edit that names a removed model reaches the app default', { skip: SKIP }, async () => {
+  const { MODELS } = await import('./llm.ts')
+  const { invalidateUserModels } = await import('./models.ts')
+  const curatedDefaults = MODELS.filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false)
+  const removed = curatedDefaults[0]!
+  const fallback = curatedDefaults.find((m) => m.id !== removed.id)!.id
+  const previous = (await q(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [removed.id]))[0]
+  try {
+    await raw.query(
+      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+       VALUES ($1, FALSE, TRUE, $2, NOW())
+       ON CONFLICT (endpoint_id) DO UPDATE SET enabled = FALSE, removed = TRUE`,
+      [removed.id, A]
+    )
+    invalidateUserModels()
+    const id = await newDeck()
+    const before = modelIds.length
+    const result = await call('POST', `/api/decks/${id}/tweak`, A, {
+      instruction: 'mais azul',
+      slideIndex: 0,
+      preview: true,
+      baseRevision: 1,
+      model: removed.id,
+    })
+    assert.equal(result.status, 200)
+    assert.equal(modelIds.length, before + 1)
+    assert.equal(modelIds.at(-1), fallback, 'the gateway receives the first remaining curated model')
+  } finally {
+    if (previous) {
+      await raw.query(`UPDATE model_catalog_overrides SET enabled = $2, removed = $3 WHERE endpoint_id = $1`, [removed.id, previous.enabled, previous.removed])
+    } else {
+      await raw.query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [removed.id])
+    }
+    invalidateUserModels()
+  }
+})
+
+test('P5 AC3: a direct chat API request naming a removed model uses the app default', { skip: SKIP }, async () => {
+  const { MODELS } = await import('./llm.ts')
+  const { invalidateUserModels } = await import('./models.ts')
+  const curatedDefaults = MODELS.filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false)
+  const removed = curatedDefaults[0]!
+  const fallback = curatedDefaults.find((m) => m.id !== removed.id)!.id
+  const previous = (await q(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [removed.id]))[0]
+  try {
+    await raw.query(
+      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+       VALUES ($1, FALSE, TRUE, $2, NOW())
+       ON CONFLICT (endpoint_id) DO UPDATE SET enabled = FALSE, removed = TRUE`,
+      [removed.id, A]
+    )
+    invalidateUserModels()
+    const form = new FormData()
+    form.append('payload', JSON.stringify({ prompt: `Responda OK (${stamp}-removed)`, model: removed.id, enabledTools: [] }))
+    const before = gw.requests.length
+    const response = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'x-forwarded-email': A }, body: form })
+    const text = await response.text()
+    assert.equal(response.status, 200, text)
+    const streams = gw.requests.slice(before).filter((r: any) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream)
+    assert.ok(streams.length > 0, 'the turn reaches the gateway')
+    assert.ok(streams.every((r: any) => r.body.model === fallback), 'the gateway receives the app default')
+  } finally {
+    if (previous) {
+      await raw.query(`UPDATE model_catalog_overrides SET enabled = $2, removed = $3 WHERE endpoint_id = $1`, [removed.id, previous.enabled, previous.removed])
+    } else {
+      await raw.query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [removed.id])
+    }
+    invalidateUserModels()
+  }
 })
 
 test('AI edit: a current base writes (non-preview), advances the revision and answers with it; preview writes nothing', { skip: SKIP }, async () => {

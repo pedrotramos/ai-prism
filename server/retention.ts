@@ -53,6 +53,7 @@ import { logger } from './log.ts'
 export const RETENTION_LOCK_KEY = 0x41505232 // "APR2"
 // the ephemeral rule's own lock: it runs hourly and independent of the daily stamp
 export const EPHEMERAL_LOCK_KEY = 0x41505233 // "APR3"
+export const SHARE_SWEEP_LOCK_KEY = 0x41505234 // "APR4"
 export const SWEEP_MIN_INTERVAL_MS = 23 * 60 * 60 * 1000
 export const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000
 export const SCHEDULER_FIRST_DELAY_MS = 5 * 60 * 1000
@@ -280,6 +281,42 @@ export async function runEphemeralSweep({
 }
 
 /**
+ * The share rule (SH5, migration 0027): deletes every share more than 7 days past its expiry or its revocation (their recipients go with
+ * them, ON DELETE CASCADE), whatever the retention setting says. Same identity as the other sweeps (no user, app.maintenance on, the
+ * aips_maint_* policies, which see only those ended shares), its own advisory lock, batches. The only audit written is a count, as
+ * `retention.share_sweep` (the maintenance audit policy of 0007 takes `retention.%`). Resolves { status: 'done', shares } or
+ * { status: 'skipped', reason: 'locked' }.
+ */
+export async function runShareSweep({
+  log = logger,
+  batchSize = SWEEP_BATCH_SIZE,
+  maxBatches = SWEEP_MAX_BATCHES,
+}: { log?: Logger; batchSize?: number; maxBatches?: number } = {}) {
+  const result = await withTx('', null, async (c: SweepClient) => {
+    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
+    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [SHARE_SWEEP_LOCK_KEY])
+    if (!lock.rows[0].ok) return { status: 'skipped', reason: 'locked' }
+    let shares = 0
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const r = await c.query(
+        `WITH gone AS (
+           DELETE FROM shares s WHERE s.id IN (
+             SELECT id FROM shares WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days' ORDER BY id LIMIT $1)
+           RETURNING s.id)
+         SELECT count(*)::int AS n FROM gone`,
+        [batchSize]
+      )
+      shares += r.rows[0].n
+      if (r.rows[0].n < batchSize) break
+    }
+    if (shares) await recordAdminAction(c, SYSTEM_ACTOR, { action: 'retention.share_sweep', target: 'shares', details: { shares } })
+    return { status: 'done', shares }
+  })
+  if (result.status === 'done' && result.shares) log.info(`share sweep: done shares=${result.shares}`, result)
+  return result
+}
+
+/**
  * Checks hourly (first check SCHEDULER_FIRST_DELAY_MS after boot) and runs the
  * sweep; the daily stamp and the advisory lock make N instances sweep once a
  * day in total. RETENTION_SWEEP=off disables it (kill switch). The timer is
@@ -290,7 +327,7 @@ export function startRetentionScheduler({
   run = async () => {
     // the ephemeral rule is independent of the retention setting: one failing
     // must not stop the other
-    const settled = await Promise.allSettled([runRetentionSweep(), runEphemeralSweep()])
+    const settled = await Promise.allSettled([runRetentionSweep(), runEphemeralSweep(), runShareSweep()])
     const failed = settled.find((x) => x.status === 'rejected')
     if (failed) throw failed.reason
     return (settled[0] as PromiseFulfilledResult<unknown>).value // no rejection survived the check above

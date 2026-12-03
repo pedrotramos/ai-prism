@@ -113,7 +113,7 @@ Product and platform names, and terms the UI keeps in English in every language:
 | Import files | Importar arquivos | Importar archivos | `templates.importFiles` |
 | Import folder | Importar pasta | Importar carpeta | `templates.importFolder` |
 | Download the starter kit (.zip) | Baixe o kit inicial (.zip) | Descarga el kit inicial (.zip) | `templates.kitDownload` |
-| Organization default | Padrão da organização | Predeterminado de la organización | `templates.orgDefault` |
+| Shared with everyone | Compartilhado com todos | Compartido con todos | `templates.orgDefault` |
 | Inspect design system | Inspecionar design system | Inspeccionar design system | `templates.inspect` |
 | Design system assets | Assets do design system | Assets del design system | `templates.dsAssets` |
 

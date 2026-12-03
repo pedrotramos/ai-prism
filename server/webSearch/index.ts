@@ -175,12 +175,21 @@ export function warmWebSearch({ token, email, env = process.env }: Usage & { env
   return Promise.all(jobs).then(() => {})
 }
 
+/**
+ * The per-conversation switch of the tools menu: web search is on by default and a
+ * conversation opts out with a `{ kind: 'web-search', off: true }` ref (the same
+ * recorded-opt-out shape as an adopted MCP; dropping the ref would re-enable it).
+ */
+export function webSearchOptedOut(refs: unknown): boolean {
+  return Array.isArray(refs) && refs.some((r) => r && (r as { kind?: unknown }).kind === 'web-search' && (r as { off?: unknown }).off === true)
+}
+
 // ---- 3. the per-turn decision ---------------------------------------------------
 
 /** Reads cached state only; never awaits a probe. One call per turn. */
-export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = true, env = process.env }: Usage & { toolPolicy?: Record<string, unknown> | null; modelTools?: boolean; env?: Env } = {}): { registered: boolean; shadowedServices: Set<string>; reason: string } {
+export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = true, env = process.env }: Usage & { toolPolicy?: Record<string, unknown> | null; modelTools?: boolean; env?: Env } = {}): { registered: boolean; shadowedServices: Set<string>; reason: string; unavailable?: boolean } {
   bootCheck(env)
-  const none = (reason: string) => ({ registered: false, shadowedServices: new Set<string>(), reason })
+  const none = (reason: string, unavailable = false) => ({ registered: false, shadowedServices: new Set<string>(), reason, unavailable })
   const plan = resolveWebSearchBackend(env)
   if (!plan.chain.length) return none(plan.reason)
   if (toolPolicy?.['web-search'] === false) return none('policy')
@@ -194,7 +203,14 @@ export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = t
     const counts = st.state === 'up' || (st.state === 'unknown' && (!cand.implicit))
     if (counts) registered = true
   }
-  if (!registered) return none('no candidate up')
+  if (!registered) {
+    // configured but known-down (a cached failure still in force): the tools menu says so instead of hiding the switch
+    const down = plan.chain.some((c) => {
+      const st = candidateState(email, c)
+      return st.state === 'down' && !st.expired
+    })
+    return none('no candidate up', down)
+  }
   const shadowedServices = new Set([MANAGED_WEB_SEARCH_SERVICE])
   const ext = externalService(env)
   if (ext) shadowedServices.add(ext)
@@ -359,6 +375,23 @@ function httpUrl(u: unknown): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * The sources a web search result carries, from its STRUCTURED items (before rendering, never from the rendered text): one
+ * `web` seed per http(s) result, at most MAX_ITEMS like the model-facing list. Other schemes (javascript:, data:) are dropped.
+ */
+export function webSearchSourceSeeds(result: WebSearchResult | null | undefined): Array<{ kind: 'web'; title: string; url: string; publishedAt?: string }> {
+  const items: Array<{ title?: string; url: unknown; publishedAt?: string }> =
+    result?.kind === 'answer' ? result.sources || [] : result?.kind === 'results' ? result.results || [] : []
+  const out: Array<{ kind: 'web'; title: string; url: string; publishedAt?: string }> = []
+  for (const it of items) {
+    const url = httpUrl(it?.url)
+    if (!url) continue
+    out.push({ kind: 'web', title: oneLine(String(it.title || '')), url, ...(it.publishedAt ? { publishedAt: String(it.publishedAt) } : {}) })
+    if (out.length >= MAX_ITEMS) break
+  }
+  return out
 }
 
 export function renderWebSearchForModel(result: WebSearchResult | null | undefined): string {

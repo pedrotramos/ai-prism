@@ -129,3 +129,51 @@ test('image fallback to curated stays for a fresh install and for overrides that
   )
   assert.ok(buildUserModels(allChatOff).length > 0)
 })
+
+// ---- P5: admins remove models ---------------------------------------------
+test('a removed curated model is flagged in the admin catalog, never enabled, never offered to users', () => {
+  const id = 'databricks-gpt-5-6-sol'
+  const overrides = {
+    [id]: ov(id, null, null, { enabled: false, removed: true }),
+    'databricks-kimi-k3': ov('databricks-kimi-k3', null, null, { sortOrder: 0 }),
+  }
+  const row = buildAdminCatalog([{ id }], overrides).find((r) => r.id === id)!
+  assert.equal(row.removed, true)
+  assert.equal(row.enabled, false)
+  assert.ok(!buildUserModels(overrides).some((m) => m.id === id))
+  // even a stale enabled=true on a removed row never reaches the picker
+  const stale = { ...overrides, [id]: ov(id, null, null, { enabled: true, removed: true }) }
+  assert.ok(!buildUserModels(stale).some((m) => m.id === id))
+  assert.ok(!recommendedModelIds(overrides).includes(id), 'a removed model is not recommended back')
+})
+
+test('a model that was never removed is reported removed:false', () => {
+  const row = buildAdminCatalog([{ id: 'x-custom' }], { 'x-custom': ov('x-custom', 1, 2) }).find((r) => r.id === 'x-custom')!
+  assert.equal(row.removed, false)
+})
+
+test('removing every enabled model never strands the org: the fallback skips removed ids when it can', () => {
+  const id = 'databricks-claude-sonnet-5-5'
+  const list = buildUserModels({ [id]: ov(id, null, null, { enabled: false, removed: true }) })
+  assert.ok(list.length > 0)
+  assert.ok(!list.some((m) => m.id === id))
+})
+
+test('if every curated default is removed, preserve a non-removed picker fallback', () => {
+  const removed = Object.fromEntries(
+    MODELS
+      .filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false)
+      .map((m) => [m.id, ov(m.id, null, null, { enabled: false, removed: true })])
+  ) as Record<string, ReturnType<typeof ov> & { removed: boolean }>
+  const list = buildUserModels(removed)
+  assert.ok(list.length > 0, 'the picker has a fallback')
+  assert.ok(list.every((m) => !removed[m.id]?.removed), 'a removed id is never offered again')
+})
+
+test('empty-catalog behaviour: defaults removed → previous generation; every curated chat model removed → empty, never a removed id', () => {
+  const chat = MODELS.filter((m) => (m.modality || 'chat') === 'chat')
+  const rm = (list: typeof chat) => Object.fromEntries(list.map((m) => [m.id, ov(m.id, null, null, { enabled: false, removed: true })]))
+  const defaultsGone = buildUserModels(rm(chat.filter((m) => m.defaultOn !== false)))
+  assert.ok(defaultsGone.length > 0 && defaultsGone.every((m) => MODELS.find((x) => x.id === m.id)!.defaultOn === false))
+  assert.deepEqual(buildUserModels(rm(chat)), [])
+})

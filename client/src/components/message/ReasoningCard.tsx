@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as Icon from '../Icons.tsx'
-import { useT } from '../../lib/i18n.tsx'
+import { useI18n, useT } from '../../lib/i18n.tsx'
+import { seedChip } from '../share/shareLogic.ts'
 import Markdown from './Markdown.tsx'
+import ToolResultView from './ToolResultView.tsx'
 import { extractSql, formatSeconds, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
 import type { StepKind, ToolCallState } from './logic.ts'
 
@@ -11,6 +13,8 @@ export interface StepToolCall extends ToolCallState {
   name?: string
   label?: string
   args?: Record<string, unknown> | null
+  /** D84: another member's call in a shared chat; the server sends no arguments or result */
+  payloadHidden?: boolean
 }
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -50,6 +54,7 @@ const STATE_KEY = { running: 'message.tool.running', done: 'message.tool.done', 
 // behind one reveal link.
 function Step({ tc }: { tc: StepToolCall }) {
   const t = useT() as Translate
+  const { locale } = useI18n()
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   const view = toolCallView(tc)
@@ -61,7 +66,9 @@ function Step({ tc }: { tc: StepToolCall }) {
   const question = isGenie ? (tc.args?.question as string | undefined) : undefined
   const sql = isGenie && !failed ? extractSql(tc.result) : null
   const resultText = sql ? stripSqlFence(tc.result) : tc.result != null ? String(tc.result) : ''
-  const argEntries = !code && !question && !isImage && tc.args ? Object.entries(tc.args) : []
+  // SH8: the chat context a new Genie conversation was seeded with: a chip with its size and source (the text itself stays in the details)
+  const seed = isGenie ? seedChip(tc.args) : null
+  const argEntries = !code && !question && !isImage && tc.args ? Object.entries(tc.args).filter(([k]) => k !== 'contextSeedChars' && k !== 'contextSeedSource') : []
   // the image tool's success text is a model-facing instruction; only an error is worth showing
   const showResult = tc.result != null && resultText !== '' && !(isImage && !failed)
   const hasReveal = Boolean(code || sql || argEntries.length > 0 || showResult)
@@ -78,6 +85,12 @@ function Step({ tc }: { tc: StepToolCall }) {
         </div>
         {failed && view.reason && <p className="text-caption text-danger mt-0.5 break-words">{view.reason}</p>}
         {question && <p className="mt-0.5 text-body text-muted line-clamp-3 break-words">{question}</p>}
+        {seed && (
+          <p data-seed-chip title={t('reasoning.seedChipTitle')} className="mt-0.5 inline-flex max-w-full items-center rounded-badge bg-sunk px-2 py-0.5 text-caption text-muted break-words">
+            {t('reasoning.seedChip', { chars: seed.chars.toLocaleString(locale), source: t(`reasoning.seed.${seed.source ?? 'unknown'}`) })}
+          </p>
+        )}
+        {tc.payloadHidden && <p className="text-caption text-muted mt-0.5 break-words">{t('reasoning.payloadHidden')}</p>}
         {hasReveal && (
           <button
             type="button"
@@ -125,7 +138,7 @@ function Step({ tc }: { tc: StepToolCall }) {
                 ) : (
                   // these tools answer in markdown (prose, tables, links)
                   <div className="prose-chat text-label rounded-control bg-sunk border border-border-soft p-2.5 overflow-x-auto">
-                    <Markdown text={resultText} />
+                    <ToolResultView text={resultText} />
                   </div>
                 )}
               </div>

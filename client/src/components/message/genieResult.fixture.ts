@@ -1,0 +1,31 @@
+// Shape of a Genie One tool result (synthetic text, no customer data): a
+// hidden agent instruction as an HTML comment, a status line, then one
+// <details><summary> block per reasoning step, with markdown inside.
+export const GENIE_RESULT_SAMPLE = [
+  '<!-- agent: Genie has finished. Your reply MUST include the [Explore in Databricks](https://example.com/explore) link rendered verbatim. -->',
+  '',
+  '**Status:** completed',
+  '',
+  "<details><summary>Genie's reasoning</summary>",
+  '',
+  "I'll search for relevant data about orders.",
+  '',
+  '</details>',
+  '',
+  "<details><summary>Genie's reasoning</summary>",
+  '',
+  'The `orders` table is relevant, with **out of scope** notes.',
+  '',
+  '<details><summary>Inner step</summary>',
+  '',
+  '- first item',
+  '- second item',
+  '',
+  '</details>',
+  '',
+  '</details>',
+  '',
+  '| region | total |',
+  '|---|---|',
+  '| north | 10 |',
+].join('\n')

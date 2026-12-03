@@ -190,7 +190,14 @@ test('Preferences shows the "Defaults for new chats" heading once, as an h3 unde
 
 test('Tools: every group toggle is a named role=switch with aria-checked, and the MCP catalog lives in the same section', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
-  await page.route('**/api/admin/tool-policy/*', (r) => r.fulfill({ json: { ok: true } }))
+  // a stateful policy store: the tab re-reads /api/tool-policy after each PUT, so a stub that always
+  // answers the recorded {} would (correctly) snap the switch back to on before a slow runner can observe it off
+  const stored = {}
+  await page.route('**/api/tool-policy', (r) => r.fulfill({ json: { policy: { ...stored } } }))
+  await page.route('**/api/admin/tool-policy/*', (r) => {
+    stored[decodeURIComponent(new URL(r.request().url()).pathname.split('/').pop())] = r.request().postDataJSON().enabled
+    return r.fulfill({ json: { ok: true } })
+  })
   const { dialog } = await openSettings(page, baseURL)
   await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
   const switches = dialog.getByRole('switch')

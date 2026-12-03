@@ -1,7 +1,9 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
 import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
+import { stripMarks } from '../shared/citations.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -57,7 +59,7 @@ function scanJsonObject(text: Json, start: Json) {
   return null // never balanced — truncated mid-generation
 }
 
-const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document'])
+const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document', 'uncertainty'])
 
 // Pure-HTML deck engine (feat/deck-html-engine): a deck whose slides are
 // self-contained flowing <section> HTML strings, not a semantic tree. Caps keep
@@ -782,7 +784,9 @@ function templateHint(template: Json) {
   const icons = usableIconAssets(template)
   const illustrations = (template.iconAssets || []).filter((a: Json) => a.kind === 'illustration')
   const images = usableImageAssets(template)
-  const hasAnyAsset = icons.length || illustrations.length || images.length || template.logoDataUrl
+  // logos the admin MARKED among the uploaded assets; the importer's guess only stands in when nothing was curated
+  const logos = effectiveLogoMarks(template)
+  const hasAnyAsset = icons.length || illustrations.length || images.length || logos.length
 
   if (hasAnyAsset) {
     hint +=
@@ -793,8 +797,14 @@ function templateHint(template: Json) {
       'qualquer <img>. NUNCA escreva `src="..."` você mesmo nem invente um id fora desta lista ' +
       '(um id inexistente some do slide). Ícones/ilustrações do DS NÃO são emoji — a marca nunca ' +
       'usa emoji.'
-    if (template.logoDataUrl) {
-      hint += '\n• LOGO da marca: `<img data-ds-logo>` — use na capa e no encerramento (nunca em todo slide).'
+    if (logos.length) {
+      hint += '\n• LOGO da marca: `<img data-ds-logo>` — use na capa e no encerramento (nunca em todo slide). O renderizador escolhe sozinho a variante que contrasta com o fundo do slide.'
+      if (logos.some((l) => l.id.startsWith('logo:'))) {
+        const VARIANT_PT: Record<string, string> = { color: 'colorida', light: 'clara/branca, para fundo escuro', dark: 'escura/preta, para fundo claro' }
+        hint +=
+          ' Variantes cadastradas (só use um id explícito se precisar forçar uma variante):\n' +
+          logos.map((l) => `  - ${l.id}: ${VARIANT_PT[l.variant] || l.variant}${l.label ? ` — "${l.label}"` : ''}`).join('\n')
+      }
     }
     if (icons.length) {
       hint +=
@@ -873,13 +883,13 @@ function templateHint(template: Json) {
 // always sent regardless: it's small and it's what stops the model from emitting
 // unrenderable Plotly/HTML code for the very common "faça um gráfico" ask.
 const DECK_INTENT_RE =
-  /\b(apresenta[çc][ãa]o|apresenta[çc][õo]es|apresentar|slides?|slide\s*deck|deck|decks|pitch|pptx|powerpoint|power\s*point|keynote|present(ation|e)|capa\s+do\s+deck)\b/i
+  /\b(apresenta[çc][ãa]o|apresenta[çc][õo]es|apresentar|slides?|slide\s*deck|deck|decks|pitch|pptx|powerpoint|power\s*point|keynote|present(ation|e)|capa\s+do\s+deck|presentaci[oó]n|presentaciones|diapositivas?)\b/i
 // Standalone spreadsheet tokens — specific enough that their bare presence is a
 // real request (they don't show up as institutional-deck narrative the way
 // "planilha"/"clientes" do).
 const SPREADSHEET_STRONG_RE =
   /\b(xlsx|excel|workbook|valuation|dcf|fluxo\s+de\s+caixa|proje[çc][ãa]o\s+financeira|modelo\s+(de\s+)?(c[áa]lculo|financeiro|valuation))\b/i
-const SPREADSHEET_NOUN_SRC = 'planilhas?|google\\s*sheets?|sheets?|spreadsheet|or[çc]amento|planejamento\\s+financeiro'
+const SPREADSHEET_NOUN_SRC = 'planilhas?|google\\s*sheets?|sheets?|spreadsheet|or[çc]amento|planejamento\\s+financeiro|hojas?\\s+de\\s+c[aá]lculo|hojas?\\s+de\\s+calculo|planillas?'
 const SPREADSHEET_NOUN = new RegExp(`\\b(?:${SPREADSHEET_NOUN_SRC})\\b`, 'i')
 // "adjust this presentation to the template/design system" — captures the
 // re-theming intent even when the word "deck/apresentação" isn't repeated
@@ -902,16 +912,16 @@ function verbNearNoun(verbSrc: Json, nounSrc: Json) {
 }
 // "generate/create/draw an image/illustration/logo/…" — the image-generation
 // tool + policy. Verb must sit next to the image noun (see verbNearNoun).
-const IMAGE_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|desenh\\w+|ilustr\\w+|fa[çc]a|fazer|produz\\w+|render\\w+|generate|create|draw|make|render|design|paint|imagine'
-const IMAGE_NOUN_SRC = 'imagem|imagens|ilustra[çc][õo]es|ilustra[çc][ãa]o|figuras?|fotos?|fotografias?|desenhos?|artwork|logotipos?|logos?|[íi]cones?|banner|p[ôo]ster|wallpaper|thumbnail|images?|illustrations?|pictures?|photos?|drawings?|logo|icons?|posters?'
+const IMAGE_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|desenh\\w+|ilustr\\w+|fa[çc]a|fazer|produz\\w+|render\\w+|generate|create|draw|make|render|design|paint|imagine|genera\\w*|crea|dibuja\\w*|dise[ñn]a\\w*|haz\\w*|hacer|produce|imagina\\w*'
+const IMAGE_NOUN_SRC = 'imagem|imagens|ilustra[çc][õo]es|ilustra[çc][ãa]o|figuras?|fotos?|fotografias?|desenhos?|artwork|logotipos?|logos?|[íi]cones?|banner|p[ôo]ster|wallpaper|thumbnail|images?|illustrations?|pictures?|photos?|drawings?|logo|icons?|posters?|im[aá]genes|imagen|ilustraci[oó]n|ilustraciones|fotograf[ií]as?|dibujos?|p[oó]sters?'
 const IMAGE_INTENT_RE = verbNearNoun(IMAGE_CREATE_VERB_SRC, IMAGE_NOUN_SRC)
 // "write/draft a document/report/article/letter/…" — the document-writing
 // capability (rich-text Studio + DOCX/MD/PDF export). Verb next to the doc noun.
-const DOC_CREATE_VERB_SRC = 'escrev\\w+|redij\\w+|redig\\w+|elabor\\w+|crie|criar|gere?|gerar|produz\\w+|prepar\\w+|monte|montar|rascunh\\w+|write|draft|compose|create|generate|prepare|author'
-const DOC_NOUN_SRC = 'documento|documentos|relat[óo]rios?|artigos?|ensaios?|carta|cartas|of[íi]cio|memorando|memorandos|proposta|propostas|contrato|contratos|pol[íi]tica|pol[íi]ticas|manuais?|especifica[çc][ãa]o|readme|whitepaper|white\\s*paper|briefing|document|documents|reports?|articles?|essays?|letters?|memo|memos|proposals?|contracts?|policy|policies|specs?|specifications?'
+const DOC_CREATE_VERB_SRC = 'escrev\\w+|redij\\w+|redig\\w+|elabor\\w+|crie|criar|gere?|gerar|produz\\w+|prepar\\w+|monte|montar|rascunh\\w+|write|draft|compose|create|generate|prepare|author|redact\\w+|escrib\\w+|genera\\w*|crea|haz\\w*|hacer|produce|arma\\w*'
+const DOC_NOUN_SRC = 'documento|documentos|relat[óo]rios?|artigos?|ensaios?|carta|cartas|of[íi]cio|memorando|memorandos|proposta|propostas|contrato|contratos|pol[íi]tica|pol[íi]ticas|manuais?|especifica[çc][ãa]o|readme|whitepaper|white\\s*paper|briefing|document|documents|reports?|articles?|essays?|letters?|memo|memos|proposals?|contracts?|policy|policies|specs?|specifications?|informes?|art[ií]culos?|ensayos?|propuestas?|especificaci[oó]n|pol[ií]ticas?'
 const DOC_INTENT_RE = verbNearNoun(DOC_CREATE_VERB_SRC, DOC_NOUN_SRC)
 // Spreadsheet: a strong standalone token OR a create-verb next to a sheet noun.
-const SPREADSHEET_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|monte|montar|fa[çc]a|fazer|produz\\w+|prepar\\w+|elabor\\w+|build|create|generate|make|prepare'
+const SPREADSHEET_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|monte|montar|fa[çc]a|fazer|produz\\w+|prepar\\w+|elabor\\w+|build|create|generate|make|prepare|genera\\w*|crea|haz\\w*|hacer|produce|arma\\w*'
 const SPREADSHEET_VERB_NEAR_NOUN = verbNearNoun(SPREADSHEET_CREATE_VERB_SRC, SPREADSHEET_NOUN_SRC)
 const SPREADSHEET_INTENT_RE = {
   test: (t: Json) => SPREADSHEET_STRONG_RE.test(t) || SPREADSHEET_VERB_NEAR_NOUN.test(t),
@@ -933,13 +943,18 @@ const SPREADSHEET_INTENT_RE = {
 //      "puxe o churn", "calcule o consumo").
 // An unmistakable data-SOURCE reference — a company data store. These mean
 // "query my data", period, wherever they appear.
-const DATA_SOURCE = /\b(unity\s*catalog|genie|data\s*warehouse|datamart|lakehouse|tabelas?\s+(do|da|de)\s+\w+|nossa\s+base\s+de\s+dados|nosso\s+banco\s+de\s+dados|our\s+(data\s*)?(warehouse|tables?|database))\b/i
+const DATA_SOURCE = /\b(unity\s*catalog|genie|data\s*warehouse|datamart|lakehouse|tabelas?\s+(do|da|de)\s+\w+|nossa\s+base\s+de\s+dados|nosso\s+banco\s+de\s+dados|our\s+(data\s*)?(warehouse|tables?|database)|nuestra\s+base\s+de\s+datos|base\s+de\s+datos\s+de\s+la\s+empresa)\b/i
 // Fragments reused in the proximity patterns below.
-const POSSESSIVE = 'nossos?|nossas?|minhas?|meus?|da\\s+empresa|do\\s+neg[óo]cio|our|my|company\'?s'
+const POSSESSIVE = 'nossos?|nossas?|minhas?|meus?|da\\s+empresa|do\\s+neg[óo]cio|our|my|company\'?s|nuestr[oa]s?|mis|de\\s+la\\s+empresa|del\\s+negocio'
 const DATA_NOUN_SRC =
   'receitas?|faturamento|vendas?|revenue|sales|pipeline|churn|arr|mrr|ltv|cac|estoques?|invent[áa]rios?|inventory|m[ée]tricas?|metrics?|kpis?|indicadores?|consumo|usage|transa[çc][õo]es|transactions?|pedidos?|orders?|leads?|oportunidades?|opportunities|assinaturas?|subscriptions?|dashboards?|dados|data'
+// Spanish data nouns: ONLY for the proximity patterns (possessive/verb next to the noun). They stay out of
+// DATA_NOUN_SRC because the gate (shouldClassifyIntent) opens on a bare DATA_NOUN_SRC match, and "datos" /
+// "ventas" alone are everyday Spanish chat ("explícame cómo se almacenan los datos").
+const DATA_NOUN_ES_SRC = 'ventas?|ingresos|facturaci[oó]n|datos|inventarios?|m[eé]tricas'
+const DATA_NOUN_PROX_SRC = `${DATA_NOUN_SRC}|${DATA_NOUN_ES_SRC}`
 const DATA_QUERY_VERB_SRC =
-  'consult\\w+|puxe?|puxar|busque?|buscar|analis\\w+|calcul\\w+|extrai\\w+|extra[íi]\\w+|traga|trazer|liste?|listar|agrupe?|agrupar|filtre?|filtrar|query|pull|fetch|analy[sz]e|compute|aggregate'
+  'consult\\w+|puxe?|puxar|busque?|buscar|analis\\w+|calcul\\w+|extrai\\w+|extra[íi]\\w+|traga|trazer|liste?|listar|agrupe?|agrupar|filtre?|filtrar|query|pull|fetch|analy[sz]e|compute|aggregate|consulta\\w*|extrae\\w*|analiza\\w*|calcula\\w*|trae\\w*|saca\\w*'
 // PROXIMITY is what separates a real data request from a data noun merely
 // MENTIONED in narrative. "nossa receita", "vendas da empresa", "our sales",
 // "analise o churn", "puxe os pedidos" — possessive/verb sitting NEXT TO the
@@ -947,9 +962,9 @@ const DATA_QUERY_VERB_SRC =
 // "da empresa" (from "design system da empresa") 500 chars away from "clientes"
 // no longer counts — which is exactly the reported false positive.
 const GAP = '(?:\\s+\\S+){0,3}\\s+'
-const POSSESSIVE_NOUN = new RegExp(`\\b(?:${POSSESSIVE})${GAP}(?:${DATA_NOUN_SRC})\\b`, 'i')
-const NOUN_POSSESSIVE = new RegExp(`\\b(?:${DATA_NOUN_SRC})\\s+(?:de\\s+|do\\s+|da\\s+|of\\s+)?(?:${POSSESSIVE})\\b`, 'i')
-const VERB_NOUN = new RegExp(`\\b(?:${DATA_QUERY_VERB_SRC})${GAP}(?:${DATA_NOUN_SRC})\\b`, 'i')
+const POSSESSIVE_NOUN = new RegExp(`\\b(?:${POSSESSIVE})${GAP}(?:${DATA_NOUN_PROX_SRC})\\b`, 'i')
+const NOUN_POSSESSIVE = new RegExp(`\\b(?:${DATA_NOUN_PROX_SRC})\\s+(?:de\\s+|do\\s+|da\\s+|of\\s+)?(?:${POSSESSIVE})\\b`, 'i')
+const VERB_NOUN = new RegExp(`\\b(?:${DATA_QUERY_VERB_SRC})${GAP}(?:${DATA_NOUN_PROX_SRC})\\b`, 'i')
 export function hasDataIntent(userText: Json) {
   const t = String(userText || '')
   if (DATA_SOURCE.test(t)) return true
@@ -1566,12 +1581,145 @@ export function sanitizeDocument(raw: Json) {
   return { title, markdown: md }
 }
 
-function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
+// ---- uncertainty block (citations C3, design-citations §4 Q3) ----
+// The model flags a provisional value with an inline [[?u1|value]] mark plus one `uncertainty` block that explains it. The
+// server never invents anything here: it only keeps what is well formed, never decorates a confident value, and shows a
+// review date only when the turn's own evidence contains that date.
+
+export const MAX_UNCERTAINTY_ITEMS = 3
+const UNC_LABEL_MAX = 80
+const UNC_REASON_MAX = 300
+const UNC_REVIEW_WINDOW_DAYS = 400
+const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+// month names and abbreviations (en, pt, es), lowercase and without accents
+const MONTHS: Array<[number, string[]]> = [
+  [1, ['january', 'jan', 'janeiro', 'enero', 'ene']],
+  [2, ['february', 'feb', 'fevereiro', 'fev', 'febrero']],
+  [3, ['march', 'mar', 'marco', 'marzo']],
+  [4, ['april', 'apr', 'abril', 'abr']],
+  [5, ['may', 'maio', 'mai', 'mayo']],
+  [6, ['june', 'jun', 'junho', 'junio']],
+  [7, ['july', 'jul', 'julho', 'julio']],
+  [8, ['august', 'aug', 'agosto', 'ago']],
+  [9, ['september', 'sept', 'sep', 'setembro', 'set', 'septiembre', 'setiembre']],
+  [10, ['october', 'oct', 'outubro', 'out', 'octubre']],
+  [11, ['november', 'nov', 'novembro', 'noviembre']],
+  [12, ['december', 'dec', 'dezembro', 'dez', 'diciembre', 'dic']],
+]
+const MONTH_OF = new Map<string, number>(MONTHS.flatMap(([n, names]) => names.map((w) => [w, n] as [string, number])))
+const MONTH_ALT = [...MONTH_OF.keys()].sort((a, b) => b.length - a.length).join('|')
+const DAY_FIRST_RE = new RegExp(`(?<![\\d./-])(\\d{1,2})(?:st|nd|rd|th|º)?\\s*(?:de\\s+|of\\s+)?(${MONTH_ALT})\\b\\.?(?:\\s*(?:de\\s+|of\\s+|,\\s*)?(\\d{4})(?!\\d))?`, 'g')
+const MONTH_FIRST_RE = new RegExp(`\\b(${MONTH_ALT})\\b\\.?\\s*(\\d{1,2})(?:st|nd|rd|th|º)?(?!\\d)(?:\\s*,?\\s*(\\d{4})(?!\\d))?`, 'g')
+const NUMERIC_RE = /(?<![\d./-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{4}|\d{2}))?(?![\d/])/g
+const ISO_IN_TEXT_RE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const validMd = (m: number, d: number) => m >= 1 && m <= 12 && d >= 1 && d <= 31
+
+/** The calendar days a text mentions: with a year ("2026-11-30") or without ("11-30", any year). */
+export function evidenceDates(text: unknown): { full: Set<string>; md: Set<string> } {
+  const full = new Set<string>()
+  const md = new Set<string>()
+  const t = fold(typeof text === 'string' ? text : '')
+  const add = (y: string | undefined, m: number, d: number) => {
+    if (!validMd(m, d)) return
+    if (y) full.add(`${y.length === 2 ? `20${y}` : y}-${pad2(m)}-${pad2(d)}`)
+    else md.add(`${pad2(m)}-${pad2(d)}`)
+  }
+  for (const m of t.matchAll(ISO_IN_TEXT_RE)) add(m[1], Number(m[2]), Number(m[3]))
+  // dd/mm, dd/mm/yyyy, dd/mm/yy (also - and .): day first, as in pt and es; mm/dd is not guessed
+  for (const m of t.matchAll(NUMERIC_RE)) add(m[3], Number(m[2]), Number(m[1]))
+  for (const m of t.matchAll(DAY_FIRST_RE)) add(m[3], MONTH_OF.get(m[2]!)!, Number(m[1]))
+  for (const m of t.matchAll(MONTH_FIRST_RE)) add(m[3], MONTH_OF.get(m[1]!)!, Number(m[2]))
+  return { full, md }
+}
+
+const dayNumber = (iso: string): number => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000
+
+/** `reviewBy` survives only as a real ISO day in [today, today + 400 days] that the evidence itself mentions. */
+function evidencedReviewBy(raw: unknown, evidence: { full: Set<string>; md: Set<string> }, today: Date): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const m = ISO_DAY_RE.exec(raw)
+  if (!m) return undefined
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const real = new Date(Date.UTC(y, mo - 1, d))
+  if (real.getUTCFullYear() !== y || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) return undefined
+  const base = Math.floor(today.getTime() / 86_400_000)
+  const day = dayNumber(raw)
+  if (day < base || day > base + UNC_REVIEW_WINDOW_DAYS) return undefined
+  return evidence.full.has(raw) || evidence.md.has(`${m[2]}-${m[3]}`) ? raw : undefined
+}
+
+export interface UncertaintyOptions {
+  /** registry ids (S1…) the answer may cite; without it an item keeps no sources */
+  sourceIds?: Iterable<string>
+  /** ids already accepted for this answer; the 3-item cap is across blocks, and it is updated here */
+  used?: Set<string>
+}
+
+/**
+ * Validates one `uncertainty` block. Returns null when no item survives (the block is dropped and its marks become text).
+ * Per item: id `^u\d{1,2}$` and unique; label (≤80) and reason (≤300) required; confidence low|medium (high is dropped,
+ * a confident value is never flagged); sources ⊆ registry ids; reviewBy only when evidenced. At most 3 items per answer.
+ */
+export function sanitizeUncertainty(raw: Json, evidenceText: string, today: Date, opts: UncertaintyOptions = {}) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null
+  const known = new Set(opts.sourceIds ?? [])
+  const used = opts.used ?? new Set<string>()
+  const evidence = evidenceDates(evidenceText)
+  const items: Json[] = []
+  for (const it of raw.items) {
+    if (used.size >= MAX_UNCERTAINTY_ITEMS) break
+    if (!it || typeof it !== 'object') continue
+    if (typeof it.id !== 'string' || !/^u\d{1,2}$/.test(it.id) || used.has(it.id)) continue
+    const label = typeof it.label === 'string' ? it.label.trim() : ''
+    const reason = typeof it.reason === 'string' ? it.reason.trim() : ''
+    if (!label || label.length > UNC_LABEL_MAX || !reason || reason.length > UNC_REASON_MAX) continue
+    if (it.confidence !== 'low' && it.confidence !== 'medium') continue
+    const sources = Array.isArray(it.sources) ? [...new Set(it.sources.filter((s: unknown): s is string => typeof s === 'string' && known.has(s)))] : []
+    const reviewBy = evidencedReviewBy(it.reviewBy, evidence, today)
+    used.add(it.id)
+    items.push({ id: it.id, label, reason, confidence: it.confidence, ...(reviewBy ? { reviewBy } : {}), ...(sources.length ? { sources } : {}) })
+  }
+  return items.length ? { type: 'uncertainty', items } : null
+}
+
+/**
+ * After resolveCitations has numbered the sources: rewrites every uncertainty item's registry ids (S1) to the display
+ * numbers the client shows, dropping ids with no number. Mutates the blocks (they are the turn's own resolved copies).
+ */
+export function numberUncertaintySources(blocks: Json, sources: Array<{ id: string; n: number | null }>): void {
+  const numberOf = new Map(sources.map((s) => [s.id, s.n]))
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (b?.type !== 'uncertainty' || !Array.isArray(b.items)) continue
+    for (const it of b.items) {
+      if (!Array.isArray(it.sources)) continue
+      const nums = [...new Set(it.sources.map((id: string) => numberOf.get(id)).filter((n: unknown): n is number => typeof n === 'number'))].sort((a, b) => (a as number) - (b as number))
+      if (nums.length) it.sources = nums
+      else delete it.sources
+    }
+  }
+}
+
+/** What the turn knows when blocks are resolved; resolveOne only reads it for `uncertainty`. */
+export interface UncertaintyContext {
+  sourceIds?: Iterable<string>
+  evidenceText?: string
+  today?: Date
+}
+
+function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?: { ctx: UncertaintyContext; used: Set<string> }) {
   if (!raw || !ALLOWED_TYPES.has(raw.type)) return null
   if (raw.type === 'document') {
     const doc = sanitizeDocument(raw)
     if (!doc) return null
     return { type: 'document', title: doc.title, markdown: doc.markdown }
+  }
+  if (raw.type === 'uncertainty') {
+    const u = unc
+    return sanitizeUncertainty(raw, u?.ctx.evidenceText ?? '', u?.ctx.today ?? new Date(), { sourceIds: u?.ctx.sourceIds, used: u?.used })
   }
   if (raw.type === 'image') {
     // The image itself was generated by the image tool and persisted to the
@@ -1674,7 +1822,8 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
  * returning the placeholder-bearing text plus the ordered, resolved blocks.
  * This is the exact shape persisted to the DB and sent to the frontend.
  */
-export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [], template?: Json, imageRefs: Json[] = []) {
+export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [], template?: Json, imageRefs: Json[] = [], uncertainty: UncertaintyContext = {}) {
+  const uncState = { ctx: uncertainty, used: new Set<string>() }
   const byId = new Map(chartCandidates.map((c) => [c.id, c]))
   // image refs the image tool produced this session, keyed by the `img_<id>`
   // ref the model was told to use (and its bare id, as a lenient alias).
@@ -1724,7 +1873,7 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
     } catch {
       continue // malformed JSON — degrade to plain text, no block
     }
-    const resolved = resolveOne(parsed, byId, template, imageById)
+    const resolved = resolveOne(parsed, byId, template, imageById, uncState)
     if (!resolved) continue
     // past the cap a VALID block is left out and counted, so the turn can say so
     // (a malformed one above never counts: it was never going to render)
@@ -1747,7 +1896,8 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
 // could get confused trying to reproduce) its own past visualization/tool-call
 // position markers.
 export function stripBlockPlaceholders(text: Json) {
-  return text
+  // citations (C2): {{cite:n}} goes, {{unc:id|value}} keeps its value text; the model never sees an old marker
+  return stripMarks(text)
     .replace(/\{\{block:\d+\}\}/g, '')
     .replace(/\{\{toolcall:[^}]+\}\}/g, '')
     .replace(/\n{3,}/g, '\n\n')

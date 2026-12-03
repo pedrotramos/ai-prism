@@ -2,7 +2,7 @@
 // keep working under the production headers (enforced CSP from h1 plus the new
 // report-only policy). Report-only must never block: every violation the
 // browser raises has disposition "report", and nothing throws on the page.
-import { test, expect } from '@playwright/test'
+import { test, expect } from './isolated.mjs'
 import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
 
 const { ids } = loadFixtures()

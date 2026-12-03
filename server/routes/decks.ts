@@ -7,14 +7,14 @@ import { cleanStoredSlides } from '../sanitizeDsHtml.ts'
 import { sanitizeHtmlDeck, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../blocks.ts'
 import { buildDsStyleContract } from '../deckHtmlPolicy.ts'
 import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
-import { resolveModelId } from '../models.ts'
+import { getUserModels, resolveModelId } from '../models.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
 import { attachImagesToLastUserTurn } from '../turn.ts'
 import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { logger } from '../log.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
-import { readBaseRevision, refuseBadRevision, sendDeckBusy, sendDeckConflict, warnMissingBase } from '../lib/deckRevision.ts'
+import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendDeckBusy, sendDeckConflict, warnMissingBase } from '../lib/deckRevision.ts'
 import { TWEAK_MAX_TOKENS, imageAttachInstruction, buildTweakChatContext } from '../lib/tweak.ts'
 
 // a slide as the studio sends it: its HTML, or { html, notes }
@@ -164,6 +164,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       // optimistic concurrency (N6): the save names the revision it was based on
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, rev)) return
+      if (refuseMissingBase(res, rev, current)) return // live-shared: a save names its base (SH7)
       if (rev.base == null) warnMissingBase('PATCH /api/decks/:id')
       // a stranger's (or unknown) deck is a plain 404: a conflict never describes a deck the caller cannot read
       if (rev.base != null && !current) return res.status(404).json({ error: 'deck não encontrado' })
@@ -232,6 +233,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       // a tweak based on a deck that has moved on conflicts before the model is called (N6)
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, rev)) return
+      if (refuseMissingBase(res, rev, deck)) return
       if (rev.base == null) warnMissingBase('POST /api/decks/:id/tweak')
       else if (rev.base !== deck.revision) return sendDeckConflict(res, deck)
       setUsageKind('tweak') // cost ledger: an AI edit, charged to the deck's chat
@@ -279,6 +281,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       const deckIsHtml =
         deck.meta?.format === 'html' || (workSlides.length && workSlides.every((s: ClientSlide) => typeof s === 'string' || (s && typeof s === 'object' && typeof s.html === 'string')))
       if (deckIsHtml) {
+        await getUserModels(authed(req)) // refresh the catalog first: a model removed since the last turn must not be sent on
         const model = resolveModelId(req.body?.model)
         const readHtml = (s: ClientSlide) => (typeof s === 'string' ? s : s?.html || '')
         const htmlOuter = typeof sel?.htmlOuter === 'string' ? sel.htmlOuter : null

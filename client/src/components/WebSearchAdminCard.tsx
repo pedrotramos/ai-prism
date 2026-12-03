@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
-import { getJSON } from '../api.ts'
-import { Switch, SaveStatus } from './SettingsControls.tsx'
+import { getJSON, putJSON } from '../api.ts'
+import { Switch, SaveStatus, Field, inputCls } from './SettingsControls.tsx'
 import { chainRowState, overallState, activeRowIndex, forbiddenLast24h } from '../lib/webSearchStatus.ts'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
@@ -48,6 +48,11 @@ interface WebSearchStatus {
   last24h?: { byCode?: Record<string, unknown> }
 }
 
+interface EngineState {
+  engine: string
+  options: { service: string; displayName?: string }[]
+}
+
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 
 // state: idle | running | done | limited | stale | failed
@@ -71,6 +76,8 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
   const [status, setStatus] = useState<WebSearchStatus | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [verify, setVerify] = useState<VerifyState>({ state: 'idle' })
+  const [engine, setEngine] = useState<EngineState | null>(null)
+  const [engineSave, setEngineSave] = useState<SaveState>('idle')
 
   useEffect(() => {
     if (!open) return undefined
@@ -82,6 +89,29 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
       live = false
     }
   }, [open])
+
+  useEffect(() => {
+    if (!open) return undefined
+    let live = true
+    getJSON<EngineState>('/api/admin/web-search/engine')
+      .then((e) => live && setEngine(e))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [open])
+
+  const selectEngine = async (next: string) => {
+    setEngineSave('saving')
+    try {
+      const e = await putJSON<EngineState>('/api/admin/web-search/engine', { engine: next })
+      setEngine(e)
+      setEngineSave('saved')
+      getJSON<WebSearchStatus>('/api/admin/web-search/status').then(setStatus).catch(() => {})
+    } catch {
+      setEngineSave('error')
+    }
+  }
 
   const runVerify = async (entry: number, kind: string) => {
     setVerify({ state: 'running', entry, kind })
@@ -147,6 +177,24 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
         </div>
 
         <div className="mt-3 space-y-2">
+          {engine && (
+            <div className="flex items-end gap-2" data-testid="web-search-engine">
+              <Field label={t('toolsAdmin.webSearch.engineLabel')} hint={t('toolsAdmin.webSearch.engineHint')} className="min-w-0 flex-1">
+                {(p) => (
+                  <select {...p} value={engine.engine} onChange={(e) => selectEngine(e.target.value)} disabled={engineSave === 'saving'} className={inputCls}>
+                    <option value="native">{t('toolsAdmin.webSearch.engineNative')}</option>
+                    {engine.engine !== 'native' && !engine.options.some((o) => o.service === engine.engine) && <option value={engine.engine}>{engine.engine}</option>}
+                    {engine.options.map((o) => (
+                      <option key={o.service} value={o.service}>
+                        {o.displayName ? `${o.displayName} (${o.service})` : o.service}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <SaveStatus state={engineSave} error={t('toolsAdmin.webSearch.engineFailed')} />
+            </div>
+          )}
           {loadError && !status && (
             <p role="alert" className="text-label text-[var(--danger)]">
               {t('toolsAdmin.webSearch.statusFailed')}
@@ -188,7 +236,6 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
                               {t('toolsAdmin.webSearch.active')}
                             </span>
                           )}
-                          <span className={`ml-auto font-semibold ${STATE_TONE[st]}`}>{t(`toolsAdmin.webSearch.state.${st}`)}</span>
                         </div>
                         <div className="mt-0.5 flex flex-wrap gap-x-3 text-caption text-[var(--muted)]">
                           {MCP_KINDS.has(kind) && text(row.service) && (
@@ -212,6 +259,7 @@ export default function WebSearchAdminCard({ open, on, onToggle, saveState }: We
                           {row.lastMs != null && Number.isFinite(row.lastMs) && <span className="tabular-nums">{t('toolsAdmin.webSearch.ms', { ms: Math.round(row.lastMs) })}</span>}
                         </div>
                       </div>
+                      <span data-testid="web-search-state" className={`shrink-0 font-semibold ${STATE_TONE[st]}`}>{t(`toolsAdmin.webSearch.state.${st}`)}</span>
                       <button
                         type="button"
                         onClick={() => runVerify(i, kind)}

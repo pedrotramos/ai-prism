@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
-import { getJSON, putJSON } from '../api.ts'
+import { getJSON, putJSON, del, postJSON } from '../api.ts'
+import { rateDiffRows, prefillFromRates } from '../lib/listRates.ts'
+import type { RateSuggestion } from '../lib/listRates.ts'
 import { priceSourceOf } from '../lib/dsSettings.ts'
 import { Field, SaveStatus, Switch, inputCls } from './SettingsControls.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
@@ -58,6 +60,7 @@ interface Endpoint {
   inferredPriceOut?: number | null
   curated?: boolean
   discovered?: boolean
+  removed?: boolean // a built-in model an admin removed: hidden, restorable
 }
 
 type PriceKey = 'priceIn' | 'priceOut'
@@ -108,6 +111,14 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
   const [rowStatus, setRowStatus] = useState<Record<string, RowStatus>>({}) // { [id]: { state, error } } explicit saved / error
   const [kept, setKept] = useState<Set<string>>(() => new Set()) // models switched off in this visit stay listed, so the switch can undo it
   const [recOpen, setRecOpen] = useState(false)
+  const [removedOpen, setRemovedOpen] = useState(false) // the "Removed models" list (restore)
+  // AI Gateway list prices: suggestions only, nothing is stored until the admin accepts a row
+  const [rates, setRates] = useState<RateSuggestion[] | null>(null)
+  const [noRate, setNoRate] = useState<string[]>([]) // models the gateway has no list price for (manual)
+  const [ratesStatus, setRatesStatus] = useState<'ok' | 'denied' | 'unavailable'>('ok')
+  const [ratesBusy, setRatesBusy] = useState(false)
+  const [ratesOpen, setRatesOpen] = useState(false)
+  const [prefilled, setPrefilled] = useState<Record<string, PriceFields | undefined>>({}) // what the gateway filled in per Add row
 
   const load = async () => {
     try {
@@ -124,6 +135,53 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
   useEffect(() => {
     if (open) load()
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ask the server for the gateway list prices. Best-effort: a failure only sets a
+  // status the tab explains; manual entry never depends on it.
+  const fetchRates = async (): Promise<RateSuggestion[] | null> => {
+    setRatesBusy(true)
+    try {
+      const r = await getJSON<{ status?: 'ok' | 'denied' | 'unavailable'; suggestions?: RateSuggestion[]; noRate?: string[] }>('/api/admin/models/list-rates')
+      setRates(r.suggestions || [])
+      setNoRate(r.noRate || [])
+      setRatesStatus(r.status || 'ok')
+      return r.suggestions || []
+    } catch {
+      setRates([])
+      setNoRate([])
+      setRatesStatus('unavailable')
+      return null
+    } finally {
+      setRatesBusy(false)
+    }
+  }
+
+  // prefill the Add-model cost inputs (non-curated endpoints) once the rates are in,
+  // never over something the admin already typed
+  useEffect(() => {
+    if (!rates || !endpoints) return
+    for (const ep of endpoints) {
+      if (ep.enabled || ep.modality === 'image' || (ep.inferredPriceIn != null && ep.inferredPriceOut != null)) continue
+      const pre = prefillFromRates(rates, ep.id)
+      if (!pre) continue
+      setAddDraft((m) => (m[ep.id]?.priceIn || m[ep.id]?.priceOut ? m : { ...m, [ep.id]: pre }))
+      setPrefilled((m) => (m[ep.id] ? m : { ...m, [ep.id]: pre }))
+    }
+  }, [rates, endpoints])
+
+  useEffect(() => {
+    if (addOpen && rates === null && !ratesBusy) void fetchRates()
+  }, [addOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const applyRate = async (sug: RateSuggestion) => {
+    const ep = (endpoints as Endpoint[]).find((x) => x.id === sug.id)
+    if (!ep) return
+    const ok = await save(ep, { priceIn: sug.list.in, priceOut: sug.list.out }, { row: true })
+    if (ok) {
+      setEdits((m) => ({ ...m, [ep.id]: { ...editOf(ep), priceIn: String(sug.list.in), priceOut: String(sug.list.out) } }))
+      setRates((l) => (l || []).map((x) => (x.id === sug.id ? { ...x, current: sug.list, changed: false } : x)))
+    }
+  }
 
   const editOf = (ep: Endpoint): RowEdit =>
     edits[ep.id] || {
@@ -235,6 +293,41 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
     })
   }
 
+  // Remove a model from the catalog, behind a confirm that says what happens (a custom model is deleted, a built-in one is hidden
+  // and restorable below). Users stop seeing it at once; chats that named it fall back to the default model server-side.
+  const removeModel = async (ep: Endpoint) => {
+    if (!window.confirm(t(ep.curated ? 'models.removeConfirmCurated' : 'models.removeConfirmCustom', { name: ep.displayName }))) return
+    setSavingId(ep.id)
+    try {
+      await del(`/api/admin/model-endpoints/${encodeURIComponent(ep.id)}`)
+      setExpanded(null)
+      setKept((k) => {
+        const n = new Set(k)
+        n.delete(ep.id)
+        return n
+      })
+      await load()
+      onModelsChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSavingId(null)
+    }
+  }
+
+  const restoreModel = async (ep: Endpoint) => {
+    setSavingId(ep.id)
+    try {
+      await postJSON(`/api/admin/model-endpoints/${encodeURIComponent(ep.id)}/restore`, {})
+      await load()
+      onModelsChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSavingId(null)
+    }
+  }
+
   // Reorder enabled models. Index 0 is first in the picker AND the default model
   // for new chats. Optimistically reorder the local list, then persist the new
   // order (a single PUT that assigns sequential sort_order server-side).
@@ -269,13 +362,15 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
     return <div className="text-body text-[var(--muted)]">{t('models.loading')}</div>
   }
 
-  const enabled = endpoints.filter((e) => e.enabled)
-  const shown = endpoints.filter((e) => e.enabled || kept.has(e.id))
+  const live = endpoints.filter((e) => !e.removed) // a removed model is out of every list below except "Removed models"
+  const removedList = endpoints.filter((e) => e.removed)
+  const enabled = live.filter((e) => e.enabled)
+  const shown = live.filter((e) => e.enabled || kept.has(e.id))
   const chatModels = enabled.filter((x) => x.modality !== 'image')
   // the admin turned every image model off: image generation is off for everyone (no curated fallback)
   const imageAllOff = endpoints.some((e) => e.modality === 'image') && !enabled.some((e) => e.modality === 'image')
   const q = query.trim().toLowerCase()
-  const available = endpoints
+  const available = live
     .filter((e) => !e.enabled && !kept.has(e.id))
     .filter((e) => !q || (e.displayName || '').toLowerCase().includes(q) || (e.id || '').toLowerCase().includes(q))
   // only endpoints this workspace actually serves — recommending one the
@@ -316,12 +411,76 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
         <button type="button" aria-expanded={addOpen} onClick={() => setAddOpen((o) => !o)} className={inkBtn}>
           <Icon.Plus size={14} /> {t('models.addModel')}
         </button>
+        <button
+          type="button"
+          disabled={ratesBusy}
+          onClick={async () => setRatesOpen((await fetchRates()) !== null)}
+          className={quietBtn}
+        >
+          {ratesBusy ? t('models.rates.fetching') : t('models.rates.fetch')}
+        </button>
         {recommendedList.length > 0 && (
           <button type="button" aria-expanded={recOpen} onClick={() => setRecOpen((o) => !o)} className={quietBtn}>
             {t('models.recommended.title')}
           </button>
         )}
       </div>
+
+      {/* ---- Gateway list prices: per-row diff the admin accepts ---- */}
+      {ratesStatus !== 'ok' && rates !== null && (
+        <p role="status" className="text-label text-[var(--muted)]">
+          {t(ratesStatus === 'denied' ? 'models.rates.denied' : 'models.rates.unavailable')}
+        </p>
+      )}
+      {ratesOpen && ratesStatus === 'ok' && rates && (
+        <div className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-2">
+          {(() => {
+            const rows = rateDiffRows(rates).filter((r) => shown.some((x) => x.id === r.id))
+            const fmt = (v: { in: number; out: number } | null) => (v ? `$${v.in} / $${v.out}` : t('models.rates.none.current'))
+            return (
+              <>
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-body font-semibold">{t('models.rates.title')}</div>
+                    <p className="text-caption text-[var(--muted)]">{t('models.rates.source.gateway')}</p>
+                  </div>
+                  {rows.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={!!savingId}
+                      onClick={async () => {
+                        for (const r of rows) await applyRate(r)
+                      }}
+                      className={quietBtn}
+                    >
+                      {t('models.rates.applyAll')}
+                    </button>
+                  )}
+                </div>
+                {rows.length === 0 && <p className="text-label text-[var(--muted)]">{t('models.rates.none')}</p>}
+                {noRate.some((id) => shown.some((x) => x.id === id)) && (
+                  <p className="text-caption text-[var(--muted)]">
+                    {t('models.rates.noRate', {
+                      names: noRate.flatMap((id) => (shown.some((x) => x.id === id) ? [(endpoints as Endpoint[]).find((x) => x.id === id)?.displayName || id] : [])).join(', '),
+                    })}
+                  </p>
+                )}
+                {rows.map((r) => {
+                  const name = (endpoints as Endpoint[]).find((x) => x.id === r.id)?.displayName || r.id
+                  return (
+                    <div key={r.id} className="flex items-center gap-2.5 rounded-control border border-[var(--border)] px-2.5 py-2">
+                      <div className="flex-1 min-w-0 text-label">{t('models.rates.change', { name, from: fmt(r.current), to: fmt(r.list) })}</div>
+                      <button type="button" disabled={savingId === r.id} onClick={() => applyRate(r)} aria-label={`${t('models.rates.apply')}: ${name}`} className={inkBtn}>
+                        {t('models.rates.apply')}
+                      </button>
+                    </div>
+                  )
+                })}
+              </>
+            )
+          })()}
+        </div>
+      )}
 
       {/* ---- Add model ---- */}
       {addOpen && (
@@ -385,6 +544,13 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
                         )}
                       </Field>
                     ))}
+                    {prefilled[ep.id] && (
+                      <div className="sm:col-span-2 text-caption text-[var(--muted)]">
+                        {draft.priceIn === prefilled[ep.id]?.priceIn && draft.priceOut === prefilled[ep.id]?.priceOut
+                          ? t('models.rates.source.gateway')
+                          : t('models.rates.source.manual')}
+                      </div>
+                    )}
                     <div className="sm:col-span-2 text-caption text-[var(--accent-text)] leading-relaxed">
                       {t('models.addNeedsCost')}{' '}
                       <a href={DATABRICKS_PRICING_URL} target="_blank" rel="noreferrer" className="underline">
@@ -536,6 +702,17 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
                         </p>
                       </div>
                     )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingId === ep.id}
+                        onClick={() => removeModel(ep)}
+                        aria-label={t('models.removeNamed', { name: ep.displayName })}
+                        className="inline-flex items-center gap-1.5 rounded-control border border-[var(--border)] bg-raised text-[var(--danger)] hover:bg-[var(--surface-3)] disabled:opacity-50 text-label font-semibold px-3 min-h-9 transition duration-fast"
+                      >
+                        <Icon.Trash size={14} /> {t('models.removeNamed', { name: ep.displayName })}
+                      </button>
+                    </div>
                   </div>
                 )}
               </li>
@@ -543,6 +720,32 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
           })}
         </ul>
       </div>
+
+      {/* ---- Removed (hidden) built-in models: restore puts one back in the Add list ---- */}
+      {removedList.length > 0 && (
+        <div className="space-y-2">
+          <button type="button" aria-expanded={removedOpen} onClick={() => setRemovedOpen((o) => !o)} className={quietBtn}>
+            {t('models.removed.toggle', { count: removedList.length })}
+          </button>
+          {removedOpen && (
+            <div className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-2">
+              <p className="text-caption text-[var(--muted)] leading-relaxed">{t('models.removed.hint')}</p>
+              {removedList.map((ep) => (
+                <div key={ep.id} className="flex items-center gap-2.5 rounded-control border border-[var(--border)] px-2.5 py-2">
+                  <ModelTile ep={ep} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-body font-medium truncate">{ep.displayName}</div>
+                    <div className="text-caption text-[var(--muted)] font-mono truncate">{ep.id}</div>
+                  </div>
+                  <button type="button" disabled={savingId === ep.id} onClick={() => restoreModel(ep)} aria-label={t('models.restoreNamed', { name: ep.displayName })} className={quietBtn}>
+                    <Icon.Undo size={13} /> {t('models.restore')}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
