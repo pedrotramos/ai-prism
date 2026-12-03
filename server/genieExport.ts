@@ -23,7 +23,7 @@ import type { CsvColumn } from './csvStream.ts'
 import { actorHash } from './audit.ts'
 import { logger } from './log.ts'
 import { queryTagsFor } from './resourceTags.ts'
-import { REFS_MAX_COLUMNS, REFS_MAX_NAME_CHARS } from './resultRefsBudget.ts'
+import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS } from './resultRefsBudget.ts'
 
 // ---- what is stored with a tool call (chat_tool_calls.result_refs, migration 0035) ------------------------------------------------
 
@@ -36,8 +36,8 @@ export interface ToolResultRefs {
   items: GenieResultRef[]
 }
 
-export const MAX_REF_ITEMS = 4
-export const MAX_REF_SQL_CHARS = 20_000
+export const MAX_REF_ITEMS = REFS_MAX_ITEMS
+export const MAX_REF_SQL_CHARS = REFS_MAX_SQL_CHARS
 const GIB = 1024 ** 3
 
 // ---- the read-only gate -------------------------------------------------------------------------------------------------------------
@@ -60,7 +60,7 @@ interface GenieOneStructured {
 }
 
 function sameWorkspaceLink(link: unknown, host: string): string | null {
-  if (typeof link !== 'string' || !link) return null
+  if (typeof link !== 'string' || !link || link.length > REFS_MAX_LINK_CHARS) return null
   try {
     const u = new URL(link)
     const h = new URL(host.startsWith('http') ? host : `https://${host}`)
@@ -100,7 +100,7 @@ export async function buildGenieOneRefs(
           }
           return {
             kind: 'genie-one', conversationId, responseId, itemId: q.item_id, sql: q.sql,
-            columns: (got?.columns ?? []).slice(0, REFS_MAX_COLUMNS).map((c) => ({ name: String(c.name).slice(0, REFS_MAX_NAME_CHARS), ...(c.type ? { type: String(c.type).slice(0, REFS_MAX_NAME_CHARS) } : {}) })),
+            columns: (got?.columns ?? []).slice(0, REFS_MAX_COLUMNS).map((c) => ({ name: String(c.name).slice(0, REFS_MAX_NAME_CHARS), ...(c.type ? { type: String(c.type).slice(0, REFS_MAX_TYPE_CHARS) } : {}) })),
             inlineRows: got?.totalRowCount ?? 0,
             truncated: got ? got.truncated === true : true,
           }

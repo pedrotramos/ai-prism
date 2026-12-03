@@ -115,14 +115,20 @@ test('worst case: whatever is passed in, the stored refs fit the app budget AND,
     { deepLink: `https://adb-1.example.com/${'"\\'.repeat(REFS_MAX_LINK_CHARS)}`, items: [0, 1, 2, 3].map((i) => ({ ...item(i, REFS_MAX_SQL_CHARS), columns: Array.from({ length: REFS_MAX_COLUMNS }, () => ({ name: nasty, type: nasty })) })) },
     { deepLink: null, items: [0, 1, 2, 3].map((i) => ({ ...item(i, REFS_MAX_SQL_CHARS), sql: '你'.repeat(REFS_MAX_SQL_CHARS), columns: Array.from({ length: REFS_MAX_COLUMNS }, (_, k) => ({ name: `你${k}`.repeat(100), type: 'DECIMAL(38,18)' })) })) },
   ]
+  // an input that is BIG but survives (two items of ~200 KB): the bound is checked on a value that is really near the budget, not only on empty ones
+  const wide = (i: number) => ({ ...item(i), sql: `SELECT '${'你'.repeat(REFS_MAX_SQL_CHARS - 10)}'`, columns: Array.from({ length: 170 }, () => ({ name: '你'.repeat(REFS_MAX_NAME_CHARS), type: 'STRING' })) })
+  cases.push({ deepLink: 'https://adb-1.example.com/x', items: [0, 1, 2, 3].map(wide) })
+  let biggest = 0
   for (const refs of cases) {
     const out = fitRefsToBudget(refs, { log: () => {} })
     if (out === null) continue
+    biggest = Math.max(biggest, refsBytes(out))
     const json = JSON.stringify(out)
     const jsonbText = Buffer.byteLength(json) + (json.match(/[,:]/g) || []).length // jsonb text puts one space after every `:` and `,`; counting those inside strings too only overcounts
     assert.ok(Buffer.byteLength(json) <= REFS_MAX_BYTES, `JSON ${Buffer.byteLength(json)} bytes`)
     assert.ok(jsonbText <= REFS_DB_MAX_BYTES, `jsonb text ${jsonbText} bytes over the CHECK of ${REFS_DB_MAX_BYTES}`)
   }
+  assert.ok(biggest > 300_000, `the near-budget case really survived (${biggest} bytes)`)
 })
 
 test('insertOwnedToolCalls: an oversized ref is trimmed before the INSERT and never throws; the turn still commits', async () => {
