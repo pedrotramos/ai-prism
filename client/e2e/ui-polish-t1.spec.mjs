@@ -2,7 +2,7 @@
 // the composer's focus on the rounded container, one chevron inset for every native select, the web-search
 // state centred with Verify, and web search as a default tool of the tools menu.
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 import { routeToolUsage } from './web-search-cost-fixtures.mjs'
 
 const DESKTOP = { theme: 'dark', mobile: false }
@@ -136,7 +136,7 @@ test('item 5: the state label is vertically centred with the Verify button', asy
     ['**/api/admin/web-search/status', STATUS],
   ]) await page.route(url, (r) => r.fulfill({ json }))
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
   const row = dialog.getByRole('region', { name: 'Web Search' }).locator('[data-chain-row]').first()

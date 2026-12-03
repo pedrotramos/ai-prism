@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const validA = {
   id: 'rec-a',
@@ -37,7 +37,7 @@ async function openModels(browser, baseURL, { endpoints = [validA, validB, undis
     return r.fulfill({ json: { ok: true } })
   })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Models (LLM)', exact: true }).click()

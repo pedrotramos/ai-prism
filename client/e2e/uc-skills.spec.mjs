@@ -4,7 +4,7 @@
 // for its first message. Set SK2_SHOTS=<absolute dir> to also save dark-theme screenshots (before/after evidence).
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { loadFixtures, newVariantContext, SCREENS, AXE_TAGS } from './lib.mjs'
+import { loadFixtures, newVariantContext, SCREENS, AXE_TAGS, clickSettings } from './lib.mjs'
 
 const { ids } = loadFixtures()
 const SHOTS = process.env.SK2_SHOTS || ''
@@ -54,7 +54,7 @@ const shot = async (page, name) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
 async function openSkillsTab(page) {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await clickSettings(page)
   await page.getByRole('button', { name: 'Skills', exact: true }).first().click()
   await expect(page.locator('[data-uc-skills-user]')).toBeVisible()
 }

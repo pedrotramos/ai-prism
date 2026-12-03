@@ -48,24 +48,6 @@ export type ShellPersonal = Pick<
   'theme' | 'setTheme' | 'responseLang' | 'setResponseLang' | 'notify' | 'setNotify' | 'imageModel' | 'setImageModel' | 'imageModels' | 'imageModelDefaultId'
 > & { uiLang: string; setUiLang: Dispatch<SetStateAction<string>> }
 
-/** The theme actually painted: 'system' follows the OS live, like useSettingsState does. */
-function useResolvedDark(theme: string): boolean {
-  const query = '(prefers-color-scheme: dark)'
-  const read = () => (theme === 'system' ? !!window.matchMedia?.(query).matches : theme === 'dark')
-  const [dark, setDark] = useState(read)
-  useEffect(() => {
-    setDark(read())
-    if (theme !== 'system') return undefined
-    const mq = window.matchMedia?.(query)
-    if (!mq) return undefined
-    const on = () => setDark(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme])
-  return dark
-}
-
 /**
  * After "Share" the Projects screen opens on the project: once its members form is on screen, scroll to it and
  * put the cursor on its first control (the same target as the page's own "Share project" button). The page loads
@@ -161,7 +143,6 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   // scheduled agents (W4-4e): everything below is hidden unless the server says the feature is on (fails closed)
   const agents = useAgentsStatus()
   const monthSpend = useMonthSpend(s.streaming)
-  const isDark = useResolvedDark(String(personal.theme))
   const overlay = useIsOverlay() // ≤ 1100 px: the deck panel floats over the chat and gets a scrim
 
   // Share (Q4-B): put the open chat in a project, then open that project's members
@@ -299,15 +280,16 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         onNewChatInProject={(id: string | number) => (closeDrawer(), s.newChatInProject(id))}
         onProjectsChanged={refreshProjects as unknown as () => Promise<void>} // type-only: the caller only awaits it
         onOpenSettings={() => (closeDrawer(), cfg.openSettings())}
+        theme={String(personal.theme)}
+        onSetTheme={(v) => personal.setTheme(v as typeof personal.theme)}
+        uiLang={personal.uiLang}
+        onSetUiLang={personal.setUiLang}
         collapsed={layout.sidebarCollapsed}
         onToggleCollapse={layout.toggleSidebarCollapse}
         // expanded studio leaves only a narrow chat column — expanding the
         // sidebar there overlays the chat instead of squeezing it further
         overlay={layout.focused}
         monthSpend={monthSpend}
-        isDark={isDark}
-        // an explicit choice, the opposite of what is painted now ('system' becomes light or dark)
-        onToggleTheme={() => personal.setTheme(isDark ? 'light' : 'dark')}
         displayName={firstNameFromEmail(cfg.email)}
         received={received.items.map((r) => ({ token: r.token, mode: r.mode, title: r.title, owner: r.owner, sessionId: r.sessionId }))}
         // a live chat opens as the chat itself; a snapshot as the frozen copy (the share link)

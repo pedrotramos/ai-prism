@@ -1,0 +1,180 @@
+// w1-shell (v2-scope items 16, 17, 18, 24): the sidebar footer is the gateway
+// credit plus an account row that opens the account menu (Settings, Appearance,
+// Language); the header has no Settings button; the sidebar has no theme toggle.
+import { test, expect } from '@playwright/test'
+import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
+
+const { ids } = loadFixtures()
+const EMAIL = 'pedro.ramos@databricks.com'
+const CREDIT = 'Powered by Databricks Unity Gateway'
+const sidebar = (page) => page.locator('#app-sidebar')
+const rail = (page) => page.locator('aside').filter({ has: page.getByRole('button', { name: 'Expand sidebar' }) })
+
+async function open(browser, variant, { collapsed = false } = {}) {
+  const ctx = await newVariantContext(browser, variant)
+  if (collapsed) await ctx.addInitScript(() => localStorage.setItem('prism-sidebar-collapsed', '1'))
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.route('**/api/me', (r) => r.fulfill({ json: { email: EMAIL, isAdmin: true, isOwner: true } }))
+  return { ctx, page, errors }
+}
+
+const themeAttr = (page) => page.evaluate(() => document.documentElement.getAttribute('data-theme'))
+
+for (const theme of ['light', 'dark']) {
+  test(`expanded footer (${theme}): credit last, full name and email, no Settings or theme button outside the menu`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false })
+    await SCREENS.welcome(page, baseURL, ids)
+    const bar = sidebar(page)
+
+    // AC1: the credit is text at the very bottom of the sidebar, under the account row
+    const credit = bar.getByText(CREDIT, { exact: true })
+    await expect(credit).toBeVisible()
+    const [cb, bb] = await Promise.all([credit.boundingBox(), bar.boundingBox()])
+    expect(cb.y + cb.height).toBeGreaterThan(bb.y + bb.height - 40)
+    expect((await bar.getByTestId('sidebar-account').boundingBox()).y).toBeLessThan(cb.y)
+
+    // AC3: name and email are not truncated at the default width
+    for (const id of ['sidebar-account-name', 'sidebar-account-email']) {
+      const el = bar.getByTestId(id)
+      expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth), `${id} ellipsised`).toBe(true)
+    }
+    await expect(bar.getByTestId('sidebar-account-email')).toHaveText(EMAIL)
+
+    // AC2 + AC4: nothing in the header, no theme toggle, no loose Settings button
+    await expect(page.locator('main header').getByRole('button', { name: /settings/i })).toHaveCount(0)
+    await expect(bar.getByRole('button', { name: /switch to (light|dark) theme/i })).toHaveCount(0)
+    await expect(bar.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0)
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+
+  test(`account menu (${theme}): keyboard, Appearance and Language submenus, Settings, budget slot empty`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false })
+    const budgetCalls = []
+    page.on('request', (r) => /budget/i.test(r.url()) && budgetCalls.push(r.url()))
+    await SCREENS.welcome(page, baseURL, ids)
+    const trigger = sidebar(page).getByTestId('sidebar-account')
+    await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    // Enter opens; header shows the full email; focus lands on the first item; arrows move; Esc closes and returns focus
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    const menu = page.getByRole('menu', { name: 'Account menu' })
+    await expect(menu).toBeVisible()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const head = menu.getByTestId('user-menu-email')
+    await expect(head).toHaveText(EMAIL)
+    expect(await head.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+    await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(menu.getByRole('menuitem', { name: /^Appearance/ })).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(menu.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+
+    // Appearance is a submenu row: current value underneath, opens on ArrowRight/click, Esc closes one level
+    await trigger.click()
+    await expect(menu).toBeVisible()
+    const row = (name) => menu.getByRole('menuitem', typeof name === 'string' ? { name, exact: true } : { name })
+    await expect(menu.getByRole('menuitemradio')).toHaveCount(0) // options are not inline any more
+    const appearance = row(/^Appearance/)
+    await expect(appearance).toHaveAttribute('aria-haspopup', 'menu')
+    await expect(appearance).toHaveAttribute('aria-expanded', 'false')
+    await expect(appearance).toContainText(theme === 'dark' ? 'Dark' : 'Light')
+    // the menu moves focus to its first item on the next frame: wait for it, then walk by keyboard
+    // (focusing the row first raced with that and ArrowRight went to the wrong item)
+    await expect(row('Settings')).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(appearance).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    const sub = page.getByRole('menu', { name: 'Appearance', exact: true })
+    await expect(sub).toBeVisible()
+    await expect(appearance).toHaveAttribute('aria-expanded', 'true')
+    await expect(sub.getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light' })).toBeFocused()
+    await expect(sub.getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light' })).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Escape') // one level: the submenu closes, the menu stays
+    await expect(sub).toHaveCount(0)
+    await expect(menu).toBeVisible()
+    await expect(appearance).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(sub.locator('[aria-checked="true"]')).toBeFocused()
+    await page.keyboard.press('ArrowLeft') // also closes it back to the parent
+    await expect(sub).toHaveCount(0)
+    await expect(appearance).toBeFocused()
+    const other = theme === 'dark' ? 'Light' : 'Dark'
+    await appearance.click()
+    await sub.getByRole('menuitemradio', { name: other, exact: true }).click()
+    await expect.poll(() => themeAttr(page)).toBe(other.toLowerCase())
+    await expect(row(/^Appearance/)).toContainText(other)
+
+    // Language: another submenu; picking a language switches the interface and the value shows under the row
+    await row(/^Interface language/).click()
+    await page.getByRole('menu', { name: 'Interface language', exact: true }).getByRole('menuitemradio', { name: 'Español', exact: true }).click()
+    const menuEs = page.getByRole('menu', { name: 'Menú de la cuenta' })
+    await expect(menuEs).toBeVisible()
+    await expect(menuEs.getByRole('menuitem', { name: /Idioma de la interfaz/ })).toContainText('Español')
+    await menuEs.getByRole('menuitem', { name: /Idioma de la interfaz/ }).click()
+    await page.getByRole('menu', { name: 'Idioma de la interfaz' }).getByRole('menuitemradio', { name: 'English', exact: true }).click()
+    await expect(menu).toBeVisible()
+
+    // Settings opens from the menu, and Appearance there still works
+    await menu.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Settings' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('group', { name: 'Appearance' }).getByRole('button', { name: theme === 'dark' ? 'Dark' : 'Light' }).click()
+    await expect.poll(() => themeAttr(page)).toBe(theme)
+
+    // the budget slot renders nothing and no budget API is called
+    expect(budgetCalls).toEqual([])
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+
+  test(`collapsed rail (${theme}): gateway icon with the same text as tooltip and label; the avatar opens the same menu`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, mobile: false }, { collapsed: true })
+    await SCREENS.welcome(page, baseURL, ids)
+    const bar = rail(page)
+    const mark = bar.getByTestId('sidebar-powered-by')
+    await expect(mark).toBeVisible()
+    await expect(mark).toHaveAttribute('aria-label', CREDIT)
+    await expect(mark).toHaveAttribute('title', CREDIT)
+    await expect(bar.getByRole('button', { name: /switch to (light|dark) theme/i })).toHaveCount(0)
+    await expect(bar.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0)
+    await expect(page.locator('main header').getByRole('button', { name: /settings/i })).toHaveCount(0)
+
+    const avatar = bar.locator('[data-user-menu-rail]')
+    await expect(avatar).toHaveAttribute('aria-haspopup', 'menu')
+    await avatar.click()
+    const menu = page.getByRole('menu', { name: 'Account menu' })
+    await expect(menu).toBeVisible()
+    await expect(menu.getByTestId('user-menu-email')).toHaveText(EMAIL)
+    await menu.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+}
+
+test('Appearance row names what System resolves to, live (light OS)', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser, { theme: 'dark', mobile: false })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await SCREENS.welcome(page, baseURL, ids)
+  await sidebar(page).getByTestId('sidebar-account').click()
+  const menu = page.getByRole('menu', { name: 'Account menu' })
+  const appearance = menu.getByRole('menuitem', { name: /^Appearance/ })
+  await expect(appearance).toContainText('Dark') // the context starts on an explicit dark theme
+  await appearance.click()
+  await page.getByRole('menu', { name: 'Appearance', exact: true }).getByRole('menuitemradio', { name: 'System', exact: true }).click()
+  await expect.poll(() => themeAttr(page)).toBe('light')
+  await expect(appearance).toContainText('System (Light)')
+  // the OS flips mid-session: the row follows without a reload
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(appearance).toContainText('System (Dark)')
+  expect(errors).toEqual([])
+  await ctx.close()
+})

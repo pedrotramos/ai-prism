@@ -3,7 +3,7 @@
 // through the normal save path, prefill the Add-model costs, and a refusal only
 // shows a message. EVIDENCE_DIR, when set, also saves screenshots.
 import { test, expect } from '@playwright/test'
-import { newVariantContext, SCREENS } from './lib.mjs'
+import { newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 
 const ENDPOINTS = [
   { id: 'databricks-claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5', blurb: '', provider: 'Anthropic', enabled: true, discovered: true, curated: true, sortOrder: 0, priceIn: null, priceOut: null, inferredPriceIn: 2, inferredPriceOut: 10, modality: 'chat' },
@@ -31,7 +31,7 @@ async function setup(browser, rates = RATES) {
   await page.route('**/api/admin/models/list-rates', (r) => r.fulfill({ json: rates }))
   await page.route('**/api/admin/mcp-catalog', (r) => r.fulfill({ json: { entries: [], services: [] } }))
   await SCREENS.welcome(page, 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173))
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Models (LLM)', exact: true }).click()
   return { ctx, page, dialog, puts }

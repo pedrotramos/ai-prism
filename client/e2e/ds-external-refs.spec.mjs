@@ -4,7 +4,7 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import JSZip from 'jszip'
-import { AXE_TAGS, newVariantContext, SCREENS } from './lib.mjs'
+import { AXE_TAGS, clickSettings, newVariantContext, SCREENS } from './lib.mjs'
 
 const MANIFEST = JSON.stringify({ namespace: 'kit_ab12', globalCssPaths: ['colors_and_type.css'], cards: [{ path: 'cards/type.html', group: 'Type' }] })
 
@@ -31,7 +31,7 @@ async function importKit(browser, baseURL, opts, variant = { theme: 'dark', mobi
   await page.route('**/api/deck-templates', (r) => r.fulfill({ json: { templates: [] } }))
   await page.route('**/api/skills', (r) => r.fulfill({ json: { skills: [], isAdmin: true } }))
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   if (variant.mobile) await dialog.getByRole('group', { name: 'Settings area' }).getByRole('button', { name: 'Organization' }).click()
   await dialog.getByRole('button', { name: 'Design system', exact: true }).click()

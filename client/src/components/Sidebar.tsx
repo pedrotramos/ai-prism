@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import Logo from './Logo.tsx'
 import * as Icon from './Icons.tsx'
 import Skeleton from './Skeleton.tsx'
@@ -12,6 +11,7 @@ import TemporaryBadge from './TemporaryBadge.tsx'
 import { useThemeTransition } from './welcome/themeTransition.ts'
 import { groupSessionsByProject } from './projects/projectsLogic.ts'
 import MoveToProjectDialog from './projects/MoveToProjectDialog.tsx'
+import UserMenu from './UserMenu.tsx'
 
 // Left navigation, in the order people expect from other chat assistants
 // (Jakob's law) and with the two most-used ends of the list where attention is
@@ -139,14 +139,16 @@ interface SidebarProps {
   onNewChatInProject?: (id: number) => void
   onProjectsChanged?: () => void | Promise<void>
   onOpenSettings?: () => void
+  /** the account menu: the chosen theme ('system' | 'light' | 'dark') and the interface language, with their setters */
+  theme?: string
+  onSetTheme?: (theme: string) => void
+  uiLang?: string
+  onSetUiLang?: (lang: string) => void
   collapsed: boolean
   onToggleCollapse: () => void
   overlay: boolean
   /** this month's spend at list price (GET /api/usage/summary); null hides the card */
   monthSpend?: MonthSpend | null
-  onToggleTheme?: () => void
-  /** the resolved theme, for the toggle's icon and name */
-  isDark?: boolean
   /** first name derived from the e-mail (same rule as Welcome); null shows the e-mail */
   displayName?: string | null
   /** SH8: the chats other people shared with the caller, live and snapshot (GET /api/shares?direction=in), apart from her own chats */
@@ -191,12 +193,14 @@ export default function Sidebar({
   onNewChatInProject,
   onProjectsChanged,
   onOpenSettings,
+  theme = 'system',
+  onSetTheme,
+  uiLang = 'auto',
+  onSetUiLang,
   collapsed,
   onToggleCollapse,
   overlay,
   monthSpend = null,
-  onToggleTheme,
-  isDark = false,
   displayName = null,
   received = [],
   onOpenReceived,
@@ -224,6 +228,7 @@ export default function Sidebar({
   closeRef.current = onClose
 
   useThemeTransition()
+  const [userMenuOpen, setUserMenuOpen] = useState(false)
 
   const drawerModal = isMobile && open
   const peeking = railMode && peek
@@ -348,7 +353,6 @@ export default function Sidebar({
   }
 
   const monthName = new Intl.DateTimeFormat(locale, { month: 'long' }).format(new Date())
-  const themeLabel = isDark ? t('sidebar.themeToLight') : t('sidebar.themeToDark')
 
   const renderRow = (sNode: SidebarSession) => {
     // a temporary chat can never join a project: no project actions on it (server: 400 ephemeral_in_project)
@@ -464,13 +468,6 @@ export default function Sidebar({
       </li>
     )
   }
-
-  const themeButton = (cls: string): ReactNode =>
-    onToggleTheme && (
-      <button type="button" onClick={onToggleTheme} className={cls} aria-label={themeLabel} title={themeLabel}>
-        {isDark ? <Icon.Sun size={18} /> : <Icon.Moon size={18} />}
-      </button>
-    )
 
   const spendFigure = monthSpend && (
     <strong className={`text-label font-semibold tabular-nums ${monthSpend.stale ? 'text-[var(--muted)]' : 'text-[var(--text)]'}`}>
@@ -591,15 +588,31 @@ export default function Sidebar({
             </button>
           )}
           <div className="flex-1" />
-          {themeButton(railBtn)}
-          {onOpenSettings && (
-            <button type="button" onClick={onOpenSettings} className={railBtn} aria-label={t('sidebar.openSettings')} title={t('sidebar.openSettings')}>
-              <Icon.Settings size={18} />
-            </button>
-          )}
-          <div className="w-11 h-11 grid place-items-center" title={email}>
+          <button
+            type="button"
+            data-user-menu-rail
+            onClick={() => {
+              // the menu lives in the full sidebar: open the peek panel and the menu in it
+              keepPeek()
+              setUserMenuOpen(true)
+            }}
+            className={railBtn}
+            aria-haspopup="menu"
+            aria-expanded={userMenuOpen}
+            aria-label={t('sidebar.account', { email: email || '' })}
+            title={email}
+          >
             <Avatar email={email} name={displayName} />
-            <span className="sr-only">{t('sidebar.account', { email: email || '' })}</span>
+          </button>
+          {/* the credit as an icon: same words as tooltip and accessible name (brand not translated) */}
+          <div
+            role="img"
+            data-testid="sidebar-powered-by"
+            aria-label={t('sidebar.poweredBy')}
+            title={t('sidebar.poweredBy')}
+            className="w-11 h-11 grid place-items-center text-[var(--faint)]"
+          >
+            <Icon.Layers size={16} />
           </div>
         </aside>
       )}
@@ -807,9 +820,45 @@ export default function Sidebar({
             ))}
         </nav>
 
-        {/* last: this month's spend, then the account, theme and Settings, bottom-left */}
+        {/* last: this month's spend, then Settings, the account and the gateway credit */}
         <div className="border-t border-[var(--border-soft)] px-3 pt-2 pb-3 space-y-1">
           {spendCard}
+          <UserMenu
+            menuId="user-menu"
+            email={email}
+            displayName={displayName}
+            theme={theme}
+            onSetTheme={(v) => onSetTheme?.(v)}
+            uiLang={uiLang}
+            onSetUiLang={(v) => onSetUiLang?.(v)}
+            onOpenSettings={onOpenSettings}
+            open={userMenuOpen}
+            onOpenChange={setUserMenuOpen}
+          >
+            {/* the whole row is the trigger: name and e-mail get the full width, never an ellipsis */}
+            <button
+              type="button"
+              data-user-menu-trigger
+              data-testid="sidebar-account"
+              onClick={() => setUserMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              aria-controls={userMenuOpen ? 'user-menu' : undefined}
+              className="w-full min-h-11 flex items-center gap-2 px-2 py-1 rounded-control text-left hover:bg-[var(--surface-3)] transition-colors duration-fast"
+            >
+              <Avatar email={email} name={displayName} />
+              <div className="min-w-0 flex-1 leading-tight">
+                <div data-testid="sidebar-account-name" className="text-label font-medium break-words">
+                  {displayName || email}
+                </div>
+                {displayName && (
+                  <div data-testid="sidebar-account-email" className="text-caption text-[var(--muted)] break-all">
+                    {email}
+                  </div>
+                )}
+              </div>
+            </button>
+          </UserMenu>
           <a
             href="https://www.databricks.com/product/machine-learning/foundation-models"
             target="_blank"
@@ -819,32 +868,6 @@ export default function Sidebar({
             <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
             {t('sidebar.poweredBy')}
           </a>
-          <div className="flex items-center gap-2 pl-1">
-            <Avatar email={email} name={displayName} />
-            <div className="min-w-0 flex-1 leading-tight">
-              <span className="sr-only">{t('sidebar.account', { email: email || '' })}</span>
-              <div aria-hidden className="text-label font-medium truncate" title={email}>
-                {displayName || email}
-              </div>
-              {displayName && (
-                <div aria-hidden className="text-caption text-[var(--muted)] truncate" title={email}>
-                  {email}
-                </div>
-              )}
-            </div>
-            {themeButton('shrink-0 w-11 h-11 grid place-items-center rounded-control text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)] transition-colors duration-fast')}
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="shrink-0 w-11 h-11 grid place-items-center rounded-control text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)] transition-colors duration-fast"
-                aria-label={t('sidebar.openSettings')}
-                title={t('sidebar.openSettings')}
-              >
-                <Icon.Settings size={19} />
-              </button>
-            )}
-          </div>
         </div>
       </div>
       {moving && (
