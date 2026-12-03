@@ -19,39 +19,41 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l)
 }
 
-// A boot read that started before a local change must not overwrite it: the user's click (and its PUT) is newer than whatever the GET
-// saw. But a write that FAILED never reached the server, so it must not invalidate the read either: the GET then still holds the
-// saved value and is applied. Each in-flight load remembers which writes superseded it; it applies only while none is left.
+// One rule, whatever the order of the answers: the SERVER is the truth, and a local change is only ever optimistic.
+//  - `version` counts local changes. A read (boot, or the refetch below) applies only if no local change happened since it started:
+//    a stale answer never undoes a newer click.
+//  - A successful PUT applies its own answer (unless a newer click took over).
+//  - A FAILED PUT restores nothing locally: it asks the server what is saved and applies that (unless a newer click took over).
+//    Only when the server cannot be read either does the value go back to what it was before the click.
 let version = 0
-const loads = new Set<{ supersededBy: Set<number> }>()
+
+async function read(): Promise<boolean | null> {
+  try {
+    const p = await getJSON<Partial<Preferences>>('/api/preferences')
+    return typeof p?.showConfidence === 'boolean' ? p.showConfidence : null
+  } catch {
+    return null
+  }
+}
 
 /** Reads the saved preferences once at boot. Best-effort: any failure leaves the defaults. */
 export async function loadPreferences(): Promise<void> {
-  const load = { supersededBy: new Set<number>() }
-  loads.add(load)
-  try {
-    const p = await getJSON<Partial<Preferences>>('/api/preferences')
-    if (load.supersededBy.size === 0 && typeof p?.showConfidence === 'boolean') set({ ...state, showConfidence: p.showConfidence })
-  } catch {
-    /* keep the defaults */
-  } finally {
-    loads.delete(load)
-  }
+  const started = version
+  const saved = await read()
+  if (version === started && saved !== null) set({ ...state, showConfidence: saved })
 }
 
 export async function setShowConfidence(value: boolean): Promise<void> {
   const previous = state.showConfidence
   const mine = ++version
-  for (const l of loads) l.supersededBy.add(mine)
   set({ ...state, showConfidence: value })
   try {
     const saved = await putJSON<Partial<Preferences>>('/api/preferences', { showConfidence: value })
-    // the PUT answer is the source of truth, unless a newer change already took over
     if (version === mine && typeof saved?.showConfidence === 'boolean') set({ ...state, showConfidence: saved.showConfidence })
   } catch {
-    // the write did not happen: a pending read is valid again, and the value goes back (the read, if any, then replaces it)
-    for (const l of loads) l.supersededBy.delete(mine)
-    if (version === mine) set({ ...state, showConfidence: previous })
+    const saved = await read()
+    if (version !== mine) return // an even newer click owns the value now
+    set({ ...state, showConfidence: saved ?? previous })
   }
 }
 
