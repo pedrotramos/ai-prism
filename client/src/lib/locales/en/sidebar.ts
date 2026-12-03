@@ -50,7 +50,7 @@ export default {
 
   // shell revamp
   'sidebar.spendMonth': 'Spent in {month}',
-  'sidebar.spendNote': 'Estimate at list price',
+  'sidebar.spendNote': 'Estimate at list price: answers plus overhead, this calendar month',
   'sidebar.themeToLight': 'Switch to light theme',
   'sidebar.themeToDark': 'Switch to dark theme',
   'sidebar.spendError': 'Could not load spend.',

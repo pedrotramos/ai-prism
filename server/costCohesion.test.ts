@@ -41,7 +41,6 @@ const SKIP = (await skipReason()) || false
 
 const usage = await import('./usage.ts')
 const db = await import('./db.ts')
-const { estimateCost } = await import('../client/src/components/CostBadge.tsx').catch(() => ({ estimateCost: null as Loose }))
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `cohesion-${RUN}@test.invalid`
@@ -122,18 +121,18 @@ test('per-chat answer costs, overhead and the month total reconcile to the cent;
 
   // the footer of each answer IS its ledger cost: Σ footers of a chat = its answers' total
   for (const [id, s] of [[a, sa], [b, sb]] as const) {
-    const chat = await db.getSession(OWNER, 'x', id)
-    const footers = chat!.messages.filter((m: Loose) => m.role === 'assistant').map((m: Loose) => m.cost_usd)
+    const msgs = await db.listMessages(OWNER, 'x', id)
+    const footers = msgs.filter((m: Loose) => m.role === 'assistant').map((m: Loose) => m.cost_usd)
     assert.ok(footers.every((c: unknown) => typeof c === 'number' && c > 0), 'every answer carries its ledger cost')
     assert.equal(cents(footers.reduce((x: number, y: number) => x + y, 0)), cents(s.session!.answersUsd))
   }
 
-  // the bug: pricing the raw tokens at list price (what the footer did) ignores the cache discount
-  if (estimateCost) {
-    const list = estimateCost({ prompt_tokens: CACHED.prompt_tokens, completion_tokens: CACHED.completion_tokens }, { in: 3, out: 15 })!
-    const ledger = usage.priceUsage(MODEL, CACHED).costUsd!
-    assert.ok(list > ledger * 1.5, 'the old list-price estimate overstates a cache-heavy turn')
-  }
+  // the bug: the footer priced the raw tokens at list price (client/src/components/CostBadge.tsx estimateCost:
+  // prompt × in + completion × out, no cache discount), so it overstated every cache-heavy turn
+  const price = { in: 3, out: 15 } // databricks-claude-sonnet-5-5 list price per 1M tokens
+  const list = (CACHED.prompt_tokens / 1e6) * price.in + (CACHED.completion_tokens / 1e6) * price.out
+  const ledger = usage.priceUsage(MODEL, CACHED).costUsd!
+  assert.ok(list > ledger * 1.5, `list-price estimate ${list} must overstate the ledger ${ledger}`)
 })
 
 test('every summary query stays owner-scoped: another user sees none of these rows', { skip: SKIP }, async () => {

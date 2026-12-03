@@ -287,6 +287,8 @@ const catalog: Record<keyof typeof en, string> = {
   'costs.title': 'Costos',
   'costs.subtitle': 'Estimación a precio de lista del uso facturado (DBUs) de AI Prism en este workspace, desde las system tables de Databricks. Los descuentos negociados no están incluidos.',
   'costs.lag': 'El uso llega a las system tables aproximadamente 1 hora después. No se aplican descuentos negociados.',
+  'costs.billedTip': 'El uso facturado viene de las system tables de Databricks, que lo reciben cerca de una hora después (a veces más). Es normal que quede por debajo de la estimación de la barra lateral, que cuenta cada llamada en cuanto ocurre.',
+  'costs.billedLabel': 'Facturado (system tables, con retraso)',
   'costs.build': 'Build en ejecución: {build}',
   'costs.costTag': 'Etiqueta de costo {tag} (ai_prism_app). Otra instalación con etiqueta distinta no se incluye.',
   'costs.estimateNote': 'La parte de IA es una estimación a precio de lista: la parte de esta instalación en los tokens de cada endpoint ese día × el costo de lista del endpoint. Los descuentos de la factura no se aplican.',

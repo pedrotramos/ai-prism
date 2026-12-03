@@ -72,11 +72,15 @@ interface KindUsage {
 
 interface UsageBucket {
   usd: number
+  /** the part of `usd` that wrote the chats' answers (what the answer footers add up to) */
+  answersUsd?: number
+  /** everything else the ledger holds: intent routing, titles, embeddings, media, images, studio edits, web search */
+  overheadUsd?: number
   estimated?: boolean
   unpriced?: boolean
 }
 
 export interface UsageSummary {
-  month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string }
+  month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number }
   session?: (UsageBucket & { byKind: Record<string, KindUsage> }) | null
 }

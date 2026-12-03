@@ -8,7 +8,7 @@ import type { UsageSummary } from './CostMeter.tsx'
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 
 // the ledger kinds, in the order the breakdown lists them
-const KINDS = ['chat', 'tweak', 'image', 'media', 'intent', 'title', 'embedding', 'asset_label']
+const KINDS = ['chat', 'tweak', 'artifact', 'image', 'media', 'intent', 'title', 'embedding', 'asset_label', 'web_search']
 
 // $0 reads better as "$0.00" than "<$0.01" on a ledger that hasn't run yet
 const money = (v?: number) => (v !== undefined && v > 0 ? fmtCost(v) : '$0.00')
@@ -33,6 +33,11 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
     ? new Date(month.resetsAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', timeZone: month.timezone || 'UTC' })
     : ''
   const kinds = session ? KINDS.filter((k) => session.byKind?.[k]) : []
+  // any other ledger kind (memory, scheduled runs, intent_openjev, seeds…) is still in the total: one line, so the
+  // breakdown always adds up to the figure above it
+  const other = session ? Object.entries(session.byKind || {}).filter(([k]) => !KINDS.includes(k)) : []
+  const otherUsd = other.reduce((a, [, v]) => a + v.usd, 0)
+  const otherCalls = other.reduce((a, [, v]) => a + v.calls, 0)
   return (
     <div className="fixed inset-0 z-modal grid place-items-center p-4">
       <div aria-hidden className="absolute inset-0 bg-scrim" onClick={onClose} />
@@ -67,6 +72,18 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
           </span>
         </div>
         {resets && <div className="text-caption text-[var(--faint)] -mt-2">{t('meter.resets', { date: resets })}</div>}
+        {(month.usd ?? 0) > 0 && month.answersUsd !== undefined && (
+          <div data-testid="meter-month-split" className="space-y-1 text-label text-[var(--muted)]">
+            <div className="flex justify-between">
+              <span>{t('meter.split.answers')}</span>
+              <span className="tabular-nums">{money(month.answersUsd)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span title={t('meter.split.overheadHint')}>{t('meter.split.overhead')}</span>
+              <span className="tabular-nums">{money(month.overheadUsd)}</span>
+            </div>
+          </div>
+        )}
 
         {session && (
           <div className="space-y-1.5 border-t border-[var(--border)] pt-3">
@@ -77,6 +94,12 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
                 {money(session.usd)}
               </span>
             </div>
+            {session.answersUsd !== undefined && (
+              <div data-testid="meter-session-split" className="flex justify-between text-label text-[var(--muted)]">
+                <span title={t('meter.split.overheadHint')}>{t('meter.split.overhead')}</span>
+                <span className="tabular-nums">{money(session.overheadUsd)}</span>
+              </div>
+            )}
             {kinds.map((k) => (
               <div key={k} className="flex justify-between text-label text-[var(--muted)]">
                 <span>
@@ -86,6 +109,15 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
                 <span className="tabular-nums">{money(session.byKind[k]!.usd)}</span>
               </div>
             ))}
+            {other.length > 0 && (
+              <div className="flex justify-between text-label text-[var(--muted)]">
+                <span>
+                  {t('meter.kind.other')}
+                  <span className="text-[var(--faint)]"> · {otherCalls}×</span>
+                </span>
+                <span className="tabular-nums">{money(otherUsd)}</span>
+              </div>
+            )}
           </div>
         )}
 

@@ -63,9 +63,15 @@ const catalog: Record<keyof typeof en, string> = {
   'meter.kind.title': 'Título',
   'meter.kind.embedding': 'Búsqueda y memoria',
   'meter.kind.asset_label': 'Etiquetas del design system',
+  'meter.kind.other': 'Otros',
+  'meter.kind.web_search': 'Búsqueda web',
+  'meter.kind.artifact': 'Generación de artefactos',
   'meter.disclaimer': 'Estimación a precio de lista, registrada en cada llamada a los modelos. Los descuentos negociados no están incluidos; el monto facturado está en el dashboard de costos de tu organización.',
   'meter.estimatedNote': '≈ Parte del consumo se estimó por el largo del texto, porque el modelo no informó los tokens.',
   'meter.unpricedNote': 'Algún modelo usado no tiene precio configurado y no entra en el total.',
+  'meter.split.overheadHint': 'Llamadas que no son una respuesta: enrutador de intención, títulos, búsqueda y memoria, audio y video, imágenes, ediciones por IA y búsqueda web. Están en el total.',
+  'meter.split.overhead': 'Overhead',
+  'meter.split.answers': 'Respuestas',
 
   // tools picker
   'tools.comingSoon': 'Próximamente',

@@ -284,6 +284,8 @@ export default {
   'costs.title': 'Costs',
   'costs.subtitle': 'Estimate at list price of AI Prism’s billed usage (DBUs) in this workspace, from the Databricks system tables. Negotiated discounts are not included.',
   'costs.lag': 'Usage reaches the system tables about 1 hour after it happens. Negotiated discounts are not applied.',
+  'costs.billedTip': 'Billed usage comes from the Databricks system tables, which receive it about an hour after it happens (sometimes longer). It is expected to be lower than the estimate in the sidebar, which counts each call as soon as it is made.',
+  'costs.billedLabel': 'Billed (system tables, delayed)',
   'costs.build': 'Running build: {build}',
   'costs.costTag': 'Cost tag {tag} (ai_prism_app). Another install with a different tag is not included.',
   'costs.estimateNote': 'The AI part is an estimate at list price: this install\'s share of each endpoint\'s tokens that day × the endpoint\'s list-price cost. Invoice discounts are not applied.',

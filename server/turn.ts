@@ -24,7 +24,7 @@ import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
 import { routeIntent } from './intentRouter.ts'
 import { modelById, streamChat, generateTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
-import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope } from './usage.ts'
+import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
 import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
@@ -1558,6 +1558,8 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
             model,
             promptTokens: hadUsage ? usage.prompt_tokens : null,
             completionTokens: hadUsage ? usage.completion_tokens : null,
+            // priced like the ledger rows it will flush (cache discount included): the footer and the month figure agree
+            costUsd: turnAnswerCost(req.usageScope),
             ...message,
             // disclose the intent-classifier hop + its (tiny) token spend so it folds
             // into the shown cost estimate, per the design decision to make the

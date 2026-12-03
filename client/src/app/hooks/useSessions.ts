@@ -53,6 +53,7 @@ export interface ChatMessage {
   variants?: ChatMessage[]
   prompt_tokens?: number
   completion_tokens?: number
+  cost_usd?: number | null
   error?: { message: string; retry?: RetryRoute }
   compaction?: { auto?: boolean } | null
   tool_calls?: unknown
