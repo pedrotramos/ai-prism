@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=3479ce4d71a7cab42ae1378db573e7928ed3ca31 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=a834afec38ff212c1c5a53ed021014781f1b8d49 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -491,6 +491,8 @@ server/migrations/NNNN_<nome>.down.sql   rollback dela (obrigatório)
 
 A tabela `schema_migrations(version, name, checksum, applied_at)` registra o que já foi
 aplicado. A versão `0001_baseline` é exatamente o schema que a 1.4 criava no boot.
+
+**A numeração tem lacunas intencionais.** As versões `0004`, `0013`, `0022` e `0023` não existem (foram reservadas e nunca publicadas), então `0001`..`0030` são **26 migrações**, não 30. Ver 26 linhas em `schema_migrations` após uma instalação nova está correto, não é falha.
 
 **No boot (automático).** O primeiro request de cada processo roda `ensureSchema`, que
 aplica as migrações pendentes em ordem. Cada uma roda numa transação junto com a sua linha
