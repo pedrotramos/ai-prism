@@ -188,6 +188,10 @@ test('0020 up and down are idempotent', { skip: SKIP }, async () => {
     // 0030 (live sharing) sits on 0027's functions: it goes first and comes back last
     const up30 = fs.readFileSync(path.join(MIGRATIONS, '0030_live_sharing.up.sql'), 'utf8')
     const down30 = fs.readFileSync(path.join(MIGRATIONS, '0030_live_sharing.down.sql'), 'utf8')
+    // 0036 (artifact versions) reads aip_my_share_ids(): it goes first and comes back last
+    const up36 = fs.readFileSync(path.join(MIGRATIONS, '0036_artifact_versions.up.sql'), 'utf8')
+    const down36 = fs.readFileSync(path.join(MIGRATIONS, '0036_artifact_versions.down.sql'), 'utf8')
+    await h.raw.query(down36)
     await h.raw.query(down30)
     await h.raw.query(down26)
     const before = await snapshot(h.raw)
@@ -199,6 +203,7 @@ test('0020 up and down are idempotent', { skip: SKIP }, async () => {
     assert.deepEqual(await snapshot(h.raw), before)
     await h.raw.query(up26)
     await h.raw.query(up30)
+    await h.raw.query(up36)
   } finally {
     await h.close()
   }

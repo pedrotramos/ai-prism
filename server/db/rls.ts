@@ -101,6 +101,10 @@ export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
 // created with its policy by 0033_user_preferences (v2-scope w1-confidence): each user's display preferences. Direct family: own rows only.
 export const RLS_0033_TABLES = Object.freeze(['user_preferences'])
 
+// created with their policies, functions and triggers by 0036_artifact_versions (v2-scope versioning-v1): the immutable version history of the three
+// editable artifact kinds, written only by triggers on the head tables, and the versions a `versions` share lists. Both ENABLE + FORCE.
+export const RLS_0036_TABLES = Object.freeze(['artifact_versions', 'share_versions'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -113,4 +117,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0027_TABLES,
   ...RLS_0028_TABLES,
   ...RLS_0033_TABLES,
+  ...RLS_0036_TABLES,
 ])
