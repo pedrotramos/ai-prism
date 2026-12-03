@@ -37,7 +37,7 @@ export const VARIANTS = [
 ]
 export const variantName = (v) => `${v.theme}-${v.mobile ? 'mobile' : 'desktop'}`
 
-export function contextOptions({ theme = 'dark', mobile = false } = {}) {
+export function contextOptions({ theme = 'dark', mobile = false, locale = 'en-US' } = {}) {
   return {
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: mobile ? 2 : 1,
@@ -46,7 +46,7 @@ export function contextOptions({ theme = 'dark', mobile = false } = {}) {
     colorScheme: theme,
     // the selectors and the counts assume the English UI (i18n follows
     // navigator.language) and a fixed clock zone for "x hours ago" groupings
-    locale: 'en-US',
+    locale,
     timezoneId: 'UTC',
   }
 }
