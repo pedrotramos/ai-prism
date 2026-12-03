@@ -79,8 +79,9 @@ test('Settings is reachable from the sidebar footer on a phone', async ({ browse
   const settings = sidebar(page).getByRole('button', { name: 'Open settings' })
   expect(await settings.count()).toBeGreaterThan(0)
   const r = await settings.boundingBox()
-  expect(r.width).toBeGreaterThanOrEqual(44)
-  expect(r.height).toBeGreaterThanOrEqual(44)
+  // w-11 h-11 = 44 px; layout can measure 43.99999 on a fractional device pixel ratio
+  expect(r.width).toBeGreaterThanOrEqual(43.5)
+  expect(r.height).toBeGreaterThanOrEqual(43.5)
   await settings.click()
   await expect(page.getByRole('button', { name: 'Preferences', exact: true }).first()).toBeVisible()
   expect(errors).toEqual([])
