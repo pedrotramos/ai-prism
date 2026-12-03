@@ -210,11 +210,14 @@ for (const sh of SHELLS) {
 
   // Setup gap 1: CLI 1.28 rejects \`bundle summary\` when the profile's workspace_id
   // is stale; the raw error does not say how to fix it.
-  t('a workspace_id mismatch from bundle summary prints the auth login fix and stops before apps deploy', () => {
+  t('a workspace_id mismatch from bundle summary prints the ~/.databrickscfg fix (with the right id) and stops before apps deploy', () => {
     const res = sh.run(['DEV'], { env: { FAKE_SUMMARY_MISMATCH: '1' } })
     assert.notEqual(res.code, 0, res.out)
-    assert.match(res.out, /databricks auth login (--profile|-p) \S+/)
-    assert.match(res.out, /workspace_id/)
+    // `auth login` does not rewrite a stale workspace_id: the fix is in ~/.databrickscfg
+    assert.match(res.out, /~\/\.databrickscfg/)
+    assert.match(res.out, /correct or remove the workspace_id line/)
+    assert.match(res.out, /connected workspace is 222/)
+    assert.doesNotMatch(res.out, /auth login/)
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy ran after the summary failed')
   })
 

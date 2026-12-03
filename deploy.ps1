@@ -88,35 +88,59 @@ function Invoke-DatabricksCli($cliArgs) {
   $std = @($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
   [pscustomobject]@{ Code = $code; Out = ($std -join "`n") }
 }
+# Like Invoke-DatabricksCli, but keeps stderr as text (Err) instead of dropping it, so a
+# caller can read the CLI's error message. Out stays stdout only (safe to parse as JSON).
+function Invoke-DatabricksCliText($cliArgs) {
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $all = @(& databricks @cliArgs 2>&1)
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  $err = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { $_.ToString() })
+  $std = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $code; Out = ($std -join "`n"); Err = ($err -join "`n") }
+}
 # `databricks bundle summary` as an object. CLI 1.28 refuses it when the profile's workspace_id
 # differs from the workspace it connects to; say how to fix that instead of the raw error.
 function Get-BundleSummary($extra) {
-  $r = Invoke-DatabricksCli (@('bundle', 'summary', '-p', $Perfil, '-t', $Target) + @($extra) + @('-o', 'json'))
+  $r = Invoke-DatabricksCliText (@('bundle', 'summary', '-p', $Perfil, '-t', $Target) + @($extra) + @('-o', 'json'))
   if ($r.Code -ne 0) {
+    $text = (($r.Err, $r.Out) | Where-Object { $_ }) -join "`n"
     $hint = ''
-    if ($r.Out -match 'workspace_id') {
-      $hint = "`nThe workspace_id saved in profile '$Perfil' does not match the workspace it connects to." +
-        "`nFix: run 'databricks auth login --profile $Perfil' (it rewrites the profile with the right workspace_id)," +
-        "`nor remove the stale workspace_id line from that profile in ~/.databrickscfg, then rerun .\deploy.ps1."
+    if ($text -match 'workspace_id') {
+      $right = ''
+      if ($text -match 'connected workspace \(ID: (\d+)\)') { $right = " (the connected workspace is $($Matches[1]))" }
+      $hint = "`nThe workspace_id saved for profile '$Perfil' does not match the workspace it connects to." +
+        "`nFix: in ~/.databrickscfg, correct or remove the workspace_id line of the [$Perfil] profile$right, then rerun .\deploy.ps1."
     }
-    throw "databricks bundle summary failed (exit code $($r.Code)): $($r.Out)$hint"
+    # the hint goes out with Write-Host: a thrown message gets re-wrapped by the console
+    if ($hint) { Write-Host $hint }
+    throw "databricks bundle summary failed (exit code $($r.Code)): $text"
   }
   $r.Out | ConvertFrom-Json
 }
 # Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
 # and `apps deploy` fails with "active deployment in progress" while it runs.
+# Fails closed: if the state cannot be read, it stops instead of deploying blind.
 function Wait-IdleDeployment {
-  $limit = if ($env:AI_PRISM_DEPLOY_WAIT_SECS) { [int]$env:AI_PRISM_DEPLOY_WAIT_SECS } else { 600 }
-  $step = if ($env:AI_PRISM_DEPLOY_POLL_SECS) { [int]$env:AI_PRISM_DEPLOY_POLL_SECS } else { 5 }
+  $limit = 600; $step = 5; $n = 0
+  if ($env:AI_PRISM_DEPLOY_WAIT_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_WAIT_SECS, [ref]$n) -and $n -ge 0) { $limit = $n }
+  if ($env:AI_PRISM_DEPLOY_POLL_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_POLL_SECS, [ref]$n)) { $step = $n }
+  if ($step -lt 1) { $step = 1 } # never 0: the wait must advance
   $waited = 0; $announced = $false
   while ($true) {
-    $busy = $false
     $r = Invoke-DatabricksCli @('apps', 'get', $App, '-p', $Perfil, '-o', 'json')
+    $busy = $null
     if ($r.Code -eq 0) {
       try {
         $d = $r.Out | ConvertFrom-Json
-        $busy = ($d.pending_deployment.status.state -eq 'IN_PROGRESS') -or ($d.active_deployment.status.state -eq 'IN_PROGRESS')
-      } catch { $busy = $false }
+        if ($d -is [pscustomobject]) {
+          $busy = ($d.pending_deployment.status.state -eq 'IN_PROGRESS') -or ($d.active_deployment.status.state -eq 'IN_PROGRESS')
+        }
+      } catch { $busy = $null }
+    }
+    if ($null -eq $busy) {
+      throw ("Could not read the app's deployment status (databricks apps get $App -p $Perfil); not running apps deploy blind. " +
+        'Check your connection and the profile, then rerun .\deploy.ps1.')
     }
     if (-not $busy) { return }
     if ($waited -ge $limit) {

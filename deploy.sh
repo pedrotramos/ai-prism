@@ -296,16 +296,16 @@ export BUNDLE_VAR_resource_tags_json="$RESOURCE_TAGS_JSON"
 # `databricks bundle summary` as JSON. CLI 1.28 refuses it when the profile's workspace_id
 # differs from the workspace it connects to; say how to fix that instead of the raw error.
 bundle_summary() { # <extra bundle args...>
-  local err out rc=0
+  local err out rc=0 right
   err=$(mktemp)
   out=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "$@" -o json 2>"$err") || rc=$?
   if [ "$rc" != 0 ]; then
     cat "$err" >&2
     if grep -q "workspace_id" "$err"; then
+      right=$(sed -n 's/.*connected workspace (ID: \([0-9][0-9]*\)).*/\1/p' "$err" | head -n 1)
       echo "" >&2
-      echo "The workspace_id saved in profile '$PROFILE' does not match the workspace it connects to." >&2
-      echo "Fix: run \`databricks auth login --profile $PROFILE\` (it rewrites the profile with the right workspace_id)," >&2
-      echo "or remove the stale workspace_id line from that profile in ~/.databrickscfg, then rerun ./deploy.sh." >&2
+      echo "The workspace_id saved for profile '$PROFILE' does not match the workspace it connects to." >&2
+      echo "Fix: in ~/.databrickscfg, correct or remove the workspace_id line of the [$PROFILE] profile${right:+ (the connected workspace is $right)}, then rerun ./deploy.sh." >&2
     fi
     rm -f "$err"
     return "$rc"
@@ -315,18 +315,28 @@ bundle_summary() { # <extra bundle args...>
 }
 # Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
 # and `apps deploy` fails with "active deployment in progress" while it runs.
+# Fails closed: if the state cannot be read, it stops instead of deploying blind.
 wait_for_idle_deployment() {
-  local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0
+  local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0 raw
+  [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
+  [[ "$step" =~ ^[0-9]+$ ]] && [ "$step" -ge 1 ] || step=1 # never 0: the wait must advance
   while :; do
-    busy=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null | python3 -c "
+    raw=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null) || raw=""
+    busy=$(printf '%s' "$raw" | python3 -c "
 import sys, json
 try:
     d = json.load(sys.stdin)
+    assert isinstance(d, dict)
 except Exception:
-    print(0); sys.exit()
+    print('unknown'); sys.exit()
 def st(k):
     return ((d.get(k) or {}).get('status') or {}).get('state')
-print(1 if 'IN_PROGRESS' in (st('pending_deployment'), st('active_deployment')) else 0)" 2>/dev/null) || busy=0
+print(1 if 'IN_PROGRESS' in (st('pending_deployment'), st('active_deployment')) else 0)" 2>/dev/null) || busy=unknown
+    if [ "$busy" != 0 ] && [ "$busy" != 1 ]; then
+      echo "Could not read the app's deployment status (databricks apps get $APP -p $PROFILE); not running apps deploy blind." >&2
+      echo "Check your connection and the profile, then rerun ./deploy.sh." >&2
+      return 1
+    fi
     [ "$busy" = 1 ] || return 0
     if [ "$waited" -ge "$limit" ]; then
       echo "The app's deployment is still in progress after ${limit}s, so \`apps deploy\` would be rejected." >&2
