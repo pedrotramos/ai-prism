@@ -423,6 +423,7 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.shares.hint': 'Só metadados, nunca o conteúdo. Revogar fecha o compartilhamento na hora.',
   'admin.shares.empty': 'Nenhum compartilhamento ativo.',
   'admin.shares.meta': 'por {by} · {people} · criado em {created} · expira em {when}',
+  'admin.shares.metaNever': 'por {by} · {people} · criado em {created} · nunca expira',
   'admin.shares.revoke': 'Revogar',
   'admin.shares.revokeAria': 'Revogar {what} compartilhado por {by}',
   'admin.shares.confirmTitle': 'Revogar este compartilhamento?',

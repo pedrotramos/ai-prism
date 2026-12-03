@@ -11,6 +11,7 @@ import { MODELS } from '../llm.ts'
 import { dataSourcesOfSession } from './sharePreview.ts'
 import type { DataSource } from '../dataSources.ts'
 import { readSharingPolicy } from '../sharingPolicy.ts'
+import { DEFAULT_EXPIRY_DAYS, expiryLabel, resolveExpiry } from '../shareExpiry.ts'
 import type { SharingPolicy } from '../sharingPolicy.ts'
 import { canGrant, newShareToken, normalizeRoleFor, OWNER_RANK, requireRank, roleRank, SHARE_ROLES } from '../shareAccess.ts'
 import type { ShareMode, ShareRole } from '../shareAccess.ts'
@@ -42,7 +43,7 @@ const TABLE: Record<ArtifactKind, string> = { deck: 'chat_decks', spreadsheet: '
 const BLOCK_ID: Record<ArtifactKind, string> = { deck: 'deckId', spreadsheet: 'spreadsheetId', document: 'documentId', image: 'imageId' }
 
 export const MAX_RECIPIENTS_PER_SHARE = 200
-export const DEFAULT_EXPIRY_DAYS = 30
+export { DEFAULT_EXPIRY_DAYS }
 const TITLE_MAX = 300
 
 export type SourceInput = { kind: 'chat'; sessionId: string } | { kind: 'artifact'; artifactKind: ArtifactKind; artifactId: string }
@@ -132,7 +133,7 @@ export interface SharePreviewResult {
   authorCount: number
   existingShares: ShareSummary[]
   /** SH8: what the dialog may offer: live only while the admin switch is on, and the highest role the admin allows */
-  policy: { live: boolean; maxRole: SharingPolicy['maxRole'] }
+  policy: { live: boolean; maxRole: SharingPolicy['maxRole']; maxExpiryDays: number; allowNeverExpire: boolean }
 }
 
 /** What sharing this source would send: the data sources (with their acknowledgment keys), the size, and the shares that already exist. */
@@ -163,7 +164,7 @@ export async function previewShare(email: Ident, token: Ident, input: SourceInpu
       snapshotBytes,
       authorCount,
       existingShares: existing.items,
-      policy: { live: policy.live === 'on', maxRole: policy.maxRole },
+      policy: { live: policy.live === 'on', maxRole: policy.maxRole, maxExpiryDays: policy.maxExpiryDays, allowNeverExpire: policy.allowNeverExpire },
     }
   })
 }
@@ -174,7 +175,8 @@ export interface CreateInput {
   mode: ShareMode
   source: SourceInput
   recipients: RecipientInput[]
-  expiresInDays: number | undefined
+  /** the request's `expiresIn` / legacy `expiresInDays`, resolved against the admin policy inside the transaction */
+  expiry: { expiresIn?: unknown; expiresInDays?: unknown }
   includeToolPayloads: boolean
   acknowledgedSources: string[]
   maxSnapshotBytes?: number
@@ -211,7 +213,8 @@ export interface CreatedShare {
   token: string
   url: string
   mode: ShareMode
-  expiresAt: string
+  /** null: the share never expires */
+  expiresAt: string | null
   dataSources: (DataSource & { key: string })[]
 }
 
@@ -230,8 +233,8 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
       const now = await c.query(`SELECT project_id FROM chat_sessions WHERE id = $1 FOR SHARE`, [source.sessionId])
       if (now.rows[0]?.project_id != null) return refuse(409, 'use_project_membership')
     }
-    const days = input.expiresInDays ?? Math.min(DEFAULT_EXPIRY_DAYS, policy.maxExpiryDays)
-    if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
+    const expiry = resolveExpiry(input.expiry, policy)
+    if (!expiry.ok) return refuse(400, expiry.error)
     if (input.recipients.some((r) => r.kind === 'group') && policy.recipients === 'users_only') return refuse(400, 'invalid_recipient')
 
     const dataSources = (await dataSourcesOfSession(c, source.sessionId)).map(keyed)
@@ -263,7 +266,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
     for (let attempt = 0; attempt < 3 && !row; attempt++) {
       const r = await c.query(
         `INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, include_tool_payloads, data_sources, snapshot, snapshot_bytes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, lower($8::text), now() + ($9::int * interval '1 day'), $10, $11::jsonb, $12::jsonb, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, lower($8::text), CASE WHEN $9::int IS NULL THEN NULL ELSE now() + ($9::int * interval '1 hour') END, $10, $11::jsonb, $12::jsonb, $13)
          ON CONFLICT (token) DO NOTHING
          RETURNING id, token, expires_at`,
         [
@@ -275,7 +278,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
           source.input.kind === 'artifact' ? source.input.artifactId : null,
           source.title,
           email,
-          days,
+          expiry.hours,
           input.includeToolPayloads,
           JSON.stringify(dataSources.map(({ kind, label, obo, count }) => ({ kind, label, obo, count }))),
           built.snapshot ? JSON.stringify(built.snapshot) : null,
@@ -304,10 +307,10 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
         roles,
         sourceKinds: [...new Set(dataSources.map((d) => d.kind))],
         includeToolPayloads: input.includeToolPayloads,
-        expiresInDays: days,
+        expiresIn: expiryLabel(expiry),
       },
     })
-    return { token: row.token, url: `/#/s/${row.token}`, mode: input.mode, expiresAt: new Date(row.expires_at).toISOString(), dataSources }
+    return { token: row.token, url: `/#/s/${row.token}`, mode: input.mode, expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(), dataSources }
   })
 }
 
@@ -324,7 +327,7 @@ export interface LoadedShare {
   title: string
   owner: string
   createdAt: Date
-  expiresAt: Date
+  expiresAt: Date | null
   revokedAt: Date | null
   snapshot: ShareSnapshot | null
   /** 4 owner, 1-3 recipient */
@@ -347,7 +350,7 @@ export async function loadShare(c: DbClient, email: Ident, shareToken: string, {
             CASE WHEN $3::boolean THEN s.snapshot END AS snapshot,
             CASE WHEN s.created_by = lower($2::text) THEN 4 ELSE coalesce(ai_prism.aip_share_rank(s.id), 0) END AS rank,
             (s.created_by <> lower($2::text) AND ${sourceOwnerSql('$2')}) AS source_owner_only,
-            (s.revoked_at IS NULL AND s.expires_at > now()) AS live_window
+            (s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now())) AS live_window
        FROM shares s WHERE s.token = $1`,
     [shareToken, email, snapshot]
   )
@@ -419,7 +422,7 @@ export interface ShareSummary {
   title: string
   owner: string
   createdAt: Date
-  expiresAt: Date
+  expiresAt: Date | null
   revokedAt: Date | null
   recipients: number
   myRole: ShareRole | 'owner'
@@ -501,7 +504,7 @@ export async function listMyShares(email: Ident, token: Ident, o: ListOpts) {
 // ---- expiry and revoke --------------------------------------------------------------------------------------------
 
 /** Owner only (403 not_owner for a recipient, 404 for a stranger). The window restarts from now; a revoked share stays revoked. */
-export async function setExpiry(email: Ident, userToken: Ident, shareToken: string, days: number): Promise<{ expiresAt: string } | Refusal> {
+export async function setExpiry(email: Ident, userToken: Ident, shareToken: string, request: { expiresIn?: unknown; expiresInDays?: unknown }): Promise<{ expiresAt: string | null } | Refusal> {
   return withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken)
     if (!s) return refuse(404, 'share_not_found')
@@ -509,11 +512,15 @@ export async function setExpiry(email: Ident, userToken: Ident, shareToken: stri
     if (status === 403 || s.sourceOwnerOnly) return refuse(403, 'not_owner')
     if (s.revokedAt) return refuse(404, 'share_not_found')
     const policy = await readSharingPolicy(c)
-    if (!Number.isInteger(days) || days < 1 || days > policy.maxExpiryDays) return refuse(400, 'expiry_out_of_range')
-    const r = await c.query(`UPDATE shares SET expires_at = now() + ($2::int * interval '1 day') WHERE id = $1 AND revoked_at IS NULL RETURNING expires_at`, [s.id, days])
+    const expiry = resolveExpiry(request, policy)
+    if (!expiry.ok) return refuse(400, expiry.error)
+    const r = await c.query(
+      `UPDATE shares SET expires_at = CASE WHEN $2::int IS NULL THEN NULL ELSE now() + ($2::int * interval '1 hour') END WHERE id = $1 AND revoked_at IS NULL RETURNING expires_at`,
+      [s.id, expiry.hours]
+    )
     if (!r.rows.length) return refuse(404, 'share_not_found')
-    await recordAdminAction(c, email, { action: 'share.expiry_change', target: `share:${s.id}`, details: { by: 'owner' } })
-    return { expiresAt: new Date(r.rows[0].expires_at).toISOString() }
+    await recordAdminAction(c, email, { action: 'share.expiry_change', target: `share:${s.id}`, details: { by: 'owner', expiresIn: expiryLabel(expiry) } })
+    return { expiresAt: r.rows[0].expires_at == null ? null : new Date(r.rows[0].expires_at).toISOString() }
   })
 }
 

@@ -17,7 +17,7 @@ export interface AdminShareItem {
   artifactKind: string | null
   createdBy: string
   createdAt: string
-  expiresAt: string
+  expiresAt: string | null
   recipients: number
 }
 
@@ -52,7 +52,7 @@ export async function listAdminShares(
           artifactKind: x.artifact_kind ?? null,
           createdBy: x.created_by,
           createdAt: new Date(x.created_at).toISOString(),
-          expiresAt: new Date(x.expires_at).toISOString(),
+          expiresAt: x.expires_at == null ? null : new Date(x.expires_at).toISOString(),
           recipients: Number(x.recipients),
         })),
         nextCursor: r.rows.length > n && last ? encodeCursor({ at: last.created_key, id: last.id }) : null,

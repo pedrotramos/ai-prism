@@ -4,6 +4,33 @@
 export const EXPIRY_PRESETS = [7, 30, 90] as const
 export const DEFAULT_EXPIRY = 30
 
+export type ExpiryUnit = 'hours' | 'days'
+/** What the owner picked: a preset (days), a custom number of hours or days, or no expiry at all. */
+export type ExpiryChoice = { kind: 'preset'; days: number } | { kind: 'custom'; value: number; unit: ExpiryUnit } | { kind: 'never' }
+export const DEFAULT_EXPIRY_CHOICE: ExpiryChoice = { kind: 'preset', days: DEFAULT_EXPIRY }
+
+/** The API meaning of a choice: `{ value, unit }`, or null for "never expires". */
+export function expiresInOf(c: ExpiryChoice): { value: number; unit: ExpiryUnit } | null {
+  if (c.kind === 'never') return null
+  return c.kind === 'preset' ? { value: c.days, unit: 'days' } : { value: c.value, unit: c.unit }
+}
+
+/** Whole numbers from 1 up to the admin maximum (maxExpiryDays, counted in hours or days). */
+export function customExpiryError(value: number, unit: ExpiryUnit, maxDays: number): 'invalid' | 'too_long' | null {
+  if (!Number.isInteger(value) || value < 1) return 'invalid'
+  return (unit === 'days' ? value * 24 : value) > maxDays * 24 ? 'too_long' : null
+}
+
+/** The expiry controls the dialog offers: the presets within the admin maximum, and "never" only while the policy says so (no policy: closed). */
+export function expiryOptions(policy: { maxExpiryDays?: number; allowNeverExpire?: boolean } | undefined): { presets: number[]; never: boolean; maxDays: number } {
+  const maxDays = Number.isInteger(policy?.maxExpiryDays) && (policy?.maxExpiryDays as number) >= 1 ? (policy?.maxExpiryDays as number) : 90
+  const presets: number[] = EXPIRY_PRESETS.filter((d) => d <= maxDays)
+  return { presets: presets.length ? presets : [maxDays], never: policy?.allowNeverExpire === true, maxDays }
+}
+
+/** A share without an expiry date never expires. */
+export const neverExpires = (row: { expiresAt: string | null | undefined }): boolean => row.expiresAt == null
+
 export type ArtifactKind = 'deck' | 'spreadsheet' | 'document' | 'image'
 export type Source = { kind: 'chat'; sessionId: string } | { kind: 'artifact'; artifact: { kind: ArtifactKind; id: string } }
 export type LiveRole = 'view' | 'edit' | 'manage'
@@ -28,7 +55,7 @@ export interface Preview {
   authorCount?: number
   existingShares?: ShareSummary[]
   /** SH8: the admin policy the dialog needs: live is offered only while its switch is on, and no role goes above maxRole */
-  policy?: { live?: boolean; maxRole?: LiveRole }
+  policy?: { live?: boolean; maxRole?: LiveRole; maxExpiryDays?: number; allowNeverExpire?: boolean }
 }
 /** One row of GET /api/shares (the server's ShareSummary; `sourceOwnerOnly` marks a snapshot the caller owns the chat of but did not make). */
 export interface ShareSummary {
@@ -38,7 +65,8 @@ export interface ShareSummary {
   title: string
   owner: string
   createdAt: string
-  expiresAt: string
+  /** null: the share never expires */
+  expiresAt: string | null
   revokedAt: string | null
   recipients: number
   myRole: 'view' | 'edit' | 'manage' | 'owner'
@@ -71,20 +99,20 @@ export const needsAck = (p: Preview): boolean => p.requiresAcknowledgment === tr
 /** People who sent messages in the chat; 1 when the server says nothing. */
 export const authorCount = (p: Pick<Preview, 'authorCount'>): number => (Number.isInteger(p.authorCount) && (p.authorCount as number) > 0 ? (p.authorCount as number) : 1)
 
-export function createBody({ source, recipients, days, ack }: { source: Source; recipients: Recipient[]; days: number; ack: string[] }): Record<string, unknown> {
+export function createBody({ source, recipients, expiry, ack }: { source: Source; recipients: Recipient[]; expiry: ExpiryChoice; ack: string[] }): Record<string, unknown> {
   return {
     mode: 'snapshot',
     ...(source.kind === 'chat' ? { kind: 'chat', sessionId: source.sessionId } : { kind: 'artifact', artifact: source.artifact }),
     recipients: recipients.map((r) => ({ kind: r.kind, principal: r.principal })),
-    expiresInDays: days,
+    expiresIn: expiresInOf(expiry),
     acknowledgedSources: ack,
   }
 }
 
 /** The body of a LIVE create: the same as a snapshot's, with the mode and a role on each recipient. */
-export function createBodyLive({ source, recipients, days, ack }: { source: Source; recipients: Recipient[]; days: number; ack: string[] }): Record<string, unknown> {
+export function createBodyLive({ source, recipients, expiry, ack }: { source: Source; recipients: Recipient[]; expiry: ExpiryChoice; ack: string[] }): Record<string, unknown> {
   return {
-    ...createBody({ source, recipients: [], days, ack }),
+    ...createBody({ source, recipients: [], expiry, ack }),
     mode: 'live',
     recipients: recipients.map((r) => ({ kind: r.kind, principal: r.principal, role: r.role ?? 'view' })),
   }
@@ -165,7 +193,7 @@ export function seedChip(args: Record<string, unknown> | null | undefined): { ch
 }
 
 export const SHARE_ERROR_CODES = [
-  'ephemeral_chat', 'copy_disabled', 'too_many_recipients', 'image_unavailable', 'scim_unavailable', 'sources_changed', 'invalid_recipient', 'invalid_role', 'expiry_out_of_range',
+  'ephemeral_chat', 'copy_disabled', 'too_many_recipients', 'image_unavailable', 'scim_unavailable', 'sources_changed', 'invalid_recipient', 'invalid_role', 'expiry_out_of_range', 'never_expire_disabled',
   'snapshot_too_large', 'sharing_disabled', 'not_owner', 'role_not_allowed', 'source_not_found', 'share_not_found', 'use_project_membership',
   // SH7: the live-share codes
   'share_read_only', 'live_shared', 'revision_required', 'turn_in_flight', 'artifact_read_only', 'tool_payloads_snapshot_only', 'payload_author_only',
