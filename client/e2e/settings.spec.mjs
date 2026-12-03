@@ -7,7 +7,7 @@
 // record are answered with page.route.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, newVariantContext, SCREENS } from './lib.mjs'
+import { AXE_TAGS, clickSettings, newVariantContext, SCREENS } from './lib.mjs'
 
 const DESKTOP = { theme: 'dark', mobile: false }
 const MOBILE = { theme: 'light', mobile: true }
@@ -67,8 +67,10 @@ async function open(browser, variant = DESKTOP) {
 
 async function openSettings(page, baseURL) {
   await SCREENS.welcome(page, baseURL)
-  const opener = page.locator('button[title="Settings"]').first()
+  const opener = page.locator('#app-sidebar [data-user-menu-trigger]')
   await opener.focus()
+  await page.keyboard.press('Enter') // opens the account menu, focus on its first item (Settings)
+  await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeFocused()
   await page.keyboard.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
@@ -273,7 +275,7 @@ test('Models: a failed save shows an explicit error', async ({ browser, baseURL 
 test('mobile: tabs are a two-level list (Personal / Organization) with an edge fade', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser, MOBILE)
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   const level1 = dialog.getByRole('group', { name: 'Settings area' })
@@ -470,7 +472,7 @@ test('the switch thumb has at least 3:1 contrast against the track, off and on, 
       const page = await context.newPage()
       await page.goto(`${baseURL}/#/chat`)
       await page.locator('textarea').first().waitFor()
-      await page.locator('button[title="Settings"]').first().click()
+      await clickSettings(page)
       const dialog = page.getByRole('dialog', { name: 'Settings' })
       await expect(dialog).toBeVisible()
       const toggle = dialog.getByRole('switch', { name: 'Notify when finished' })

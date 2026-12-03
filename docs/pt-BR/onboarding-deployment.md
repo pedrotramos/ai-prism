@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=bc7a45b076204e30ca0c273385d01df77a732dcd status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=aca7d9a2e17d3620b4a1167d699e51a56b85bc17 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -41,15 +41,14 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
 - Um **workspace Databricks** (AWS, Azure ou GCP) com Unity Catalog habilitado.
 - **AI Gateway / Foundation Model APIs** disponíveis na região (endpoints
   `databricks-claude-*`, `databricks-gpt-*`, etc.).
-- **Databricks CLI recente (≥ ~1.x; idealmente ≥ 1.8)** autenticada num profile
+- **Databricks CLI ≥ 1.20** (obrigatória; o `./deploy.sh` para numa mais antiga) autenticada num profile
   para o workspace. CLIs antigas (ex.: 0.29x) falham ao baixar o Terraform interno
-  com `openpgp: key expired` no `bundle deploy`. A CLI ≥ 1.8 guarda a credencial no
+  com `openpgp: key expired` no `bundle deploy`. A CLI ≥ 1.20 guarda a credencial no
   keyring do SO (se um token antigo em cache atrapalhar, rode `databricks auth login`
   de novo ou exporte `DATABRICKS_AUTH_STORAGE=plaintext`).
   **Faixa suportada:** o bundle é verificado (`bundle validate` e `bundle plan`) na CLI
   **v1.28.0** (recomendada; versões 1.x mais novas devem funcionar) com o engine
-  **direct**, e na **v1.19.0** com os engines direct e Terraform. Versões entre 1.8 e
-  1.19 não foram verificadas. O engine Terraform só existe na CLI **1.19 ou mais
+  **direct**. Versões abaixo da 1.20 são recusadas pelo `./deploy.sh` e pelo `deploy.ps1`. O engine Terraform só existe na CLI **1.19 ou mais
   antiga** (removido na 1.20.0): numa CLI mais nova, deixe `DATABRICKS_BUNDLE_ENGINE`
   sem definir ou use `direct`; `terraform` dá erro. O `bundle validate` sozinho não
   garante que o deploy funcione (ele não resolve todas as referências), então rode
@@ -71,7 +70,7 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
 
 > **Nota (cloud-agnóstico):** o `databricks.yml` **não** fixa host de workspace —
 > o alvo do deploy vem inteiramente do profile do `-p <PROFILE>`. O mesmo bundle
-> deploya em AWS, Azure ou GCP sem editar arquivo nenhum. Se a sua CLI ≥ 1.8
+> deploya em AWS, Azure ou GCP sem editar arquivo nenhum. Se a sua CLI ≥ 1.20
 > reclamar de credencial em cache de versão antiga, exporte
 > `DATABRICKS_AUTH_STORAGE=plaintext` ou rode `databricks auth login` de novo.
 

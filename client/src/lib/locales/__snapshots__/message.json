@@ -185,6 +185,12 @@
     "spreadsheetBlock.tabPlural": "abas",
     "spreadsheetBlock.tabSingular": "aba",
     "spreadsheetBlock.tabsSuffix": " · {count} {tab}",
+    "table.export": "Exportar tabela",
+    "table.exportCsv": "CSV",
+    "table.exportCsvTitle": "Exportar CSV",
+    "table.exportError": "Não foi possível exportar a tabela.",
+    "table.exportXlsx": "Excel (.xlsx)",
+    "table.exportXlsxTitle": "Exportar Excel (.xlsx)",
     "table.moreRows": "+ {count} linhas"
   },
   "en": {
@@ -373,6 +379,12 @@
     "spreadsheetBlock.tabPlural": "tabs",
     "spreadsheetBlock.tabSingular": "tab",
     "spreadsheetBlock.tabsSuffix": " · {count} {tab}",
+    "table.export": "Export table",
+    "table.exportCsv": "CSV",
+    "table.exportCsvTitle": "Export CSV",
+    "table.exportError": "Could not export the table.",
+    "table.exportXlsx": "Excel (.xlsx)",
+    "table.exportXlsxTitle": "Export Excel (.xlsx)",
     "table.moreRows": "+ {count} rows"
   },
   "es": {
@@ -561,6 +573,12 @@
     "spreadsheetBlock.tabPlural": "pestañas",
     "spreadsheetBlock.tabSingular": "pestaña",
     "spreadsheetBlock.tabsSuffix": " · {count} {tab}",
+    "table.export": "Exportar tabla",
+    "table.exportCsv": "CSV",
+    "table.exportCsvTitle": "Exportar CSV",
+    "table.exportError": "No se pudo exportar la tabla.",
+    "table.exportXlsx": "Excel (.xlsx)",
+    "table.exportXlsxTitle": "Exportar Excel (.xlsx)",
     "table.moreRows": "+ {count} filas"
   }
 }

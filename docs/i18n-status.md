@@ -12,7 +12,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 
 | English source | English blob | Português (Brasil) | Español | Note |
 |---|---|---|---|---|
-| `CONTRIBUTING.md` | `c01bc05` | [current](pt-BR/CONTRIBUTING.md) | [machine](es/CONTRIBUTING.md) |  |
+| `CONTRIBUTING.md` | `afb5b7e` | [current](pt-BR/CONTRIBUTING.md) | [machine](es/CONTRIBUTING.md) |  |
 | `README.md` | `44fc7b9` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
@@ -23,11 +23,11 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-apps.md` | `5187fdd` | [current](pt-BR/mcp-apps.md) | [machine](es/mcp-apps.md) |  |
 | `docs/mcp-connections.md` | `5a5beb9` | [current](pt-BR/mcp-connections.md) | [machine](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
-| `docs/onboarding-deployment.md` | `bc7a45b` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `a834afe` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/onboarding-deployment.md` | `aca7d9a` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
+| `docs/operations.md` | `bfcb61b` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `d51a15c` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-threat-model.md` | `ea4efc5` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/tags.md` | `3df825e` | [current](pt-BR/tags.md) | [machine](es/tags.md) (English changed) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |
 | `docs/user-guide.md` | `0d1e424` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |

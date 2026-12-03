@@ -20,6 +20,7 @@ test('the key and the defaults match the design', () => {
     sharedToolPayloads: 'author_only',
     recipients: 'users_and_groups',
     maxExpiryDays: 90,
+    allowNeverExpire: true,
   })
 })
 
@@ -59,4 +60,12 @@ test('allowCopy: a boolean, default true; a missing or non-boolean stored value 
   assert.equal(normalizeSharing({ allowCopy: false }).allowCopy, false)
   assert.deepEqual(validateSharingPatch({ allowCopy: false }), { patch: { allowCopy: false } })
   assert.equal(mergeSharing({ allowCopy: false }, { projects: 'off' }).allowCopy, false)
+})
+
+test('allowNeverExpire (w1-share): a boolean, default true; a non-boolean stored value reads as true; false is kept; the patch validates it', () => {
+  assert.equal(normalizeSharing({}).allowNeverExpire, true)
+  assert.equal(normalizeSharing({ allowNeverExpire: 'no' }).allowNeverExpire, true)
+  assert.equal(normalizeSharing({ allowNeverExpire: false }).allowNeverExpire, false)
+  assert.deepEqual(validateSharingPatch({ allowNeverExpire: false }), { patch: { allowNeverExpire: false } })
+  for (const bad of ['false', 0, null]) assert.ok('error' in validateSharingPatch({ allowNeverExpire: bad }), String(bad))
 })

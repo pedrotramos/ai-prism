@@ -37,7 +37,7 @@ export const VARIANTS = [
 ]
 export const variantName = (v) => `${v.theme}-${v.mobile ? 'mobile' : 'desktop'}`
 
-export function contextOptions({ theme = 'dark', mobile = false } = {}) {
+export function contextOptions({ theme = 'dark', mobile = false, locale = 'en-US' } = {}) {
   return {
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: mobile ? 2 : 1,
@@ -46,7 +46,7 @@ export function contextOptions({ theme = 'dark', mobile = false } = {}) {
     colorScheme: theme,
     // the selectors and the counts assume the English UI (i18n follows
     // navigator.language) and a fixed clock zone for "x hours ago" groupings
-    locale: 'en-US',
+    locale,
     timezoneId: 'UTC',
   }
 }
@@ -120,6 +120,14 @@ export async function stableLayout(p, { pinBottom = false, timeoutMs = 10_000 } 
   )
 }
 
+// Settings lives only in the account menu of the sidebar footer (v2-scope w1-shell):
+// on a phone the sidebar is a drawer, so open it first.
+export async function clickSettings(p) {
+  if ((p.viewportSize()?.width ?? 1440) <= 760) await p.getByRole('button', { name: 'Open menu' }).first().click()
+  await p.locator('#app-sidebar [data-user-menu-trigger]').click()
+  await p.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+}
+
 // The four screens of the regression bar. `ids` come from the fixtures (the
 // seeded sessions). Each step waits for a concrete element, then lets the
 // 250 ms fade-in finish so axe sees the final paint.
@@ -139,8 +147,7 @@ export const SCREENS = {
   'settings-preferences': async (p, base) => {
     await p.goto(`${base}/#/chat`)
     await p.locator('textarea').first().waitFor()
-    // the topbar's gear is named exactly "Settings" (the sidebar footer's is "Open settings")
-    await p.getByRole('button', { name: 'Settings', exact: true }).click()
+    await clickSettings(p)
     await p.getByRole('button', { name: 'Preferences', exact: true }).first().waitFor()
     await settle(p, 800)
     await stableLayout(p)

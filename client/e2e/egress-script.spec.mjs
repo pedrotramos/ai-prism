@@ -8,7 +8,7 @@
 // Own file on purpose: T7 edits egress.spec.mjs / csp-report-only.spec.mjs.
 import http from 'node:http'
 import { test, expect } from '@playwright/test'
-import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
+import { loadFixtures, newVariantContext, SCREENS, clickSettings } from './lib.mjs'
 import { startFixtureServer } from './fixture-server.mjs'
 
 const fx = loadFixtures()
@@ -92,7 +92,7 @@ async function showDsCard(page, base, port) {
   )
   await page.goto(`${base}/#/chat`)
   await page.locator('textarea').first().waitFor()
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   await page.getByRole('button', { name: 'Design system', exact: true }).first().click()
   const frame = page.frameLocator('iframe[title="Probe DS"]')
   await expect(frame.getByText('Specimen slide')).toBeVisible({
@@ -358,7 +358,7 @@ test('S3/S4: the built shell, deck studio, editor, present, .pptx export, DS set
     await page.route('**/api/deck-templates/501', (r) => r.fulfill({ json: { template: INSPECTOR_TPL } }))
     await page.goto(`${baseURL}/#/chat`)
     await page.locator('textarea').first().waitFor()
-    await page.locator('button[title="Settings"]').first().click()
+    await clickSettings(page)
     await page.getByRole('button', { name: 'Design system', exact: true }).first().click()
     const card = page.frameLocator('iframe[title="Probe DS"]')
     await expect(card.locator('#ds-probe')).toHaveAttribute('data-ran', '1', {

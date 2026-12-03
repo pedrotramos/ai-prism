@@ -1394,9 +1394,17 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
             {/* deck actions apply only to editable HTML decks — a legacy deck shows
                 just the close button + the "old format" notice below */}
             {isHtmlDeck && (
-              <StudioIconButton label={t('deckStudio.toolbar.present')} onClick={() => setPresenting(true)} disabled={!deck || !received}>
-                <Icon.Play size={16} aria-hidden />
-              </StudioIconButton>
+              <button
+                type="button"
+                onClick={() => setPresenting(true)}
+                disabled={!deck || !received}
+                data-studio-present
+                aria-label={t('deckStudio.toolbar.present')}
+                title={t('deckStudio.toolbar.presentTitle')}
+                className="shrink-0 min-h-8 max-md:min-h-11 min-w-8 max-md:min-w-11 inline-flex items-center justify-center gap-1.5 rounded-control font-semibold text-label px-2 text-muted hover:text-fg hover:bg-surface-3 transition-colors duration-fast disabled:text-disabled-text disabled:hover:bg-transparent"
+              >
+                <Icon.Slideshow size={16} aria-hidden /> <span className={focus ? 'max-sm:hidden' : 'max-ov:hidden'}>{t('deckStudio.toolbar.present')}</span>
+              </button>
             )}
           </>
         }

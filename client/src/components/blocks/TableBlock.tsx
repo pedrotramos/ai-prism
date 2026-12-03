@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { TableBlockData } from './blockData.ts'
 import BlockFrame from './BlockFrame.tsx'
+import TableExport from './TableExport.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 
@@ -43,6 +44,7 @@ export default function TableBlock({ block, embedded = false }: { block: TableBl
           </tbody>
         </table>
       </div>
+      <TableExport read={() => ({ headers: columns.map((c) => String(c ?? '')), rows: rows.map((r) => r.map((c) => (c == null ? '' : String(c)))) })} caption={title || undefined} />
       {hidden > 0 && (
         <button
           type="button"

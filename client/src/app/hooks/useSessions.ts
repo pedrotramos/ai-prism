@@ -21,6 +21,7 @@ interface ToolCall {
   args?: unknown
   status?: string
   elapsedMs?: number
+  startedAt?: number
   result?: unknown
   durationMs?: number
 }
@@ -98,6 +99,14 @@ export function isMissingConversation({ id, sessions = [], messages = [], error 
   }
   if (sessions.some((x) => String(x.id) === String(id))) return false
   return messages.length === 0
+}
+
+/**
+ * The list with a just-created chat in front (item 25: the entry shows up before the first token, under its
+ * provisional title). A chat already listed is left untouched, so a repeat never duplicates or reorders.
+ */
+export function withNewSession<T extends { id: Id }>(list: T[], row: T): T[] {
+  return list.some((x) => String(x.id) === String(row.id)) ? list : [row, ...list]
 }
 
 /**
