@@ -40,10 +40,12 @@ echo "databricks $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_DB_FAIL" ] && [[ " $* " == *" $FAKE_DB_FAIL "* ]]; then echo "fake failure: $*" >&2; exit 1; fi
 # FAKE_APP_GET_FAIL_AT=<n>: fail the nth \`apps get\`, used to exercise a missing
 # deployment-status response during the poll (the second \`apps get\` in this flow).
-if [ "$1 $2" = "apps get" ] && [ -n "$FAKE_APP_GET_FAIL_AT" ]; then
+# FAKE_APP_GET_MALFORMED_AT=<n>: return invalid JSON on the nth \`apps get\`.
+if [ "$1 $2" = "apps get" ] && { [ -n "$FAKE_APP_GET_FAIL_AT" ] || [ -n "$FAKE_APP_GET_MALFORMED_AT" ]; }; then
   gets=$(cat "$FAKE_LOG.gets" 2>/dev/null || echo 0)
   gets=$((gets + 1)); echo "$gets" > "$FAKE_LOG.gets"
   if [ "$gets" = "$FAKE_APP_GET_FAIL_AT" ]; then echo "fake apps get unavailable" >&2; exit 1; fi
+  if [ "$gets" = "$FAKE_APP_GET_MALFORMED_AT" ]; then echo '{invalid json'; exit 0; fi
 fi
 # FAKE_SUMMARY_MISMATCH=1: the CLI 1.28 workspace_id mismatch error on \`bundle summary\`.
 # FAKE_DEPLOY_BUSY=<n>: the first <n> \`apps get\` calls report a deployment IN_PROGRESS, and
@@ -238,6 +240,35 @@ for (const sh of SHELLS) {
     )
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
+  t('fails closed when deployment status JSON is malformed during the poll', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_APP_GET_MALFORMED_AT: '2', AI_PRISM_DEPLOY_POLL_SECS: '0' } })
+    assert.equal(
+      at(res.calls, 'databricks apps deploy'),
+      -1,
+      `apps deploy ran without parsing deployment status:\n${res.calls.join('\n')}`
+    )
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
+  t('uses the default 5-second poll interval for non-numeric input', () => {
+    const started = Date.now()
+    const res = sh.run(['DEV'], {
+      env: {
+        FAKE_DEPLOY_BUSY: '100000',
+        AI_PRISM_DEPLOY_POLL_SECS: 'not-a-number',
+        AI_PRISM_DEPLOY_WAIT_SECS: '1',
+      },
+      timeoutMs: 15_000,
+    })
+    const elapsedMs = Date.now() - started
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 1s/)
+    assert.ok(elapsedMs >= 4_500, `expected the default 5-second poll, elapsed ${elapsedMs}ms`)
+    assert.ok(elapsedMs < 12_000, `poll fallback took unexpectedly long: ${elapsedMs}ms`)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1)
   })
 
   t('gives up with a clear message when the deployment never clears', () => {
