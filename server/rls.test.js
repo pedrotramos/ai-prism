@@ -21,6 +21,7 @@ import pg from 'pg'
 
 import { loadMigrations, migrateDown, migrateUp } from './db/migrate.ts'
 import { APP_TABLES, applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
+import { writeRoutingPolicyTx } from './db/modelRouting.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -497,6 +498,24 @@ test('global admin tables: everyone reads; writes only with app.is_admin = on', 
     },
     { admin: true }
   )
+})
+
+test("app_settings 'model_routing' (routing T2): everyone reads it; a non-admin write is refused; an admin's write and its model_routing.update audit row commit together", { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  const tiers = { complex: 'm-big', balanced: 'm-mid', fast: 'm-small' }
+  const read = (c) => c.query(`SELECT value FROM app_settings WHERE key = 'model_routing'`).then((r) => r.rows[0]?.value)
+  assert.equal(await asApp(db, sp, B, read), undefined, 'an absent key: nothing seeded (it reads as shadow in the app)')
+  // a non-admin: refused by RLS, and the transaction (write + audit) leaves nothing behind
+  await assert.rejects(asApp(db, sp, B, (c) => writeRoutingPolicyTx(c, B, { mode: 'on', tiers })), isRlsViolation, 'a non-admin cannot set the routing policy')
+  assert.equal(await asApp(db, sp, B, read), undefined)
+  const audits = (c) => c.query(`SELECT action, details FROM admin_audit WHERE action = 'model_routing.update'`).then((r) => r.rows)
+  assert.equal((await asApp(db, sp, 'boss@test.invalid', audits, { admin: true })).length, 0, 'a refused write wrote no audit row')
+  await asApp(db, sp, 'boss@test.invalid', (c) => writeRoutingPolicyTx(c, 'boss@test.invalid', { mode: 'on', tiers }), { admin: true })
+  assert.deepEqual(await asApp(db, sp, B, read), { mode: 'on', tiers }, 'every user reads the admin value')
+  const rows = await asApp(db, sp, 'boss@test.invalid', audits, { admin: true })
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0].details, { mode: 'on', tiers })
+  assert.ok(!JSON.stringify(rows).includes('boss@test.invalid'), 'the actor is a hash, never the e-mail')
 })
 
 test('mixed tables: read own or global; write own (scope user) or global with the admin flag', { skip: SKIP }, async () => {
