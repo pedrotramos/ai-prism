@@ -66,3 +66,26 @@ test('writeRoutingPolicyTx: the upsert and ONE model_routing.update audit row on
   assert.deepEqual(JSON.parse(q[1]!.params[3] as string), { mode: 'on', tiers: FULL })
   assert.ok(!JSON.stringify(q).includes('ana@example.com'), 'the actor is a hash, never the e-mail')
 })
+
+test('an invalidated in-flight read cannot repopulate the old policy', async () => {
+  const oldP = { mode: 'off', tiers: FULL }
+  const newP = { mode: 'on', tiers: FULL }
+  let release!: (v: unknown) => void
+  let stored: unknown = oldP
+  let reads = 0
+  const s = createRoutingPolicyStore({ read: async () => (reads++ === 0 ? new Promise((r) => { release = r }) : stored), now: () => 1000 })
+  const inFlight = s.get('u@x', 't')
+  stored = newP
+  s.invalidate()
+  release(oldP)
+  assert.equal((await inFlight).mode, 'off', 'the in-flight caller still gets what it read')
+  assert.equal((await s.get('u@x', 't')).mode, 'on', 'but the cache does not keep it')
+})
+
+test('a stored policy with __proto__ / constructor keys is read as plain data', async () => {
+  const raw = JSON.parse('{"mode":"on","__proto__":{"mode":"off"},"constructor":{"x":1},"tiers":{"complex":"a","balanced":"b","fast":"c","__proto__":{"fast":"evil"}}}')
+  const s = createRoutingPolicyStore({ read: async () => raw })
+  const p = await s.get('u@x', 't')
+  assert.deepEqual(p, { mode: 'on', tiers: FULL })
+  assert.equal(({} as Record<string, unknown>).mode, undefined, 'Object.prototype untouched')
+})

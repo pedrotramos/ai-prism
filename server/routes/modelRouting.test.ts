@@ -7,7 +7,7 @@ import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import { authed } from './authed.ts'
-import registerModelRoutingRoutes from './modelRouting.ts'
+import registerModelRoutingRoutes, { readEnabledChatModels } from './modelRouting.ts'
 import registerModelRoutes from './models.ts'
 import { DEFAULT_ROUTING_POLICY } from '../modelRoutingPolicy.ts'
 import type { ModelRoutingPolicy } from '../modelRoutingPolicy.ts'
@@ -32,7 +32,7 @@ const fakeAdmin = (req: Request, res: Response, next: NextFunction) => {
   res.status(403).json({ error: 'admin_required', code: 'admin_required' })
 }
 
-async function serve(over: { policy?: ModelRoutingPolicy; env?: Record<string, string | undefined>; saveThrows?: boolean } = {}) {
+async function serve(over: { policy?: ModelRoutingPolicy; env?: Record<string, string | undefined>; saveThrows?: boolean; readEnabledThrows?: boolean } = {}) {
   const state = { policy: over.policy ?? { ...DEFAULT_ROUTING_POLICY, tiers: { ...DEFAULT_ROUTING_POLICY.tiers } } }
   const calls: string[] = []
   const store = {
@@ -46,7 +46,7 @@ async function serve(over: { policy?: ModelRoutingPolicy; env?: Record<string, s
   }
   const app = express()
   app.use(express.json())
-  registerModelRoutingRoutes(app, { auth: fakeAuth, requireAdmin: fakeAdmin, store, listEnabled: async () => CATALOG, env: over.env || {} } as unknown as Parameters<typeof registerModelRoutingRoutes>[1])
+  registerModelRoutingRoutes(app, { auth: fakeAuth, requireAdmin: fakeAdmin, store, listEnabled: async () => CATALOG, readEnabled: async () => { calls.push('readEnabled'); if (over.readEnabledThrows) throw new Error('catalog down'); return CATALOG }, env: over.env || {} } as unknown as Parameters<typeof registerModelRoutingRoutes>[1])
   registerModelRoutes(app, { auth: fakeAuth, requireAdmin: fakeAdmin, getUserModels: async () => CATALOG, getRoutingPolicy: async () => state.policy, env: over.env || {} } as unknown as Parameters<typeof registerModelRoutes>[1])
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
@@ -171,4 +171,37 @@ test('GET /api/models: a policy read that fails still answers the picker (routin
     assert.equal(j.routing.available, false)
     assert.equal(j.models.length, 3)
   } finally { await new Promise((r) => server.close(r)) }
+})
+
+test('PUT validates against the org-enabled catalog read directly, never the picker list (which falls back to the static catalog)', async () => {
+  const s = await serve()
+  try {
+    assert.equal((await s.call('PUT', URL, { mode: 'on', tiers: FULL })).status, 200)
+    assert.ok(s.calls.includes('readEnabled'))
+  } finally { await s.close() }
+})
+
+test('PUT fails closed: when the enabled catalog cannot be read it is 503 catalog_unavailable and nothing is written', async () => {
+  const s = await serve({ readEnabledThrows: true })
+  try {
+    const r = await s.call('PUT', URL, { mode: 'on', tiers: FULL })
+    assert.equal(r.status, 503)
+    assert.deepEqual(r.body, { error: 'catalog_unavailable', code: 'catalog_unavailable' })
+    assert.ok(!s.calls.some((c) => c.startsWith('save:') || c === 'invalidate'))
+  } finally { await s.close() }
+})
+
+test('readEnabledChatModels: a failed read of the overrides rejects (no static-catalog fallback)', async () => {
+  await assert.rejects(readEnabledChatModels('a@example.com', 't', async () => { throw new Error('db down') }), /db down/)
+})
+
+test('readEnabledChatModels: an admin-disabled curated model and any image model are not enabled chat ids', async () => {
+  const overrides = {
+    'databricks-claude-sonnet-5-5': { endpointId: 'databricks-claude-sonnet-5-5', enabled: true },
+    'databricks-claude-opus-5-5': { endpointId: 'databricks-claude-opus-5-5', enabled: false },
+  }
+  const ids = (await readEnabledChatModels('a@example.com', 't', async () => overrides)).map((m) => m.id)
+  assert.ok(ids.includes('databricks-claude-sonnet-5-5'))
+  assert.ok(!ids.includes('databricks-claude-opus-5-5'), 'disabled by the admin')
+  assert.ok(!ids.includes('databricks-claude-haiku-4-5'), 'defaultOn:false curated model is not enabled either')
 })

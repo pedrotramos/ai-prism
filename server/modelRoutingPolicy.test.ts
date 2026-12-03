@@ -69,6 +69,13 @@ test('validateRoutingPatch: tiers_incomplete only for mode on, after the models 
   assert.deepEqual(validateRoutingPatch({ mode: 'on', tiers: { complex: 'nope' } }, ENABLED), { error: 'unknown_model' }, 'the bad model is reported first')
 })
 
+test('validateRoutingPatch: JSON-parsed __proto__ / constructor keys are never copied', () => {
+  const body = JSON.parse('{"mode":"off","__proto__":{"mode":"on"},"constructor":{"prototype":{"x":1}},"tiers":{"__proto__":{"fast":"chat-small"},"constructor":"chat-big"}}')
+  const r = validateRoutingPatch(body, ENABLED) as { policy: ModelRoutingPolicy }
+  assert.deepEqual(r, { policy: { mode: 'off', tiers: { complex: null, balanced: null, fast: null } } })
+  assert.equal(({} as Record<string, unknown>).x, undefined)
+})
+
 test('validateRoutingPatch never trusts keys it does not own', () => {
   const r = validateRoutingPatch({ mode: 'off', tiers: { ...FULL, bogus: 'x' }, admin: true }, ENABLED) as { policy: ModelRoutingPolicy }
   assert.deepEqual(Object.keys(r.policy).sort(), ['mode', 'tiers'])
