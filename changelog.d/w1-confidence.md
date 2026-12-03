@@ -10,5 +10,6 @@
 
 - **Caixa de confiança alinhada.** Ícone, título e barrinhas ficam na mesma linha e no mesmo eixo vertical, também com
   título longo que quebra em duas linhas (as regras de `.prose-chat h4` e `p` sobrescreviam as do cartão).
-- **Rótulo da caixa de confiança no idioma da resposta.** Uma resposta em português mostrava "Confidence: low." quando a
-  interface estava em inglês; agora o cartão segue o idioma da resposta ("Confiança: baixa.", "Confianza: baja.").
+- **Título da caixa de confiança com dois pontos em todos os idiomas.** Em português e espanhol o título saía sem o
+  "Confiança {nível}." com dois pontos que o inglês já tinha; agora é "Confiança: baixa." / "Confianza: baja." / "Confidence: low.",
+  sempre no idioma da interface (como o popover).

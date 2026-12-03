@@ -132,7 +132,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await c.query(`INSERT INTO chat_sessions (id, user_email, title, model) VALUES (910001, 'o@x.invalid', 't', 'm')`)
     await c.query(`INSERT INTO shares (token, mode, kind, session_id, title, created_by, expires_at, snapshot) VALUES ('NEVERTOKEN000000000000', 'snapshot', 'chat', 910001, 't', 'o@x.invalid', NULL, '{"v":1,"messages":[],"artifacts":[],"images":[]}'::jsonb)`)
     const d = await migrateDown(c, { to: PREV(), log: quiet })
-    assert.deepEqual(d.reverted, [31])
+    assert.deepEqual(d.reverted, ABOVE(PREV()).reverse(), 'every migration above the previous one, newest first (a later one rides along)')
     assert.deepEqual(await level(c), before, 'down: the schema as it was without 0031')
     const row = (await c.query(`SELECT expires_at > now() AS future FROM shares WHERE token = 'NEVERTOKEN000000000000'`)).rows[0]
     assert.equal(row.future, true, 'the NULL row got a finite, future expiry')
@@ -142,7 +142,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
     await c.query('COMMIT')
     assert.deepEqual(await level(c), before)
     const u = await migrateUp(c, { log: quiet })
-    assert.deepEqual(u.applied, [31])
+    assert.deepEqual(u.applied, ABOVE(PREV()))
     assert.deepEqual(await level(c), up, 'up again: the identity')
   } finally {
     await c.end().catch(() => {})
