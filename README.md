@@ -491,6 +491,10 @@ conventions, and QA. By taking part, you agree to the [Code of Conduct](CODE_OF_
 vulnerabilities privately. See the [security policy](SECURITY.md). The change history is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Credits
+
+Thanks to [jcsn13](https://github.com/jcsn13) for the improvement ideas contributed to AI Prism. See **[CONTRIBUTORS.md](CONTRIBUTORS.md)** for the full list.
+
 ## License
 
 Distributed under the **[Apache 2.0](LICENSE)** license.
