@@ -37,6 +37,17 @@ async function open(browser, variant, server, { collapsed = false } = {}) {
   return { ctx, page, errors }
 }
 const popover = (page) => page.getByTestId('tour-popover')
+
+/**
+ * Runs `action` (a navigation) and resolves once the app has read /api/tour and had two frames to react to it: the point at which
+ * "no tour appeared" means something. No fixed wait.
+ */
+async function afterTourRead(page, action) {
+  const read = page.waitForResponse((r) => r.url().endsWith('/api/tour') && r.request().method() === 'GET')
+  await action()
+  await read
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+}
 const title = (page) => popover(page).getByRole('heading')
 
 for (const theme of ['light', 'dark']) {
@@ -112,14 +123,11 @@ test('skipping mid-way stores skipped; a reload and a second browser never repla
   await expect(popover(a.page)).toHaveCount(0)
   expect(server.state).toEqual({ status: 'skipped', step: 2 })
 
-  await a.page.reload()
-  await a.page.locator('textarea').first().waitFor()
-  await a.page.waitForTimeout(800)
+  await afterTourRead(a.page, () => a.page.reload())
   await expect(popover(a.page)).toHaveCount(0)
 
   const b = await open(browser, { theme: 'dark', mobile: false }, server) // "another browser", same user
-  await SCREENS.welcome(b.page, baseURL, ids)
-  await b.page.waitForTimeout(800)
+  await afterTourRead(b.page, () => SCREENS.welcome(b.page, baseURL, ids))
   await expect(popover(b.page)).toHaveCount(0)
   expect(server.puts).toHaveLength(1) // nothing but the one skip was ever written
   await a.ctx.close()
@@ -143,8 +151,7 @@ test('Esc leaves the tour mid-way (stored as skipped) and focus returns to the p
 test('a user who already finished it does not get it again; a failed read never starts it', async ({ browser, baseURL }) => {
   for (const server of [fakeTour({ status: 'completed', step: 5 }), fakeTour({ status: 'not_started', step: 0 }, { failRead: true })]) {
     const { ctx, page } = await open(browser, { theme: 'light', mobile: false }, server)
-    await SCREENS.welcome(page, baseURL, ids)
-    await page.waitForTimeout(800)
+    await afterTourRead(page, () => SCREENS.welcome(page, baseURL, ids))
     await expect(popover(page)).toHaveCount(0)
     await ctx.close()
   }
@@ -154,8 +161,7 @@ for (const theme of ['light', 'dark']) {
   test(`Settings (${theme}): Redo tour starts it now, Skip tour marks it skipped and you can change your mind`, async ({ browser, baseURL }, info) => {
     const server = fakeTour({ status: 'skipped', step: 3 })
     const { ctx, page, errors } = await open(browser, { theme, mobile: false }, server)
-    await SCREENS.welcome(page, baseURL, ids)
-    await page.waitForTimeout(500)
+    await afterTourRead(page, () => SCREENS.welcome(page, baseURL, ids))
     await expect(popover(page)).toHaveCount(0)
 
     await sidebar(page).locator('[data-user-menu-trigger]').click()
@@ -171,7 +177,8 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0) // Settings closes, the tour runs over the app
     await expect(popover(page)).toBeVisible()
     await expect(page.getByTestId('tour-progress')).toContainText('Step 1 of')
-    expect(server.puts[0]).toEqual({ status: 'not_started', step: 0 })
+    expect(server.puts[0]).toMatchObject({ status: 'not_started', step: 0 })
+    expect(Number.isSafeInteger(server.puts[0].seq)).toBe(true) // the click order the server uses to ignore a stale write
 
     // leaving it again, then Settings reads skipped; regretting is one more click
     await page.getByTestId('tour-skip').click()
@@ -200,9 +207,10 @@ test('Settings: Skip tour on a tour that never got to start stores skipped; Redo
     css.textContent = '[data-tour]:not([data-tour="account"]){visibility:hidden !important}'
     document.addEventListener('DOMContentLoaded', () => document.head.appendChild(css))
   })
-  await page.goto(`${baseURL}/#/chat`)
+  await page.clock.install() // the tour waits up to 4 s for the page; the test moves that clock instead of sleeping
+  await afterTourRead(page, () => page.goto(`${baseURL}/#/chat`))
   await sidebar(page).locator('[data-user-menu-trigger]').waitFor()
-  await page.waitForTimeout(4600) // past the 4 s the tour waits for the page
+  await page.clock.runFor(4700)
   await expect(popover(page)).toHaveCount(0)
   expect(server.puts).toHaveLength(0)
 

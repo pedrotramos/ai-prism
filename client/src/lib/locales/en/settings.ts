@@ -400,6 +400,7 @@ export default {
   'tour.share.body': "Send a chat to colleagues so they can read it or work on it with you, with the access you choose.",
   'tour.account.title': "Settings and preferences",
   'tour.account.body': "Open this menu for Settings, theme and language. You can redo this tour from Settings, in Preferences.",
+  'tour.saveFailed': "Couldn't save your tour choice. Try again in Settings.",
   'tour.settings.title': "Product tour",
   'tour.settings.hint': "A short walk through the main areas of AI Prism. It also runs by itself the first time you sign in.",
   'tour.settings.redo': "Redo tour",

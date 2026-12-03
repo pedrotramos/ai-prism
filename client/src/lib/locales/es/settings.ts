@@ -403,6 +403,7 @@ const catalog: Record<keyof typeof en, string> = {
   'tour.share.body': "Envía un chat a tus colegas para que lo lean o trabajen contigo, con el acceso que elijas.",
   'tour.account.title': "Configuración y preferencias",
   'tour.account.body': "Abre este menú para ver la Configuración, el tema y el idioma. Puedes rehacer este tour en Configuración, en Preferencias.",
+  'tour.saveFailed': "No pude guardar tu elección del tour. Inténtalo de nuevo en Configuración.",
   'tour.settings.title': "Tour del producto",
   'tour.settings.hint': "Un recorrido corto por las áreas principales de AI Prism. También se ejecuta solo la primera vez que entras.",
   'tour.settings.redo': "Rehacer tour",

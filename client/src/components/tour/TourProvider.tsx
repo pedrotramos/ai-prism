@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import ProductTour from './ProductTour.tsx'
-import { TOUR_STEPS, findAnchor, loadTourState, nextIndex, resolveTourSteps, saveTourState, shouldAutoStart } from '../../lib/tour.ts'
+import { useT } from '../../lib/i18n.tsx'
+import { TOUR_STEPS, findAnchor, loadTourState, nextIndex, nextSeq, resolveTourSteps, saveTourState, shouldAutoStart } from '../../lib/tour.ts'
 import type { TourState, TourStatus, TourStep } from '../../lib/tour.ts'
 
 // Owns the product tour: reads the caller's state once (GET /api/tour), starts the tour by itself on a first visit
@@ -34,7 +35,15 @@ interface Run {
   index: number
 }
 
-export function TourProvider({ children, beforeStart }: { children: ReactNode; beforeStart?: () => void }) {
+export function TourProvider({ children, beforeStart, notifyError }: { children: ReactNode; beforeStart?: () => void; notifyError?: (message: string) => void }) {
+  const t = useT()
+  const notifyRef = useRef(notifyError)
+  notifyRef.current = notifyError
+  // the last row the server confirmed (read or write answer): what Settings shows when a save fails
+  const confirmed = useRef<TourState | null>(null)
+  // every write leaves in click order, one at a time, so a slow one can never land after a later one
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const latestSeq = useRef(0)
   const [state, setState] = useState<TourState | null>(null)
   const [run, setRun] = useState<Run | null>(null)
   const runRef = useRef<Run | null>(null)
@@ -63,15 +72,31 @@ export function TourProvider({ children, beforeStart }: { children: ReactNode; b
     if (!tryStart()) waiting.current = setInterval(tryStart, POLL_MS)
   }, [])
 
-  const persist = useCallback((status: TourStatus, stepIndex: number) => {
-    setState({ status, step: stepIndex })
-    void saveTourState(status, stepIndex)
-  }, [])
+  const persist = useCallback(
+    (status: TourStatus, stepIndex: number) => {
+      const seq = nextSeq()
+      latestSeq.current = seq
+      setState({ status, step: stepIndex })
+      chain.current = chain.current.then(async () => {
+        // one retry (same seq, so a first attempt that did land is not an issue)
+        const saved = (await saveTourState(status, stepIndex, seq)) ?? (await saveTourState(status, stepIndex, seq))
+        if (saved) confirmed.current = saved
+        if (seq !== latestSeq.current) return // a later choice is in the queue; it decides what is shown
+        if (saved) setState(saved)
+        else {
+          setState(confirmed.current) // the server never heard it: Settings shows what is really stored
+          notifyRef.current?.(t('tour.saveFailed'))
+        }
+      })
+    },
+    [t]
+  )
 
   useEffect(() => {
     let alive = true
     void loadTourState().then((s) => {
       if (!alive) return
+      confirmed.current = s
       setState(s)
       if (shouldAutoStart(s)) begin(AUTO_START_MIN_STEPS, WAIT_FOR_PAGE_MS)
     })

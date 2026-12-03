@@ -8,6 +8,9 @@
   gravam o estado no servidor por usuário (`not_started`, `skipped`, `completed` e o passo), então outro
   navegador ou outro dispositivo não repete o tour. Em Configurações, Preferências, há "Refazer tour"
   (começa na hora) e "Pular tour". Textos em português, inglês e espanhol.
+- **O tour avisa quando não consegue salvar a escolha** (tenta uma segunda vez e mostra um aviso), e as escolhas
+  saem na ordem dos cliques: um "Refazer tour" que chega atrasado não desfaz um "Pular tour" posterior (o servidor
+  ignora uma gravação mais antiga que a guardada).
 - **`GET` e `PUT /api/tour`**: lê e grava o estado do tour do próprio usuário (sem linha, lê
   `not_started`).
 

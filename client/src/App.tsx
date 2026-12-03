@@ -75,7 +75,7 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   }
 
   return (
-    <TourProvider beforeStart={cfg.closeSettings}>
+    <TourProvider beforeStart={cfg.closeSettings} notifyError={(message) => pushToast({ message, tone: 'error' })}>
       <Shell
         s={s}
         cfg={cfg}

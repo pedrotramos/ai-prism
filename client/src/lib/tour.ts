@@ -68,9 +68,17 @@ export async function loadTourState(): Promise<TourState | null> {
   }
 }
 
-export async function saveTourState(status: TourStatus, stepIndex = 0): Promise<TourState | null> {
+let lastSeq = 0
+/** The order of the user's choices: the clock at click time, strictly increasing within this tab. The server ignores an older one. */
+export function nextSeq(): number {
+  lastSeq = Math.max(lastSeq + 1, Date.now())
+  return lastSeq
+}
+
+/** The row as the server holds it after the write, or null when the write failed (a stale write answers with what is stored). */
+export async function saveTourState(status: TourStatus, stepIndex = 0, seq: number = nextSeq()): Promise<TourState | null> {
   try {
-    return parseTourState(await putJSON('/api/tour', { status, step: stepIndex }))
+    return parseTourState(await putJSON('/api/tour', { status, step: stepIndex, seq }))
   } catch {
     return null
   }
