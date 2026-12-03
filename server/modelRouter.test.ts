@@ -285,3 +285,16 @@ test('an empty message is skipped with no fetch', async () => {
   assert.deepEqual(await startModelRoute('t', input({ message: '   ' })).answer, { status: 'skipped', answer: null })
   assert.equal(calls.length, 0)
 })
+
+// ------------------------------------------------------------------ telemetry
+
+test('modelRouterEvent carries decision metadata only, never message text', () => {
+  const d = decideRoute(base({ answer: ans('complex', 0.8, 'high', 0.7) }))
+  const e = mr.modelRouterEvent({ mode: 'on', route: 'chat', status: 'ok', ms: 140, answer: ans('complex', 0.8, 'high', 0.7), decision: d, applied: true, explicitModel: false })
+  assert.deepEqual(Object.keys(e).sort(), ['applied', 'explicit_model', 'floors', 'mode', 'ms', 'questions', 'reasoning', 'reasoning_confidence', 'route', 'source', 'status', 'tier', 'tier_confidence', 'tier_probabilities'])
+  assert.equal(e.tier, 'complex')
+  assert.equal(e.questions, 'r1')
+  const skipped = mr.modelRouterEvent({ mode: 'shadow', route: 'regenerate', status: 'timeout', ms: null, answer: null, decision: null, applied: false, explicitModel: true })
+  assert.deepEqual([skipped.tier, skipped.ms, skipped.tier_confidence], ['', -1, -1])
+  assert.doesNotThrow(() => mr.emitModelRouterEvent(e))
+})
