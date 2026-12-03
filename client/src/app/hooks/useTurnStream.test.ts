@@ -59,7 +59,24 @@ test('a tool call inserts its inline marker and a running chip, then the result 
   x.h({ type: 'tool_call', id: 't1', name: 'genie', label: 'Genie', args: {} })
   x.h({ type: 'tool_result', id: 't1', status: 'ok', result: '3 rows', durationMs: 40 })
   assert.equal(x.msg.content, 'Looking.\n\n{{toolcall:t1}}\n\n')
-  assert.deepEqual(x.msg.toolCalls, [{ id: 't1', name: 'genie', label: 'Genie', args: {}, status: 'ok', result: '3 rows', durationMs: 40 }])
+  assert.deepEqual(x.msg.toolCalls, [{ id: 't1', name: 'genie', label: 'Genie', args: {}, status: 'ok', result: '3 rows', durationMs: 40, startedAt: x.msg.toolCalls![0].startedAt }])
+  assert.equal(typeof x.msg.toolCalls![0].startedAt, 'number')
+})
+
+test('a running tool call is stamped with the client clock; a server ping does not move it', () => {
+  const realNow = Date.now
+  try {
+    Date.now = () => 50_000
+    const x = harness()
+    x.h({ type: 'tool_call', id: 't1', name: 'genie', label: 'Genie', args: {} })
+    assert.equal(x.msg.toolCalls![0].startedAt, 50_000)
+    Date.now = () => 57_000
+    x.h({ type: 'tool_progress', id: 't1', elapsedMs: 7000 })
+    assert.equal(x.msg.toolCalls![0].startedAt, 50_000)
+    assert.equal(x.msg.toolCalls![0].elapsedMs, 7000)
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('an error event is reported, appended inline and remembered for the failure check', () => {
