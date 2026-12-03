@@ -294,6 +294,7 @@ interface StatementJson {
 }
 
 const TTL_MS = 15 * 60 * 1000
+const CANCEL_TIMEOUT_MS = 15_000
 const PERMISSION_RE = /permission|not authorized|unauthori[sz]ed|does not have|insufficient|access denied|denied/i
 
 /** The byte cap: 1 GiB by default and as a ceiling; GENIE_EXPORT_MAX_BYTES can only lower it. */
@@ -351,7 +352,7 @@ export function createExportService(deps: ExportServiceDeps = {}) {
 
   async function cancelStatement(e: Entry): Promise<void> {
     try {
-      await ws(e.token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/cancel`, { method: 'POST', body: '{}' })
+      await ws(e.token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/cancel`, { method: 'POST', body: '{}' }, AbortSignal.timeout(CANCEL_TIMEOUT_MS))
     } catch {
       /* best effort: the statement also times out on its own */
     }
@@ -377,9 +378,14 @@ export function createExportService(deps: ExportServiceDeps = {}) {
   }
 
   async function prepare(e: Entry, first: StatementJson) {
+    let deadlineSignal: AbortSignal | null = null
     try {
       let j = first
       const deadline = e.startedAt + prepareDeadlineMs
+      // ONE signal for the whole preparation, handed to every fetch (the poll and the reading of its body): a workspace that stops answering
+      // is cut at the deadline, not only checked for it between polls
+      deadlineSignal = AbortSignal.timeout(Math.max(1, deadline - now()))
+      const signal = AbortSignal.any([e.ac.signal, deadlineSignal])
       for (;;) {
         const state = j.status?.state
         if (e.cancelled) return
@@ -399,7 +405,7 @@ export function createExportService(deps: ExportServiceDeps = {}) {
         }
         await new Promise((r) => setTimeout(r, pollMs))
         if (e.cancelled) return
-        const r = await ws(e.token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}`, {}, e.ac.signal)
+        const r = await ws(e.token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}`, {}, signal)
         const body = (await r.json().catch(() => ({}))) as StatementJson
         if (!r.ok) {
           e.state = 'failed'
@@ -411,9 +417,11 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       }
     } catch {
       if (!e.cancelled && e.state === 'running') {
+        const late = deadlineSignal?.aborted === true
         e.state = 'failed'
-        e.error = 'failed'
+        e.error = late ? 'timeout' : 'failed'
         e.endedAt = now()
+        if (late) await cancelStatement(e)
       }
     } finally {
       // the token is only needed while preparing and for a cancel; the file request brings its own
@@ -450,12 +458,15 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       let r: globalThis.Response
       let j: StatementJson
       try {
+        // bounded by the same deadline. If the workspace never answers we do not know the statement id, so there is nothing to cancel here:
+        // the warehouse's own statement timeout ends it
+        const startSignal = AbortSignal.timeout(prepareDeadlineMs)
         try {
-          r = await ws(token, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) })
+          r = await ws(token, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) }, startSignal)
+          j = (await r.json().catch(() => ({}))) as StatementJson
         } catch {
-          throw new GenieExportError('failed', 502)
+          throw startSignal.aborted ? new GenieExportError('timeout', 504) : new GenieExportError('failed', 502)
         }
-        j = (await r.json().catch(() => ({}))) as StatementJson
       } finally {
         starting.set(email, (starting.get(email) || 1) - 1)
       }
