@@ -20,15 +20,22 @@ test('resolveTurnImageModel: a body.imageModel the admin disabled is replaced by
   assert.equal(await resolveTurnImageModel(req, DEFAULT_IMAGE_MODEL, deps), IMG[1], 'a disabled default is not used either')
 })
 
-test('resolveTurnImageChoice: an explicit disabled/unknown imageModel falls back AND reports who replaced whom (display names)', async () => {
+test('resolveTurnImageChoice: an explicit disabled catalog model falls back AND reports who replaced whom (display names)', async () => {
+  const deps = { listOverrides: async () => overridesWith(IMG[1]!), getSaved: async () => null }
+  const curated = await resolveTurnImageChoice(req, DEFAULT_IMAGE_MODEL, deps)
+  assert.equal(curated.model, IMG[1])
+  assert.equal(curated.fallback!.requestedId, DEFAULT_IMAGE_MODEL)
+  assert.equal(curated.fallback!.requestedName, 'Nano Banana 2', 'a curated model shows its label')
+  assert.equal(curated.fallback!.usedId, IMG[1])
+  assert.ok(curated.fallback!.usedName && curated.fallback!.usedName !== IMG[1], 'the used model is shown by its display name, not its id')
+})
+
+test('resolveTurnImageChoice: an id that is not in the catalog falls back but is never echoed (generic name)', async () => {
   const deps = { listOverrides: async () => overridesWith(IMG[1]!), getSaved: async () => null }
   const unknown = await resolveTurnImageChoice(req, 'disabled-image-endpoint', deps)
   assert.equal(unknown.model, IMG[1])
-  assert.deepEqual(unknown.fallback, { requestedId: 'disabled-image-endpoint', requestedName: 'Disabled Image Endpoint', usedId: IMG[1], usedName: unknown.fallback!.usedName })
-  assert.ok(unknown.fallback!.usedName && unknown.fallback!.usedName !== IMG[1], 'the used model is shown by its display name, not its id')
-  const curated = await resolveTurnImageChoice(req, DEFAULT_IMAGE_MODEL, deps)
-  assert.equal(curated.model, IMG[1])
-  assert.equal(curated.fallback!.requestedName, 'Nano Banana 2', 'a curated model shows its label')
+  assert.equal(unknown.fallback!.requestedId, null)
+  assert.equal(unknown.fallback!.requestedName, null)
 })
 
 test('resolveTurnImageChoice: no notice when the choice is valid, absent, or nothing can be used', async () => {
@@ -44,6 +51,11 @@ test('resolveTurnImageChoice: no notice when the choice is valid, absent, or not
 
 test('applyImageFallbackNotice: emits a notice event and appends a short localized line (pt/en/es), nothing without a fallback', () => {
   const fb = { requestedId: 'x', requestedName: 'Old Model', usedId: 'y', usedName: 'New Model' }
+  const generic: Record<string, string> = {
+    pt: 'ℹ️ O modelo de imagem solicitado não está mais disponível; usei New Model.',
+    en: 'ℹ️ The requested image model is no longer available; I used New Model.',
+    es: 'ℹ️ El modelo de imagen solicitado ya no está disponible; usé New Model.',
+  }
   const want: Record<string, string> = {
     pt: 'ℹ️ O modelo de imagem Old Model não está mais disponível; usei New Model.',
     en: 'ℹ️ The image model Old Model is no longer available; I used New Model.',
@@ -54,6 +66,9 @@ test('applyImageFallbackNotice: emits a notice event and appends a short localiz
     const out = applyImageFallbackNotice(fb, 'Aqui está.', (e: any) => sent.push(e), lang)
     assert.equal(out, `Aqui está.\n\n${want[lang]}`, lang)
     assert.deepEqual(sent, [{ type: 'notice', code: 'image_model_fallback', message: want[lang], requested: { id: 'x', name: 'Old Model' }, used: { id: 'y', name: 'New Model' } }], lang)
+  }
+  for (const lang of ['pt', 'en', 'es']) {
+    assert.equal(applyImageFallbackNotice({ ...fb, requestedId: null, requestedName: null }, '', () => {}, lang), generic[lang], `${lang}: unknown id → generic line`)
   }
   const sent: any[] = []
   assert.equal(applyImageFallbackNotice(null, 'texto', (e: any) => sent.push(e), 'en'), 'texto')

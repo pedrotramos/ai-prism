@@ -89,33 +89,54 @@ const messages = async (sid: string): Promise<Loose[]> => ((await (await fetch(`
 const lastAssistant = async (sid: string) => [...(await messages(sid))].reverse().find((m) => m.role === 'assistant')!
 const textOf = (c: Loose) => (typeof c === 'string' ? c : (c || []).map((p: Loose) => p?.text || '').join(''))
 const lastUser = (body: Loose) => textOf([...(body?.messages || [])].reverse().find((x: Loose) => x.role === 'user')?.content)
-const roundsFor = (marker: string) => gw.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(marker))
-const toolNames = (marker: string): string[] => (roundsFor(marker)[0]?.body?.tools || []).map((t: Loose) => t.function?.name)
 const notices = (events: Loose[]) => events.filter((e: Loose) => e.type === 'notice')
 
-/** the same image turn on the three routes: [name, run(imageModel) -> { events, marker }] */
-async function viaEachRoute(imageModel: string | undefined) {
-  const out: Array<{ route: string; events: Loose[]; marker: string; sid: string }> = []
-  const mk = () => `m${randomUUID().slice(0, 8)}`
+const roundsSince = (marker: string, from: number) => gw.requests.slice(from).filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(marker))
+
+type RouteRun = { route: string; events: Loose[]; tools: string[]; answer: Loose }
+/**
+ * The same image turn on the three routes, each with its OWN session and marker, and each route's tools and persisted
+ * answer captured right after that route (before the next one starts).
+ */
+async function viaEachRoute(imageModel: unknown): Promise<RouteRun[]> {
+  const mk = () => `m${randomUUID().slice(0, 10)}`
+  const out: RouteRun[] = []
+  const capture = async (route: string, marker: string, from: number, sid: string, events: Loose[]) => {
+    const round = roundsSince(marker, from)[0]
+    assert.ok(round, `${route}: the turn reached the gateway`)
+    out.push({ route, events, tools: (round.body.tools || []).map((t: Loose) => t.function?.name), answer: await lastAssistant(sid) })
+  }
   // chat
-  let marker = mk()
-  const first = await chat({ prompt: IMAGE_PROMPT(marker), imageModel })
-  assert.equal(first.status, 200, JSON.stringify(first.body))
-  const sid = String(first.events.find((e: Loose) => e.type === 'meta').sessionId)
-  out.push({ route: 'chat', events: first.events, marker, sid })
-  // regenerate (the user prompt is the last one, so the marker is the same)
-  const a = await lastAssistant(sid)
-  const before = gw.requests.length
-  const regen = await postTurn(`/api/sessions/${sid}/messages/${a.id}/regenerate`, { imageModel })
-  assert.equal(regen.status, 200, JSON.stringify(regen.body))
-  out.push({ route: 'regenerate', events: regen.events, marker: `${marker}`, sid })
-  // continue: an unanswered user message
-  marker = mk()
-  await query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', $2)`, [sid, IMAGE_PROMPT(marker)])
-  const cont = await postTurn(`/api/sessions/${sid}/continue`, { imageModel })
-  assert.equal(cont.status, 200, JSON.stringify(cont.body))
-  out.push({ route: 'continue', events: cont.events, marker, sid })
-  void before
+  {
+    const marker = mk()
+    const from = gw.requests.length
+    const r = await chat({ prompt: IMAGE_PROMPT(marker), imageModel })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    await capture('chat', marker, from, String(r.events.find((e: Loose) => e.type === 'meta').sessionId), r.events)
+  }
+  // regenerate: its own session, answered once by chat (no imageModel) and then regenerated with the explicit one
+  {
+    const marker = mk()
+    const first = await chat({ prompt: IMAGE_PROMPT(marker) })
+    assert.equal(first.status, 200, JSON.stringify(first.body))
+    const sid = String(first.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const a = await lastAssistant(sid)
+    const from = gw.requests.length
+    const r = await postTurn(`/api/sessions/${sid}/messages/${a.id}/regenerate`, { imageModel })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    await capture('regenerate', marker, from, sid, r.events)
+  }
+  // continue: an unanswered user message in its own session
+  {
+    const marker = mk()
+    const seed = await chat({ prompt: `ok ${marker}-seed` })
+    const sid = String(seed.events.find((e: Loose) => e.type === 'meta').sessionId)
+    await query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', $2)`, [sid, IMAGE_PROMPT(marker)])
+    const from = gw.requests.length
+    const r = await postTurn(`/api/sessions/${sid}/continue`, { imageModel })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    await capture('continue', marker, from, sid, r.events)
+  }
   return out
 }
 
@@ -142,32 +163,61 @@ describe('image model guard, per turn route', { skip: SKIP }, () => {
   test('an enabled explicit imageModel: the tool is offered on chat, regenerate and continue, and there is no notice', async () => {
     enabledNow = overridesWith(ENABLED, OTHER)
     for (const r of await viaEachRoute(OTHER)) {
-      assert.ok(toolNames(r.marker).includes('generate_image'), `${r.route}: generate_image offered`)
+      assert.ok(r.tools.includes('generate_image'), `${r.route}: generate_image offered`)
       assert.deepEqual(notices(r.events), [], `${r.route}: no notice`)
+      assert.ok(!String(r.answer.content).includes('ℹ️'), `${r.route}: nothing appended to the answer`)
     }
   })
 
-  test('a disabled/unknown explicit imageModel: the tool is still offered (fallback) and a notice event + the same line in the answer say so, on all three routes', async () => {
-    enabledNow = overridesWith(ENABLED)
-    for (const r of await viaEachRoute('stale-picker-image-endpoint')) {
-      assert.ok(toolNames(r.marker).includes('generate_image'), `${r.route}: generate_image offered`)
+  test('a disabled (known) explicit imageModel: tool offered with the fallback, notice event + the same line in each route\'s own persisted answer', async () => {
+    enabledNow = { [ENABLED]: { endpointId: ENABLED, enabled: true, sortOrder: 0 }, [OTHER]: { endpointId: OTHER, enabled: false } }
+    const runs = await viaEachRoute(OTHER)
+    assert.deepEqual(runs.map((r) => r.route), ['chat', 'regenerate', 'continue'])
+    for (const r of runs) {
+      assert.ok(r.tools.includes('generate_image'), `${r.route}: generate_image offered`)
       const n = notices(r.events)
       assert.equal(n.length, 1, `${r.route}: exactly one notice`)
       assert.equal(n[0].code, 'image_model_fallback')
-      assert.deepEqual(n[0].requested, { id: 'stale-picker-image-endpoint', name: 'Stale Picker Image Endpoint' })
+      assert.equal(n[0].requested.id, OTHER)
+      assert.match(n[0].requested.name, /\S/)
       assert.equal(n[0].used.id, ENABLED)
       assert.equal(n[0].used.name, 'Nano Banana 2')
-      assert.match(n[0].message, /Nano Banana 2/)
-      assert.match(n[0].message, /Stale Picker Image Endpoint/)
-      const saved = await lastAssistant(r.sid)
-      assert.ok(String(saved.content).includes(n[0].message), `${r.route}: the notice is persisted in the answer`)
+      assert.ok(String(r.answer.content).includes(n[0].message), `${r.route}: the notice is persisted in this route's own answer`)
+    }
+  })
+
+  test('an unknown explicit imageModel: fallback with a generic notice that never echoes the id, on all three routes', async () => {
+    enabledNow = overridesWith(ENABLED)
+    const hostile = 'old\n\n[click](https://attacker.example)'
+    for (const r of await viaEachRoute(hostile)) {
+      assert.ok(r.tools.includes('generate_image'), `${r.route}: generate_image offered`)
+      const n = notices(r.events)
+      assert.equal(n.length, 1, `${r.route}: exactly one notice`)
+      assert.equal(n[0].requested.id, null)
+      assert.doesNotMatch(JSON.stringify(n[0]), /attacker|click/)
+      const content = String(r.answer.content)
+      assert.ok(content.includes(n[0].message), `${r.route}: persisted`)
+      assert.doesNotMatch(content, /attacker|\]\(|click/, `${r.route}: no untrusted text in the persisted answer`)
+      assert.equal(content.split('\n\n').at(-1), n[0].message, `${r.route}: the notice is the last paragraph`)
+    }
+  })
+
+  test('a non-string imageModel (object, number, array) completes the turn on all three routes: fallback tool, no notice, no crash', async () => {
+    enabledNow = overridesWith(ENABLED)
+    for (const bad of [{ id: 'x' }, 42, ['a', 'b']]) {
+      for (const r of await viaEachRoute(bad)) {
+        assert.ok(r.tools.includes('generate_image'), `${r.route} ${JSON.stringify(bad)}: generate_image offered`)
+        assert.deepEqual(notices(r.events), [], `${r.route}: treated as absent, no notice`)
+        assert.ok(!r.events.some((e: Loose) => e.type === 'error'), `${r.route}: no error event`)
+        assert.ok(r.answer?.content, `${r.route}: answered`)
+      }
     }
   })
 
   test('no enabled image model: the tool is omitted and there is no notice, on all three routes', async () => {
     enabledNow = { [ENABLED]: { endpointId: ENABLED, enabled: false }, [OTHER]: { endpointId: OTHER, enabled: false } }
     for (const r of await viaEachRoute('stale-picker-image-endpoint')) {
-      assert.ok(!toolNames(r.marker).includes('generate_image'), `${r.route}: generate_image omitted`)
+      assert.ok(!r.tools.includes('generate_image'), `${r.route}: generate_image omitted`)
       assert.deepEqual(notices(r.events), [], `${r.route}: no notice`)
     }
   })
