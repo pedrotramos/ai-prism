@@ -228,7 +228,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0025_TABLES], ['uc_skill_releases'])
   assert.deepEqual([...rls.RLS_0027_TABLES], ['shares', 'share_recipients'])
   assert.deepEqual([...rls.RLS_0028_TABLES], ['user_skill_prefs'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES]
+  assert.deepEqual([...rls.RLS_0034_TABLES], ['user_tour'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0034_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -271,6 +272,11 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   for (const t of rls.RLS_0028_TABLES) {
     assert.ok(up28.includes(`ai_prism.${t}`), `0028 up creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up28), `0028 up forces RLS on ${t}`)
+  }
+  const up34 = fs.readFileSync(path.join(MIGRATIONS, '0034_user_tour.up.sql'), 'utf8')
+  for (const t of rls.RLS_0034_TABLES) {
+    assert.ok(up34.includes(`ai_prism.${t}`), `0034 up creates ${t}`)
+    assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up34), `0034 up forces RLS on ${t}`)
   }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
