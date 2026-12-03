@@ -237,6 +237,7 @@ test('update_deck: rebuilds only the listed slides, copies the rest, stages a ne
   assert.equal(b.audience, 'Board')
   assert.deepEqual(b.slides.map((s: Loose) => s.replace(/<[^>]+>/g, '')), ['A', 'B2', 'C', 'D'])
   assert.deepEqual(source.slides, ['<section>A</section>', '<section>B</section>', '<section>C</section>'], 'source not mutated')
+  assert.deepEqual(b.of, { kind: 'deck', id: '9' }, 'versioning-v2: the staged revision names the artifact it revises (the commit writes vN+1 on that id)')
   // live build: the whole deck streams, indexes in final order
   const slideEvents = events.filter((e) => e.type === 'deck_slide')
   assert.deepEqual([...new Set(slideEvents.map((e) => e.index))].sort(), [0, 1, 2, 3])
@@ -253,6 +254,7 @@ test('update_spreadsheet: replaces sheets by name and appends new ones', async (
   const [b] = staged(ctx)
   assert.equal(b.title, 'Book')
   assert.deepEqual(b.sheets.map((s: Loose) => `${s.name}:${s.blocks[0].rows[0][0]}`), ['A:a', 'b:b2', 'C:c'])
+  assert.deepEqual(b.of, { kind: 'spreadsheet', id: '5' })
 })
 
 test('update_document: replaces the markdown, keeps the title unless given', async () => {
@@ -262,6 +264,67 @@ test('update_document: replaces the markdown, keeps the title unless given', asy
   const [b] = staged(ctx)
   assert.equal(b.title, 'Memo')
   assert.match(b.markdown, /new/)
+  assert.deepEqual(b.of, { kind: 'document', id: '3' })
+})
+
+// ---------------------------------------------------------------- versioning-v2: the lease and `of`
+
+const leaseOf = (kind: string, id: string) => ({ email: 'a@test.invalid', token: 'tok', kind, id, claim: 'c-' + id, revision: 1 })
+function fakeLeases(result: Loose) {
+  const calls: unknown[][] = []
+  return { calls, leases: { acquire: async (...a: unknown[]) => (calls.push(a), typeof result === 'function' ? result(...a) : result), get: () => null, releaseAll: async () => {}, announce: () => {} } }
+}
+
+test('versioning-v2: update_* takes the turn\'s lease BEFORE reading the source or spending on generation; a busy artifact is a tool error with no spend', async () => {
+  const order: string[] = []
+  const { deps, calls } = fakeDeps({
+    getDeck: async () => (order.push('read'), { id: '9', title: 'Old', slides: ['<section>A</section>'], format: 'html' }),
+  })
+  const l = fakeLeases(async () => (order.push('acquire'), { lease: leaseOf('deck', '9') }))
+  const { ctx } = ctxFor({ leases: l.leases })
+  await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, ctx, deps)
+  assert.deepEqual(order, ['acquire', 'read'], 'lease first: nobody can write between the read and the commit')
+  assert.deepEqual(l.calls, [['deck', '9']])
+  assert.equal(calls.generate.length, 1)
+
+  const busy = fakeLeases({ busy: true, phase: 'reviewing', retryAfterMs: 4000 })
+  const b = fakeDeps({ getDeck: async () => ({ id: '9', title: 'Old', slides: ['<section>A</section>'], format: 'html' }) })
+  const { ctx: ctx2 } = ctxFor({ leases: busy.leases })
+  await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, ctx2, b.deps), /being edited|busy/i)
+  assert.equal(b.calls.generate.length, 0, 'busy before any spend')
+  assert.equal(ctx2.artifacts.size, 0)
+  for (const [name, args, over] of [
+    ['update_spreadsheet', { spreadsheet_id: '5', title: 'x' }, { getSpreadsheet: async () => ({ id: '5', title: 'B', sheets: [{ name: 'A', blocks: [] }] }) }],
+    ['update_document', { document_id: '3', markdown: '# n' }, { getDocument: async () => ({ id: '3', title: 'M', markdown: '# o' }) }],
+  ] as const) {
+    const d = fakeDeps(over)
+    await assert.rejects(invokeArtifactTool('tok', resolverFor(name), args, ctxFor({ leases: busy.leases }).ctx, d.deps), /being edited|busy/i, name)
+  }
+})
+
+test('versioning-v2: an artifact the caller cannot write (acquire -> null) still stages the revision, so the commit can give her a copy; create_* takes no lease', async () => {
+  const l = fakeLeases(null)
+  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', title: 'Memo', markdown: '# Memo\n\nold' }) })
+  const { ctx } = ctxFor({ leases: l.leases })
+  await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# new' }, ctx, deps)
+  assert.deepEqual((staged(ctx)[0] as Loose).of, { kind: 'document', id: '3' })
+  const c = fakeLeases({ lease: leaseOf('document', '1') })
+  await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, ctxFor({ leases: c.leases }).ctx, fakeDeps().deps)
+  assert.deepEqual(c.calls, [], 'a create needs no lease')
+})
+
+test('versioning-v2: a text fence naming `of` (a canonical id of the block\'s own kind) keeps it; anything else is dropped', () => {
+  const fence = (b: object) => '```prism-block\n' + JSON.stringify(b) + '\n```'
+  const doc = { type: 'document', title: 'T', markdown: '# t' }
+  const of = (b: object) => (extractPrismBlocks(fence(b)).blocks[0] as Loose)?.of
+  assert.deepEqual(of({ ...doc, of: '44' }), { kind: 'document', id: '44' })
+  assert.deepEqual(of({ ...doc, of: 44 }), { kind: 'document', id: '44' })
+  assert.deepEqual(of({ ...doc, of: ' 007 ' }), { kind: 'document', id: '7' }, 'the canonical id, as the tools read it')
+  for (const bad of ['1; drop table', '', -1, 1.5, { id: 4 }, ['4'], null, '9'.repeat(30)]) assert.equal(of({ ...doc, of: bad }), undefined, JSON.stringify(bad))
+  assert.equal(extractPrismBlocks(fence({ ...doc })).blocks[0]!.of, undefined, 'no `of`, no update: a fence without it is a new artifact')
+  assert.deepEqual(of({ type: 'deck-html', title: 'D', slides: ['<section>a</section>'], of: '9' }), { kind: 'deck', id: '9' })
+  assert.deepEqual(of({ type: 'spreadsheet', title: 'S', sheets: [{ name: 'A', blocks: [{ kind: 'note', text: 'x' }] }], of: '5' }), { kind: 'spreadsheet', id: '5' })
+  assert.equal(of({ type: 'chart', spec: { kind: 'bar' }, of: '9' } as object), undefined, 'only the three versioned kinds')
 })
 
 test('review fix: a create_deck past the per-turn limit is refused before any slide is generated', async () => {

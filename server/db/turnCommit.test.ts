@@ -312,3 +312,140 @@ test('N7-15: updateSpreadsheet / updateDocument report the new revision, or null
   assert.equal(await db.updateSpreadsheet(A, TOKEN, sheet.spreadsheetId, 's3', {}), null)
   assert.equal(await db.updateDocument(A, TOKEN, doc.documentId, 'd3', '# d3'), null)
 })
+
+// ---- versioning-v2: a chat edit keeps the artifact's identity (design-versioning.md §4.1) ----------------------------------------------------------
+
+const versionsOf = async (kind: string, id: string) =>
+  (await q(`SELECT version_no, source, sealed_at IS NOT NULL AS sealed, review FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2 ORDER BY version_no`, [kind, id])).map((r: Row) => [r.version_no, r.source, r.sealed, r.review])
+const headOf = async (table: string, id: string) => (await q(`SELECT version_no, head_dirty, revision, title, tweak_claim, version_phase FROM ${table} WHERE id = $1`, [id]))[0]
+async function seedDeck(label: string, owner = A, tok = TOKEN) {
+  const { sessionId } = await sessionWithPrompt(label)
+  const deckId = await db.createDeck(owner, tok, sessionId, `deck ${label}`, ['<section>v1</section>'], { format: 'html' })
+  return { sessionId, deckId: String(deckId) }
+}
+const editBlock = (type: 'deck-html' | 'spreadsheet' | 'document', id: string, tag: string): Block =>
+  type === 'deck-html'
+    ? { type, title: `edited ${tag}`, slides: [`<section>${tag}</section>`], audience: 'x', author: 'y', of: { kind: 'deck', id } }
+    : type === 'spreadsheet'
+      ? { type, title: `edited ${tag}`, sheets: [], of: { kind: 'spreadsheet', id } }
+      : { type, title: `edited ${tag}`, markdown: `# ${tag}`, of: { kind: 'document', id } }
+type Block = Record<string, any>
+
+test('versioning-v2: a block with `of` UPDATES that artifact (same id, vN+1 chat_edit) instead of inserting a copy; the stored message keeps no `of` and carries the version', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('of-deck')
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'second')], message: { content: 'edit', model: 'm1' } })
+  assert.equal(out.blocks[0]!.deckId, deckId, 'the same identity')
+  assert.equal(out.blocks[0]!.versionNo, 2)
+  assert.equal('of' in out.blocks[0]!, false, 'the server-only `of` is stripped')
+  assert.deepEqual(out.versions, [{ kind: 'deck', id: deckId, versionNo: 2, source: 'chat_edit' }])
+  assert.equal((await persisted(sessionId)).decks, 1, 'no second artifact (item 19)')
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']])
+  const h = await headOf('chat_decks', deckId)
+  assert.equal(h.version_no, 2)
+  assert.equal(h.revision, 2)
+  assert.equal(h.title, 'edited second')
+  const [m] = await q(`SELECT blocks FROM chat_messages WHERE id = $1`, [out.id])
+  assert.equal(JSON.stringify(m.blocks).includes('"of"'), false)
+  assert.equal(m.blocks[0].deckId, deckId)
+  assert.equal(m.blocks[0].versionNo, 2)
+  // and a create stamps v1
+  const c = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [{ type: 'document', title: 'new', markdown: '# n' }], message: { content: 'c', model: 'm1' } })
+  assert.equal(c.blocks[0]!.versionNo, 1)
+  assert.deepEqual(c.versions, [{ kind: 'document', id: c.blocks[0]!.documentId, versionNo: 1, source: 'chat_create' }])
+})
+
+for (const [type, kind, table, key] of [
+  ['spreadsheet', 'spreadsheet', 'chat_spreadsheets', 'spreadsheetId'],
+  ['document', 'document', 'chat_documents', 'documentId'],
+] as const) {
+  test(`versioning-v2: a ${kind} block with \`of\` is vN+1 on the same row`, { skip: SKIP }, async () => {
+    const { sessionId } = await sessionWithPrompt(`of-${kind}`)
+    const first = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [type === 'document' ? { type, title: 't', markdown: '# t' } : { type, title: 't', sheets: [] }], message: { content: 'a', model: 'm1' } })
+    const id = String(first.blocks[0]![key])
+    const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock(type, id, 'second')], message: { content: 'b', model: 'm1' } })
+    assert.equal(out.blocks[0]![key], id)
+    assert.equal(out.blocks[0]!.versionNo, 2)
+    assert.deepEqual(await versionsOf(kind, id), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']])
+    assert.equal((await q(`SELECT count(*)::int AS n FROM ${table} WHERE session_id = $1`, [sessionId]))[0].n, 1)
+  })
+}
+
+test('versioning-v2: an unsaved draft is sealed as its own draft_seal version first, then the edit is the next one (nothing is ever lost)', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('draft')
+  assert.ok(await db.updateDeckSlides(A, TOKEN, deckId, 'deck draft', ['<section>autosaved</section>'], { format: 'html' })) // autosave: no commit
+  assert.equal((await headOf('chat_decks', deckId)).head_dirty, true)
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'chat-edit')], message: { content: 'e', model: 'm1' } })
+  assert.equal(out.blocks[0]!.versionNo, 3)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'draft_seal', true, 'none'], [3, 'chat_edit', true, 'none']])
+  const [seal] = await q(`SELECT content FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 2`, [deckId])
+  assert.deepEqual(seal.content.slides, ['<section>autosaved</section>'], 'the sealed draft is the autosaved content, untouched by the edit')
+  assert.equal((await headOf('chat_decks', deckId)).head_dirty, false)
+  assert.deepEqual(out.versions, [{ kind: 'deck', id: deckId, versionNo: 3, source: 'chat_edit' }])
+})
+
+test('versioning-v2: a legacy row (version_no 0) edited by chat bumps 0 -> 2: v1 legacy plus v2 chat_edit', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('legacy')
+  await q(`ALTER TABLE chat_decks DISABLE TRIGGER USER`)
+  try {
+    await q(`DELETE FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1`, [deckId])
+    await q(`UPDATE chat_decks SET version_no = 0 WHERE id = $1`, [deckId])
+  } finally {
+    await q(`ALTER TABLE chat_decks ENABLE TRIGGER USER`)
+  }
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'on-legacy')], message: { content: 'e', model: 'm1' } })
+  assert.equal(out.blocks[0]!.versionNo, 2)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'legacy', true, 'none'], [2, 'chat_edit', true, 'none']])
+  const [v1] = await q(`SELECT content FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 1`, [deckId])
+  assert.deepEqual(v1.content.slides, ['<section>v1</section>'], 'v1 is what the row was before the edit')
+})
+
+test('versioning-v2: `of` never reaches an artifact the caller cannot write, one of another chat, or one that is gone: the block is inserted as a NEW artifact and the original is untouched', { skip: SKIP }, async () => {
+  const mine = await seedDeck('of-mine')
+  const theirs = await seedDeck('of-theirs', B, 'token-b')
+  const otherChat = await seedDeck('of-other-chat')
+  // a stranger's deck, a deck of another chat of the same user, and an id that does not exist
+  const out = await commitTurnAnswer(A, TOKEN, {
+    sessionId: mine.sessionId,
+    blocks: [editBlock('deck-html', theirs.deckId, 'hijack'), editBlock('deck-html', otherChat.deckId, 'cross-chat'), editBlock('deck-html', '999999999', 'ghost')],
+    message: { content: 'x', model: 'm1' },
+  })
+  const ids = out.blocks.map((b) => b.deckId)
+  assert.equal(new Set(ids).size, 3)
+  for (const id of ids) assert.ok(![theirs.deckId, otherChat.deckId, '999999999'].includes(id), 'every block became a new artifact in the caller\'s chat')
+  assert.ok(out.blocks.every((b) => b.versionNo === 1 && !('of' in b)))
+  assert.equal((await headOf('chat_decks', theirs.deckId)).version_no, 1)
+  assert.equal((await headOf('chat_decks', otherChat.deckId)).version_no, 1)
+  assert.equal((await q(`SELECT slides FROM chat_decks WHERE id = $1`, [theirs.deckId]))[0].slides[0], '<section>v1</section>')
+  assert.equal((await persisted(mine.sessionId)).decks, 4, 'the original plus the three copies')
+})
+
+test('versioning-v2: the turn\'s lease: the commit writes as the HOLDER (a foreign live lease refuses a turn without it, with a new artifact instead), seals vN+1 and leaves release to the caller', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId } = await seedDeck('lease')
+  const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  // no lease handed to the commit: someone else (here: another holder) has the deck, so the edit must not overwrite it
+  const refused = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'no-lease')], message: { content: 'x', model: 'm1' } })
+  assert.notEqual(refused.blocks[0]!.deckId, deckId, 'a turn that does not hold the lease gets a new artifact, never an overwrite')
+  assert.equal((await headOf('chat_decks', deckId)).version_no, 1)
+  assert.equal((await headOf('chat_decks', deckId)).tweak_claim, got.lease.claim, 'the holder keeps its lease')
+  // the holder's own commit
+  const held = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'holder')], message: { content: 'y', model: 'm1' }, leases: { get: (k: string, id: string) => (k === 'deck' && id === deckId ? got.lease : null) } })
+  assert.equal(held.blocks[0]!.deckId, deckId)
+  assert.equal(held.blocks[0]!.versionNo, 2)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']], 'sealed, not left open')
+  await lease.releaseArtifact(got.lease)
+  const h = await headOf('chat_decks', deckId)
+  assert.equal(h.tweak_claim, null)
+  assert.equal(h.version_phase, 'idle')
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']], 'the release does not change history')
+})
+
+test('versioning-v2: a cancel before COMMIT rolls the edit back (no version, no change to the head)', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('cancel')
+  const ac = new AbortController()
+  ac.abort()
+  await assert.rejects(commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'never')], message: { content: 'x', model: 'm1' } }, { signal: ac.signal }))
+  assert.equal((await headOf('chat_decks', deckId)).version_no, 1)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none']])
+})

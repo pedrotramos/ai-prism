@@ -451,7 +451,7 @@ for (const k of KINDS) {
     assert.equal((await call('POST', `${k.api}/${id}/tweak`, A, { instruction: 'x', preview: false })).status, 200)
   })
 
-  test(`${k.name} AI edit: a save that lands while the model works wins; the edit answers 409 ${CONFLICT} and the lease is released`, { skip: SKIP }, async () => {
+  test(`${k.name} AI edit: a manual save that lands while the model works is refused 409 ${BUSY} {phase, retryAfterMs} with no content; the edit then wins and releases its lease (versioning-v2)`, { skip: SKIP }, async () => {
     const id = await k.insert(A)
     let release!: () => void
     let arrived!: () => void
@@ -461,19 +461,118 @@ for (const k of KINDS) {
     try {
       const tw = call('POST', `${k.api}/${id}/tweak`, A, { instruction: 'x', preview: false, baseRevision: 1 })
       await at
-      // the lease is held: a plain save is not blocked by it (only AI edits are), and bumps the revision
-      assert.equal((await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('landed'), baseRevision: 1 })).status, 200)
+      const save = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('landed'), baseRevision: 1 })
+      assert.equal(save.status, 409, save.text)
+      assert.equal(save.body.code, BUSY)
+      assert.equal(save.body.phase, 'generating')
+      assert.ok(Number.isInteger(save.body.retryAfterMs) && save.body.retryAfterMs > 0 && save.body.retryAfterMs <= 120_000)
+      assert.deepEqual(Object.keys(save.body).sort(), ['code', 'error', 'message', 'phase', 'retryAfterMs'], 'no content in the body')
+      assert.ok(!save.text.includes('landed'))
       release()
       const r = await tw
-      assert.equal(r.status, 409)
-      assert.equal(r.body.code, CONFLICT)
+      assert.equal(r.status, 200, r.text)
     } finally {
       release()
       tweakBarrier = null
     }
     const after = await row(k, id)
-    assert.match(JSON.stringify(after.body), /landed/)
+    assert.ok(!JSON.stringify(after.body).includes('landed'), 'the refused save wrote nothing')
     assert.equal(after.tweak_claim, null)
+    assert.equal(after.revision, 2)
+  })
+
+  test(`${k.name} AI edit: a PREVIEW holds the lease for the whole call (a 120 s lease, phase generating), blocks a save and a second preview, then gives it back and writes nothing (versioning-v2)`, { skip: SKIP }, async () => {
+    const id = await k.insert(A)
+    let release!: () => void
+    let arrived!: () => void
+    const released = new Promise<void>((r) => (release = r))
+    const at = new Promise<void>((r) => (arrived = r))
+    tweakBarrier = { seen: 0, released, releaseBoth: () => {}, onArrival: () => arrived() }
+    try {
+      const tw = call('POST', `${k.api}/${id}/tweak`, A, { instruction: 'x', preview: true, baseRevision: 1 })
+      await at
+      const held = (await q(`SELECT tweak_claim, version_phase, tweak_claim_until > now() + interval '100 seconds' AS long FROM ${k.table} WHERE id = $1`, [id]))[0]
+      assert.ok(held.tweak_claim)
+      assert.equal(held.version_phase, 'generating')
+      assert.equal(held.long, true)
+      assert.equal((await call('PATCH', `${k.api}/${id}`, A, k.saveBody('other-tab'), { 'If-Match': '1' })).body.code, BUSY)
+      const before = modelCalls.length
+      assert.equal((await call('POST', `${k.api}/${id}/tweak`, A, { instruction: 'x', preview: true, baseRevision: 1 })).body.code, BUSY)
+      assert.equal(modelCalls.length, before, 'busy before any model spend')
+      release()
+      const r = await tw
+      assert.equal(r.status, 200, r.text)
+      assert.equal(r.body.preview, true)
+    } finally {
+      release()
+      tweakBarrier = null
+    }
+    const after = await row(k, id)
+    assert.equal(after.tweak_claim, null)
+    assert.equal(after.tweak_claim_until, null)
+    assert.equal(after.revision, 1)
+    assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2`, [k.name, id]))[0].n, 1, 'a preview creates no version')
+  })
+
+  test(`${k.name}: a manual PATCH under a live lease is 409 ${BUSY} {phase, retryAfterMs}, never 500, with no content; a lapsed lease blocks nobody`, { skip: SKIP }, async () => {
+    const id = await k.insert(A)
+    await q(`UPDATE ${k.table} SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '90 seconds', version_phase = 'reviewing' WHERE id = $1`, [id])
+    const blocked = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('secret-edit'), baseRevision: 1 })
+    assert.equal(blocked.status, 409, blocked.text)
+    assert.equal(blocked.body.code, BUSY)
+    assert.equal(blocked.body.phase, 'reviewing')
+    assert.ok(blocked.body.retryAfterMs > 60_000 && blocked.body.retryAfterMs <= 90_000, String(blocked.body.retryAfterMs))
+    assert.ok(!blocked.text.includes('secret-edit'))
+    const noBase = await call('PATCH', `${k.api}/${id}`, A, k.saveBody('secret-edit'))
+    assert.equal(noBase.status, 409)
+    assert.equal(noBase.body.code, BUSY)
+    const commit = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('secret-edit'), commit: true, baseRevision: 1 })
+    assert.equal(commit.status, 409, 'a committing save is refused too')
+    assert.equal((await row(k, id)).revision, 1, 'nothing written')
+    await q(`UPDATE ${k.table} SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
+    assert.equal((await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('after-lapse'), baseRevision: 1 })).status, 200)
+  })
+
+  test(`${k.name}: autosave (no commit) writes no version and marks the draft; commit: true writes vN+1 (studio_save, or studio_ai); a bad source is studio_save`, { skip: SKIP }, async () => {
+    const id = await k.insert(A)
+    const vs = async () => (await q(`SELECT version_no, source FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2 ORDER BY version_no`, [k.name, id])).map((r) => [r.version_no, r.source])
+    const head = async () => (await q(`SELECT version_no, head_dirty FROM ${k.table} WHERE id = $1`, [id]))[0]
+    assert.deepEqual(await vs(), [[1, 'chat_create']])
+    const auto = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('auto'), baseRevision: 1 })
+    assert.equal(auto.status, 200)
+    assert.deepEqual(await vs(), [[1, 'chat_create']], 'autosave wrote no version')
+    assert.deepEqual(await head(), { version_no: 1, head_dirty: true })
+    const c1 = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('saved'), commit: true, baseRevision: 2 })
+    assert.equal(c1.status, 200)
+    assert.deepEqual(await vs(), [[1, 'chat_create'], [2, 'studio_save']])
+    assert.deepEqual(await head(), { version_no: 2, head_dirty: false }, 'a bump clears the draft')
+    const c2 = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('accepted'), commit: true, source: 'studio_ai', baseRevision: 3 })
+    assert.equal(c2.status, 200)
+    const c3 = await call('PATCH', `${k.api}/${id}`, A, { ...k.saveBody('forged'), commit: true, source: 'chat_create', baseRevision: 4 })
+    assert.equal(c3.status, 200)
+    assert.deepEqual(await vs(), [[1, 'chat_create'], [2, 'studio_save'], [3, 'studio_ai'], [4, 'studio_save']], 'only studio_save and studio_ai are accepted from a client')
+  })
+
+  test(`${k.name}: a legacy row (version_no 0) autosaved yields v1 legacy plus a draft; committed it yields v1 legacy plus v2 (delta d)`, { skip: SKIP }, async () => {
+    const legacy = async () => {
+      const id = await k.insert(A)
+      await q(`ALTER TABLE ${k.table} DISABLE TRIGGER USER`)
+      try {
+        await q(`DELETE FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2`, [k.name, id])
+        await q(`UPDATE ${k.table} SET version_no = 0 WHERE id = $1`, [id])
+      } finally {
+        await q(`ALTER TABLE ${k.table} ENABLE TRIGGER USER`)
+      }
+      return id
+    }
+    const vs = async (id: string) => (await q(`SELECT version_no, source FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2 ORDER BY version_no`, [k.name, id])).map((r) => [r.version_no, r.source])
+    const a = await legacy()
+    assert.equal((await call('PATCH', `${k.api}/${a}`, A, { ...k.saveBody('auto'), baseRevision: 1 })).status, 200)
+    assert.deepEqual(await vs(a), [[1, 'legacy']])
+    assert.deepEqual((await q(`SELECT version_no, head_dirty FROM ${k.table} WHERE id = $1`, [a]))[0], { version_no: 1, head_dirty: true })
+    const b = await legacy()
+    assert.equal((await call('PATCH', `${k.api}/${b}`, A, { ...k.saveBody('saved'), commit: true, baseRevision: 1 })).status, 200)
+    assert.deepEqual(await vs(b), [[1, 'legacy'], [2, 'studio_save']])
   })
 }
 

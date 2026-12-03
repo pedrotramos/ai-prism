@@ -564,10 +564,13 @@ test('AI edit: a held lease is deck_busy with no model call; once it expires (a 
   assert.equal(busyNoBase.status, 409)
   assert.equal(busyNoBase.body.code, 'deck_busy')
   assert.equal(modelCalls.length, before, 'no model call while the lease is held')
-  // a preview writes nothing, so it needs no claim and is not blocked by one
+  // versioning-v2: a preview takes the lease too (the model and the visual review run under it), so a live lease blocks a preview before any spend
   const pv = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mais azul', slideIndex: 0, preview: true, baseRevision: 1 })
-  assert.equal(pv.status, 200)
-  // a plain save is not blocked either, and clears the stale claim (the revision moves on)
+  assert.equal(pv.status, 409)
+  assert.equal(pv.body.code, 'deck_busy')
+  assert.equal(pv.body.phase, 'generating')
+  assert.equal(typeof pv.body.retryAfterMs, 'number')
+  assert.equal(modelCalls.length, before, 'no model call for the blocked preview either')
   // the lease runs out on its own
   await q(`UPDATE chat_decks SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
   const ok = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mais azul', slideIndex: 0, preview: false, baseRevision: 1 })
@@ -602,8 +605,7 @@ test('AI edit: the claim is released when the model fails, so the next edit is n
   assert.equal(ok.status, 200)
 })
 
-test('AI edit: the claim is released when the final write loses to a save that landed while the model worked', { skip: SKIP }, async () => {
-  // a save lands while the model works: the winner's write is 409 deck_conflict and its claim is gone
+test('AI edit: a manual save that lands while the model works is refused 409 deck_busy {phase, retryAfterMs} with no content (versioning-v2); the edit then wins and its claim is released', { skip: SKIP }, async () => {
   const id = await newDeck()
   let releaseModels!: () => void
   let arrived!: () => void
@@ -614,20 +616,64 @@ test('AI edit: the claim is released when the final write loses to a save that l
   try {
     const tw = call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mais azul', slideIndex: 0, preview: false, baseRevision: 1 })
     await inModel
-    assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('saved-meanwhile')] }, { 'If-Match': '1' })).status, 200)
+    const save = await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('saved-meanwhile')] }, { 'If-Match': '1' })
+    assert.equal(save.status, 409, save.text)
+    assert.equal(save.body.code, 'deck_busy')
+    assert.equal(save.body.phase, 'generating')
+    assert.ok(Number.isInteger(save.body.retryAfterMs) && save.body.retryAfterMs > 0 && save.body.retryAfterMs <= 120_000, `retryAfterMs ${save.body.retryAfterMs}`)
+    assert.deepEqual(Object.keys(save.body).sort(), ['code', 'error', 'message', 'phase', 'retryAfterMs'], 'no content in the body')
+    assert.ok(!save.text.includes('saved-meanwhile'))
     releaseModels()
     const r = await tw
-    assert.equal(r.status, 409)
-    assert.equal(r.body.code, 'deck_conflict')
-    assert.match(JSON.stringify(r.body.deck.slides), /saved-meanwhile/)
+    assert.equal(r.status, 200, r.text)
+    assert.equal(r.body.deck.revision, 2)
   } finally {
     releaseModels()
     tweakBarrier = null
   }
   const row = (await q(`SELECT slides, revision, tweak_claim FROM chat_decks WHERE id = $1`, [id]))[0]
   assert.equal(row.revision, 2)
-  assert.match(JSON.stringify(row.slides), /saved-meanwhile/)
+  assert.ok(!JSON.stringify(row.slides).includes('saved-meanwhile'), 'the refused save wrote nothing')
+  assert.match(JSON.stringify(row.slides), /Tweaked/)
   assert.equal(row.tweak_claim, null)
+})
+
+test('AI edit: a PREVIEW holds the lease for the whole call, then gives it back and writes nothing (versioning-v2)', { skip: SKIP }, async () => {
+  const id = await newDeck()
+  let releaseModels!: () => void
+  let arrived!: () => void
+  const released = new Promise<void>((r) => (releaseModels = r))
+  const inModel = new Promise<void>((r) => (arrived = r))
+  tweakBarrier = { seen: 0, released, releaseBoth: arrived }
+  tweakBarrier.seen = 1
+  try {
+    const tw = call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mais azul', slideIndex: 0, preview: true, baseRevision: 1 })
+    await inModel
+    const held = (await q(`SELECT tweak_claim, version_phase, tweak_claim_until > now() + interval '100 seconds' AS long FROM chat_decks WHERE id = $1`, [id]))[0]
+    assert.ok(held.tweak_claim, 'the lease is held while the model works on a preview')
+    assert.equal(held.version_phase, 'generating')
+    assert.equal(held.long, true, 'a 120 s lease')
+    // another tab saving meanwhile is refused, and a second preview is busy before any model spend
+    assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('other-tab')] }, { 'If-Match': '1' })).body.code, 'deck_busy')
+    const before = modelCalls.length
+    assert.equal((await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'x', slideIndex: 0, preview: true, baseRevision: 1 })).body.code, 'deck_busy')
+    assert.equal(modelCalls.length, before, 'no model call for the second preview')
+    releaseModels()
+    const r = await tw
+    assert.equal(r.status, 200)
+    assert.equal(r.body.preview, true)
+    assert.equal(r.body.deck.revision, 1, 'a preview leaves the revision alone')
+  } finally {
+    releaseModels()
+    tweakBarrier = null
+  }
+  const row = (await q(`SELECT slides, revision, tweak_claim, tweak_claim_until, version_phase FROM chat_decks WHERE id = $1`, [id]))[0]
+  assert.equal(row.tweak_claim, null)
+  assert.equal(row.tweak_claim_until, null)
+  assert.equal(row.version_phase, 'idle')
+  assert.equal(row.revision, 1)
+  assert.ok(!JSON.stringify(row.slides).includes('Tweaked'), 'a preview persists nothing')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1`, [id]))[0].n, 1, 'and creates no version')
 })
 
 test('AI edit: a holder whose lease expired during a slow model call cannot write or clear its successor\'s claim (fenced by its own token)', { skip: SKIP }, async () => {
@@ -769,4 +815,77 @@ test('AI edit: the creator leaves the project while the model runs: the write an
   const ok = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mais azul', slideIndex: 0, preview: false, baseRevision: 1 })
   assert.equal(ok.status, 200)
   assert.equal(ok.body.deck.revision, 2)
+})
+
+// ---- versioning-v2: versions, the lease lock and the gate -------------------------------------------------------------------------------------
+
+const deckVersions = async (id: string) => (await q(`SELECT version_no, source FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 ORDER BY version_no`, [id])).map((r) => [r.version_no, r.source])
+
+test('a manual PATCH under a live lease is 409 deck_busy {phase, retryAfterMs}, never 500, with no content; a lapsed lease blocks nobody', { skip: SKIP }, async () => {
+  const id = await newDeck()
+  await q(`UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '90 seconds', version_phase = 'reviewing' WHERE id = $1`, [id])
+  const blocked = await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('secret-edit')] }, { 'If-Match': '1' })
+  assert.equal(blocked.status, 409, blocked.text)
+  assert.equal(blocked.body.code, 'deck_busy')
+  assert.equal(blocked.body.phase, 'reviewing')
+  assert.ok(blocked.body.retryAfterMs > 60_000 && blocked.body.retryAfterMs <= 90_000, String(blocked.body.retryAfterMs))
+  assert.ok(!blocked.text.includes('secret-edit') && !blocked.text.includes('v1'), 'no content in the body')
+  const noBase = await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('secret-edit')] })
+  assert.equal(noBase.status, 409)
+  assert.equal(noBase.body.code, 'deck_busy')
+  assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('secret-edit')], commit: true }, { 'If-Match': '1' })).status, 409)
+  const row = (await q(`SELECT slides, revision, tweak_claim FROM chat_decks WHERE id = $1`, [id]))[0]
+  assert.equal(row.revision, 1, 'nothing written')
+  assert.ok(row.tweak_claim, 'the holder\'s lease was not stolen by the refused save')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1`, [id]))[0].n, 1)
+  await q(`UPDATE chat_decks SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
+  assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('after-lapse')] }, { 'If-Match': '1' })).status, 200)
+})
+
+test('deck autosave (no commit) writes no version and marks the draft; commit: true writes vN+1 (studio_save or studio_ai); the server picks the source from a closed list', { skip: SKIP }, async () => {
+  const id = await newDeck()
+  const head = async () => (await q(`SELECT version_no, head_dirty FROM chat_decks WHERE id = $1`, [id]))[0]
+  assert.deepEqual(await deckVersions(id), [[1, 'chat_create']])
+  assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('auto')], baseRevision: 1 })).status, 200)
+  assert.deepEqual(await deckVersions(id), [[1, 'chat_create']], 'autosave: no version')
+  assert.deepEqual(await head(), { version_no: 1, head_dirty: true })
+  assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('saved')], commit: true, baseRevision: 2 })).status, 200)
+  assert.deepEqual(await deckVersions(id), [[1, 'chat_create'], [2, 'studio_save']])
+  assert.deepEqual(await head(), { version_no: 2, head_dirty: false })
+  assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('accepted')], commit: true, source: 'studio_ai', baseRevision: 3 })).status, 200)
+  assert.equal((await call('PATCH', `/api/decks/${id}`, A, { title: 'Deck', slides: [sec('forged')], commit: true, source: 'restore', baseRevision: 4 })).status, 200)
+  assert.deepEqual(await deckVersions(id), [[1, 'chat_create'], [2, 'studio_save'], [3, 'studio_ai'], [4, 'studio_save']])
+  const [v2] = await q(`SELECT content FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 2`, [id])
+  assert.match(JSON.stringify(v2.content.slides), /saved/)
+})
+
+test('deck: a legacy row (version_no 0) autosaved yields v1 legacy plus a draft; committed it yields v1 legacy plus v2 (delta d)', { skip: SKIP }, async () => {
+  const legacy = async () => {
+    const id = await newDeck()
+    await q(`ALTER TABLE chat_decks DISABLE TRIGGER USER`)
+    try {
+      await q(`DELETE FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1`, [id])
+      await q(`UPDATE chat_decks SET version_no = 0 WHERE id = $1`, [id])
+    } finally {
+      await q(`ALTER TABLE chat_decks ENABLE TRIGGER USER`)
+    }
+    return id
+  }
+  const a = await legacy()
+  assert.equal((await call('PATCH', `/api/decks/${a}`, A, { title: 'Deck', slides: [sec('auto')], baseRevision: 1 })).status, 200)
+  assert.deepEqual(await deckVersions(a), [[1, 'legacy']])
+  assert.deepEqual((await q(`SELECT version_no, head_dirty FROM chat_decks WHERE id = $1`, [a]))[0], { version_no: 1, head_dirty: true })
+  const b = await legacy()
+  assert.equal((await call('PATCH', `/api/decks/${b}`, A, { title: 'Deck', slides: [sec('saved')], commit: true, baseRevision: 1 })).status, 200)
+  assert.deepEqual(await deckVersions(b), [[1, 'legacy'], [2, 'studio_save']])
+})
+
+test('an AI edit that writes (non-preview) is a studio_ai version of the same artifact and gives its lease back', { skip: SKIP }, async () => {
+  const id = await newDeck()
+  const r = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mais azul', slideIndex: 0, preview: false, baseRevision: 1 })
+  assert.equal(r.status, 200)
+  assert.deepEqual(await deckVersions(id), [[1, 'chat_create'], [2, 'studio_ai']])
+  const h = (await q(`SELECT version_no, head_dirty, tweak_claim, version_phase FROM chat_decks WHERE id = $1`, [id]))[0]
+  assert.deepEqual(h, { version_no: 2, head_dirty: false, tweak_claim: null, version_phase: 'idle' })
+  assert.equal((await q(`SELECT sealed_at IS NOT NULL AS sealed FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 2`, [id]))[0].sealed, true)
 })

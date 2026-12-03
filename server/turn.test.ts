@@ -866,7 +866,7 @@ describe('turn routes', { skip: SKIP }, () => {
   test('W2-12 parity: a create_deck tool call creates one deck row, streams the slides and emits the block on all three routes', async () => {
     const { viaChat, viaRegen, viaCont, core } = await threeRoutes(`Crie uma apresentação curta sobre vendas [fake:tool:create_deck] (${RUN})`)
     // pinned: the tool round, the live build inside the tool call, the answer, the block
-    assert.deepEqual(core, ['skill_active', 'reasoning', 'tool_call', 'deck_stream_start', 'deck_slide', 'tool_result', 'reasoning', 'token', 'blocks', 'usage', 'done'])
+    assert.deepEqual(core, ['skill_active', 'reasoning', 'tool_call', 'artifact_phase', 'deck_stream_start', 'deck_slide', 'artifact_phase', 'tool_result', 'reasoning', 'token', 'blocks', 'artifact_version', 'usage', 'done'])
     const sessionId = String(viaChat.events.find((e: Loose) => e.type === 'meta').sessionId)
     for (const [name, r] of [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]]) {
       const call = r.events.find((e: Loose) => e.type === 'tool_call')
@@ -973,10 +973,11 @@ describe('turn routes', { skip: SKIP }, () => {
     assert.ok(!row.markdown.includes('hijack'), 'the other user\'s document is unchanged')
   })
 
-  test('W2-12: update_document on the caller\'s own document stages a new version; the source row is unchanged', async () => {
+  test('versioning-v2: update_document keeps the artifact id and writes vN+1 (chat_edit); the model is told the id; no second artifact (item 19)', async () => {
     const sessionId = await newSession()
     const created = await chat(USER, { prompt: `Escreva um documento [fake:tool:create_document] (${RUN})`, sessionId })
     const src = blocksOf(created, 'document')[0]
+    assert.equal(src.versionNo, 1, 'a create is stamped v1')
     const r = await chat(USER, { prompt: `Atualize o documento [fake:tool:update_document] ${fakeArgs({ document_id: src.documentId, markdown: '# Revised\n\nNew text.' })} (${RUN})`, sessionId })
     assert.equal(r.events.find((e: Loose) => e.type === 'tool_result').status, 'ok')
     // the model was told the id: the update tool lists the chat's documents
@@ -985,11 +986,77 @@ describe('turn routes', { skip: SKIP }, () => {
     assert.match(def.function.description, new RegExp(`document id ${src.documentId}:`))
     const updated = blocksOf(r, 'document')
     assert.equal(updated.length, 1)
-    assert.notEqual(updated[0].documentId, src.documentId)
+    assert.equal(updated[0].documentId, src.documentId, 'the same identity')
+    assert.equal(updated[0].versionNo, 2)
     assert.match(updated[0].markdown, /New text/)
-    assert.equal(await countRows('chat_documents', sessionId), 2)
-    const [row] = await query(`SELECT markdown FROM chat_documents WHERE id = $1`, [src.documentId])
-    assert.ok(!row.markdown.includes('New text'), 'history is immutable: the earlier answer keeps its document')
+    assert.equal(await countRows('chat_documents', sessionId), 1, 'no duplicate in the Artifacts tab')
+    const [row] = await query(`SELECT markdown, version_no, tweak_claim FROM chat_documents WHERE id = $1`, [src.documentId])
+    assert.match(row.markdown, /New text/)
+    assert.equal(row.version_no, 2)
+    assert.equal(row.tweak_claim, null, 'the turn gave its lease back')
+    const vs = await query(`SELECT version_no, source, content FROM artifact_versions WHERE artifact_kind = 'document' AND artifact_id = $1 ORDER BY version_no`, [src.documentId])
+    assert.deepEqual(vs.map((v: Loose) => [v.version_no, v.source]), [[1, 'chat_create'], [2, 'chat_edit']])
+    assert.ok(!vs[0].content.markdown.includes('New text'), 'history keeps what the earlier answer showed')
+  })
+
+  for (const kind of ['document', 'deck'] as const) {
+    test(`versioning-v2 parity: update_${kind} keeps the id and writes vN+1 on /chat, /regenerate and /continue, with artifact_phase and artifact_version on each`, async () => {
+      const sessionId = await newSession()
+      const created = await chat(USER, { prompt: `Crie [fake:tool:create_${kind}] (${RUN})`, sessionId })
+      const src = blocksOf(created, kind === 'deck' ? 'deck-html' : 'document')[0]
+      const id = String(src[kind === 'deck' ? 'deckId' : 'documentId'])
+      const table = kind === 'deck' ? 'chat_decks' : 'chat_documents'
+      const args = (n: number) =>
+        kind === 'deck' ? { deck_id: id, slides: [{ index: 0, kind: 'content', headline: `Edit ${n}`, content: 'x' }] } : { document_id: id, markdown: `# Edit ${n}\n\ntext` }
+      const prompt = (n: number) => `Altere [fake:tool:update_${kind}] ${fakeArgs(args(n))} (${RUN}-${kind}-${n})`
+      const viaChat = await chat(USER, { prompt: prompt(1), sessionId })
+      const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
+      await appendUserMessage(sessionId, prompt(3))
+      const viaCont = await cont(USER, sessionId)
+      const runs = [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]] as const
+      for (const [i, [name, r]] of runs.entries()) {
+        assert.equal(r.status, 200, `${name}: ${JSON.stringify(r.body)}`)
+        assert.equal(r.events.find((e: Loose) => e.type === 'tool_result')?.status, 'ok', `${name}: ${JSON.stringify(r.events.filter((e: Loose) => e.type === 'tool_result'))}`)
+        const n = i + 2 // v2, v3, v4: each route is one more version of the SAME artifact
+        const phases = r.events.filter((e: Loose) => e.type === 'artifact_phase' && e.artifactId === id)
+        assert.deepEqual(phases.map((e: Loose) => e.phase), ['generating', 'idle'], `${name}: the lease is announced and given back`)
+        assert.equal(phases[0].artifactKind, kind)
+        assert.equal(phases[0].versionNo, n - 1, `${name}: generating on top of the current version`)
+        const ver = r.events.filter((e: Loose) => e.type === 'artifact_version')
+        assert.deepEqual(ver, [{ type: 'artifact_version', artifactKind: kind, artifactId: id, versionNo: n, source: 'chat_edit' }], name)
+        const blocks = blocksOf(r, kind === 'deck' ? 'deck-html' : 'document')
+        assert.equal(blocks.length, 1, name)
+        assert.equal(blocks[0][kind === 'deck' ? 'deckId' : 'documentId'], id, `${name}: the same artifact id`)
+        assert.equal(blocks[0].versionNo, n, name)
+        assert.ok(r.events.findIndex((e: Loose) => e.type === 'artifact_phase' && e.phase === 'generating') < r.events.findIndex((e: Loose) => e.type === 'tool_result'), `${name}: before any spend`)
+      }
+      assert.equal(await countRows(table, sessionId), 1, 'one artifact in the chat after four turns')
+      const [row] = await query(`SELECT version_no, tweak_claim, version_phase FROM ${table} WHERE id = $1`, [id])
+      assert.deepEqual([row.version_no, row.tweak_claim, row.version_phase], [4, null, 'idle'])
+      const vs = await query(`SELECT version_no, source, sealed_at IS NOT NULL AS sealed FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2 ORDER BY version_no`, [kind, id])
+      assert.deepEqual(vs.map((v: Loose) => [v.version_no, v.source, v.sealed]), [[1, 'chat_create', true], [2, 'chat_edit', true], [3, 'chat_edit', true], [4, 'chat_edit', true]])
+    })
+  }
+
+  test('versioning-v2: update_document on a document another edit holds is a tool error BEFORE any spend: the turn still answers, the document is untouched, the holder keeps its lease', async () => {
+    const sessionId = await newSession()
+    const created = await chat(USER, { prompt: `Escreva um documento [fake:tool:create_document] (${RUN})`, sessionId })
+    const id = String(blocksOf(created, 'document')[0].documentId)
+    await query(`UPDATE chat_documents SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '90 seconds', version_phase = 'generating' WHERE id = $1`, [id])
+    const [held] = await query(`SELECT tweak_claim FROM chat_documents WHERE id = $1`, [id])
+    const r = await chat(USER, { prompt: `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: id, markdown: '# Blocked' })} (${RUN})`, sessionId })
+    assert.equal(r.status, 200)
+    const res = r.events.find((e: Loose) => e.type === 'tool_result')
+    assert.equal(res.status, 'error')
+    assert.match(res.result, /being edited|busy/i)
+    assert.ok(!r.events.some((e: Loose) => e.type === 'error'))
+    assert.equal(r.events.filter((e: Loose) => e.type === 'artifact_phase' && e.artifactId === id).length, 0, 'nothing announced for a lease that was never taken')
+    assert.equal((await messages(sessionId)).at(-1).role, 'assistant')
+    const [row] = await query(`SELECT markdown, version_no, tweak_claim FROM chat_documents WHERE id = $1`, [id])
+    assert.ok(!row.markdown.includes('Blocked'))
+    assert.equal(row.version_no, 1)
+    assert.equal(row.tweak_claim, held.tweak_claim, 'the other holder\'s lease is intact')
+    assert.equal(await countRows('chat_documents', sessionId), 1)
   })
 
   // ------------------------------------------------------------ W2-2: abort threading

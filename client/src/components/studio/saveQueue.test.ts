@@ -87,3 +87,100 @@ test('reset makes in-flight results stale and clears a failure', async () => {
   assert.equal(states.at(-1), 'idle', 'a write for content that is gone does not resurface its error')
   assert.equal(await q.retry(), false, 'nothing to retry without a current-state writer')
 })
+
+// ---- versioning-v2: a 409 <kind>_busy keeps the edits, never loops, and retries ONCE after retryAfterMs -------------------------------------------
+
+const busyError = (retryAfterMs: number) => Object.assign(new Error('busy'), { busy: true, status: 409, retryAfterMs })
+function fakeTimers() {
+  const pending: { fn: () => void; ms: number; cancelled: boolean }[] = []
+  return {
+    pending,
+    schedule: (fn: () => void, ms: number) => {
+      const t = { fn, ms, cancelled: false }
+      pending.push(t)
+      return { cancel: () => (t.cancelled = true) }
+    },
+    live: () => pending.filter((t) => !t.cancelled),
+  }
+}
+
+test('a busy refusal leaves the write failed (the edits stay, Retry is offered) and retries exactly once after retryAfterMs', async () => {
+  const timers = fakeTimers()
+  const states: SaveState[] = []
+  const q = createSaveQueue((s) => states.push(s), { schedule: timers.schedule })
+  let attempts = 0
+  const write = async () => {
+    attempts++
+    if (attempts === 1) throw busyError(4000)
+    return true
+  }
+  q.setRetry(write)
+  assert.equal(await q.run(write), false)
+  assert.equal(states.at(-1)!.status, 'error', 'still not saved: the studio keeps the edit dirty')
+  assert.deepEqual(timers.live().map((t) => t.ms), [4000], 'one retry, after what the server said')
+  timers.live()[0]!.fn()
+  await q.idle()
+  assert.equal(attempts, 2)
+  assert.equal(states.at(-1)!.status, 'saved', 'the one retry landed')
+})
+
+test('a second busy answer does NOT schedule another retry (no loop); a user-initiated write or a success re-arms the single retry', async () => {
+  const timers = fakeTimers()
+  const q = createSaveQueue(() => {}, { schedule: timers.schedule })
+  let mode: 'busy' | 'ok' = 'busy'
+  let attempts = 0
+  const write = async () => {
+    attempts++
+    if (mode === 'busy') throw busyError(1000)
+    return true
+  }
+  q.setRetry(write)
+  await q.run(write)
+  assert.equal(timers.live().length, 1)
+  timers.live()[0]!.fn()
+  await q.idle()
+  assert.equal(attempts, 2)
+  assert.equal(timers.live().length, 1, 'the retry failed busy again: nothing new was scheduled (only the spent first timer remains)')
+  assert.equal(timers.pending.length, 1)
+  // the user edits again: that is a new write, which gets its own single retry
+  await q.run(write)
+  assert.equal(timers.pending.length, 2)
+  mode = 'ok'
+  timers.live().at(-1)!.fn()
+  await q.idle()
+  assert.equal(attempts, 4)
+})
+
+test('the pending retry is cancelled by reset() and by a newer write (which already carries the latest edits)', async () => {
+  const timers = fakeTimers()
+  const q = createSaveQueue(() => {}, { schedule: timers.schedule })
+  let fail = true
+  const write = async () => {
+    if (fail) throw busyError(2000)
+    return true
+  }
+  q.setRetry(write)
+  await q.run(write)
+  assert.equal(timers.live().length, 1)
+  q.reset()
+  assert.equal(timers.live().length, 0, 'reset cancels it')
+  await q.run(write)
+  assert.equal(timers.live().length, 1)
+  fail = false
+  await q.run(write)
+  assert.equal(timers.live().length, 0, 'a newer write cancels it')
+})
+
+test('only a busy refusal retries on its own: a conflict, a budget and a network error never do; the delay is clamped to 0.5-30 s and defaults to 2 s', async () => {
+  const timers = fakeTimers()
+  const q = createSaveQueue(() => {}, { schedule: timers.schedule })
+  q.setRetry(async () => true)
+  await q.run(async () => { throw Object.assign(new Error('conflict'), { status: 409, conflict: {} }) })
+  await q.run(async () => { throw new Error('network') })
+  assert.equal(timers.pending.length, 0)
+  for (const [given, want] of [[10, 500], [90_000, 30_000], [undefined, 2000], ['x', 2000]] as const) {
+    await q.run(async () => { throw Object.assign(new Error('busy'), { busy: true, retryAfterMs: given }) })
+    assert.equal(timers.live().at(-1)!.ms, want, String(given))
+    q.reset()
+  }
+})
