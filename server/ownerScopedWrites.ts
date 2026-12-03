@@ -372,6 +372,8 @@ export async function insertOwnedMessage(
     sources?: unknown
     // the UC skills the turn applied: [{ id, name, title, sha256 }] of the pinned version (0028); null for every other message
     ucSkills?: unknown
+    // what the turn's model calls cost as the ledger priced them (0032); null for a message without one
+    costUsd?: number | null
   }
 ): Promise<{ id: string; created_at: unknown }> {
   // chat_messages has no user_email of its own — ownership is inherited from the
@@ -379,8 +381,8 @@ export async function insertOwnedMessage(
   // session belongs to the caller, so a client can never inject a message into
   // someone else's thread by passing a guessed (enumerable BIGSERIAL) session id.
   const r = await client.query(
-    `INSERT INTO chat_messages (session_id, role, content, attachments, model, prompt_tokens, completion_tokens, blocks, variant_group, media_processing, intent_classify, reasoning, sources, uc_skills)
-     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13, $14, $15
+    `INSERT INTO chat_messages (session_id, role, content, attachments, model, prompt_tokens, completion_tokens, blocks, variant_group, media_processing, intent_classify, reasoning, sources, uc_skills, cost_usd)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13, $14, $15, $16
      WHERE ${msg.variantGroup == null ? ownedSessionSql('$1', '$10') : `EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = $1 AND ${historyWriteSql('os', '$10')})`}
      RETURNING id, created_at`,
     [
@@ -399,6 +401,7 @@ export async function insertOwnedMessage(
       msg.reasoning || null,
       Array.isArray(msg.sources) && msg.sources.length ? JSON.stringify(msg.sources) : null,
       Array.isArray(msg.ucSkills) && msg.ucSkills.length ? JSON.stringify(msg.ucSkills) : null,
+      typeof msg.costUsd === 'number' && Number.isFinite(msg.costUsd) ? msg.costUsd : null,
     ]
   )
   if (!r.rows.length) throw notFound()

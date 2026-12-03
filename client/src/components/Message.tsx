@@ -93,6 +93,8 @@ interface MessageData {
   model?: string
   prompt_tokens?: number
   completion_tokens?: number
+  // what the server's ledger priced this answer at (cache discount included); absent on older messages
+  cost_usd?: number | null
   created_at?: string
   error?: string | { message?: string; prompt?: string } | null
   reasoning?: string
@@ -355,7 +357,9 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const ct = msg.completion_tokens
   // only estimate when the model actually has list prices — an uncurated,
   // unpriced endpoint has meta.in/out undefined, which would render "$NaN".
-  const cost = estimateCost({ prompt_tokens: pt, completion_tokens: ct }, meta)
+  // the ledger's own figure when the server stored one (same source as the sidebar and /cost); the list-price
+  // estimate only for older messages
+  const cost = typeof msg.cost_usd === 'number' ? msg.cost_usd : estimateCost({ prompt_tokens: pt, completion_tokens: ct }, meta)
 
   if (isUser) {
     const commitEdit = () => {

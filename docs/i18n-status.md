@@ -16,8 +16,9 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `README.md` | `44fc7b9` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
-| `docs/README.md` | `dd3c819` | [current](pt-BR/README.md) | [machine](es/README.md) |  |
+| `docs/README.md` | `b6a400b` | [current](pt-BR/README.md) | [machine](es/README.md) |  |
 | `docs/agents.md` | `f4cdf97` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
+| `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
 | `docs/costs-and-positioning.md` | `2d6be2c` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
 | `docs/fleet-governance.md` | `5131b41` | [current](pt-BR/fleet-governance.md) | [machine](es/fleet-governance.md) |  |
 | `docs/mcp-apps.md` | `5187fdd` | [current](pt-BR/mcp-apps.md) | [machine](es/mcp-apps.md) |  |

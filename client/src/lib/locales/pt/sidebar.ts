@@ -53,7 +53,7 @@ const catalog: Record<keyof typeof en, string> = {
 
   // shell revamp
   'sidebar.spendMonth': 'Gasto em {month}',
-  'sidebar.spendNote': 'Estimativa a preço de lista',
+  'sidebar.spendNote': 'Estimativa a preço de lista: respostas mais overhead, neste mês civil',
   'sidebar.spendError': 'Não foi possível carregar o gasto.',
   'sidebar.spendStale': 'Desatualizado.',
   'sidebar.spendRetry': 'Tentar de novo',
