@@ -832,3 +832,82 @@ test('16 lineage: a count, kind or id mismatch gives null (the message is skippe
 test('17 lineage: components join branches, sort by numeric id and ignore lone rows', () => {
   assert.deepEqual(components([['2', '10'], ['10', '30'], ['2', '11'], ['100', '101']]).sort(), [['100', '101'], ['2', '10', '11', '30']])
 })
+
+test('34 (C1) apply resets a stale non-idle phase on every head it versions (no live lease), counts it, and commits idle', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c } = await threeRowChain(d)
+  const email = user()
+  const sid = await mkChat(d, email)
+  const lone = await legacyDeck(d, email, sid, 'Lone', 'lone')
+  // a lapsed lease left the chain head in `reviewing`; the lone row has a phase and no claim at all
+  await seed(d, `UPDATE chat_decks SET version_phase = 'reviewing', tweak_claim = gen_random_uuid(), tweak_claim_until = now() - interval '1 minute' WHERE id = $1`, [c])
+  await seed(d, `UPDATE chat_decks SET version_phase = 'generating' WHERE id = $1`, [lone])
+  const dry = await backfill(d, 'dry-run')
+  assert.equal(dry.stalePhasesReset, 2, 'the dry run reports it')
+  assert.equal((await headOf(d, c)).version_phase, 'reviewing', 'and writes nothing')
+  const r = await backfill(d, 'apply')
+  assert.equal(r.stalePhasesReset, 2)
+  for (const id of [c, lone]) assert.equal((await headOf(d, id)).version_phase, 'idle')
+  assert.equal((await headOf(d, c)).version_no, 3)
+  const again = await backfill(d, 'apply')
+  assert.equal(again.stalePhasesReset, 0)
+  assert.equal(again.writes, 0)
+})
+
+test('35 (C1) a head under a live lease keeps its phase: the run skips it and resets nothing', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c } = await threeRowChain(d)
+  await seed(d, `UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '300 seconds', version_phase = 'reviewing' WHERE id = $1`, [c])
+  const r = await backfill(d, 'apply')
+  assert.equal(r.stalePhasesReset, 0)
+  assert.equal(r.skippedLeasedChains, 1)
+  assert.equal((await headOf(d, c)).version_phase, 'reviewing')
+})
+
+test('36 (C1) undo resets a stale phase only on the heads it restores, and counts it', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c } = await threeRowChain(d)
+  const email = user()
+  const sid = await mkChat(d, email)
+  const lone = await legacyDeck(d, email, sid, 'Lone', 'lone')
+  await backfill(d, 'apply')
+  await seed(d, `UPDATE chat_decks SET version_phase = 'generating' WHERE id = ANY ($1::bigint[])`, [[c, lone]])
+  const r = await backfill(d, 'undo')
+  assert.equal(r.stalePhasesReset, 2)
+  for (const id of [c, lone]) {
+    const h = await headOf(d, id)
+    assert.equal(h.version_phase, 'idle')
+    assert.equal(h.version_no, 0)
+  }
+})
+
+test('37 (C1) undo keeps a kept head exactly as it is: its stale phase is not normalized', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c, email } = await threeRowChain(d)
+  await backfill(d, 'apply')
+  await asApp(d, email, (c2) => c2.query(`UPDATE chat_decks SET slides = '[{"html":"autosaved"}]'::jsonb WHERE id = $1`, [c]))
+  await seed(d, `UPDATE chat_decks SET version_phase = 'generating' WHERE id = $1`, [c])
+  const r = await backfill(d, 'undo')
+  assert.equal(r.keptHeads, 1)
+  assert.equal(r.stalePhasesReset, 0)
+  assert.equal((await headOf(d, c)).version_phase, 'generating', 'a head undo does not touch is not normalized')
+})
+
+
+test('33 (C1) a touched head never commits with a non-idle phase', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c } = await threeRowChain(d)
+  const before = await snapshot(d)
+  const corrupt = {
+    afterWrites: async (client: any) =>
+      void (await client.query(`UPDATE chat_decks SET version_phase = 'generating' WHERE id = $1`, [c])),
+  }
+  let failure: unknown
+  try {
+    await backfill(d, 'apply', quiet, corrupt)
+  } catch (error) {
+    failure = error
+  }
+  assert.notEqual((await headOf(d, c)).version_phase, 'generating', 'a non-idle phase must not be committed')
+  if (failure) assert.equal(await snapshot(d), before, 'a rejected run rolls back all version writes')
+})

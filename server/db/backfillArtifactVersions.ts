@@ -65,6 +65,8 @@ export interface BackfillReport {
   skippedActiveChains: number
   /** undo: heads kept because they have a version of their own, a share lists a backfill version, or they were autosaved since */
   keptHeads: number
+  /** heads whose stale non-idle version_phase (no live lease) was reset to idle (the C1 invariant: every touched head commits idle) */
+  stalePhasesReset: number
   /** milliseconds the ACCESS EXCLUSIVE locks were held (acquisition to the end of the transaction); a dry run holds them too */
   lockHeldMs: number
   /** rows written (inserted, updated or deleted); 0 in a dry run */
@@ -214,7 +216,7 @@ interface Chain {
   base: Array<number | null>
 }
 interface Plan {
-  report: Omit<BackfillReport, 'mode' | 'writes' | 'keptHeads' | 'lockHeldMs'>
+  report: Omit<BackfillReport, 'mode' | 'writes' | 'keptHeads' | 'lockHeldMs' | 'stalePhasesReset'>
   chains: Chain[]
   /** per kind: the rows that get v1 = head */
   singles: Record<Kind, string[]>
@@ -565,7 +567,7 @@ export async function backfillArtifactVersions(
     const lockedAt = Date.now()
     for (const t of BACKFILL_TABLES) await c.query(`ALTER TABLE ai_prism.${t} NO FORCE ROW LEVEL SECURITY`)
 
-    const report: BackfillReport = { mode, chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedActiveChains: 0, skippedMessages: 0, droppedEdges: 0, keptHeads: 0, lockHeldMs: 0, writes: 0 }
+    const report: BackfillReport = { mode, chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedActiveChains: 0, skippedMessages: 0, droppedEdges: 0, keptHeads: 0, stalePhasesReset: 0, lockHeldMs: 0, writes: 0 }
     const heads = Object.values(TABLE)
     // the version_no UPDATEs below are the one thing the head triggers cannot express; see the header
     const triggers = async (state: 'DISABLE' | 'ENABLE') => {
