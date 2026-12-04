@@ -1,7 +1,7 @@
 // Calls to /api/shares. Like projectsApi and artifactsApi it keeps the HTTP status, the server's code and Retry-After (the shared helpers
 // in api.ts drop them), because the dialog tells a 409 from a 503 and honours the retry delay.
 import { previewUrl, retryAfterSeconds } from './shareLogic.ts'
-import type { LiveRole, Preview, Recipient, ShareSummary, Source } from './shareLogic.ts'
+import type { LiveRole, Preview, ReceivedAccess, Recipient, ShareSummary, Source } from './shareLogic.ts'
 
 export class ShareApiError extends Error {
   declare status: number
@@ -46,7 +46,28 @@ export interface SnapshotView {
   artifacts: { kind: string; id: string; title: string; body: { markdown?: string; slides?: unknown[]; spec?: unknown } | null }[]
   images?: string[]
 }
+/** One version of an artifact, as the versions API lists it (metadata only). */
+export interface VersionMeta {
+  versionNo: number
+  title: string
+  source: string
+  createdBy: string
+  createdAt: string
+  sealed: boolean
+  review: string
+  baseVersionNo: number | null
+  bytes: number
+}
+/** One version with its content: deck { slides, meta }, spreadsheet { spec }, document { markdown }. */
+export interface VersionFull extends VersionMeta {
+  kind: 'deck' | 'spreadsheet' | 'document'
+  artifactId: string
+  content: { slides?: unknown[]; meta?: unknown; spec?: { sheets?: unknown[] } & Record<string, unknown>; markdown?: string } | null
+}
 export interface ReceivedShare {
+  /** versioning-v5: what the share grants; `versions` carries the listed versions instead of a snapshot */
+  access?: ReceivedAccess
+  versions?: VersionMeta[]
   mode: 'snapshot' | 'live'
   kind?: 'chat' | 'artifact'
   title?: string
@@ -83,7 +104,23 @@ export const shareApi = {
   setExpiry: (token: string, expiresIn: { value: number; unit: 'hours' | 'days' } | null) => call<{ expiresAt: string | null }>('PATCH', `/api/shares/${enc(token)}`, { expiresIn }),
   revoke: (token: string) => call<void>('DELETE', `/api/shares/${enc(token)}`),
   read: (token: string) => call<ReceivedShare>('GET', `/api/shares/${enc(token)}`),
-  fork: (token: string) => call<{ sessionId?: string; artifact?: { kind: string; id: string } }>('POST', `/api/shares/${enc(token)}/fork`),
+  fork: (token: string, versionNo?: number) => call<{ sessionId?: string; artifact?: { kind: string; id: string } }>('POST', `/api/shares/${enc(token)}/fork`, versionNo === undefined ? undefined : { versionNo }),
+  /** versioning-v5: the versions a `versions` share lists, one of them, and the exports of one (a deck's is a POST of the paint-ops) */
+  version: (token: string, n: number) => call<VersionFull>('GET', `/api/shares/${enc(token)}/versions/${n}`),
+  versionExportUrl: (token: string, n: number, format?: string) => `/api/shares/${enc(token)}/versions/${n}/export${format ? `?format=${enc(format)}` : ''}`,
+  exportDeckVersion: async (token: string, n: number, slides: unknown, embedFonts: boolean): Promise<Blob> => {
+    let r: Response
+    try {
+      r = await fetch(`/api/shares/${enc(token)}/versions/${n}/export`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slides, embedFonts }) })
+    } catch {
+      throw new ShareApiError(0, 'network')
+    }
+    if (!r.ok) throw new ShareApiError(r.status, (await r.json().catch(() => ({})))?.error)
+    return r.blob()
+  },
+  /** the sharer's side: the versions of an artifact she may pick, and the revision a legacy artifact's v1 is written against */
+  artifactVersions: (kind: string, id: string) => call<{ items: VersionMeta[]; draft: boolean }>('GET', `/api/artifacts/${enc(kind)}/${enc(id)}/versions`),
+  artifactState: (kind: string, id: string) => call<{ revision: number; versionNo: number; draft: boolean }>('GET', `/api/artifacts/${enc(kind)}/${enc(id)}/state`),
   imageUrl: (token: string, id: string) => `/api/shares/${enc(token)}/images/${enc(id)}`,
   chatSnapshots: (url: string) => call<{ count: number }>('GET', url),
   adminList: (cursor?: string | null) => call<{ items: AdminShareRow[]; nextCursor: string | null }>('GET', `/api/admin/shares?limit=25${cursor ? `&cursor=${enc(cursor)}` : ''}`),

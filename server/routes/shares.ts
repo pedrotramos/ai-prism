@@ -5,8 +5,12 @@
 //
 //   GET    /api/shares/preview?mode=&sessionId= | artifactKind=&artifactId=   { dataSources (with keys), requiresAcknowledgment, sharedToolPayloads,
 //                                                                              toolPayloadsPresent, snapshotBytes, existingShares }
-//   POST   /api/shares                         { mode?, kind, sessionId | artifact, recipients, expiresIn?: {value, unit: hours|days}|null (null = never), expiresInDays? (legacy), includeToolPayloads?, acknowledgedSources }
-//                                              → 201 { token, url, mode, expiresAt, dataSources }
+//   POST   /api/shares                         { mode?, kind, sessionId | artifact, recipients, expiresIn?: {value, unit: hours|days}|null (null = never), expiresInDays? (legacy), includeToolPayloads?, acknowledgedSources,
+//                                                access?: edit | manage | all_versions | versions, versionNos?, baseRevision? }
+//                                              → 201 { token, url, mode, expiresAt, dataSources, access? }
+//                                              `access` (versioning-v5; deck, spreadsheet and document only) names the mode and the role itself: edit / manage / all_versions are LIVE
+//                                              (role edit / manage / view), versions is a snapshot whose manifest is v2 and whose `versionNos` (1..20, sealed) are rows of share_versions.
+//                                              A legacy artifact (version_no 0) gets its v1 in this transaction (baseRevision = the revision the sharer saw: 409 <kind>_conflict / <kind>_busy).
 //   GET    /api/shares?direction=out|in&sourceKind=&cursor=&limit=      { items: ShareSummary[], nextCursor }
 //   GET    /api/shares/:token                  the snapshot (or the live pointer); ONE 404 body for every way of not being able to read it
 //   PATCH  /api/shares/:token                  owner: { expiresIn } | { expiresInDays }  → { expiresAt: string | null }
@@ -15,13 +19,14 @@
 //   POST   /api/shares/:token/recipients       { kind, principal, role? } snapshot: the owner only, role 'view'
 //   PATCH  /api/shares/:token/recipients/:kind/:principal   { role }   live only (a snapshot answers 400 invalid_role)
 //   DELETE /api/shares/:token/recipients/:kind/:principal   the owner, a live manager, or the recipient herself (leave) → 204
-//   POST   /api/shares/:token/fork             rank >= 1, policy allowCopy: a chat or artifact of the caller's own → 201
+//   POST   /api/shares/:token/fork             rank >= 1, policy allowCopy: a chat or artifact of the caller's own → 201 ({ versionNo } for a `versions` share: 400 version_required)
+//   GET    /api/shares/:token/versions[/:n[/export]] and POST …/versions/:n/export   a `versions` share's listed versions (server/routes/shareVersions.ts)
 //   GET    /api/shares/:token/images/:imageId  an image of the snapshot, by its id only
 //
 // Errors: 400 sources_changed | invalid_recipient | invalid_role | expiry_out_of_range | never_expire_disabled | snapshot_too_large (and the malformed-request
-// codes), 403 sharing_disabled | not_owner | role_not_allowed | copy_disabled, 404 source_not_found (a source that is not the caller's) or
+// codes), 400 invalid_access | share_versions_invalid | version_required, 403 sharing_disabled | not_owner | role_not_allowed | copy_disabled | artifact_read_only, 404 source_not_found (a source that is not the caller's) or
 // share_not_found (every failure to read a share: missing, malformed, expired, revoked, not a recipient, mode switched off: the same body),
-// 409 use_project_membership | ephemeral_chat | too_many_recipients, 503 scim_unavailable.
+// 409 use_project_membership | ephemeral_chat | too_many_recipients | <kind>_busy | <kind>_conflict, 503 scim_unavailable.
 // Recipients are resolved through SCIM with the CALLER's token (fail closed, server/principal.ts). Counts and kinds only reach admin_audit.
 import { authed } from './authed.ts'
 import type { Express, Request, Response } from 'express'
@@ -36,7 +41,8 @@ import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { previewSession } from '../db/sharePreview.ts'
 import * as shares from '../db/shares.ts'
 import { resolveExpiry } from '../shareExpiry.ts'
-import { isShareToken, roleRank, SHARE_ROLES } from '../shareAccess.ts'
+import { accessGrant, isShareToken, parseShareAccess, roleRank, SHARE_ROLES } from '../shareAccess.ts'
+import registerShareVersionRoutes from './shareVersions.ts'
 import type { ShareRole } from '../shareAccess.ts'
 import { snapshotImageFile, SHARE_SNAPSHOT_MAX_BYTES } from '../shareSnapshot.ts'
 import { auditDenied, auditView } from '../shareAudit.ts'
@@ -177,12 +183,24 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
     try {
       const b = obj(req.body)
       const email = authed(req).email
-      const mode = b.mode === undefined ? 'snapshot' : b.mode
+      const acc = parseShareAccess(b)
+      if (!acc.ok) return res.status(400).json({ error: acc.error })
+      const grant = acc.access ? accessGrant(acc.access) : null
+      // an `access` names the mode itself: a `mode` that says otherwise is a contradiction, not a preference
+      if (grant && b.mode !== undefined && b.mode !== grant.mode) return res.status(400).json({ error: 'invalid_mode' })
+      const mode = grant ? grant.mode : b.mode === undefined ? 'snapshot' : b.mode
       if (mode !== 'snapshot' && mode !== 'live') return res.status(400).json({ error: 'invalid_mode' })
       const src = readSource(b)
       if ('error' in src) return res.status(400).json({ error: src.error })
-      const rec = readRecipients(b.recipients, mode, email)
+      // access is for the artifacts that have versions: not for a chat, not for an image
+      if (grant && (src.source.kind !== 'artifact' || !(shares.VERSIONED_ARTIFACT_KINDS as readonly string[]).includes(src.source.artifactKind))) return res.status(400).json({ error: 'invalid_access' })
+      const baseRevision = b.baseRevision === undefined ? null : b.baseRevision
+      if (baseRevision !== null && (typeof baseRevision !== 'number' || !Number.isInteger(baseRevision) || baseRevision < 1)) return res.status(400).json({ error: 'invalid_request' })
+      // the recipients' role is what the access grants; one that says otherwise is refused
+      const rawRecipients = grant && Array.isArray(b.recipients) ? b.recipients.map((x) => (x && typeof x === 'object' && !Array.isArray(x) && (x as Record<string, unknown>).role === undefined ? { ...(x as object), role: grant.role } : x)) : b.recipients
+      const rec = readRecipients(rawRecipients, mode, email)
       if ('error' in rec) return res.status(400).json({ error: rec.error })
+      if (grant && rec.recipients.some((r) => r.role !== grant.role)) return res.status(400).json({ error: 'invalid_role' })
       const ack = b.acknowledgedSources
       if (!Array.isArray(ack) || ack.length > 200 || ack.some((x) => typeof x !== 'string')) return res.status(400).json({ error: 'invalid_request' })
       if (b.includeToolPayloads !== undefined && typeof b.includeToolPayloads !== 'boolean') return res.status(400).json({ error: 'invalid_request' })
@@ -214,6 +232,9 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
         includeToolPayloads: b.includeToolPayloads === true,
         acknowledgedSources: ack as string[],
         maxSnapshotBytes: maxSnapshotBytes() ?? SHARE_SNAPSHOT_MAX_BYTES,
+        access: acc.access,
+        versionNos: acc.versionNos,
+        baseRevision,
       })
       return send(res, out, 201)
     } catch (e) {
@@ -396,13 +417,16 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
       const t = req.params.token
       if (!isShareToken(t)) return await notFound(req, res, null)
       await ensureReady(authed(req))
-      const out = await shares.forkShare(authed(req).email, authed(req).token, t, { copyImage })
+      const out = await shares.forkShare(authed(req).email, authed(req).token, t, { copyImage }, { versionNo: obj(req.body).versionNo })
       if (shares.isRefusal(out)) return await refusal(req, res, out, out.status === 403 ? await idOf(req, t) : null)
       res.status(201).json(out)
     } catch (e) {
       fail(res, e, 'fork')
     }
   })
+
+  // ---- the versions of a `versions` share (versioning-v5) ----------------------------------------------------------
+  registerShareVersionRoutes(app, (req, res, shareId) => notFound(req, res, shareId))
 
   // ---- images ------------------------------------------------------------------------------------------------------
   app.get('/api/shares/:token/images/:imageId', auth, async (req, res) => {

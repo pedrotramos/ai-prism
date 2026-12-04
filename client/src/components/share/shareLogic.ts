@@ -197,6 +197,8 @@ export const SHARE_ERROR_CODES = [
   'snapshot_too_large', 'sharing_disabled', 'not_owner', 'role_not_allowed', 'source_not_found', 'share_not_found', 'use_project_membership',
   // SH7: the live-share codes
   'share_read_only', 'live_shared', 'revision_required', 'turn_in_flight', 'artifact_read_only', 'tool_payloads_snapshot_only', 'payload_author_only',
+  // versioning-v5: the access of an artifact share
+  'share_versions_invalid', 'invalid_access', 'version_required', 'deck_busy', 'spreadsheet_busy', 'document_busy', 'deck_conflict', 'spreadsheet_conflict', 'document_conflict',
 ]
 export interface Failure {
   status: number
@@ -237,3 +239,60 @@ export function rowActions(row: { myRole: string; sourceOwnerOnly?: boolean; rev
 
 /** A chat's creator viewing a snapshot someone else made cannot read its roster (RLS), so the "N people" count (0) and the people list are not shown. */
 export const showsRoster = (row: { sourceOwnerOnly?: boolean }): boolean => row.sourceOwnerOnly !== true
+
+// ---- the access of an artifact share (versioning-v5, design-versioning.md §4.5, §4.8) -------------------------------------------------------------------
+
+/** The artifacts that have versions. An image has none: its dialog keeps the snapshot / live choice. */
+export const VERSIONED_KINDS = ['deck', 'spreadsheet', 'document'] as const
+export type VersionedKind = (typeof VERSIONED_KINDS)[number]
+export const isVersionedKind = (k: unknown): k is VersionedKind => typeof k === 'string' && (VERSIONED_KINDS as readonly string[]).includes(k)
+/** What the dialog lets the owner pick; "manage" is the checkbox under "can edit", so it is not a choice of its own. */
+export type AccessChoice = 'versions' | 'all_versions' | 'edit'
+export type ShareAccess = 'versions' | 'all_versions' | 'edit' | 'manage'
+/** A `versions` share lists at most this many versions (the server's SHARE_VERSIONS_MAX). */
+export const MAX_SHARED_VERSIONS = 20
+
+/**
+ * The choices of the access picker. "Only these versions" is a snapshot and follows the snapshot switch (on unless the admin turned it off, which the dialog learns
+ * as a refusal); the other two are LIVE shares, so they follow the admin's live switch and never apply to a chat that is in a project (D88). "Can edit" also needs an
+ * admin maxRole of at least edit. A preview that says nothing about the policy fails closed for the live ones.
+ */
+export function accessOptions({ inProject, projectConflict, policy }: { inProject: boolean; projectConflict: boolean; policy: Preview['policy'] | undefined }): { id: AccessChoice; disabled: boolean; reason: 'project' | 'admin' | 'role' | null }[] {
+  const live = liveDialogState({ inProject, projectConflict, liveAllowed: policy?.live })
+  const liveOpt = (id: AccessChoice, needsEdit = false) => {
+    const roleOk = !needsEdit || (RANK[policy?.maxRole ?? 'view'] ?? 1) >= 2
+    return { id, disabled: live.disabled || !roleOk, reason: (live.disabled ? live.reason : roleOk ? null : 'role') as 'project' | 'admin' | 'role' | null }
+  }
+  return [{ id: 'versions', disabled: false, reason: null }, liveOpt('all_versions'), liveOpt('edit', true)]
+}
+
+/** The API access of a choice: "can edit" with the manage box ticked is `manage`. */
+export const accessOf = (choice: AccessChoice, manage: boolean): ShareAccess => (choice === 'edit' && manage ? 'manage' : choice)
+
+/** Ticks or unticks version `n` in a selection (kept ascending); ticking past the maximum does nothing. */
+export function toggleVersion(selected: readonly number[], n: number, max = MAX_SHARED_VERSIONS): number[] {
+  if (selected.includes(n)) return selected.filter((x) => x !== n)
+  if (selected.length >= max) return [...selected]
+  return [...selected, n].sort((a, b) => a - b)
+}
+
+/** What stops a `versions` share from being sent (nothing ticked), or null. */
+export const versionsPickError = (selected: readonly number[]): 'pick' | null => (selected.length >= 1 && selected.length <= MAX_SHARED_VERSIONS ? null : 'pick')
+
+/**
+ * The body of an artifact share with an `access`. The server derives the mode and the recipients' role from it, so neither is sent. `baseRevision` (the revision the
+ * dialog saw) goes only with `versions`: a legacy artifact's v1 is written in the share's transaction against it.
+ */
+export function createBodyAccess({ source, recipients, expiry, ack, access, versionNos, baseRevision }: { source: Source; recipients: Recipient[]; expiry: ExpiryChoice; ack: string[]; access: ShareAccess; versionNos?: readonly number[]; baseRevision?: number | null }): Record<string, unknown> {
+  return {
+    ...(source.kind === 'artifact' ? { kind: 'artifact', artifact: source.artifact } : { kind: 'chat', sessionId: source.sessionId }),
+    access,
+    ...(access === 'versions' ? { versionNos: [...(versionNos ?? [])].sort((a, b) => a - b), ...(baseRevision ? { baseRevision } : {}) } : {}),
+    recipients: recipients.map((r) => ({ kind: r.kind, principal: r.principal })),
+    expiresIn: expiresInOf(expiry),
+    acknowledgedSources: ack,
+  }
+}
+
+/** The kinds of what a received share opens as. */
+export type ReceivedAccess = 'versions' | 'all_versions' | 'edit' | 'manage' | 'legacy_snapshot'

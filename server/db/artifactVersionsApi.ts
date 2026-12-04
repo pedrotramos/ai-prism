@@ -97,6 +97,25 @@ export async function sealDraftTx(c: DbClient, email: string, kind: VersionedKin
   return done ? { ok: true, versionNo: Number(done.version_no), revision: Number(done.revision), created: true } : why(c, email, kind, id, base)
 }
 
+/**
+ * A LEGACY head (version_no 0, a row that predates versioning) has no version row: the history shows a synthetic v1. A `versions` share needs the real row, so the
+ * share's own transaction seals it (versioning-v5): version_no 0 → 1 with the content unchanged, which the head trigger answers with v1 `legacy`. It is a write like
+ * any other, with the same refusals in the same order: not_found, read_only, conflict (`base` is the revision the caller saw; null = no claim about it), busy.
+ * Any other head is left alone (`created: false`): sharing sealed versions writes nothing. The chat is touched only when a row was written.
+ */
+export async function sealLegacyTx(c: DbClient, email: string, kind: VersionedKind, id: string, base: number | null): Promise<VersionWriteResult> {
+  const h = await readHead(c, email, kind, id)
+  if (!h) return { ok: false, reason: 'not_found' }
+  if (Number(h.version_no) !== 0) return { ok: true, versionNo: Number(h.version_no), revision: Number(h.revision), created: false }
+  const no = refusal(h, base ?? Number(h.revision))
+  if (no) return no
+  await touchChat(c, email, kind, id)
+  await withLeaseWrite(c, null, 'legacy')
+  const rev = base ?? Number(h.revision)
+  const done = await bumpHead(c, email, kind, id, rev, '', [], 'version_no = 1')
+  return done ? { ok: true, versionNo: Number(done.version_no), revision: Number(done.revision), created: true } : why(c, email, kind, id, rev)
+}
+
 /** The columns a version's content goes back into, and the parameters (after `title`, $1). Defensive about the shape: a version is trigger-written, but never trusted. */
 function contentSets(kind: VersionedKind, v: ArtifactVersion): { sets: string; params: unknown[] } {
   const c = (v.content && typeof v.content === 'object' ? v.content : {}) as Record<string, unknown>

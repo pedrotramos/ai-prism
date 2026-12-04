@@ -53,3 +53,44 @@ test('the token is 128 random bits as 22 base64url characters, and a malformed o
   assert.equal(seen.size, 200)
   for (const bad of ['', 'short', 'x'.repeat(21), 'x'.repeat(23), `${'x'.repeat(21)}=`, `${'x'.repeat(21)}/`, `${'x'.repeat(21)} `, null, undefined, 42]) assert.equal(isShareToken(bad), false, String(bad))
 })
+
+// ---- versioning-v5: the access of an artifact share (design-versioning.md §4.5) ----------------------------------------------------------------------------
+import { accessGrant, parseShareAccess, shareAccessOf } from './shareAccess.ts'
+
+test('accessGrant: edit / manage / all_versions are LIVE with a role; versions is a snapshot, view', () => {
+  assert.deepEqual(accessGrant('edit'), { mode: 'live', role: 'edit' })
+  assert.deepEqual(accessGrant('manage'), { mode: 'live', role: 'manage' })
+  assert.deepEqual(accessGrant('all_versions'), { mode: 'live', role: 'view' })
+  assert.deepEqual(accessGrant('versions'), { mode: 'snapshot', role: 'view' })
+})
+
+test('parseShareAccess: no access is the legacy shape; a bad access or version list is a named 400', () => {
+  assert.deepEqual(parseShareAccess({}), { ok: true, access: null, versionNos: null })
+  assert.deepEqual(parseShareAccess({ access: 'edit' }), { ok: true, access: 'edit', versionNos: null })
+  assert.deepEqual(parseShareAccess({ access: 'versions', versionNos: [7, 3] }), { ok: true, access: 'versions', versionNos: [3, 7] })
+  for (const access of ['owner', '', 7, null, {}, 'EDIT']) assert.deepEqual(parseShareAccess({ access }), { ok: false, error: 'invalid_access' }, String(access))
+  const bad = (versionNos: unknown, access = 'versions') => parseShareAccess({ access, versionNos })
+  for (const v of [undefined, [], 'x', [1, 1], [0], [-1], [1.5], ['1'], [null], Array.from({ length: 21 }, (_, i) => i + 1), [2 ** 40]]) assert.deepEqual(bad(v), { ok: false, error: 'share_versions_invalid' }, JSON.stringify(v))
+  assert.deepEqual(bad([1], 'edit'), { ok: false, error: 'share_versions_invalid' }, 'versionNos only go with versions')
+  assert.equal((bad(Array.from({ length: 20 }, (_, i) => i + 1)) as { ok: boolean }).ok, true, '20 is the most')
+  assert.deepEqual(parseShareAccess({ versionNos: [1] }), { ok: false, error: 'share_versions_invalid' }, 'versionNos with no access')
+})
+
+test('shareAccessOf mirrors ai_prism.aip_share_access', () => {
+  const a = (kind: string, mode: string, snapshotVersion: number | null, role: string) => shareAccessOf({ kind, mode, snapshotVersion, role })
+  assert.equal(a('chat', 'snapshot', null, 'view'), 'chat_snapshot')
+  assert.equal(a('chat', 'live', null, 'manage'), 'chat_live_manage')
+  assert.equal(a('artifact', 'live', null, 'view'), 'all_versions')
+  assert.equal(a('artifact', 'live', null, 'edit'), 'edit')
+  assert.equal(a('artifact', 'live', null, 'manage'), 'manage')
+  assert.equal(a('artifact', 'snapshot', 2, 'view'), 'versions')
+  assert.equal(a('artifact', 'snapshot', 1, 'view'), 'legacy_snapshot')
+  assert.equal(a('artifact', 'snapshot', null, 'view'), 'legacy_snapshot')
+  assert.equal(a('artifact', 'snapshot', null, 'edit'), null)
+  assert.equal(a('bogus', 'live', null, 'view'), null)
+  // a missing role is not defaulted (as the SQL): only an artifact snapshot reads as view
+  assert.equal(shareAccessOf({ kind: 'chat', mode: 'snapshot', role: null }), null)
+  assert.equal(shareAccessOf({ kind: 'chat', mode: 'live', role: null }), null)
+  assert.equal(shareAccessOf({ kind: 'artifact', mode: 'live', role: null }), null)
+  assert.equal(shareAccessOf({ kind: 'artifact', mode: 'snapshot', snapshotVersion: 2, role: null }), 'versions')
+})

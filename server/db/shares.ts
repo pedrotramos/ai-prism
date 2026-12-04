@@ -18,6 +18,10 @@ import type { ShareMode, ShareRole } from '../shareAccess.ts'
 import { acknowledgmentKeys, buildSnapshot, publicSnapshot, SHARE_SNAPSHOT_MAX_BYTES, SnapshotTooLargeError } from '../shareSnapshot.ts'
 import type { ArtifactInput, ShareSnapshot, ThreadMessage } from '../shareSnapshot.ts'
 import { fetchActiveMessages } from '../db.ts'
+import { VersionsShareAbort, attachShareVersions, getSharedVersion, listSharedVersions, prepareVersionsShare, VERSIONS_MANIFEST, VERSIONS_MANIFEST_BYTES } from './shareVersions.ts'
+import { withLeaseWrite } from '../artifactLease.ts'
+import { shareAccessOf } from '../shareAccess.ts'
+import type { ArtifactVersion, ShareAccess, VersionedKind } from '../../shared/artifactVersions.ts'
 import {
   insertOwnedDeck,
   insertOwnedDocument,
@@ -39,6 +43,8 @@ export const isRefusal = (v: unknown): v is Refusal => !!v && typeof v === 'obje
 
 export const ARTIFACT_KINDS = Object.freeze(['deck', 'spreadsheet', 'document', 'image'] as const)
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
+/** the artifact kinds that have versions (an image has no edit path, so no history) */
+export const VERSIONED_ARTIFACT_KINDS = Object.freeze(['deck', 'spreadsheet', 'document'] as const)
 const TABLE: Record<ArtifactKind, string> = { deck: 'chat_decks', spreadsheet: 'chat_spreadsheets', document: 'chat_documents', image: 'chat_images' }
 const BLOCK_ID: Record<ArtifactKind, string> = { deck: 'deckId', spreadsheet: 'spreadsheetId', document: 'documentId', image: 'imageId' }
 
@@ -180,6 +186,11 @@ export interface CreateInput {
   includeToolPayloads: boolean
   acknowledgedSources: string[]
   maxSnapshotBytes?: number
+  /** versioning-v5: what an artifact share grants. 'versions' lists `versionNos` (a snapshot with the v2 manifest); the others are live shares. null = the legacy shape */
+  access?: ShareAccess | null
+  versionNos?: number[] | null
+  /** the revision of the artifact the sharer saw: a legacy artifact's v1 row is written with it (409 <kind>_conflict when stale) */
+  baseRevision?: number | null
 }
 
 /** The checks that need the database and decide a refusal before any recipient is looked up in SCIM. */
@@ -216,9 +227,20 @@ export interface CreatedShare {
   /** null: the share never expires */
   expiresAt: string | null
   dataSources: (DataSource & { key: string })[]
+  access?: ShareAccess
 }
 
 export async function createShare(email: Ident, userToken: Ident, input: CreateInput): Promise<CreatedShare | Refusal> {
+  try {
+    return await createShareTx(email, userToken, input)
+  } catch (e) {
+    // a refusal found after the legacy v1 write: the transaction was rolled back (it threw), the client still gets the plain 4xx
+    if (e instanceof VersionsShareAbort) return refuse(e.refusal.status, e.refusal.error, e.refusal.extra)
+    throw e
+  }
+}
+
+async function createShareTx(email: Ident, userToken: Ident, input: CreateInput): Promise<CreatedShare | Refusal> {
   return withTx(email, userToken, async (c) => {
     const source = await resolveSource(c, email, input.source)
     if (isRefusal(source)) return source
@@ -244,7 +266,19 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
 
     // a LIVE share freezes nothing: the recipients read the source itself (policies of 0027/0030), so there is no snapshot to build or to size
     let built: { snapshot: ShareSnapshot | null; bytes: number | null } = { snapshot: null, bytes: null }
-    if (!isLive) {
+    // a `versions` share freezes nothing either: its snapshot is the v2 manifest and the versions it lists are rows of share_versions. The selection is checked (and a
+    // legacy artifact gets its v1 row) HERE, after every check that needs no write, and in this transaction: any later failure rolls the v1 back with the share.
+    let versionIds: string[] = []
+    const versioned = input.access === 'versions' && source.input.kind === 'artifact'
+    if (versioned && source.input.kind === 'artifact') {
+      if (input.mode !== 'snapshot' || !(['deck', 'spreadsheet', 'document'] as string[]).includes(source.input.artifactKind)) return refuse(400, 'invalid_access')
+      const prep = await prepareVersionsShare(c, me(email), source.input.artifactKind as VersionedKind, source.input.artifactId, input.versionNos ?? [], input.baseRevision ?? null)
+      if (!prep.ok) return refuse(prep.status, prep.error, prep.extra)
+      versionIds = prep.versionIds
+    }
+    if (!isLive && versioned) {
+      built = { snapshot: VERSIONS_MANIFEST as unknown as ShareSnapshot, bytes: VERSIONS_MANIFEST_BYTES }
+    } else if (!isLive) {
       const messages = source.input.kind === 'chat' ? ((await fetchActiveMessages(c, source.sessionId, email)) as ThreadMessage[]) : []
       const artifacts = await loadArtifacts(c, source)
       try {
@@ -294,6 +328,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
         [row.id, r.kind, r.principal, normalizeRoleFor({ kind: source.input.kind, artifactKind: source.input.kind === 'artifact' ? source.input.artifactKind : null }, r.role), email]
       )
     }
+    await attachShareVersions(c, String(row.id), versionIds)
     const roles = { view: 0, edit: 0, manage: 0 }
     for (const r of input.recipients) roles[r.role]++
     await recordAdminAction(c, email, {
@@ -303,6 +338,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
         mode: input.mode,
         kind: source.input.kind,
         ...(source.input.kind === 'artifact' ? { artifactKind: source.input.artifactKind } : {}),
+        ...(input.access ? { access: input.access, ...(versioned ? { versions: versionIds.length } : {}) } : {}),
         recipients: input.recipients.length,
         roles,
         sourceKinds: [...new Set(dataSources.map((d) => d.kind))],
@@ -310,7 +346,7 @@ export async function createShare(email: Ident, userToken: Ident, input: CreateI
         expiresIn: expiryLabel(expiry),
       },
     })
-    return { token: row.token, url: `/#/s/${row.token}`, mode: input.mode, expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(), dataSources }
+    return { token: row.token, url: `/#/s/${row.token}`, mode: input.mode, expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(), dataSources, ...(input.access ? { access: input.access } : {}) }
   })
 }
 
@@ -376,6 +412,27 @@ export async function loadShare(c: DbClient, email: Ident, shareToken: string, {
   }
 }
 
+/** A snapshot share of an artifact whose manifest is v2: the versions it lists are rows of share_versions, not a content copy (versioning-v5). */
+export const isVersionsSnapshot = (s: Pick<LoadedShare, 'kind' | 'mode' | 'snapshot'>): boolean => s.kind === 'artifact' && s.mode === 'snapshot' && (s.snapshot as { v?: unknown } | null)?.v === 2
+
+/**
+ * The `versions` share behind a token as its reader (the owner or a valid recipient) sees it, inside her transaction, or null for EVERY other case (not a token, not
+ * hers, revoked, expired, switched off, or a share of another shape): the recipient routes answer all of them with the one 404. The manifest is small, so reading it is cheap.
+ */
+export async function openVersionsShare(c: DbClient, email: Ident, shareToken: string): Promise<LoadedShare | null> {
+  const s = await loadShare(c, email, shareToken, { snapshot: true })
+  if (!s || !readable(s, await readSharingPolicy(c)) || !isVersionsSnapshot(s)) return null
+  return s
+}
+
+/** Runs `fn` for the `versions` share of a token under the reader's identity (one transaction); null when there is no such share to read. */
+export async function withVersionsShare<T>(email: Ident, token: Ident, shareToken: string, fn: (c: DbClient, share: LoadedShare) => Promise<T>): Promise<T | null> {
+  return withTx(email, token, async (c) => {
+    const s = await openVersionsShare(c, email, shareToken)
+    return s ? fn(c, s) : null
+  })
+}
+
 /** A share is readable now when it is in its window and its mode and kind are switched on (the owner's own link included). */
 export function readable(s: LoadedShare, policy: SharingPolicy): boolean {
   return s.valid && policy[s.mode] === 'on' && (s.kind === 'chat' ? policy.chats : policy.artifacts) === 'on'
@@ -390,16 +447,28 @@ export async function readShare(email: Ident, token: Ident, shareToken: string) 
     if (!s) return null
     if (!readable(s, await readSharingPolicy(c))) return null
     if (s.mode === 'snapshot') {
+      if (isVersionsSnapshot(s)) {
+        // the versions it lists, metadata only: the manifest is not sent and the artifact's id is not named (a recipient has no head to reach)
+        return {
+          id: s.id,
+          isOwner: s.rank >= OWNER_RANK,
+          body: {
+            mode: 'snapshot', kind: s.kind, access: 'versions', title: s.title, owner: s.owner, createdAt: s.createdAt, expiresAt: s.expiresAt, myRole: roleName(s.rank),
+            artifact: { kind: s.artifactKind }, versions: await listSharedVersions(c, s.id),
+          },
+        }
+      }
       return {
         id: s.id,
         isOwner: s.rank >= OWNER_RANK,
-        body: { mode: 'snapshot', kind: s.kind, title: s.title, owner: s.owner, createdAt: s.createdAt, expiresAt: s.expiresAt, myRole: roleName(s.rank), snapshot: publicSnapshot(s.snapshot) },
+        body: { mode: 'snapshot', kind: s.kind, ...(s.kind === 'artifact' ? { access: 'legacy_snapshot' } : {}), title: s.title, owner: s.owner, createdAt: s.createdAt, expiresAt: s.expiresAt, myRole: roleName(s.rank), snapshot: publicSnapshot(s.snapshot) },
       }
     }
+    const liveAccess = s.kind === 'artifact' ? shareAccessOf({ kind: 'artifact', mode: 'live', role: s.rank >= 3 ? 'manage' : s.rank === 2 ? 'edit' : 'view' }) : null
     return {
       id: s.id,
       isOwner: s.rank >= OWNER_RANK,
-      body: { mode: 'live', kind: s.kind, myRole: roleName(s.rank), ...(s.kind === 'chat' ? { sessionId: s.sessionId } : { artifact: { kind: s.artifactKind, id: s.artifactId } }) },
+      body: { mode: 'live', kind: s.kind, ...(liveAccess ? { access: liveAccess } : {}), myRole: roleName(s.rank), ...(s.kind === 'chat' ? { sessionId: s.sessionId } : { artifact: { kind: s.artifactKind, id: s.artifactId } }) },
     }
   })
 }
@@ -639,7 +708,19 @@ const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? M
  * share. Every row is hers (sent_by is stamped from her identity), tool calls keep their name, label and status and carry no payload,
  * and the block ids are remapped to her artifacts. The share is untouched; the copy survives its revoke.
  */
-export async function forkShare(email: Ident, userToken: Ident, shareToken: string, deps: ForkDeps): Promise<{ sessionId: string } | { artifact: { kind: ArtifactKind; id: string } } | Refusal> {
+export async function forkShare(email: Ident, userToken: Ident, shareToken: string, deps: ForkDeps, opts: { versionNo?: unknown } = {}): Promise<{ sessionId: string } | { artifact: { kind: ArtifactKind; id: string } } | Refusal> {
+  // a `versions` share forks ONE of the versions it lists (never the head, which the recipient cannot read): a new artifact in her own chat
+  const asVersions = await withTx(email, userToken, async (c) => {
+    const s = await openVersionsShare(c, email, shareToken)
+    if (!s) return null
+    if (!(await readSharingPolicy(c)).allowCopy) return refuse(403, 'copy_disabled')
+    const n = opts.versionNo
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return refuse(400, 'version_required')
+    const v = await getSharedVersion(c, s.id, n)
+    if (!v) return refuse(404, 'share_not_found')
+    return forkVersion(c, email, s, v)
+  })
+  if (asVersions) return asVersions
   // the files are copied first, outside the transaction (a slow volume write must not hold a connection): the share is read, its images copied
   const peek = await withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken, { snapshot: true })
@@ -749,6 +830,21 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
     }
     return { sessionId: sid }
   })
+}
+
+/** A new artifact in a new personal chat of the forker's, v1 `fork`, holding the content of one listed version. No lineage back to the source. */
+async function forkVersion(c: DbClient, email: Ident, s: LoadedShare, v: ArtifactVersion): Promise<{ artifact: { kind: ArtifactKind; id: string } }> {
+  const body = (v.content && typeof v.content === 'object' ? v.content : {}) as Row
+  const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, v.title.slice(0, TITLE_MAX) || s.title.slice(0, TITLE_MAX), chatModel()])
+  const sid = String(created.rows[0].id)
+  // the head trigger names the first version after what wrote it: `fork`
+  await withLeaseWrite(c, null, 'fork')
+  const id =
+    v.kind === 'deck' ? await insertOwnedDeck(c, email, sid, v.title, body.slides ?? [], body.meta ?? {})
+    : v.kind === 'spreadsheet' ? await insertOwnedSpreadsheet(c, email, sid, v.title, body.spec ?? {})
+    : await insertOwnedDocument(c, email, sid, v.title, typeof body.markdown === 'string' ? body.markdown : '')
+  await recordAdminAction(c, email, { action: 'share.fork', target: `share:${s.id}`, details: { versionNo: v.versionNo } })
+  return { artifact: { kind: v.kind, id } }
 }
 
 // kept for the route's image copy default

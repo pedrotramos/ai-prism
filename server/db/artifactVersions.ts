@@ -27,7 +27,7 @@ async function readHead(c: DbClient, email: string, kind: VersionedKind, id: str
   return (r.rows[0] as Row | undefined) ?? null
 }
 
-const metaOf = (r: Row): ArtifactVersionMeta => ({
+export const metaOf = (r: Row): ArtifactVersionMeta => ({
   versionNo: Number(r.version_no),
   title: String(r.title),
   source: r.source as VersionSource,
