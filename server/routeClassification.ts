@@ -77,6 +77,14 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'GET /api/artifacts': { rank: 0, how: 'own', note: 'the caller’s own and project artifacts (scopes shared_with_me / shared_by_me answer 400 scope_not_available, as SH3 shipped)' },
   'GET /api/artifacts/:kind/:id/chat-snapshots': { rank: 4, how: 'owner', below: 'not_found', note: 'SH6: counts the live chat snapshots that contain the artifact; countChatSnapshotsTx answers only the creator of the artifact’s chat (s.user_email = me), anyone else, a live manager included, gets the same 404 artifact_not_found as a stranger' },
   'DELETE /api/artifacts/:kind/:id': { rank: 4, how: 'owner', below: 'not_owner', note: 'only the creator of the artifact’s chat deletes it (D83; the restrictive 0026 gate repeats it)' },
+  // the versions API (versioning-v3): reads are rank 1 (a live view recipient reads every version); save version and restore write the head, so rank 2 like a studio save
+  'GET /api/artifacts/:kind/:id/state': { rank: 1, how: 'artifact', note: 'the phase only while the lease is live; a stranger gets the same 404 as a missing artifact, never a busy' },
+  'GET /api/artifacts/:kind/:id/versions': { rank: 1, how: 'artifact', note: 'metadata only, never content' },
+  'GET /api/artifacts/:kind/:id/versions/:n': { rank: 1, how: 'artifact', note: '404 version_not_found for missing, open, another artifact’s or unreadable' },
+  'GET /api/artifacts/:kind/:id/versions/:n/export': { rank: 1, how: 'artifact', note: 'xlsx / docx / md of THAT version' },
+  'POST /api/artifacts/:kind/:id/versions/:n/export': { rank: 1, how: 'artifact', note: 'a deck version’s native pptx from the client’s paint-ops (read: it writes nothing)' },
+  'POST /api/artifacts/:kind/:id/versions': { rank: 2, how: 'artifact', below: 'artifact_read_only', note: 'save version: seals the draft as vN+1 of the SAME artifact; If-Match; no lease; 409 <kind>_busy under a foreign lease' },
+  'POST /api/artifacts/:kind/:id/versions/:n/restore': { rank: 2, how: 'artifact', below: 'artifact_read_only', note: 'restore: vN+1 = vK on the SAME artifact (never a new row); If-Match; no lease; 409 <kind>_busy under a foreign lease' },
 
   // ---- shares: the rank is the SHARE's own (shareRank), not the source's (sourceRank); see server/shareAccess.ts ----------------------
   'POST /api/shares': { rank: 4, how: 'share', note: 'the owner of the source (live: also the maxRole policy and 409 use_project_membership)' },

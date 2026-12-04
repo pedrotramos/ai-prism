@@ -252,6 +252,10 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/deck-templates/default', 'default'),
   // the Artifacts tab (SH3): the owner's delete carries only the ids in the path
   route('DELETE', '/api/artifacts/:kind/:id', 'default'),
+  // versions (versioning-v3): save version and restore carry only ids and If-Match; a deck version's native export carries the client's paint-ops, as export-html does
+  route('POST', '/api/artifacts/:kind/:id/versions', 'default'),
+  route('POST', '/api/artifacts/:kind/:id/versions/:n/restore', 'default'),
+  route('POST', '/api/artifacts/:kind/:id/versions/:n/export', 'studioMedia'),
   // studios
   route('PATCH', '/api/decks/:id', 'studioMedia'),
   route('POST', '/api/decks/:id/tweak', 'studioMedia'),
