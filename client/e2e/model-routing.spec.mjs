@@ -61,6 +61,21 @@ test('a new chat starts on Auto; the effort control gives way to the router hint
   await ctx.close()
 })
 
+test('deep-linking an existing chat keeps its stored model when routing is available', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const stored = base.models[2]
+  const id = '25'
+  const sessions = JSON.parse(loadFixtures().routes['GET /api/sessions'].body)
+  sessions.sessions = sessions.sessions.map((s) => String(s.id) === id ? { ...s, model: stored.id } : s)
+  await ctx.addInitScript(() => localStorage.setItem('prism-model', 'auto'))
+  await page.route('**/api/sessions', (r) => r.fulfill({ json: sessions }))
+  await page.goto(`${baseURL}/#/chat/${id}`)
+  await expect(page.locator('textarea').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: `Model: ${stored.label}` })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('prism-model'))).toBe(stored.id)
+  await ctx.close()
+})
+
 test('picking Auto stores it and a turn sends model "auto" with no reasoning_effort', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   const panel = await openPicker(page)
@@ -80,6 +95,25 @@ test('picking Auto stores it and a turn sends model "auto" with no reasoning_eff
 
 const ROUTE = { v: 1, mode: 'on', questions: 'r1', route: 'chat', applied: true, decision: { tier: 'balanced', model: ROUTED.id, reasoningEffort: 'high' }, router: { endpoint: 'databricks-openjev', status: 'ok', ms: 380 }, usage: { prompt_tokens: 180, completion_tokens: 12 } }
 const thread = (assistant) => ({ messages: [{ id: '901', role: 'user', content: 'hello', model: null }, { id: '902', role: 'assistant', content: 'Hi there', prompt_tokens: 20, completion_tokens: 4, ...assistant }] })
+
+test('an owner reopening a chat gets its routed chip from the stored message record', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const id = '25'
+  const sessions = JSON.parse(loadFixtures().routes['GET /api/sessions'].body)
+  await page.route('**/api/sessions', (r) => r.fulfill({ json: sessions }))
+  await page.route(`**/api/sessions/${id}/messages`, (r) => r.fulfill({ json: thread({ model: ROUTED.id, model_route: ROUTE }) }))
+  let receivedRecord
+  page.on('response', async (r) => {
+    if (new URL(r.url()).pathname === `/api/sessions/${id}/messages`) {
+      receivedRecord = (await r.json()).messages?.at(-1)?.model_route
+    }
+  })
+  await page.goto(`${baseURL}/#/chat/${id}`)
+  await expect.poll(() => receivedRecord?.applied).toBe(true)
+  await expect(page.getByTestId('route-chip')).toHaveText(`Auto → ${ROUTED.label} · High`)
+  await expect(page.getByTestId('route-cost')).toBeVisible()
+  await ctx.close()
+})
 
 async function runTurn(page, assistant) {
   await page.route('**/api/sessions/900/messages', (r) => r.fulfill({ json: thread(assistant) }))
