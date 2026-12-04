@@ -32,6 +32,17 @@ import { logger } from './log.ts'
 import { queryTagsFor } from './resourceTags.ts'
 import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS } from './resultRefsBudget.ts'
 
+// ---- the switch ----------------------------------------------------------------------------------------------------------------------
+
+/**
+ * D31: the full-result export ships OFF. It is on only when GENIE_FULL_EXPORT is exactly `on` (trimmed, any case); unset, empty, `off` and any other
+ * value mean off, and an off feature answers 404 as if it did not exist. The operator turns it on after the P1b check on a deployed build
+ * (docs/operations.md §6.20). One function, read per request, so the routes and the messages payload cannot disagree.
+ */
+export function genieFullExportEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.GENIE_FULL_EXPORT ?? '').trim().toLowerCase() === 'on'
+}
+
 // ---- what is stored with a tool call (chat_tool_calls.result_refs, migration 0035) ------------------------------------------------
 
 export type ResultColumn = CsvColumn

@@ -45,7 +45,7 @@ import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeed
 import { logger } from './log.ts'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
-import { summarizeRefs } from './genieExport.ts'
+import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
 // live in server/db/pool.js; re-exported here so every importer keeps its names.
@@ -763,7 +763,8 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     const hiddenFor = await payloadHiddenFor(c, userEmail, new Set(tr.rows.map((t: Row) => t.message_id)), authorOf)
     // item 34: who may export a result (server/db/genieExport.ts): the creator of a personal chat, any member of a project chat. A live-share
     // recipient is shown no button. Only a summary goes out (columns, rows, deep link), NEVER the stored SQL.
-    const exportable = new Set(r.rows.filter((x: Row) => x.session_project != null || x.session_owner === userEmail).map((x: Row) => x.id))
+    // With the feature off (D31) no tool call carries exportRefs, so the client has nothing to show: the route answers 404 anyway.
+    const exportable = new Set(genieFullExportEnabled() ? r.rows.filter((x: Row) => x.session_project != null || x.session_owner === userEmail).map((x: Row) => x.id) : [])
     for (const t of tr.rows) {
       const list = toolsByMessage.get(t.message_id) || []
       const hidden = hiddenFor(t.message_id)

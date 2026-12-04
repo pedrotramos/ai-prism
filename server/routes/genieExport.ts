@@ -3,7 +3,7 @@
 //
 // Access (D23/D24): the creator of a personal chat, or a member of the project of a project chat, each with HER OWN token (the statement
 // never runs as somebody else). Anyone else, a missing call or a call with no refs: 404, indistinguishable. An export id belongs to
-// whoever started it. `GENIE_FULL_EXPORT=off` is the kill switch (404, as if the feature did not exist).
+// whoever started it. The feature ships OFF: it is on only when GENIE_FULL_EXPORT is exactly `on` (genieFullExportEnabled); otherwise 404, as if absent.
 import express from 'express'
 import type { Express, RequestHandler, Request, Response } from 'express'
 
@@ -12,7 +12,7 @@ import { auth } from '../middleware/auth.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { getExportableToolCall } from '../db/genieExport.ts'
 import type { ExportableToolCall } from '../db/genieExport.ts'
-import { createExportService, GenieExportError } from '../genieExport.ts'
+import { createExportService, GenieExportError, genieFullExportEnabled } from '../genieExport.ts'
 import type { ExportServiceDeps } from '../genieExport.ts'
 import { logger } from '../log.ts'
 
@@ -35,7 +35,7 @@ export default function registerGenieExportRoutes(app: Express, deps: GenieExpor
       await ensureReady({ email, token })
       return getExportableToolCall(email, token, sessionId, messageId, callId)
     })
-  const enabled = () => String(env.GENIE_FULL_EXPORT || '').trim().toLowerCase() !== 'off'
+  const enabled = () => genieFullExportEnabled(env)
   const refuse = (res: Response, e: unknown) => {
     if (e instanceof GenieExportError) return res.status(e.status).json({ error: e.code })
     logger.error('genie_full_export_failed', { error: (e as Error)?.message })
