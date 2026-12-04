@@ -106,3 +106,69 @@ test('describeCandidates summarizes the new kinds without dumping every point', 
   assert.match(pivotLine, /4 linhas × 3 colunas/)
   assert.ok(text.length < 6000)
 })
+
+// ── C1: one candidate per dataset, form from shared/chartForm (design-charts.md §5.1, ADR-C2) ────────────────────────
+import { chartDataSignature } from '../shared/chartForm.ts'
+
+test('C1: no pie twin: a (dimension, measure) yields ONE candidate, never a bar and a pie', () => {
+  const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
+  assert.equal(byKind(c, 'pie').length, 0)
+  const g = chartCandidatesFromRows('x', [
+    { time: 'Palmeiras', titulos: 19 },
+    { time: 'Flamengo', titulos: 14 },
+    { time: 'Bahia', titulos: 1 },
+  ])
+  assert.deepEqual(g.map((x) => x.chartType), ['bar'])
+})
+
+test('C1: no pivot twin: pivot and heatmap collapse into ONE heatmap candidate', () => {
+  const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
+  assert.equal(byKind(c, 'pivot').length, 0)
+  assert.ok(byKind(c, 'heatmap').length >= 1)
+  const heat = byKind(c, 'heatmap')[0]
+  assert.equal(heat.rowLabel, 'regiao')
+  assert.equal(heat.colLabel, 'canal')
+})
+
+test('C1: no two candidates carry the same data, in any form', () => {
+  for (const c of [analyzeSpreadsheet('vendas.csv', CSV).chartCandidates, chartCandidatesFromRows('Genie One', ROWS)]) {
+    const sigs = c.map((x: Json) => chartDataSignature(x))
+    assert.equal(new Set(sigs).size, sigs.length)
+  }
+})
+
+test('C1: a categorical dimension is a bar sorted by value, descending', () => {
+  const g = chartCandidatesFromRows('x', [
+    { time: 'Bahia', titulos: 1 },
+    { time: 'Palmeiras', titulos: 19 },
+    { time: 'Flamengo', titulos: 14 },
+  ])
+  assert.equal(g[0].chartType, 'bar')
+  assert.deepEqual(g[0].series[0].data.map((d: Json) => d.label), ['Palmeiras', 'Flamengo', 'Bahia'])
+})
+
+test('C1: a text dimension of months is a chronological line (the form engine, not the column name)', () => {
+  const g = chartCandidatesFromRows('x', [
+    { periodo: 'mar/24', receita: 30 },
+    { periodo: 'jan/24', receita: 10 },
+    { periodo: 'fev/24', receita: 20 },
+    { periodo: 'abr/24', receita: 25 },
+  ])
+  assert.equal(g.length, 1)
+  assert.equal(g[0].chartType, 'line')
+  assert.deepEqual(g[0].series[0].data.map((d: Json) => d.label), ['jan/24', 'fev/24', 'mar/24', 'abr/24'])
+})
+
+test('C1: a time-named numeric dimension keeps its line, in chronological order', () => {
+  const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
+  const line = byKind(c, 'line')[0]
+  assert.ok(line, 'the mes dimension still yields a line')
+  assert.deepEqual(line.series[0].data.map((d: Json) => d.label), ['1', '2', '3', '4', '5', '6'])
+})
+
+test('C1: a dimension of more than 8 categories gets its horizontal orientation on the candidate', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({ depto: `Departamento ${String(i).padStart(2, '0')}`, custo: 100 - i }))
+  const [bar] = chartCandidatesFromRows('x', rows)
+  assert.equal(bar.chartType, 'bar')
+  assert.equal(bar.orientation, 'horizontal')
+})

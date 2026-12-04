@@ -108,3 +108,124 @@ test('spreadsheet native charts accept scatter, histogram and heatmap; unknown k
   }
   assert.equal(sanitizeSpreadsheet(ssSpec('map')).sheets[0].charts[0].kind, 'bar')
 })
+
+// ── C1: the server decides the chart form (design-charts.md §5.1, ADR-C1/C2) ──────────────────────────────────────────
+// imagem 1: six teams and the model chose a LINE. One extraction call serves all three turn routes.
+const IMG1_DATA = [
+  { label: 'Palmeiras', value: 19 },
+  { label: 'Flamengo', value: 14 },
+  { label: 'São Paulo', value: 2 },
+  { label: 'Botafogo', value: 1 },
+  { label: 'Bragantino', value: 1 },
+  { label: 'Bahia', value: 1 },
+]
+const img1 = (chartType: string, extra: Json = {}) => ({ type: 'chart', chartType, title: 'Títulos nacionais', series: [{ name: 'Títulos', data: IMG1_DATA }], ...extra })
+const text = (...objs: Json[]) => objs.map((o) => fence(o)).join('\n\n')
+const withFlag = <T>(value: string | undefined, fn: () => T): T => {
+  const prev = process.env.CHART_FORM
+  if (value === undefined) delete process.env.CHART_FORM
+  else process.env.CHART_FORM = value
+  try {
+    return fn()
+  } finally {
+    if (prev === undefined) delete process.env.CHART_FORM
+    else process.env.CHART_FORM = prev
+  }
+}
+
+test('C1 img1: Mode 2 line over team names resolves to a bar sorted descending, with formAdjusted', () => {
+  const { blocks } = withFlag(undefined, () => extractPrismBlocks(text(img1('line'))))
+  assert.equal(blocks.length, 1)
+  assert.equal(blocks[0].chartType, 'bar')
+  assert.deepEqual(blocks[0].series[0].data.map((d: Json) => d.label), ['Palmeiras', 'Flamengo', 'São Paulo', 'Bahia', 'Botafogo', 'Bragantino'])
+  assert.deepEqual(blocks[0].formAdjusted, { from: 'line', reason: 'categorical_labels' })
+})
+
+test('C1: Mode 1 (a ref to a candidate) goes through the same form decision', () => {
+  const cand = { id: 'candidate_1', chartType: 'line', title: 'Títulos', series: [{ name: 'Títulos', data: [...IMG1_DATA].reverse() }] }
+  const { blocks } = withFlag(undefined, () => extractPrismBlocks(fence({ type: 'chart', ref: 'candidate_1' }), [cand]))
+  assert.equal(blocks[0].chartType, 'bar')
+  assert.equal(blocks[0].series[0].data[0].label, 'Palmeiras')
+})
+
+test('C1: a single value is not a chart: the block becomes a table', () => {
+  const { blocks } = withFlag(undefined, () => extractPrismBlocks(fence({ type: 'chart', chartType: 'bar', title: 'Receita', series: [{ name: 'Receita', data: [{ label: '2024', value: 10 }] }] })))
+  assert.equal(blocks[0].type, 'table')
+  assert.deepEqual(blocks[0].rows, [['2024', 10]])
+})
+
+test('C1: an explicit request in the user text wins when the data fits', () => {
+  const explicit = { kind: 'line' as const }
+  const { blocks } = withFlag(undefined, () => extractPrismBlocks(text(img1('bar')), [], undefined, [], {}, [], { explicit }))
+  assert.equal(blocks[0].chartType, 'line')
+  const pie = withFlag(undefined, () => extractPrismBlocks(text(img1('bar')), [], undefined, [], {}, [], { explicit: { kind: 'pie' as const } }))
+  assert.equal(pie.blocks[0].chartType, 'pie', '6 parts, all positive: a pie fits')
+  const none = withFlag(undefined, () => extractPrismBlocks(text(img1('pie'))))
+  assert.equal(none.blocks[0].chartType, 'bar', 'no request: a pie is not drawn')
+})
+
+test('C1 dedupe: the same data in two forms keeps ONE chart, drops the twin and counts it', () => {
+  const r: Json = withFlag(undefined, () => extractPrismBlocks(`Veja:\n\n${text(img1('bar'), img1('pie'), img1('line'))}\n\nFim.`))
+  assert.equal(r.blocks.length, 1)
+  assert.equal(r.droppedDuplicateCharts, 2)
+  assert.doesNotMatch(r.content, /\{\{block:1\}\}/, 'a dropped duplicate never leaves a placeholder')
+  assert.match(r.content, /\{\{block:0\}\}/)
+  assert.equal(r.droppedBlocks, 0, 'a duplicate is not a cap drop')
+})
+
+test('C1 dedupe: two refs to the same candidate, and pivot+heatmap twins, count as duplicates', () => {
+  const series = [{ name: 'Loja', data: [{ label: 'Sul', value: 10 }, { label: 'Norte', value: 4 }] }, { name: 'Online', data: [{ label: 'Sul', value: 7 }, { label: 'Norte', value: null }] }]
+  const cands = [{ id: 'candidate_1', chartType: 'bar', title: 'T', series: [{ name: 'Títulos', data: IMG1_DATA }] }]
+  const twice: Json = extractPrismBlocks(text({ type: 'chart', ref: 'candidate_1' }, { type: 'chart', ref: 'candidate_1', caption: 'de novo' }), cands)
+  assert.equal(twice.blocks.length, 1)
+  assert.equal(twice.droppedDuplicateCharts, 1)
+  const twins: Json = extractPrismBlocks(text({ type: 'chart', chartType: 'pivot', series }, { type: 'chart', chartType: 'heatmap', series }))
+  assert.equal(twins.blocks.length, 1)
+  assert.equal(twins.droppedDuplicateCharts, 1)
+})
+
+test('C1 dedupe: different data are different charts, and non-chart blocks are never deduped', () => {
+  const other = { ...img1('bar'), series: [{ name: 'Títulos', data: IMG1_DATA.map((d) => ({ ...d, value: d.value + 1 })) }] }
+  const insight = { type: 'insight', title: 'A', body: 'B' }
+  const r: Json = extractPrismBlocks(text(img1('bar'), other, insight, insight))
+  assert.deepEqual(r.blocks.map((b: Json) => b.type), ['chart', 'chart', 'insight', 'insight'])
+  assert.equal(r.droppedDuplicateCharts, 0)
+})
+
+test('C1 CHART_FORM=off keeps the model form and its order, but still dedupes', () => {
+  const r: Json = withFlag('off', () => extractPrismBlocks(text(img1('line'), img1('bar'))))
+  assert.equal(r.blocks.length, 1)
+  assert.equal(r.blocks[0].chartType, 'line')
+  assert.equal('formAdjusted' in r.blocks[0], false)
+  assert.equal(r.droppedDuplicateCharts, 1)
+})
+
+test('C1 CHART_FORM=shadow only logs: the block is the model one, the decision is reported', () => {
+  const seen: Json[] = []
+  const r: Json = withFlag('shadow', () => extractPrismBlocks(text(img1('line')), [], undefined, [], {}, [], { onChartForm: (e: Json) => seen.push(e) }))
+  assert.equal(r.blocks[0].chartType, 'line')
+  assert.equal(r.blocks[0].series[0].data[0].label, 'Palmeiras', 'the model order, untouched (it was already given sorted)')
+  assert.equal(seen.length, 1)
+  assert.deepEqual({ decision: seen[0].decision, from: seen[0].from, to: seen[0].to, explicit: seen[0].explicit, applied: seen[0].applied }, { decision: 'categorical_labels', from: 'line', to: 'bar', explicit: false, applied: false })
+})
+
+test('C1 CHART_FORM=on (and unset) enforce, and report the decision as applied', () => {
+  for (const v of [undefined, 'on', 'enforce']) {
+    const seen: Json[] = []
+    const r: Json = withFlag(v, () => extractPrismBlocks(text(img1('line')), [], undefined, [], {}, [], { onChartForm: (e: Json) => seen.push(e) }))
+    assert.equal(r.blocks[0].chartType, 'bar', String(v))
+    assert.equal(seen[0].applied, true)
+  }
+})
+
+test('C1: the chart policy carries the form rules and one chart per dataset, and no longer denies maps by name', () => {
+  const policy = buildBlocksInstruction([], null, { deck: false, spreadsheet: false })
+  assert.match(policy, /um único gráfico por conjunto de dados/i)
+  assert.match(policy, /pizza só quando o usuário pedir/i)
+  assert.doesNotMatch(policy, /não há mapa geográfico/)
+})
+
+test('C1: the deck outline chart guidance carries the same rules', async () => {
+  const { DECK_OUTLINE_POLICY } = (await import('./deckHtmlPolicy.ts')) as Json
+  assert.match(DECK_OUTLINE_POLICY, /um único gráfico por conjunto de dados/i)
+})
