@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=afb5b7ebf03d5b7d26d9ff354761c77854eea689 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=0b1919654bb65131cbe8052ce5379b0ba8b433f0 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -251,6 +251,7 @@ Tudo abaixo roda **offline, sem workspace**. A CI roda as mesmas checagens
 
 ```bash
 npm run local:up        # Postgres 17 + pgvector em 127.0.0.1:55432 (uma vez)
+export PGPORT=55432     # obrigatório: os testes de banco não assumem porta padrão, então não acessam seu banco de dev por engano
 npm test                # descobre e roda tudo; mostra arquivos, totais e pulados
 node tests/run.mjs --list                                          # só lista os arquivos
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # igual à CI: falha em qualquer skip, exceto os '[infra-skip:' (avisos)

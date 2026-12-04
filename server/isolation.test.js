@@ -15,7 +15,7 @@
 // app em cada tabela por usuário: 0 linhas alheias.
 //
 // Requisitos: Postgres com pgvector e um host local. Padrão: o banco do
-// `npm run local:up` (127.0.0.1:55432, ai_prism), cujo usuário é superusuário
+// `npm run local:up` (the local dev database, ai_prism), cujo usuário é superusuário
 // (aplica as migrações, as grants e, se faltar, o papel do app). Sem banco, ou
 // sem a extensão vector, a suíte inteira é pulada (skip), não falha. Para apontar
 // outro host defina ISOLATION_TEST_ANY_HOST=1: o teste grava e apaga linhas de
@@ -32,7 +32,8 @@ import pg from 'pg'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
