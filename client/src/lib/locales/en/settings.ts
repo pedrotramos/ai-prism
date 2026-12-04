@@ -1,5 +1,5 @@
 // English UI catalog — settings: settings shell, personal preferences, MCP connections, skills, deck templates.
-// Namespaces owned by this file: settings.*, personal.*, mcp.*, skills.*, templates.*, memory.*, templateInspector.*.
+// Namespaces owned by this file: settings.*, personal.*, mcp.*, skills.*, templates.*, memory.*, templateInspector.*, tour.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // settings shell
@@ -382,4 +382,31 @@ export default {
   'ucskills.picker.saveFailed': 'Could not save the skills of this chat.',
   'ucskills.applied': 'Unity Catalog skill applied: {names}',
   'ucskills.appliedTitle': '{title} (approved version {sha})',
+  // first-visit product tour (w1-tour) and its Settings row
+  'tour.progress': "Step {n} of {total}",
+  'tour.next': "Next",
+  'tour.back': "Back",
+  'tour.skip': "Skip tour",
+  'tour.finish': "Finish",
+  'tour.newChat.title': "Start a new chat",
+  'tour.newChat.body': "Every conversation begins here. Your chats are saved in the list below, ready to pick up again.",
+  'tour.composer.title': "Ask in your own words",
+  'tour.composer.body': "Type your request, attach files, dictate it, or type / to see the commands.",
+  'tour.modelPicker.title': "Choose the model",
+  'tour.modelPicker.body': "Switch models whenever you like to balance quality, speed and cost for the task at hand.",
+  'tour.artifacts.title': "Decks, spreadsheets and documents",
+  'tour.artifacts.body': "What you create in the studios (presentations, spreadsheets and documents) is kept here, ready to reopen and edit.",
+  'tour.projects.title': "Organize with projects",
+  'tour.projects.body': "Group chats and files by subject, and work on them together with other people.",
+  'tour.share.title': "Share a chat",
+  'tour.share.body': "Send a chat to colleagues so they can read it or work on it with you, with the access you choose.",
+  'tour.account.title': "Settings and preferences",
+  'tour.account.body': "Open this menu for Settings, theme and language. You can redo this tour from Settings, in Preferences.",
+  'tour.saveFailed': "Couldn't save your tour choice. Try again in Settings.",
+  'tour.settings.title': "Product tour",
+  'tour.settings.hint': "A short walk through the main areas of AI Prism. It also runs by itself the first time you sign in.",
+  'tour.settings.redo': "Redo tour",
+  'tour.settings.status.not_started': "The tour has not been shown to you yet.",
+  'tour.settings.status.skipped': "You skipped the tour. Redo it whenever you like.",
+  'tour.settings.status.completed': "You finished the tour. Redo it whenever you like.",
 }

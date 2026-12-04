@@ -772,7 +772,8 @@ describe('turn routes', { skip: SKIP }, () => {
       const marker = `route-${RUN}`
       const prompt = `Crie um documento curto com título "Paridade ${marker}" e um parágrafo de uma frase.`
       const sessionId = await newSession()
-      const systemOne = () => gw.requests.filter((r: Loose) => r.path === '/ai-gateway/typesafe/v1/systemone' && String(r.body?.state?.message).includes(marker))
+      // the intent request only: the smart-routing router (default mode shadow) asks its own `tier` + `reasoning` questions of the same endpoint
+      const systemOne = () => gw.requests.filter((r: Loose) => r.path === '/ai-gateway/typesafe/v1/systemone' && String(r.body?.state?.message).includes(marker) && !('tier' in (r.body?.questions || {})))
       const viaChat = await chat(USER, { prompt, sessionId })
       assert.equal(systemOne().length, 1, '/chat: one batched OpenJev request')
       const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))

@@ -85,6 +85,7 @@ async function superuser(sql, params = [], database = ADMIN_DB) {
 let raw // superuser on the scratch database: fixtures and ground truth, no RLS
 let app // the app role: every assertion goes through it
 const fx = {}
+const { fetchActiveMessages } = await import('./db.ts')
 
 before(async () => {
   if (SKIP) return
@@ -206,6 +207,19 @@ async function attempt(c, sql, params) {
     return 'refused'
   }
 }
+
+test('model_route disclosure: a live-share viewer does not receive the owner routing record', { skip: SKIP }, async () => {
+  const record = { v: 1, mode: 'on', questions: 'r1', route: 'chat', applied: true, decision: { tier: 'complex', model: 'm' }, router: { endpoint: 'ep', status: 'ok', ms: 10 }, usage: null }
+  const id = String((await q(
+    `INSERT INTO chat_messages (session_id, role, content, model, sent_by, model_route)
+     VALUES ($1, 'assistant', 'answer', 'm', $2, $3::jsonb) RETURNING id`,
+    [fx.chat.s, OWNER, JSON.stringify(record)]
+  ))[0].id)
+  const mine = await asIdentity(OWNER, (c) => fetchActiveMessages(c, fx.chat.s, OWNER))
+  const viewed = await asIdentity(VIEWER, (c) => fetchActiveMessages(c, fx.chat.s, VIEWER))
+  assert.deepEqual(mine.find((m) => String(m.id) === id)?.model_route, record)
+  assert.equal(viewed.find((m) => String(m.id) === id)?.model_route ?? null, null, 'routing metadata is owner-only')
+})
 
 // ---- F1: the column allowlist, rank by rank ----------------------------------------------------------------------
 

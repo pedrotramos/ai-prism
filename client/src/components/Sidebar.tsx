@@ -530,6 +530,7 @@ export default function Sidebar({
           <button
             type="button"
             onClick={onNew}
+            data-tour="new-chat"
             className={`mt-2 w-11 h-11 grid place-items-center rounded-control ${newChatBtn}`}
             aria-label={t('sidebar.newChat')}
             title={t('sidebar.newChat')}
@@ -543,6 +544,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={onOpenProjects}
+              data-tour="projects"
               className={railBtn}
               aria-label={t('projects.nav')}
               title={t('projects.nav')}
@@ -555,6 +557,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={onOpenArtifacts}
+              data-tour="artifacts"
               className={railBtn}
               aria-label={t('artifacts.nav')}
               title={t('artifacts.nav')}
@@ -596,6 +599,7 @@ export default function Sidebar({
               keepPeek()
               setUserMenuOpen(true)
             }}
+            data-tour="account"
             className={railBtn}
             aria-haspopup="menu"
             aria-expanded={userMenuOpen}
@@ -693,6 +697,7 @@ export default function Sidebar({
             ref={newChatRef}
             type="button"
             onClick={go(onNew)}
+            data-tour="new-chat"
             className={`w-full min-h-11 flex items-center gap-2 rounded-control px-3 font-medium text-label ${newChatBtn}`}
           >
             <Icon.Plus size={18} /> {t('sidebar.newChat')}
@@ -706,12 +711,12 @@ export default function Sidebar({
           </button>
           <div className="pt-1 space-y-px">
             {onOpenProjects && (
-              <button type="button" onClick={go(onOpenProjects)} aria-current={projectsActive ? 'page' : undefined} className={navItem(projectsActive)}>
+              <button type="button" onClick={go(onOpenProjects)} data-tour="projects" aria-current={projectsActive ? 'page' : undefined} className={navItem(projectsActive)}>
                 <Icon.Folder size={17} /> {t('projects.nav')}
               </button>
             )}
             {onOpenArtifacts && (
-              <button type="button" onClick={go(onOpenArtifacts)} aria-current={artifactsActive ? 'page' : undefined} className={navItem(artifactsActive)}>
+              <button type="button" onClick={go(onOpenArtifacts)} data-tour="artifacts" aria-current={artifactsActive ? 'page' : undefined} className={navItem(artifactsActive)}>
                 <Icon.Layers size={17} /> {t('artifacts.nav')}
               </button>
             )}
@@ -840,6 +845,7 @@ export default function Sidebar({
               type="button"
               data-user-menu-trigger
               data-testid="sidebar-account"
+              data-tour="account"
               onClick={() => setUserMenuOpen((v) => !v)}
               aria-haspopup="menu"
               aria-expanded={userMenuOpen}
