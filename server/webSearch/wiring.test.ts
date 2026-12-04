@@ -39,13 +39,13 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 // ------------------------------------------------------------ AC4: directive
 
 // sha256 of buildBlocksInstruction([], null, caps) with web search OFF: the text of main@dcf4e68 (before W2-11a), re-pinned when CHART_POLICY gained the
-// chart-form rules (charts-c1, CHART_FORM_RULES_PT). Only that paragraph changed: the web-search wiring still adds nothing when the tool is off.
+// chart-form rules (charts-c1, CHART_FORM_RULES_PT). Only that paragraph changed (QA r1 re-pinned the 3 deck-bearing hashes once more: the deck outline policy gained the explicit-form clause): the web-search wiring still adds nothing when the tool is off.
 const MAIN_HASHES = [
   [{ document: true }, '96804c5efbcb0faf5b516f360dff29b35838442d5911784ae478124940555792'],
-  [{ deck: true }, 'f47466376e16b49fd3e93ba6d953a40b7e0be1bb8da136530cfdc9e41e549610'],
-  [{ deck: true, document: true }, '7160ff4799785230fcf171522429be134d92c293e88fc9e779d192e05f4b8f68'],
+  [{ deck: true }, '3f2b19ef25ec1fe8f2f405e0ac2ab3e5d2d97ca1ff448f67f2d41f91b4092012'],
+  [{ deck: true, document: true }, '9771ffb4848b55a83df1f396779b8426e58509867d694b4802b98de3c9983059'],
   [{}, '4c123ba9a6bf5b61747bd79e65517598b73508ca4c104d99a6b32adb836fbc07'],
-  [undefined, '03c282f13c66a556431e48516ee358365ada2e8efd150e9642630ff266078429'],
+  [undefined, 'a84b96712d93be67b6b79b312d9a5f1066420541ff88b4529aba94f9a68bb317'],
 ]
 
 for (const [caps, hash] of MAIN_HASHES) {

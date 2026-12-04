@@ -101,10 +101,10 @@ const fold = (s: unknown): string =>
 // ── explicit requests ──────────────────────────────────────────────────────────────────────────────────────────────────
 // A kind word counts only in a chart context ("gráfico de linha", "line chart", "em pizza", "as a donut"): "linha de produtos" and "pizza" as a data
 // subject are not requests. heatmap / scatter / histogram are unambiguous and match bare. "mapa" (geo) is added with the map kinds (C4).
-const KIND_WORDS: Array<{ kind: ChartKind; re: string; bare?: boolean }> = [
-  { kind: 'pie', re: 'pizzas?|pies?|tortas?|roscas?|donuts?|doughnuts?|pastel|setores' },
+const KIND_WORDS: Array<{ kind: ChartKind; re: string; bare?: boolean; verb?: boolean }> = [
+  { kind: 'pie', re: 'pizzas?|pies?|tortas?|roscas?|donuts?|doughnuts?|pastel|setores', verb: true },
   { kind: 'line', re: 'linhas?|lines?|lineas?|linea' },
-  { kind: 'bar', re: 'barras?|bars?|colunas?|columnas?|columns?' },
+  { kind: 'bar', re: 'barras?|bars?|colunas?|columnas?|columns?', verb: true },
   { kind: 'area', re: 'areas?' },
   { kind: 'scatter', re: 'dispersao|dispersion|dispersiones|scatter', bare: true },
   { kind: 'histogram', re: 'histogramas?|histograms?', bare: true },
@@ -112,27 +112,53 @@ const KIND_WORDS: Array<{ kind: ChartKind; re: string; bare?: boolean }> = [
 const CHART_WORD = '(?:grafico|graficos|chart|charts|plot|graph|diagrama)'
 const HEATMAP_RE = /\bmapa\s+de\s+calor\b|\bmapa\s+termico\b|\bheat\s*maps?\b/
 
+// Negation (pt, en, es). A form named after a negation cue, in the same clause, is NOT a request ("não em linha", "not a pie chart", "sin torta",
+// "instead of a pie chart"). A clause ends at . ; : ! ? , a newline or a contrast word (mas, but, pero, e sim). With a negated and an affirmative
+// mention, the affirmative one is the request. The cue may sit up to 3 words before the form ("não use um gráfico de linha").
+const CLAUSE_BREAK = /[.;:!?\n,]|\b(?:mas|porem|but|however|pero|sino|e sim|and instead)\b/g
+const NEGATION_CUE =
+  /(?:\b(?:nao|nunca|jamais|nem|sem|not|never|without|sin|tampoco|ni|nada de|em vez de|ao inves de|no lugar de|instead of|rather than|in place of|en vez de|en lugar de|do not|don'?t|dont|no quiero|nao quero|no uses?|no usar|no hagas|no dibujes|no muestres|nao use|nao faca|nao desenhe|no)\b)(?:\s+\S+){0,3}\s*$/
+// bare "no" is "in the" in pt ("no gráfico de linha"): it negates only before a hit that starts like "en ..." (es) or reads "<kind> chart" (en)
+const BARE_NO = /\bno\s*$/
+
+function isNegated(t: string, hitIndex: number, hitText: string, kindFirst: boolean): boolean {
+  const before = t.slice(0, hitIndex)
+  let start = 0
+  for (const m of before.matchAll(CLAUSE_BREAK)) start = (m.index ?? 0) + m[0].length
+  const prefix = before.slice(start)
+  const cue = NEGATION_CUE.exec(prefix)
+  if (!cue) return false
+  const head = prefix.slice(cue.index)
+  if (/^no\b/.test(head) && !/^no\s+(?:quiero|uses?|usar|hagas|dibujes|muestres)\b/.test(head)) {
+    // a bare "no": only "no en <kind>" (es), "no <kind> chart" (en) or "no <kind>" right before the form
+    const adjacent = BARE_NO.test(prefix) || /^no\s+(?:an?\s+|un\s+|una\s+)?$/.test(head)
+    return adjacent && (/^en\b/.test(hitText) || kindFirst)
+  }
+  return true
+}
+
 export function detectExplicitChartRequest(userText: string): ExplicitChartRequest | null {
   if (typeof userText !== 'string' || !userText.trim()) return null
   const t = fold(userText)
-  const hits: Array<{ index: number; kind: ChartKind }> = []
+  const hits: Array<{ index: number; kind: ChartKind; negated: boolean }> = []
   const heat = HEATMAP_RE.exec(t)
-  if (heat) hits.push({ index: heat.index, kind: 'heatmap' })
-  for (const { kind, re, bare } of KIND_WORDS) {
+  if (heat) hits.push({ index: heat.index, kind: 'heatmap', negated: isNegated(t, heat.index, heat[0], true) })
+  for (const { kind, re, bare, verb } of KIND_WORDS) {
     const patterns = [
       `\\b${CHART_WORD}\\s+(?:de\\s+|en\\s+|of\\s+|em\\s+|tipo\\s+)?(?:an?\\s+|um\\s+|una\\s+)?(?:${re})\\b`,
       `\\b(?:${re})\\s+${CHART_WORD}\\b`,
       `\\b(?:em|como|en|in|as|tipo|formato|estilo|na\\s+forma\\s+de)\\s+(?:um\\s+|uma\\s+|a\\s+|an\\s+|una\\s+)?(?:${re})\\b`,
     ]
     if (bare) patterns.push(`\\b(?:${re})\\b`)
-    for (const p of patterns) {
-      const m = new RegExp(p).exec(t)
-      if (m) hits.push({ index: m.index, kind })
-    }
+    // "quero barras" / "make pies": only for the words that are not also everyday nouns ("linha", "area" are left out)
+    if (verb) patterns.push(`\\b(?:quero|queria|quiero|quisiera|faz|faca|fazer|make|want|use|usa|usar|uses|dame|give me|show|mostre|muestra|prefiro|prefer)\\s+(?:um\\s+|uma\\s+|a\\s+|an\\s+|una\\s+|as\\s+|os\\s+|las\\s+|los\\s+)?(?:${re})\\b`)
+    patterns.forEach((p, i) => {
+      for (const m of t.matchAll(new RegExp(p, 'g'))) hits.push({ index: m.index ?? 0, kind, negated: isNegated(t, m.index ?? 0, m[0], i === 1 || i === 3) })
+    })
   }
-  if (!hits.length) return null
-  hits.sort((a, b) => a.index - b.index)
-  const first = hits[0]
+  // the first AFFIRMATIVE mention is the request; a form that is only ever negated is not one
+  const affirmative = hits.filter((h) => !h.negated).sort((a, b) => a.index - b.index)
+  const first = affirmative[0]
   return first ? { kind: first.kind } : null
 }
 
@@ -432,6 +458,9 @@ export function chartDataSignature(block: Pick<ChartBlockLike, 'series'>): strin
   return fnv1a64(tuples.join('\n'))
 }
 
+/** The user's explicit form wins when the data fits it (rule 2). Shared by CHART_POLICY and the deck outline policy, so the two cannot drift. */
+export const CHART_FORM_EXPLICIT_PT = 'Se o usuário pedir uma forma específica (linha, barras, pizza, área), respeite-a quando os dados couberem nela.'
+
 // ── the same rules, as prompt text ─────────────────────────────────────────────────────────────────────────────────────
 export const CHART_FORM_RULES_PT =
   'ESCOLHA DA FORMA (o app confere e corrige a forma de todo gráfico): desenhe um único gráfico por conjunto de dados — ' +
@@ -440,4 +469,5 @@ export const CHART_FORM_RULES_PT =
   'categorias ou rótulos longos). Tempo (meses, trimestres, anos; 3 pontos ou mais) → linha em ordem cronológica; nunca ' +
   'linha para categorias. Faixas e escalas com ordem natural (idades, dias da semana, notas) → barras nessa ordem. ' +
   'Pizza só quando o usuário pedir, e só com 2 a 6 partes positivas. Um único valor não é gráfico: escreva-o no texto. ' +
-  'Se o usuário pedir uma forma específica (linha, barras, pizza, área), respeite-a quando os dados couberem nela.\n'
+  CHART_FORM_EXPLICIT_PT +
+  '\n'

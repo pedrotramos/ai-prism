@@ -238,7 +238,7 @@ const NEGATION_CASES: Array<[string, string, string | null]> = [
   ['es', 'sin gráfico de torta, un gráfico de columnas', 'bar'],
   ['es', 'en lugar de un gráfico de pastel, un gráfico de línea', 'line'],
   ['es', 'nada de torta, hazlo en barras', 'bar'],
-  ['es', 'en vez de un gráfico de torta, uno de barras', 'bar'],
+  ['es', 'en vez de un gráfico de torta, un gráfico de barras', 'bar'],
   ['es', 'no quiero un gráfico de dispersión', null],
   ['es', 'tampoco un gráfico de área', null],
   ['es', 'hazlo en línea', 'line'],

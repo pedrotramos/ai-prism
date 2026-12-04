@@ -19,6 +19,8 @@
 // brand values, so any company's DS drives the look (feedback_no_ds_overfitting).
 // The design-system template as the model-facing contract reads it (a subset of the
 // deck_templates row; every field is optional).
+import { CHART_FORM_EXPLICIT_PT } from '../shared/chartForm.ts'
+
 export interface DsTemplate {
   primaryColor?: string | null
   secondaryColor?: string | null
@@ -173,6 +175,8 @@ export const DECK_OUTLINE_POLICY =
   '- Gráficos ("kind":"chart"): desenhe um único gráfico por conjunto de dados, na forma que cabe nele: categorias → ' +
   'barras do maior para o menor; tempo (3 pontos ou mais) → linha cronológica; faixas com ordem natural (idades, ' +
   'dias) → barras nessa ordem; pizza só quando o usuário pedir (2 a 6 partes); um único valor é KPI, não gráfico. ' +
+  CHART_FORM_EXPLICIT_PT +
+  ' ' +
   'Inclua em "content" os pares rótulo→valor explícitos. Só use números ' +
   'presentes nesta conversa (pedido, respostas, anexos, resultados de tools); qualquer estimativa ' +
   'ilustrativa vai marcada em "footnote". Nunca invente uma série apresentada como dado real.\n' +
