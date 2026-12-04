@@ -3,7 +3,7 @@ import { getJSON } from '../api.ts'
 
 // Fired by surfaces that spend outside a chat turn (studio AI edits) so the
 // spend figure refreshes without polling. See notifyUsageChanged().
-const USAGE_EVENT = 'prism-usage-changed'
+export const USAGE_EVENT = 'prism-usage-changed'
 export function notifyUsageChanged() {
   window.dispatchEvent(new Event(USAGE_EVENT))
 }
