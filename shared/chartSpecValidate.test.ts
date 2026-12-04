@@ -154,17 +154,18 @@ test('too_many_points: the points beyond the per-type limit are cut, in order', 
   assert.deepEqual(codes(sc), ['too_many_points'])
 })
 
-test('non_finite: a point that is not a finite number is dropped (Infinity, text, null on a bar), a heatmap null stays', () => {
-  const inf = JSON.parse('{"series":[{"name":"A","data":[{"label":"a","value":1},{"label":"b","value":1e999},{"label":"c","value":"abc"},{"label":"d","value":null},{"label":"e","value":"4"}]}]}')
+test('non_finite: a point that is not a finite number is dropped (Infinity, null on a bar), a heatmap null stays; a string is the wrong type', () => {
+  const inf = JSON.parse('{"series":[{"name":"A","data":[{"label":"a","value":1},{"label":"b","value":1e999},{"label":"c","value":"abc"},{"label":"d","value":null},{"label":"e","value":"4"},{"label":"f","value":7}]}]}')
   const r = v(spec('bar', inf))
-  assert.deepEqual(r.spec.data.series[0].data, [{ label: 'a', value: 1 }, { label: 'e', value: 4 }])
-  assert.deepEqual(r.issues, [issue('non_finite', 'data.series[0].data[1]'), issue('non_finite', 'data.series[0].data[2]'), issue('non_finite', 'data.series[0].data[3]')])
-  const sc = v(spec('scatter', { points: [{ x: 1, y: 2 }, { x: 1, y: null }, { x: 'z', y: 3 }] }))
+  assert.deepEqual(r.spec.data.series[0].data, [{ label: 'a', value: 1 }, { label: 'f', value: 7 }], 'a numeric string is never coerced')
+  assert.deepEqual(r.issues, [issue('non_finite', 'data.series[0].data[1]'), issue('unknown_key', 'data.series[0].data[2].value'), issue('non_finite', 'data.series[0].data[3]'), issue('unknown_key', 'data.series[0].data[4].value')])
+  const sc = v(spec('scatter', { points: [{ x: 1, y: 2 }, { x: 1, y: null }, { x: 'z', y: 3 }, { x: '5', y: 3 }] }))
   assert.deepEqual(sc.spec.data.points, [{ x: 1, y: 2 }])
-  assert.deepEqual(codes(sc), ['non_finite', 'non_finite'])
-  const hm = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 'r1', value: 1 }, { label: 'r2', value: null }] }, { name: 'B', data: [{ label: 'r1', value: 2 }, { label: 'r2', value: 3 }] }] }))
-  assert.deepEqual(hm.issues, [])
+  assert.deepEqual(sc.issues, [issue('non_finite', 'data.points[1]'), issue('unknown_key', 'data.points[2].x'), issue('unknown_key', 'data.points[3].x')])
+  const hm = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 'r1', value: 1 }, { label: 'r2', value: null }] }, { name: 'B', data: [{ label: 'r1', value: 2 }, { label: 'r2', value: '3' }] }] }))
+  assert.deepEqual(hm.issues, [issue('unknown_key', 'data.series[1].data[1].value')])
   assert.equal(hm.spec.data.series[0].data[1].value, null)
+  assert.equal(hm.spec.data.series[1].data[1].value, null, 'a string cell is a missing cell, not 3')
 })
 
 test('log_nonpositive: a log scale on an axis whose data has a value <= 0 is dropped, the rest of the axis stays', () => {
@@ -437,4 +438,114 @@ test('a numeric string in a numeric data field is dropped as a wrong-typed field
   const r = v(spec('bar', { series: [{ name: 'A', data: [{ label: 'c1', value: 1 }, { label: 'c2', value: '4' }] }] }))
   assert.deepEqual(r.spec, spec('bar', { series: [ser('A', 1)] }))
   assert.deepEqual(r.issues, [issue('unknown_key', 'data.series[0].data[1].value')])
+})
+
+// ---- QA r1: byte caps at the boundary, strings where numbers belong, nested unknown keys, adversarial property ----------------------------
+const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x), 'utf8')
+
+test('the raw cap is exactly 256 KiB of UTF-8: at the cap passes, one byte over is too_large (multibyte text)', () => {
+  const cap = 256 * 1024
+  const mk = (n: number) => ({ v: 2, type: 'bar', data: SERIES, extra: 'é'.repeat(n) })
+  const base = bytes(mk(0))
+  const n = Math.floor((cap - base) / 2) // 'é' is 2 bytes
+  const pad = (cap - base) % 2 // one ASCII byte makes it exact
+  const at = { ...mk(n), extra: 'é'.repeat(n) + 'a'.repeat(pad) }
+  assert.equal(bytes(at), cap)
+  assert.ok(JSON.stringify(at).length < cap, 'in UTF-16 units it is well under the cap')
+  assert.equal(v(at).fatal, false, 'exactly at the cap')
+  const over = { ...at, extra: at.extra + 'a' }
+  assert.equal(bytes(over), cap + 1)
+  assert.deepEqual(v(over).issues, [issue('too_large', '')])
+})
+
+test('the canonical cap is exactly 48 KiB of UTF-8: at the cap passes, one byte over is too_large (multibyte text)', () => {
+  const cap = 48 * 1024
+  // 500 points with 60-character labels; the first `swaps` letters (60 per point, in order) are 'é' (2 bytes) instead of 'a' (1 byte)
+  const points = (swaps: number) => ({
+    points: Array.from({ length: 500 }, (_, i) => {
+      const k = Math.min(60, Math.max(0, swaps - i * 60))
+      return { x: i, y: i, label: 'é'.repeat(k) + 'a'.repeat(60 - k) }
+    }),
+  })
+  // grow one byte at a time: each swapped 'a' -> 'é' adds exactly one byte
+  const sizeAt = (swaps: number) => bytes(spec('scatter', points(swaps)))
+  let lo = 0
+  let hi = 500 * 60
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (sizeAt(mid) < cap) lo = mid + 1
+    else hi = mid
+  }
+  assert.equal(sizeAt(lo), cap, 'found an input of exactly 48 KiB')
+  const at = v(spec('scatter', points(lo)))
+  assert.equal(at.fatal, false)
+  assert.equal(bytes(at.spec), cap)
+  assert.ok(JSON.stringify(spec('scatter', points(lo))).length < cap, 'in UTF-16 units it is under the cap')
+  assert.deepEqual(v(spec('scatter', points(lo + 1))).issues, [issue('too_large', '')])
+})
+
+test('own __proto__ and constructor keys are inert at every level, and reported as unknown', () => {
+  const text = '{"v":2,"type":"bar","__proto__":{"polluted":1},"constructor":{"prototype":{"x":1}},"data":{"__proto__":{"a":1},"series":[{"name":"A","__proto__":{"b":1},"data":[{"label":"x","value":1,"constructor":2}]}]},"format":{"__proto__":{"c":1},"title":"T"}}'
+  const r = v(JSON.parse(text))
+  assert.equal(r.fatal, false)
+  assert.deepEqual(r.spec, spec('bar', { series: [ser('A', 1).data && { name: 'A', data: [{ label: 'x', value: 1 }] }] }, { title: 'T' }))
+  assert.equal(({} as Loose).polluted, undefined)
+  assert.deepEqual(r.issues.map((i: Loose) => i.path).sort(), ['', 'data', 'data.series[0]', 'data.series[0].data[0]', 'format'])
+})
+
+const DEEP = (n: number): unknown => { let o: unknown = { v: 2 }; for (let i = 0; i < n; i++) o = { [`k${i % 3}`]: o }; return o }
+test('adversarial inputs never throw: deep nesting, huge arrays, NaN and Infinity, wrong-typed strings, both caps', () => {
+  const cases: unknown[] = [
+    DEEP(3000),
+    { v: 2, type: 'bar', data: { series: [{ name: 'A', data: Array.from({ length: 200_000 }, (_, i) => ({ label: 'x', value: i })) }] } },
+    { v: 2, type: 'bar', data: { series: [{ name: 'A', data: [{ label: 'a', value: NaN }, { label: 'b', value: Infinity }, { label: 'c', value: -Infinity }, { label: 'd', value: 1 }] }] } },
+    { v: 2, type: 'scatter', data: { points: [{ x: NaN, y: 1 }, { x: '1', y: '2' }, { x: {}, y: [] }, { x: 1, y: 2 }] } },
+    { v: 2, type: 'bar', data: { series: 'x' }, format: 'y' },
+    { v: 2, type: 'bar', data: { series: [null, 1, 'a', [], { name: 5, data: 'x' }] }, format: { annotations: [null, 1, 'a', [], { kind: 'line', axis: 'y', value: '4' }], highlight: 'x', axes: [], numbers: [] } },
+    { v: 2, type: 'sankey', data: { nodes: [{ id: '1' }], links: [{ from: '1', to: '1', value: '3' }] } },
+    { v: 2, type: 'kpi', data: { kpi: { value: '5', label: 'x', spark: ['1', 2] } } },
+    { v: 2, type: 'box', data: { distributions: [{ name: 'A', values: Array.from({ length: 100_000 }, (_, i) => String(i)) }] } },
+    { v: 2, type: 'histogram', data: { distributions: [{ name: 'A', values: Array.from({ length: 6000 }, (_, i) => i) }] }, format: { bins: '12' } },
+    { v: 2, type: 'pie', data: { series: [{ name: 'A'.repeat(100_000), data: [] }] } },
+    { v: 2, type: 'choropleth', data: { geo: [['SP', '3'], [1, 2], 'x', null] } },
+  ]
+  for (const raw of cases) {
+    const r = validateChartSpec(raw, { locale: 'pt-BR' })
+    assert.equal(typeof r.fatal, 'boolean')
+    assert.ok(r.fatal ? r.spec === null : r.spec !== null)
+    for (const i of r.issues) assert.match(i.path, /^[A-Za-z0-9_.[\]]*$/)
+  }
+  const w = (raw: unknown) => validateChartSpec(raw, { locale: 'pt-BR' })
+  assert.deepEqual(w(cases[2]).spec?.data, { series: [{ name: 'A', data: [{ label: 'd', value: 1 }] }] })
+  assert.deepEqual(w(cases[3]).spec?.data, { points: [{ x: 1, y: 2 }] })
+  assert.equal(w(cases[7]).fatal, true, 'a kpi value as a string is fatal, not coerced')
+  assert.equal(w(cases[1]).issues[0]?.code, 'too_large')
+})
+
+test('property: inputs built with real __proto__ keys, NaN/Infinity and numeric strings in numeric fields never throw', () => {
+  const r = rng(77)
+  const seeds = CHART_TYPES.map((t) => spec(t, PER_TYPE[t]!.valid, { title: 'T', highlight: { series: ['A'] } }))
+  const evil = (x: unknown, depth = 0): unknown => {
+    if (Array.isArray(x)) return x.map((e) => evil(e, depth + 1))
+    if (x && typeof x === 'object') {
+      const o: Record<string, unknown> = {}
+      for (const [k, val] of Object.entries(x)) o[k] = evil(val, depth + 1)
+      if (r() < 0.3) Object.defineProperty(o, r() < 0.5 ? '__proto__' : 'constructor', { value: gen(r, 2), enumerable: true, writable: true, configurable: true })
+      return o
+    }
+    if (typeof x === 'number') {
+      const t = r()
+      return t < 0.15 ? String(x) : t < 0.25 ? NaN : t < 0.35 ? Infinity : t < 0.4 ? -Infinity : x
+    }
+    return x
+  }
+  for (let i = 0; i < 1000; i++) {
+    const input = evil(seeds[i % seeds.length])
+    const out = validateChartSpec(input, { locale: 'pt-BR' })
+    if (!out.fatal) {
+      const again = validateChartSpec(JSON.parse(JSON.stringify(out.spec)), { locale: 'pt-BR' })
+      assert.deepEqual(again.issues, [])
+      assert.deepEqual(again.spec, out.spec)
+    }
+  }
 })

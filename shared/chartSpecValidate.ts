@@ -11,7 +11,7 @@ import {
   type Annotation, type AxisFormat, type ChartData, type ChartFormat, type ChartSpec, type ChartType, type GeoRows, type NumberFormat,
   type ScatterPoint, type SeriesFormat,
 } from './chartSpec.ts'
-import { sanitizeChartSeries, toChartNumber, type Series, type ValuePoint } from './chartValue.ts'
+import { sanitizeChartSeries, type Series, type ValuePoint } from './chartValue.ts'
 
 export type ChartIssueCode =
   | 'unknown_type' | 'shape_mismatch' | 'too_many_series' | 'too_many_points' | 'non_finite' | 'log_nonpositive' | 'pie_negative'
@@ -72,7 +72,14 @@ function text(R: Run, raw: unknown, max: number, path: string, numeric = false):
   }
   return clean
 }
-const num = (raw: unknown): number | null => toChartNumber(raw)
+// a number is a finite JS number: a numeric STRING is the wrong type and is never coerced (it is reported, then dropped)
+const num = (raw: unknown): number | null => (typeof raw === 'number' && Number.isFinite(raw) ? raw : null)
+/** Reports a numeric field that cannot be used: a string is the wrong type (unknown_key at the field), anything else is non_finite at the element. */
+function dropNum(R: Run, rec: Rec | unknown[], elementPath: string, fields: Array<string | number>): void {
+  const bad = fields.find((f) => typeof (rec as Rec)[f as string] === 'string')
+  if (bad === undefined) R.add('non_finite', elementPath)
+  else R.add('unknown_key', typeof bad === 'number' ? `${elementPath}[${bad}]` : `${elementPath}.${bad}`)
+}
 
 /** Reports (once) the keys of `o` that are not in `allowed`. */
 function unknownKeys(R: Run, o: Rec, allowed: readonly string[], path: string): void {
@@ -102,7 +109,10 @@ function seriesList(R: Run, raw: unknown, path: string): Array<{ name: string; l
   raw.forEach((s, index) => {
     const name = isRec(s) ? text(R, s.name, TEXT_MAX.name, `${path}[${index}].name`) : undefined
     if (!isRec(s) || name === undefined || !Array.isArray(s.data)) R.add('unknown_key', `${path}[${index}]`)
-    else out.push({ name, list: s.data, index })
+    else {
+      unknownKeys(R, s, ['name', 'data'], `${path}[${index}]`)
+      out.push({ name, list: s.data, index })
+    }
   })
   return out
 }
@@ -117,9 +127,10 @@ function sanitizeSeries(R: Run, type: ChartType, d: Rec): ChartData {
     s.list.forEach((p, j) => {
       const pp = `data.series[${s.index}].data[${j}]`
       if (!isRec(p)) return R.add('non_finite', pp)
+      unknownKeys(R, p, ['label', 'value'], pp)
       const value = num(p.value)
       const gap = p.value === null && GAP_TYPES.includes(type)
-      if (value === null && !gap) return R.add('non_finite', pp)
+      if (value === null && !gap) return dropNum(R, p, pp, ['value'])
       const label = text(R, p.label ?? '', TEXT_MAX.label, `${pp}.label`, true) ?? ''
       data.push({ label, value })
     })
@@ -165,7 +176,15 @@ function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number })
   const rows = new Set<string>()
   for (const s of list) for (const p of s.list) if (isRec(p)) rows.add(plain(String(p.label ?? '')))
   if (rows.size > lim.points) R.add('too_many_points', `data.series[${list[0]?.index ?? 0}].data`)
-  const clean = list.map((s) => ({ name: s.name, data: s.list.map((p) => (isRec(p) ? { label: plain(String(p.label ?? '')), value: p.value } : null)).filter((p) => p !== null) }))
+  const clean = list.map((s) => ({
+    name: s.name,
+    data: s.list.flatMap((p, j) => {
+      if (!isRec(p)) return []
+      unknownKeys(R, p, ['label', 'value'], `data.series[${s.index}].data[${j}]`)
+      if (typeof p.value === 'string') R.add('unknown_key', `data.series[${s.index}].data[${j}].value`)
+      return [{ label: plain(String(p.label ?? '')), value: num(p.value) }]
+    }),
+  }))
   const out = sanitizeChartSeries('heatmap', clean)
   if (!out) return fatal('shape_mismatch', 'data.series')
   return { series: out as Series[] }
@@ -178,13 +197,14 @@ function sanitizePoints(R: Run, type: ChartType, d: Rec): ChartData {
   d.points.forEach((p, i) => {
     const pp = `data.points[${i}]`
     if (!isRec(p)) return R.add('non_finite', pp)
+    unknownKeys(R, p, ['x', 'y', 'size', 'label', 'group'], pp)
     const x = num(p.x)
     const y = num(p.y)
-    if (x === null || y === null) return R.add('non_finite', pp)
+    if (x === null || y === null) return dropNum(R, p, pp, ['x', 'y'])
     const pt: ScatterPoint = { x, y }
     if (p.size !== undefined) {
       const size = num(p.size)
-      if (size === null || size < 0) R.add('non_finite', `${pp}.size`)
+      if (size === null || size < 0) R.add(typeof p.size === 'string' ? 'unknown_key' : 'non_finite', `${pp}.size`)
       else pt.size = size
     }
     if (type === 'bubble' && pt.size === undefined) return R.add('non_finite', `${pp}.size`)
@@ -217,8 +237,9 @@ function sanitizeDistributions(R: Run, type: ChartType, d: Rec): ChartData {
   d.distributions.forEach((s, i) => {
     const name = isRec(s) ? text(R, s.name, TEXT_MAX.name, `data.distributions[${i}].name`) : undefined
     if (!isRec(s) || name === undefined || !Array.isArray(s.values)) return R.add('unknown_key', `data.distributions[${i}]`)
+    unknownKeys(R, s, ['name', 'values'], `data.distributions[${i}]`)
     let values = s.values.map(num).filter((n): n is number => n !== null)
-    if (values.length !== s.values.length) R.add('non_finite', `data.distributions[${i}].values`)
+    if (values.length !== s.values.length) R.add(s.values.some((x) => typeof x === 'string') ? 'unknown_key' : 'non_finite', `data.distributions[${i}].values`)
     if (values.length > cap) {
       R.add('too_many_points', `data.distributions[${i}].values`)
       values = values.slice(0, cap)
@@ -240,6 +261,7 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
   d.nodes.forEach((n, i) => {
     const id = isRec(n) ? text(R, n.id, TEXT_MAX.name, `data.nodes[${i}].id`) : undefined
     if (!isRec(n) || !id || ids.has(id)) return R.add('unknown_key', `data.nodes[${i}]`)
+    unknownKeys(R, n, ['id', 'label'], `data.nodes[${i}]`)
     ids.add(id)
     const label = text(R, n.label, TEXT_MAX.label, `data.nodes[${i}].label`)
     nodes.push(label === undefined ? { id } : { id, label })
@@ -254,8 +276,10 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
   d.links.forEach((l, i) => {
     const lp = `data.links[${i}]`
     if (!isRec(l) || typeof l.from !== 'string' || typeof l.to !== 'string') return R.add('unknown_key', lp)
+    unknownKeys(R, l, ['from', 'to', 'value'], lp)
     const value = num(l.value)
-    if (value === null || value <= 0) return R.add('non_finite', lp)
+    if (value === null) return dropNum(R, l, lp, ['value'])
+    if (value <= 0) return R.add('non_finite', lp)
     const from = plain(l.from).slice(0, TEXT_MAX.name)
     const to = plain(l.to).slice(0, TEXT_MAX.name)
     if (!ids.has(from) || !ids.has(to)) return R.add('unknown_label_ref', lp)
@@ -290,8 +314,9 @@ function sanitizeItems(R: Run, d: Rec): ChartData {
     const ip = `data.items[${i}]`
     const label = isRec(it) ? text(R, it.label, TEXT_MAX.label, `${ip}.label`, true) : undefined
     if (!isRec(it) || !label) return R.add('unknown_key', ip)
+    unknownKeys(R, it, ['label', 'value', 'parent'], ip)
     const value = num(it.value)
-    if (value === null) return R.add('non_finite', ip)
+    if (value === null) return dropNum(R, it, ip, ['value'])
     if (value < 0) return fatal('shape_mismatch', ip)
     const parent = text(R, it.parent, TEXT_MAX.label, `${ip}.parent`, true)
     items.push(parent === undefined ? { label, value } : { label, value, parent })
@@ -322,7 +347,7 @@ function finiteList(R: Run, raw: unknown, max: number, path: string): number[] |
     return undefined
   }
   let xs = raw.map(num).filter((n): n is number => n !== null)
-  if (xs.length !== raw.length) R.add('non_finite', path)
+  if (xs.length !== raw.length) R.add(raw.some((x) => typeof x === 'string') ? 'unknown_key' : 'non_finite', path)
   if (xs.length > max) {
     R.add('too_many_points', path)
     xs = xs.slice(0, max)
@@ -341,7 +366,7 @@ function sanitizeKpi(R: Run, d: Rec): ChartData {
   for (const key of ['previous', 'target'] as const) {
     if (k[key] === undefined) continue
     const n = num(k[key])
-    if (n === null) R.add('non_finite', `data.kpi.${key}`)
+    if (n === null) R.add(typeof k[key] === 'string' ? 'unknown_key' : 'non_finite', `data.kpi.${key}`)
     else out[key] = n
   }
   const spark = finiteList(R, k.spark, CHART_LIMITS.kpi.points, 'data.kpi.spark')
@@ -356,12 +381,13 @@ function sanitizeBullets(R: Run, d: Rec): ChartData {
     const bp = `data.bullets[${i}]`
     const label = isRec(b) ? text(R, b.label, TEXT_MAX.label, `${bp}.label`, true) : undefined
     if (!isRec(b) || label === undefined) return R.add('unknown_key', bp)
+    unknownKeys(R, b, ['label', 'value', 'target', 'ranges'], bp)
     const value = num(b.value)
-    if (value === null) return R.add('non_finite', bp)
+    if (value === null) return dropNum(R, b, bp, ['value'])
     const out: { label: string; value: number; target?: number; ranges?: number[] } = { label, value }
     if (b.target !== undefined) {
       const t = num(b.target)
-      if (t === null) R.add('non_finite', `${bp}.target`)
+      if (t === null) R.add(typeof b.target === 'string' ? 'unknown_key' : 'non_finite', `${bp}.target`)
       else out.target = t
     }
     const ranges = finiteList(R, b.ranges, 4, `${bp}.ranges`)
@@ -387,11 +413,11 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): ChartData {
     if (pairs) {
       const key = typeof row[0] === 'string' ? plain(row[0]).slice(0, TEXT_MAX.label) : undefined
       const value = num(row[1])
-      if (!key || value === null || row.length !== 2) return R.add('non_finite', rp)
+      if (!key || value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
       rows.push([key, value])
     } else {
       const [lat, lon, value] = [num(row[0]), num(row[1]), num(row[2])]
-      if (lat === null || lon === null || value === null || lat < -90 || lat > 90 || lon < -180 || lon > 180 || row.length > 4) return R.add('non_finite', rp)
+      if (lat === null || lon === null || value === null || lat < -90 || lat > 90 || lon < -180 || lon > 180 || row.length > 4) return dropNum(R, row, rp, [0, 1, 2])
       const label = typeof row[3] === 'string' ? plain(row[3]).slice(0, TEXT_MAX.label) : undefined
       rows.push(label === undefined ? [lat, lon, value] : [lat, lon, value, label])
     }
@@ -439,7 +465,8 @@ function sanitizeHistogramSeries(R: Run, d: Rec): ChartData {
     s.list.forEach((p, j) => {
       const pp = `data.series[${s.index}].data[${j}]`
       const value = isRec(p) ? num(p.value) : null
-      if (!isRec(p) || value === null) return R.add('non_finite', pp)
+      if (!isRec(p) || value === null) return isRec(p) ? dropNum(R, p, pp, ['value']) : R.add('non_finite', pp)
+      unknownKeys(R, p, ['label', 'value'], pp)
       data.push({ label: text(R, p.label ?? '', TEXT_MAX.label, `${pp}.label`, true) ?? '', value })
     })
     if (data.length > lim.points) {
@@ -599,7 +626,7 @@ function sanitizeAxes(R: Run, raw: unknown, ctx: ValidateContext, logs: LogCheck
         if (s) ax.scale = s
       } else if (key === 'min' || key === 'max') {
         const n = num(v)
-        if (n === null) R.add('non_finite', kp)
+        if (n === null) R.add(typeof v === 'string' ? 'unknown_key' : 'non_finite', kp)
         else ax[key] = n
       } else if (key === 'ticks') {
         if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 20) ax.ticks = v
@@ -662,7 +689,7 @@ function sanitizeAnnotations(R: Run, raw: unknown, f: Facts): Annotation[] | und
       unknownKeys(R, a, ['kind', 'axis', 'from', 'to', 'label', 'tone'], p)
       const axis = oneOf(R, a.axis, ['x', 'y'] as const, `${p}.axis`)
       if (!axis) return
-      const ends = [a.from, a.to].map((v) => (typeof v === 'string' && axis === 'y' && num(v) !== null ? num(v) : v))
+      const ends = [a.from, a.to].map((v) => v)
       if (ends.some((v) => typeof v !== 'string' && num(v) === null)) return R.add('non_finite', p)
       if (ends.some((v) => typeof v === 'string' && (axis === 'y' || !refOk(plain(v))))) return R.add(axis === 'y' ? 'unknown_key' : 'unknown_label_ref', p)
       const [from, to] = ends.map((v) => (typeof v === 'string' ? plain(v) : (num(v) as number))) as [string | number, string | number]
@@ -919,7 +946,7 @@ export function validateChartSpec(raw: unknown, ctx: ValidateContext): ChartVali
     if (!isRec(raw)) return fail(R, 'shape_mismatch', '')
     let size: number
     try {
-      size = JSON.stringify(raw).length
+      size = encoder.encode(JSON.stringify(raw)).length // UTF-8 bytes, not UTF-16 units
     } catch {
       return fail(R, 'shape_mismatch', '')
     }
