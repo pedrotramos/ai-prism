@@ -1116,6 +1116,25 @@ The image model of a turn is always one the admin has enabled (Settings → mode
 
 `IMAGE_GENERATION=off` (exact literal, in the `env` of `app.yaml`, then redeploy: it is read per request) turns image generation off: the `generate_image` tool is not offered and `GET /api/image-models` returns an empty list. Any other value, or unset, leaves it on.
 
+### 6.20 Full Genie result export: `GENIE_FULL_EXPORT` and the P1b check
+
+"Download the full result (CSV)" of a Genie One answer re-runs the SQL Genie ran, as the person who clicks, and streams the whole result (Genie itself only hands the app 50 sample rows). It ships **off**: neither `app.yaml` nor the bundle sets it, so a new deploy does not offer it until an operator decides to.
+
+`GENIE_FULL_EXPORT=on` (exact literal `on`, trimmed, any case, in the `env` of `app.yaml`, then redeploy: it is read per request) turns it on. Unset, empty, `off` or any other value leaves it off: the four export routes answer 404 as if they did not exist, and the messages payload carries no `exportRefs`, so the client has nothing to show. It needs the user to have CAN USE on the warehouse `SQL_WAREHOUSE_ID` and SELECT on the tables of the query; `GENIE_EXPORT_MAX_BYTES` can only lower the 1 GiB ceiling.
+
+The statement runs with the user's token exchanged for the read-only scope `sql:restricted-query` at `/oidc/v1/token`. The exchange was measured with a user OAuth token, **not** with the on-behalf-of token of a deployed app, so check it once on the real deploy (P1b) before leaving the feature on:
+
+1. Deploy with `GENIE_FULL_EXPORT=on`, ask Genie One a question that returns a table, and start an export (`POST /api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export`).
+2. Read the answer and the log:
+
+| Result | Meaning | Action |
+|---|---|---|
+| `202`, then the status becomes `ready` and the file downloads | The workspace accepts the app's on-behalf-of token for `sql:restricted-query`. | Leave it on. |
+| `503` `readonly_unavailable`, and the log line `genie_readonly_exchange_failed` with the HTTP status and the OAuth error code | The exchange is refused. No statement was sent (there is never a fallback to the user's own token). | Set `GENIE_FULL_EXPORT` back to `off` and redeploy; "Abrir na Genie" stays. Report the status and the OAuth error code. |
+| `409` `not_exportable` | The answer has nothing to export (Genie's statement did not succeed, or it is not a single query), or Databricks refused the statement in its read-only session. | None: expected for that answer. |
+
+The log line carries only the reason, the HTTP status and the OAuth error code, never a token. To turn the export off at any time, remove the variable or set it to `off`, and redeploy.
+
 ---
 
 ## 7. Scale and known limits

@@ -45,6 +45,7 @@ import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeed
 import { logger } from './log.ts'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
+import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
 // live in server/db/pool.js; re-exported here so every importer keeps its names.
@@ -754,15 +755,20 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   if (ids.length) {
     const tr = await c.query(
       // MCP Apps: the HTML is never selected here, only whether there is an App, its service and the domains it declared
-      `SELECT id, message_id, call_id, tool_name, tool_label, arguments, result, status, duration_ms,
+      `SELECT id, message_id, call_id, tool_name, tool_label, arguments, result, status, duration_ms, result_refs,
               (ui_resource IS NOT NULL) AS has_ui, ui_resource->>'serviceName' AS ui_service, ui_resource->'csp' AS ui_csp
        FROM chat_tool_calls WHERE message_id = ANY($1) ORDER BY message_id, seq ASC`,
       [ids]
     )
     const hiddenFor = await payloadHiddenFor(c, userEmail, new Set(tr.rows.map((t: Row) => t.message_id)), authorOf)
+    // item 34: who may export a result (server/db/genieExport.ts): the creator of a personal chat, any member of a project chat. A live-share
+    // recipient is shown no button. Only a summary goes out (columns, rows, deep link), NEVER the stored SQL.
+    // With the feature off (D31) no tool call carries exportRefs, so the client has nothing to show: the route answers 404 anyway.
+    const exportable = new Set(genieFullExportEnabled() ? r.rows.filter((x: Row) => x.session_project != null || x.session_owner === userEmail).map((x: Row) => x.id) : [])
     for (const t of tr.rows) {
       const list = toolsByMessage.get(t.message_id) || []
       const hidden = hiddenFor(t.message_id)
+      const exportRefs = exportable.has(t.message_id) ? summarizeRefs(t.result_refs) : null
       list.push({
         id: t.call_id,
         name: t.tool_name,
@@ -770,6 +776,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
         args: hidden ? null : t.arguments,
         result: hidden ? null : t.result,
         ...(hidden ? { payloadHidden: true } : {}),
+        ...(exportRefs ? { exportRefs } : {}),
         status: t.status,
         durationMs: t.duration_ms,
         hasUi: t.has_ui === true,
