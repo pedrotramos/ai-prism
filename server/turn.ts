@@ -2204,7 +2204,9 @@ export default function registerTurnRoutes(app: Loose) {
             req.email,
             req.token,
             provisionalTitle(prompt, attachNames), // the sidebar entry's title until generateTitle() replaces it
-            model,
+            // smart routing: a chat that opted into Auto keeps the sentinel on the session (the resolved `model` is only the
+            // placeholder default), so reopening it still routes. The client sends `auto` only while routing is available.
+            opts.auto ? 'auto' : model,
             systemPrompt,
             enabledToolRefs,
             projectId as Loose,

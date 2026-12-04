@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { setExternalAssetOrigins } from '../../lib/egressPolicy.ts'
 import { getJSON } from '../../api.ts'
 import { loadPreferences } from '../../lib/preferences.ts'
+import { AUTO_MODEL, NO_ROUTING, parseRouting } from '../../lib/modelRouting.ts'
+import type { RoutingInfo } from '../../lib/modelRouting.ts'
 
 // Who the user is, what the org enabled (models, file types, tool policy) and
 // the personal preferences kept in localStorage (theme, response language,
@@ -46,6 +48,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   const [email, setEmail] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
   const [models, setModels] = useState<CatalogModel[]>([])
+  // smart routing (GET /api/models `routing`): the picker offers Auto only while `available`
+  const [routing, setRouting] = useState<RoutingInfo>(NO_ROUTING)
   const [supportedExt, setSupportedExt] = useState<string[]>([])
   const [mediaExt, setMediaExt] = useState<string[]>([])
   const [model, setModel] = useState<string | undefined>(() => stored('prism-model'))
@@ -86,7 +90,9 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   }, [model])
   useEffect(() => persist('prism-image-model', imageModel || ''), [imageModel])
 
-  const applyModels = (m: { models: CatalogModel[]; supported_extensions: string[]; media_extensions?: string[] }) => {
+  const applyModels = (m: { models: CatalogModel[]; supported_extensions: string[]; media_extensions?: string[]; routing?: unknown }) => {
+    const r = parseRouting(m.routing)
+    setRouting(r)
     setModels(m.models)
     setSupportedExt(m.supported_extensions)
     setMediaExt(m.media_extensions || [])
@@ -94,7 +100,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
     // catalog (ids change as models are updated) — drop it so the UI doesn't
     // sit on a phantom id (which would silently fall back to MODELS[0]
     // server-side on every turn)
-    setModel((prev) => (prev && m.models.some((x) => x.id === prev) ? prev : m.models[0]?.id))
+    // 'auto' is not a catalog entry: it is valid while the server says routing is available
+    setModel((prev) => (prev && ((prev === AUTO_MODEL && r.available) || m.models.some((x) => x.id === prev)) ? prev : m.models[0]?.id))
   }
 
   // boot: /api/me and /api/models are independent — fetched in parallel so the
@@ -152,7 +159,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
 
   return {
     theme, setTheme, responseLang, setResponseLang, notify, setNotify, email, isAdmin,
-    models, supportedExt, mediaExt, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
+    models, routing, supportedExt, mediaExt, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
     toolPolicy, webSearchAvailable, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
   }
 }

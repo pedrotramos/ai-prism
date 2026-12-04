@@ -6,6 +6,8 @@ import { costTier } from './composer/modelCost.ts'
 import { useT } from '../lib/i18n.tsx'
 import { modelBlurb } from '../lib/modelBlurb.ts'
 import { usePopoverFit } from './usePopoverFit.ts'
+import { AUTO_MODEL, NO_ROUTING, resolveChatModel } from '../lib/modelRouting.ts'
+import type { RoutingInfo } from '../lib/modelRouting.ts'
 import { EFFORT_CHOICES, effortLevelsOf, useReasoningEffort, setReasoningEffort } from '../lib/reasoningEffort.ts'
 
 import { splitCatalog, filterModels, groupByProvider, visionBadgeMode, showsVisionBadge } from '../app/modelGroups.ts'
@@ -34,6 +36,8 @@ interface ModelPickerProps {
   disabled?: boolean
   /** Which way the popover opens: 'up' from the composer, 'down' elsewhere (default). */
   placement?: 'up' | 'down'
+  /** GET /api/models `routing`: Auto (the router picks model and effort) is offered only while it is available */
+  routing?: RoutingInfo
 }
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -60,7 +64,7 @@ function EffortBars({ level }: { level: number }) {
   )
 }
 
-export default function ModelPicker({ models, value, onChange, disabled, placement = 'down' }: ModelPickerProps) {
+export default function ModelPicker({ models, value, onChange, disabled, placement = 'down', routing = NO_ROUTING }: ModelPickerProps) {
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
   const [open, setOpen] = useState(false)
@@ -73,14 +77,18 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
   const side = usePopoverFit(open, placement, triggerRef, panelRef)
   const effortName = useId()
   const effort = useReasoningEffort()
+  // Auto is a sentinel, not a catalog entry: it is selected only while routing is available (resolveChatModel falls back otherwise)
+  const autoOn = routing.available
+  const isAuto = resolveChatModel(value, routing, models) === AUTO_MODEL
   const current = models.find((m: PickerModel) => m.id === value) || models[0]
   const { recommended, more } = useMemo(() => splitCatalog(models), [models])
   const badgeMode = useMemo(() => visionBadgeMode(models), [models])
   const moreCount = models.length - recommended.length
-  const effortLevels = effortLevelsOf(current)
+  // under Auto the router picks the level: the control is hidden and nothing is sent (reasoningEffort.ts)
+  const effortLevels = isAuto ? [] : effortLevelsOf(current)
   const effortLevel = effortLevels.includes(effort) ? EFFORT_CHOICES.indexOf(effort) : 0
   const defaultId = models[0]?.id
-  const currentIsMore = !!current && !recommended.some((m) => m.id === current.id)
+  const currentIsMore = !isAuto && !!current && !recommended.some((m) => m.id === current.id)
 
   const close = (refocus = true) => {
     setOpen(false)
@@ -190,6 +198,26 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
     )
   }
 
+  const autoItem = () => (
+    <button
+      type="button"
+      data-model-item
+      data-auto-item
+      aria-pressed={isAuto}
+      onClick={() => pick(AUTO_MODEL)}
+      className={`w-full text-left rounded-control px-2 py-2 transition duration-fast flex gap-2.5 items-center ${isAuto ? 'bg-sunk' : 'hover:bg-sunk'}`}
+    >
+      <span className="grid place-items-center w-8 h-8 shrink-0 rounded-control bg-sunk border border-border-soft text-accent-text">
+        <Icon.Sparkle size={18} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold text-body truncate">{t('modelPicker.auto')}</span>
+        <span className="block text-label text-[var(--muted)] mt-0.5">{t('modelPicker.auto.blurb')}</span>
+      </span>
+      {isAuto && <Icon.Check size={16} className="text-[var(--accent)] shrink-0" />}
+    </button>
+  )
+
   const groupLabel = 'px-3 pt-2 pb-1 text-caption font-semibold text-[var(--muted)]'
 
   return (
@@ -203,12 +231,12 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        aria-label={t('modelPicker.trigger', { name: current.label })}
-        title={current.label}
+        aria-label={t('modelPicker.trigger', { name: isAuto ? t('modelPicker.auto') : current.label })}
+        title={isAuto ? t('modelPicker.auto') : current.label}
         className="flex items-center gap-1.5 max-w-full min-h-9 [@media(pointer:coarse)]:min-h-11 max-md:min-w-11 rounded-control hover:bg-sunk px-2 chevron-inset py-1 text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
       >
-        <ProviderMark model={current} size={16} className="shrink-0" />
-        <span className="truncate">{current.label}</span>
+        {isAuto ? <Icon.Sparkle size={16} className="shrink-0 text-accent-text" /> : <ProviderMark model={current} size={16} className="shrink-0" />}
+        <span className="truncate">{isAuto ? t('modelPicker.auto') : current.label}</span>
         {effortLevels.length > 0 && (
           <span
             className="hidden [@container(min-width:520px)]:inline-flex items-center gap-1 rounded-badge bg-sunk px-1.5 py-0.5 text-caption text-muted shrink-0"
@@ -231,6 +259,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
           className={`fixed left-2 right-2 bottom-28 ${side === 'up' ? 'md:bottom-full md:mb-2' : 'md:bottom-auto md:top-full md:mt-2'} md:absolute md:right-0 md:left-auto md:w-[380px] z-dropdown max-h-[min(70vh,calc(100dvh-7rem-var(--topbar-h)-0.5rem))] md:max-h-[var(--pop-max-h,70vh)] overflow-y-auto rounded-card border border-border bg-raised shadow-overlay p-1.5 animate-fade-in`}
         >
           <div className="px-3 pt-1.5 pb-1 text-label font-semibold text-[var(--text)]">{t('modelPicker.heading')}</div>
+          {!searching && autoOn && autoItem()}
           {!searching && moreCount > 0 && <div className={groupLabel}>{t('modelPicker.recommended')}</div>}
           {!searching && recommended.map(item)}
 
@@ -298,6 +327,11 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
               </div>
               <p className="mt-1.5 px-1.5 text-caption text-[var(--muted)]">{t('modelPicker.effortHint')}</p>
             </fieldset>
+          )}
+          {isAuto && (
+            <p className="mx-1.5 mt-2 mb-1 border-t border-border pt-2 px-1.5 text-caption text-[var(--muted)]" data-testid="effort-auto-hint">
+              {t('modelPicker.auto.effortHint')}
+            </p>
           )}
           <p className="px-3 pb-1.5 pt-1 text-caption text-[var(--muted)]">{t('composer.model.costHint')}</p>
         </div>
