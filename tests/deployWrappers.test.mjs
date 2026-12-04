@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const APP_URL = 'https://ai-prism-1234.aws.databricksapps.com'
@@ -528,7 +529,7 @@ test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
 // local Postgres as server/schemaAiPrism.test.js (skipped without one).
 const PG = {
   host: process.env.PGHOST || '127.0.0.1',
-  port: Number(process.env.PGPORT || 55432),
+  port: Number(requirePgPort()),
   user: process.env.PGUSER || 'ai_prism',
   password: process.env.PGPASSWORD || 'ai_prism',
   database: process.env.PGDATABASE || 'ai_prism',

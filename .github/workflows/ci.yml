@@ -95,6 +95,8 @@ jobs:
         # (isolation, rls, routes) must run here, against the service above.
         # --expect: the two-user isolation suite (as the non-owner app role, under
         # FORCE ROW LEVEL SECURITY) must pass all 22 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 17.
+        env:
+          PGPORT: '55432' # the service container's published port; tests never default it
         run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=22 --expect server/rls.test.js=17 --expect server/db/artifactVersions.rls.test.ts=16
 
       - name: QA (checagens offline de deck/planilha/documento)
@@ -297,7 +299,10 @@ jobs:
     # any serious/critical axe node; it is meant to be turned on once the UX
     # waves have cleared the baseline.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The suite is one job on purpose: the baseline counts are aggregated across
+    # the whole run. It took 23-24 min at ~777 tests and every wave adds specs, so
+    # keep headroom instead of letting a timeout cancel a green run.
+    timeout-minutes: 45
     env:
       E2E_STRICT: ${{ vars.E2E_STRICT || '0' }}
     steps:
@@ -323,6 +328,9 @@ jobs:
 
       - name: Upload report
         if: always()
+        # A cancelled or timed-out run leaves half-written traces (ENOENT while
+        # zipping); that must not mask the timeout with an artifact error.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: e2e-report

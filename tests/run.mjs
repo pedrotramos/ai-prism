@@ -18,6 +18,7 @@
 // CREATE TABLE IF NOT EXISTS can race on pg_type.
 import { readdirSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -132,6 +133,15 @@ function main() {
     process.stderr.write(`${e.message}\n`)
     return 2
   }
+  // the DB suites need an explicit PGPORT; fail before any file starts rather than let each one throw
+  if (!args.list) {
+    try {
+      requirePgPort(process.env)
+    } catch (e) {
+      process.stderr.write(`${e.message}\n`)
+      return 2
+    }
+  }
   const files = discoverTestFiles(root)
   if (args.list) {
     process.stdout.write(files.join('\n') + '\n')
@@ -164,7 +174,7 @@ function main() {
       ],
       // a hung DB connection must not eat the whole CI job budget
       // CI's database is a per-job service container, so tests that write org-wide rows (tests/helpers/disposableDb.mjs)
-      // may run there; locally the guard skips them on the persistent dev database (127.0.0.1:55432/ai_prism)
+      // may run there; locally the guard skips them on the persistent dev database (ai_prism)
       {
         cwd: root,
         stdio: 'inherit',

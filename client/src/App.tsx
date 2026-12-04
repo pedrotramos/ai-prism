@@ -5,6 +5,7 @@ import { READ_ALOUD_LANG, readVoiceRate } from './lib/voicePrefs.ts'
 import { pushHash } from './lib/hashRouter.ts'
 import { useT } from './lib/i18n.tsx'
 import Shell from './app/Shell.tsx'
+import { TourProvider } from './components/tour/TourProvider.tsx'
 import type { ShellPersonal } from './app/Shell.tsx'
 import { useToasts } from './app/Toasts.tsx'
 import { useSettingsState } from './app/hooks/useSettingsState.ts'
@@ -74,17 +75,19 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   }
 
   return (
-    <Shell
-      s={s}
-      cfg={cfg}
-      turn={turn}
-      studios={studios}
-      layout={layout}
-      toasts={toasts}
-      voice={{ open: voiceOpen, setOpen: setVoiceOpen }}
-      personal={personal}
-      onCreateSkill={startSkillCreator}
-      speakText={speakText}
-    />
+    <TourProvider beforeStart={cfg.closeSettings} notifyError={(message) => pushToast({ message, tone: 'error' })}>
+      <Shell
+        s={s}
+        cfg={cfg}
+        turn={turn}
+        studios={studios}
+        layout={layout}
+        toasts={toasts}
+        voice={{ open: voiceOpen, setOpen: setVoiceOpen }}
+        personal={personal}
+        onCreateSkill={startSkillCreator}
+        speakText={speakText}
+      />
+    </TourProvider>
   )
 }
