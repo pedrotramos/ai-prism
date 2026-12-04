@@ -151,7 +151,7 @@ export function detectExplicitChartRequest(userText: string): ExplicitChartReque
     ]
     if (bare) patterns.push(`\\b(?:${re})\\b`)
     // "quero barras" / "make pies": only for the words that are not also everyday nouns ("linha", "area" are left out)
-    if (verb) patterns.push(`\\b(?:quero|queria|quiero|quisiera|faz|faca|fazer|make|want|use|usa|usar|uses|dame|give me|show|mostre|muestra|prefiro|prefer)\\s+(?:um\\s+|uma\\s+|a\\s+|an\\s+|una\\s+|as\\s+|os\\s+|las\\s+|los\\s+)?(?:${re})\\b`)
+    if (verb) patterns.push(`\\b(?:quero|queria|quiero|quisiera|faz|faca|fazer|make|want|use|usa|usar|uses|dame|give me|show|mostre|muestra|prefiro|prefiero|prefer|prefers|preferably|i'?d rather(?: have| use| see| get)?|would rather(?: have| use| see| get)?|mejor|melhor)\\s+(?:um\\s+|uma\\s+|a\\s+|an\\s+|una\\s+|as\\s+|os\\s+|las\\s+|los\\s+)?(?:${re})\\b`)
     patterns.forEach((p, i) => {
       for (const m of t.matchAll(new RegExp(p, 'g'))) hits.push({ index: m.index ?? 0, kind, negated: isNegated(t, m.index ?? 0, m[0], i === 1 || i === 3) })
     })
