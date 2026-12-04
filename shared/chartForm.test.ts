@@ -207,6 +207,54 @@ test('detectExplicitChartRequest reads pt, en and es', () => {
   assert.equal(k('um histograma'), 'histogram')
 })
 
+// negation (QA r1 blocker 1): a negated form is never a request; with a negation AND an affirmative request the affirmative one wins
+const NEGATION_CASES: Array<[string, string, string | null]> = [
+  // pt
+  ['pt', 'Não use um gráfico de linha; use um gráfico de barras.', 'bar'],
+  ['pt', 'não em linha, quero barras', 'bar'],
+  ['pt', 'quero barras, não em linha', 'bar'],
+  ['pt', 'nada de pizza, faz em barras', 'bar'],
+  ['pt', 'sem gráfico de pizza, por favor em barras', 'bar'],
+  ['pt', 'em vez de um gráfico de pizza, quero um gráfico de linha', 'line'],
+  ['pt', 'não quero um gráfico de pizza', null],
+  ['pt', 'nunca em pizza', null],
+  ['pt', 'não faça um mapa de calor', null],
+  ['pt', 'faz no gráfico de linha', 'line'],
+  ['pt', 'não, faz em pizza', 'pie'],
+  // en
+  ['en', "don't use a line chart, use a bar chart", 'bar'],
+  ['en', 'not a pie chart, a bar chart please', 'bar'],
+  ['en', 'no pie chart, make it a line chart', 'line'],
+  ['en', 'instead of a pie chart, use a bar chart', 'bar'],
+  ['en', 'rather than a line chart, give me a donut chart', 'pie'],
+  ['en', 'a bar chart, not a line chart', 'bar'],
+  ['en', 'never a scatter plot', null],
+  ['en', 'do not draw a pie chart', null],
+  ['en', 'without a line chart', null],
+  ['en', 'make a line chart', 'line'],
+  // es
+  ['es', 'no quiero un gráfico de línea, quiero un gráfico de barras', 'bar'],
+  ['es', 'no en línea, en barras', 'bar'],
+  ['es', 'sin gráfico de torta, un gráfico de columnas', 'bar'],
+  ['es', 'en lugar de un gráfico de pastel, un gráfico de línea', 'line'],
+  ['es', 'nada de torta, hazlo en barras', 'bar'],
+  ['es', 'en vez de un gráfico de torta, uno de barras', 'bar'],
+  ['es', 'no quiero un gráfico de dispersión', null],
+  ['es', 'tampoco un gráfico de área', null],
+  ['es', 'hazlo en línea', 'line'],
+]
+for (const [lang, text, want] of NEGATION_CASES) {
+  test(`detectExplicitChartRequest negation (${lang}): ${JSON.stringify(text)} -> ${want}`, () => {
+    assert.equal(detectExplicitChartRequest(text)?.kind ?? null, want)
+  })
+}
+
+test('a negated explicit form never reaches the decision: the data decides', () => {
+  const d = chooseChartForm(input('bar', IMG1, { explicit: detectExplicitChartRequest('não em linha') }))
+  assert.equal(d.chartType, 'bar')
+  assert.equal(d.reason, 'categorical_labels')
+})
+
 test('"mapa de calor" and "heatmap" are a heatmap, never a map', () => {
   assert.equal(detectExplicitChartRequest('faz um mapa de calor')?.kind, 'heatmap')
   assert.equal(detectExplicitChartRequest('heatmap por região')?.kind, 'heatmap')
