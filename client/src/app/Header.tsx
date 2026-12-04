@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import SessionCostChip from '../components/SessionCostChip.tsx'
+import type { UsageSummary } from '../components/CostMeter.tsx'
 import TemporaryBadge from '../components/TemporaryBadge.tsx'
 import * as Icon from '../components/Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -7,7 +9,7 @@ import type { SettingsState } from './hooks/useSettingsState.ts'
 import type { DeckFocusState } from './hooks/useDeckFocus.ts'
 
 // The chat column's top bar (54 px): breadcrumb and title on the left; on the
-// right the optional actions, the artifact-panel toggle and Settings (the month's
+// right the optional actions, this chat's cost chip, the artifact-panel toggle and Settings (the month's
 // spend lives in the sidebar, not here). The model and Tools pickers live in the composer, not here. It has
 // to fit a 390 px phone: on a touch screen (coarse pointer) every control is a
 // 44 x 44 px target and the breadcrumb hides below the 760 px breakpoint.
@@ -27,7 +29,9 @@ export interface TopbarProps {
   crumbs?: Array<{ label: string; onClick?: () => void }>
   /** shows the artifact-panel toggle; null or absent hides it */
   panelToggle?: { open: boolean; onToggle: () => void } | null
-  /** extra controls, left of the panel toggle */
+  /** shows this chat's cost chip; a click hands it the summary to open the cost dialog. Absent hides the chip */
+  onOpenCost?: (summary: UsageSummary) => void
+  /** extra controls, left of the cost chip */
   actions?: ReactNode
 }
 
@@ -43,7 +47,7 @@ function PanelRight({ size = 18 }: { size?: number }) {
   )
 }
 
-export default function Header({ cfg, s, layout, onOpenMenu, title, crumbs, panelToggle, actions }: TopbarProps) {
+export default function Header({ cfg, s, layout, onOpenMenu, title, crumbs, panelToggle, onOpenCost, actions }: TopbarProps) {
   const t = useT()
   const focused = layout.focused
   const heading = title ?? s.currentTitle ?? ''
@@ -86,6 +90,7 @@ export default function Header({ cfg, s, layout, onOpenMenu, title, crumbs, pane
       <div className="shrink-0 flex items-center gap-1.5">
         {s.currentEphemeral && <TemporaryBadge compact />}
         {actions}
+        {onOpenCost && <SessionCostChip sessionId={s.currentId} streaming={s.streaming} onOpen={onOpenCost} />}
         {panelToggle && (
           <button
             type="button"

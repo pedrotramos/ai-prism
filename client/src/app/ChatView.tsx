@@ -368,7 +368,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     >
       {/* the page's heading while a thread is open: Home and the not-found screen carry their own; the topbar title is not a heading */}
       {!home && !missing && <h1 className="sr-only">{s.currentTitle || t('shell.chatHeading')}</h1>}
-      <Header cfg={cfg} s={s} layout={layout} onOpenMenu={onOpenMenu} routeKey={routeKey} crumbs={crumbs} panelToggle={panelToggle} actions={shareAction} />
+      <Header cfg={cfg} s={s} layout={layout} onOpenMenu={onOpenMenu} routeKey={routeKey} crumbs={crumbs} panelToggle={panelToggle} onOpenCost={setCostSummary} actions={shareAction} />
       {shared && <ProjectChatBar projectName={projectName} answeringBy={live.answeringBy} />}
       {access.live && <LiveChatBar access={access} answeringBy={liveChat.answeringBy} />}
       {manageOpen && (
