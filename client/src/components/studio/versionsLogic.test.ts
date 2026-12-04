@@ -1,7 +1,7 @@
 // versioning-v4: the pure rules of the studio's version UI (lock state, /state poll back-off, which buttons are on, which toast shows).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { UNLOCKED, reduceLock, isLocked, pollDelay, shouldPoll, canSaveVersion, canRestore, writeToast, sourceIconKey, refusalNotice } from './versionsLogic.ts'
+import { UNLOCKED, reduceLock, isLocked, pollDelay, shouldPoll, canSaveVersion, canRestore, writeToast, sourceIconKey, refusalNotice, afterUnlock, inertAttr } from './versionsLogic.ts'
 
 test('artifact_phase locks with the phase and idle unlocks; artifact_version unlocks at once (the lease ended with the commit)', () => {
   let s = reduceLock(UNLOCKED, { type: 'phase', phase: 'generating' })
@@ -83,4 +83,18 @@ test('a refused chat edit becomes one live notice per artifact, with the busy ph
   assert.equal(refusalNotice({ artifactKind: 'deck', artifactId: 4, reason: 'gone' }).key, 'versions.refused.gone')
   assert.equal(refusalNotice({ artifactKind: 'deck', artifactId: 4, reason: 'other_chat' }).key, 'versions.refused.other_chat')
   assert.equal(refusalNotice({ artifactKind: 'deck', artifactId: 4, reason: 'weird' as never }).key, 'versions.refused.busy')
+})
+
+// QA round 1, B1: what the studio does when the lease ends. Typed-but-unsaved edits are never wiped by a reload.
+test('after the lease ends: a failed save is sent again, unsaved edits are kept (their save meets the conflict dialog), a moved head reloads, else nothing', () => {
+  assert.equal(afterUnlock({ pendingSave: true, unsavedEdits: false, moved: true }), 'retry')
+  assert.equal(afterUnlock({ pendingSave: true, unsavedEdits: true, moved: true }), 'retry')
+  assert.equal(afterUnlock({ pendingSave: false, unsavedEdits: true, moved: true }), 'keep')
+  assert.equal(afterUnlock({ pendingSave: false, unsavedEdits: false, moved: true }), 'reload')
+  assert.equal(afterUnlock({ pendingSave: false, unsavedEdits: false, moved: false }), 'none')
+})
+
+test('inertAttr is the HTML inert attribute while locked and nothing otherwise', () => {
+  assert.deepEqual(inertAttr(true), { inert: '' })
+  assert.deepEqual(inertAttr(false), {})
 })

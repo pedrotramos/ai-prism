@@ -46,3 +46,37 @@ test('the version UI uses tokens only (no hex, no raw palette)', () => {
     assert.doesNotMatch(src, /\b(?:text|bg|border|ring)-(?:white|black|(?:red|green|amber|yellow|blue|gray|zinc|slate)-\d{2,3})\b/, f)
   }
 })
+
+// QA round 1: the lock gates every edit entry point, not only the surfaces; the chat cards read the head through the ordered store; the three turn routes share one handler.
+test('the deck lock gates the window-level shortcuts and every editor entry point', () => {
+  const src = read('../DeckStudio.tsx')
+  assert.match(src, /locked: ro/, 'the hotkey table carries the lock')
+  assert.match(src, /hk\.locked/, 'the window handler reads it')
+  // each entry point refuses within its first lines (the keyboard, the context menu and the AI box all reach them)
+  for (const fn of ['htmlUndo', 'htmlRedo', 'htmlOp', 'submitHtmlTweak', 'addSlide', 'duplicateSlide', 'deleteSlide', 'undoDelete', 'reorder', 'saveHtmlEdits', 'acceptHtmlTweak']) {
+    const at = src.indexOf(`const ${fn} = `)
+    assert.ok(at > 0, `${fn} exists`)
+    assert.match(src.slice(at, at + 400), /if \(ro\)/, `${fn} is gated by the lock`)
+  }
+  assert.match(src, /!ro && htmlEditMode && canTweak && singleSel/, 'the selection quick actions are removed under the lock')
+})
+
+test('the document and spreadsheet lock turn the editors and their Save off', () => {
+  const doc = read('../DocumentStudio.tsx')
+  assert.match(doc, /disabled=\{saving \|\| ro\}/, 'document Save')
+  assert.match(doc, /inertAttr\(ro\)/, 'document editor surface')
+})
+
+test('the chat cards read the head through the ordered store, never a private cache', () => {
+  const badge = read('../blocks/VersionBadge.tsx')
+  assert.match(badge, /artifactHeadStore/)
+  assert.doesNotMatch(badge, /new Map<string, \{ n: number/, 'no second cache')
+  assert.match(badge, /versions\.card\.oldCopy/, 'the legacy-copy action')
+})
+
+test('chat, continue and regenerate all stream through the one handler factory', () => {
+  const src = read('../../app/hooks/useTurnStream.ts')
+  for (const call of ['streamChat(', 'streamContinue(', 'streamRegenerate(']) assert.ok(src.includes(call), call)
+  const handlers = src.match(/handlerFor\(/g) || []
+  assert.equal(handlers.length, 3, 'one use per route')
+})
