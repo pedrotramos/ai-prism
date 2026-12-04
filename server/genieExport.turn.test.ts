@@ -10,14 +10,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-// The port comes ONLY from the environment (your own throwaway cluster, or the CI service). There is no default on purpose: a default
-// would land this test on whatever listens there, possibly a database that is not a test one. Unset is an error, not a skip.
-if (!env.PGPORT) throw new Error('PGPORT is not set: point this test at your own throwaway Postgres (see tests/run.mjs); it has no default port')
+requirePgPort(env) // the port comes ONLY from the environment (tests/helpers/requirePgPort.mjs); there is no default
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'

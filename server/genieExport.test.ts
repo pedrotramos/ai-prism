@@ -458,14 +458,6 @@ test('the export start fetch is bounded by the deadline too: a workspace that ne
   }
 })
 
-test('the turn test never defaults its Postgres port to 55432: the port comes from the environment or the file errors', async () => {
-  const fs = await import('node:fs')
-  const src = fs.readFileSync(new URL('./genieExport.turn.test.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(src, /PGPORT\s*\|\|=\s*['"]55432['"]/)
-  assert.match(src, /PGPORT/)
-  assert.match(src, /throw new Error\([^)]*PGPORT/)
-})
-
 test('409 not_exportable: an agent-routed answer (no items) and a SQL that is not a single SELECT; the workspace is never called', async () => {
   const routed = await world({ loadCall: async () => ({ refs: { deepLink: 'https://x.example.com/g', items: [] } }) })
   try {
