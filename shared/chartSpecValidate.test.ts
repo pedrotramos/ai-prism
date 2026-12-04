@@ -611,6 +611,9 @@ test('truncation: every cut is free of isolated surrogates, for every offset of 
       const sk = v(spec('sankey', { nodes: [{ id: t }, { id: 'b' }], links: [{ from: t, to: 'b', value: 1 }] }))
       assert.equal(sk.fatal, false)
       assert.ok(!lone(sk.spec.data.nodes[0].id) && sk.spec.data.links.length === 1, 'the link still finds its node after both are cut the same way')
+      // the endpoint denotes the ORIGINAL node: it is the output id of the node whose full id is `t`, which is node 0 and no other
+      assert.deepEqual(sk.spec.data.links[0], { from: sk.spec.data.nodes[0].id, to: 'b', value: 1 })
+      assert.equal(sk.spec.data.nodes[0].id, truncatedOf(t), 'and that output id is the cut of the original id')
       const g = v(spec('choropleth', { geo: [[t, 1]] })).spec.data.geo[0][0]
       assert.ok(g.length <= 60 && !lone(g))
       const pm = v(spec('pointmap', { geo: [[1, 2, 3, t]] })).spec.data.geo[0][3]
@@ -628,4 +631,55 @@ test('sankey truncation collisions never retarget a link to another node', () =>
   }))
   const redirected = r.spec?.data.links.some((link: Loose) => link.from === shorterId && link.to === 'C') ?? false
   assert.equal(redirected, false, 'a link from the colliding ID must not be reassigned to the shorter node')
+})
+
+// ---- QA r3: keys are matched on their FULL text, truncated only for the output -------------------------------------------------------------
+const SHORT = 'x'.repeat(59)
+const LONG = `${SHORT}😀` // distinct from SHORT, but both cut to SHORT
+const truncatedOf = (t: string) => labelOf(t)
+
+test('sankey: a node whose truncated id collides is dropped with every link that names it; no link is retargeted', () => {
+  const r = v(spec('sankey', {
+    nodes: [{ id: SHORT }, { id: LONG }, { id: 'C' }, { id: 'D' }],
+    links: [{ from: LONG, to: 'C', value: 1 }, { from: SHORT, to: 'D', value: 2 }, { from: 'C', to: LONG, value: 3 }],
+  }))
+  assert.equal(r.fatal, false)
+  assert.deepEqual(r.spec.data.nodes, [{ id: SHORT }, { id: 'C' }, { id: 'D' }], 'the first node keeps the id, the colliding one is gone')
+  assert.deepEqual(r.spec.data.links, [{ from: SHORT, to: 'D', value: 2 }], 'only the link that really named SHORT survives')
+  assert.deepEqual(r.issues.filter((i: Loose) => i.code !== 'text_too_long'), [issue('unknown_key', 'data.nodes[1]'), issue('unknown_label_ref', 'data.links[0]'), issue('unknown_label_ref', 'data.links[2]')])
+  assert.ok(!JSON.stringify(r.issues).includes('xxxx'), 'issues carry no label')
+})
+
+test('sankey: the order of the colliding nodes decides who keeps the id, and a link that named the survivor is untouched', () => {
+  const r = v(spec('sankey', { nodes: [{ id: LONG }, { id: SHORT }, { id: 'C' }], links: [{ from: LONG, to: 'C', value: 1 }, { from: SHORT, to: 'C', value: 1 }] }))
+  assert.equal(r.spec.data.nodes.length, 2)
+  assert.equal(r.spec.data.links.length, 1)
+  assert.equal(r.spec.data.links[0].to, 'C')
+  assert.ok(!lone(r.spec.data.links[0].from) && r.spec.data.links[0].from.length <= 60)
+})
+
+test('sankey: a link that names an id by its cut text does not resolve to a node whose full id is longer', () => {
+  const r = v(spec('sankey', { nodes: [{ id: LONG }, { id: 'C' }], links: [{ from: SHORT, to: 'C', value: 1 }] }))
+  assert.equal(r.fatal, true, 'the link names no node: nothing is left to draw')
+  assert.deepEqual(r.issues.filter((i: Loose) => i.code !== 'text_too_long').map((i: Loose) => i.code), ['unknown_label_ref', 'shape_mismatch'])
+})
+
+test('treemap: a parent resolves on the full label, and a colliding label is dropped, not merged', () => {
+  const r = v(spec('treemap', { items: [{ label: SHORT, value: 1 }, { label: LONG, value: 2 }, { label: 'kid', value: 3, parent: LONG }, { label: 'kid2', value: 4, parent: SHORT }] }))
+  assert.deepEqual(r.spec.data.items, [{ label: SHORT, value: 1 }, { label: 'kid', value: 3 }, { label: 'kid2', value: 4, parent: SHORT }], 'kid lost its parent instead of moving to SHORT')
+  assert.ok(codes(r).includes('unknown_label_ref') && r.issues.some((i: Loose) => i.code === 'unknown_key' && i.path === 'data.items[1]'))
+})
+
+test('heatmap: rows with distinct labels that cut to the same text are not summed into one cell', () => {
+  const r = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: SHORT, value: 1 }, { label: LONG, value: 100 }] }, { name: 'B', data: [{ label: SHORT, value: 2 }, { label: LONG, value: 200 }] }] }))
+  assert.deepEqual(r.spec.data.series.map((s: Loose) => s.data), [[{ label: SHORT, value: 1 }], [{ label: SHORT, value: 2 }]])
+  assert.deepEqual(r.issues.filter((i: Loose) => i.code === 'unknown_key').map((i: Loose) => i.path), ['data.series[0].data[1]', 'data.series[1].data[1]'])
+  const same = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: SHORT, value: 1 }, { label: SHORT, value: 4 }] }] }))
+  assert.equal(same.spec.data.series[0].data[0].value, 5, 'the same full label still sums (the v1 pivot rule)')
+})
+
+test('choropleth: a distinct key that cuts to an earlier key is dropped, not read as that region', () => {
+  const r = v(spec('choropleth', { geo: [[SHORT, 1], [LONG, 2], ['SP', 3]] }))
+  assert.deepEqual(r.spec.data.geo, [[SHORT, 1], ['SP', 3]])
+  assert.ok(r.issues.some((i: Loose) => i.code === 'unknown_key' && i.path === 'data.geo[1]'))
 })

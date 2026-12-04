@@ -83,6 +83,20 @@ function truncate(s: string, max: number): string {
   return out
 }
 
+/**
+ * Keys are matched on their FULL text and truncated only for the output. Two distinct full keys that truncate to the same output text would
+ * silently merge or retarget (a link, a parent, a row); the first one keeps the output text, the later one is refused (the caller drops it and
+ * reports an issue). The same full key claiming again is not a collision.
+ */
+function claim(owners: Map<string, string>, out: string, full: string): boolean {
+  const owner = owners.get(out)
+  if (owner === undefined) {
+    owners.set(out, full)
+    return true
+  }
+  return owner === full
+}
+
 /** A string field: a string or (when `numeric`) a number; truncated to `max` with a text_too_long issue. undefined when it is neither. */
 function text(R: Run, raw: unknown, max: number, path: string, numeric = false): string | undefined {
   const s = typeof raw === 'string' ? raw : numeric && typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : undefined
@@ -195,18 +209,26 @@ function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number })
   const list = seriesList(R, d.series, 'data.series')
   const names = new Set(list.map((s) => s.name))
   if (names.size > lim.series) R.add('too_many_series', 'data.series')
-  const rows = new Set<string>()
-  for (const s of list) for (const p of s.list) if (isRec(p)) rows.add(truncate(plain(String(p.label ?? '')), TEXT_MAX.label))
-  if (rows.size > lim.points) R.add('too_many_points', `data.series[${list[0]?.index ?? 0}].data`)
+  // a row is its FULL label; a distinct label that truncates to an earlier row's text would be summed into that row by the pivot rule, so its cells
+  // are dropped instead (see claim)
+  const owners = new Map<string, string>()
   const clean = list.map((s) => ({
     name: s.name,
     data: s.list.flatMap((p, j) => {
       if (!isRec(p)) return []
-      unknownKeys(R, p, ['label', 'value'], `data.series[${s.index}].data[${j}]`)
-      if (typeof p.value === 'string') R.add('unknown_key', `data.series[${s.index}].data[${j}].value`)
-      return [{ label: truncate(plain(String(p.label ?? '')), TEXT_MAX.label), value: num(p.value) }]
+      const cp = `data.series[${s.index}].data[${j}]`
+      unknownKeys(R, p, ['label', 'value'], cp)
+      const full = plain(String(p.label ?? ''))
+      const label = truncate(full, TEXT_MAX.label)
+      if (!claim(owners, label, full)) {
+        R.add('unknown_key', cp)
+        return []
+      }
+      if (typeof p.value === 'string') R.add('unknown_key', `${cp}.value`)
+      return [{ label, value: num(p.value) }]
     }),
   }))
+  if (owners.size > lim.points) R.add('too_many_points', `data.series[${list[0]?.index ?? 0}].data`)
   const out = sanitizeChartSeries('heatmap', clean)
   if (!out) return fatal('shape_mismatch', 'data.series')
   return { series: out as Series[] }
@@ -278,22 +300,26 @@ function sanitizeDistributions(R: Run, type: ChartType, d: Rec): ChartData {
 
 function sanitizeSankey(R: Run, d: Rec): ChartData {
   if (!Array.isArray(d.nodes) || !Array.isArray(d.links)) return fatal('shape_mismatch', 'data')
-  let nodes: Array<{ id: string; label?: string }> = []
-  const ids = new Set<string>()
+  // links resolve against the FULL node ids; the output id is the truncated one. A node whose truncated id is already taken by a different
+  // full id is dropped with every link that names it, so a link can never end up on another node.
+  let nodes: Array<{ id: string; label?: string; full: string }> = []
+  const owners = new Map<string, string>()
+  const seen = new Set<string>()
   d.nodes.forEach((n, i) => {
     const id = isRec(n) ? text(R, n.id, TEXT_MAX.name, `data.nodes[${i}].id`) : undefined
-    if (!isRec(n) || !id || ids.has(id)) return R.add('unknown_key', `data.nodes[${i}]`)
+    if (!isRec(n) || !id || typeof n.id !== 'string') return R.add('unknown_key', `data.nodes[${i}]`)
+    const full = plain(n.id)
+    if (seen.has(full) || !claim(owners, id, full)) return R.add('unknown_key', `data.nodes[${i}]`)
     unknownKeys(R, n, ['id', 'label'], `data.nodes[${i}]`)
-    ids.add(id)
+    seen.add(full)
     const label = text(R, n.label, TEXT_MAX.label, `data.nodes[${i}].label`)
-    nodes.push(label === undefined ? { id } : { id, label })
+    nodes.push(label === undefined ? { id, full } : { id, label, full })
   })
   if (nodes.length > MAX_SANKEY_NODES) {
     R.add('too_many_points', 'data.nodes')
     nodes = nodes.slice(0, MAX_SANKEY_NODES)
-    ids.clear()
-    for (const n of nodes) ids.add(n.id)
   }
+  const outOf = new Map(nodes.map((n) => [n.full, n.id] as const))
   let links: Array<{ from: string; to: string; value: number }> = []
   d.links.forEach((l, i) => {
     const lp = `data.links[${i}]`
@@ -302,9 +328,9 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
     const value = num(l.value)
     if (value === null) return dropNum(R, l, lp, ['value'])
     if (value <= 0) return R.add('non_finite', lp)
-    const from = truncate(plain(l.from), TEXT_MAX.name)
-    const to = truncate(plain(l.to), TEXT_MAX.name)
-    if (!ids.has(from) || !ids.has(to)) return R.add('unknown_label_ref', lp)
+    const from = outOf.get(plain(l.from))
+    const to = outOf.get(plain(l.to))
+    if (from === undefined || to === undefined) return R.add('unknown_label_ref', lp)
     links.push({ from, to, value })
   })
   if (links.length > CHART_LIMITS.sankey.points) {
@@ -325,13 +351,15 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
     return false
   }
   for (const n of next.keys()) if (visit(n)) return fatal('sankey_cycle', 'data.links')
-  return { nodes, links }
+  return { nodes: nodes.map(({ id, label }) => (label === undefined ? { id } : { id, label })), links }
 }
 
 function sanitizeItems(R: Run, d: Rec): ChartData {
   if (!Array.isArray(d.items)) return fatal('shape_mismatch', 'data.items')
   const lim = CHART_LIMITS.treemap
-  let items: Array<{ label: string; value: number; parent?: string }> = []
+  // parents resolve against the FULL labels (see claim): a distinct label that truncates to an earlier one is dropped, never merged into it
+  let items: Array<{ label: string; value: number; parent?: string; full: string; fullParent?: string }> = []
+  const owners = new Map<string, string>()
   d.items.forEach((it, i) => {
     const ip = `data.items[${i}]`
     const label = isRec(it) ? text(R, it.label, TEXT_MAX.label, `${ip}.label`, true) : undefined
@@ -340,26 +368,32 @@ function sanitizeItems(R: Run, d: Rec): ChartData {
     const value = num(it.value)
     if (value === null) return dropNum(R, it, ip, ['value'])
     if (value < 0) return fatal('shape_mismatch', ip)
+    const full = plain(typeof it.label === 'number' ? String(it.label) : (it.label as string))
+    if (!claim(owners, label, full)) return R.add('unknown_key', ip)
     const parent = text(R, it.parent, TEXT_MAX.label, `${ip}.parent`, true)
-    items.push(parent === undefined ? { label, value } : { label, value, parent })
+    if (parent === undefined) items.push({ label, value, full })
+    else items.push({ label, value, parent, full, fullParent: plain(typeof it.parent === 'number' ? String(it.parent) : (it.parent as string)) })
   })
   if (items.length > lim.points) {
     R.add('too_many_points', 'data.items')
     items = items.slice(0, lim.points)
   }
   if (!items.length) return fatal('shape_mismatch', 'data.items')
-  const labels = new Set(items.map((i) => i.label))
-  items = items.map((it, i) => {
-    if (it.parent !== undefined && (!labels.has(it.parent) || it.parent === it.label)) {
+  const outOf = new Map(items.map((i) => [i.full, i.label] as const))
+  const resolved = items.map((it, i): { label: string; value: number; parent?: string } => {
+    if (it.fullParent === undefined) return { label: it.label, value: it.value }
+    const parent = it.fullParent === it.full ? undefined : outOf.get(it.fullParent)
+    if (parent === undefined) {
       R.add('unknown_label_ref', `data.items[${i}].parent`)
       return { label: it.label, value: it.value }
     }
-    return it
+    return { label: it.label, value: it.value, parent }
   })
+  items = resolved as typeof items
   const parentOf = new Map<string, string | undefined>()
   for (const it of items) if (!parentOf.has(it.label)) parentOf.set(it.label, it.parent)
   if (items.some((it) => it.parent !== undefined && parentOf.get(it.parent) !== undefined)) return fatal('shape_mismatch', 'data.items') // depth > 2
-  return { items }
+  return { items: items.map(({ label, value, parent }) => (parent === undefined ? { label, value } : { label, value, parent })) }
 }
 
 function finiteList(R: Run, raw: unknown, max: number, path: string): number[] | undefined {
@@ -429,13 +463,16 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): ChartData {
   const lim = CHART_LIMITS[type]
   const pairs = type === 'choropleth'
   const rows: unknown[] = []
+  const owners = new Map<string, string>() // choropleth keys: a distinct key that truncates to an earlier one would be read as that region
   d.geo.forEach((row, i) => {
     const rp = `data.geo[${i}]`
     if (!Array.isArray(row)) return R.add('non_finite', rp)
     if (pairs) {
-      const key = typeof row[0] === 'string' ? truncate(plain(row[0]), TEXT_MAX.label) : undefined
+      const full = typeof row[0] === 'string' ? plain(row[0]) : undefined
+      const key = full === undefined ? undefined : truncate(full, TEXT_MAX.label)
       const value = num(row[1])
-      if (!key || value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
+      if (!key || full === undefined || value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
+      if (!claim(owners, key, full)) return R.add('unknown_key', rp)
       rows.push([key, value])
     } else {
       const [lat, lon, value] = [num(row[0]), num(row[1]), num(row[2])]
