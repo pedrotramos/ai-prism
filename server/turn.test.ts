@@ -1001,16 +1001,22 @@ describe('turn routes', { skip: SKIP }, () => {
     assert.ok(!vs[0].content.markdown.includes('New text'), 'history keeps what the earlier answer showed')
   })
 
-  for (const kind of ['document', 'deck'] as const) {
+  const ARTIFACT = {
+    document: { block: 'document', idField: 'documentId', table: 'chat_documents', createVerb: 'Escreva um documento', updateVerb: 'Atualize o documento', args: (id: string, n: number) => ({ document_id: id, markdown: `# Edit ${n}\n\ntext` }) },
+    deck: { block: 'deck-html', idField: 'deckId', table: 'chat_decks', createVerb: 'Crie uma apresentação curta sobre vendas', updateVerb: 'Atualize a apresentação', args: (id: string, n: number) => ({ deck_id: id, slides: [{ index: 0, kind: 'content', headline: `Edit ${n}`, content: 'x' }] }) },
+    spreadsheet: { block: 'spreadsheet', idField: 'spreadsheetId', table: 'chat_spreadsheets', createVerb: 'Monte uma planilha excel', updateVerb: 'Atualize a planilha excel', args: (id: string, n: number) => ({ spreadsheet_id: id, sheets: [{ name: 'Data', blocks: [{ kind: 'table', columns: [{ header: 'Item' }, { header: 'Qty', format: 'integer' }], rows: [['a', n]] }] }] }) },
+  } as const
+
+  for (const kind of ['document', 'deck', 'spreadsheet'] as const) {
     test(`versioning-v2 parity: update_${kind} keeps the id and writes vN+1 on /chat, /regenerate and /continue, with artifact_phase and artifact_version on each`, async () => {
       const sessionId = await newSession()
-      const created = await chat(USER, { prompt: kind === 'deck' ? `Crie uma apresentação curta sobre vendas [fake:tool:create_deck] (${RUN})` : `Escreva um documento [fake:tool:create_document] (${RUN})`, sessionId })
-      const src = blocksOf(created, kind === 'deck' ? 'deck-html' : 'document')[0]
-      const id = String(src[kind === 'deck' ? 'deckId' : 'documentId'])
-      const table = kind === 'deck' ? 'chat_decks' : 'chat_documents'
-      const args = (n: number) =>
-        kind === 'deck' ? { deck_id: id, slides: [{ index: 0, kind: 'content', headline: `Edit ${n}`, content: 'x' }] } : { document_id: id, markdown: `# Edit ${n}\n\ntext` }
-      const prompt = (n: number) => `${kind === 'deck' ? 'Atualize a apresentação' : 'Atualize o documento'} [fake:tool:update_${kind}] ${fakeArgs(args(n))} (${RUN}-${kind}-${n})`
+      const k = ARTIFACT[kind]
+      const created = await chat(USER, { prompt: `${k.createVerb} [fake:tool:create_${kind}] (${RUN})`, sessionId })
+      const src = blocksOf(created, k.block)[0]
+      const id = String(src[k.idField])
+      const table = k.table
+      const args = (n: number) => k.args(id, n)
+      const prompt = (n: number) => `${k.updateVerb} [fake:tool:update_${kind}] ${fakeArgs(args(n))} (${RUN}-${kind}-${n})`
       const viaChat = await chat(USER, { prompt: prompt(1), sessionId })
       const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
       await appendUserMessage(sessionId, prompt(3))
@@ -1026,9 +1032,9 @@ describe('turn routes', { skip: SKIP }, () => {
         assert.equal(phases[0].versionNo, n - 1, `${name}: generating on top of the current version`)
         const ver = r.events.filter((e: Loose) => e.type === 'artifact_version')
         assert.deepEqual(ver, [{ type: 'artifact_version', artifactKind: kind, artifactId: id, versionNo: n, source: 'chat_edit' }], name)
-        const blocks = blocksOf(r, kind === 'deck' ? 'deck-html' : 'document')
+        const blocks = blocksOf(r, k.block)
         assert.equal(blocks.length, 1, name)
-        assert.equal(blocks[0][kind === 'deck' ? 'deckId' : 'documentId'], id, `${name}: the same artifact id`)
+        assert.equal(blocks[0][k.idField], id, `${name}: the same artifact id`)
         assert.equal(blocks[0].versionNo, n, name)
         assert.ok(r.events.findIndex((e: Loose) => e.type === 'artifact_phase' && e.phase === 'generating') < r.events.findIndex((e: Loose) => e.type === 'tool_result'), `${name}: before any spend`)
       }
@@ -1040,25 +1046,133 @@ describe('turn routes', { skip: SKIP }, () => {
     })
   }
 
-  test('versioning-v2: update_document on a document another edit holds is a tool error BEFORE any spend: the turn still answers, the document is untouched, the holder keeps its lease', async () => {
+  // ---- round 2 (ruling on PR #248): a chat edit that names an existing artifact lands as vN+1 of it or NOWHERE: refused visibly, never copied ----
+
+  const b64 = (o: Loose) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const fenceMarker = (o: Loose) => `[fake:fence:${b64(o)}]`
+  const docRow = async (id: string) => (await query(`SELECT markdown, version_no, revision, tweak_claim, title FROM chat_documents WHERE id = $1`, [id]))[0]
+  const storedAnswer = async (sessionId: string) => (await messages(sessionId)).at(-1)
+  async function docWithLease(phase: 'generating' | 'reviewing' = 'generating') {
     const sessionId = await newSession()
     const created = await chat(USER, { prompt: `Escreva um documento [fake:tool:create_document] (${RUN})`, sessionId })
     const id = String(blocksOf(created, 'document')[0].documentId)
-    await query(`UPDATE chat_documents SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '90 seconds', version_phase = 'generating' WHERE id = $1`, [id])
-    const [held] = await query(`SELECT tweak_claim FROM chat_documents WHERE id = $1`, [id])
+    await query(`UPDATE chat_documents SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '90 seconds', version_phase = $2 WHERE id = $1`, [id, phase])
+    return { sessionId, id, held: (await docRow(id)).tweak_claim }
+  }
+  function assertRefusedTurn(r: Loose, name: string, id: string, reason: string) {
+    assert.equal(r.status, 200, `${name}: the turn is HTTP 200`)
+    const refusals = r.events.filter((e: Loose) => e.type === 'artifact_edit_refused')
+    assert.equal(refusals.length, 1, `${name}: ONE refusal event for the artifact, whatever the path (${JSON.stringify(refusals)})`)
+    assert.equal(refusals[0].artifactKind, 'document')
+    assert.equal(refusals[0].artifactId, id)
+    assert.equal(refusals[0].reason, reason)
+    assert.ok(!JSON.stringify(refusals[0]).includes('Fake tool document') && !JSON.stringify(refusals[0]).match(/claim/i), 'no title, no claim in the event')
+    const iRef = r.events.findIndex((e: Loose) => e.type === 'artifact_edit_refused')
+    const iBlocks = r.events.findIndex((e: Loose) => e.type === 'blocks')
+    assert.ok(iBlocks > iRef && iRef >= 0, `${name}: the refusal comes BEFORE blocks`)
+    assert.ok(!r.events.some((e: Loose) => e.type === 'artifact_version'), `${name}: no version was written`)
+    assert.ok(!r.events.some((e: Loose) => e.type === 'error'), `${name}: a refusal does not fail the turn`)
+    return refusals[0]
+  }
+
+  test('QA B1: a busy update_document refuses at the TOOL, before any spend: the turn is 200, ONE event with phase and retryAfterMs, the notice is in the stored message, no new row, the document and its lease untouched', async () => {
+    const { sessionId, id, held } = await docWithLease('reviewing')
     const r = await chat(USER, { prompt: `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: id, markdown: '# Blocked' })} (${RUN})`, sessionId })
-    assert.equal(r.status, 200)
+    const ev = assertRefusedTurn(r, 'tool', id, 'busy')
+    assert.equal(ev.phase, 'reviewing')
+    assert.ok(ev.retryAfterMs > 60_000 && ev.retryAfterMs <= 90_000, String(ev.retryAfterMs))
     const res = r.events.find((e: Loose) => e.type === 'tool_result')
     assert.equal(res.status, 'error')
-    assert.match(res.result, /being edited|busy/i)
-    assert.ok(!r.events.some((e: Loose) => e.type === 'error'))
-    assert.equal(r.events.filter((e: Loose) => e.type === 'artifact_phase' && e.artifactId === id).length, 0, 'nothing announced for a lease that was never taken')
-    assert.equal((await messages(sessionId)).at(-1).role, 'assistant')
-    const [row] = await query(`SELECT markdown, version_no, tweak_claim FROM chat_documents WHERE id = $1`, [id])
+    assert.match(res.result, /was not changed/)
+    assert.match(res.result, /Do not write this document in your answer and do not create a new one unless the user asks for a copy\./)
+    const blocksEv = r.events.find((e: Loose) => e.type === 'blocks')
+    assert.deepEqual(blocksEv.blocks, [])
+    assert.match(blocksEv.content, /N[ãa]o alterei/, 'the live content carries the notice (the blocks event replaces it wholesale)')
+    const m = await storedAnswer(sessionId)
+    assert.equal(m.content, blocksEv.content, 'persisted == live: it survives a reload')
+    assert.ok(m.content.includes('Fake tool document'), 'the readable title is in the notice')
+    assert.equal(await countRows('chat_documents', sessionId), 1, 'no duplicate')
+    const row = await docRow(id)
+    assert.deepEqual([row.version_no, row.revision, row.tweak_claim], [1, 1, held])
     assert.ok(!row.markdown.includes('Blocked'))
-    assert.equal(row.version_no, 1)
-    assert.equal(row.tweak_claim, held.tweak_claim, 'the other holder\'s lease is intact')
+  })
+
+  test('QA B1 (the reproducer): the tool is refused busy, then the model writes the document INLINE naming `of`: the fence is dropped, the answer is 200 with the original id and NO second document', async () => {
+    const { sessionId, id, held } = await docWithLease()
+    const fence = { type: 'document', title: 'Hijack copy', markdown: '# written inline', of: id }
+    const r = await chat(USER, { prompt: `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: id, markdown: '# Blocked' })} ${fenceMarker(fence)} (${RUN})`, sessionId })
+    assert.equal(r.events.find((e: Loose) => e.type === 'tool_result').status, 'error')
+    assertRefusedTurn(r, 'fence of', id, 'busy')
+    assert.deepEqual(r.events.find((e: Loose) => e.type === 'blocks').blocks, [], 'the fence was dropped, not converted')
+    assert.equal(await countRows('chat_documents', sessionId), 1, 'item 19: still ONE document')
+    assert.equal((await docRow(id)).tweak_claim, held)
+    assert.ok(!(await docRow(id)).markdown.includes('written inline'))
+    const m = await storedAnswer(sessionId)
+    assert.ok(!m.content.includes('{{block:'), 'no dangling placeholder')
+    assert.ok(!JSON.stringify(m.blocks ?? []).includes('written inline'))
+  })
+
+  test('round 2: the tool is refused busy and the model writes the document inline WITHOUT `of`: the fence is bound to the refused artifact and dropped (turn-scoped evidence, no title heuristic)', async () => {
+    const { sessionId, id } = await docWithLease()
+    const fence = { type: 'document', title: 'Some other title', markdown: '# inline without of' }
+    const r = await chat(USER, { prompt: `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: id, markdown: '# Blocked' })} ${fenceMarker(fence)} (${RUN})`, sessionId })
+    assertRefusedTurn(r, 'fence bound', id, 'busy')
+    assert.deepEqual(r.events.find((e: Loose) => e.type === 'blocks').blocks, [])
     assert.equal(await countRows('chat_documents', sessionId), 1)
+  })
+
+  test('round 2: a fence naming `of` with NO tool call at all, under a foreign lease, is refused at the fence pass (busy, with phase); a fence naming `of` that is free lands as vN+1 on the same id', async () => {
+    const { sessionId, id } = await docWithLease('reviewing')
+    const r = await chat(USER, { prompt: `Escreva um documento ${fenceMarker({ type: 'document', title: 'Direct', markdown: '# direct', of: id })} (${RUN})`, sessionId })
+    const ev = assertRefusedTurn(r, 'direct fence', id, 'busy')
+    assert.equal(ev.phase, 'reviewing')
+    assert.equal(await countRows('chat_documents', sessionId), 1)
+    // free it: the same fence is now an edit of that document
+    await query(`UPDATE chat_documents SET tweak_claim = NULL, tweak_claim_until = NULL, version_phase = 'idle' WHERE id = $1`, [id])
+    const ok = await chat(USER, { prompt: `Escreva um documento ${fenceMarker({ type: 'document', title: 'Direct', markdown: '# direct v2', of: id })} (${RUN}-free)`, sessionId })
+    assert.equal(ok.status, 200)
+    assert.equal(ok.events.filter((e: Loose) => e.type === 'artifact_edit_refused').length, 0)
+    assert.deepEqual(ok.events.filter((e: Loose) => e.type === 'artifact_version').map((e: Loose) => [e.artifactId, e.versionNo, e.source]), [[id, 2, 'chat_edit']])
+    assert.equal(await countRows('chat_documents', sessionId), 1)
+    const row = await docRow(id)
+    assert.deepEqual([row.version_no, row.tweak_claim], [2, null], 'v2 on the same id and the lease is gone when the version is announced')
+  })
+
+  test('round 2: gone (an id that does not exist) and other_chat (a document of another chat of the same user) are refused at the tool: event, notice, no new row, the other document untouched', async () => {
+    const sessionId = await newSession()
+    const created = await chat(USER, { prompt: `Escreva um documento [fake:tool:create_document] (${RUN})`, sessionId })
+    assert.ok(blocksOf(created, 'document')[0].documentId)
+    const gone = await chat(USER, { prompt: `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: '999999999', markdown: '# x' })} (${RUN}-gone)`, sessionId })
+    assertRefusedTurn(gone, 'gone', '999999999', 'gone')
+    const elsewhere = await newSession()
+    const there = await chat(USER, { prompt: `Escreva um documento [fake:tool:create_document] (${RUN}-else)`, sessionId: elsewhere })
+    const otherId = String(blocksOf(there, 'document')[0].documentId)
+    const oc = await chat(USER, { prompt: `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: otherId, markdown: '# moved' })} (${RUN}-oc)`, sessionId })
+    assertRefusedTurn(oc, 'other_chat', otherId, 'other_chat')
+    assert.equal(await countRows('chat_documents', sessionId), 1)
+    assert.equal(await countRows('chat_documents', elsewhere), 1)
+    assert.ok(!(await docRow(otherId)).markdown.includes('moved'))
+    assert.equal((await docRow(otherId)).version_no, 1)
+  })
+
+  test('round 2 parity: the busy refusal is identical on /chat, /regenerate and /continue (event before blocks, 200, notice persisted, no new row, no version)', async () => {
+    const { sessionId, id, held } = await docWithLease()
+    const prompt = `Atualize [fake:tool:update_document] ${fakeArgs({ document_id: id, markdown: '# Blocked' })} (${RUN}-par)`
+    const viaChat = await chat(USER, { prompt, sessionId })
+    const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
+    await appendUserMessage(sessionId, prompt)
+    const viaCont = await cont(USER, sessionId)
+    for (const [name, r] of [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]] as const) {
+      assertRefusedTurn(r, name, id, 'busy')
+      const content = r.events.find((e: Loose) => e.type === 'blocks').content
+      assert.match(content, /N[ãa]o alterei/, name)
+    }
+    const ENVELOPE = new Set(['meta', 'title', 'variant'])
+    const core = (r: Loose) => shape(r.events.filter((e: Loose) => !ENVELOPE.has(e.type)))
+    assert.deepEqual(core(viaRegen), core(viaChat))
+    assert.deepEqual(core(viaCont), core(viaChat))
+    assert.equal(await countRows('chat_documents', sessionId), 1)
+    assert.deepEqual([(await docRow(id)).version_no, (await docRow(id)).tweak_claim], [1, held])
   })
 
   // ------------------------------------------------------------ W2-2: abort threading

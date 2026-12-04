@@ -173,3 +173,74 @@ test('a lost lease (a successor took the artifact after a lapse) is not renewed,
   await leases.releaseAll()
   assert.equal((await claimRow('chat_decks', id)).tweak_claim, successor, 'the successor\'s lease survived')
 })
+
+// ---- round 2 (ruling on PR #248): the refusal registry, classification, release and settle -----------------------------------------------------------
+
+const classifyHeader = `chat_sessions`
+async function seedIn(table: 'chat_decks' | 'chat_documents', sessionId: string, owner = A) {
+  const sql = table === 'chat_decks'
+    ? `INSERT INTO chat_decks (session_id, user_email, title, slides) VALUES ($1, $2, 'T', '[{"n":1}]'::jsonb) RETURNING id`
+    : `INSERT INTO chat_documents (session_id, user_email, title, markdown) VALUES ($1, $2, 'Titled', 'x') RETURNING id`
+  return String((await q(sql, [sessionId, owner]))[0].id)
+}
+const sessionOf = async (owner = A) => String((await q(`INSERT INTO ${classifyHeader} (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [owner]))[0].id)
+
+test('refuse records a refusal ONCE per (kind, id), emits artifact_edit_refused once (ids and reason only, busy adds phase and retryAfterMs), and exposes it to the commit and to the fence pass', { skip: SKIP }, async () => {
+  const events: any[] = []
+  const leases = createTurnLeases({ email: A, token: 'tok', send: (e: any) => events.push(e) })
+  const r = { kind: 'deck' as const, id: '8', reason: 'busy' as const, phase: 'reviewing' as const, retryAfterMs: 4000, title: 'Secret title' }
+  leases.refuse(r)
+  leases.refuse({ ...r }) // the fence of the same artifact: no second event, no second notice
+  leases.refuse({ kind: 'document', id: '3', reason: 'gone' })
+  assert.deepEqual(events, [
+    { type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: '8', reason: 'busy', phase: 'reviewing', retryAfterMs: 4000 },
+    { type: 'artifact_edit_refused', artifactKind: 'document', artifactId: '3', reason: 'gone' },
+  ])
+  assert.ok(!JSON.stringify(events).includes('Secret title'))
+  assert.equal(leases.isRefused('deck', '8'), true)
+  assert.equal(leases.isRefused('deck', '9'), false)
+  assert.deepEqual(leases.refusals().map((x) => [x.kind, x.id]), [['deck', '8'], ['document', '3']])
+  assert.equal(leases.refusals()[0]!.title, 'Secret title', 'the title stays server-side, for the notice')
+  assert.deepEqual(leases.refusedOfKind('deck').map((x) => x.id), ['8'])
+  assert.deepEqual(leases.refusedOfKind('spreadsheet'), [])
+})
+
+test('classify (the caller\'s RLS): gone, other_chat, busy with phase and the remaining time, and a stranger\'s artifact is gone (nothing confirmed)', { skip: SKIP }, async () => {
+  const mine = await sessionOf()
+  const elsewhere = await sessionOf()
+  const leases = createTurnLeases({ email: A, token: 'tok', send: () => {}, sessionId: mine })
+  const here = await seedIn('chat_documents', mine)
+  const there = await seedIn('chat_documents', elsewhere)
+  const theirs = await seedIn('chat_documents', await sessionOf(B), B)
+  assert.deepEqual(await leases.classify('document', '999999999'), { kind: 'document', id: '999999999', reason: 'gone' })
+  const oc = await leases.classify('document', there)
+  assert.deepEqual([oc.reason, oc.title], ['other_chat', 'Titled'])
+  const st = await leases.classify('document', theirs)
+  assert.deepEqual([st.reason, st.title], ['gone', undefined])
+  await q(`UPDATE chat_documents SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '60 seconds', version_phase = 'reviewing' WHERE id = $1`, [here])
+  const b = await leases.classify('document', here)
+  assert.deepEqual([b.reason, b.phase], ['busy', 'reviewing'])
+  assert.ok(b.retryAfterMs! > 30_000 && b.retryAfterMs! <= 60_000)
+})
+
+test('release gives ONE lease back at once (an artifact this chat cannot edit), forgets it and announces idle; settle stops only the renewals and keeps the idle announcement for releaseAll', { skip: SKIP }, async () => {
+  const d = await seed('chat_decks')
+  const x = await seed('chat_documents')
+  const events: any[] = []
+  const leases = createTurnLeases({ email: A, token: 'tok', send: (e: any) => events.push(e), renewEveryMs: 40 })
+  assert.ok('lease' in ((await leases.acquire('deck', d)) as any))
+  assert.ok('lease' in ((await leases.acquire('document', x)) as any))
+  await leases.release('deck', d)
+  assert.equal((await claimRow('chat_decks', d)).tweak_claim, null)
+  assert.equal(leases.get('deck', d), null)
+  assert.ok(events.some((e) => e.phase === 'idle' && e.artifactId === d))
+  // settle: the commit cleared the lease; the keeper stops, the entry stays so releaseAll announces idle
+  await q(`UPDATE chat_documents SET tweak_claim_until = now() + interval '5 seconds' WHERE id = $1`, [x])
+  leases.settle('document', x)
+  const t0 = (await claimRow('chat_documents', x)).tweak_claim_until
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(String((await claimRow('chat_documents', x)).tweak_claim_until), String(t0), 'no renewal after settle')
+  assert.ok(leases.get('document', x), 'still registered until releaseAll')
+  await leases.releaseAll()
+  assert.ok(events.filter((e) => e.phase === 'idle' && e.artifactId === x).length === 1)
+})

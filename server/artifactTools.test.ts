@@ -225,7 +225,7 @@ test('update_* on an artifact the caller does not own (or that does not exist) i
 })
 
 test('update_deck: rebuilds only the listed slides, copies the rest, stages a new deck (the source row is untouched)', async () => {
-  const source = { id: '9', title: 'Old', slides: ['<section>A</section>', '<section>B</section>', '<section>C</section>'], format: 'html', audience: 'Board' }
+  const source = { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>', '<section>B</section>', '<section>C</section>'], format: 'html', audience: 'Board' }
   const { deps, calls } = fakeDeps({ getDeck: async () => source })
   const { ctx, events } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', title: 'New', slides: [{ index: 1, headline: 'B2' }, { index: 7, headline: 'D' }] }, ctx, deps)
@@ -247,7 +247,7 @@ test('update_deck: rebuilds only the listed slides, copies the rest, stages a ne
 
 test('update_spreadsheet: replaces sheets by name and appends new ones', async () => {
   const table = (v: unknown) => ({ kind: 'table', columns: [{ header: 'V' }], rows: [[v]] })
-  const source = { id: '5', title: 'Book', sheets: [{ name: 'A', blocks: [table('a')] }, { name: 'B', blocks: [table('b')] }] }
+  const source = { id: '5', sessionId: '1', title: 'Book', sheets: [{ name: 'A', blocks: [table('a')] }, { name: 'B', blocks: [table('b')] }] }
   const { deps } = fakeDeps({ getSpreadsheet: async () => source })
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_spreadsheet'), { spreadsheet_id: '5', sheets: [{ name: 'b', blocks: [table('b2')] }, { name: 'C', blocks: [table('c')] }] }, ctx, deps)
@@ -258,7 +258,7 @@ test('update_spreadsheet: replaces sheets by name and appends new ones', async (
 })
 
 test('update_document: replaces the markdown, keeps the title unless given', async () => {
-  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', title: 'Memo', markdown: '# Memo\n\nold' }) })
+  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', sessionId: '1', title: 'Memo', markdown: '# Memo\n\nold' }) })
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# Memo\n\nnew' }, ctx, deps)
   const [b] = staged(ctx)
@@ -272,13 +272,14 @@ test('update_document: replaces the markdown, keeps the title unless given', asy
 const leaseOf = (kind: string, id: string) => ({ email: 'a@test.invalid', token: 'tok', kind, id, claim: 'c-' + id, revision: 1 })
 function fakeLeases(result: Loose) {
   const calls: unknown[][] = []
-  return { calls, leases: { acquire: async (...a: unknown[]) => (calls.push(a), typeof result === 'function' ? result(...a) : result), get: () => null, releaseAll: async () => {}, announce: () => {} } }
+  const noop = { get: () => null, releaseAll: async () => {}, announce: () => {}, refuse: () => {}, release: async () => {}, isRefused: () => false, classify: async (kind: string, id: string) => ({ kind, id, reason: 'gone' }) }
+  return { calls, leases: { ...noop, acquire: async (...a: unknown[]) => (calls.push(a), typeof result === 'function' ? result(...a) : result) } }
 }
 
 test('versioning-v2: update_* takes the turn\'s lease BEFORE reading the source or spending on generation; a busy artifact is a tool error with no spend', async () => {
   const order: string[] = []
   const { deps, calls } = fakeDeps({
-    getDeck: async () => (order.push('read'), { id: '9', title: 'Old', slides: ['<section>A</section>'], format: 'html' }),
+    getDeck: async () => (order.push('read'), { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>'], format: 'html' }),
   })
   const l = fakeLeases(async () => (order.push('acquire'), { lease: leaseOf('deck', '9') }))
   const { ctx } = ctxFor({ leases: l.leases })
@@ -288,29 +289,105 @@ test('versioning-v2: update_* takes the turn\'s lease BEFORE reading the source 
   assert.equal(calls.generate.length, 1)
 
   const busy = fakeLeases({ busy: true, phase: 'reviewing', retryAfterMs: 4000 })
-  const b = fakeDeps({ getDeck: async () => ({ id: '9', title: 'Old', slides: ['<section>A</section>'], format: 'html' }) })
+  const b = fakeDeps({ getDeck: async () => ({ id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>'], format: 'html' }) })
   const { ctx: ctx2 } = ctxFor({ leases: busy.leases })
   await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, ctx2, b.deps), /being edited|busy/i)
   assert.equal(b.calls.generate.length, 0, 'busy before any spend')
   assert.equal(ctx2.artifacts.size, 0)
   for (const [name, args, over] of [
-    ['update_spreadsheet', { spreadsheet_id: '5', title: 'x' }, { getSpreadsheet: async () => ({ id: '5', title: 'B', sheets: [{ name: 'A', blocks: [] }] }) }],
-    ['update_document', { document_id: '3', markdown: '# n' }, { getDocument: async () => ({ id: '3', title: 'M', markdown: '# o' }) }],
+    ['update_spreadsheet', { spreadsheet_id: '5', title: 'x' }, { getSpreadsheet: async () => ({ id: '5', sessionId: '1', title: 'B', sheets: [{ name: 'A', blocks: [] }] }) }],
+    ['update_document', { document_id: '3', markdown: '# n' }, { getDocument: async () => ({ id: '3', sessionId: '1', title: 'M', markdown: '# o' }) }],
   ] as const) {
     const d = fakeDeps(over)
     await assert.rejects(invokeArtifactTool('tok', resolverFor(name), args, ctxFor({ leases: busy.leases }).ctx, d.deps), /being edited|busy/i, name)
   }
 })
 
-test('versioning-v2: an artifact the caller cannot write (acquire -> null) still stages the revision, so the commit can give her a copy; create_* takes no lease', async () => {
-  const l = fakeLeases(null)
-  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', title: 'Memo', markdown: '# Memo\n\nold' }) })
-  const { ctx } = ctxFor({ leases: l.leases })
-  await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# new' }, ctx, deps)
-  assert.deepEqual((staged(ctx)[0] as Loose).of, { kind: 'document', id: '3' })
-  const c = fakeLeases({ lease: leaseOf('document', '1') })
-  await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, ctxFor({ leases: c.leases }).ctx, fakeDeps().deps)
-  assert.deepEqual(c.calls, [], 'a create needs no lease')
+// ---- round 2 (ruling on PR #248, R1): an update_* that cannot land is REFUSED before any spend, never staged for a copy ----------------------------
+
+type RefusedLike = { kind: string; id: string; reason: string; phase?: string; retryAfterMs?: number; title?: string }
+function refusingLeases(acquire: unknown, classify?: (kind: string, id: string) => RefusedLike) {
+  const refused: RefusedLike[] = []
+  const released: string[][] = []
+  const leases = {
+    acquire: async () => acquire,
+    classify: async (kind: string, id: string) => (classify ? classify(kind, id) : ({ kind, id, reason: 'gone' } as RefusedLike)),
+    refuse: (r: RefusedLike) => void refused.push(r),
+    release: async (kind: string, id: string) => void released.push([kind, id]),
+    isRefused: () => false,
+    get: () => null,
+    announce: () => {},
+    releaseAll: async () => {},
+  }
+  return { leases, refused, released }
+}
+const UPDATES = [
+  ['deck', 'update_deck', { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, 'getDeck', { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>'], format: 'html' }],
+  ['spreadsheet', 'update_spreadsheet', { spreadsheet_id: '5', title: 'New' }, 'getSpreadsheet', { id: '5', sessionId: '1', title: 'B', sheets: [{ name: 'A', blocks: [{ kind: 'table', columns: [{ header: 'V' }], rows: [['a']] }] }] }],
+  ['document', 'update_document', { document_id: '3', markdown: '# n' }, 'getDocument', { id: '3', sessionId: '1', title: 'M', markdown: '# o' }],
+] as const
+
+for (const [kind, tool, args, getter, source] of UPDATES) {
+  const id = String(Object.values(args)[0])
+  for (const [reason, acquire, classify, sentence] of [
+    ['busy', { busy: true, phase: 'reviewing', retryAfterMs: 4000 }, undefined, /being edited.*reviewing/i],
+    ['read_only', null, (k: string, i: string) => ({ kind: k, id: i, reason: 'read_only', title: 'T' }), /can read it but not edit it/i],
+    ['gone', null, (k: string, i: string) => ({ kind: k, id: i, reason: 'gone' }), /not found/i],
+    ['other_chat', null, (k: string, i: string) => ({ kind: k, id: i, reason: 'other_chat', title: 'T' }), /another chat/i],
+  ] as const) {
+    test(`round 2 R1: ${tool} on a ${reason} ${kind} is refused BEFORE any read or spend: a tool error that says what happened, the refusal recorded with its reason, nothing staged`, async () => {
+      const l = refusingLeases(acquire, classify as never)
+      const d = fakeDeps({ [getter]: async () => source })
+      const { ctx } = ctxFor({ leases: l.leases })
+      await assert.rejects(invokeArtifactTool('tok', resolverFor(tool), args, ctx, d.deps), (e: Loose) => {
+        assert.match(e.message, new RegExp(`^${kind} ${id} was not changed: `))
+        assert.match(e.message, sentence)
+        assert.match(e.message, new RegExp(`Do not write this ${kind} in your answer and do not create a new one unless the user asks for a copy\\.$`))
+        return true
+      })
+      assert.equal(l.refused.length, 1)
+      assert.deepEqual([l.refused[0]!.kind, l.refused[0]!.id, l.refused[0]!.reason], [kind, id, reason])
+      if (reason === 'busy') assert.deepEqual([l.refused[0]!.phase, l.refused[0]!.retryAfterMs], ['reviewing', 4000])
+      assert.equal(d.calls.generate.length, 0, 'no generation spend')
+      assert.equal(ctx.artifacts.size, 0, 'nothing staged: there is no block to copy')
+    })
+  }
+
+  test(`round 2 R1: ${tool} on a ${kind} of ANOTHER chat (the lease was granted, the source says so): the lease is given back at once, the refusal is other_chat, nothing is generated`, async () => {
+    const l = refusingLeases({ lease: leaseOf(kind, id) })
+    const d = fakeDeps({ [getter]: async () => ({ ...source, sessionId: '77' }) })
+    const { ctx } = ctxFor({ leases: l.leases })
+    await assert.rejects(invokeArtifactTool('tok', resolverFor(tool), args, ctx, d.deps), /another chat/i)
+    assert.deepEqual(l.released, [[kind, id]], 'an artifact this chat cannot edit is not held for the turn')
+    assert.deepEqual([l.refused[0]!.reason, l.refused[0]!.title], ['other_chat', source.title])
+    assert.equal(d.calls.generate.length, 0)
+    assert.equal(ctx.artifacts.size, 0)
+  })
+
+  test(`round 2 R1: ${tool} on a ${kind} the caller can only reach without a chat (sessionId null: an artifact-only recipient) is other_chat too`, async () => {
+    const l = refusingLeases({ lease: leaseOf(kind, id) })
+    const d = fakeDeps({ [getter]: async () => ({ ...source, sessionId: null }) })
+    await assert.rejects(invokeArtifactTool('tok', resolverFor(tool), args, ctxFor({ leases: l.leases }).ctx, d.deps), /another chat/i)
+    assert.equal(l.refused[0]!.reason, 'other_chat')
+  })
+}
+
+test('round 2 R1: create_* takes no lease and is never refused', async () => {
+  const l = refusingLeases(null)
+  await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, ctxFor({ leases: l.leases }).ctx, fakeDeps().deps)
+  assert.deepEqual(l.refused, [])
+})
+
+test('round 2: a staged block is marked `staged` (a create is never confused with a model-written fence of a refused kind); an update names `of`', async () => {
+  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', sessionId: '1', title: 'Memo', markdown: '# Memo' }) })
+  const a = ctxFor({ leases: refusingLeases({ lease: leaseOf('document', '3') }).leases })
+  await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# new' }, a.ctx, deps)
+  const b = ctxFor()
+  await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, b.ctx, fakeDeps().deps)
+  assert.equal((staged(a.ctx)[0] as Loose).staged, true)
+  assert.equal((staged(b.ctx)[0] as Loose).staged, true)
+  assert.deepEqual((staged(a.ctx)[0] as Loose).of, { kind: 'document', id: '3' })
+  assert.equal((staged(b.ctx)[0] as Loose).of, undefined)
 })
 
 test('versioning-v2: a text fence naming `of` (a canonical id of the block\'s own kind) keeps it; anything else is dropped', () => {

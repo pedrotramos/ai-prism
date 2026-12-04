@@ -34,6 +34,8 @@
 //       JSON>]" when the prompt carries one, else a canned set per artifact tool
 //       (create_deck / create_spreadsheet / create_document), else {}. A tool the
 //       request does not offer → the text "fake: tool <name> not offered"
+//   - "[fake:fence:<base64url JSON>]" → the answer carries that JSON as a ```prism-block``` fence: right away, or (with a tool call in the same prompt)
+//       after the tool result, which is what a model does when a tool refused and it writes the artifact inline anyway
 //   - "[fake:error]" → HTTP 503 with a gateway-style error body
 //   - the memory extractor (server/memory.js, non-streaming) answers the JSON
 //       of "[fake:memory:<base64url JSON>]" when the message carries one, else
@@ -150,6 +152,13 @@ function namedToolCall(prompt, body) {
   return { toolCall: { name, arguments: args } }
 }
 
+const FENCE_RE = /\[fake:fence:([A-Za-z0-9_-]+={0,2})\]/
+
+function fenceAnswer(enc) {
+  const json = Buffer.from(enc, 'base64url').toString('utf8')
+  return `Here it is.\n\n\`\`\`prism-block\n${json}\n\`\`\`\n`
+}
+
 /** What the "model" does for a chat request: { text } or { toolCall }. */
 export function planReply(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : []
@@ -157,9 +166,11 @@ export function planReply(body) {
   const lastUserIdx = messages.map((m) => m?.role).lastIndexOf('user')
   const toolResult = messages.slice(lastUserIdx + 1).filter((m) => m?.role === 'tool').at(-1)
   if (/\[fake:error\]/.test(prompt)) return { error: true }
-  if (toolResult) return { text: `The tool returned: ${textOf(toolResult.content)}` }
+  const fence = FENCE_RE.exec(prompt)
+  if (toolResult) return { text: fence ? fenceAnswer(fence[1]) : `The tool returned: ${textOf(toolResult.content)}` }
   const named = namedToolCall(prompt, body)
   if (named) return named
+  if (fence) return { text: fenceAnswer(fence[1]) }
   const tool = Array.isArray(body?.tools) ? body.tools[0]?.function?.name : null
   if (/\[fake:tool\]/.test(prompt) && tool) return { toolCall: { name: tool, arguments: '{"question":"fake"}' } }
   const slide = SLIDE_RE.exec(prompt)

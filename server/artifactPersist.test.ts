@@ -163,3 +163,12 @@ test('QA r1: a deck-outline that cannot be cut out cleanly is still neutralized 
   assert.equal(extractDeckOutline(out), null)
   assert.ok(!/["']type["']\s*:\s*["']deck-outline["']/.test(out), out)
 })
+
+test('round 2: every staged block is fenced with `staged: true`, so a tool-made artifact is never confused with a model-written fence of a refused kind', () => {
+  const stage = createArtifactStage()
+  stage.stage('c1', { type: 'document', title: 'T', markdown: '# t', of: '3' }, 'k1')
+  const answer = applyStagedArtifacts('{{toolcall:c1}}', stage)
+  const json = JSON.parse(answer.slice(answer.indexOf('{"'), answer.lastIndexOf('}') + 1))
+  assert.equal(json.staged, true)
+  assert.equal(json.of, '3')
+})

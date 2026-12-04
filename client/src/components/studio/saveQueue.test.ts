@@ -171,16 +171,24 @@ test('the pending retry is cancelled by reset() and by a newer write (which alre
   assert.equal(timers.live().length, 0, 'a newer write cancels it')
 })
 
-test('only a busy refusal retries on its own: a conflict, a budget and a network error never do; the delay is clamped to 0.5-30 s and defaults to 2 s', async () => {
+test('only a busy refusal retries on its own: a conflict, a budget and a network error never do; the delay is clamped to 0.5 s - the lease TTL (120 s) and defaults to 2 s', async () => {
   const timers = fakeTimers()
   const q = createSaveQueue(() => {}, { schedule: timers.schedule })
   q.setRetry(async () => true)
   await q.run(async () => { throw Object.assign(new Error('conflict'), { status: 409, conflict: {} }) })
   await q.run(async () => { throw new Error('network') })
   assert.equal(timers.pending.length, 0)
-  for (const [given, want] of [[10, 500], [90_000, 30_000], [undefined, 2000], ['x', 2000]] as const) {
+  for (const [given, want] of [[10, 500], [90_000, 90_000], [120_000, 120_000], [121_000, 120_000], [1e12, 120_000], [undefined, 2000], ['x', 2000], [-5, 500]] as const) {
     await q.run(async () => { throw Object.assign(new Error('busy'), { busy: true, retryAfterMs: given }) })
     assert.equal(timers.live().at(-1)!.ms, want, String(given))
     q.reset()
   }
+})
+
+test('QA B2: a valid server retryAfterMs (a held lease reports up to its 120 s) is honoured as given, not shortened to 30 s: the one automatic retry lands AFTER the lease can lapse', async () => {
+  const timers = fakeTimers()
+  const q = createSaveQueue(() => {}, { schedule: timers.schedule })
+  q.setRetry(async () => true)
+  await q.run(async () => { throw busyError(90_000) })
+  assert.deepEqual(timers.live().map((t) => t.ms), [90_000], 'retry at the server-provided lease deadline')
 })

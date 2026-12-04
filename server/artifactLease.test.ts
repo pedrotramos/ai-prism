@@ -391,3 +391,25 @@ test('keepLease renews the lease on its interval and stops (a stopped keeper nev
   assert.equal(await until(), t1, 'stopped: no more renewals')
   await lease.releaseArtifact(got.lease)
 })
+
+test('R8: keepLease stops ONLY when a renewal answers a definitive false (lost); a renewal that throws is retried on the next tick', async () => {
+  const held = { email: A, token: 'tok', kind: 'deck', id: '1', claim: 'c', revision: 1 } as never
+  const outcomes: Array<'throw' | boolean> = ['throw', 'throw', true, false, true]
+  let calls = 0
+  const errors: unknown[] = []
+  const renew = async () => {
+    const o = outcomes[calls++]
+    if (o === 'throw') throw new Error('terminating connection due to administrator command')
+    return o as boolean
+  }
+  const stop = lease.keepLease(held, { everyMs: 30, renew, onError: (e: unknown) => errors.push(e) })
+  await new Promise((r) => setTimeout(r, 500))
+  stop()
+  assert.equal(calls, 4, 'two throws and a success were retried; the false stopped it for good (the fifth outcome was never asked)')
+  assert.equal(errors.length, 2, 'every thrown renewal is reported, none is swallowed in silence')
+})
+
+test('R8: the renewal interval is at most a third of the lease (a missed tick or two cannot lapse it)', async () => {
+  const shared = await import('../shared/artifactVersions.ts')
+  assert.ok(lease.LEASE_RENEW_MS * 3 <= shared.ARTIFACT_LEASE_SECONDS * 1000)
+})
