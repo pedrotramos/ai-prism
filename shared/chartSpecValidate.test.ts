@@ -406,3 +406,35 @@ test('chartDataSignature covers every data shape', () => {
   assert.notEqual(chartDataSignature(p(2)), chartDataSignature(p(3)))
   assert.notEqual(chartDataSignature(spec('kpi', { kpi: { value: 1, label: 'a' } })), chartDataSignature(spec('kpi', { kpi: { value: 2, label: 'a' } })))
 })
+
+test('raw input cap counts UTF-8 bytes rather than UTF-16 code units', () => {
+  const raw = { v: 2, type: 'bar', data: SERIES, extra: '💩'.repeat(65_600) }
+  const encoded = JSON.stringify(raw)
+  assert.ok(encoded.length < 256 * 1024)
+  assert.ok(Buffer.byteLength(encoded, 'utf8') > 256 * 1024)
+  const r = v(raw)
+  assert.equal(r.fatal, true)
+  assert.deepEqual(r.issues, [issue('too_large', '')])
+})
+
+test('unknown nested data keys are removed and logged with structural paths only', () => {
+  const secret = 'SECRET_LABEL_KEY'
+  const raw = spec('bar', {
+    series: [{ name: 'A', [secret]: 987654.321, data: [{ label: 'c1', value: 1, [secret]: 987654.321 }] }],
+  })
+  const r = v(raw)
+  assert.deepEqual(r.spec, spec('bar', { series: [ser('A', 1)] }))
+  assert.deepEqual(r.issues, [
+    issue('unknown_key', 'data.series[0]'),
+    issue('unknown_key', 'data.series[0].data[0]'),
+  ])
+  const serialized = JSON.stringify(r.issues)
+  assert.ok(!serialized.includes(secret) && !serialized.includes('987654.321'))
+  for (const item of r.issues) assert.match(item.path, /^[A-Za-z0-9_.[\]]*$/)
+})
+
+test('a numeric string in a numeric data field is dropped as a wrong-typed field', () => {
+  const r = v(spec('bar', { series: [{ name: 'A', data: [{ label: 'c1', value: 1 }, { label: 'c2', value: '4' }] }] }))
+  assert.deepEqual(r.spec, spec('bar', { series: [ser('A', 1)] }))
+  assert.deepEqual(r.issues, [issue('unknown_key', 'data.series[0].data[1].value')])
+})
