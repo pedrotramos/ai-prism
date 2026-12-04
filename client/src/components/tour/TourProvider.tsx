@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import ProductTour from './ProductTour.tsx'
 import { useT } from '../../lib/i18n.tsx'
-import { TOUR_STEPS, findAnchor, loadTourState, nextIndex, nextSeq, resolveTourSteps, saveTourState, shouldAutoStart } from '../../lib/tour.ts'
+import { TOUR_STEPS, findAnchor, loadTourState, nextIndex, resolveTourSteps, saveTourState, shouldAutoStart } from '../../lib/tour.ts'
 import type { TourState, TourStatus, TourStep } from '../../lib/tour.ts'
 
 // Owns the product tour: reads the caller's state once (GET /api/tour), starts the tour by itself on a first visit
@@ -41,9 +41,9 @@ export function TourProvider({ children, beforeStart, notifyError }: { children:
   notifyRef.current = notifyError
   // the last row the server confirmed (read or write answer): what Settings shows when a save fails
   const confirmed = useRef<TourState | null>(null)
-  // every write leaves in click order, one at a time, so a slow one can never land after a later one
+  // every write leaves in click order, one at a time, so a slow one can never land after a later one (the server keeps the last to arrive)
   const chain = useRef<Promise<void>>(Promise.resolve())
-  const latestSeq = useRef(0)
+  const choices = useRef(0) // counts the user's choices in this tab: only the newest decides what Settings shows
   const [state, setState] = useState<TourState | null>(null)
   const [run, setRun] = useState<Run | null>(null)
   const runRef = useRef<Run | null>(null)
@@ -74,14 +74,13 @@ export function TourProvider({ children, beforeStart, notifyError }: { children:
 
   const persist = useCallback(
     (status: TourStatus, stepIndex: number) => {
-      const seq = nextSeq()
-      latestSeq.current = seq
+      const mine = ++choices.current
       setState({ status, step: stepIndex })
       chain.current = chain.current.then(async () => {
-        // one retry (same seq, so a first attempt that did land is not an issue)
-        const saved = (await saveTourState(status, stepIndex, seq)) ?? (await saveTourState(status, stepIndex, seq))
+        // one retry, only after the first attempt failed (writes never overlap, so the server sees them in click order)
+        const saved = (await saveTourState(status, stepIndex)) ?? (await saveTourState(status, stepIndex))
         if (saved) confirmed.current = saved
-        if (seq !== latestSeq.current) return // a later choice is in the queue; it decides what is shown
+        if (mine !== choices.current) return // a later choice is in the queue; it decides what is shown
         if (saved) setState(saved)
         else {
           setState(confirmed.current) // the server never heard it: Settings shows what is really stored

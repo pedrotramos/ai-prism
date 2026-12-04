@@ -1,10 +1,9 @@
 // The caller's first-visit product tour state (v2-scope w1-tour).
 //
 //   GET /api/tour                          { status, step }   not_started / 0 when nothing was ever saved
-//   PUT /api/tour { status, step?, seq? }  { status, step }   | 400 invalid_tour
+//   PUT /api/tour { status, step? }        { status, step }   | 400 invalid_tour
 //
-// seq (a non-negative safe integer; the client's clock at click time) orders the user's choices: a write older than the stored one
-// changes nothing and the answer is what is stored. status is not_started | skipped | completed; step (0..20, default 0) is the last step shown. Own row only (user_tour is owner-only
+// The write that arrives last is the one stored (no client clock: two browsers' clocks disagree). status is not_started | skipped | completed; step (0..20, default 0) is the last step shown. Own row only (user_tour is owner-only
 // under row-level security and the SQL names the caller). The data layer is a TourStore so the tests (and a later move to the
 // preferences store) do not touch the routes.
 import type { Express, RequestHandler } from 'express'
@@ -20,13 +19,12 @@ export interface TourDeps {
 }
 
 /** The state a PUT body asks for, or null when it is not one (an unknown status, a step that is not a 0..20 integer). */
-function parseBody(body: unknown): (TourState & { seq?: number }) | null {
+function parseBody(body: unknown): TourState | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
-  const { status, step, seq } = body as { status?: unknown; step?: unknown; seq?: unknown }
-  if (seq !== undefined && (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0)) return null
+  const { status, step } = body as { status?: unknown; step?: unknown }
   if (typeof status !== 'string' || !(TOUR_STATUSES as readonly string[]).includes(status)) return null
   if (step !== undefined && (typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > MAX_TOUR_STEP)) return null
-  return { status: status as TourStatus, step: step ?? 0, ...(seq !== undefined ? { seq } : {}) }
+  return { status: status as TourStatus, step: step ?? 0 }
 }
 
 export default function registerTourRoutes(app: Express, deps: TourDeps = {}) {
@@ -46,7 +44,7 @@ export default function registerTourRoutes(app: Express, deps: TourDeps = {}) {
     const next = parseBody(req.body)
     if (!next) return res.status(400).json({ error: 'invalid_tour' })
     try {
-      res.json(await store.write(authed(req).email, authed(req).token, { status: next.status, step: next.step }, next.seq))
+      res.json(await store.write(authed(req).email, authed(req).token, next))
     } catch (e) {
       logger.warn('tour write failed', { err: e })
       res.status(500).json({ error: 'internal_error' })
