@@ -351,3 +351,20 @@ test('aip_share_access (SQL) and shareAccessOf (JS) name the same grants', { ski
   }
   assert.equal(shareAccessOf({ kind: 'artifact', mode: 'snapshot', snapshotVersion: 2, role: 'view' }), 'versions')
 })
+
+
+test('aip_share_access and shareAccessOf also agree for omitted and null roles', { skip: SKIP }, async () => {
+  const cases = [
+    ['chat', 'snapshot', null, undefined],
+    ['chat', 'live', null, null],
+    ['artifact', 'live', null, undefined],
+    ['artifact', 'snapshot', { v: 2, versions: 'ref' }, null],
+  ]
+  const mismatches = []
+  for (const [kind, mode, snap, role] of cases) {
+    const sql = (await q(`SELECT ai_prism.aip_share_access($1, $2, $3::jsonb, $4) AS a`, [kind, mode, snap ? JSON.stringify(snap) : null, role ?? null]))[0].a
+    const js = shareAccessOf({ kind, mode, snapshotVersion: snap?.v ?? null, ...(role === undefined ? {} : { role }) })
+    if (js !== sql) mismatches.push({ kind, mode, role: role ?? null, js, sql })
+  }
+  assert.deepEqual(mismatches, [])
+})

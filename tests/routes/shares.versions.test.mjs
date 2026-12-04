@@ -363,3 +363,23 @@ test('a `versions` recipient never reaches the head: no row of the artifact is r
   // BOB was never a recipient
   assert.equal((await call('GET', `/api/shares?direction=in`, BOB)).body.items.length, 0)
 })
+
+
+test('a refused legacy share rolls back its v1 bump when the version trigger fails to write its row', { skip: SKIP }, async () => {
+  const s = await sess(OWNER)
+  await raw.query('BEGIN')
+  await raw.query(`SET LOCAL session_replication_role = replica`)
+  const id = String((await raw.query(`INSERT INTO chat_documents (session_id, user_email, title, markdown, version_no) VALUES ($1, $2, 'Unsealable', '# old', 0) RETURNING id`, [s, OWNER])).rows[0].id)
+  await raw.query('COMMIT')
+  const before = (await q(`SELECT version_no, revision FROM chat_documents WHERE id = $1`, [id]))[0]
+  await q(`ALTER TABLE ai_prism.chat_documents DISABLE TRIGGER aipv_head_after`)
+  try {
+    const refused = await create('document', id, { access: 'versions', versionNos: [1], baseRevision: Number(before.revision) })
+    assert.deepEqual([refused.status, refused.body.error], [400, 'share_versions_invalid'])
+    const after = (await q(`SELECT version_no, revision FROM chat_documents WHERE id = $1`, [id]))[0]
+    assert.deepEqual(after, before, 'returned refusal must not commit the legacy write')
+    assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_kind = 'document' AND artifact_id = $1`, [id]))[0].n, 0)
+  } finally {
+    await q(`ALTER TABLE ai_prism.chat_documents ENABLE TRIGGER aipv_head_after`)
+  }
+})
