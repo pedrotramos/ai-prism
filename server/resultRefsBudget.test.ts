@@ -14,7 +14,7 @@ type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- fa
 
 const item = (i: number, sqlChars = 100) => ({
   kind: 'genie-one', conversationId: `c${i}`, responseId: `r${i}`, itemId: `q${i}`, sql: `SELECT '${'\\'.repeat(sqlChars - 10)}' `,
-  columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true,
+  columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true, genieState: 'SUCCEEDED',
 })
 
 test('a ref inside the budget is returned untouched, with no log', () => {
@@ -156,4 +156,24 @@ test('the app budget and the database CHECK of 0035 agree: the migration text ca
   const spaces = 4 * (REFS_MAX_COLUMNS * 3 + 20)
   assert.ok(REFS_MAX_BYTES + spaces < REFS_DB_MAX_BYTES, 'headroom')
   assert.ok(REFS_MAX_BYTES * 2 <= REFS_DB_MAX_BYTES)
+})
+
+// ---- D30: provenance (I4) and Genie's own success (I5) survive the write-time budget ------------------------------------------------------
+
+test('I5: an item without genieState SUCCEEDED is dropped at write time (its SQL is never stored); the deep link stays', () => {
+  const { genieState: _drop, ...noState } = item(0)
+  for (const bad of [noState, { ...item(0), genieState: 'RUNNING' }, { ...item(0), genieState: 'FAILED' }, { ...item(0), genieState: 'succeeded' }, { ...item(0), genieState: null }]) {
+    assert.deepEqual(fitRefsToBudget({ deepLink: 'https://adb-1.example.com/x', items: [bad] }, { log: () => {} }), { deepLink: 'https://adb-1.example.com/x', items: [] })
+    assert.equal(fitRefsToBudget({ deepLink: null, items: [bad] }, { log: () => {} }), null)
+  }
+  assert.equal((fitRefsToBudget({ deepLink: null, items: [item(0)] }) as Loose).items[0].genieState, 'SUCCEEDED')
+})
+
+test('I4: the SQL is kept EXACTLY or the item is dropped, never altered: a NUL or a lone surrogate in it cannot be stored by jsonb, so that item is not exportable', () => {
+  const exact = "SELECT 'ção'\r\n\t, a FROM t -- x\r\n;\n"
+  assert.equal((fitRefsToBudget({ deepLink: null, items: [{ ...item(0), sql: exact }] }) as Loose).items[0].sql, exact)
+  for (const sql of ["SELECT 'a\u0000b'", "SELECT 'a\ud800b'", "SELECT '\udc00'"]) {
+    const out = fitRefsToBudget({ deepLink: null, items: [{ ...item(0), sql }, item(1)] }, { log: () => {} }) as Loose
+    assert.deepEqual(out.items.map((i: Loose) => i.itemId), ['q1'], 'the altered-if-kept item is gone, the other stays')
+  }
 })

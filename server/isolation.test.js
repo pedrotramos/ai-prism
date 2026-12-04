@@ -232,7 +232,7 @@ test('tool calls: não entram numa mensagem alheia', { skip }, async () => {
 
 test('full export (result_refs): the owner and the members of a project chat read the refs with their OWN identity; a stranger never does', { skip }, async () => {
   const { getExportableToolCall } = await import('./db/genieExport.ts')
-  const refs = { deepLink: null, items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'i1', sql: 'SELECT 1 AS x', columns: [{ name: 'x', type: 'INT' }], inlineRows: 1, truncated: true }] }
+  const refs = { deepLink: null, items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'i1', sql: 'SELECT 1 AS x', columns: [{ name: 'x', type: 'INT' }], inlineRows: 1, truncated: true, genieState: 'SUCCEEDED' }] }
   const msg = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'com refs', model: 'm1' })
   await db.addToolCalls(A, 'token-a', msg.id, [{ id: 'gx1', name: 'genie-one', args: {}, status: 'ok', result: 'r', resultRefs: refs }])
 

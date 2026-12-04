@@ -21,7 +21,7 @@ import pg from 'pg'
 
 import { loadMigrations, migrateDown, migrateUp } from './db/migrate.ts'
 import { APP_TABLES, applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
-import { isReadOnlySql } from './genieExport.ts'
+import { isSingleSelectStatement } from './readOnlySql.ts'
 import { fitRefsToBudget } from './resultRefsBudget.ts'
 import { writeRoutingPolicyTx } from './db/modelRouting.ts'
 
@@ -479,7 +479,7 @@ test('chat_tool_calls.result_refs (the stored SQL of a Genie answer): another us
   // QA r2: what the app is willing to store ALWAYS fits the CHECK, whatever it was handed (a same-host link of 1.1 MB, heavy items, NUL, a lone
   // surrogate): the answer's commit can never fail on refs. The worst inputs go through the SAME write-time function the INSERT uses.
   const nasty = { name: '\u0001'.repeat(256), type: 'STRING' }
-  const heavyItem = (i) => ({ kind: 'genie-one', conversationId: `c${i}`, responseId: `r${i}`, itemId: `q${i}`, sql: 'SELECT 1', columns: Array.from({ length: 1000 }, () => nasty), inlineRows: 1, truncated: true })
+  const heavyItem = (i) => ({ kind: 'genie-one', conversationId: `c${i}`, responseId: `r${i}`, itemId: `q${i}`, sql: 'SELECT 1', columns: Array.from({ length: 1000 }, () => nasty), inlineRows: 1, truncated: true, genieState: 'SUCCEEDED' })
   for (const refs of [
     { deepLink: `https://adb-1.example.com/${'x'.repeat(1_100_000)}`, items: [] },
     { deepLink: `https://adb-1.example.com/${'"\\'.repeat(5000)}`, items: [0, 1, 2, 3, 4].map(heavyItem) },
@@ -502,7 +502,7 @@ test('result_refs accepts four maximum-length SQL items that pass the applicatio
   const slash = String.fromCharCode(92)
   const sql = `SELECT ${quote}${slash.repeat(19990)}${quote} `
   assert.equal(sql.length, 20_000)
-  assert.equal(isReadOnlySql(sql), true)
+  assert.equal(isSingleSelectStatement(sql), true)
   const refs = {
     deepLink: null,
     items: Array.from({ length: 4 }, (_, i) => ({
@@ -514,6 +514,7 @@ test('result_refs accepts four maximum-length SQL items that pass the applicatio
       columns: [],
       inlineRows: 0,
       truncated: false,
+      genieState: 'SUCCEEDED',
     })),
   }
   await assert.doesNotReject(

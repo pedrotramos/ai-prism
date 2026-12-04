@@ -65,7 +65,7 @@ const SP = 'sp-token-not-a-user'
 const GENIE_REF = { kind: 'genie-one' }
 const REFS = {
   deepLink: 'https://adb-1.example.com/genie/rooms/r/chats/c',
-  items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'q1', sql: `SELECT 'secret-${RUN}' AS a`, columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true }],
+  items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'q1', sql: `SELECT 'secret-${RUN}' AS a`, columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true, genieState: 'SUCCEEDED' }],
 }
 const realInvokeTool = turn.turnDeps.invokeTool
 
@@ -163,6 +163,7 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
     const http = await import('node:http')
     const tools = await import('./tools.ts')
     const probes: Loose[] = []
+    let probeState: Loose = { ready: true, statement_state: 'SUCCEEDED' } // what genie_get_query_result says about Genie's own statement
     const httpServer = http.createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
@@ -175,7 +176,7 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
         }))
         mcp.registerTool('genie_get_query_result', { inputSchema: { conversation_id: z.string(), response_id: z.string(), item_id: z.string(), limit: z.number().optional(), offset: z.number().optional() } }, async (a: Loose) => {
           probes.push(a)
-          return { content: [{ type: 'text', text: 'ok' }], structuredContent: { columns: [{ name: 'a', type_text: 'STRING' }], total_row_count: 5000, truncated: true } }
+          return { content: [{ type: 'text', text: 'ok' }], structuredContent: { columns: [{ name: 'a', type_text: 'STRING' }], total_row_count: 5000, truncated: true, ...probeState } }
         })
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
         res.on('close', () => {
@@ -194,9 +195,16 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
     try {
       const out: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'Todas as linhas' }, { email: USER })
       assert.equal(out.resultRefs.items.length, 1)
-      assert.deepEqual(out.resultRefs.items[0], { kind: 'genie-one', conversationId: 'conv-x', responseId: 'resp-x', itemId: 'q1', sql: 'SELECT a FROM t', columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true })
+      assert.deepEqual(out.resultRefs.items[0], { kind: 'genie-one', conversationId: 'conv-x', responseId: 'resp-x', itemId: 'q1', sql: 'SELECT a FROM t', columns: [{ name: 'a', type: 'STRING' }], inlineRows: 5000, truncated: true, genieState: 'SUCCEEDED' })
       assert.equal(out.resultRefs.deepLink, `${env.DATABRICKS_HOST}/genie/rooms/r/chats/c`)
       assert.deepEqual(probes.map((p) => [p.item_id, p.limit]), [['q1', 1]])
+      // I5: when Genie's own statement is not SUCCEEDED the item is not kept (its SQL is not stored); the deep link is
+      probeState = { ready: false, statement_state: 'RUNNING' }
+      const running: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'Outra' }, { email: USER })
+      assert.deepEqual(running.resultRefs, { deepLink: `${env.DATABRICKS_HOST}/genie/rooms/r/chats/c`, items: [] })
+      probeState = { ready: true, statement_state: 'FAILED' }
+      const failed: Loose = await tools.invokeTool('fixture-token', { kind: 'genie-one' } as never, { question: 'Mais uma' }, { email: USER })
+      assert.deepEqual(failed.resultRefs.items, [])
     } finally {
       env.DATABRICKS_HOST = previousHost
       if (previousUrl === undefined) delete env.GENIE_ONE_MCP_URL
