@@ -325,6 +325,65 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
+test('QA RED: a version lock does not consume the HTML editor undo shortcut', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const root = await openDeckStudio(page, baseURL)
+  await root.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(root.getByRole('tablist', { name: 'Editor side panel' })).toBeVisible()
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'deck', artifactId: id, phase: 'reviewing' }), ids.deck)
+  await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+  await expect(root.locator('[inert]')).not.toHaveCount(0)
+  const consumed = await root.evaluate((studio) => {
+    const stage = studio.querySelector('[data-deck-stage]')
+    return ['z', 'v'].map((key) => {
+      const event = new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true })
+      stage.dispatchEvent(event)
+      return event.defaultPrevented
+    })
+  })
+  await page.evaluate((id) => emit('prism:artifact-version', { artifactKind: 'deck', artifactId: id, versionNo: 2, source: 'chat_edit' }), ids.deck)
+  await expect(root.locator('[data-version-lock]')).toHaveCount(0)
+  await expect(root.locator('[inert]')).toHaveCount(0)
+  expect(consumed).toEqual([false, false])
+  await ctx.close()
+})
+
+test('QA RED: a version lock removes the selected element AI quick actions', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const root = await openDeckStudio(page, baseURL)
+  await root.getByRole('button', { name: 'Edit', exact: true }).click()
+  await root.getByRole('tablist', { name: 'Editor side panel' }).getByRole('tab', { name: 'Layers' }).click()
+  const rows = root.getByRole('tabpanel').getByRole('treeitem')
+  await rows.nth(1).click()
+  const quick = root.getByRole('toolbar', { name: 'Quick actions for the selection' })
+  await expect(quick).toBeVisible()
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'deck', artifactId: id, phase: 'reviewing' }), ids.deck)
+  await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+  const blocked = await root.locator('[data-quick-actions]').evaluateAll((elements) =>
+    elements.length === 0 || elements.every((el) => el.closest('[inert]') || [...el.querySelectorAll('button')].every((button) => button.disabled)),
+  )
+  expect(blocked).toBe(true)
+  await ctx.close()
+})
+
+test('QA RED: a version lock makes an active document editor read-only', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const block = sessionBlocks.find((b) => b.type === 'document')
+  await ctx.route(`**/api/documents/${ids.doc}`, (route) =>
+    route.fulfill({ json: { document: { id: ids.doc, title: block.title, markdown: block.markdown, revision: 1 } } }),
+  )
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const card = page.locator('[data-artifact-card="document"]').first()
+  await card.locator('[data-card-primary]').click()
+  const root = page.locator('[data-studio="doc"]')
+  await root.getByRole('button', { name: 'Edit' }).click()
+  await expect(root.getByRole('button', { name: 'Save' })).toBeEnabled()
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'document', artifactId: id, phase: 'reviewing' }), ids.doc)
+  await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+  await expect(root.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await ctx.close()
+})
+
 test('a phase of another artifact does not lock this studio', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   const root = await openDeckStudio(page, baseURL)
@@ -350,6 +409,46 @@ test('exporting an older version posts the paint-ops of THAT version to its own 
   expect(texts).not.toContain('Revenue grew')
   expect(call.lang).toBe('en')
   await ctx.close()
+})
+
+test('QA RED: a legacy superseded chat card offers the current artifact', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await ctx.route(`**/api/artifacts/deck/${ids.deck}/state`, (route) =>
+    route.fulfill({ json: { phase: 'idle', phaseUntil: null, versionNo: 1, revision: 1, draft: false, supersededBy: '10' } }),
+  )
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const card = page.locator('[data-artifact-card="deck"]').first()
+  await expect(card.getByRole('button', { name: 'Old copy · open the current one' })).toBeVisible()
+  await ctx.close()
+})
+
+test('QA RED: a version event refreshes a badge after an old state read is in flight', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, { cardVersion: 1 })
+  let releaseFirst
+  let markFirstStarted
+  const gate = new Promise((resolve) => { releaseFirst = resolve })
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
+  let calls = 0
+  await ctx.route(`**/api/artifacts/deck/${ids.deck}/state`, async (route) => {
+    calls++
+    if (calls === 1) {
+      markFirstStarted()
+      await gate
+      return route.fulfill({ json: { phase: 'idle', phaseUntil: null, versionNo: 1, revision: 1, draft: false } })
+    }
+    return route.fulfill({ json: { phase: 'idle', phaseUntil: null, versionNo: 2, revision: 2, draft: false } })
+  })
+  try {
+    await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+    const badge = page.locator('[data-artifact-card="deck"] [data-version-badge="1"]').first()
+    await firstStarted
+    await page.evaluate((id) => emit('prism:artifact-version', { artifactKind: 'deck', artifactId: id, versionNo: 2, source: 'chat_edit' }), ids.deck)
+    releaseFirst()
+    await expect(badge.getByRole('button', { name: 'See current version (v2)' })).toBeVisible()
+  } finally {
+    releaseFirst()
+    await ctx.close()
+  }
 })
 
 test('the chat card shows its version and, when the head moved on, opens that version or the current one', async ({ browser, baseURL }) => {
