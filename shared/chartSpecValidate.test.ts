@@ -564,3 +564,57 @@ test('truncating a long label never leaves an unpaired surrogate', () => {
   }
   assert.equal(unpaired, false, 'text truncation must not split a Unicode surrogate pair')
 })
+
+// ---- QA r2: truncation keeps whole characters ----------------------------------------------------------------------------------------------
+const FAMILY = '👨‍👩‍👧' // 3 emoji joined by ZWJ: 8 UTF-16 units, one grapheme
+const FLAG = '🇧🇷' // 2 regional indicators: 4 units, one grapheme
+const E_ACUTE = 'é' // a base letter and a combining mark
+const labelOf = (label: string) => v(spec('bar', { series: [{ name: 'A', data: [{ label, value: 1 }] }] })).spec.data.series[0].data[0].label as string
+const lone = (s: string) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s)
+
+test('truncation: an emoji that straddles the cap is dropped whole; one that fits exactly is kept', () => {
+  assert.equal(labelOf('x'.repeat(59) + '😀' + 'y'), 'x'.repeat(59))
+  assert.equal(labelOf('x'.repeat(58) + '😀' + 'y'), 'x'.repeat(58) + '😀')
+  assert.deepEqual(v(spec('bar', { series: [{ name: 'A', data: [{ label: 'x'.repeat(59) + '😀', value: 1 }] }] })).issues, [issue('text_too_long', 'data.series[0].data[0].label')])
+})
+
+test('truncation: a ZWJ sequence or a flag is never cut in the middle', () => {
+  assert.equal(labelOf('x'.repeat(58) + FAMILY), 'x'.repeat(58), 'the family needs 8 units, only 2 are left')
+  assert.equal(labelOf('x'.repeat(52) + FAMILY + 'z'), 'x'.repeat(52) + FAMILY, 'it fits exactly')
+  assert.equal(labelOf('x'.repeat(57) + FLAG + 'z'), 'x'.repeat(57), 'a flag is one character')
+  assert.equal(labelOf('x'.repeat(56) + FLAG + 'z'), 'x'.repeat(56) + FLAG)
+})
+
+test('truncation: a combining mark stays with its base letter', () => {
+  assert.equal(labelOf('x'.repeat(59) + E_ACUTE), 'x'.repeat(59), 'the e would be kept without its accent')
+  assert.equal(labelOf('x'.repeat(58) + E_ACUTE + 'y'), 'x'.repeat(58) + E_ACUTE)
+  assert.equal(labelOf('x'.repeat(30) + ('á'.repeat(40))), 'x'.repeat(30) + 'á'.repeat(15), 'only whole cluster counts')
+})
+
+test('truncation: a single cluster longer than the cap falls back to whole code points', () => {
+  const zalgo = 'a' + '́'.repeat(200) // one grapheme of 201 units
+  const out = labelOf(zalgo)
+  assert.ok(out.length > 0 && out.length <= 60 && !lone(out))
+  const emojis = labelOf('😀'.repeat(100))
+  assert.equal(emojis, '😀'.repeat(30))
+})
+
+test('truncation: every cut is free of isolated surrogates, for every offset of the boundary, in names, labels, sankey ids, geo keys and heatmap cells', () => {
+  const pieces = ['😀', FAMILY, FLAG, E_ACUTE, '字', 'x']
+  for (let pad = 40; pad <= 62; pad++) {
+    for (const piece of pieces) {
+      const t = 'x'.repeat(pad) + piece.repeat(3)
+      const name = v(spec('bar', { series: [{ name: t, data: [{ label: t, value: 1 }] }] })).spec.data.series[0]
+      for (const out of [name.name, name.data[0].label]) assert.ok(out.length <= 60 && !lone(out), `${pad} ${[...piece].length}`)
+      const hm = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: t, value: 1 }] }, { name: 'B', data: [{ label: t, value: 2 }] }] })).spec.data.series[0].data[0].label
+      assert.ok(hm.length <= 60 && !lone(hm))
+      const sk = v(spec('sankey', { nodes: [{ id: t }, { id: 'b' }], links: [{ from: t, to: 'b', value: 1 }] }))
+      assert.equal(sk.fatal, false)
+      assert.ok(!lone(sk.spec.data.nodes[0].id) && sk.spec.data.links.length === 1, 'the link still finds its node after both are cut the same way')
+      const g = v(spec('choropleth', { geo: [[t, 1]] })).spec.data.geo[0][0]
+      assert.ok(g.length <= 60 && !lone(g))
+      const pm = v(spec('pointmap', { geo: [[1, 2, 3, t]] })).spec.data.geo[0][3]
+      assert.ok(pm.length <= 60 && !lone(pm))
+    }
+  }
+})

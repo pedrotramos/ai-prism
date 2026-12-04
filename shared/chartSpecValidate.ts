@@ -61,6 +61,28 @@ const isFatal = (e: unknown): e is Fatal => isRec(e) && e.__fatal === true
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
 const plain = (s: string): string => s.replace(/[\t\n\r]/g, ' ').replace(CONTROL, '')
 
+// Truncation never splits a user-perceived character: whole grapheme clusters (an emoji, a ZWJ sequence, a base letter with its combining marks)
+// are kept while they fit in `max` UTF-16 units, so the cut can leave neither an isolated surrogate nor an orphaned combining mark. A single
+// cluster longer than `max` falls back to whole code points. Only strings already over the cap are segmented, and only a bounded prefix.
+const SEGMENTER = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
+function truncate(s: string, max: number): string {
+  if (s.length <= max) return s
+  const head = s.slice(0, max * 8)
+  let out = ''
+  if (SEGMENTER) {
+    for (const { segment } of SEGMENTER.segment(head)) {
+      if (out.length + segment.length > max) break
+      out += segment
+    }
+  }
+  if (out) return out
+  for (const ch of head) { // code points: the fallback when there is no Segmenter, or the first cluster alone is over the cap
+    if (out.length + ch.length > max) break
+    out += ch
+  }
+  return out
+}
+
 /** A string field: a string or (when `numeric`) a number; truncated to `max` with a text_too_long issue. undefined when it is neither. */
 function text(R: Run, raw: unknown, max: number, path: string, numeric = false): string | undefined {
   const s = typeof raw === 'string' ? raw : numeric && typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : undefined
@@ -68,7 +90,7 @@ function text(R: Run, raw: unknown, max: number, path: string, numeric = false):
   const clean = plain(s)
   if (clean.length > max) {
     R.add('text_too_long', path)
-    return clean.slice(0, max)
+    return truncate(clean, max)
   }
   return clean
 }
@@ -174,7 +196,7 @@ function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number })
   const names = new Set(list.map((s) => s.name))
   if (names.size > lim.series) R.add('too_many_series', 'data.series')
   const rows = new Set<string>()
-  for (const s of list) for (const p of s.list) if (isRec(p)) rows.add(plain(String(p.label ?? '')))
+  for (const s of list) for (const p of s.list) if (isRec(p)) rows.add(truncate(plain(String(p.label ?? '')), TEXT_MAX.label))
   if (rows.size > lim.points) R.add('too_many_points', `data.series[${list[0]?.index ?? 0}].data`)
   const clean = list.map((s) => ({
     name: s.name,
@@ -182,7 +204,7 @@ function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number })
       if (!isRec(p)) return []
       unknownKeys(R, p, ['label', 'value'], `data.series[${s.index}].data[${j}]`)
       if (typeof p.value === 'string') R.add('unknown_key', `data.series[${s.index}].data[${j}].value`)
-      return [{ label: plain(String(p.label ?? '')), value: num(p.value) }]
+      return [{ label: truncate(plain(String(p.label ?? '')), TEXT_MAX.label), value: num(p.value) }]
     }),
   }))
   const out = sanitizeChartSeries('heatmap', clean)
@@ -280,8 +302,8 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
     const value = num(l.value)
     if (value === null) return dropNum(R, l, lp, ['value'])
     if (value <= 0) return R.add('non_finite', lp)
-    const from = plain(l.from).slice(0, TEXT_MAX.name)
-    const to = plain(l.to).slice(0, TEXT_MAX.name)
+    const from = truncate(plain(l.from), TEXT_MAX.name)
+    const to = truncate(plain(l.to), TEXT_MAX.name)
     if (!ids.has(from) || !ids.has(to)) return R.add('unknown_label_ref', lp)
     links.push({ from, to, value })
   })
@@ -411,14 +433,14 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): ChartData {
     const rp = `data.geo[${i}]`
     if (!Array.isArray(row)) return R.add('non_finite', rp)
     if (pairs) {
-      const key = typeof row[0] === 'string' ? plain(row[0]).slice(0, TEXT_MAX.label) : undefined
+      const key = typeof row[0] === 'string' ? truncate(plain(row[0]), TEXT_MAX.label) : undefined
       const value = num(row[1])
       if (!key || value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
       rows.push([key, value])
     } else {
       const [lat, lon, value] = [num(row[0]), num(row[1]), num(row[2])]
       if (lat === null || lon === null || value === null || lat < -90 || lat > 90 || lon < -180 || lon > 180 || row.length > 4) return dropNum(R, row, rp, [0, 1, 2])
-      const label = typeof row[3] === 'string' ? plain(row[3]).slice(0, TEXT_MAX.label) : undefined
+      const label = typeof row[3] === 'string' ? truncate(plain(row[3]), TEXT_MAX.label) : undefined
       rows.push(label === undefined ? [lat, lon, value] : [lat, lon, value, label])
     }
   })
