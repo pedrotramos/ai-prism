@@ -169,14 +169,14 @@ for (const variant of VARIANTS) {
   })
 }
 
-test('topbar: the pickers are not in the header and there is no cost chip (the sidebar shows the month)', async ({ browser, baseURL }) => {
+test('topbar: the pickers are not in the header and no MONTH cost chip (the sidebar shows the month; its chat chip is in session-cost-chip.spec)', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await SCREENS['chat-rich'](page, baseURL, ids)
   const header = page.locator('main header')
   // the model and Tools pickers live in the composer (W1-3), never in the topbar
   await expect(header.locator('button[aria-label^="Model:"]')).toHaveCount(0)
   await expect(header.locator('button[title="Tools"]')).toHaveCount(0)
-  await expect(header.locator('button[title^="Cost meter"]')).toHaveCount(0)
+  await expect(header.getByText('Month', { exact: true })).toHaveCount(0)
   expect((await header.boundingBox()).height).toBe(54)
   await ctx.close()
 })

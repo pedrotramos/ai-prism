@@ -27,7 +27,7 @@ for (const theme of ['light', 'dark']) {
       await SCREENS['chat-rich'](page, baseURL, ids)
       await expect(chip(page)).toBeVisible()
       await expect(chip(page)).toContainText('$0.50')
-      await expect(chip(page)).toHaveAccessibleName(/\$0\.50 spent in this chat/)
+      await expect(chip(page)).toHaveAccessibleName(/^\$0\.50 this chat$/)
       if (process.env.COST_SHOT_DIR) await page.screenshot({ path: `${process.env.COST_SHOT_DIR}/header-${theme}.png`, clip: { x: 0, y: 0, width: 1440, height: 120 } })
       await chip(page).focus()
       await page.keyboard.press('Enter') // keyboard: opens the existing cost dialog
