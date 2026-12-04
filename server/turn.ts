@@ -21,12 +21,18 @@ import {
   listModelOverrides,
   getToolPolicy,
   insertCompaction,
+  setMessageModelRoute,
 } from './db.ts'
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
 import { buildUserImageModels, cleanImageModelParam, imageGenerationEnabled, imageModelDisplayName, isKnownModelId, resolveImageModel } from './serving.ts'
 import { routeIntent } from './intentRouter.ts'
-import { modelById, streamChat, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, supportsReasoning } from './llm.ts'
+import { startModelRoute, decideRoute, modelRouterEvent, emitModelRouterEvent, MODEL_ROUTER_DEFAULT_ENDPOINT, ROUTER_QUESTIONS_VERSION } from './modelRouter.ts'
+import type { ModelRouteRecord, RouteDecision, RouterAnswer, RouterInput, RouterStatus } from './modelRouter.ts'
+import { getRoutingPolicy } from './db/modelRouting.ts'
+import { DEFAULT_ROUTING_POLICY, effectiveMode } from './modelRoutingPolicy.ts'
+import type { ModelRoutingPolicy } from './modelRoutingPolicy.ts'
+import { modelById, streamChat, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, reportUsage, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
@@ -1005,6 +1011,8 @@ export const turnDeps = {
   invokeTool,
   now: (): Date => new Date(),
   imageModels: { listOverrides: listModelOverrides, getSaved: getSelectedImageModel } as ImageModelDeps,
+  // the org smart-routing policy (cached 30 s); a test pins it
+  getRoutingPolicy,
 }
 
 // Context providers: extra system messages for a turn (e.g. user memory),
@@ -1138,14 +1146,19 @@ export async function resolveTurnImageModel(req: { email: string; token: string 
 // the multipart `payload` on /api/chat). Call after getUserModels(req), which
 // warms the enabled-models cache resolveModelId validates against.
 function readTurnOptions(body: Loose = {}) {
-  const model = resolveModelId(body.model)
+  // smart routing: the sentinel `auto` opts the turn into the router. `model` is then only a placeholder (the app default) until
+  // prepareTurn decides; an absent model (an old client) is NOT auto and keeps today's default
+  const auto = body.model === 'auto'
+  const model = resolveModelId(auto ? undefined : body.model)
   const effort = parseReasoningEffort(body.reasoning_effort)
   return {
     model,
+    auto,
     // W3-7: an invalid value is a 400 (rejectBadReasoningEffort); a valid one the
     // chosen model does not accept (a stale client) is dropped, never forwarded
     reasoningEffortInvalid: !effort.ok,
-    reasoningEffort: effort.value && supportsReasoning(model, effort.value) ? effort.value : null,
+    // under Auto the client never sends an effort; one that arrives anyway is ignored (the router chooses it)
+    reasoningEffort: !auto && effort.value && supportsReasoning(model, effort.value) ? effort.value : null,
     temperature: typeof body.temperature === 'number' ? body.temperature : 0.7,
     systemPrompt: (body.systemPrompt || '').trim(),
     responseLang: body.responseLang,
@@ -1340,8 +1353,96 @@ export function userSideEvidence(apiMessages: Loose[], userText: unknown): strin
   return [typeof userText === 'string' ? userText : '', textOfContent(lastUser?.content), ...msgs.filter((m: Loose) => m?.[USER_SIDE]).map((m: Loose) => textOfContent(m.content))].join('\n')
 }
 
-async function prepareTurn({ req, res, send, sessionId, history, userText, opts, chartState, classifyOpts = {}, pptxDeckBrief = null, imageAttachments = [], signal, cancel = NEVER_CANCELLED, headless = null }: Loose) {
-  const { model, systemPrompt } = opts
+// ---- smart routing (OpenJev picks the tier and the reasoning level; design-routing.md, T4) ----
+//
+// Behind the org policy mode: `off` (nothing happens), `shadow` (every interactive turn asks the router so the distribution can be
+// read, the verdict is never applied) and `on` (a turn that opted in with the model `auto` runs the decided model and effort; a turn
+// with a concrete model makes NO router call). The call starts at the turn's first line and overlaps the intent classifier; only an
+// applied decision awaits it (capped at ROUTER_TIMEOUT_MS), shadow never does. Headless runs are never routed. The three routes go
+// through prepareTurn / finishTurn, so they cannot drift apart.
+type RouteName = 'chat' | 'continue' | 'regenerate'
+interface TurnRouting {
+  mode: 'shadow' | 'on'
+  route: RouteName
+  policy: ModelRoutingPolicy
+  auto: boolean
+  /** the router request; null when none was made (mode on with a concrete model) */
+  call: ReturnType<typeof startModelRoute> | null
+  settled: { status: RouterStatus; answer: RouterAnswer | null } | null
+  decision: RouteDecision | null
+  applied: boolean
+  reported: boolean
+}
+
+const routerEndpoint = (): string | null => {
+  const v = process.env.MODEL_ROUTER_ENDPOINT
+  return v === undefined ? MODEL_ROUTER_DEFAULT_ENDPOINT : v.trim() || null
+}
+
+const textOfMessage = (m: Loose): string => (typeof m?.content === 'string' ? m.content : '')
+
+/** What the router may see: this message, up to the two before it (its own bounds apply), the last artifact kind and attachment counts. No tool names. */
+function routerInputOf(userText: string, history: Loose[], imageCount: number): RouterInput {
+  const users = (Array.isArray(history) ? history : []).filter((m: Loose) => m?.role === 'user')
+  if (users.length && textOfMessage(users[users.length - 1]) === userText) users.pop() // the current message is `message`, not a prior turn
+  let previousArtifact: RouterInput['previousArtifact'] = null
+  for (let i = (history?.length ?? 0) - 1; i >= 0 && !previousArtifact; i--) {
+    for (const b of Array.isArray(history[i]?.blocks) ? history[i].blocks : []) {
+      const t = b?.type
+      previousArtifact = t === 'deck-html' ? 'deck' : t === 'spreadsheet' || t === 'document' || t === 'image' ? t : previousArtifact
+      if (previousArtifact) break
+    }
+  }
+  return {
+    message: userText,
+    recentUserTurns: users.slice(-2).map(textOfMessage),
+    previousArtifact,
+    imageCount,
+    fileCount: attachmentNamesOf(history).length,
+  }
+}
+
+/** Reads the policy and, when the mode asks for it, starts the router call. Never rejects; null = this turn is not part of routing. */
+async function beginRouting({ req, opts, route, userText, history, imageCount, signal }: Loose): Promise<TurnRouting | null> {
+  try {
+    const policy: ModelRoutingPolicy = await Promise.resolve(turnDeps.getRoutingPolicy(req.email, req.token)).catch(() => DEFAULT_ROUTING_POLICY)
+    const mode = effectiveMode(policy)
+    if (mode === 'off') return null
+    const auto = opts.auto === true
+    const call = mode === 'shadow' || auto ? startModelRoute(req.token, routerInputOf(userText, history, imageCount), signal) : null
+    const routing: TurnRouting = { mode, route, policy, auto, call, settled: null, decision: null, applied: false, reported: false }
+    // note the answer the moment it lands, so the commit can ask "is it here yet?" without ever waiting for it
+    void call?.answer.then((v) => {
+      routing.settled ??= v
+    })
+    return routing
+  } catch {
+    return null
+  }
+}
+
+/** The router's answer for this turn (already bounded by its own cap). */
+async function settleRouting(r: TurnRouting): Promise<{ status: RouterStatus; answer: RouterAnswer | null }> {
+  r.settled ??= r.call ? await r.call.answer : { status: 'skipped', answer: null }
+  return r.settled
+}
+
+/** One ledger row for the router call, inside the turn's usage scope: buffered with the turn, dropped on cancel (like intent_openjev). */
+function reportRouterUsage(r: TurnRouting): void {
+  const u = r.settled?.answer?.usage
+  const endpoint = routerEndpoint()
+  if (r.reported || !u || !endpoint) return
+  r.reported = true
+  reportUsage('model_route', endpoint, { prompt_tokens: u.input_tokens, completion_tokens: u.output_tokens })
+}
+
+async function prepareTurn({ req, res, send, sessionId, history, userText, opts, chartState, classifyOpts = {}, pptxDeckBrief = null, imageAttachments = [], signal, cancel = NEVER_CANCELLED, headless = null, route = 'chat' }: Loose) {
+  const { systemPrompt } = opts
+  // the model and effort are the request's until a routing decision replaces them (below, before anything reads them)
+  let model: string = opts.model
+  let reasoningEffort = opts.reasoningEffort
+  // t0: the router starts with the turn and overlaps the intent classifier; a headless run is never routed
+  const routingP: Promise<TurnRouting | null> = headless ? Promise.resolve(null) : beginRouting({ req, opts, route, userText, history, imageCount: imageAttachments.length, signal })
   // temporary chat (W3-6): asked lazily, once, only by the paths that would embed the
   // prompt (semantic skill routing, history retrieval). FAILS CLOSED: an error = temporary.
   let temporaryP = null
@@ -1370,6 +1471,26 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     : null
   const detectedCaps = detectCapabilities(userText, history, { ...classifyOpts, classifier: intentResult })
   const caps = headless ? { ...detectedCaps, ...headless.caps, pptxAdjust: false, suppressDataTools: false } : detectedCaps
+  // Smart routing decision: after the capabilities (the artifact floor reads them) and before the FIRST reader of `model`
+  // (webSearchForTurn, the compaction and the tool definitions below). Only an applied decision awaits the router.
+  const routing = await routingP
+  if (routing?.mode === 'on' && routing.auto) {
+    const settled = await settleRouting(routing)
+    const decision = decideRoute({
+      answer: settled.answer,
+      policy: routing.policy,
+      enabled: (await getUserModels(req)) as Loose,
+      caps: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document },
+      hasImages: imageAttachments.length > 0,
+      defaultModel: resolveModelId(undefined),
+    })
+    routing.decision = decision
+    routing.applied = true
+    model = decision.model
+    reasoningEffort = decision.reasoningEffort
+    reportRouterUsage(routing)
+    send({ type: 'model_route', model, tier: decision.tier, reasoning: decision.reasoningEffort })
+  }
   // Only the deck flow consumes the (heavy) selected template — both to build
   // its instruction and to resolve deck fences afterward. When this turn isn't
   // about a deck, caps.deck is false, DECK_POLICY is omitted, so the model
@@ -1491,7 +1612,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     send,
     model,
     temperature: opts.temperature,
-    reasoningEffort: opts.reasoningEffort,
+    reasoningEffort,
     apiMessages,
     toolDefs,
     toolResolvers,
@@ -1510,6 +1631,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     selectedTemplate,
     // the UC skills this turn applied ({ id, name, title, sha256 } of the PINNED version), persisted on the answer
     ucSkills: ucUsed,
+    // smart routing (null when off or headless): finishTurn writes its record and the telemetry event
+    routing,
   }
 }
 
@@ -1536,8 +1659,58 @@ function routeOf(req: Loose): string {
   return path ? `${req.method} ${path}` : 'headless'
 }
 
+/**
+ * The turn's routing record (persisted as chat_messages.model_route) and its telemetry event, for an answer the router has already
+ * given: an applied turn decided earlier; a shadow turn decides here what it WOULD have done. Pure of waiting: the caller passes the
+ * settled answer (finishTurn never awaits a shadow router), and the ledger row is the caller's (it must follow the record). The event
+ * and the record carry decision metadata only, never the message text or the answer.
+ */
+async function routingRecord(r: TurnRouting, ctx: Loose, settled: { status: RouterStatus; answer: RouterAnswer | null }): Promise<ModelRouteRecord> {
+  if (!r.decision && r.call) {
+    r.decision = decideRoute({
+      answer: settled.answer,
+      policy: r.policy,
+      enabled: (await getUserModels(ctx.req)) as Loose,
+      caps: { deck: !!ctx.caps?.deck, spreadsheet: !!ctx.caps?.spreadsheet, document: !!ctx.caps?.document },
+      hasImages: (ctx.baseImages?.length ?? 0) > 0,
+      defaultModel: resolveModelId(undefined),
+    })
+  }
+  const answer = settled.answer
+  emitModelRouterEvent(
+    modelRouterEvent({ mode: r.mode, route: r.route, status: settled.status, ms: answer?.ms ?? null, answer, decision: r.decision, applied: r.applied, explicitModel: !r.auto })
+  )
+  return {
+    v: 1,
+    mode: r.mode,
+    questions: ROUTER_QUESTIONS_VERSION as 'r1',
+    route: r.route,
+    applied: r.applied,
+    decision: r.decision,
+    router: { endpoint: r.call ? routerEndpoint() : null, status: settled.status, ms: answer?.ms ?? null },
+    usage: answer?.usage ? { prompt_tokens: answer.usage.input_tokens, completion_tokens: answer.usage.output_tokens } : null,
+  }
+}
+
+/**
+ * A shadow router that had not answered when the answer committed: the answer is saved without a record, and when the router
+ * settles (its own 1 s cap) the record is written onto the committed message, owner-scoped, off the turn path. The ledger row
+ * follows the record: it is reported only once the record is stored. A failure is logged and costs only the disclosure.
+ */
+function recordRouteLater(r: TurnRouting, ctx: Loose, messageId: unknown): void {
+  void (async () => {
+    try {
+      const record = await routingRecord(r, ctx, await settleRouting(r))
+      const stored = await setMessageModelRoute(ctx.req.email, ctx.req.token, messageId, record)
+      if (stored) reportRouterUsage(r)
+    } catch (e: Loose) {
+      logger.warn('model route record failed', { request_id: String(ctx.req?.id || ''), err: e })
+    }
+  })()
+}
+
 async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, routing } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1596,6 +1769,11 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   finalContent = applyStoppedEarlyNotice(stoppedEarly, finalContent, send, lang)
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
   finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
+  // a router that has answered by now is recorded with the answer (and its ledger row buffered with the turn); one still pending
+  // (shadow only, an applied decision already waited) is never waited for: recordRouteLater writes it after the commit
+  const routeSettled = routing ? (routing.settled ?? (routing.call ? null : await settleRouting(routing))) : null
+  const modelRoute = routing && routeSettled ? await routingRecord(routing, ctx, routeSettled) : null
+  if (routing && routeSettled) reportRouterUsage(routing)
   // The commit point: the answer (chart candidates, artifact rows, the assistant
   // message, its tool trace) is ONE transaction (server/db/turnCommit.js) whose
   // last step before COMMIT is the cancel check. A cancel before the commit
@@ -1626,6 +1804,8 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
             // priced like the ledger rows it will flush (cache discount included): the footer and the month figure agree
             costUsd: turnAnswerCost(req.usageScope),
             ...message,
+            // smart routing: what the router saw and decided, its status and its cost (disclosed like intentClassify)
+            modelRoute,
             // disclose the intent-classifier hop + its (tiny) token spend so it folds
             // into the shown cost estimate, per the design decision to make the
             // pre-analysis cost visible rather than hidden.
@@ -1651,6 +1831,7 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   if (!written.committed) return dropImageFiles(), nothing
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
+  if (routing && !routeSettled) recordRouteLater(routing, ctx, assistantMsg.id)
   blocks = assistantMsg.blocks
   // the turn's usage rows, with the answer they paid for (usage.js bufferTurnUsage);
   // after the commit resolved, never inside it (the callback may rerun, the ledger
@@ -2035,6 +2216,7 @@ export default function registerTurnRoutes(app: Loose) {
       }
 
       const ctx = await prepareTurn({
+        route: 'chat',
         req,
         res,
         send,
@@ -2050,6 +2232,7 @@ export default function registerTurnRoutes(app: Loose) {
         cancel,
       })
       t.span.setAttribute('caps', capsAttr(ctx.caps))
+      t.span.setAttribute('model', String(ctx.model || '')) // the model that answers (routing may have replaced the request's)
       const result = await runAssistantTurn(ctx)
       if (result.error) t.failed = result.error
       const finished = await finishTurn(ctx, result, {
@@ -2154,6 +2337,7 @@ export default function registerTurnRoutes(app: Loose) {
       openSse(res)
 
       const ctx = await prepareTurn({
+        route: 'continue',
         req,
         res,
         send,
@@ -2167,6 +2351,7 @@ export default function registerTurnRoutes(app: Loose) {
         cancel,
       })
       t.span.setAttribute('caps', capsAttr(ctx.caps))
+      t.span.setAttribute('model', String(ctx.model || '')) // the model that answers (routing may have replaced the request's)
       const result = await runAssistantTurn(ctx)
       if (result.error) t.failed = result.error
       const { assistantMsg } = await finishTurn(ctx, result, { cancel })
@@ -2237,6 +2422,7 @@ export default function registerTurnRoutes(app: Loose) {
       openSse(res)
 
       const ctx = await prepareTurn({
+        route: 'regenerate',
         req,
         res,
         send,
@@ -2253,6 +2439,7 @@ export default function registerTurnRoutes(app: Loose) {
         cancel,
       })
       t.span.setAttribute('caps', capsAttr(ctx.caps))
+      t.span.setAttribute('model', String(ctx.model || '')) // the model that answers (routing may have replaced the request's)
       const result = await runAssistantTurn(ctx)
       if (result.error) t.failed = result.error
       const { assistantMsg } = await finishTurn(ctx, result, { cancel, message: { variantGroup } })
