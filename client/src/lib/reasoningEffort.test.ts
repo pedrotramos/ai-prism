@@ -37,3 +37,10 @@ test('the store defaults to "auto", keeps "default" as an alias and ignores unkn
 test('the choices offered are Auto first, then the known levels', () => {
   assert.deepEqual(EFFORT_CHOICES, ['auto', 'low', 'medium', 'high'])
 })
+
+test('Auto sends no effort: the router picks the level, even when a stale store holds one', () => {
+  const withAuto = [{ id: 'auto', reasoning: { param: 'openai', levels: ['low', 'high'] } }, capable]
+  assert.equal(reasoningEffortFor(withAuto, 'auto', 'high'), undefined)
+  assert.equal(reasoningEffortFor([capable], 'auto', 'high'), undefined)
+  assert.equal(reasoningEffortFor(withAuto, 'a', 'high'), 'high', 'an explicit model still takes it')
+})
