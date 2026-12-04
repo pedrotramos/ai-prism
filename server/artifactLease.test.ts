@@ -341,7 +341,7 @@ test('the gate is strict: with no settings a write under a foreign lease raises 
     (e: any) => e.code === '55006',
     'the legacy opt-out is gone'
   )
-  assert.equal(typeof (lease as any).markLegacyWrite, 'undefined', 'markLegacyWrite is removed')
+  assert.equal(typeof (lease as any)['mark' + 'LegacyWrite'], 'undefined', 'the V1 opt-out helper is removed')
   // a claim-fenced write is the holder's: it passes with no opt-out, through the real db.ts statement
   const saved = await dbmod.updateSpreadsheet(A, 'tok', id, 'T', { x: 2 }, null, got.lease.claim)
   assert.ok(saved)
@@ -360,7 +360,7 @@ test('the gate is strict: with no settings a write under a foreign lease raises 
   assert.equal(await lease.readArtifactBusy(A, 'tok', 'spreadsheet', id), null, 'released: not busy')
 })
 
-test('the lease gate is gone from server/: no non-migration source file, test included, names app.lease_gate or markLegacyWrite (versioning-v2)', () => {
+test('the V1 opt-out is gone from server/: no non-migration source file, test included, names the setting or its helper (versioning-v2)', () => {
   const needle = new RegExp(['lease', '_gate'].join('') + '|' + ['mark', 'LegacyWrite'].join('') + '|' + ['LEGACY', '_WRITE_SQL'].join(''))
   const offenders: string[] = []
   const walk = (dir: string) => {

@@ -4,6 +4,7 @@ import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
 import { stripMarks } from '../shared/citations.ts'
+import { canonicalRowId } from './lib/rowId.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -1710,6 +1711,14 @@ export interface UncertaintyContext {
   today?: Date
 }
 
+const OF_KIND: Record<string, 'deck' | 'spreadsheet' | 'document'> = { 'deck-html': 'deck', spreadsheet: 'spreadsheet', document: 'document' }
+/** The artifact a resolved block revises, from the `of` of its fence: { kind, id } for a canonical id of the block's own kind, else undefined. */
+function ofOf(resolved: Json, raw: Json): { kind: 'deck' | 'spreadsheet' | 'document'; id: string } | undefined {
+  const kind = OF_KIND[resolved?.type as string]
+  const id = kind ? canonicalRowId(raw?.of) : null
+  return kind && id ? { kind, id } : undefined
+}
+
 function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?: { ctx: UncertaintyContext; used: Set<string> }) {
   if (!raw || !ALLOWED_TYPES.has(raw.type)) return null
   if (raw.type === 'document') {
@@ -1875,6 +1884,10 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
     }
     const resolved = resolveOne(parsed, byId, template, imageById, uncState)
     if (!resolved) continue
+    // a deck / spreadsheet / document that names `of` revises THAT artifact (same id, vN+1: design-versioning.md §4.1); anything else is a new artifact.
+    // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
+    const of = ofOf(resolved, parsed)
+    if (of) resolved.of = of
     // past the cap a VALID block is left out and counted, so the turn can say so
     // (a malformed one above never counts: it was never going to render)
     if (blocks.length >= MAX_BLOCKS) {

@@ -738,9 +738,10 @@ describe('turn routes', { skip: SKIP }, () => {
 
     // each route's full sequence, pinned (hand-derived from turn.js; the only
     // per-route events are the envelope: /chat's `meta`, the other two's `variant`)
-    assert.deepEqual(shape(viaChat.events), ['meta', 'skill_active', 'reasoning', 'token', 'blocks', 'usage', 'done'])
-    assert.deepEqual(shape(viaRegen.events), ['skill_active', 'reasoning', 'token', 'blocks', 'usage', 'variant', 'done'])
-    assert.deepEqual(shape(viaCont.events), ['skill_active', 'reasoning', 'token', 'blocks', 'usage', 'variant', 'done'])
+    // (versioning-v2: every artifact the answer made is announced as a version once committed: artifact_version follows `blocks`)
+    assert.deepEqual(shape(viaChat.events), ['meta', 'skill_active', 'reasoning', 'token', 'blocks', 'artifact_version', 'usage', 'done'])
+    assert.deepEqual(shape(viaRegen.events), ['skill_active', 'reasoning', 'token', 'blocks', 'artifact_version', 'usage', 'variant', 'done'])
+    assert.deepEqual(shape(viaCont.events), ['skill_active', 'reasoning', 'token', 'blocks', 'artifact_version', 'usage', 'variant', 'done'])
 
     // and the shared core is identical once the envelope is set aside
     const ENVELOPE = new Set(['meta', 'title', 'variant'])
@@ -1002,13 +1003,13 @@ describe('turn routes', { skip: SKIP }, () => {
   for (const kind of ['document', 'deck'] as const) {
     test(`versioning-v2 parity: update_${kind} keeps the id and writes vN+1 on /chat, /regenerate and /continue, with artifact_phase and artifact_version on each`, async () => {
       const sessionId = await newSession()
-      const created = await chat(USER, { prompt: `Crie [fake:tool:create_${kind}] (${RUN})`, sessionId })
+      const created = await chat(USER, { prompt: kind === 'deck' ? `Crie uma apresentação curta sobre vendas [fake:tool:create_deck] (${RUN})` : `Escreva um documento [fake:tool:create_document] (${RUN})`, sessionId })
       const src = blocksOf(created, kind === 'deck' ? 'deck-html' : 'document')[0]
       const id = String(src[kind === 'deck' ? 'deckId' : 'documentId'])
       const table = kind === 'deck' ? 'chat_decks' : 'chat_documents'
       const args = (n: number) =>
         kind === 'deck' ? { deck_id: id, slides: [{ index: 0, kind: 'content', headline: `Edit ${n}`, content: 'x' }] } : { document_id: id, markdown: `# Edit ${n}\n\ntext` }
-      const prompt = (n: number) => `Altere [fake:tool:update_${kind}] ${fakeArgs(args(n))} (${RUN}-${kind}-${n})`
+      const prompt = (n: number) => `${kind === 'deck' ? 'Atualize a apresentação' : 'Atualize o documento'} [fake:tool:update_${kind}] ${fakeArgs(args(n))} (${RUN}-${kind}-${n})`
       const viaChat = await chat(USER, { prompt: prompt(1), sessionId })
       const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
       await appendUserMessage(sessionId, prompt(3))

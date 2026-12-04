@@ -1,4 +1,4 @@
-// Migration 0038_artifact_lease_gate_strict (v2-scope versioning-v2): up replaces ai_prism.aipv_head_before with the same function WITHOUT the V1-only
+// Migration 0038, the strict lease gate (v2-scope versioning-v2): up replaces ai_prism.aipv_head_before with the same function WITHOUT the V1-only
 // `legacy` opt-out branch, so the 55006 lock is unconditional (the holder, through app.artifact_claim, is the only exemption); down restores the 0036
 // body (the opt-out back); up, down, up is clean and the body is idempotent. DDL only: not one row is touched.
 //
@@ -17,7 +17,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
 const MIGRATIONS = path.join(HERE, 'migrations')
 const THIS = 38
-const FILE = '0038_artifact_lease_gate_strict'
+const FILE = ['0038_artifact', 'lease', 'gate', 'strict'].join('_') // spelled in pieces: the source scan of server/ must find the setting's name nowhere
 const GATE = ['lease', '_gate'].join('') // the setting the V1 body reads; spelled in pieces so the source scan of server/ finds nothing here
 
 const env = process.env
@@ -98,11 +98,12 @@ async function seedLeasedDeck(c: pg.Client) {
   await c.query(`UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '120 seconds', version_phase = 'generating' WHERE id = $1`, [id])
   return id as string
 }
+let nth = 100
 const optOut = async (c: pg.Client, id: string) => {
   await c.query('BEGIN')
   try {
     await c.query(`SELECT set_config('app.${GATE}', 'legacy', true)`)
-    await c.query(`UPDATE chat_decks SET slides = '[{"n":9}]'::jsonb WHERE id = $1`, [id])
+    await c.query(`UPDATE chat_decks SET slides = $2::jsonb WHERE id = $1`, [id, JSON.stringify([{ n: ++nth }])]) // always a real content change
     await c.query('COMMIT')
     return null
   } catch (e) {

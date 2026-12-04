@@ -16,6 +16,9 @@ export interface ArtifactRequestError extends Error {
   conflict?: unknown
   /** another AI edit holds the artifact right now (409 <kind>_busy) */
   busy?: boolean
+  /** on a busy answer: the lease phase, and how long until it lapses (the save queue retries once after it) */
+  phase?: 'generating' | 'reviewing'
+  retryAfterMs?: number
 }
 
 /**
@@ -28,8 +31,23 @@ export async function artifactRequest<T = unknown>(kind: ArtifactKind, method: s
   const payload = await r.json().catch(() => null)
   const err: ArtifactRequestError = Object.assign(new Error(payload?.error || `HTTP ${r.status}`), { status: r.status, code: payload?.code, limit: payload?.limit })
   if (r.status === 409 && payload?.code === `${kind}_conflict` && payload[kind]) err.conflict = payload[kind]
-  if (r.status === 409 && payload?.code === `${kind}_busy`) err.busy = true
+  if (r.status === 409 && payload?.code === `${kind}_busy`) {
+    err.busy = true
+    // versioning-v2: the lease phase and how long until it lapses; the save queue retries once after it
+    if (typeof payload.retryAfterMs === 'number') err.retryAfterMs = payload.retryAfterMs
+    if (payload.phase === 'generating' || payload.phase === 'reviewing') err.phase = payload.phase
+  }
   throw err
+}
+
+/**
+ * The error a save throws after `handle` took a conflict or a busy answer: the studio's own message (a conflict, or "another edit is running"), carrying
+ * `busy` and `retryAfterMs` so the save queue retries once after the delay the server named (versioning-v2) and nothing else.
+ */
+export function handledError(err: unknown, conflictMessage: string, busyMessage: string): Error {
+  const e = err as ArtifactRequestError
+  if (e?.busy) return Object.assign(new Error(busyMessage), { busy: true, retryAfterMs: e.retryAfterMs })
+  return new Error(conflictMessage)
 }
 
 /**

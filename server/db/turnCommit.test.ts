@@ -319,7 +319,7 @@ const versionsOf = async (kind: string, id: string) =>
   (await q(`SELECT version_no, source, sealed_at IS NOT NULL AS sealed, review FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2 ORDER BY version_no`, [kind, id])).map((r: Row) => [r.version_no, r.source, r.sealed, r.review])
 const headOf = async (table: string, id: string) => (await q(`SELECT version_no, head_dirty, revision, title, tweak_claim, version_phase FROM ${table} WHERE id = $1`, [id]))[0]
 async function seedDeck(label: string, owner = A, tok = TOKEN) {
-  const { sessionId } = await sessionWithPrompt(label)
+  const sessionId = owner === A ? (await sessionWithPrompt(label)).sessionId : await db.createSession(owner, tok, `tc ${label}`, 'm1', null, [])
   const deckId = await db.createDeck(owner, tok, sessionId, `deck ${label}`, ['<section>v1</section>'], { format: 'html' })
   return { sessionId, deckId: String(deckId) }
 }

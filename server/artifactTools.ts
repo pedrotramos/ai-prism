@@ -11,10 +11,13 @@
 // (server/db/turnCommit.js) persists it in the answer's one transaction. A
 // cancelled turn persists no artifact from a tool call.
 //
-// update_* never mutates the source row: it reads the caller's own artifact
-// (owner-scoped getters: another user's id reads as "not found") and stages a
-// NEW artifact with the change applied. History stays immutable (the earlier
-// answer keeps what it showed) and a regenerated update cannot apply twice.
+// update_* keeps the artifact's identity (versioning-v2): it takes the artifact's
+// lease for the turn FIRST (a busy artifact is a tool error before any spend), reads
+// the caller's own artifact (owner-scoped getters: another user's id reads as "not
+// found") and stages the revision with `of` = the id it revises. The tool still
+// writes nothing: the answer commit (server/db/turnCommit.ts) makes it vN+1 of that
+// same row, in one transaction with the answer, and the previous content stays in
+// artifact_versions (history is immutable; the earlier answer's card opens its version).
 //
 // Errors: invalid arguments and not-found are thrown as plain errors, which the
 // turn loop records as tool_result status 'error' without failing the turn; a
@@ -26,6 +29,8 @@ import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { MAX_STAGED_ARTIFACTS } from './artifactPersist.ts'
 import type { createArtifactStage } from './artifactPersist.ts'
 import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from './db.ts'
+import { canonicalRowId } from './lib/rowId.ts'
+import type { TurnLeases } from './turnLeases.ts'
 
 export const ARTIFACT_TOOL_KIND = 'artifact'
 // the usage_ledger kind of the model calls an artifact tool makes
@@ -58,6 +63,8 @@ interface ToolCtx {
   send?: (event: unknown) => void
   artifacts?: ReturnType<typeof createArtifactStage>
   toolCallId?: unknown
+  /** the turn's lease registry (server/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
+  leases?: TurnLeases
 }
 interface Made {
   block: Record<string, unknown>
@@ -276,23 +283,25 @@ class NotFound extends Error {
   }
 }
 
-const BIGINT_MAX = 9223372036854775807n
-
-// ids are BIGSERIAL. The canonical decimal form (no sign, no leading zeros) is
-// THE id at this boundary: "7", "007", " 7 " and 7 are the same row, so the
-// owner-scoped getter and the stage key both see "7" (QA r1 #2). Anything that
-// is not a BIGINT is not one of the caller's rows and never reaches the database.
-export function canonicalRowId(raw?: unknown): string | null {
-  const text = typeof raw === 'number' ? (Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : '') : typeof raw === 'string' ? raw.trim() : ''
-  if (!/^\d{1,40}$/.test(text)) return null
-  const n = BigInt(text)
-  return n <= BIGINT_MAX ? n.toString() : null
-}
+// (canonicalRowId lives in lib/rowId.ts: blocks.ts reads the same canonical form for the `of` of a text fence)
+export { canonicalRowId }
 
 function rowId(raw: unknown, what: string): string {
   const id = canonicalRowId(raw)
   if (id == null) throw new NotFound(what, JSON.stringify(String(raw ?? '')).slice(0, 40))
   return id
+}
+
+/**
+ * The lease of the artifact a tool revises, taken for the turn BEFORE the source is read or anything is spent. Busy = another edit holds it (the AI edit of the
+ * studio, another turn, the visual review): a tool error, nothing changed. Not writable by the caller / gone = no lease: the revision is still staged
+ * (`of` set) and the commit gives the caller a copy instead of touching a row that is not hers.
+ */
+async function holdForRevision(ctx: ToolCtx, kind: ArtifactKind, id: string): Promise<void> {
+  const got = await ctx.leases?.acquire(kind, id)
+  if (got && 'busy' in got) {
+    throw new Error(`${kind} ${id} is being edited right now (${got.phase}); try again in a moment. Nothing was changed.`)
+  }
 }
 
 function abortError(signal?: AbortSignal): unknown {
@@ -334,7 +343,14 @@ async function buildSlides(
 async function createDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const outline = sanitizeDeckOutline(args)
   if (!outline) throw new Error('create_deck needs a title and at least one slide with a headline or content in slides')
-  const built = await buildSlides(token, ctx, deps, outline, { onTitle: (title, total) => ctx.send?.({ type: 'deck_stream_start', title, total }) })
+  // the deck has no row yet: the stream says it is being generated with no id (the client derives the lock from the event alone), and idle once built
+  ctx.leases?.announce('deck', null, 'generating')
+  let built
+  try {
+    built = await buildSlides(token, ctx, deps, outline, { onTitle: (title, total) => ctx.send?.({ type: 'deck_stream_start', title, total }) })
+  } finally {
+    ctx.leases?.announce('deck', null, 'idle')
+  }
   const deck = sanitizeHtmlDeck({ title: outline.title, audience: outline.audience, author: outline.author, slides: built.slides || [] })
   if (!deck) throw new Error('the deck generation produced no slide')
   return { block: { type: 'deck-html', ...deck }, usage: addUsage(null, built.usage), summary: `Deck "${deck.title}" (${deck.slides.length} slides)` }
@@ -342,6 +358,7 @@ async function createDeck(token: string | null | undefined, args: ToolArgs, ctx:
 
 async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.deck_id, 'deck')
+  await holdForRevision(ctx, 'deck', id)
   const source = await deps.getDeck(ctx.email, token, id)
   if (!source) throw new NotFound('deck', id)
   const base: string[] = (source.slides || []).map(slideHtml)
@@ -380,7 +397,7 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
   }
   const deck = sanitizeHtmlDeck({ title, audience: source.audience, author: source.author, slides: slides.filter(Boolean) })
   if (!deck) throw new Error('the revised deck has no slide')
-  return { block: { type: 'deck-html', ...deck }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
+  return { block: { type: 'deck-html', ...deck, of: id }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
 }
 
 function checkWorkbook(spec: Parameters<typeof materializeWorkbook>[0]): void {
@@ -400,6 +417,7 @@ function createSpreadsheet(args: ToolArgs): Made {
 
 async function updateSpreadsheet(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.spreadsheet_id, 'spreadsheet')
+  await holdForRevision(ctx, 'spreadsheet', id)
   const source = await deps.getSpreadsheet(ctx.email, token, id)
   if (!source) throw new NotFound('spreadsheet', id)
   const incoming = Array.isArray(args.sheets) ? args.sheets.filter((s) => s && typeof s === 'object') : []
@@ -418,7 +436,7 @@ async function updateSpreadsheet(token: string | null | undefined, args: ToolArg
   const spec = sanitizeSpreadsheet({ title, sheets: merged, instructions: Array.isArray(args.instructions) ? args.instructions : source.instructions })
   if (!spec) throw new Error('the revised workbook has no valid sheet')
   checkWorkbook(spec)
-  return { block: { type: 'spreadsheet', ...spec }, summary: `Spreadsheet "${spec.title}" revised (${spec.sheets.length} sheets)` }
+  return { block: { type: 'spreadsheet', ...spec, of: id }, summary: `Spreadsheet "${spec.title}" revised (${spec.sheets.length} sheets)` }
 }
 
 async function checkDocument(doc: unknown): Promise<void> {
@@ -438,13 +456,14 @@ async function createDocument(args: ToolArgs): Promise<Made> {
 
 async function updateDocument(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.document_id, 'document')
+  await holdForRevision(ctx, 'document', id)
   const source = await deps.getDocument(ctx.email, token, id)
   if (!source) throw new NotFound('document', id)
   const title = typeof args.title === 'string' && args.title.trim() ? args.title : source.title
   const doc = sanitizeDocument({ title, markdown: args.markdown })
   if (!doc) throw new Error('update_document needs the full revised markdown')
   await checkDocument(doc)
-  return { block: { type: 'document', ...doc }, summary: `Document "${doc.title}" revised` }
+  return { block: { type: 'document', ...doc, of: id }, summary: `Document "${doc.title}" revised` }
 }
 
 const ID_ARG: Record<string, string> = { deck: 'deck_id', spreadsheet: 'spreadsheet_id', document: 'document_id' }
@@ -508,7 +527,7 @@ export async function invokeArtifactTool(
   // a cancel that landed while the engine finished: nothing is staged
   ctx.signal?.throwIfAborted()
   const { ref, replaced } = stage.stage(ctx.toolCallId, made.block, key, { sameAs })
-  const verb = replaced ? 'replaces the earlier version in this answer' : 'created'
+  const verb = replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
   const out: { resultText: string; chartCandidates: never[]; usage?: Usage } = { resultText: `${made.summary} ${verb} (${ref}). ${ATTACHED}`, chartCandidates: [] }
   if (made.usage) out.usage = made.usage
   return out

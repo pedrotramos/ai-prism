@@ -349,8 +349,9 @@ test('8 a content write under a live lease that is not the writer\'s raises 5500
   assert.equal(await refused(d, a, write, { 'app.artifact_claim': claim }), null, 'the holder writes')
   // 0038 (versioning-v2) removed the V1-only `legacy` opt-out: the old setting is not read any more, whatever its value
   const OLD_GATE = ['app.', 'lease', '_gate'].join('')
-  for (const v of ['legacy', 'on', '']) {
-    assert.equal((await refused(d, a, write, { [OLD_GATE]: v }))?.code, '55006', `the retired setting ('${v}') opens nothing`)
+  for (const [n, v] of [[21, 'legacy'], [22, 'on'], [23, '']] as const) {
+    const change = (c: pg.Client) => c.query(`UPDATE chat_decks SET slides = $2::jsonb WHERE id = $1`, [id, JSON.stringify([{ n }])]) // a real content change each time
+    assert.equal((await refused(d, a, change, { [OLD_GATE]: v }))?.code, '55006', `the retired setting ('${v}') opens nothing`)
   }
   // a lapsed lease blocks nobody
   await sup(d, `UPDATE chat_decks SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])

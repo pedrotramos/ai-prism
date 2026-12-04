@@ -8,6 +8,11 @@
 // The prompt is not written here: it is the turn's input, committed by the route
 // before the model runs (a cancelled turn keeps it; /continue answers it).
 //
+// A deck / spreadsheet / document block that names `of` (an update_* tool, or a text
+// fence with "of") is the NEXT VERSION of that artifact, not a second one (item 19,
+// versioning-v2): see server/db/artifactRevise.ts. The block is stamped with the
+// same id and its versionNo; a block that cannot be revised is a new artifact (v1).
+//
 // Invariants (withTx may run the callback TWICE, see server/db/pool.js):
 //   - pure on its inputs: the artifact ids are stamped onto a copy of `blocks`,
 //     which is what the message stores and what is returned; the caller's
@@ -19,6 +24,7 @@
 //   - the message is the assistant's.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
+import { reviseOwnedArtifact } from './artifactRevise.ts'
 import {
   insertOwnedDeck,
   insertOwnedDocument,
@@ -28,6 +34,7 @@ import {
   insertOwnedToolCalls,
   updateOwnedChartCandidates,
 } from '../ownerScopedWrites.ts'
+import type { VersionedKind } from '../../shared/artifactVersions.ts'
 
 type MessageInput = Omit<Parameters<typeof insertOwnedMessage>[2], 'sessionId' | 'role' | 'blocks'> & { role?: unknown }
 type ToolTrace = Parameters<typeof insertOwnedToolCalls>[3]
@@ -37,12 +44,31 @@ type ToolTrace = Parameters<typeof insertOwnedToolCalls>[3]
 // any: an open bag: the block shapes belong to blocks.js (untyped)
 type Block = Record<string, any>
 
-async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown, b: Block): Promise<Record<string, string> | null> {
+/** The lease the turn holds on an artifact it revises (server/turnLeases.ts): the commit writes as its holder. */
+export interface LeaseSource {
+  get(kind: VersionedKind, id: string): { claim: string } | null
+}
+
+/** One artifact the answer made or revised: what the turn announces as `artifact_version` once the answer is committed. */
+export interface CommittedVersion {
+  kind: VersionedKind
+  id: string
+  versionNo: number
+  source: 'chat_create' | 'chat_edit'
+}
+
+const ARTIFACT_BLOCKS: Record<string, { kind: VersionedKind; idField: string }> = {
+  'deck-html': { kind: 'deck', idField: 'deckId' },
+  spreadsheet: { kind: 'spreadsheet', idField: 'spreadsheetId' },
+  document: { kind: 'document', idField: 'documentId' },
+}
+
+// the stored shape of each kind, written the same way by the INSERT and by a revision
+function contentOf(b: Block) {
   if (b.type === 'deck-html') {
     // pure-HTML deck: slides is an array of self-contained <section> strings;
     // meta.format='html' marks the format on reload (the Studio render path)
-    const meta = { audience: b.audience, author: b.author, format: 'html' }
-    return { deckId: await insertOwnedDeck(c, userEmail, sessionId, b.title, b.slides, meta) }
+    return { title: b.title, deck: { slides: b.slides, meta: { audience: b.audience, author: b.author, format: 'html' } } }
   }
   if (b.type === 'spreadsheet') {
     // the whole spec (title + sheets), so the export route can render the .xlsx
@@ -50,15 +76,38 @@ async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown,
     // the workbook's how-to-use notes (sanitizeSpreadsheet keeps them): the export
     // and the AI edit read them from the stored spec, so they must be saved with it
     if (Array.isArray(b.instructions) && b.instructions.length) spec.instructions = b.instructions
-    return { spreadsheetId: await insertOwnedSpreadsheet(c, userEmail, sessionId, b.title, spec) }
+    return { title: b.title, spreadsheet: { spec } }
   }
-  if (b.type === 'document') {
-    return { documentId: await insertOwnedDocument(c, userEmail, sessionId, b.title, b.markdown) }
+  return { title: b.title, document: { markdown: b.markdown } }
+}
+
+async function insertArtifact(
+  c: DbClient,
+  userEmail: Ident,
+  sessionId: unknown,
+  b: Block,
+  leases?: LeaseSource
+): Promise<{ stamp: Record<string, unknown>; version: CommittedVersion | null } | null> {
+  const target = ARTIFACT_BLOCKS[b.type]
+  if (target) {
+    const content = contentOf(b)
+    // a chat edit (`of`): the same artifact, the next version. When it cannot be revised (not the caller's to write, another chat's, gone, held by
+    // another edit) the block is a new artifact, as before: what the model wrote is never lost and no edit overwrites another.
+    const of = b.of as { kind?: unknown; id?: unknown } | undefined
+    if (of && of.kind === target.kind && typeof of.id === 'string') {
+      const done = await reviseOwnedArtifact(c, String(userEmail), sessionId, target.kind, of.id, content, leases?.get(target.kind, of.id) ?? null)
+      if (done) return { stamp: { [target.idField]: of.id, versionNo: done.versionNo }, version: { kind: target.kind, id: of.id, versionNo: done.versionNo, source: 'chat_edit' } }
+    }
+    let id: string
+    if (b.type === 'deck-html') id = await insertOwnedDeck(c, userEmail, sessionId, content.title, content.deck!.slides, content.deck!.meta)
+    else if (b.type === 'spreadsheet') id = await insertOwnedSpreadsheet(c, userEmail, sessionId, content.title, content.spreadsheet!.spec)
+    else id = await insertOwnedDocument(c, userEmail, sessionId, content.title, content.document!.markdown)
+    return { stamp: { [target.idField]: id, versionNo: 1 }, version: { kind: target.kind, id, versionNo: 1, source: 'chat_create' } }
   }
   if (b.type === 'image' && b.pendingImage) {
     // generate_image only wrote the bytes to the Volume; its row is written here, in
     // the answer's transaction, so a cancelled or failed turn leaves no chat_images row
-    return { imageId: await insertOwnedImage(c, userEmail, sessionId, b.pendingImage) }
+    return { stamp: { imageId: await insertOwnedImage(c, userEmail, sessionId, b.pendingImage) }, version: null }
   }
   return null
 }
@@ -70,14 +119,16 @@ async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown,
  * @param {string} userToken
  * @param {{ sessionId: string|number, chartState?: { nextId: number, items: unknown[] } | null,
  *           blocks?: Array<Record<string, any>>, message: Record<string, any>,
- *           toolTrace?: unknown[] }} answer
+ *           toolTrace?: unknown[], leases?: { get(kind, id): { claim: string } | null } }} answer
  *   `message` is insertOwnedMessage's input without sessionId and blocks (content,
  *   reasoning, model, token counts, variantGroup, mediaProcessing, intentClassify, sources:
- *   the answer's resolved source list, stored in the same row, C2).
+ *   the answer's resolved source list, stored in the same row, C2). `leases` are the
+ *   artifact leases the turn holds (a revision writes as their holder).
  * @param {{ signal?: AbortSignal }} [opts]
- * @returns {Promise<{ id: string, created_at: Date, blocks: Array<Record<string, any>> }>}
- *   the message row and the blocks as stored (with their artifact ids). Rejects
- *   with the signal's own reason when it aborts before COMMIT (nothing is written).
+ * @returns {Promise<{ id: string, created_at: Date, blocks: Array<Record<string, any>>, versions: CommittedVersion[] }>}
+ *   the message row and the blocks as stored (with their artifact ids and versionNo), and
+ *   the version each artifact became. Rejects with the signal's own reason when it aborts
+ *   before COMMIT (nothing is written).
  */
 export async function commitTurnAnswer(
   userEmail: Ident,
@@ -88,10 +139,11 @@ export async function commitTurnAnswer(
     blocks?: Block[]
     message: MessageInput
     toolTrace?: ToolTrace
+    leases?: LeaseSource
   },
   { signal }: { signal?: AbortSignal } = {}
-): Promise<{ id: string; created_at: unknown; blocks: Block[] }> {
-  const { sessionId, chartState, blocks = [], message, toolTrace = [] } = answer
+): Promise<{ id: string; created_at: unknown; blocks: Block[]; versions: CommittedVersion[] }> {
+  const { sessionId, chartState, blocks = [], message, toolTrace = [], leases } = answer
   if (message?.role != null && message.role !== 'assistant') {
     throw new TypeError(`commitTurnAnswer writes the assistant's answer, not a ${message.role} message`)
   }
@@ -100,11 +152,14 @@ export async function commitTurnAnswer(
   return withTx(userEmail, userToken, async (c) => {
     // a fresh copy on every run of the callback (withTx may rerun it)
     const stored = blocks.map((b) => ({ ...b }))
+    const versions: CommittedVersion[] = []
     if (chartState) await updateOwnedChartCandidates(c, userEmail, sessionId, chartState)
     for (const b of stored) {
-      const ids = await insertArtifact(c, userEmail, sessionId, b)
-      if (ids) Object.assign(b, ids)
+      const done = await insertArtifact(c, userEmail, sessionId, b, leases)
+      if (done) Object.assign(b, done.stamp)
+      if (done?.version) versions.push(done.version)
       delete b.pendingImage // the staged insert is spent: never stored on the message
+      delete b.of // server-only: it said which artifact this block revises, it is never stored
     }
     const row = await insertOwnedMessage(c, userEmail, {
       ...message,
@@ -115,6 +170,6 @@ export async function commitTurnAnswer(
     if (toolTrace.length) await insertOwnedToolCalls(c, userEmail, row.id, toolTrace)
     // the last check before COMMIT: a cancel observed up to here rolls it all back
     signal?.throwIfAborted()
-    return { id: row.id, created_at: row.created_at, blocks: stored }
+    return { id: row.id, created_at: row.created_at, blocks: stored, versions }
   })
 }
