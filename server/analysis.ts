@@ -3,6 +3,7 @@
 // numbers trustworthy (the LLM only narrates/selects among real candidates).
 import * as XLSX from 'xlsx'
 import { histogramBins, toChartNumber } from '../shared/chartValue.js'
+import { applyChartForm, chartDataSignature, chooseChartForm, type ChartBlockLike } from '../shared/chartForm.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -132,42 +133,50 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
       .map(([label, value]) => ({ label, value: Math.round(value * 100) / 100 }))
   }
 
+  // ONE candidate per (dimension, measure) (ADR-C2): its form comes from shared/chartForm, so a dimension of months is a line, one of ages keeps its
+  // order, any other is a bar sorted by value. Other forms are switcher views in the client, never a second candidate (no pie twin).
   for (const keyCol of categoricalCols.slice(0, 2)) {
     for (const valueCol of measureCols.slice(0, 5)) {
       const data = aggregateBy(keyCol, valueCol)
       if (data.length < 2) continue
-      const id: string = `c${candidates.length + 1}`
+      const series = [{ name: valueCol, data }]
+      const formed = applyChartForm(
+        { type: 'chart', chartType: 'bar', series },
+        chooseChartForm({ chartType: 'bar', series, explicit: null, geo: null })
+      ) as ChartBlockLike
+      const temporal = formed.chartType === 'line' || formed.chartType === 'area'
       candidates.push({
-        id,
-        chartType: 'bar',
-        title: `${humanize(valueCol)} por ${humanize(keyCol)}`,
-        series: [{ name: valueCol, data }],
+        id: `c${candidates.length + 1}`,
+        chartType: formed.chartType,
+        title: temporal ? `${humanize(valueCol)} ao longo do tempo` : `${humanize(valueCol)} por ${humanize(keyCol)}`,
+        series: formed.series,
+        ...(formed.orientation ? { orientation: formed.orientation } : {}),
       })
-      if (data.length <= 8) {
-        candidates.push({
-          id: `c${candidates.length + 1}`,
-          chartType: 'pie',
-          title: `Distribuição de ${humanize(valueCol)} por ${humanize(keyCol)}`,
-          series: [{ name: valueCol, data }],
-        })
-      }
     }
   }
 
+  // a time-named dimension (ano, mes, data...) is a line in chronological order; under 3 points it is a bar, as in chooseChartForm
   for (const timeCol of timeCols.slice(0, 1)) {
     for (const valueCol of measureCols.slice(0, 5)) {
-      const data = aggregateBy(timeCol, valueCol).sort((a, b) => (a.label > b.label ? 1 : -1))
+      const data = aggregateBy(timeCol, valueCol).sort(byTimeLabel)
       if (data.length < 2) continue
       candidates.push({
         id: `c${candidates.length + 1}`,
-        chartType: 'line',
+        chartType: data.length >= 3 ? 'line' : 'bar',
         title: `${humanize(valueCol)} ao longo do tempo`,
         series: [{ name: valueCol, data }],
       })
     }
   }
 
-  const all = [...candidates.slice(0, 15), ...buildAnalysisCandidates(rows, { timeCols, categoricalCols, measureCols })]
+  // the same dataset never appears twice, in any form
+  const seen = new Set<string>()
+  const all = [...candidates.slice(0, 15), ...buildAnalysisCandidates(rows, { timeCols, categoricalCols, measureCols })].filter((c) => {
+    const sig = chartDataSignature(c as ChartBlockLike)
+    if (seen.has(sig)) return false
+    seen.add(sig)
+    return true
+  })
   all.forEach((c, i) => (c.id = `c${i + 1}`))
   return all
 }
@@ -175,8 +184,9 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
 // Richer analysis kinds (W2-9), appended AFTER the original bar/pie/line
 // candidates so their ids never shift. Same data-honesty rule: every number is
 // computed here from the real rows, the model only picks and narrates.
-//   pivot + heatmap  two dimensions x the first measure (sum), one series per
+//   heatmap          two dimensions x the first measure (sum), one series per
 //                    column key, rows aligned; a missing combination is null
+//                    (the pivot of the same matrix is a switcher view, not a second candidate)
 //   histogram        distribution of a measure (shared Sturges binning)
 //   scatter          two measures as x/y, grouped by the first dimension
 const MAX_PIVOT_ROWS = 20
@@ -185,6 +195,13 @@ const MAX_SCATTER_POINTS = 500
 const MAX_SCATTER_GROUPS = 6
 const MIN_HISTOGRAM_VALUES = 10
 const MAX_ANALYSIS_CANDIDATES = 10
+
+// chronological order of a time-named dimension: numbers by value ("2" before "10"), anything else by text (ISO dates sort right that way)
+const byTimeLabel = (a: Json, b: Json) => {
+  const x = Number(a.label)
+  const y = Number(b.label)
+  return Number.isFinite(x) && Number.isFinite(y) ? x - y : a.label > b.label ? 1 : a.label < b.label ? -1 : 0
+}
 
 const keyOf = (v: Json) => String(v ?? '—').trim() || '—'
 const round2 = (n: Json) => Math.round(n * 100) / 100
@@ -253,7 +270,7 @@ function buildAnalysisCandidates(rows: Json, { timeCols, categoricalCols, measur
       const series = pivotSeries(rows, rowDim.name, colDim.name, valueCol, colDim.time)
       if (series.length < 2 || (series[0]?.data.length ?? 0) < 2) continue
       const meta = { rowLabel: rowDim.name, colLabel: colDim.name, valueLabel: valueCol, series }
-      push({ chartType: 'pivot', title: `${humanize(valueCol)} por ${humanize(rowDim.name)} e ${humanize(colDim.name)}`, ...meta })
+      // ONE candidate for the matrix: the heatmap (the pivot is a view of it in the client switcher), never both
       push({ chartType: 'heatmap', title: `Mapa de calor: ${humanize(valueCol)} por ${humanize(rowDim.name)} e ${humanize(colDim.name)}`, ...meta })
     }
   }

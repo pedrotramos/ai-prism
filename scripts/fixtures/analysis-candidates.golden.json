@@ -19,24 +19,6 @@
   },
   {
     "id": "candidate_2",
-    "chartType": "pie",
-    "title": "Distribuição de Receita por Região",
-    "series": [
-      {
-        "name": "receita",
-        "points": 4,
-        "checksum": 729983.95,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_3",
     "chartType": "bar",
     "title": "Pedidos por Região",
     "series": [
@@ -54,25 +36,7 @@
     ]
   },
   {
-    "id": "candidate_4",
-    "chartType": "pie",
-    "title": "Distribuição de Pedidos por Região",
-    "series": [
-      {
-        "name": "pedidos",
-        "points": 4,
-        "checksum": 6072,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_5",
+    "id": "candidate_3",
     "chartType": "bar",
     "title": "Desconto pct por Região",
     "series": [
@@ -90,25 +54,7 @@
     ]
   },
   {
-    "id": "candidate_6",
-    "chartType": "pie",
-    "title": "Distribuição de Desconto pct por Região",
-    "series": [
-      {
-        "name": "desconto_pct",
-        "points": 4,
-        "checksum": 801.8,
-        "labels": [
-          "Sul",
-          "Nordeste",
-          "Norte",
-          "Sudeste"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_7",
+    "id": "candidate_4",
     "chartType": "bar",
     "title": "Receita por Canal",
     "series": [
@@ -125,24 +71,7 @@
     ]
   },
   {
-    "id": "candidate_8",
-    "chartType": "pie",
-    "title": "Distribuição de Receita por Canal",
-    "series": [
-      {
-        "name": "receita",
-        "points": 3,
-        "checksum": 729983.95,
-        "labels": [
-          "Online",
-          "Loja",
-          "Parceiro"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_9",
+    "id": "candidate_5",
     "chartType": "bar",
     "title": "Pedidos por Canal",
     "series": [
@@ -159,24 +88,7 @@
     ]
   },
   {
-    "id": "candidate_10",
-    "chartType": "pie",
-    "title": "Distribuição de Pedidos por Canal",
-    "series": [
-      {
-        "name": "pedidos",
-        "points": 3,
-        "checksum": 6072,
-        "labels": [
-          "Online",
-          "Parceiro",
-          "Loja"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_11",
+    "id": "candidate_6",
     "chartType": "bar",
     "title": "Desconto pct por Canal",
     "series": [
@@ -193,24 +105,7 @@
     ]
   },
   {
-    "id": "candidate_12",
-    "chartType": "pie",
-    "title": "Distribuição de Desconto pct por Canal",
-    "series": [
-      {
-        "name": "desconto_pct",
-        "points": 3,
-        "checksum": 801.8,
-        "labels": [
-          "Parceiro",
-          "Online",
-          "Loja"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_13",
+    "id": "candidate_7",
     "chartType": "line",
     "title": "Receita ao longo do tempo",
     "series": [
@@ -230,7 +125,7 @@
     ]
   },
   {
-    "id": "candidate_14",
+    "id": "candidate_8",
     "chartType": "line",
     "title": "Pedidos ao longo do tempo",
     "series": [
@@ -250,7 +145,7 @@
     ]
   },
   {
-    "id": "candidate_15",
+    "id": "candidate_9",
     "chartType": "line",
     "title": "Desconto pct ao longo do tempo",
     "series": [
@@ -270,50 +165,7 @@
     ]
   },
   {
-    "id": "candidate_16",
-    "chartType": "pivot",
-    "title": "Receita por Região e Canal",
-    "rowLabel": "regiao",
-    "colLabel": "canal",
-    "valueLabel": "receita",
-    "series": [
-      {
-        "name": "Online",
-        "points": 4,
-        "checksum": 260053.48,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "Loja",
-        "points": 4,
-        "checksum": 239904.97,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "Parceiro",
-        "points": 4,
-        "checksum": 230025.5,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_17",
+    "id": "candidate_10",
     "chartType": "heatmap",
     "title": "Mapa de calor: Receita por Região e Canal",
     "rowLabel": "regiao",
@@ -356,83 +208,7 @@
     ]
   },
   {
-    "id": "candidate_18",
-    "chartType": "pivot",
-    "title": "Receita por Região e Mês",
-    "rowLabel": "regiao",
-    "colLabel": "mes",
-    "valueLabel": "receita",
-    "series": [
-      {
-        "name": "1",
-        "points": 4,
-        "checksum": 114739.12,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "2",
-        "points": 4,
-        "checksum": 118191.36,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "3",
-        "points": 4,
-        "checksum": 128623.85,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "4",
-        "points": 4,
-        "checksum": 120007.53,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "5",
-        "points": 4,
-        "checksum": 131247.82,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      },
-      {
-        "name": "6",
-        "points": 4,
-        "checksum": 117174.27,
-        "labels": [
-          "Sudeste",
-          "Sul",
-          "Nordeste",
-          "Norte"
-        ]
-      }
-    ]
-  },
-  {
-    "id": "candidate_19",
+    "id": "candidate_11",
     "chartType": "heatmap",
     "title": "Mapa de calor: Receita por Região e Mês",
     "rowLabel": "regiao",
@@ -508,7 +284,7 @@
     ]
   },
   {
-    "id": "candidate_20",
+    "id": "candidate_12",
     "chartType": "histogram",
     "title": "Distribuição de Receita",
     "valueLabel": "receita",
@@ -531,7 +307,7 @@
     ]
   },
   {
-    "id": "candidate_21",
+    "id": "candidate_13",
     "chartType": "histogram",
     "title": "Distribuição de Pedidos",
     "valueLabel": "pedidos",
@@ -554,7 +330,7 @@
     ]
   },
   {
-    "id": "candidate_22",
+    "id": "candidate_14",
     "chartType": "scatter",
     "title": "Pedidos vs Receita",
     "xLabel": "receita",
@@ -583,7 +359,7 @@
     ]
   },
   {
-    "id": "candidate_23",
+    "id": "candidate_15",
     "chartType": "scatter",
     "title": "Desconto pct vs Receita",
     "xLabel": "receita",

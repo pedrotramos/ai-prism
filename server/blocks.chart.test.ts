@@ -70,11 +70,11 @@ test('Mode 2: inline histogram from raw values is binned on the server', () => {
 })
 
 test('the original kinds are unchanged and unknown kinds (map) are dropped', () => {
-  const [bar] = one({ type: 'chart', chartType: 'bar', series: [{ name: 'R', data: [{ label: 'A', value: '3' }] }] })
-  assert.deepEqual(bar.series, [{ name: 'R', data: [{ label: 'A', value: 3 }] }])
+  const [bar] = one({ type: 'chart', chartType: 'bar', series: [{ name: 'R', data: [{ label: 'A', value: '3' }, { label: 'B', value: '1' }] }] })
+  assert.deepEqual(bar.series, [{ name: 'R', data: [{ label: 'A', value: 3 }, { label: 'B', value: 1 }] }])
   assert.equal(bar.xLabel, undefined)
-  const labels = one({ type: 'chart', chartType: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }] })
-  assert.deepEqual(labels[0].series, [{ name: 'S', data: [{ label: 'a', value: 1 }, { label: 'b', value: 2 }] }])
+  const labels = one({ type: 'chart', chartType: 'line', labels: ['2023', '2024', '2025'], series: [{ name: 'S', values: [1, 2, 3] }] })
+  assert.deepEqual(labels[0].series, [{ name: 'S', data: [{ label: '2023', value: 1 }, { label: '2024', value: 2 }, { label: '2025', value: 3 }] }])
   assert.deepEqual(one({ type: 'chart', chartType: 'map', series: [{ name: 'R', data: [{ label: 'SP', value: 1 }] }] }), [])
   assert.deepEqual(one({ type: 'chart', ref: 'candidate_99' }, CANDIDATES), [])
 })

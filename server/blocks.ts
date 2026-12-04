@@ -5,6 +5,16 @@ import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
 import { stripMarks } from '../shared/citations.ts'
 import { canonicalRowId } from './lib/rowId.ts'
+import {
+  applyChartForm,
+  chartDataSignature,
+  CHART_FORM_RULES_PT,
+  chooseChartForm,
+  type ChartBlockLike,
+  type ExplicitChartRequest,
+  type FormReason,
+} from '../shared/chartForm.ts'
+import { logger } from './log.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -552,7 +562,7 @@ const CHART_POLICY =
   '"Receita (R$)","data":[{"label":"2016-09","value":252.24},{"label":"2016-10","value":59090.48}]}],' +
   '"caption":"legenda opcional"}\n```\n' +
   'chartType é um de "bar" | "line" | "area" | "pie" | "pivot" | "heatmap" | "scatter" | "histogram" ' +
-  '(não há mapa geográfico). Para bar/line/area/pie a série é SEMPRE series→data→{label,value}. ' +
+  '(o app ainda não desenha mapas). Para bar/line/area/pie a série é SEMPRE series→data→{label,value}. ' +
   'Formatos das análises: "pivot"/"heatmap" = tabela dinâmica (uma série por COLUNA, cada data com ' +
   'label = linha e value = célula, mesma ordem de linhas em todas as séries; use null para célula ' +
   'vazia; opcional "rowLabel","colLabel","valueLabel"); "scatter" = dispersão, data→{"x":número,' +
@@ -563,6 +573,7 @@ const CHART_POLICY =
   '(fora do histograma), ' +
   'nem apontar "ref" para um candidato que não existe — qualquer um desses faz o bloco ser ' +
   'descartado e o JSON vaza como texto cru para o usuário (exatamente o que NÃO pode acontecer).\n' +
+  CHART_FORM_RULES_PT +
   'HONESTIDADE (modo 2): os pontos do gráfico só podem ser dados REAIS já presentes nesta conversa ' +
   '(resultado de tool, anexo, números citados). NUNCA fabrique uma série. Se você não tem os ' +
   'números de verdade, não desenhe o gráfico — explique em uma frase e peça a fonte (planilha/CSV) ' +
@@ -1110,7 +1121,7 @@ export const SYSTEM_SKILLS = [
     name: 'chart-generation',
     title: 'Gráficos e destaques',
     description:
-      'Insere gráficos e cartões de destaque na resposta a partir de dados reais da conversa.',
+      'Insere gráficos e cartões de destaque a partir de dados reais da conversa: um único gráfico por conjunto de dados, na forma que melhor o mostra.',
     cap: 'chart',
     alwaysOn: true,
   },
@@ -1704,6 +1715,37 @@ export function numberUncertaintySources(blocks: Json, sources: Array<{ id: stri
   }
 }
 
+
+// ── the chart form (ADR-C1, design-charts.md §5.1/§5.12) ─────────────────────────────────────────────────────────────────
+// CHART_FORM=on|enforce (default): the server picks the form. shadow: the decision is computed and reported, the model's block is kept. off: the model's
+// form, untouched. The dedupe (ADR-C2) runs in every mode: it is not a form decision.
+export type ChartFormMode = 'enforce' | 'shadow' | 'off'
+export function chartFormMode(value: string | undefined = process.env.CHART_FORM): ChartFormMode {
+  const v = String(value ?? '').trim().toLowerCase()
+  return v === 'off' ? 'off' : v === 'shadow' ? 'shadow' : 'enforce'
+}
+/** One per chart block: counts and reasons only, never labels, values or the user's text. */
+export interface ChartFormEvent {
+  decision: FormReason
+  from: string
+  to: string
+  explicit: boolean
+  applied: boolean
+}
+const logChartForm = (e: ChartFormEvent) =>
+  logger.info(`chart_form decision=${e.decision} from=${e.from} to=${e.to} explicit=${e.explicit} applied=${e.applied}`)
+
+/** Stamps the dataset signature, then lets shared/chartForm pick the form (enforce), or only report it (shadow), or nothing (off). */
+function formed(block: Json, form?: ChartFormCtx): Json {
+  if (!form) return block
+  form.chartSig = chartDataSignature(block as ChartBlockLike)
+  if (form.mode === 'off') return block
+  const d = chooseChartForm({ chartType: block.chartType, series: block.series, explicit: form.explicit, geo: null })
+  const applied = form.mode === 'enforce'
+  form.onChartForm({ decision: d.reason, from: block.chartType, to: d.chartType, explicit: !!form.explicit, applied })
+  return applied ? applyChartForm(block as ChartBlockLike, d) : block
+}
+
 /** What the turn knows when blocks are resolved; resolveOne only reads it for `uncertainty`. */
 export interface UncertaintyContext {
   sourceIds?: Iterable<string>
@@ -1719,7 +1761,16 @@ function ofOf(resolved: Json, raw: Json): { kind: 'deck' | 'spreadsheet' | 'docu
   return kind && id ? { kind, id } : undefined
 }
 
-function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?: { ctx: UncertaintyContext; used: Set<string> }) {
+/** What a chart block needs to pick its form (design-charts.md §5.1): the user's explicit request, the flag, and where the decision is reported. */
+interface ChartFormCtx {
+  mode: ChartFormMode
+  explicit: ExplicitChartRequest | null
+  onChartForm: (e: ChartFormEvent) => void
+  /** set by the chart branch: the dataset's signature (its data, not its form), which extractPrismBlocks dedupes on */
+  chartSig?: string
+}
+
+function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?: { ctx: UncertaintyContext; used: Set<string> }, form?: ChartFormCtx) {
   if (!raw || !ALLOWED_TYPES.has(raw.type)) return null
   if (raw.type === 'document') {
     const doc = sanitizeDocument(raw)
@@ -1776,14 +1827,17 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
     const ref = typeof raw.ref === 'string' ? raw.ref : typeof raw.chartRef === 'string' ? raw.chartRef : undefined
     const cand = ref ? byId.get(ref) : undefined
     if (cand) {
-      return {
-        type: 'chart',
-        chartType: cand.chartType,
-        title: cand.title,
-        series: cand.series,
-        ...chartMeta(cand),
-        caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
-      }
+      return formed(
+        {
+          type: 'chart',
+          chartType: cand.chartType,
+          title: cand.title,
+          series: cand.series,
+          ...chartMeta(cand),
+          caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
+        },
+        form
+      )
     }
     // Mode 2: inline series the model supplies itself — the only path when the
     // data came from a tool (Genie One, Python) or figures already in the
@@ -1793,14 +1847,17 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
     // honesty is a prompt rule (CHART_POLICY); here we only validate the shape.
     const series = isChartKind(raw.chartType) ? sanitizeChartSeries(raw.chartType, raw.series, raw) : null
     if (series) {
-      return {
-        type: 'chart',
-        chartType: raw.chartType,
-        title: typeof raw.title === 'string' ? raw.title.slice(0, 120) : undefined,
-        series,
-        ...chartMeta(raw),
-        caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
-      }
+      return formed(
+        {
+          type: 'chart',
+          chartType: raw.chartType,
+          title: typeof raw.title === 'string' ? raw.title.slice(0, 120) : undefined,
+          series,
+          ...chartMeta(raw),
+          caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
+        },
+        form
+      )
     }
     return null
   }
@@ -1842,7 +1899,8 @@ export function extractPrismBlocks(
   template?: Json,
   imageRefs: Json[] = [],
   uncertainty: UncertaintyContext = {},
-  stagedFences: Iterable<string> = []
+  stagedFences: Iterable<string> = [],
+  opts: { explicit?: ExplicitChartRequest | null; onChartForm?: (e: ChartFormEvent) => void; chartForm?: ChartFormMode } = {}
 ) {
   const unspent = new Map<string, number>()
   for (const f of stagedFences) unspent.set(f, (unspent.get(f) ?? 0) + 1)
@@ -1857,6 +1915,10 @@ export function extractPrismBlocks(
   }
   const blocks = []
   let droppedBlocks = 0
+  // one chart per dataset (ADR-C2): a later chart block with the data of an earlier one is dropped and counted
+  const seenCharts = new Set<string>()
+  let droppedDuplicateCharts = 0
+  const form: ChartFormCtx = { mode: opts.chartForm ?? chartFormMode(), explicit: opts.explicit ?? null, onChartForm: opts.onChartForm ?? logChartForm }
 
   // Walk the text, replacing each prism-block fence with a {{block:N}} marker.
   // For each opener we scan the JSON by brace balance (``` -agnostic), then skip
@@ -1896,8 +1958,16 @@ export function extractPrismBlocks(
     } catch {
       continue // malformed JSON — degrade to plain text, no block
     }
-    const resolved = resolveOne(parsed, byId, template, imageById, uncState)
+    form.chartSig = undefined
+    const resolved = resolveOne(parsed, byId, template, imageById, uncState, form)
     if (!resolved) continue
+    if (form.chartSig !== undefined) {
+      if (seenCharts.has(form.chartSig)) {
+        droppedDuplicateCharts++
+        continue // never a placeholder, never a cap drop
+      }
+      seenCharts.add(form.chartSig)
+    }
     // a deck / spreadsheet / document that names `of` revises THAT artifact (same id, vN+1: design-versioning.md §4.1); anything else is a new artifact.
     // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
     const of = ofOf(resolved, parsed)
@@ -1922,7 +1992,7 @@ export function extractPrismBlocks(
 
   const content = out.replace(/\n{3,}/g, '\n\n').trim()
 
-  return { content, blocks, droppedBlocks }
+  return { content, blocks, droppedBlocks, droppedDuplicateCharts }
 }
 
 // Strips placeholders from a stored assistant message before it's replayed

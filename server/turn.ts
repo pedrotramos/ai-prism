@@ -42,6 +42,7 @@ import { deleteImageFiles } from './imageStore.ts'
 import { transcribe, isMediaFile, TranscriptionError, mediaModelName } from './transcribe.ts'
 import { ingestPptx, pptxDeckToBrief } from './pptxIngest.ts'
 import { analyzeSpreadsheet, isSpreadsheet } from './analysis.ts'
+import { detectExplicitChartRequest } from '../shared/chartForm.ts'
 import {
   buildBlocksInstruction,
   detectCapabilities,
@@ -1631,6 +1632,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     sourceRegistry,
     // for finishTurn
     userEvidence: userSideEvidence(apiMessages, userText),
+    // the user's own words decide an explicit chart form ("em pizza"); the same on chat, continue and regenerate: all three come through here
+    explicitChart: detectExplicitChartRequest(userText),
     caps,
     intentResult,
     selectedTemplate,
@@ -1724,7 +1727,7 @@ async function finishTurn(ctx: Loose, result: Loose, opts: Loose = {}) {
 }
 
 async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED }: Loose = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, routing } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, explicitChart, ucSkills, imageFallback, routing } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1763,7 +1766,8 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   }
   // `result.artifacts.stagedFences()`: the exact text of the fences the server injected for tool-made artifacts. It alone decides which parsed blocks are
   // tool-made; the model's own JSON is never asked (QA r2: an escaped `staged` key defeated every in-band marker).
-  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx, result.artifacts?.stagedFences?.() ?? [])
+  let { content: finalContent, blocks, droppedBlocks, droppedDuplicateCharts } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx, result.artifacts?.stagedFences?.() ?? [], { explicit: explicitChart })
+  if (droppedDuplicateCharts) logger.info(`chart_duplicate_dropped count=${droppedDuplicateCharts}`)
   // A block that names an existing artifact (`of`) lands on it as vN+1 or lands NOWHERE (item 19, ruling on PR #248): a fence naming a refused artifact, or a
   // same-kind fence the model wrote inline after its update_* was refused, is dropped here (never converted into a new artifact), and the refusal is announced.
   const edits = await applyEditRefusals(finalContent, blocks, result.leases ?? null)

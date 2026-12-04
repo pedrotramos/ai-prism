@@ -25,13 +25,13 @@ const ROWS = CSV.toString('utf8')
 
 const byKind = (cands: Json, kind: Json) => cands.filter((c: Json) => c.chartType === kind)
 
-test('emits pivot, heatmap, scatter and histogram candidates after the original ones', () => {
+test('emits heatmap, scatter and histogram candidates after the original ones (one per dataset: no pie, no pivot twin)', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
-  for (const kind of ['pivot', 'heatmap', 'scatter', 'histogram']) assert.ok(byKind(c, kind).length >= 1, `${kind} candidate`)
-  // the original candidates keep their positions (and so their ids)
+  for (const kind of ['heatmap', 'scatter', 'histogram']) assert.ok(byKind(c, kind).length >= 1, `${kind} candidate`)
+  // the original candidates keep their positions (and so their ids), and are now one per (dimension, measure)
   const firstNew = c.findIndex((x) => ['pivot', 'heatmap', 'scatter', 'histogram'].includes(x.chartType))
-  assert.equal(firstNew, 15, 'the 15 original candidates come first')
-  assert.ok(c.slice(0, 15).every((x) => ['bar', 'pie', 'line'].includes(x.chartType)))
+  assert.equal(firstNew, 9, 'the bar and line candidates come first: 2 dimensions x 3 measures + 1 time dimension x 3 measures')
+  assert.ok(c.slice(0, firstNew).every((x) => ['bar', 'line'].includes(x.chartType)))
   assert.ok(c.every((x) => !['map', 'geo', 'choropleth'].includes(x.chartType)), 'no geodata kind')
 })
 
@@ -43,9 +43,9 @@ test('ids are sequential candidate_N and the result is identical across runs', (
   assert.equal(new Set(a.map((c) => c.id)).size, a.length)
 })
 
-test('pivot: one series per column key, cells are the real sums of the rows', () => {
+test('heatmap: one series per column key, cells are the real sums of the rows', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
-  const pivot = byKind(c, 'pivot')[0]
+  const pivot = byKind(c, 'heatmap')[0]
   assert.equal(pivot.rowLabel, 'regiao')
   assert.equal(pivot.colLabel, 'canal')
   assert.equal(pivot.valueLabel, 'receita')
@@ -55,8 +55,6 @@ test('pivot: one series per column key, cells are the real sums of the rows', ()
   const expected = ROWS.filter((r) => r.regiao === 'Sul' && r.canal === 'Online').reduce((a, r) => a + r.receita, 0)
   const cell = pivot.series.find((s: Json) => s.name === 'Online').data.find((d: Json) => d.label === 'Sul').value
   assert.equal(cell, Math.round(expected * 100) / 100)
-  const heat = byKind(c, 'heatmap')[0]
-  assert.deepEqual(heat.series, pivot.series, 'the heatmap shades the same matrix')
 })
 
 test('histogram: every row lands in one bin of the measure', () => {
@@ -82,7 +80,7 @@ test('scatter: x/y points from two measures, grouped by the first dimension', ()
 
 test('chartCandidatesFromRows (Genie path) builds the same new kinds with local ids', () => {
   const c = chartCandidatesFromRows('Genie One', ROWS)
-  for (const kind of ['pivot', 'heatmap', 'scatter', 'histogram']) assert.ok(byKind(c, kind).length >= 1, kind)
+  for (const kind of ['heatmap', 'scatter', 'histogram']) assert.ok(byKind(c, kind).length >= 1, kind)
   c.forEach((x, i) => assert.equal(x.id, `c${i + 1}`))
 })
 
@@ -94,7 +92,7 @@ test('no new kind from data that cannot support it', () => {
     { regiao: 'Norte', receita: 2 },
     { regiao: 'Sul', receita: 3 },
   ])
-  assert.deepEqual(c.map((x) => x.chartType), ['bar', 'pie'])
+  assert.deepEqual(c.map((x) => x.chartType), ['bar'])
 })
 
 test('describeCandidates summarizes the new kinds without dumping every point', () => {
@@ -102,8 +100,8 @@ test('describeCandidates summarizes the new kinds without dumping every point', 
   const text = describeCandidates(c)
   const scatterLine = text.split('\n').find((l: Json) => l.includes('(scatter)'))
   assert.match(scatterLine, /72 pontos/)
-  const pivotLine = text.split('\n').find((l: Json) => l.includes('(pivot)'))
-  assert.match(pivotLine, /4 linhas × 3 colunas/)
+  const matrixLine = text.split('\n').find((l: Json) => l.includes('(heatmap)'))
+  assert.match(matrixLine, /4 linhas × 3 colunas/)
   assert.ok(text.length < 6000)
 })
 
@@ -167,7 +165,7 @@ test('C1: a time-named numeric dimension keeps its line, in chronological order'
 })
 
 test('C1: a dimension of more than 8 categories gets its horizontal orientation on the candidate', () => {
-  const rows = Array.from({ length: 12 }, (_, i) => ({ depto: `Departamento ${String(i).padStart(2, '0')}`, custo: 100 - i }))
+  const rows = ['Financeiro', 'Logística', 'Marketing', 'Operações', 'Jurídico', 'Compras', 'Comercial', 'Produto', 'Engenharia', 'Suporte', 'Qualidade', 'Pessoas'].map((depto, i) => ({ depto, custo: 100 - i }))
   const [bar] = chartCandidatesFromRows('x', rows)
   assert.equal(bar.chartType, 'bar')
   assert.equal(bar.orientation, 'horizontal')

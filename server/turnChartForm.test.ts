@@ -51,8 +51,8 @@ const MODEL = 'databricks-claude-sonnet-5-5'
 const GENIE_REF = { kind: 'genie', spaceId: 'fake-space', title: 'Fake space' }
 const realInvokeTool = turn.turnDeps.invokeTool
 
-const TEAMS = [['Palmeiras', 19], ['Flamengo', 14], ['São Paulo', 2], ['Botafogo', 1], ['Bragantino', 1], ['Bahia', 1]]
-const shuffled = [TEAMS[5], TEAMS[0], TEAMS[3], TEAMS[1], TEAMS[4], TEAMS[2]]
+const TEAMS: Array<[string, number]> = [['Palmeiras', 19], ['Flamengo', 14], ['São Paulo', 2], ['Botafogo', 1], ['Bragantino', 1], ['Bahia', 1]]
+const shuffled = [5, 0, 3, 1, 4, 2].map((i) => TEAMS[i]!)
 const chart = (chartType: string) => '```prism-block\n' + JSON.stringify({ type: 'chart', chartType, title: 'Títulos', series: [{ name: 'Títulos', data: shuffled.map(([label, value]) => ({ label, value })) }] }) + '\n```'
 // the model drew the SAME data three times, in three forms
 const ANSWER = `Resultado:\n\n${chart('line')}\n\n${chart('bar')}\n\n${chart('pie')}\n\nFim.`

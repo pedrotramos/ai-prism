@@ -33,7 +33,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..')
 const CSV_PATH = join(HERE, 'fixtures', 'analysis-sales.golden.csv')
 const GOLDEN_PATH = join(HERE, 'fixtures', 'analysis-candidates.golden.json')
-const NEW_KINDS = ['pivot', 'heatmap', 'scatter', 'histogram']
+// the pivot is a switcher view of the heatmap's matrix, not a second candidate (C1, one chart per dataset)
+const NEW_KINDS = ['heatmap', 'scatter', 'histogram']
 const UPDATE = process.argv.includes('--update')
 
 let failures = 0
@@ -78,6 +79,8 @@ function candidates() {
     if (n) ok(`${k}: ${n} candidato(s)`)
     else fail(`nenhum candidato ${k}`)
   }
+  if (a.every((c) => c.chartType !== 'pie' && c.chartType !== 'pivot')) ok('nenhum gêmeo: sem pizza nem pivot (um gráfico por conjunto de dados)')
+  else fail('candidato gêmeo (pizza ou pivot) emitido')
   if (a.every((c) => c.chartType !== 'map')) ok('nenhum candidato geográfico')
   else fail('candidato de mapa emitido')
 
@@ -161,7 +164,7 @@ function wellFormed(label, xml) {
 }
 
 async function xlsx(cands) {
-  const pivot = cands.find((c) => c.chartType === 'pivot')
+  const pivot = cands.find((c) => c.chartType === 'heatmap') // the matrix: the heatmap candidate (no pivot twin)
   const hist = cands.find((c) => c.chartType === 'histogram')
   const scatter = cands.find((c) => c.chartType === 'scatter')
   const pts = scatter.series.flatMap((s) => s.data)

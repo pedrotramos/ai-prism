@@ -170,7 +170,10 @@ export const DECK_OUTLINE_POLICY =
   'call-to-action.\n' +
   '- "headline" é a CONCLUSÃO/tese do slide, nunca um rótulo de assunto ("Vantagens", "Cronograma" ' +
   'são proibidos). "content" carrega o texto final em sentence case.\n' +
-  '- Gráficos ("kind":"chart"): inclua em "content" os pares rótulo→valor explícitos. Só use números ' +
+  '- Gráficos ("kind":"chart"): desenhe um único gráfico por conjunto de dados, na forma que cabe nele: categorias → ' +
+  'barras do maior para o menor; tempo (3 pontos ou mais) → linha cronológica; faixas com ordem natural (idades, ' +
+  'dias) → barras nessa ordem; pizza só quando o usuário pedir (2 a 6 partes); um único valor é KPI, não gráfico. ' +
+  'Inclua em "content" os pares rótulo→valor explícitos. Só use números ' +
   'presentes nesta conversa (pedido, respostas, anexos, resultados de tools); qualquer estimativa ' +
   'ilustrativa vai marcada em "footnote". Nunca invente uma série apresentada como dado real.\n' +
   '- Não escreva HTML, CSS, SVG nem classes de componente no outline — isso é a Fase 2.\n'
