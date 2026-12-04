@@ -154,3 +154,61 @@ test('the default folder is the committed shared/geo/data: every manifest name a
     await s.close()
   }
 })
+
+test('the per-file cap leaves headroom over the largest committed file, and the cache bound holds the whole committed set', async () => {
+  const { MAX_FILE_BYTES, MAX_CACHE_BYTES } = await import('./geo.ts')
+  const m = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'shared', 'geo', 'data', 'manifest.json'), 'utf8'))
+  const sizes = m.files.map((f: { bytes: number }) => f.bytes)
+  assert.ok(MAX_FILE_BYTES >= Math.max(...sizes) * 1.5, 'cap is at least 1.5x the largest committed file')
+  assert.ok(MAX_CACHE_BYTES >= sizes.reduce((a: number, b: number) => a + b, 0) * 2, 'cache holds the whole set with room')
+})
+
+test('a manifest-listed directory, or a file just over the cap, is a 404 and does not break the other names', async () => {
+  const { MAX_FILE_BYTES } = await import('./geo.ts')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'geo-route-odd-'))
+  const ok = Buffer.from('{"ok":true}')
+  const over = Buffer.alloc(MAX_FILE_BYTES + 1, 0x20)
+  fs.writeFileSync(path.join(dir, 'ok.json'), ok)
+  fs.writeFileSync(path.join(dir, 'over.json'), over)
+  fs.mkdirSync(path.join(dir, 'adir.json'))
+  fs.writeFileSync(
+    path.join(dir, 'manifest.json'),
+    JSON.stringify({ v: 1, files: [{ name: 'ok.json', sha256: sha(ok) }, { name: 'over.json', sha256: sha(over) }, { name: 'adir.json', sha256: sha('') }] }),
+  )
+  const s = await serve(dir)
+  try {
+    assert.equal((await fetch(`${s.base}/api/geo/over.json`)).status, 404)
+    assert.equal((await fetch(`${s.base}/api/geo/adir.json`)).status, 404)
+    const r = await fetch(`${s.base}/api/geo/ok.json`)
+    assert.equal(r.status, 200)
+    assert.equal(await r.text(), ok.toString())
+  } finally {
+    await s.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('past the cache bound the least recently used file is dropped and re-read, and every name still answers byte-for-byte', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'geo-route-lru-'))
+  const files: { name: string; sha256: string; buf: Buffer }[] = []
+  for (let i = 0; i < 6; i++) {
+    const buf = Buffer.alloc(1_600_000, 0x30 + i) // 6 x 1.6 MB = 9.6 MB > the 8 MiB bound, each under the per-file cap
+    const name = `f${i}.json`
+    fs.writeFileSync(path.join(dir, name), buf)
+    files.push({ name, sha256: sha(buf), buf })
+  }
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ v: 1, files: files.map(({ name, sha256 }) => ({ name, sha256 })) }))
+  const s = await serve(dir)
+  try {
+    for (const round of [0, 1]) {
+      for (const f of files) {
+        const r = await fetch(`${s.base}/api/geo/${f.name}`)
+        assert.equal(r.status, 200, `${f.name} round ${round}`)
+        assert.equal(sha(Buffer.from(await r.arrayBuffer())), f.sha256)
+      }
+    }
+  } finally {
+    await s.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -8,8 +8,13 @@
 //   manifest.json  Cache-Control: public, max-age=300, must-revalidate  (its name is not content-addressed)
 //
 // Files are read once and memoized (the whole set is under 4 MB); each is checked against the manifest's sha256 on
-// first read, so a truncated deploy answers 503 instead of broken geometry. The data ships as files next to the code
-// (source_code_path ./), like server/migrations: found from the source tree, the bundle (server-dist/) or the cwd.
+// first read, so a truncated or tampered file is never served (404 for that name; a missing manifest or data folder is
+// 503). The data ships as files next to the code (source_code_path ./), like server/migrations: found from the source
+// tree, the bundle (server-dist/) or the cwd.
+//
+// Reads are fail-closed (the same 404 whatever the reason): a name that is a symlink, resolves outside the data folder,
+// is not a regular file, or is larger than MAX_FILE_BYTES is never opened for reading, and the memoized bytes are
+// bounded by MAX_CACHE_BYTES (least recently used out first).
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,6 +28,10 @@ export interface GeoRouteDeps {
   dir?: string
 }
 
+/** Largest committed file is br-mun at 1,295,872 B (design §1.3 budget 3.5 MB); 2 MiB leaves headroom for a regenerated build. */
+export const MAX_FILE_BYTES = 2 * 1024 * 1024
+/** The whole committed set is about 3.6 MB; 8 MiB holds it all with room, and bounds memory whatever the manifest lists. */
+export const MAX_CACHE_BYTES = 8 * 1024 * 1024
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 const MANIFEST_CACHE = 'public, max-age=300, must-revalidate'
 
@@ -47,10 +56,45 @@ interface Loaded {
   /** served name -> sha256 the content must have (manifest.json: null) */
   names: Map<string, string | null>
   manifestHash: string
+  /** the manifest, pinned (it is the allowlist) */
+  manifest: Buffer
+  /** least recently used first (Map insertion order); total bytes <= MAX_CACHE_BYTES */
   buffers: Map<string, Buffer>
+  cachedBytes: number
 }
 
 const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex')
+
+/**
+ * Reads `name` from `dir` only if it is a regular file, not a symlink, that stays inside `dir` and is at most MAX_FILE_BYTES.
+ * The size is checked on the opened descriptor before any byte is read (O_NOFOLLOW closes the lstat-to-open race).
+ * `name` is a manifest key (the caller checked it), never request input. Returns null for every refusal.
+ */
+function readContained(dir: string, name: string): Buffer | null {
+  let fd: number | null = null
+  try {
+    const file = path.join(dir, name)
+    if (fs.lstatSync(file).isSymbolicLink()) return null
+    const root = fs.realpathSync(dir)
+    const real = fs.realpathSync(file)
+    if (!real.startsWith(root + path.sep)) return null
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+    const st = fs.fstatSync(fd)
+    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null
+    const buf = Buffer.alloc(st.size)
+    let off = 0
+    while (off < st.size) {
+      const n = fs.readSync(fd, buf, off, st.size - off, off)
+      if (n === 0) break
+      off += n
+    }
+    return off === st.size ? buf : null
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) fs.closeSync(fd)
+  }
+}
 
 export default function registerGeoRoutes(app: Express, deps: GeoRouteDeps = {}) {
   let loaded: Loaded | null = null
@@ -60,11 +104,12 @@ export default function registerGeoRoutes(app: Express, deps: GeoRouteDeps = {})
     const dir = deps.dir ?? geoDataDir()
     if (!dir) return null
     try {
-      const raw = fs.readFileSync(path.join(dir, 'manifest.json'))
+      const raw = readContained(dir, 'manifest.json')
+      if (!raw) throw new Error('manifest.json is not a regular file inside the data folder, or is too large')
       const manifest = JSON.parse(raw.toString('utf8')) as GeoManifest
       const names = new Map<string, string | null>([['manifest.json', null]])
       for (const f of manifest.files) if (typeof f.name === 'string' && /^[A-Za-z0-9._-]+$/.test(f.name)) names.set(f.name, f.sha256)
-      loaded = { dir, names, manifestHash: sha(raw), buffers: new Map([['manifest.json', raw]]) }
+      loaded = { dir, names, manifestHash: sha(raw), manifest: raw, buffers: new Map(), cachedBytes: 0 }
       return loaded
     } catch (e) {
       logger.error(`geo: cannot read the manifest (${(e as Error).message})`)
@@ -73,19 +118,29 @@ export default function registerGeoRoutes(app: Express, deps: GeoRouteDeps = {})
   }
 
   function read(l: Loaded, name: string): Buffer | null {
+    if (name === 'manifest.json') return l.manifest
     const hit = l.buffers.get(name)
-    if (hit) return hit
-    let buf: Buffer
-    try {
-      buf = fs.readFileSync(path.join(l.dir, name)) // `name` is a manifest key (checked by the caller), never request input
-    } catch {
+    if (hit) {
+      l.buffers.delete(name) // refresh recency
+      l.buffers.set(name, hit)
+      return hit
+    }
+    const buf = readContained(l.dir, name)
+    if (!buf) {
+      logger.error(`geo: ${name} is not a readable regular file inside the data folder within ${MAX_FILE_BYTES} bytes`)
       return null
     }
     if (sha(buf) !== l.names.get(name)) {
       logger.error(`geo: ${name} does not match the manifest hash`)
       return null
     }
+    for (const [k, v] of l.buffers) {
+      if (l.cachedBytes + buf.length <= MAX_CACHE_BYTES) break
+      l.buffers.delete(k)
+      l.cachedBytes -= v.length
+    }
     l.buffers.set(name, buf)
+    l.cachedBytes += buf.length
     return buf
   }
 
