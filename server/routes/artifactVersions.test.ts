@@ -441,3 +441,26 @@ test('GET export of a deck version reads first: an unreadable version is the sam
   })
   assert.equal(seen.length, 1)
 })
+
+// ---- QA r2: a weak validator never satisfies the strong If-Match of the two writes (RFC 9110 §13.1.1) ---------------------------------------------------------
+
+for (const [name, path, key] of [['save version', 'versions', 'seal'], ['restore', 'versions/1/restore', 'restore']] as const) {
+  test(`POST ${name}: a weak If-Match (W/"9", w/"9", W/9) is 400 <kind>_revision_invalid in pt, en and es, writes nothing, and a strong one still passes`, async () => {
+    const msgs: Record<string, string> = {}
+    for (const [lang, k] of [['pt-BR', 'pt'], ['en-US', 'en'], ['es-AR', 'es']] as const) {
+      await withApp({}, async (url, calls) => {
+        for (const weak of ['W/"9"', 'w/"9"', 'W/9']) {
+          const r = await post(`${url}/api/artifacts/spreadsheet/7/${path}`, { baseRevision: 9 }, { 'if-match': weak, 'accept-language': lang })
+          assert.equal(r.status, 400, weak)
+          const b = await r.json()
+          assert.deepEqual([b.error, b.code], ['spreadsheet_revision_invalid', 'spreadsheet_revision_invalid'], weak)
+          assert.ok(Object.keys(b).every((x) => ERROR_KEYS.has(x)))
+          msgs[k] = b.message
+        }
+        assert.equal(calls[key].length, 0, 'nothing reached the database')
+        for (const strong of ['9', '"9"']) assert.equal((await post(`${url}/api/artifacts/spreadsheet/7/${path}`, {}, { 'if-match': strong })).status, 200, strong)
+      })
+    }
+    assert.equal(new Set(Object.values(msgs)).size, 3)
+  })
+}
