@@ -55,6 +55,7 @@ import {
   stripBlockPlaceholders,
   buildNewCandidatesHint,
 } from './blocks.ts'
+import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import { createSourceRegistry, registerToolSources, sourcesTag, citationPolicy, resolveCitations, stripForgedStructural } from './citations.ts'
 import { webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
@@ -845,6 +846,7 @@ async function runAssistantTurn({
         let status = 'ok'
         let newCandidates = []
         let uiResource = null
+        let resultRefs: Loose = null
         let seeds: Loose[] = []
         let traceArgs: Loose = args
         try {
@@ -858,6 +860,8 @@ async function runAssistantTurn({
           // SH2: the context a new Genie conversation was seeded with is shown on the tool call (the viewer's own, so author-only)
           if (typeof invoked.contextSeed === 'string' && invoked.contextSeed) traceArgs = { ...args, contextSeed: invoked.contextSeed, ...(typeof invoked.contextSeedSource === 'string' ? { contextSeedSource: invoked.contextSeedSource } : {}), ...(Number.isFinite(invoked.contextSeedChars) ? { contextSeedChars: invoked.contextSeedChars } : {}) }
           uiResource = invoked.uiResource || null
+          // item 34: what a full-result export needs (the SQL stays server-side, in chat_tool_calls.result_refs)
+          resultRefs = invoked.resultRefs || null
           seeds = Array.isArray(invoked.sources) ? invoked.sources : []
           newCandidates = invoked.chartCandidates || []
           if (invoked.imageRefs?.length) imageRefs.push(...invoked.imageRefs)
@@ -874,7 +878,7 @@ async function runAssistantTurn({
           resultText = `ERROR: ${e.message}`
         }
         const durationMs = Date.now() - startedAt
-        toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource })
+        toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource, resultRefs })
         send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
         // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order
         const added = sourceRegistry && status === 'ok' && seeds.length ? registerToolSources(sourceRegistry, tc.id, seeds) : []
@@ -1773,6 +1777,9 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   const edits = await applyEditRefusals(finalContent, blocks, result.leases ?? null)
   finalContent = edits.content
   blocks = edits.blocks
+  // item 34: a table block that shows (part of) a Genie result of this turn links to the full export of it; deterministic, never asked of the model.
+  // After the edit refusals above, so only blocks that survive are annotated.
+  blocks = linkFullResults(blocks, (toolTrace ?? []).filter((t: Loose) => t?.resultRefs?.items?.length).map((t: Loose) => ({ callId: String(t.id), items: t.resultRefs.items })))
   // citations: the model's [[S1]] markers become {{cite:n}} against this turn's registry (unknown ids dropped, forged canonical
   // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
   let sources: Loose[] = []

@@ -3,6 +3,8 @@
 // same on-behalf-of pattern as everything else (the user's own OAuth token,
 // so only spaces they can actually see are ever listed or queried).
 import { callMcpTool } from './mcpClient.ts'
+import { buildGenieOneRefs } from './genieExport.ts'
+import type { QueryProbe, ToolResultRefs } from './genieExport.ts'
 
 type Env = Record<string, string | undefined>
 type GenieProgress = { elapsedMs: number; status: string }
@@ -13,6 +15,8 @@ interface GenieResult {
   conversationId: string
   resultText: string
   queryRows: QueryRow[]
+  // item 34: what a full-result export needs (the stored SQL of a Genie One answer, its deep link); null when there is nothing to keep
+  resultRefs?: ToolResultRefs | null
 }
 // Only the response fields this module reads are declared.
 interface GenieSpace {
@@ -34,6 +38,8 @@ interface GenieOneState {
   conversation_id: string
   response_id?: string
   error?: string | { type?: string; error?: string }
+  deep_link?: string
+  query_items?: { item_id?: string; sql?: string }[]
 }
 interface GenieApiResponse {
   message?: string
@@ -414,5 +420,32 @@ export async function askGenieOne(
     }
   }
 
-  return { conversationId: state.conversation_id, resultText, queryRows: parseMarkdownTableRows(resultText) }
+  // item 34: keep what a full-result export needs. Never fails the turn: a capture error leaves the answer as it was.
+  const resultRefs = await captureGenieOneRefs(url, token, state).catch(() => null)
+  return { conversationId: state.conversation_id, resultText, queryRows: parseMarkdownTableRows(resultText), resultRefs }
+}
+
+// genie_get_query_result with limit 1: the columns, whether Genie's own copy of the result is truncated, and (D30, I5) whether Genie's OWN statement
+// SUCCEEDED (`ready` and `statement_state`, typed fields of its outputSchema). An MCP call, never an LLM call.
+async function probeGenieOneItem(url: string, token: string, state: GenieOneState, itemId: string): Promise<QueryProbe | null> {
+  const res = await callMcpTool(url, token, 'genie_get_query_result', { conversation_id: state.conversation_id, response_id: state.response_id, item_id: itemId, limit: 1 }, { timeoutMs: 15_000 })
+  const sc = res.structuredContent as {
+    columns?: { name?: string; type_text?: string; type_name?: string; type?: string }[]
+    total_row_count?: number | null
+    truncated?: boolean
+    ready?: boolean
+    statement_state?: string
+  } | null
+  if (!sc || !Array.isArray(sc.columns)) return null
+  return {
+    columns: sc.columns.filter((c) => typeof c?.name === 'string').map((c) => ({ name: c.name as string, type: c.type_text || c.type_name || c.type })),
+    totalRowCount: typeof sc.total_row_count === 'number' ? sc.total_row_count : null,
+    truncated: sc.truncated === true,
+    ready: sc.ready === true,
+    statementState: typeof sc.statement_state === 'string' ? sc.statement_state : null,
+  }
+}
+
+export async function captureGenieOneRefs(url: string, token: string, state: GenieOneState): Promise<ToolResultRefs | null> {
+  return buildGenieOneRefs(state, { host: host(), probe: (itemId) => probeGenieOneItem(url, token, state, itemId) })
 }

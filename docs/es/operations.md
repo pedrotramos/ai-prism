@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=53affe90beeca9dc2de34b838437a4997ef0d29b status=current -->
+<!-- i18n: source=docs/operations.md source-hash=a5bbdafc7b10ad25c7e69d82fb4ad3188c2944be status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1141,6 +1141,25 @@ El turno decide de qué trata (presentación, documento, hoja de cálculo, image
 El modelo de imagen de un turno es siempre uno que el admin habilitó (Configuración → modelos): la elección del cliente, si no la guardada del usuario, si no el predeterminado de la organización (`databricks-gemini-3-1-flash-image`), si no el primero habilitado; un id deshabilitado nunca llega al gateway. Cuando el cliente indica un modelo de imagen que ya no está habilitado (selector desactualizado), el turno no falla: usa el respaldo de arriba y añade una línea corta a la respuesta (`El modelo de imagen X ya no está disponible; usé Y.`, enviada también como evento `notice`; X solo aparece cuando el id pedido es un modelo del catálogo, si no la línea dice "el modelo de imagen solicitado", así que ningún texto de la solicitud llega a la respuesta guardada; un `imageModel` que no sea texto o sea demasiado largo se ignora) en chat, continuar y regenerar. Si el admin deshabilita todos los modelos de imagen, la generación de imágenes queda apagada (sin respaldo curado); un fallo al leer el catálogo tampoco ofrece modelo de imagen en ese turno. `PUT /api/image-models/selected` responde 400 para un id fuera del conjunto habilitado.
 
 `IMAGE_GENERATION=off` (literal exacto, en el `env` de `app.yaml`; se lee en cada solicitud) apaga la generación de imágenes: la tool `generate_image` no se ofrece y `GET /api/image-models` devuelve una lista vacía. Cualquier otro valor, o ausente, la deja encendida.
+
+### 6.20 Exportación del resultado completo de Genie: `GENIE_FULL_EXPORT` y la verificación P1b
+
+"Descargar el resultado completo (CSV)" de una respuesta de Genie One vuelve a ejecutar el SQL que Genie ejecutó, como la persona que hace clic, y transmite el resultado entero (la propia Genie solo entrega a la app 50 filas de muestra). Sale **apagada**: ni `app.yaml` ni el bundle la definen, así que un nuevo deploy no la ofrece hasta que un operador lo decida.
+
+`GENIE_FULL_EXPORT=on` (literal exacto `on`, sin espacios en los extremos, cualquier capitalización, en el `env` de `app.yaml`, luego republique: se lee en cada solicitud) la enciende. Ausente, vacío, `off` o cualquier otro valor la deja apagada: las cuatro rutas de exportación responden 404 como si no existieran, y el payload de los mensajes no trae `exportRefs`, así que el cliente no tiene nada que mostrar. Exige que el usuario tenga CAN USE en el warehouse `SQL_WAREHOUSE_ID` y SELECT en las tablas de la consulta; `GENIE_EXPORT_MAX_BYTES` solo puede bajar el techo de 1 GiB.
+
+El statement corre con el token del usuario cambiado por el scope de solo lectura `sql:restricted-query` en `/oidc/v1/token`. El cambio se midió con un token OAuth de usuario, **no** con el token on-behalf-of de una app desplegada, así que compruébelo una vez en el deploy real (P1b) antes de dejar la función encendida:
+
+1. Haga el deploy con `GENIE_FULL_EXPORT=on`, pregunte a Genie One algo que devuelva una tabla e inicie una exportación (`POST /api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export`).
+2. Lea la respuesta y el log:
+
+| Resultado | Significado | Acción |
+|---|---|---|
+| `202`, luego el estado pasa a `ready` y el archivo se descarga | El workspace acepta el token on-behalf-of de la app para `sql:restricted-query`. | Déjela encendida. |
+| `503` `readonly_unavailable`, y la línea de log `genie_readonly_exchange_failed` con el estado HTTP y el código de error OAuth | El cambio fue rechazado. No se envió ningún statement (nunca hay retorno al token propio del usuario). | Vuelva `GENIE_FULL_EXPORT` a `off` y republique; "Abrir na Genie" sigue. Informe el estado y el código de error OAuth. |
+| `409` `not_exportable` | La respuesta no tiene qué exportar (el statement de Genie no tuvo éxito, o no es una consulta única), o Databricks rechazó el statement en su sesión de solo lectura. | Ninguna: esperado para esa respuesta. |
+
+La línea de log lleva solo el motivo, el estado HTTP y el código de error OAuth, nunca un token. Para apagar la exportación en cualquier momento, quite la variable o use `off`, y republique.
 
 ---
 

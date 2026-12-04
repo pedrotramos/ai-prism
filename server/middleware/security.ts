@@ -215,6 +215,9 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/sessions/:id/messages/:messageId/regenerate', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/edit', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/question-answers', 'default'),
+  // item 34: the body is { item: n }; the export itself is fetched by anchor navigation
+  route('POST', '/api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export', 'default'),
+  route('DELETE', '/api/full-exports/:exportId', 'default'),
   route('PATCH', '/api/messages/:id/activate', 'default'),
   // multipart routes: the files go through multer and its per-route limits
   // (server/middleware/index.ts); a JSON body there stays small
