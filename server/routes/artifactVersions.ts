@@ -239,6 +239,9 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
    * falls back to a body `baseRevision` (the save routes keep that for old tabs); these routes are new and have no old tabs, so the body is hidden from it.
    */
   function base(req: Request, res: Response, kind: VersionedKind): number | null {
+    // If-Match compares STRONGLY (RFC 9110 §13.1.1): a weak validator (W/"9") can never satisfy it. The shared parser strips the `W/` prefix (the save routes
+    // are lenient with old tabs), so these new routes refuse it here, with the same answer as any other malformed If-Match, before the parser sees it.
+    if (/^\s*w\//i.test(req.get('if-match') ?? '')) return void sendVersionRevisionInvalid(req, res, kind), null
     const rev = readBaseRevision({ get: (name: string) => req.get(name), body: null })
     if (rev.invalid) return void sendVersionRevisionInvalid(req, res, kind), null
     if (rev.base == null) return void sendVersionError(req, res, 428, 'revision_required'), null

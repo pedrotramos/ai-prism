@@ -9,7 +9,7 @@ async function withApp(fn: (url: string, calls: unknown[][]) => Promise<void>) {
   const calls: unknown[][] = []
   const app = express()
   app.use(express.json())
-  const write = async (...args: unknown[]) => (calls.push(args), { ok: true, versionNo: 2, revision: 10, created: true })
+  const write = async (...args: unknown[]) => (calls.push(args), { ok: true as const, versionNo: 2, revision: 10, created: true })
   registerArtifactVersionRoutes(app, {
     auth: (req: Request, _res: Response, next: NextFunction) => (Object.assign(req, { email: 'qa@example.com', token: 'qa-token' }), next()),
     ensureReady: async () => {},
