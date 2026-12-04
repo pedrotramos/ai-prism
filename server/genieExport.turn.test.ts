@@ -23,6 +23,7 @@ env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
+env.GENIE_FULL_EXPORT = 'on' // the feature is off unless exactly `on`; the tests that exercise it say so
 env.LOCAL_PGVECTOR = '1'
 env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
@@ -154,6 +155,29 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
     assert.deepEqual(call.exportRefs, { deepLink: REFS.deepLink, items: [{ item: 0, columns: ['a'], inlineRows: 5000, truncated: true }] })
     const other = await fetch(`${base}/api/sessions/${sid}/messages`, as(`gx-b-${RUN}@test.invalid`))
     assert.ok(!(await other.text()).includes('exportRefs'))
+  })
+
+  test('D31: the messages payload offers the export (exportRefs) only when GENIE_FULL_EXPORT is exactly on; off, unset and garbage hide it, so the client shows no affordance', async () => {
+    const first = await chat(USER, { prompt: `Responda OK (${RUN} switch)` })
+    const sid = String(first.events.find((e: Loose) => e.type === 'meta').sessionId)
+    await chat(USER, { prompt: `[fake:tool] consulte ${RUN} switch`, sessionId: sid, enabledTools: [GENIE_REF] })
+    const exportRefsSeen = async () => {
+      const text = await (await fetch(`${base}/api/sessions/${sid}/messages`, as(USER))).text()
+      return (JSON.parse(text).messages as Loose[]).flatMap((m) => m.tool_calls || []).some((t: Loose) => t.exportRefs)
+    }
+    const saved = env.GENIE_FULL_EXPORT
+    try {
+      assert.equal(await exportRefsSeen(), true, 'on')
+      for (const value of ['off', '', 'true', '1', 'garbage', undefined]) {
+        if (value === undefined) delete env.GENIE_FULL_EXPORT
+        else env.GENIE_FULL_EXPORT = value
+        assert.equal(await exportRefsSeen(), false, `${JSON.stringify(value)} hides it`)
+      }
+      env.GENIE_FULL_EXPORT = ' ON '
+      assert.equal(await exportRefsSeen(), true, 'back on')
+    } finally {
+      env.GENIE_FULL_EXPORT = saved
+    }
   })
 
   test('the REAL Genie One tool captures the refs from the final structuredContent (query items, deep link) and probes each item with limit 1', async () => {

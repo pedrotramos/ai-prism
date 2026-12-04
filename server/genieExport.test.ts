@@ -143,6 +143,7 @@ interface World {
   audits: Loose[]
   storageUrl: string
   wsUrl: string
+  env: Record<string, string | undefined>
 }
 
 const header = 'a,n,b\n'
@@ -251,11 +252,13 @@ async function world(opts: { loadCall?: Loose; env?: Record<string, string | und
   await new Promise<void>((r) => wsServer.listen(0, '127.0.0.1', r))
 
   const audits: Loose[] = []
+  // the feature is OFF unless GENIE_FULL_EXPORT is exactly `on`: every world that exercises it says so explicitly
+  const env: Record<string, string | undefined> = { GENIE_FULL_EXPORT: 'on', DATABRICKS_HOST: `http://127.0.0.1:${(wsServer.address() as AddressInfo).port}`, SQL_WAREHOUSE_ID: 'wh-1', ...(opts.env || {}) }
   const app = express()
   registerGenieExportRoutes(app, {
     auth: fakeAuth,
     loadCall: opts.loadCall ?? (async (email: string) => (email === STRANGER ? null : { refs: REFS })),
-    env: { DATABRICKS_HOST: `http://127.0.0.1:${(wsServer.address() as AddressInfo).port}`, SQL_WAREHOUSE_ID: 'wh-1', ...(opts.env || {}) },
+    env,
     allowInsecureLinks: opts.allowInsecureLinks ?? true,
     audit: (e: Loose) => audits.push(e),
     pollMs: 10,
@@ -270,7 +273,7 @@ async function world(opts: { loadCall?: Loose; env?: Record<string, string | und
     fetch(base + path, { method, signal, headers: { 'x-test-email': email, 'x-forwarded-access-token': TOKENS[email]!, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   const closeAll = (s: http.Server) => new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()) })
   return {
-    base, ws, storage, call, audits, storageUrl, wsUrl: `http://127.0.0.1:${(wsServer.address() as AddressInfo).port}`,
+    base, ws, storage, call, audits, storageUrl, env, wsUrl: `http://127.0.0.1:${(wsServer.address() as AddressInfo).port}`,
     close: async () => {
       await closeAll(server); await closeAll(wsServer); await closeAll(storageServer)
       // every world is checked on the way out: the app never executed with a token that is not a restricted one (I1)
@@ -646,13 +649,56 @@ test('a non-https link is refused in production mode (allowInsecureLinks off): 5
   }
 })
 
-test('GENIE_FULL_EXPORT=off is the kill switch: 404 on the start route', async () => {
-  const w = await world({ env: { GENIE_FULL_EXPORT: 'off' } })
+// D31: the export ships OFF. It is on only when GENIE_FULL_EXPORT is exactly `on` (trimmed, any case); unset, empty or anything else is off, and an
+// off feature answers 404 as if it did not exist, on all four routes. The operator turns it on after the P1b check (docs/operations.md §6.20).
+test('GENIE_FULL_EXPORT: only `on` (trimmed, any case) enables the export; unset, empty, off and any other value answer 404 on every route and touch nothing', async () => {
+  const cases: [string, string | undefined, boolean][] = [
+    ['on', 'on', true], ['ON', 'ON', true], ['On', 'On', true], ['padded', '  on\t', true],
+    ['unset', undefined, false], ['empty', '', false], ['blank', '   ', false], ['off', 'off', false], ['OFF', 'OFF', false],
+    ['true', 'true', false], ['1', '1', false], ['yes', 'yes', false], ['enabled', 'enabled', false], ['onn', 'onn', false], ['o n', 'o n', false], ['on;off', 'on;off', false], ['garbage', '\u0000on', false],
+  ]
+  for (const [what, value, expectOn] of cases) {
+    const w = await world({ env: { GENIE_FULL_EXPORT: value } })
+    try {
+      const start = await w.call('POST', START, OWNER, { item: 0 })
+      if (expectOn) {
+        assert.equal(start.status, 202, what)
+        continue
+      }
+      assert.equal(start.status, 404, `${what}: the start route is absent`)
+      assert.deepEqual(await start.json(), { error: 'not_found' }, what)
+      for (const [m, path] of [['GET', '/api/full-exports/abc'], ['GET', '/api/full-exports/abc/file'], ['DELETE', '/api/full-exports/abc']] as const) {
+        assert.equal((await w.call(m, path)).status, 404, `${what}: ${m} ${path}`)
+      }
+      assert.equal(w.ws.exchanges.length + w.ws.posts.length + w.ws.authLog.length, 0, `${what}: nothing reached the workspace`)
+    } finally {
+      await w.close()
+    }
+  }
+})
+
+test('turning the feature off while an export exists: status, file and cancel answer 404 at once, and a new start is refused; turning it back on restores them', async () => {
+  const w = await world()
   try {
+    const { exportId } = await startAndWait(w)
+    w.env.GENIE_FULL_EXPORT = 'off'
+    for (const [m, path] of [['GET', `/api/full-exports/${exportId}`], ['GET', `/api/full-exports/${exportId}/file`], ['DELETE', `/api/full-exports/${exportId}`]] as const) {
+      assert.equal((await w.call(m, path)).status, 404, `${m} ${path}`)
+    }
     assert.equal((await w.call('POST', START, OWNER, { item: 0 })).status, 404)
-    assert.equal(w.ws.posts.length, 0)
+    w.env.GENIE_FULL_EXPORT = ' On '
+    assert.equal((await w.call('GET', `/api/full-exports/${exportId}`)).status, 200)
   } finally {
     await w.close()
+  }
+})
+
+test('item 4: neither app.yaml nor the bundle turns the export on; it is an explicit operator decision after P1b', async () => {
+  const fs = await import('node:fs')
+  const root = new URL('../', import.meta.url)
+  for (const f of ['app.yaml', 'databricks.yml']) {
+    const text = fs.readFileSync(new URL(f, root), 'utf8')
+    assert.doesNotMatch(text.replace(/^\s*#.*$/gm, ''), /GENIE_FULL_EXPORT/, `${f} must not set GENIE_FULL_EXPORT (comments aside)`)
   }
 })
 
