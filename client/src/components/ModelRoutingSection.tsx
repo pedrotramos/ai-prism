@@ -100,7 +100,8 @@ export default function ModelRoutingSection({ open, endpoints, onChanged }: { op
       </div>
 
       {loadFailed && (
-        <p role="alert" className="text-label text-[var(--danger)]">
+        // a status, not an alert: the tab keeps one alert for its own save errors, and a missing routing panel blocks nothing else
+        <p role="status" className="text-label text-[var(--danger)]">
           {t('models.routing.loadFailed')}
         </p>
       )}
