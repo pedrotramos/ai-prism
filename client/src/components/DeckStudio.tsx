@@ -20,6 +20,8 @@ import { usePromptImages } from '../hooks/usePromptImages.ts'
 import { tweakImagePayload } from '../lib/promptImages.ts'
 import StudioAIPanelJs from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
+import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
+import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
 import {
   SaveStatus,
   StudioConfirmDialog,
@@ -327,6 +329,9 @@ function PresentMode({ deck, template, onClose }: PresentModeProps) {
   /* data:end */
 }
 
+/** React 18 has no `inert` prop: the attribute makes a subtree unfocusable and unclickable (the lock and an older version on screen turn the edit surfaces off). */
+const inertWhen = (on: boolean): Record<string, unknown> => (on ? { inert: '' } : {})
+
 function emptySlide() {
   return { html: '<section class="slide"></section>' }
 }
@@ -406,7 +411,8 @@ interface DeckStudioProps {
 
 export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushToast, focus = false, onToggleFocus, onEditModeChange, onDeckSession, onShare, sharePending = false, closeHandleRef, models, model }: DeckStudioProps) {
   const t = useT() as TFn
-  const [deck, setDeck] = useState<Deck | null>(null)
+  // the head deck: what the studio edits and saves. The deck on screen (`deck`, below) is this, or an older version opened read-only (versioning-v4)
+  const [headDeck, setDeck] = useState<Deck | null>(null)
   const [template, setTemplate] = useState<DsTemplate | null>(null)
   const [loading, setLoading] = useState(false)
   // deck/template fetch failure (timeout, expired session…) — surfaced with a
@@ -510,13 +516,14 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
   // Couldn't save + Retry — a failure stays on screen instead of a passing toast
   const save = useSaveStatus() as SaveStatusHandle // JS hook: its shape is inferred loosely
   const deckRef = useRef<Deck | null>(null)
-  deckRef.current = deck
+  deckRef.current = headDeck // a write reads the HEAD, never a version on screen
   // optimistic concurrency (N6): the revision the working deck is based on (kept out of
   // `deck` so tracking it never triggers an autosave) and, after a 409 deck_conflict,
   // { deck: the server's current deck, open } — saves stop until the user picks a side
   const revisionRef = useRef<number | null>(null)
   const [conflict, setConflictState] = useState<ConflictState | null>(null)
   const [aiBusy, setAiBusy] = useState(false) // another AI edit holds this deck (409 deck_busy)
+  const [versionConflict, setVersionConflict] = useState(false) // a version write (save version, restore) answered 409 conflict: the existing conflict dialog, reload only
   const conflictRef = useRef<ConflictState | null>(null)
   const setConflict = (c: ConflictState | null) => {
     conflictRef.current = c
@@ -530,6 +537,43 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
     undoRef.current = u
     setUndoDelState(u)
   }
+  // reload the head from the server (after a restore, the chat's sealed version, or a conflict): a fresh revision, nothing pending
+  const reloadHeadDeck = async () => {
+    if (!deckId) return
+    const d = await getJSON<{ deck: Deck }>(`/api/decks/${deckId}`)
+    skipNextSave.current = true
+    clearTimeout(saveTimer.current)
+    setDeck(d.deck)
+    revisionRef.current = Number.isInteger(d.deck?.revision) ? (d.deck.revision as number) : null
+    setConflict(null)
+    save.reset()
+    setTweakPreview(null)
+    htmlEditPreview.current = null
+    htmlBaseline.current = d.deck
+    setActiveIndex((i) => Math.min(i, Math.max(0, (d.deck?.slides?.length || 1) - 1)))
+  }
+  // versioning-v4: the lock, the version panel and the read-only view of an older version. Writes read the revision from the same ref the autosave uses.
+  const versioning = useArtifactVersioning({
+    kind: 'deck',
+    artifactId: deckId,
+    open: !!open && !!deckId && !streamingDeck,
+    revisionRef,
+    reloadHead: reloadHeadDeck,
+    hasPendingSave: () => save.status === 'error',
+    retryPendingSave: () => save.retry(),
+    onConflict: () => setVersionConflict(true),
+    toast: (m) => pushToast?.(m),
+    localEditing: htmlEditMode || !!tweakPreview || save.status === 'saving',
+  })
+  const ro = versioning.readOnly // the lock, or an older version on screen: every edit affordance is off; navigation and Present stay
+  const viewedVersion = versioning.viewing
+  const deck: Deck | null = viewedVersion
+    ? ({ ...(headDeck || {}), title: viewedVersion.title, slides: ((viewedVersion.content as { slides?: DeckSlide[] } | null)?.slides || []) as DeckSlide[], meta: (viewedVersion.content as { meta?: unknown } | null)?.meta ?? headDeck?.meta } as Deck)
+    : headDeck
+  // a save that landed moves the head's draft flag: the panel's "Salvar versão" follows it
+  useEffect(() => {
+    if (save.status === 'saved') void versioning.refreshState()
+  }, [save.status]) // eslint-disable-line react-hooks/exhaustive-deps
   // Peak-End: "Deck ready · N slides" once a live-built deck lands
   const [completion, setCompletion] = useState<{ n: number } | null>(null)
   const wasStreaming = useRef(false)
@@ -711,9 +755,9 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
   // debounced autosave — skips the initial load so opening the studio never
   // fires a needless PATCH
   useEffect(() => {
-    if (!deck) return
+    if (!headDeck) return
     // a live-streaming deck has no persisted id yet — never PATCH it
-    if (deck.streaming || !deck.id) return
+    if (headDeck.streaming || !headDeck.id) return
     if (skipNextSave.current) {
       skipNextSave.current = false
       return
@@ -727,7 +771,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => save.run(writeLatest), 500)
     return () => clearTimeout(saveTimer.current)
-  }, [deck]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [headDeck]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the undo offer expires after 30 minutes even if the Studio stays open
   // (readDeckUndo only enforces it on load); Undo also re-checks on use
@@ -795,7 +839,10 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
       }
       // 409 deck_busy on a save (an AI edit or the chat holds the deck): the edits stay as typed, "Couldn't save · Retry", and the queue retries once after
       // the delay the server named (versioning-v2); the message is the studio's own words, not the code
-      if (e.busy) throw Object.assign(new Error(t('deckStudio.busy.title')), { busy: true, retryAfterMs: e.retryAfterMs })
+      if (e.busy) {
+        versioning.noteBusy(e) // the studio locks and the /state poll takes over after the queue's one automatic retry
+        throw Object.assign(new Error(t('deckStudio.busy.title')), { busy: true, retryAfterMs: e.retryAfterMs })
+      }
       throw e.budget ? new Error(budgetMessage(t, e.budget)) : e
     }).then((r) => {
       if (Number.isInteger(r?.deck?.revision)) revisionRef.current = r.deck.revision
@@ -1221,10 +1268,18 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
       // Render every slide full-size off-screen, extract paint-ops off the DOM,
       // and POST them; the server assembles the .pptx with pptxgenjs.
       const slidesHtml = (deck!.slides || []).map((s) => (typeof s === 'string' ? s : s?.html)) as string[] // a slide without html is passed through as before
-      const slidesOps = await extractOpsFromSlides(slidesHtml, () => buildDeckTokenStyle(template), {
-        fontMode,
-        assetMap: buildDeckAssetMap(template),
-      })
+      const buildOps = () =>
+        extractOpsFromSlides(slidesHtml, () => buildDeckTokenStyle(template), {
+          fontMode,
+          assetMap: buildDeckAssetMap(template),
+        })
+      if (viewedVersion) {
+        // an older version: the ops come off ITS slides (`deck` is the version on screen), and go to the version's own route
+        const blob = await versioning.exportViewed({ buildOps, embedFonts: fontMode === 'brand' })
+        if (blob) triggerDownload(blob)
+        return
+      }
+      const slidesOps = await buildOps()
       const res = await fetch(`/api/decks/${deck!.id}/export-html`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1319,6 +1374,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
             <textarea
               value={deck.title}
               rows={1}
+              readOnly={ro}
               // textareas size to their content (index.css field-sizing): on phones
               // a long title wraps, capped at two lines; on desktop it stays one line
               wrap={mobile ? 'soft' : 'off'}
@@ -1341,7 +1397,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
         }
         actions={
           <>
-            {isHtmlDeck && deck && !deck.streaming && !htmlEditMode && (
+            {isHtmlDeck && deck && !deck.streaming && !htmlEditMode && !ro && (
               <button
                 type="button"
                 onClick={() => setHtmlEditMode(true)}
@@ -1371,7 +1427,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
                   onClick={async () => {
                     if (await saveHtmlEdits()) leaveEditMode()
                   }}
-                  disabled={!htmlDirty || htmlSaving}
+                  disabled={!htmlDirty || htmlSaving || ro}
                   className="min-h-8 max-md:min-h-10 inline-flex items-center gap-1.5 rounded-control font-semibold text-label px-3 bg-action text-on-action hover:opacity-90 disabled:bg-disabled disabled:text-disabled-text transition-colors duration-fast"
                   title={t('deckStudio.htmlEdit.saveEditsTitle')}
                 >
@@ -1380,6 +1436,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
                 </button>
               </>
             )}
+            {isHtmlDeck && deck && !deck.streaming && !!deck.id && !htmlEditMode && <VersionsButton v={versioning} />}
             <StudioIconButton
               label={focus ? t('deckStudio.toolbar.shrink') : t('deckStudio.toolbar.expand')}
               onClick={onToggleFocus}
@@ -1441,6 +1498,9 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
           ) : null
         }
       />
+
+      <LockBanner v={versioning} />
+      <ViewingBar v={versioning} onExport={() => exportPptx('universal')} />
 
       {loadError && !loading ? (
         <div className="flex-1 grid place-items-center">
@@ -1512,11 +1572,11 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
               {deck.slides.map((s, i) => (
                 <li
                   key={i}
-                  draggable={!deck.streaming}
+                  draggable={!deck.streaming && !ro}
                   onDragStart={() => (dragFrom.current = i)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => {
-                    if (dragFrom.current != null) reorder(dragFrom.current, i)
+                    if (!ro && dragFrom.current != null) reorder(dragFrom.current, i)
                     dragFrom.current = null
                   }}
                   className={`relative shrink-0 w-32 motion-safe:animate-fade-in ${wideRail ? 'md:w-auto' : ''}`}
@@ -1563,14 +1623,14 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
               )}
               <span className="ml-auto" />
               {!deck.streaming && <SaveStatus status={save.status} error={save.error} onRetry={save.retry} dirty={htmlEditMode && htmlDirty} />}
-              <StudioIconButton label={t('deckStudio.toolbar.addSlide')} onClick={addSlide} disabled={deck.streaming}>
+              <StudioIconButton label={t('deckStudio.toolbar.addSlide')} onClick={addSlide} disabled={deck.streaming || ro}>
                 <Icon.Plus size={17} aria-hidden />
               </StudioIconButton>
-              <StudioIconButton label={t('deckStudio.toolbar.duplicate')} onClick={duplicateSlide} disabled={deck.streaming || !slide}>
+              <StudioIconButton label={t('deckStudio.toolbar.duplicate')} onClick={duplicateSlide} disabled={deck.streaming || !slide || ro}>
                 <Icon.Copy size={16} aria-hidden />
               </StudioIconButton>
               <span role="separator" aria-orientation="vertical" className="w-px h-5 bg-border mx-1 shrink-0" />
-              <StudioIconButton label={t('deckStudio.toolbar.deleteSlide')} tone="danger" onClick={deleteSlide} disabled={deck.streaming || deck.slides.length <= 1}>
+              <StudioIconButton label={t('deckStudio.toolbar.deleteSlide')} tone="danger" onClick={deleteSlide} disabled={deck.streaming || deck.slides.length <= 1 || ro}>
                 <Icon.Trash size={16} aria-hidden />
               </StudioIconButton>
             </div>
@@ -1580,7 +1640,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
             <div className="flex-1 min-h-0 flex flex-col md:flex-row">
             {/* tool rail (Edit mode only): vertical beside the canvas, a strip above it on phones */}
             {htmlEditMode && slide && (
-              <div className="shrink-0 flex justify-center md:items-start px-3 md:px-0 md:pl-3 pt-3 motion-safe:animate-fade-in">
+              <div {...inertWhen(ro)} className="shrink-0 flex justify-center md:items-start px-3 md:px-0 md:pl-3 pt-3 motion-safe:animate-fade-in">
                 <HtmlEditToolbar
                   tool={htmlTool}
                   onTool={(tName: string) => {
@@ -1608,7 +1668,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
               <div className="my-auto mx-auto w-full" /* data */ style={stageMax}>
                 {slide ? (
                   htmlEditMode ? (
-<div className="relative">
+<div {...inertWhen(ro)} className="relative">
                     <HtmlSlideEditor
                       ref={htmlEditorRef}
                       html={slideHtml(slide)}
@@ -1643,7 +1703,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
 
             {/* the shared AI panel: this slide / the selection / the whole deck,
                 with a reversible preview (Accept / Discard) */}
-            {canTweak && (
+            {canTweak && !ro && (
               <div ref={askRef} className="shrink-0 px-3 md:px-6 pb-2">
                 <div className="mx-auto w-full" /* data */ style={stageMax}>
                   <StudioAIPanel
@@ -1689,6 +1749,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
                     onChange={(e) => updateSlide(activeIndex, { notes: e.target.value })}
                     rows={1}
                     disabled={!slide || deck.streaming}
+                    readOnly={ro}
                     placeholder={t('deckStudio.field.notesPlaceholder')}
                     aria-invalid={noteBudget?.slide === activeIndex + 1 || undefined}
                     aria-describedby={noteBudget ? 'deck-studio-notes-budget' : undefined}
@@ -1706,7 +1767,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
 
           {/* DOM inspector — only in Edit mode */}
           {htmlEditMode && slide && (
-            <div className="shrink-0 md:w-72 border-t md:border-t-0 md:border-l border-border bg-raised flex flex-col min-h-0 max-h-[45vh] md:max-h-none motion-safe:animate-fade-in">
+            <div {...inertWhen(ro)} className="shrink-0 md:w-72 border-t md:border-t-0 md:border-l border-border bg-raised flex flex-col min-h-0 max-h-[45vh] md:max-h-none motion-safe:animate-fade-in">
               <HtmlSlideInspector
                 view="design"
                 html={slideHtml(slide)}
@@ -1737,6 +1798,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
               />
             </div>
           )}
+          <VersionsPanel v={versioning} />
         </div>
       )}
       {presenting && deck && <PresentMode deck={deck} template={template} onClose={() => setPresenting(false)} />}
@@ -1753,6 +1815,17 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
           body={t('deckStudio.busy.body')}
           onCancel={() => setAiBusy(false)}
           actions={[{ id: 'ok', label: t('deckStudio.busy.ok'), tone: 'primary', default: true, onClick: () => setAiBusy(false) }]}
+        />
+      )}
+
+      <VersionsDialogs v={versioning} />
+      {/* a version write (save version, restore) found the base moved: the same conflict dialog, whose only way forward is to take the server's deck */}
+      {versionConflict && (
+        <StudioConfirmDialog
+          title={t('deckStudio.conflict.title')}
+          body={t('versions.conflictBody')}
+          onCancel={() => setVersionConflict(false)}
+          actions={[{ id: 'reload', label: t('deckStudio.conflict.reload'), tone: 'primary', default: true, onClick: () => { setVersionConflict(false); void reloadHeadDeck() } }]}
         />
       )}
 

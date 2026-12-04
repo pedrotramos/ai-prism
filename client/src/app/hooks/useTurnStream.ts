@@ -5,6 +5,9 @@ import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
 import { reasoningEffortFor } from '../../lib/reasoningEffort.ts'
 import { resolveChatModel, routeEventPatch } from '../../lib/modelRouting.ts'
+import { emitArtifactPhase, emitArtifactVersion } from '../../lib/artifactEvents.ts'
+import type { ArtifactPhaseDetail, ArtifactVersionDetail } from '../../lib/artifactEvents.ts'
+import type { EditRefusal } from '../../components/studio/versionsLogic.ts'
 import type { useT } from '../../lib/i18n.tsx'
 import type { ToastsState } from '../Toasts.tsx'
 import { withNewSession } from './useSessions.ts'
@@ -35,6 +38,9 @@ type TurnEvent =
   | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
   | { type: 'title'; sessionId: Id; title: string }
   | { type: 'notice'; code?: string; message: string }
+  | ({ type: 'artifact_phase' } & ArtifactPhaseDetail)
+  | ({ type: 'artifact_version' } & ArtifactVersionDetail)
+  | ({ type: 'artifact_edit_refused' } & EditRefusal)
   | { type: 'error'; error: string }
 
 // One entry of the turn's source registry as the server streams it (server MessageSource). Only `id` is read
@@ -228,7 +234,8 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         // final registry with the display numbers of the cited ones.
         accRef.value = ev.content
         setTarget((m) => {
-          const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
+          // the stored content carries the refusal notice as text: the live element is replaced, never shown twice
+          const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, refusals: undefined, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
           return next
         })
         {
@@ -243,6 +250,22 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'title':
         onTitle?.(ev)
+        break
+      // versioning-v4: an AI edit holds an artifact (the studio of that artifact locks), its sealed version landed (it unlocks and reloads), or the edit was refused
+      // (no row, no version: a notice under the answer, once per artifact). The three turn routes share this handler, so they stay in parity.
+      case 'artifact_phase':
+        emitArtifactPhase({ artifactKind: ev.artifactKind, artifactId: ev.artifactId, phase: ev.phase, versionNo: ev.versionNo })
+        break
+      case 'artifact_version':
+        emitArtifactVersion({ artifactKind: ev.artifactKind, artifactId: ev.artifactId, versionNo: ev.versionNo, source: ev.source })
+        break
+      case 'artifact_edit_refused':
+        setTarget((m) => {
+          const have = m.refusals || []
+          if (have.some((r) => r.artifactKind === ev.artifactKind && String(r.artifactId) === String(ev.artifactId))) return m
+          const { artifactKind, artifactId, reason, phase, retryAfterMs } = ev
+          return { ...m, refusals: [...have, { artifactKind, artifactId, reason, phase, retryAfterMs }] }
+        })
         break
       case 'notice':
         // an informational line the server also persists in the answer (e.g. the image model it replaced): inline, not a failure

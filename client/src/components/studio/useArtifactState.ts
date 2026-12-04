@@ -1,0 +1,144 @@
+// versioning-v4: the studio's view of the artifact's lease and version (design-versioning.md §4.8, the V2 ruling's "studio lock" and "retry and polling").
+//
+// The lock comes from three places, one reducer (versionsLogic.reduceLock): the turn's artifact_phase / artifact_version events, a 409 busy on a write (noteBusy),
+// and /state. While locked through a busy answer or a state read, /state is polled (2 s backing off to 10 s, paused while the tab is hidden); when it reads idle the
+// studio unlocks, and either reloads the sealed version ("v5 criada pelo chat") or, if this tab holds edits that never saved, retries the save once so a stale
+// base answers with the existing conflict dialog instead of dropping them silently.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import type { MutableRefObject } from 'react'
+import { useI18n } from '../../lib/i18n.tsx'
+import { onArtifactPhase, onArtifactVersion, sameId } from '../../lib/artifactEvents.ts'
+import type { ArtifactState, VersionedKind } from '../../../../shared/artifactVersions.ts'
+import { createVersionsApi } from './versionsApi.ts'
+import type { VersionsApi } from './versionsApi.ts'
+import { UNLOCKED, isLocked, pollDelay, reduceLock, shouldPoll } from './versionsLogic.ts'
+import type { LockEvent, LockState } from './versionsLogic.ts'
+
+export interface ArtifactStateOptions {
+  kind: VersionedKind
+  artifactId: string | number | null | undefined
+  open: boolean
+  /** the revision the working copy is based on: the store the autosave reads and writes */
+  revisionRef: MutableRefObject<number | null>
+  /** the head changed on the server (someone else's sealed version): load it */
+  reloadHead: () => unknown
+  /** this tab holds an edit that failed to save (a busy refusal): after the unlock, send it again */
+  hasPendingSave: () => boolean
+  retryPendingSave: () => unknown
+  toast?: (message: string) => void
+}
+
+export function useVersionsApi(): VersionsApi {
+  const { locale } = useI18n()
+  const localeRef = useRef(locale)
+  localeRef.current = locale
+  return useMemo(() => createVersionsApi({ lang: () => localeRef.current }), [])
+}
+
+export function useArtifactState(o: ArtifactStateOptions) {
+  const { t } = useI18n()
+  const api = useVersionsApi()
+  const [lock, dispatch] = useReducer(reduceLock as (s: LockState, e: LockEvent) => LockState, UNLOCKED)
+  const [state, setState] = useState<ArtifactState | null>(null)
+  const optsRef = useRef(o)
+  optsRef.current = o
+  const lockRef = useRef(lock)
+  lockRef.current = lock
+  const idRef = useRef(o.artifactId)
+  idRef.current = o.artifactId
+  const knownVersion = useRef<number | null>(null)
+
+  const refreshState = useCallback(async (): Promise<ArtifactState | null> => {
+    const { kind, artifactId, open } = optsRef.current
+    if (!open || artifactId == null) return null
+    try {
+      const s = await api.state(kind, artifactId)
+      if (!sameId(idRef.current, artifactId)) return null // another artifact took the studio meanwhile
+      setState(s)
+      knownVersion.current = s.versionNo
+      return s
+    } catch {
+      return null
+    }
+  }, [api])
+
+  // a different artifact (or the studio closing) starts clean
+  useEffect(() => {
+    dispatch({ type: 'phase', phase: 'idle' })
+    setState(null)
+    knownVersion.current = null
+    if (o.open && o.artifactId != null) void refreshState()
+  }, [o.open, o.artifactId, o.kind]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The sealed version arrived (the turn's artifact_version, or a poll that read idle). */
+  const adoptSealed = useCallback(
+    async (s: ArtifactState | null, versionNo?: number) => {
+      const op = optsRef.current
+      const n = versionNo ?? s?.versionNo
+      const moved = s ? s.revision !== op.revisionRef.current : true
+      if (op.hasPendingSave()) {
+        // this tab holds an edit that never saved: sending it now answers with the existing conflict dialog if the base moved, or saves it if the lease ended without a write
+        await op.retryPendingSave()
+      } else if (moved) {
+        await op.reloadHead()
+        if (n != null) op.toast?.(t('versions.createdByChat', { n }))
+      }
+      await refreshState()
+    },
+    [refreshState, t],
+  )
+
+  // the turn's stream
+  useEffect(() => {
+    if (!o.open || o.artifactId == null) return undefined
+    const offPhase = onArtifactPhase((d) => {
+      if (d.artifactKind === optsRef.current.kind && sameId(d.artifactId, idRef.current)) dispatch({ type: 'phase', phase: d.phase })
+    })
+    const offVersion = onArtifactVersion((d) => {
+      if (d.artifactKind !== optsRef.current.kind || !sameId(d.artifactId, idRef.current)) return
+      dispatch({ type: 'version', versionNo: d.versionNo }) // the lease ended with the commit: no wait for idle
+      void adoptSealed(null, d.versionNo)
+    })
+    return () => {
+      offPhase()
+      offVersion()
+    }
+  }, [o.open, o.artifactId, o.kind, adoptSealed])
+
+  // the /state poll
+  const [hidden, setHidden] = useState(typeof document !== 'undefined' && document.visibilityState === 'hidden')
+  useEffect(() => {
+    const onVis = () => setHidden(document.visibilityState === 'hidden')
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [])
+  const polling = shouldPoll(lock, hidden)
+  useEffect(() => {
+    if (!polling || !o.open || o.artifactId == null) return undefined
+    let attempt = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let alive = true
+    const tick = async () => {
+      const s = await refreshState()
+      if (!alive) return
+      if (s) {
+        dispatch({ type: 'state', state: s })
+        if (s.phase === 'idle') {
+          void adoptSealed(s)
+          return
+        }
+      }
+      timer = setTimeout(tick, pollDelay(++attempt))
+    }
+    timer = setTimeout(tick, pollDelay(attempt))
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [polling, o.open, o.artifactId, refreshState, adoptSealed])
+
+  /** A write of this studio answered 409 busy: lock, and let the poll take over once the queue's one automatic retry is spent. */
+  const noteBusy = useCallback((e: { phase?: string; retryAfterMs?: number }) => dispatch({ type: 'busy', phase: e.phase, retryAfterMs: e.retryAfterMs }), [])
+
+  return { api, lock, locked: isLocked(lock), state, setState, refreshState, noteBusy }
+}

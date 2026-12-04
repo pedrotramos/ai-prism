@@ -62,6 +62,8 @@ export interface ChatMessage {
   sent_by?: string | null
   // smart routing: the router's record for this answer (the owner only; null for everyone else), see lib/modelRouting.ts
   model_route?: unknown
+  // versioning-v4: chat edits the server refused this turn (artifact_edit_refused), shown live until the stored answer replaces them
+  refusals?: import('../../components/studio/versionsLogic.ts').EditRefusal[]
 }
 
 /** A tool toggled on for a chat, e.g. `{ kind: 'genie-one' }`. */

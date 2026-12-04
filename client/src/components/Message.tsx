@@ -25,6 +25,8 @@ import { exportMessageToPdf } from '../pdfExport.ts'
 import { useT, useI18n } from '../lib/i18n.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
 import { shortMessageDate } from '../lib/date.ts'
+import RefusalNotices from './message/RefusalNotice.tsx'
+import type { EditRefusal } from './studio/versionsLogic.ts'
 import CostBadge, { fmtCost, estimateCost } from './CostBadge.tsx'
 import { routeChipOf } from '../lib/modelRouting.ts'
 
@@ -104,6 +106,8 @@ interface MessageData {
   intent_classify?: { model?: string; usage?: MessageUsage }
   // smart routing: the router's record, present for the owner only (see lib/modelRouting.ts routeChipOf)
   model_route?: unknown
+  // versioning-v4: chat edits the server refused this turn, shown live until the stored answer replaces them
+  refusals?: EditRefusal[]
   // the Unity Catalog skills this answer applied: the PINNED version (sha256 of the approved SKILL.md), persisted with the answer (SK2)
   uc_skills?: { id: number; name: string; title: string; sha256: string }[] | null
 }
@@ -618,6 +622,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
           ) : emptyRow ? (
             <NoticeCard kind="error" text={t('message.emptyAnswer')} onRetry={retry as VoidFn | undefined} />
           ) : null}
+          <RefusalNotices refusals={msg.refusals} />
         </div>
         </CitationsContext.Provider>
 
