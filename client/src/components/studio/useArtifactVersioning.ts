@@ -137,7 +137,7 @@ export function useArtifactVersioning(o: ArtifactVersioningOptions) {
       const r = await api.save(kind, artifactId, optsRef.current.revisionRef.current)
       await afterWrite(r.revision)
       const toast = writeToast('save', r)
-      if (toast) optsRef.current.toast?.(t(toast.key, toast.vars))
+      if (toast) (optsRef.current.notify ?? optsRef.current.toast)?.(t(toast.key, toast.vars))
     } catch (e) {
       refused(e)
     } finally {
@@ -161,7 +161,7 @@ export function useArtifactVersioning(o: ArtifactVersioningOptions) {
       setViewing(null)
       await optsRef.current.reloadHead() // the head with the new revision
       const toast = writeToast('restore', r, n)
-      if (toast) optsRef.current.toast?.(t(toast.key, toast.vars))
+      if (toast) (optsRef.current.notify ?? optsRef.current.toast)?.(t(toast.key, toast.vars))
     } catch (e) {
       refused(e)
     } finally {

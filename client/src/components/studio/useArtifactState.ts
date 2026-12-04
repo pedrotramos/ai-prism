@@ -25,7 +25,10 @@ export interface ArtifactStateOptions {
   /** this tab holds an edit that failed to save (a busy refusal): after the unlock, send it again */
   hasPendingSave: () => boolean
   retryPendingSave: () => unknown
+  /** an error the user should see (the shell's error notifier: it maps raw backend text behind Details) */
   toast?: (message: string) => void
+  /** good news ("v5 criada pelo chat"): an info toast, not an error one; falls back to `toast` when the shell passes none */
+  notify?: (message: string) => void
 }
 
 export function useVersionsApi(): VersionsApi {
@@ -81,7 +84,7 @@ export function useArtifactState(o: ArtifactStateOptions) {
         await op.retryPendingSave()
       } else if (moved) {
         await op.reloadHead()
-        if (n != null) op.toast?.(t('versions.createdByChat', { n }))
+        if (n != null) (op.notify ?? op.toast)?.(t('versions.createdByChat', { n }))
       }
       await refreshState()
     },

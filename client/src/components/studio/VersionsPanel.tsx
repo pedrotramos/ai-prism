@@ -146,8 +146,9 @@ export function VersionsPanel({ v }: { v: ArtifactVersioning }) {
                   <span>v{it.versionNo}</span>
                   {isHead && !v.draft && <span className="text-caption font-medium text-faint">{t('versions.current')}</span>}
                 </span>
-                <span className="block text-caption text-muted truncate">
-                  {t(`versions.source.${it.source as VersionSource}`)} · {it.createdBy} · {t(when.key, when.vars)}
+                <span className="block text-caption text-muted">{t(`versions.source.${it.source as VersionSource}`)}</span>
+                <span className="block text-caption text-faint break-words">
+                  {it.createdBy} · {t(when.key, when.vars)}
                 </span>
                 {it.review === 'incomplete' && <span className="block text-caption text-warning">{t('versions.reviewIncomplete')}</span>}
               </button>

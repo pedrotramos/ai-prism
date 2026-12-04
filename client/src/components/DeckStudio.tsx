@@ -395,6 +395,8 @@ interface DeckStudioProps {
   streamingDeck?: Deck | null
   onClose?: () => void
   pushToast?: (toast: string | { message: string; tone?: string }) => void
+  /** an info toast (good news such as "v5 saved"); pushToast is the shell's error notifier */
+  notify?: (toast: string) => void
   focus?: boolean
   onToggleFocus?: () => void
   onEditModeChange?: (editing: boolean) => void
@@ -409,7 +411,7 @@ interface DeckStudioProps {
   model?: string
 }
 
-export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushToast, focus = false, onToggleFocus, onEditModeChange, onDeckSession, onShare, sharePending = false, closeHandleRef, models, model }: DeckStudioProps) {
+export default function DeckStudio({ notify, open, deckId, streamingDeck, onClose, pushToast, focus = false, onToggleFocus, onEditModeChange, onDeckSession, onShare, sharePending = false, closeHandleRef, models, model }: DeckStudioProps) {
   const t = useT() as TFn
   // the head deck: what the studio edits and saves. The deck on screen (`deck`, below) is this, or an older version opened read-only (versioning-v4)
   const [headDeck, setDeck] = useState<Deck | null>(null)
@@ -563,6 +565,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
     retryPendingSave: () => save.retry(),
     onConflict: () => setVersionConflict(true),
     toast: (m) => pushToast?.(m),
+    notify: (m) => notify?.(m),
     localEditing: htmlEditMode || !!tweakPreview || save.status === 'saving',
   })
   const ro = versioning.readOnly // the lock, or an older version on screen: every edit affordance is off; navigation and Present stay

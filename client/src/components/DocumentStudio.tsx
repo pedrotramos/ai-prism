@@ -55,6 +55,8 @@ interface DocumentStudioProps {
   documentId?: number | string | null
   onClose?: () => void
   pushToast?: (message: string) => void
+  /** an info toast (good news such as "v5 saved"); pushToast is the shell's error notifier */
+  notify?: (message: string) => void
   models?: Array<{ id: string; in?: number; out?: number }>
   model?: string
   /** moves the chat into a project and opens its members; the button shows only when this is passed */
@@ -96,7 +98,7 @@ function TweakOverlay({ instruction }: { instruction: string }) {
   )
 }
 
-export default function DocumentStudio({ open, documentId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: DocumentStudioProps) {
+export default function DocumentStudio({ notify, open, documentId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: DocumentStudioProps) {
   const t = useT()
   // the head document: what the studio edits and saves. The document on screen (`doc`, below) is this, or an older version opened read-only (versioning-v4)
   const [headDoc, setDoc] = useState<DocDto | null | undefined>(null)
@@ -209,6 +211,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
     retryPendingSave: () => save.retry(),
     onConflict: () => setVersionConflict(true),
     toast: pushToast,
+    notify,
     localEditing: editing || !!tweakPreview || saving,
   })
   const ro = versioning.readOnly // the lock, or an older version on screen: every edit affordance is off

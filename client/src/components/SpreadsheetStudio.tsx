@@ -98,6 +98,8 @@ interface SpreadsheetStudioProps {
   spreadsheetId?: number | string | null
   onClose?: () => void
   pushToast?: (message: string) => void
+  /** an info toast (good news such as "v5 saved"); pushToast is the shell's error notifier */
+  notify?: (message: string) => void
   models?: Array<{ id: string; in?: number; out?: number }>
   model?: string
   /** moves the chat into a project and opens its members; the button shows only when this is passed */
@@ -552,7 +554,7 @@ function TweakOverlay({ instruction, scope }: { instruction: string; scope?: str
   )
 }
 
-export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: SpreadsheetStudioProps) {
+export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushToast, notify, models, model, onShare, sharePending = false, closeHandleRef }: SpreadsheetStudioProps) {
   const t = useT() as Translate
   const { locale } = useI18n()
   // the head workbook: what the studio saves. The workbook on screen (`spec`, below) is this, or an older version opened read-only (versioning-v4)
@@ -637,6 +639,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     retryPendingSave: () => save.retry(),
     onConflict: () => setVersionConflict(true),
     toast: pushToast,
+    notify,
     localEditing: !!tweakPreview || saving,
   })
   const ro = versioning.readOnly // the lock, or an older version on screen: the AI panel and its quick actions are off
