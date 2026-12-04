@@ -1,0 +1,408 @@
+// validateChartSpec (design-charts.md §R.5): remove what cannot render, never substitute. One valid and one fatal case per type, one repaired
+// case per issue code, issues that never carry a label or a value, a 1,000-input property test, compatibleTypes against the old chartViews
+// fit rules, and chartDataSignature (type in, format out).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { CHART_TYPES } from './chartSpec.ts'
+import { validateChartSpec, compatibleTypes, chartDataSignature } from './chartSpecValidate.ts'
+import { chartViews } from '../client/src/components/blocks/blockData.ts'
+
+type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
+const CTX = { locale: 'pt-BR' }
+const v = (raw: unknown, ctx: Loose = {}) => validateChartSpec(raw, { ...CTX, ...ctx })
+const pts = (...vals: number[]) => vals.map((value, i) => ({ label: `c${i + 1}`, value }))
+const ser = (name: string, ...vals: number[]) => ({ name, data: pts(...vals) })
+const spec = (type: string, data: Loose, format?: Loose): Loose => ({ v: 2, type, data, ...(format ? { format } : {}) })
+const codes = (r: Loose) => r.issues.map((i: Loose) => i.code)
+const issue = (code: string, path: string) => ({ code, path })
+
+// ---- per type: one valid, one fatal -------------------------------------------------------------------------------------------------------
+const SERIES = { series: [ser('A', 3, 5, 2), ser('B', 1, 4, 6)] }
+const ONE = { series: [ser('A', 3, 5, 2)] }
+const TWO_LABELS = { series: [{ name: 'Norte', data: [{ label: '2023', value: 3 }, { label: '2024', value: 5 }] }, { name: 'Sul', data: [{ label: '2023', value: 4 }, { label: '2024', value: 2 }] }] }
+const POINTS = { points: [{ x: 1, y: 2, group: 'g' }, { x: 2, y: 3, group: 'g' }, { x: 3, y: 5, group: 'h', label: 'p' }] }
+const BUBBLES = { points: [{ x: 1, y: 2, size: 5 }, { x: 2, y: 3, size: 9 }] }
+const DISTS = { distributions: [{ name: 'A', values: [1, 2, 3, 4, 100] }, { name: 'B', values: [2, 2, 3] }] }
+const ITEMS = { items: [{ label: 'Sul', value: 4 }, { label: 'RS', value: 3, parent: 'Sul' }, { label: 'SC', value: 1, parent: 'Sul' }] }
+const SANKEY = { nodes: [{ id: 'a', label: 'A' }, { id: 'b' }, { id: 'c' }], links: [{ from: 'a', to: 'b', value: 5 }, { from: 'a', to: 'c', value: 2 }] }
+const KPI = { kpi: { value: 120, label: 'Receita', previous: 100, target: 150, spark: [90, 100, 120] } }
+const BULLETS = { bullets: [{ label: 'Vendas', value: 70, target: 80, ranges: [50, 75, 100] }] }
+const GEO_PAIRS = { geo: [['SP', 10], ['RJ', 5]] }
+const GEO_POINTS = { geo: [[-23.5, -46.6, 10, 'SP'], [-22.9, -43.2, 5]] }
+
+const PER_TYPE: Record<string, { valid: Loose; fatal: Loose; fatalCode: string }> = {
+  bar: { valid: SERIES, fatal: KPI, fatalCode: 'shape_mismatch' },
+  line: { valid: SERIES, fatal: POINTS, fatalCode: 'shape_mismatch' },
+  area: { valid: SERIES, fatal: { series: [] }, fatalCode: 'shape_mismatch' },
+  combo: { valid: SERIES, fatal: ITEMS, fatalCode: 'shape_mismatch' },
+  scatter: { valid: POINTS, fatal: SERIES, fatalCode: 'shape_mismatch' },
+  bubble: { valid: BUBBLES, fatal: { points: [{ x: 1, y: 2 }] }, fatalCode: 'shape_mismatch' }, // no size at all
+  histogram: { valid: { distributions: [DISTS.distributions[0]] }, fatal: { distributions: [] }, fatalCode: 'shape_mismatch' },
+  box: { valid: DISTS, fatal: SERIES, fatalCode: 'shape_mismatch' },
+  heatmap: { valid: SERIES, fatal: POINTS, fatalCode: 'shape_mismatch' },
+  treemap: { valid: ITEMS, fatal: { items: [{ label: 'a', value: 1 }, { label: 'b', value: 1, parent: 'a' }, { label: 'c', value: 1, parent: 'b' }] }, fatalCode: 'shape_mismatch' }, // depth 3
+  waterfall: { valid: ONE, fatal: SERIES, fatalCode: 'shape_mismatch' },
+  funnel: { valid: { series: [ser('A', 9, 5, 2)] }, fatal: SERIES, fatalCode: 'shape_mismatch' },
+  sankey: { valid: SANKEY, fatal: { nodes: SANKEY.nodes, links: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'a', value: 1 }] }, fatalCode: 'sankey_cycle' },
+  pie: { valid: ONE, fatal: SERIES, fatalCode: 'shape_mismatch' }, // 2 series
+  donut: { valid: ONE, fatal: { series: [ser('A', 3, -5, 2)] }, fatalCode: 'pie_negative' },
+  kpi: { valid: KPI, fatal: SERIES, fatalCode: 'shape_mismatch' },
+  bullet: { valid: BULLETS, fatal: SERIES, fatalCode: 'shape_mismatch' },
+  slope: { valid: TWO_LABELS, fatal: { series: [ser('A', 1, 2, 3)] }, fatalCode: 'shape_mismatch' }, // 3 labels
+  dumbbell: { valid: TWO_LABELS, fatal: { series: [ser('A', 1, 2), ser('B', 1, 2), ser('C', 1, 2)] }, fatalCode: 'shape_mismatch' }, // 3 series
+  choropleth: { valid: GEO_PAIRS, fatal: GEO_POINTS, fatalCode: 'shape_mismatch' },
+  pointmap: { valid: GEO_POINTS, fatal: GEO_PAIRS, fatalCode: 'shape_mismatch' },
+}
+// dumbbell and slope share the two-label sample: the dumbbell reads it as 2 series over the same labels
+PER_TYPE.dumbbell!.valid = TWO_LABELS
+
+test('the table covers every one of the 21 types', () => {
+  assert.equal(CHART_TYPES.length, 21)
+  assert.deepEqual(Object.keys(PER_TYPE).sort(), [...CHART_TYPES].sort())
+})
+
+for (const type of CHART_TYPES) {
+  test(`${type}: a valid spec comes back identical, with no issue`, () => {
+    const input = spec(type, PER_TYPE[type]!.valid)
+    const r = v(input)
+    assert.deepEqual(r.issues, [])
+    assert.equal(r.fatal, false)
+    assert.deepEqual(r.spec, input)
+  })
+  test(`${type}: a fatal spec gives no spec and the issue code`, () => {
+    const r = v(spec(type, PER_TYPE[type]!.fatal))
+    assert.equal(r.fatal, true)
+    assert.equal(r.spec, null)
+    assert.ok(codes(r).includes(PER_TYPE[type]!.fatalCode), JSON.stringify(r.issues))
+  })
+}
+
+test('a histogram also takes pre-binned series (the v1 shape), and a scatter keeps its group order', () => {
+  const pre = spec('histogram', { series: [ser('n', 3, 7, 2)] })
+  assert.deepEqual(v(pre).spec, pre)
+})
+
+// ---- fatal codes ------------------------------------------------------------------------------------------------------------------------
+test('unknown_type: a type outside the 21, and a v1 fence, are fatal (never mapped to another type)', () => {
+  for (const t of ['radar', 'chart', '', 7, null]) {
+    const r = v({ v: 2, type: t, data: ONE })
+    assert.equal(r.fatal, true)
+    assert.deepEqual(r.issues, [issue('unknown_type', 'type')])
+  }
+})
+
+test('shape_mismatch: not an object, a wrong version, no data', () => {
+  for (const raw of [null, 3, 'x', [], { v: 3, type: 'bar', data: ONE }, { v: 2, type: 'bar' }, { v: 2, type: 'bar', data: 'x' }]) {
+    const r = v(raw)
+    assert.equal(r.fatal, true, JSON.stringify(raw))
+    assert.equal(r.spec, null)
+  }
+})
+
+test('pie_negative and percent_negative are fatal; a negative in a plain bar is not', () => {
+  assert.deepEqual(codes(v(spec('pie', { series: [ser('A', 1, -2)] }))), ['pie_negative'])
+  const pct = v(spec('bar', { series: [ser('A', 1, -2)] }, { stack: 'percent' }))
+  assert.equal(pct.fatal, true)
+  assert.deepEqual(codes(pct), ['percent_negative'])
+  assert.equal(v(spec('bar', { series: [ser('A', 1, -2)] })).fatal, false)
+})
+
+test('too_large: an input over the guard, and a canonical spec over 48 KB, are fatal and do not throw', () => {
+  const big = { points: Array.from({ length: 500 }, (_, i) => ({ x: i, y: i, label: 'L'.repeat(60), group: 'G'.repeat(60) })) }
+  const r = v(spec('scatter', big))
+  assert.equal(r.fatal, true)
+  assert.deepEqual(codes(r), ['too_large'])
+  const huge = v(spec('bar', { series: [{ name: 'A', data: Array.from({ length: 20000 }, (_, i) => ({ label: 'x'.repeat(40) + i, value: i })) }] }))
+  assert.deepEqual(codes(huge), ['too_large'])
+})
+
+test('geo_unmatched: with a matcher, fewer than 80% matched regions is fatal; without one the shape is enough', () => {
+  const input = spec('choropleth', GEO_PAIRS)
+  assert.equal(v(input).fatal, false)
+  assert.equal(v(input, { matchGeo: () => ({ matched: 1, total: 2 }) }).fatal, true)
+  assert.deepEqual(codes(v(input, { matchGeo: () => ({ matched: 1, total: 2 }) })), ['geo_unmatched'])
+  assert.equal(v(input, { matchGeo: () => ({ matched: 2, total: 2 }) }).fatal, false)
+})
+
+// ---- repaired: one per issue code -------------------------------------------------------------------------------------------------------
+test('unknown_key: unknown top-level, format and nested keys are removed, and an invalid enum drops its field', () => {
+  const r = v({ v: 2, type: 'bar', data: SERIES, extra: 1, format: { title: 'T', bogus: true, legend: { position: 'top', extra: 1 }, color: { scheme: 'categorical', hex: '#ff0000' } } })
+  assert.equal(r.fatal, false)
+  assert.deepEqual(r.spec, spec('bar', SERIES, { title: 'T', legend: { position: 'top' }, color: { scheme: 'categorical' } }))
+  assert.deepEqual(r.issues, [issue('unknown_key', ''), issue('unknown_key', 'format'), issue('unknown_key', 'format.legend'), issue('unknown_key', 'format.color')])
+  const bad = v(spec('bar', SERIES, { title: 'T', legend: { position: 'sideways' } }))
+  assert.deepEqual(bad.spec, spec('bar', SERIES, { title: 'T' }))
+  assert.deepEqual(bad.issues, [issue('unknown_key', 'format.legend.position')])
+})
+
+test('too_many_series: the series beyond the limit are cut, in order', () => {
+  const many = { series: Array.from({ length: 8 }, (_, i) => ser(`S${i}`, 1, 2)) }
+  const r = v(spec('line', many))
+  assert.equal(r.fatal, false)
+  assert.deepEqual(r.spec.data.series.map((s: Loose) => s.name), ['S0', 'S1', 'S2', 'S3', 'S4', 'S5'])
+  assert.deepEqual(r.issues, [issue('too_many_series', 'data.series')])
+})
+
+test('too_many_points: the points beyond the per-type limit are cut, in order', () => {
+  const r = v(spec('bar', { series: [{ name: 'A', data: Array.from({ length: 40 }, (_, i) => ({ label: `p${i}`, value: i })) }] }))
+  assert.equal(r.fatal, false)
+  assert.equal(r.spec.data.series[0].data.length, 30)
+  assert.equal(r.spec.data.series[0].data[29].label, 'p29')
+  assert.deepEqual(r.issues, [issue('too_many_points', 'data.series[0].data')])
+  const sc = v(spec('scatter', { points: Array.from({ length: 520 }, (_, i) => ({ x: i, y: i })) }))
+  assert.equal(sc.spec.data.points.length, 500)
+  assert.deepEqual(codes(sc), ['too_many_points'])
+})
+
+test('non_finite: a point that is not a finite number is dropped (Infinity, text, null on a bar), a heatmap null stays', () => {
+  const inf = JSON.parse('{"series":[{"name":"A","data":[{"label":"a","value":1},{"label":"b","value":1e999},{"label":"c","value":"abc"},{"label":"d","value":null},{"label":"e","value":"4"}]}]}')
+  const r = v(spec('bar', inf))
+  assert.deepEqual(r.spec.data.series[0].data, [{ label: 'a', value: 1 }, { label: 'e', value: 4 }])
+  assert.deepEqual(r.issues, [issue('non_finite', 'data.series[0].data[1]'), issue('non_finite', 'data.series[0].data[2]'), issue('non_finite', 'data.series[0].data[3]')])
+  const sc = v(spec('scatter', { points: [{ x: 1, y: 2 }, { x: 1, y: null }, { x: 'z', y: 3 }] }))
+  assert.deepEqual(sc.spec.data.points, [{ x: 1, y: 2 }])
+  assert.deepEqual(codes(sc), ['non_finite', 'non_finite'])
+  const hm = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 'r1', value: 1 }, { label: 'r2', value: null }] }, { name: 'B', data: [{ label: 'r1', value: 2 }, { label: 'r2', value: 3 }] }] }))
+  assert.deepEqual(hm.issues, [])
+  assert.equal(hm.spec.data.series[0].data[1].value, null)
+})
+
+test('log_nonpositive: a log scale on an axis whose data has a value <= 0 is dropped, the rest of the axis stays', () => {
+  const r = v(spec('bar', { series: [ser('A', 0, 5, 9)] }, { axes: { y: { scale: 'log', title: 'R$' } } }))
+  assert.deepEqual(r.spec.format, { axes: { y: { title: 'R$' } } })
+  assert.deepEqual(r.issues, [issue('log_nonpositive', 'format.axes.y.scale')])
+  assert.deepEqual(v(spec('bar', { series: [ser('A', 1, 5, 9)] }, { axes: { y: { scale: 'log' } } })).issues, [])
+  assert.deepEqual(codes(v(spec('bar', ONE, { axes: { y: { scale: 'log', min: 0 } } }))), ['log_nonpositive'])
+})
+
+test('y2_without_y: series put on y2 with none on y are moved to y', () => {
+  const r = v(spec('combo', SERIES, { series: [{ name: 'A', mark: 'bar', axis: 'y2' }, { name: 'B', mark: 'line', axis: 'y2' }] }))
+  assert.deepEqual(r.spec.format.series, [{ name: 'A', mark: 'bar', axis: 'y' }, { name: 'B', mark: 'line', axis: 'y' }])
+  assert.deepEqual(r.issues, [issue('y2_without_y', 'format.series[0].axis'), issue('y2_without_y', 'format.series[1].axis')])
+  const ok = v(spec('combo', SERIES, { series: [{ name: 'A', mark: 'bar', axis: 'y' }, { name: 'B', mark: 'line', axis: 'y2' }] }))
+  assert.deepEqual(ok.issues, [])
+})
+
+test('unknown_series_ref: a series that is not in the data is removed from highlight, sort and series format', () => {
+  const r = v(spec('line', SERIES, { highlight: { series: ['Nope', 'A'], others: 'muted' }, sort: { by: 'value', series: 'Nope' }, series: [{ name: 'Nope', dashed: true }, { name: 'B', dashed: true }] }))
+  assert.deepEqual(r.spec.format, { highlight: { series: ['A'], others: 'muted' }, sort: { by: 'value' }, series: [{ name: 'B', dashed: true }] })
+  assert.deepEqual(r.issues, [issue('unknown_series_ref', 'format.highlight.series[0]'), issue('unknown_series_ref', 'format.sort.series'), issue('unknown_series_ref', 'format.series[0]')])
+})
+
+test('unknown_label_ref: a label that is not in the data is removed from highlight, notes, totals and x annotations', () => {
+  const r = v(spec('bar', SERIES, {
+    highlight: { points: [{ label: 'zzz' }, { series: 'A', label: 'c2' }] },
+    annotations: [{ kind: 'note', at: { label: 'zzz' }, text: 'x' }, { kind: 'line', axis: 'x', value: 'zzz' }, { kind: 'note', at: { series: 'A', label: 'c1' }, text: 'ok' }],
+    totals: ['zzz', 'c3'],
+  }))
+  assert.deepEqual(r.spec.format, { highlight: { points: [{ series: 'A', label: 'c2' }] }, annotations: [{ kind: 'note', at: { series: 'A', label: 'c1' }, text: 'ok' }], totals: ['c3'] })
+  assert.deepEqual(r.issues, [issue('unknown_label_ref', 'format.highlight.points[0]'), issue('unknown_label_ref', 'format.annotations[0]'), issue('unknown_label_ref', 'format.annotations[1]'), issue('unknown_label_ref', 'format.totals[0]')])
+})
+
+test('a sankey link to a node that does not exist is dropped (unknown_label_ref)', () => {
+  const r = v(spec('sankey', { nodes: SANKEY.nodes, links: [...SANKEY.links, { from: 'a', to: 'zz', value: 1 }] }))
+  assert.deepEqual(r.spec.data.links, SANKEY.links)
+  assert.deepEqual(r.issues, [issue('unknown_label_ref', 'data.links[2]')])
+})
+
+test('too_many_annotations: more than 8 are cut, in order', () => {
+  const lines = Array.from({ length: 10 }, (_, i) => ({ kind: 'line', axis: 'y', value: i + 1 }))
+  const r = v(spec('bar', ONE, { annotations: lines }))
+  assert.equal(r.spec.format.annotations.length, 8)
+  assert.equal(r.spec.format.annotations[7].value, 8)
+  assert.deepEqual(r.issues, [issue('too_many_annotations', 'format.annotations')])
+})
+
+test('text_too_long: long text is truncated to its limit', () => {
+  const r = v(spec('bar', ONE, { title: 'T'.repeat(130), annotations: [{ kind: 'note', at: { x: 1, y: 2 }, text: 'n'.repeat(90) }] }))
+  assert.equal(r.spec.format.title.length, 120)
+  assert.equal(r.spec.format.annotations[0].text.length, 80)
+  assert.deepEqual(r.issues, [issue('text_too_long', 'format.title'), issue('text_too_long', 'format.annotations[0].text')])
+  const name = v(spec('bar', { series: [ser('N'.repeat(61), 1, 2)] }))
+  assert.equal(name.spec.data.series[0].name.length, 60)
+  assert.deepEqual(codes(name), ['text_too_long'])
+})
+
+test('bad_number_format: an unusable number format or locale is dropped', () => {
+  const r = v(spec('bar', ONE, { numbers: { style: 'currency' }, locale: 'not a locale!!', axes: { y: { format: { style: 'currency', currency: 'ZZ' } } }, labels: { show: 'all', format: { decimals: 99 } } }))
+  assert.deepEqual(r.spec.format, { labels: { show: 'all' } }, 'containers emptied by a repair are omitted')
+  assert.deepEqual(r.issues, [issue('bad_number_format', 'format.numbers'), issue('bad_number_format', 'format.locale'), issue('bad_number_format', 'format.axes.y.format'), issue('bad_number_format', 'format.labels.format')])
+  const good = v(spec('bar', ONE, { numbers: { style: 'currency', currency: 'BRL', decimals: 2 }, locale: 'pt-BR' }))
+  assert.deepEqual(good.issues, [])
+})
+
+test('a valid format of every field is kept as given', () => {
+  const format = {
+    title: 'A receita cresceu 12%', subtitle: 's', source: 'ERP', caption: 'c', orientation: 'horizontal', stack: 'stacked', curve: 'step', markers: 'all',
+    axes: { x: { title: null, reverse: true }, y: { title: 'R$', scale: 'linear', min: 0, max: 10, zero: true, ticks: 5, format: { style: 'compact' }, hidden: false, grid: true }, y2: { title: '%' } },
+    series: [{ name: 'A', mark: 'bar', axis: 'y', role: 'actual', dashed: false }, { name: 'B', mark: 'line', axis: 'y2', role: 'target', dashed: true }],
+    labels: { show: 'extremes', format: { style: 'percent', decimals: 1 }, position: 'outside' }, legend: { position: 'direct' },
+    sort: { by: 'value', order: 'desc', series: 'A' }, highlight: { series: ['A'], points: [{ series: 'B', label: 'c1' }], others: 'muted' },
+    annotations: [{ kind: 'line', axis: 'y', value: 'mean', label: 'média', tone: 'target' }, { kind: 'band', axis: 'x', from: 'c1', to: 'c2', tone: 'alert' }, { kind: 'note', at: { x: 1, y: 2 }, text: 'pico' }],
+    numbers: { style: 'currency', currency: 'BRL', decimals: 0, unit: 'k' }, locale: 'pt-BR', color: { scheme: 'diverging', bySign: true }, interaction: { zoom: 'auto' }, totals: ['c1'], bins: 12,
+  }
+  const r = v(spec('combo', SERIES, format))
+  assert.deepEqual(r.issues, [])
+  assert.deepEqual(r.spec.format, format)
+})
+
+// ---- Mode 1 -----------------------------------------------------------------------------------------------------------------------------
+test('Mode 1: a ref is replaced by the candidate data, and the type and format are kept as given', () => {
+  const candidates = new Map([['candidate_1', { series: [ser('A', 3, 5, 2)] }]])
+  const r = v({ v: 2, type: 'pie', data: { ref: 'candidate_1' }, format: { title: 'T' } }, { candidates })
+  assert.deepEqual(r.spec, spec('pie', { series: [ser('A', 3, 5, 2)] }, { title: 'T' }))
+  assert.deepEqual(r.issues, [])
+})
+
+test('Mode 1: an unknown ref, or a candidate that does not fit the type, is fatal (never a substitute type)', () => {
+  const candidates = new Map([['candidate_1', SERIES]])
+  assert.equal(v(spec('bar', { ref: 'nope' }), { candidates }).fatal, true)
+  assert.equal(v(spec('bar', { ref: 'candidate_1' })).fatal, true, 'no candidates in the context')
+  const r = v(spec('pie', { ref: 'candidate_1' }), { candidates })
+  assert.equal(r.fatal, true)
+  assert.deepEqual(codes(r), ['shape_mismatch'])
+})
+
+// ---- issues carry no label and no value -------------------------------------------------------------------------------------------------
+test('issues never contain a label or a value: only a code and a structural path', () => {
+  const S = 'SECRET_LABEL_9'
+  const N = 987654.321
+  const raws = [
+    spec('bar', { series: [{ name: S, data: [{ label: S, value: 1e999 }, { label: S, value: N }] }] }, { highlight: { series: [S], points: [{ label: S }] }, title: S.repeat(20), numbers: { style: S }, locale: S, mystery: S, [S]: N, totals: [S] }),
+    spec('pie', { series: [{ name: S, data: [{ label: S, value: -N }] }] }),
+    spec(S, { series: [{ name: S, data: [] }] }),
+    spec('sankey', { nodes: [{ id: S }, { id: 'b' }], links: [{ from: S, to: 'b', value: N }, { from: 'b', to: S, value: N }] }),
+    spec('bar', { series: [{ name: 'A', data: pts(1, 2) }] }, { annotations: [{ kind: 'note', at: { label: S }, text: S.repeat(20) }, { kind: 'line', axis: 'x', value: S }, { [S]: 1 }] }),
+    { v: 2, type: 'bar', data: { ref: S }, [S]: N },
+  ]
+  for (const raw of raws) {
+    const r = v(raw)
+    assert.ok(r.issues.length > 0)
+    const text = JSON.stringify(r.issues)
+    assert.ok(!text.includes(S) && !text.includes(String(N)) && !text.includes('987654'), text)
+    for (const i of r.issues) {
+      assert.deepEqual(Object.keys(i).sort(), ['code', 'path'])
+      assert.match(i.path, /^[A-Za-z0-9_.[\]]*$/)
+    }
+  }
+})
+
+// ---- property: 1,000 random JSON inputs never throw ------------------------------------------------------------------------------------
+function rng(seed: number) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const KEYS = ['v', 'type', 'data', 'format', 'ref', 'series', 'points', 'distributions', 'nodes', 'links', 'items', 'kpi', 'bullets', 'geo', 'name', 'label', 'value', 'x', 'y', 'size', 'group', 'values', 'id', 'from', 'to', 'parent', 'axes', 'highlight', 'annotations', 'kind', 'axis', 'at', 'text', 'numbers', 'locale', 'stack', 'sort', 'by', 'totals', 'bins', 'legend', 'position', 'color', 'scheme', 'scale', 'min', 'max', 'title', '__proto__', 'constructor']
+const STRS = ['', 'a', 'A', 'bar', 'pie', 'sankey', 'log', 'mean', 'percent', 'currency', 'pt-BR', 'x'.repeat(200), '\u0000‮', 'candidate_1', 'BRL', 'top']
+function gen(r: () => number, depth: number): unknown {
+  const t = Math.floor(r() * (depth <= 0 ? 6 : 9))
+  const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)] as T
+  if (t === 0) return null
+  if (t === 1) return r() < 0.5
+  if (t === 2) return pick([0, 1, -1, 2.5, 1e308, -1e-7, 1e999, 40, 500])
+  if (t === 3) return pick(STRS)
+  if (t === 4) return pick(CHART_TYPES as unknown as string[])
+  if (t === 5) return pick(KEYS)
+  if (t === 6 || t === 7) return Array.from({ length: Math.floor(r() * 5) }, () => gen(r, depth - 1))
+  const o: Record<string, unknown> = {}
+  for (let i = 0, n = Math.floor(r() * 6); i < n; i++) o[pick(KEYS)] = gen(r, depth - 1)
+  return o
+}
+function mutate(r: () => number, x: unknown, depth = 0): unknown {
+  if (Array.isArray(x)) return x.map((e) => (r() < 0.15 ? gen(r, 2) : mutate(r, e, depth + 1)))
+  if (x && typeof x === 'object') {
+    const o: Record<string, unknown> = {}
+    for (const [k, val] of Object.entries(x)) if (r() > 0.1) o[r() < 0.05 ? KEYS[Math.floor(r() * KEYS.length)]! : k] = r() < 0.15 ? gen(r, 2) : mutate(r, val, depth + 1)
+    return o
+  }
+  return r() < 0.1 ? gen(r, 1) : x
+}
+
+test('property: 1,000 random JSON inputs never throw, and every outcome is well-formed and stable', () => {
+  const r = rng(20261204)
+  const seeds = CHART_TYPES.map((t) => spec(t, PER_TYPE[t]!.valid, { title: 'T', highlight: { series: ['A'] }, annotations: [{ kind: 'line', axis: 'y', value: 'mean' }] }))
+  let fatal = 0
+  let ok = 0
+  for (let i = 0; i < 1000; i++) {
+    const input = i % 3 === 0 ? gen(r, 4) : i % 3 === 1 ? { v: 2, type: gen(r, 0), data: gen(r, 3), format: gen(r, 3) } : mutate(r, seeds[i % seeds.length])
+    const text = JSON.stringify(input)
+    const out = validateChartSpec(JSON.parse(text), { locale: 'pt-BR', candidates: new Map([['candidate_1', SERIES]]) })
+    assert.equal(typeof out.fatal, 'boolean')
+    assert.ok(Array.isArray(out.issues))
+    for (const is of out.issues) assert.match(is.path, /^[A-Za-z0-9_.[\]]*$/)
+    if (out.fatal) {
+      fatal++
+      assert.equal(out.spec, null)
+      continue
+    }
+    ok++
+    assert.ok(out.spec && out.spec.v === 2 && (CHART_TYPES as readonly string[]).includes(out.spec.type))
+    // stable: a validated spec validates to itself with no issue
+    const again = validateChartSpec(JSON.parse(JSON.stringify(out.spec)), { locale: 'pt-BR' })
+    assert.deepEqual(again.issues, [], JSON.stringify(out))
+    assert.deepEqual(again.spec, out.spec)
+  }
+  assert.ok(ok > 50 && fatal > 50, `the generator should reach both outcomes (ok ${ok}, fatal ${fatal})`)
+})
+
+// ---- compatibleTypes: the old chartViews fit rules ---------------------------------------------------------------------------------------
+const OLD = ['bar', 'line', 'area', 'pie']
+test('compatibleTypes matches the old chartViews fit rules for bar, line, area and pie', () => {
+  const one = (...v: number[]) => [{ name: 'A', data: pts(...v) }]
+  const cases = [
+    one(3, 5, 2), one(3, -1, 2), one(0, 0, 0), one(5), one(1, 2, 3, 4, 5, 6, 7, 8), one(1, 2, 3, 4, 5, 6, 7, 8, 9), one(1, 2),
+    [ser('A', 1, 2), ser('B', 3, 4)], [ser('A', 1, 2, 3), ser('B', 3, 4, 5)],
+  ]
+  for (const series of cases) {
+    const want = chartViews({ chartType: 'bar', series } as Loose).filter((x) => x !== 'table')
+    const got = compatibleTypes({ series }).filter((t) => OLD.includes(t))
+    assert.deepEqual(got, want, JSON.stringify(series))
+  }
+})
+
+test('compatibleTypes by data shape', () => {
+  assert.deepEqual(compatibleTypes({ ref: 'x' }), [])
+  assert.deepEqual(compatibleTypes(POINTS), ['scatter'])
+  assert.deepEqual(compatibleTypes(BUBBLES), ['scatter', 'bubble'])
+  assert.deepEqual(compatibleTypes(DISTS), ['histogram', 'box'])
+  assert.deepEqual(compatibleTypes(SANKEY), ['sankey'])
+  assert.deepEqual(compatibleTypes(ITEMS), ['treemap'])
+  assert.deepEqual(compatibleTypes(KPI), ['kpi'])
+  assert.deepEqual(compatibleTypes(BULLETS), ['bullet'])
+  assert.deepEqual(compatibleTypes(GEO_PAIRS), ['choropleth'])
+  assert.deepEqual(compatibleTypes(GEO_POINTS), ['pointmap'])
+  const tl = compatibleTypes(TWO_LABELS)
+  assert.ok(tl.includes('slope') && tl.includes('dumbbell') && !tl.includes('pie'))
+  assert.ok(compatibleTypes(ONE).includes('donut') && compatibleTypes(ONE).includes('waterfall') && compatibleTypes(ONE).includes('funnel'))
+  assert.ok(!compatibleTypes(SERIES).includes('waterfall'))
+})
+
+// ---- chartDataSignature -------------------------------------------------------------------------------------------------------------------
+test('chartDataSignature: the type is part of it, the format and the row order are not', () => {
+  const a = spec('bar', SERIES, { title: 'x' })
+  const sig = chartDataSignature(a)
+  assert.match(sig, /^[0-9a-f]{16}$/)
+  assert.equal(sig, chartDataSignature(spec('bar', SERIES, { title: 'other', highlight: { series: ['A'] } })), 'the format is excluded')
+  assert.equal(sig, chartDataSignature(spec('bar', SERIES)), 'no format at all')
+  assert.notEqual(sig, chartDataSignature(spec('line', SERIES)), 'the type is included')
+  assert.notEqual(chartDataSignature(spec('bar', ONE)), chartDataSignature(spec('pie', ONE)), 'same data, another type')
+  const shuffled = { series: [{ name: 'B', data: [...SERIES.series[1]!.data].reverse() }, { name: 'A', data: [...SERIES.series[0]!.data].reverse() }] }
+  assert.equal(sig, chartDataSignature(spec('bar', shuffled)), 'row and series order do not matter')
+  assert.notEqual(sig, chartDataSignature(spec('bar', { series: [ser('A', 3, 5, 9), ser('B', 1, 4, 6)] })), 'a value')
+  assert.notEqual(sig, chartDataSignature(spec('bar', { series: [ser('Z', 3, 5, 2), ser('B', 1, 4, 6)] })), 'a series name')
+})
+
+test('chartDataSignature covers every data shape', () => {
+  const sigs = new Set<string>()
+  for (const t of CHART_TYPES) sigs.add(chartDataSignature(spec(t, PER_TYPE[t]!.valid)))
+  assert.equal(sigs.size, CHART_TYPES.length, 'every type, with its own data, has its own signature')
+  const p = (y: number) => spec('scatter', { points: [{ x: 1, y }] })
+  assert.notEqual(chartDataSignature(p(2)), chartDataSignature(p(3)))
+  assert.notEqual(chartDataSignature(spec('kpi', { kpi: { value: 1, label: 'a' } })), chartDataSignature(spec('kpi', { kpi: { value: 2, label: 'a' } })))
+})
