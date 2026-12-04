@@ -9,7 +9,7 @@ import { chartViews } from '../client/src/components/blocks/blockData.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const CTX = { locale: 'pt-BR' }
-const v = (raw: unknown, ctx: Loose = {}) => validateChartSpec(raw, { ...CTX, ...ctx })
+const v = (raw: unknown, ctx: Loose = {}): Loose => validateChartSpec(raw, { ...CTX, ...ctx })
 const pts = (...vals: number[]) => vals.map((value, i) => ({ label: `c${i + 1}`, value }))
 const ser = (name: string, ...vals: number[]) => ({ name, data: pts(...vals) })
 const spec = (type: string, data: Loose, format?: Loose): Loose => ({ v: 2, type, data, ...(format ? { format } : {}) })
@@ -299,7 +299,7 @@ function rng(seed: number) {
   }
 }
 const KEYS = ['v', 'type', 'data', 'format', 'ref', 'series', 'points', 'distributions', 'nodes', 'links', 'items', 'kpi', 'bullets', 'geo', 'name', 'label', 'value', 'x', 'y', 'size', 'group', 'values', 'id', 'from', 'to', 'parent', 'axes', 'highlight', 'annotations', 'kind', 'axis', 'at', 'text', 'numbers', 'locale', 'stack', 'sort', 'by', 'totals', 'bins', 'legend', 'position', 'color', 'scheme', 'scale', 'min', 'max', 'title', '__proto__', 'constructor']
-const STRS = ['', 'a', 'A', 'bar', 'pie', 'sankey', 'log', 'mean', 'percent', 'currency', 'pt-BR', 'x'.repeat(200), '\u0000‮', 'candidate_1', 'BRL', 'top']
+const STRS = ['', 'a', 'A', 'bar', 'pie', 'sankey', 'log', 'mean', 'percent', 'currency', 'pt-BR', 'x'.repeat(200), '\u0000\u202e', 'candidate_1', 'BRL', 'top']
 function gen(r: () => number, depth: number): unknown {
   const t = Math.floor(r() * (depth <= 0 ? 6 : 9))
   const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)] as T
@@ -375,8 +375,8 @@ test('compatibleTypes by data shape', () => {
   assert.deepEqual(compatibleTypes(ITEMS), ['treemap'])
   assert.deepEqual(compatibleTypes(KPI), ['kpi'])
   assert.deepEqual(compatibleTypes(BULLETS), ['bullet'])
-  assert.deepEqual(compatibleTypes(GEO_PAIRS), ['choropleth'])
-  assert.deepEqual(compatibleTypes(GEO_POINTS), ['pointmap'])
+  assert.deepEqual(compatibleTypes(GEO_PAIRS as Loose), ['choropleth'])
+  assert.deepEqual(compatibleTypes(GEO_POINTS as Loose), ['pointmap'])
   const tl = compatibleTypes(TWO_LABELS)
   assert.ok(tl.includes('slope') && tl.includes('dumbbell') && !tl.includes('pie'))
   assert.ok(compatibleTypes(ONE).includes('donut') && compatibleTypes(ONE).includes('waterfall') && compatibleTypes(ONE).includes('funnel'))

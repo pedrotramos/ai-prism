@@ -10,6 +10,10 @@
 //                                         [{name: colKey, data:[{label: rowKey, value|null}]}]
 //   scatter                               [{name: group, data:[{label, x, y}]}]
 // No geographic kind: maps need geodata, which is out of scope by design.
+//
+// This file is the v1 chart vocabulary and stays valid forever: `CHART_KINDS` is the list of the 8 v1 kinds (NOT the list of chart types; the 21
+// types of spec v2 are `CHART_TYPES` in chartSpec.ts). A v1 block maps to and from a v2 spec in chartSpecUpgrade.ts; its Series/ValuePoint
+// shapes, limits and binning are reused by the v2 validator (chartSpecValidate.ts) and by chartDerive.ts.
 
 export const CHART_KINDS = ['bar', 'line', 'area', 'pie', 'pivot', 'heatmap', 'scatter', 'histogram'] as const
 export type ChartKind = (typeof CHART_KINDS)[number]
