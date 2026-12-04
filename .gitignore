@@ -25,6 +25,3 @@ scratch-decks/
 
 # kilobrain workspace
 .kilobrain/
-
-# kilobrain task briefs and notes (never committed)
-.kilobrain/

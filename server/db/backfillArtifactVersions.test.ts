@@ -25,7 +25,8 @@ import pg from 'pg'
 
 import { migrateUp } from './migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
-import { backfillArtifactVersions } from './backfillArtifactVersions.ts'
+import { BACKFILL_TABLES, backfillArtifactVersions } from './backfillArtifactVersions.ts'
+import type { Hooks } from './backfillArtifactVersions.ts'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -129,8 +130,8 @@ const seed = (d: Deployment, sql: string, params: unknown[] = []) =>
     await c.query(`SET session_replication_role = replica`)
     return c.query(sql, params)
   })
-const backfill = (d: Deployment, mode: 'dry-run' | 'apply' | 'undo', log: { log: (...a: unknown[]) => void } = quiet) =>
-  as(d.db, d.dep, (c) => backfillArtifactVersions(c, { mode, owner: d.owner, log }))
+const backfill = (d: Deployment, mode: 'dry-run' | 'apply' | 'undo', log: { log: (...a: unknown[]) => void } = quiet, hooks?: Hooks) =>
+  as(d.db, d.dep, (c) => backfillArtifactVersions(c, { mode, owner: d.owner, log, hooks }))
 
 async function asApp<T>(d: Deployment, email: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
   return as(d.db, d.sp, async (c) => {
@@ -176,6 +177,58 @@ async function snapshot(d: Deployment) {
 }
 const versionsOf = async (d: Deployment, id: number) => (await sup(d, `SELECT * FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 ORDER BY version_no`, [id])).rows
 const headOf = async (d: Deployment, id: number) => (await sup(d, `SELECT * FROM chat_decks WHERE id = $1`, [id])).rows[0]
+
+async function waitFor(condition: () => Promise<boolean>, what: string, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await condition()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+function pauseAfterQuery(client: pg.Client, target: string) {
+  let resume!: () => void
+  let reached!: () => void
+  const gate = new Promise<void>((resolve) => (resume = resolve))
+  const paused = new Promise<void>((resolve) => (reached = resolve))
+  const wrapped = {
+    query: async (sql: string, params?: unknown[]) => {
+      const result = await client.query(sql, params as any)
+      if (sql === target) {
+        reached()
+        await gate
+      }
+      return result
+    },
+  }
+  return { client: wrapped as any, paused, resume }
+}
+
+// After `target`, the command's own connection asks for an advisory lock another session holds: it WAITS on a lock (observable in pg_stat_activity),
+// so a cancel or a terminate lands while the head triggers are off, with no sleeping.
+const ADVISORY_KEY = 7_000_001
+function blockAfterQuery(client: pg.Client, target: string) {
+  let reached!: () => void
+  const paused = new Promise<void>((resolve) => (reached = resolve))
+  const wrapped = {
+    query: async (sql: string, params?: unknown[]) => {
+      const result = await client.query(sql, params as any)
+      if (sql === target) {
+        reached()
+        await client.query(`SELECT pg_advisory_lock(${ADVISORY_KEY})`)
+      }
+      return result
+    },
+  }
+  return { client: wrapped as any, paused }
+}
+async function holdAdvisory(d: Deployment) {
+  const holder = new pg.Client(opts(d.db, SUPERUSER))
+  await holder.connect()
+  await holder.query(`SELECT pg_advisory_lock(${ADVISORY_KEY})`)
+  return holder
+}
 
 // A: create_deck -> A, update_deck(A) -> B, update_deck(B) -> C (the newest). All three rows legacy.
 async function threeRowChain(d: Deployment, email = user()) {
@@ -432,6 +485,330 @@ test('14 undo keeps a head whose backfill version a share lists (a share must no
   assert.equal((await versionsOf(d, c)).length, 3)
   assert.equal(Number((await headOf(d, a)).superseded_by), c)
   assert.equal((await sup(d, `SELECT count(*)::int AS n FROM share_versions`)).rows[0].n, 1)
+})
+
+test('18 an error after trigger disable rolls the trigger states and FORCE RLS back', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  const before = await snapshot(d)
+  await sup(d, `ALTER TABLE ai_prism.chat_decks ADD CONSTRAINT av7_force_error CHECK (version_no = 0)`)
+  try {
+    await assert.rejects(backfill(d, 'apply'), /av7_force_error/)
+  } finally {
+    await sup(d, `ALTER TABLE ai_prism.chat_decks DROP CONSTRAINT av7_force_error`)
+  }
+  const triggerStates = await sup(
+    d,
+    `SELECT tgname, tgenabled FROM pg_trigger
+      WHERE tgname = ANY ($1::text[]) AND NOT tgisinternal`,
+    [['aipv_head_before', 'aipv_head_after']]
+  )
+  assert.equal(triggerStates.rows.length, 6)
+  assert.ok(triggerStates.rows.every((t) => t.tgenabled === 'O'), 'all six head triggers are enabled')
+  const forceStates = await sup(
+    d,
+    `SELECT relname, relforcerowsecurity FROM pg_class
+      WHERE relnamespace = to_regnamespace('ai_prism') AND relname = ANY ($1::text[])`,
+    [BACKFILL_TABLES]
+  )
+  assert.equal(forceStates.rows.length, BACKFILL_TABLES.length)
+  assert.ok(forceStates.rows.every((t) => t.relforcerowsecurity), 'all tables retain FORCE ROW LEVEL SECURITY')
+  assert.equal(await snapshot(d), before, 'the failed write and earlier version inserts were rolled back')
+})
+
+test('19 dry run holds table locks until rollback, blocking an app read', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { email } = await threeRowChain(d)
+  const command = new pg.Client(opts(d.db, d.dep))
+  await command.connect()
+  const pause = pauseAfterQuery(command, 'ALTER TABLE ai_prism.chat_tool_calls NO FORCE ROW LEVEL SECURITY')
+  const run = backfillArtifactVersions(pause.client, { mode: 'dry-run', owner: d.owner, log: quiet })
+  let app: pg.Client | undefined
+  let blockedRead: Promise<unknown> | undefined
+  try {
+    await pause.paused
+    app = new pg.Client(opts(d.db, d.sp))
+    await app.connect()
+    await app.query(`SELECT set_config('app.user_email', $1, false)`, [email])
+    const pid = Number((await app.query(`SELECT pg_backend_pid() AS pid`)).rows[0].pid)
+    blockedRead = app.query(`SELECT count(*) FROM ai_prism.chat_decks`)
+    await waitFor(async () => {
+      const activity = await sup(d, `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`, [pid])
+      return activity.rows[0]?.wait_event_type === 'Lock'
+    }, 'the app read to wait on the dry-run table lock')
+    pause.resume()
+    const report = await run
+    await blockedRead
+    assert.equal(report.writes, 0)
+    assert.equal(report.chains, 1)
+  } finally {
+    pause.resume()
+    await run.catch(() => {})
+    await blockedRead?.catch(() => {})
+    await app?.end().catch(() => {})
+    await command.end().catch(() => {})
+  }
+})
+
+test('20 an app write waits while head triggers are disabled inside apply', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { email } = await threeRowChain(d)
+  const command = new pg.Client(opts(d.db, d.dep))
+  await command.connect()
+  const pause = pauseAfterQuery(command, 'ALTER TABLE ai_prism.chat_documents DISABLE TRIGGER aipv_head_after')
+  const run = backfillArtifactVersions(pause.client, { mode: 'apply', owner: d.owner, log: quiet })
+  let app: pg.Client | undefined
+  let blockedWrite: Promise<unknown> | undefined
+  try {
+    await pause.paused
+    const triggers = await command.query(
+      `SELECT count(*)::int AS n FROM pg_trigger
+        WHERE tgname IN ('aipv_head_before', 'aipv_head_after') AND tgenabled <> 'O' AND NOT tgisinternal`
+    )
+    assert.equal(triggers.rows[0].n, 6)
+    app = new pg.Client(opts(d.db, d.sp))
+    await app.connect()
+    await app.query(`SELECT set_config('app.user_email', $1, false)`, [email])
+    const pid = Number((await app.query(`SELECT pg_backend_pid() AS pid`)).rows[0].pid)
+    blockedWrite = app.query(`UPDATE ai_prism.chat_decks SET title = title WHERE false`)
+    await waitFor(async () => {
+      const activity = await sup(d, `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`, [pid])
+      return activity.rows[0]?.wait_event_type === 'Lock'
+    }, 'the app write to wait while the head triggers are disabled')
+    pause.resume()
+    const report = await run
+    const writeResult = (await blockedWrite) as { rowCount?: number }
+    assert.ok(Number(report.writes) > 0)
+    assert.equal(writeResult.rowCount, 0)
+  } finally {
+    pause.resume()
+    await run.catch(() => {})
+    await blockedWrite?.catch(() => {})
+    await app?.end().catch(() => {})
+    await command.end().catch(() => {})
+  }
+})
+
+test('21 statement cancellation after trigger disable rolls the transaction and trigger states back', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  const before = await snapshot(d)
+  const command = new pg.Client(opts(d.db, d.dep))
+  await command.connect()
+  const pid = Number((await command.query(`SELECT pg_backend_pid() AS pid`)).rows[0].pid)
+  const holder = await holdAdvisory(d)
+  const pause = blockAfterQuery(command, 'ALTER TABLE ai_prism.chat_documents DISABLE TRIGGER aipv_head_after')
+  const run = backfillArtifactVersions(pause.client, { mode: 'apply', owner: d.owner, log: quiet })
+  const outcome = run.then(
+    () => new Error('expected the cancelled backfill to reject'),
+    (error) => error as Error
+  )
+  try {
+    await pause.paused
+    await waitFor(async () => {
+      const activity = await sup(d, `SELECT wait_event FROM pg_stat_activity WHERE pid = $1`, [pid])
+      return activity.rows[0]?.wait_event === 'advisory'
+    }, 'the command to reach its cancellable statement with head triggers disabled')
+    await sup(d, `SELECT pg_cancel_backend($1)`, [pid])
+    assert.match((await outcome).message, /canceling statement due to user request/)
+    const triggerStates = await sup(
+      d,
+      `SELECT tgenabled FROM pg_trigger WHERE tgname = ANY ($1::text[]) AND NOT tgisinternal`,
+      [['aipv_head_before', 'aipv_head_after']]
+    )
+    assert.equal(triggerStates.rows.length, 6)
+    assert.ok(triggerStates.rows.every((t) => t.tgenabled === 'O'))
+    assert.equal(await snapshot(d), before)
+  } finally {
+    await sup(d, `SELECT pg_cancel_backend($1)`, [pid]).catch(() => {})
+    await outcome
+    await command.end().catch(() => {})
+    await holder.end().catch(() => {})
+  }
+})
+
+test('22 a terminated command backend rolls back disabled triggers and uncommitted writes', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  const before = await snapshot(d)
+  const command = new pg.Client(opts(d.db, d.dep))
+  await command.connect()
+  command.on('error', () => {})
+  const pid = Number((await command.query(`SELECT pg_backend_pid() AS pid`)).rows[0].pid)
+  const holder = await holdAdvisory(d)
+  const pause = blockAfterQuery(command, 'ALTER TABLE ai_prism.chat_documents DISABLE TRIGGER aipv_head_after')
+  const run = backfillArtifactVersions(pause.client, { mode: 'apply', owner: d.owner, log: quiet })
+  const outcome = run.then(
+    () => new Error('expected the terminated backfill to reject'),
+    (error) => error as Error
+  )
+  try {
+    await pause.paused
+    await waitFor(async () => {
+      const activity = await sup(d, `SELECT wait_event FROM pg_stat_activity WHERE pid = $1`, [pid])
+      return activity.rows[0]?.wait_event === 'advisory'
+    }, 'the command backend to reach its cancellable statement')
+    await sup(d, `SELECT pg_terminate_backend($1)`, [pid])
+    assert.match((await outcome).message, /Connection terminated unexpectedly|terminating connection/)
+    await waitFor(async () => {
+      const activity = await sup(d, `SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1`, [pid])
+      return activity.rows[0]?.n === 0
+    }, 'the terminated command transaction to exit')
+    const triggerStates = await sup(
+      d,
+      `SELECT tgenabled FROM pg_trigger WHERE tgname = ANY ($1::text[]) AND NOT tgisinternal`,
+      [['aipv_head_before', 'aipv_head_after']]
+    )
+    assert.equal(triggerStates.rows.length, 6)
+    assert.ok(triggerStates.rows.every((t) => t.tgenabled === 'O'))
+    assert.equal(await snapshot(d), before)
+  } finally {
+    await sup(d, `SELECT pg_terminate_backend($1)`, [pid]).catch(() => {})
+    await outcome
+    await command.end().catch(() => {})
+    await holder.end().catch(() => {})
+  }
+})
+
+test('23 a tool call with SQL NULL message blocks is counted as skipped', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const email = user()
+  const sid = await mkChat(d, email)
+  const a = await legacyDeck(d, email, sid, 'A', 'a')
+  const b = await legacyDeck(d, email, sid, 'B', 'b')
+  const message = await seed(
+    d,
+    `INSERT INTO chat_messages (session_id, role, content, blocks) VALUES ($1, 'assistant', 'answer', NULL) RETURNING id`,
+    [sid]
+  )
+  await seed(
+    d,
+    `INSERT INTO chat_tool_calls (message_id, seq, tool_name, arguments, status) VALUES ($1, 0, 'update_deck', $2::jsonb, 'ok')`,
+    [message.rows[0].id, JSON.stringify({ deck_id: String(a) })]
+  )
+  const report = await backfill(d, 'apply')
+  assert.equal(report.skippedMessages, 1)
+  assert.equal((await headOf(d, a)).superseded_by, null)
+  assert.equal((await headOf(d, b)).superseded_by, null)
+})
+
+// ---- architect ruling (versioning-v7-arch.md): C1-C7 and the lock report ------------------------------
+
+const sixTriggers = async (d: Deployment) =>
+  (await sup(d, `SELECT tgenabled FROM pg_trigger WHERE tgname = ANY ($1::text[]) AND NOT tgisinternal`, [['aipv_head_before', 'aipv_head_after']])).rows
+const allForced = async (d: Deployment) =>
+  (await sup(d, `SELECT relforcerowsecurity FROM pg_class WHERE relnamespace = to_regnamespace('ai_prism') AND relname = ANY ($1::text[])`, [BACKFILL_TABLES])).rows
+
+test('24 (C4) undo keeps a head autosaved after the apply: its only copy of the pre-autosave content is never deleted', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c, email } = await threeRowChain(d)
+  await backfill(d, 'apply')
+  await asApp(d, email, (c2) => c2.query(`UPDATE chat_decks SET slides = '[{"html":"autosaved"}]'::jsonb WHERE id = $1`, [c]))
+  assert.equal((await headOf(d, c)).head_dirty, true)
+  const r = await backfill(d, 'undo')
+  assert.equal(r.keptHeads, 1)
+  assert.equal((await versionsOf(d, c)).length, 3, 'v3 holds the content the autosave replaced')
+  assert.equal((await headOf(d, c)).head_dirty, true)
+  assert.equal((await headOf(d, c)).version_no, 3)
+})
+
+test('25 (C7) undo skips a leased head and its chain, and reports it', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { a, c } = await threeRowChain(d)
+  await backfill(d, 'apply')
+  await seed(d, `UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '300 seconds', version_phase = 'generating' WHERE id = $1`, [c])
+  const before = await snapshot(d)
+  const r = await backfill(d, 'undo')
+  assert.equal(r.skippedLeasedChains, 1)
+  assert.equal(r.writes, 0)
+  assert.equal(await snapshot(d), before, 'the head, its versions, its links and its lease are untouched')
+  assert.equal(Number((await headOf(d, a)).superseded_by), c)
+})
+
+test('26 (C5) apply skips a chain whose older copy was edited since the upgrade, and reports skippedActiveChains', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const email = user()
+  const sid = await mkChat(d, email)
+  // A is versioned (created through the app after the upgrade): the user works on it
+  const a = await asApp(d, email, async (c) =>
+    Number((await c.query(`INSERT INTO chat_decks (session_id, user_email, title, slides, meta) VALUES ($1, $2, 'A', '[{"html":"a"}]'::jsonb, '{}'::jsonb) RETURNING id`, [sid, email])).rows[0].id)
+  )
+  const b = await legacyDeck(d, email, sid, 'B', 'b')
+  await mkMessage(d, sid, [['update_deck', { deck_id: String(a) }]], [`deck:${b}`])
+  const before = await snapshot(d)
+  const r = await backfill(d, 'apply')
+  assert.equal(r.skippedActiveChains, 1)
+  assert.equal(r.chains, 0)
+  assert.equal((await headOf(d, a)).superseded_by, null, 'the copy in use stays in the lists')
+  assert.equal((await headOf(d, b)).version_no, 0, 'the whole chain is left alone')
+  assert.equal(await snapshot(d), before)
+  assert.equal((await backfill(d, 'apply')).skippedActiveChains, 1, 'still reported on the next run')
+})
+
+test('27 (C6) base_version_no follows the lineage: A->B and A->C both are based on v1', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const email = user()
+  const sid = await mkChat(d, email)
+  const a = await legacyDeck(d, email, sid, 'A', 'a')
+  const b = await legacyDeck(d, email, sid, 'B', 'b')
+  const c = await legacyDeck(d, email, sid, 'C', 'c')
+  await mkMessage(d, sid, [['update_deck', { deck_id: String(a) }]], [`deck:${b}`])
+  await mkMessage(d, sid, [['update_deck', { deck_id: String(a) }]], [`deck:${c}`])
+  await backfill(d, 'apply')
+  assert.deepEqual((await versionsOf(d, c)).map((v) => [v.version_no, v.base_version_no]), [[1, null], [2, 1], [3, 1]])
+})
+
+test('28 (C2) a fault between DISABLE and ENABLE: after the rollback all 6 triggers are enabled, FORCE is on, nothing changed', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  const before = await snapshot(d)
+  const boom = { afterWrites: async () => { throw new Error('injected fault') } }
+  await assert.rejects(backfill(d, 'apply', quiet, boom), /injected fault/)
+  const t = await sixTriggers(d)
+  assert.equal(t.length, 6)
+  assert.ok(t.every((x) => x.tgenabled === 'O'))
+  assert.ok((await allForced(d)).every((x) => x.relforcerowsecurity))
+  assert.equal(await snapshot(d), before)
+})
+
+test('29 (C1) the check before COMMIT rejects a gap in the version numbers and rolls everything back', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  const before = await snapshot(d)
+  const corrupt = { afterWrites: async (c: any) => void (await c.query(`DELETE FROM artifact_versions WHERE artifact_kind = 'deck' AND version_no = 2`)) }
+  await assert.rejects(backfill(d, 'apply', quiet, corrupt), /consistency check/)
+  assert.equal(await snapshot(d), before)
+  assert.ok((await sixTriggers(d)).every((x) => x.tgenabled === 'O'))
+})
+
+test('30 (C1) the check rejects a latest version whose hash differs from the row', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  const before = await snapshot(d)
+  const corrupt = { afterWrites: async (c: any) => void (await c.query(`UPDATE chat_decks SET title = 'drifted' WHERE version_no = 3`)) }
+  await assert.rejects(backfill(d, 'apply', quiet, corrupt), /consistency check/)
+  assert.equal(await snapshot(d), before)
+})
+
+test('31 (C3) a lease that appears after the plan is never written over: the run fails whole and writes nothing', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { c } = await threeRowChain(d)
+  const before = await snapshot(d)
+  const lease = { afterPlan: async (cl: any) => void (await cl.query(`UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '300 seconds' WHERE id = ${c}`)) }
+  await assert.rejects(backfill(d, 'apply', quiet, lease), /consistency check/)
+  assert.equal(await snapshot(d), before)
+})
+
+test('32 every mode reports lockHeldMs, and every report value is a number (or the mode)', { skip: SKIP }, async () => {
+  const d = await fresh()
+  await threeRowChain(d)
+  for (const mode of ['dry-run', 'apply', 'undo'] as const) {
+    const r = (await backfill(d, mode)) as Record<string, unknown>
+    assert.equal(typeof r.lockHeldMs, 'number', mode)
+    assert.ok((r.lockHeldMs as number) >= 0)
+    for (const [k, v] of Object.entries(r)) if (k !== 'mode') assert.equal(typeof v, 'number', `${mode}.${k}`)
+    assert.equal(typeof r.skippedActiveChains, 'number')
+  }
 })
 
 // ---- the lineage rules, with no database --------------------------------------------------
