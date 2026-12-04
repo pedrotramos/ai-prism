@@ -46,6 +46,15 @@ function idField(v: unknown, max: number): string | null {
   return out && out.length <= max ? out : null
 }
 
+/**
+ * The SQL (I4, provenance): kept EXACTLY as Genie wrote it, or not at all. jsonb cannot hold a NUL or a lone surrogate, and cleaning them would change
+ * what runs, so an item whose SQL has one is not exportable (it is dropped, never altered). Not trimmed, not normalised.
+ */
+function exactSql(v: unknown, max: number): string | null {
+  if (typeof v !== 'string' || !v || v.length > max) return null
+  return clean(v) === v ? v : null
+}
+
 function cutField(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null
   const out = clean(clean(v).slice(0, max)) // cut, then clean again: the cut can split a surrogate pair
@@ -70,9 +79,10 @@ function sanitizeItem(v: unknown): Loose | null {
   const common = { columns: sanitizeColumns(v.columns), inlineRows: Number.isFinite(v.inlineRows) ? Math.max(0, Math.floor(v.inlineRows as number)) : 0, truncated: v.truncated === true }
   if (v.kind === 'genie-one') {
     const [conversationId, responseId, itemId] = [v.conversationId, v.responseId, v.itemId].map((x) => idField(x, REFS_MAX_ID_CHARS))
-    const sql = idField(v.sql, REFS_MAX_SQL_CHARS)
-    if (!conversationId || !responseId || !itemId || !sql) return null
-    return { kind: 'genie-one', conversationId, responseId, itemId, sql, ...common }
+    const sql = exactSql(v.sql, REFS_MAX_SQL_CHARS)
+    // I5: exportable only if Genie's OWN statement succeeded (the capture records it, typed, from genie_get_query_result); nothing else is stored
+    if (!conversationId || !responseId || !itemId || !sql || v.genieState !== 'SUCCEEDED') return null
+    return { kind: 'genie-one', conversationId, responseId, itemId, sql, genieState: 'SUCCEEDED', ...common }
   }
   if (v.kind === 'genie-space') {
     const [spaceId, conversationId, messageId, attachmentId] = [v.spaceId, v.conversationId, v.messageId, v.attachmentId].map((x) => idField(x, REFS_MAX_ID_CHARS))
@@ -83,7 +93,10 @@ function sanitizeItem(v: unknown): Loose | null {
 }
 
 /** The refs to store: capped field by field, then trimmed to the budget; null when nothing is left or the value is not refs at all. Never throws. */
-export function fitRefsToBudget<T>(refs: T, { log = (m: string, f: Record<string, unknown>) => logger.warn(m, f) }: { log?: (message: string, fields: Record<string, unknown>) => void } = {}): T | null {
+export function fitRefsToBudget<T>(
+  refs: T,
+  { log = (m: string, f: Record<string, unknown>) => logger.warn(`${m}: ${String(f.reason)} (items ${String(f.items)}, kept ${String(f.kept)})`) }: { log?: (message: string, fields: Record<string, unknown>) => void } = {}
+): T | null {
   if (!isObject(refs) || !Array.isArray(refs.items)) return null
   if (refs.deepLink != null && typeof refs.deepLink !== 'string') return null
   const original = refs.items.length
@@ -98,7 +111,7 @@ export function fitRefsToBudget<T>(refs: T, { log = (m: string, f: Record<string
   for (const raw of refs.items.slice(0, REFS_MAX_ITEMS)) {
     const item = sanitizeItem(raw)
     if (item) items.push(item)
-    else reasons.push('an item with a missing or oversized field')
+    else reasons.push('an item that is not exportable (a missing or oversized field, or Genie\'s statement did not succeed)')
   }
   if (original > REFS_MAX_ITEMS) reasons.push('more items than the cap')
 

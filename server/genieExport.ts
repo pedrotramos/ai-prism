@@ -4,12 +4,18 @@
 // again on the Statement Execution API (EXTERNAL_LINKS + CSV) with the caller's OWN token, so Unity Catalog row filters and masks apply
 // exactly as they do in Genie, and streamed to the browser with back-pressure (server/csvStream.ts); the file is never held in memory.
 //
-// Safety rules, each with a test (server/genieExport.test.ts):
-//   - the SQL is stored server-side at tool time and never sent to the client; the client names (message, call, item), never SQL;
-//   - the stored SQL came from an LLM: it must be ONE SELECT/WITH statement (isReadOnlySql) before it runs, even as the user;
+// Safety rules, each with a test (server/genieExport.test.ts and the files it names):
+//   - READ-ONLY IS DATABRICKS' (D30). The export statement runs with the caller's token exchanged for `sql:restricted-query` (server/genieReadOnlyToken.ts):
+//     the workspace refuses DML, DDL and volume access in that session. A text scanner cannot prove a SELECT has no side effects, so none is relied on. That
+//     one POST is the only request the restricted token makes; the caller's own token (same user) does the non-executing calls the restricted one is refused
+//     on (status, chunks, cancel), and never executes SQL. If the exchange fails there is no fallback: 503 readonly_unavailable and no statement;
+//   - provenance: the SQL is only ever the exact bytes of Genie's typed query item, stored server-side at tool time, never sent to the client, never
+//     rewritten; the client names (message, call, item), never SQL. An item is exportable only if Genie's own statement SUCCEEDED (genieState);
+//   - the stored SQL is checked for SHAPE only (server/readOnlySql.ts): one SELECT / WITH ... SELECT statement;
 //   - the user token goes only to the workspace host (DATABRICKS_HOST); the presigned storage links are fetched WITHOUT Authorization,
 //     must be https, are fetched just in time, and are never returned to the client or logged;
-//   - an export belongs to its starter (in-memory registry bound to the e-mail, random 128-bit id, 15-minute TTL);
+//   - an export belongs to its starter (in-memory registry bound to the e-mail, random 128-bit id, 15-minute TTL), and access to its source chat is
+//     re-checked on every request;
 //   - a client that leaves, a deadline that passes, or a DELETE cancels the statement;
 //   - the file is capped (GENIE_EXPORT_MAX_BYTES, default and ceiling 1 GiB, like Genie's own export).
 import { createHash, randomBytes } from 'node:crypto'
@@ -18,7 +24,8 @@ import { pipeline } from 'node:stream/promises'
 import type { Response } from 'express'
 
 import { CsvGuard } from './csvStream.ts'
-import { isReadOnlySql } from './readOnlySql.ts'
+import { isSingleSelectStatement } from './readOnlySql.ts'
+import { exchangeForRestrictedToken, DEFAULT_EXCHANGE_TIMEOUT_MS } from './genieReadOnlyToken.ts'
 import type { CsvColumn } from './csvStream.ts'
 import { actorHash } from './audit.ts'
 import { logger } from './log.ts'
@@ -29,7 +36,7 @@ import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CH
 
 export type ResultColumn = CsvColumn
 export type GenieResultRef =
-  | { kind: 'genie-one'; conversationId: string; responseId: string; itemId: string; sql: string; columns: ResultColumn[]; inlineRows: number; truncated: boolean }
+  | { kind: 'genie-one'; conversationId: string; responseId: string; itemId: string; sql: string; genieState: 'SUCCEEDED'; columns: ResultColumn[]; inlineRows: number; truncated: boolean }
   | { kind: 'genie-space'; spaceId: string; conversationId: string; messageId: string; attachmentId: string; columns: ResultColumn[]; inlineRows: number; truncated: boolean }
 export interface ToolResultRefs {
   deepLink: string | null
@@ -40,17 +47,16 @@ export const MAX_REF_ITEMS = REFS_MAX_ITEMS
 export const MAX_REF_SQL_CHARS = REFS_MAX_SQL_CHARS
 const GIB = 1024 ** 3
 
-// ---- the read-only gate -------------------------------------------------------------------------------------------------------------
-
-// The gate itself lives in server/readOnlySql.ts (one tokenizer, an allowlist that fails closed); it is re-exported here for its callers.
-export { isReadOnlySql }
-
 // ---- capture at tool time -----------------------------------------------------------------------------------------------------------
 
 export interface QueryProbe {
   columns: ResultColumn[]
   totalRowCount: number | null
   truncated: boolean
+  /** genie_get_query_result: rows are available (Genie's own statement SUCCEEDED) */
+  ready: boolean
+  /** genie_get_query_result `statement_state` of Genie's own statement (SUCCEEDED, RUNNING, FAILED, ...), null when it does not say */
+  statementState: string | null
 }
 interface GenieOneStructured {
   conversation_id?: unknown
@@ -72,10 +78,11 @@ function sameWorkspaceLink(link: unknown, host: string): string | null {
 }
 
 /**
- * The refs of a Genie One answer, from its final structuredContent: the deep link (same workspace host only) and every query item that is
- * one read-only statement (at most 4). `probe` asks genie_get_query_result for 1 row to learn the columns and whether Genie's own copy
- * is truncated; a probe that fails never fails the turn (the item stays, flagged truncated, with no columns). Null when there is nothing
- * to keep (no link and no item).
+ * The refs of a Genie One answer, from its final structuredContent: the deep link (same workspace host only) and every query item that is ONE
+ * select (shape check, at most 4) AND whose Genie statement SUCCEEDED. `probe` asks genie_get_query_result for 1 row to learn the columns, Genie's own
+ * statement state and whether Genie's copy is truncated (an MCP call, never an LLM call). An item whose probe fails, is not ready, or says anything
+ * but SUCCEEDED is NOT kept (its SQL is not stored): such an answer offers the deep link only. The SQL is stored byte for byte. Null when there is
+ * nothing to keep (no link and no item).
  */
 export async function buildGenieOneRefs(
   structured: GenieOneStructured | null | undefined,
@@ -87,26 +94,28 @@ export async function buildGenieOneRefs(
   const responseId = typeof structured.response_id === 'string' ? structured.response_id : ''
   const raw = Array.isArray(structured.query_items) ? structured.query_items : []
   const picked = raw
-    .filter((q): q is { item_id: string; sql: string } => !!q && typeof q.item_id === 'string' && !!q.item_id && typeof q.sql === 'string' && q.sql.length <= MAX_REF_SQL_CHARS && isReadOnlySql(q.sql))
+    .filter((q): q is { item_id: string; sql: string } => !!q && typeof q.item_id === 'string' && !!q.item_id && typeof q.sql === 'string' && q.sql.length <= MAX_REF_SQL_CHARS && isSingleSelectStatement(q.sql))
     .slice(0, MAX_REF_ITEMS)
-  const items: GenieResultRef[] = conversationId && responseId
+  const probed = conversationId && responseId
     ? await Promise.all(
-        picked.map(async (q): Promise<GenieResultRef> => {
+        picked.map(async (q): Promise<GenieResultRef | null> => {
           let got: QueryProbe | null = null
           try {
             got = await probe(q.item_id)
           } catch {
             got = null
           }
+          if (!got || got.ready !== true || got.statementState !== 'SUCCEEDED') return null // I5: Genie's own statement did not succeed: not exportable
           return {
-            kind: 'genie-one', conversationId, responseId, itemId: q.item_id, sql: q.sql,
-            columns: (got?.columns ?? []).slice(0, REFS_MAX_COLUMNS).map((c) => ({ name: String(c.name).slice(0, REFS_MAX_NAME_CHARS), ...(c.type ? { type: String(c.type).slice(0, REFS_MAX_TYPE_CHARS) } : {}) })),
-            inlineRows: got?.totalRowCount ?? 0,
-            truncated: got ? got.truncated === true : true,
+            kind: 'genie-one', conversationId, responseId, itemId: q.item_id, sql: q.sql, genieState: 'SUCCEEDED',
+            columns: (got.columns ?? []).slice(0, REFS_MAX_COLUMNS).map((c) => ({ name: String(c.name).slice(0, REFS_MAX_NAME_CHARS), ...(c.type ? { type: String(c.type).slice(0, REFS_MAX_TYPE_CHARS) } : {}) })),
+            inlineRows: got.totalRowCount ?? 0,
+            truncated: got.truncated === true,
           }
         })
       )
     : []
+  const items = probed.filter((x): x is GenieResultRef => x !== null)
   if (!deepLink && !items.length) return null
   return { deepLink, items }
 }
@@ -164,7 +173,7 @@ export function linkFullResults<B extends { type?: string; columns?: unknown }>(
 
 // ---- the export service -------------------------------------------------------------------------------------------------------------
 
-export type ExportErrorCode = 'not_exportable' | 'too_many' | 'no_warehouse' | 'permission' | 'timeout' | 'failed' | 'cancelled' | 'not_ready' | 'busy'
+export type ExportErrorCode = 'not_exportable' | 'too_many' | 'no_warehouse' | 'readonly_unavailable' | 'permission' | 'timeout' | 'failed' | 'cancelled' | 'not_ready' | 'busy'
 export class GenieExportError extends Error {
   readonly code: ExportErrorCode
   readonly status: number
@@ -194,6 +203,8 @@ export interface ExportServiceDeps {
   audit?: (e: ExportAuditEvent) => void
   pollMs?: number
   prepareDeadlineMs?: number
+  /** the token exchange (D30) is cut at this, or at the preparation deadline if that is shorter */
+  exchangeTimeoutMs?: number
   idleTimeoutMs?: number
   maxConcurrent?: number
   ttlMs?: number
@@ -273,6 +284,7 @@ export function createExportService(deps: ExportServiceDeps = {}) {
   const pollMs = deps.pollMs ?? 2000
   const prepareDeadlineMs = deps.prepareDeadlineMs ?? 10 * 60 * 1000
   const idleTimeoutMs = deps.idleTimeoutMs ?? 60_000
+  const exchangeTimeoutMs = deps.exchangeTimeoutMs ?? DEFAULT_EXCHANGE_TIMEOUT_MS
   const maxConcurrent = deps.maxConcurrent ?? 2
   const ttlMs = deps.ttlMs ?? TTL_MS
   const now = deps.now ?? Date.now
@@ -307,7 +319,11 @@ export function createExportService(deps: ExportServiceDeps = {}) {
   const failure = (j: StatementJson | null, status: number): GenieExportError => {
     const code = j?.error_code || j?.status?.error?.error_code || ''
     const text = `${j?.message || ''} ${j?.status?.error?.message || ''}`
-    if (status === 401 || status === 403 || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|UNAUTHORIZED/i.test(code) || (status >= 400 && PERMISSION_RE.test(text) && /permission|does not have|not authorized/i.test(text))) {
+    // D30: what the restricted (read-only) session refuses is not something this export can do, whoever asks: DML/DDL ("read-only session mode",
+    // OP_NOT_SUPPORTED_READ_ONLY) and volume access (P1: PERMISSION_DENIED ... READ VOLUME). Checked BEFORE the generic permission case on purpose
+    if (/OP_NOT_SUPPORTED_READ_ONLY/.test(code) || /read-only|OP_NOT_SUPPORTED_READ_ONLY|does not have (READ|WRITE) VOLUME/i.test(text)) return new GenieExportError('not_exportable', 409)
+    // Databricks reports a missing grant as HTTP 200 with a FAILED statement ("PERMISSION_DENIED: ... does not have SELECT on ..."), not only as a 403
+    if (status === 401 || status === 403 || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|UNAUTHORIZED/i.test(code) || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|does not have (USE|SELECT|READ|WRITE|EXECUTE|MODIFY|CREATE|ALL)\b|not authorized/i.test(text)) {
       return new GenieExportError('permission', 403)
     }
     return new GenieExportError('failed', 502)
@@ -386,7 +402,8 @@ export function createExportService(deps: ExportServiceDeps = {}) {
 
     async start({ email, token, ref, title, source }: { email: string; token: string; ref: GenieResultRef; title: string | null; source: ExportSource }): Promise<{ exportId: string }> {
       sweep()
-      if (ref.kind !== 'genie-one' || !isReadOnlySql(ref.sql)) throw new GenieExportError('not_exportable', 409)
+      // not exportable, whoever asks: not a genie-one item, Genie's own statement did not SUCCEED (I5; also every ref stored before D30), or the text is not ONE select
+      if (ref.kind !== 'genie-one' || ref.genieState !== 'SUCCEEDED' || !isSingleSelectStatement(ref.sql)) throw new GenieExportError('not_exportable', 409)
       const warehouse = String(env.SQL_WAREHOUSE_ID || '').trim()
       if (!warehouse || !hostOf(env)) throw new GenieExportError('no_warehouse', 503)
       if (activeFor(email) >= maxConcurrent) throw new GenieExportError('too_many', 429)
@@ -409,8 +426,17 @@ export function createExportService(deps: ExportServiceDeps = {}) {
         // bounded by the same deadline. If the workspace never answers we do not know the statement id, so there is nothing to cancel here:
         // the warehouse's own statement timeout ends it
         const startSignal = AbortSignal.timeout(prepareDeadlineMs)
+        // D30 (I1, I2): the statement runs with a token the workspace limits to read-only SQL. If it cannot be had there is NO fallback to the caller's own
+        // token for execution: nothing is sent. The restricted token makes this one request and is not kept (it is refused on status, chunks and cancel,
+        // which the caller's own token does, and none of those executes SQL)
+        let restricted: string
         try {
-          r = await ws(token, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) }, startSignal)
+          restricted = await exchangeForRestrictedToken({ host: hostOf(env), token, timeoutMs: Math.min(exchangeTimeoutMs, prepareDeadlineMs), fetch: doFetch })
+        } catch {
+          throw new GenieExportError('readonly_unavailable', 503)
+        }
+        try {
+          r = await ws(restricted, '/api/2.0/sql/statements', { method: 'POST', body: JSON.stringify(body) }, startSignal)
           j = (await r.json().catch(() => ({}))) as StatementJson
         } catch {
           throw startSignal.aborted ? new GenieExportError('timeout', 504) : new GenieExportError('failed', 502)

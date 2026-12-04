@@ -1,32 +1,30 @@
-// The read-only gate for the SQL a Genie answer ran (item 34): may this text be sent to Statement Execution as the user's export?
+// The SHAPE check of the SQL a Genie answer ran (item 34, D30): is this text exactly ONE `SELECT ...` or `WITH ... SELECT ...` statement?
 //
-// The SQL came from an LLM and runs with the CALLER's own token, so Unity Catalog still decides what she may touch; this gate is the second
-// lock. It is an ALLOWLIST that fails closed, not a list of bad patterns: it accepts only what it fully understands, and refuses at the first
-// thing it does not. Its rule for every doubt is the same: when the gate and the SQL engine could read a character differently, refuse.
+// THIS IS NOT THE SECURITY BOUNDARY. Whether the export can write anything is decided by Databricks: the export statement runs with the caller's
+// token exchanged for `sql:restricted-query` (server/genieReadOnlyToken.ts), and the workspace refuses DML, DDL and volume access in that read-only
+// session (probe P1, scripts/probe/genie-export-readonly.mjs). A text scanner cannot prove a SELECT has no side effects: `SELECT create_file(...)`
+// writes files, and so can any UDF, view, column mask or function Databricks adds later. Three QA rounds found a lexical bypass each time, so there
+// is no word list of any kind here, and none is wanted.
+//
+// What this check is for: the text the export sends is ONE query, the one Genie produced, so a second statement can never ride along and the
+// request carries exactly what the answer ran. It is an allowlist that fails closed on anything it does not fully understand:
 //
 //   1. Line endings are normalised first (CR, CRLF, U+2028, U+2029, U+0085 are all a newline), so no terminator the engine honours can hide
 //      behind one the scanner ignores. Any other control character (NUL, VT, FF, ESC, DEL, C1) is refused outright; tab and newline stay.
 //   2. ONE tokenizer reads the whole text. Outside a quoted token only ASCII is understood: letters, digits and `_` (words), space, tab, newline,
 //      and a short set of operator characters. Anything else (a non-ASCII or non-breaking space, `$`, `#`, `\`, `@`, `{`, `?`) is an unknown form: refused.
-//      `$$ ... $$` and `$tag$ ... $tag$` are NOT strings here: the engine does not treat them as such, so a body inside them would be code. They
-//      fall under the same rule (`$` is refused), which is why a comment opener hidden in one cannot hide anything.
+//      `$$ ... $$` and `$tag$ ... $tag$` are NOT strings here (the engine does not treat them as such), so they fall under the same rule.
 //   3. Comments: `-- ...` to the end of the (normalised) line; `/* ... */` ends at the FIRST `*/`, the earliest end any engine could pick. A
 //      block comment that contains another `/*` is ambiguous (nested or not), and an unterminated one is refused.
 //   4. Strings ('..' and ".."): a doubled quote stays inside. A backslash directly before the quote is read as an escape by some engines and
 //      not by others (and never in a raw string), so an ODD run of backslashes before a quote is refused; an even run reads the same
 //      either way. Quoted names (`..`) have no escapes. An unterminated token of any kind is refused.
 //   5. Exactly ONE statement: the first word is SELECT or WITH, and a `;` is allowed only as the last token. `;;`, a `;` anywhere else, is refused.
-//   6. No write, DDL or utility word anywhere as a bare word, and no `INTO` (so no SELECT ... INTO, no INSERT INTO, no COPY INTO). A CTE can end
-//      in INSERT/UPDATE/DELETE/MERGE; a keyword in a string, a quoted name, a comment or inside a longer word is not a bare word.
+//   6. A WITH list is followed by a SELECT: after `WITH [RECURSIVE] name [(columns)] AS (...) [, name AS (...)]...` the main query must start with
+//      SELECT. This is grammar, not a word list: `WITH c AS (SELECT 1) DELETE FROM t` is refused because its main statement is not a query.
 //
-// A column literally named like one of those words must be backticked (as Genie writes it); the price of failing closed is that a bare one is refused.
-
-// every word that starts or makes a statement that writes, changes a schema, a grant or the session, or runs code
-const DENIED_WORDS = new Set([
-  'insert', 'update', 'delete', 'merge', 'upsert', 'drop', 'create', 'alter', 'truncate', 'grant', 'revoke', 'deny', 'copy', 'call', 'execute', 'exec',
-  'use', 'set', 'reset', 'unset', 'optimize', 'vacuum', 'refresh', 'repair', 'msck', 'restore', 'undrop', 'into', 'overwrite', 'rename', 'declare', 'begin',
-  'reflect', 'try_reflect', 'java_method',
-])
+// A single SELECT with a side effect passes this check on purpose (`SELECT create_file(...)`, `SELECT * INTO ...`, a bare column called `set`):
+// the restricted session is what stops it, and the route tests prove the export only ever runs under that token.
 
 // the operator characters understood outside a quoted token (`-` and `/` as comment openers are handled before this); `;` is checked on its own
 const OPERATORS = new Set(['(', ')', ',', '.', '*', '+', '-', '/', '%', '=', '<', '>', '!', '&', '|', '^', '~', ':', '[', ']', ';'])
@@ -93,20 +91,61 @@ function tokenize(input: string): Token[] | null {
   return out
 }
 
-/** True only for exactly ONE read statement that this module fully understands. Anything else, and anything ambiguous, is false. */
-export function isReadOnlySql(sql: unknown): boolean {
+type Word = { kind: 'word'; text: string }
+const isWord = (t: Token | undefined, text: string): t is Word => t?.kind === 'word' && t.text === text
+const isOp = (t: Token | undefined, text: string): boolean => t?.kind === 'op' && t.text === text
+
+/** True when the tokens of a WITH statement are `[RECURSIVE] name [(cols)] AS [[NOT] MATERIALIZED] (...) {, name ...} SELECT ...`. */
+function withListEndsInSelect(body: Token[]): boolean {
+  let i = 1 // body[0] is WITH
+  // the index moves past one balanced parenthesised group starting at body[i]; false when there is none or it is not balanced
+  const skipGroup = (): boolean => {
+    if (!isOp(body[i], '(')) return false
+    let depth = 0
+    for (; i < body.length; i++) {
+      if (isOp(body[i], '(')) depth++
+      else if (isOp(body[i], ')') && --depth === 0) {
+        i++
+        return true
+      }
+    }
+    return false
+  }
+  if (isWord(body[i], 'recursive')) i++
+  for (;;) {
+    const name = body[i]
+    if (!name || (name.kind !== 'word' && name.kind !== 'quoted')) return false
+    i++
+    if (isOp(body[i], '(') && !skipGroup()) return false // the column list
+    if (!isWord(body[i], 'as')) return false
+    i++
+    if (isWord(body[i], 'not')) i++
+    if (isWord(body[i], 'materialized')) i++
+    if (!skipGroup()) return false
+    if (isOp(body[i], ',')) {
+      i++
+      continue
+    }
+    break
+  }
+  return isWord(body[i], 'select')
+}
+
+/**
+ * True only for exactly ONE `SELECT ...` or `WITH ... SELECT ...` statement that this module fully understands. Anything else, and anything
+ * ambiguous, is false. NOT a read-only guarantee: see the header; Databricks enforces that through the restricted token.
+ */
+export function isSingleSelectStatement(sql: unknown): boolean {
   if (typeof sql !== 'string' || !sql.trim()) return false
   const tokens = tokenize(sql)
   if (!tokens) return false
   let end = tokens.length
   const last = tokens[end - 1]
-  if (last?.kind === 'op' && last.text === ';') end-- // the one trailing semicolon
+  if (isOp(last, ';')) end-- // the one trailing semicolon
   const body = tokens.slice(0, end)
+  if (body.some((t) => isOp(t, ';'))) return false
   const first = body[0]
-  if (!first || first.kind !== 'word' || (first.text !== 'select' && first.text !== 'with')) return false
-  for (const t of body) {
-    if (t.kind === 'op' && t.text === ';') return false
-    if (t.kind === 'word' && DENIED_WORDS.has(t.text)) return false
-  }
-  return true
+  if (first?.kind !== 'word') return false
+  if (first.text === 'select') return true
+  return first.text === 'with' && withListEndsInSelect(body)
 }

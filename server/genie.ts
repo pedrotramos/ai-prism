@@ -425,15 +425,24 @@ export async function askGenieOne(
   return { conversationId: state.conversation_id, resultText, queryRows: parseMarkdownTableRows(resultText), resultRefs }
 }
 
-// genie_get_query_result with limit 1: the columns and whether Genie's own copy of the result is truncated (an MCP call, never an LLM call)
+// genie_get_query_result with limit 1: the columns, whether Genie's own copy of the result is truncated, and (D30, I5) whether Genie's OWN statement
+// SUCCEEDED (`ready` and `statement_state`, typed fields of its outputSchema). An MCP call, never an LLM call.
 async function probeGenieOneItem(url: string, token: string, state: GenieOneState, itemId: string): Promise<QueryProbe | null> {
   const res = await callMcpTool(url, token, 'genie_get_query_result', { conversation_id: state.conversation_id, response_id: state.response_id, item_id: itemId, limit: 1 }, { timeoutMs: 15_000 })
-  const sc = res.structuredContent as { columns?: { name?: string; type_text?: string; type_name?: string; type?: string }[]; total_row_count?: number | null; truncated?: boolean } | null
+  const sc = res.structuredContent as {
+    columns?: { name?: string; type_text?: string; type_name?: string; type?: string }[]
+    total_row_count?: number | null
+    truncated?: boolean
+    ready?: boolean
+    statement_state?: string
+  } | null
   if (!sc || !Array.isArray(sc.columns)) return null
   return {
     columns: sc.columns.filter((c) => typeof c?.name === 'string').map((c) => ({ name: c.name as string, type: c.type_text || c.type_name || c.type })),
     totalRowCount: typeof sc.total_row_count === 'number' ? sc.total_row_count : null,
     truncated: sc.truncated === true,
+    ready: sc.ready === true,
+    statementState: typeof sc.statement_state === 'string' ? sc.statement_state : null,
   }
 }
 

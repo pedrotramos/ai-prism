@@ -41,7 +41,7 @@ async function workspace(handler: Handler) {
 const reply = (res: http.ServerResponse, status: number, body: Loose) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)) }
 const okBody = (over: Loose = {}) => ({ access_token: MINTED, scope: RESTRICTED_SCOPE, expires_in: 3600, token_type: 'Bearer', ...over })
 
-async function run(handler: Handler, opts: Loose = {}) {
+async function run(handler: Handler, opts: Loose = {}): Promise<Loose> {
   const ws = await workspace(handler)
   const lines: string[] = []
   const prev = setLogWriter((l) => lines.push(String(l)))
@@ -96,7 +96,7 @@ test('I2: an HTTP error from the endpoint is a refusal (400, 401, 403, 429, 500)
   for (const status of [400, 401, 403, 429, 500]) {
     const r = await run((_s, res) => reply(res, status, { error: 'invalid_request', error_description: `echo of ${SUBJECT}` }))
     refused(r, `HTTP ${status}`)
-    const line = r.lines.find((l) => l.includes('genie_readonly_exchange_failed'))
+    const line = r.lines.find((l: string) => l.includes('genie_readonly_exchange_failed'))
     assert.ok(line, `HTTP ${status}: a log line says the exchange failed`)
     assert.match(line!, new RegExp(`"status":${status}`))
     assert.match(line!, /invalid_request/)

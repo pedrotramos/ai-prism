@@ -717,8 +717,14 @@ const fullTokens = Object.values(TOKENS)
 
 test('I1: the statement POST carries ONLY the restricted token (once); the status, chunk and cancel calls carry the caller\'s own token, which the workspace insists on for them', async () => {
   const w = await world()
+  w.ws.state = 'RUNNING' // so the app polls the statement (GET) before the file, the way a real export does
   try {
-    const { exportId } = await startAndWait(w)
+    const r = await w.call('POST', START, OWNER, { item: 0 })
+    assert.equal(r.status, 202)
+    const { exportId } = (await r.json()) as { exportId: string }
+    await until(() => w.ws.authLog.some((a) => a.kind === 'get'), 'a status poll')
+    w.ws.state = 'SUCCEEDED'
+    await until(async () => (await (await w.call('GET', `/api/full-exports/${exportId}`)).json()).state === 'ready', 'ready')
     await (await w.call('GET', `/api/full-exports/${exportId}/file`)).text()
     assert.equal(w.ws.exchanges.length, 1, 'one exchange per export')
     const [minted] = restrictedToken(w)
