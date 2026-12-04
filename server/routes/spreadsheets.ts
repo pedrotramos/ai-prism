@@ -14,6 +14,9 @@ import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
 import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
 import { logger } from '../log.ts'
+import { keepLease } from '../artifactLease.ts'
+import { isLeaseBusy } from '../lib/artifactBusy.ts'
+import { readStudioWrite } from '../lib/studioWrite.ts'
 
 // blocks.js is JS: its inferred return type omits the optional `instructions`
 interface SanitizedSpreadsheet {
@@ -31,6 +34,7 @@ interface SpreadsheetRouteDeps {
   updateSpreadsheet?: typeof db.updateSpreadsheet
   claimSpreadsheetTweak?: typeof db.claimSpreadsheetTweak
   releaseSpreadsheetTweak?: typeof db.releaseSpreadsheetTweak
+  artifactBusy?: typeof db.artifactBusy
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
@@ -44,6 +48,7 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
     updateSpreadsheet = db.updateSpreadsheet,
     claimSpreadsheetTweak = db.claimSpreadsheetTweak,
     releaseSpreadsheetTweak = db.releaseSpreadsheetTweak,
+    artifactBusy = db.artifactBusy,
   } = deps
   // ---- spreadsheets (tabular sibling of decks) ----
   app.get('/api/spreadsheets/:id', auth, async (req, res) => {
@@ -79,6 +84,9 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
     const now = await getSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string))
     if (!now) return res.status(404).json({ error: 'planilha não encontrada' })
     if (base != null && now.revision !== base) return sendConflict(res, 'spreadsheet', now)
+    // another edit holds it (an AI edit, the chat's own turn): 409 spreadsheet_busy {phase, retryAfterMs}, the lease read under the caller's RLS
+    const busy = await artifactBusy(authed(req).email, authed(req).token, 'spreadsheet', (req.params.id as string)).catch(() => null)
+    if (busy) return sendBusy(res, 'spreadsheet', busy)
     if (fenced) return sendBusy(res, 'spreadsheet') // the lease lapsed during a slow model call and a successor holds it
     return res.status(404).json({ error: 'planilha não encontrada' })
   }
@@ -107,10 +115,12 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       if (!sanitized) return res.status(400).json({ error: 'planilha inválida' })
       const spec: SanitizedSpreadsheet = { title: sanitized.title, sheets: sanitized.sheets }
       if (sanitized.instructions) spec.instructions = sanitized.instructions
-      const saved = await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, spec, rev.base as null)
+      const saved = await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, spec, rev.base as null, null as null, readStudioWrite(req.body))
       if (!saved) return afterLostWrite(req, res, rev.base)
       res.json({ spreadsheet: { id: String((req.params.id as string)), ...spec, revision: saved.revision } })
     } catch (e) {
+      // the database's own lock (55006): a lease was taken between the check and the write: the same 409 spreadsheet_busy, never a 500
+      if (isLeaseBusy(e)) return sendBusy(res, 'spreadsheet', await artifactBusy(authed(req).email, authed(req).token, 'spreadsheet', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     }
   })
@@ -125,12 +135,13 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
     // the AI-edit lease this request holds (SH4), until its write clears it or the finally gives it back,
     // and given back BEFORE any answer that did not write goes out (a client that retries at once never
     // meets its own stale lease)
-    let held: { claim: string; revision: number } | null = null
+    let held: { claim: string; revision: number; stop?: () => void } | null = null
     const sendJson = res.json.bind(res)
     res.json = (body: unknown) => {
       if (!held) return sendJson(body)
       const lease = held
       held = null
+      lease.stop?.() // the renewal ends before the lease is given back
       releaseLease(req, lease.claim).finally(() => sendJson(body))
       return res
     }
@@ -187,10 +198,12 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       // (non-preview) tweak saves here, and only that one takes the lease: a second simultaneous edit
       // from the same base is refused BEFORE the model is called, spending nothing.
       const preview = req.body?.preview === true
-      if (!preview) {
+      // versioning-v2: the lease is taken in BOTH modes (a preview holds it while the model, and later the visual review, work), BEFORE the model is called;
+      // the holder renews it every 30 s and gives it back on every way out
+      {
         const got = await claimSpreadsheetTweak(authed(req).email, authed(req).token, (req.params.id as string), rev.base as null)
         if (!got) return afterLostWrite(req, res, rev.base, true)
-        held = got
+        held = { ...got, stop: keepLease({ email: String(authed(req).email), token: authed(req).token, kind: 'spreadsheet', id: String(req.params.id), claim: got.claim, revision: got.revision }) }
       }
       // the final write must still find the revision the lease was taken at (a save in between wins)
       const writeBase = held ? held.revision : rev.base
@@ -222,17 +235,22 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
       // the model call took seconds: someone may have saved, or the chat been swept, meanwhile
       let revision = ss.revision
       if (!preview) {
-        const saved = await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), revalidated.title, spec, writeBase as null, (held?.claim ?? null) as null)
+        const saved = await updateSpreadsheet(authed(req).email, authed(req).token, (req.params.id as string), revalidated.title, spec, writeBase as null, (held?.claim ?? null))
         if (!saved) return afterLostWrite(req, res, writeBase, held != null)
+        held.stop?.()
         held = null // the write cleared the lease
         revision = saved.revision
       }
       res.json({ spreadsheet: { id: String((req.params.id as string)), ...spec, revision }, usage: ssUsage, model, preview })
     } catch (e) {
+      if (isLeaseBusy(e)) return sendBusy(res, 'spreadsheet', await artifactBusy(authed(req).email, authed(req).token, 'spreadsheet', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     } finally {
       // a way out that sent no answer through res.json: still give the lease back
-      if (held) await releaseLease(req, held.claim)
+      if (held) {
+        held.stop?.()
+        await releaseLease(req, held.claim)
+      }
     }
   })
 }

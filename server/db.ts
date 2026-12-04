@@ -28,7 +28,7 @@ import {
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
-import { claimArtifact, HOLDER_SQL, markLegacyWrite, releaseArtifact } from './artifactLease.ts'
+import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
@@ -2134,11 +2134,34 @@ function touchSessionOfArtifact(table: string): string {
            WHERE id = (SELECT a.session_id FROM ${table} a WHERE a.id = $1 AND ${artifactWriteSql('a', '$2', KIND_OF_TABLE[table] as ArtifactKind)}) AND ${sessionPostSql('chat_sessions', '$2')}`
 }
 
+/** A version-making write: vN+1, and a legacy row (version_no 0) goes 0 -> 2 (v1 `legacy` is sealed from what the row was, v2 is this write). */
+const VERSION_BUMP_SQL = 'version_no = CASE WHEN version_no = 0 THEN 2 ELSE version_no + 1 END'
+/** A manual write only matches an artifact no live lease holds: it never overwrites an AI edit in flight and never clears its lease. */
+const NO_LIVE_LEASE_SQL = '(tweak_claim_until IS NULL OR tweak_claim_until <= now())'
+/** What a client may name as the source of a committing save (the server never takes any other from a request). */
+export type StudioSource = 'studio_save' | 'studio_ai'
+export interface StudioWriteOpts {
+  /** a save that makes a version (Save, Accept); absent = an autosave: the head changes, no version is written */
+  commit?: boolean
+  source?: StudioSource
+}
+/** Who is writing, for the head trigger: the holder (its claim) or a manual save (none); and the source a committing write records. */
+async function declareWrite(c: DbClient, claim: string | null, opts: StudioWriteOpts) {
+  // an AI edit that writes IS the AI's version; a client may name only studio_save or studio_ai (anything else is studio_save)
+  const source: StudioSource = claim != null || opts.source === 'studio_ai' ? 'studio_ai' : 'studio_save'
+  await withLeaseWrite(c, claim != null ? { claim } : null, source)
+}
+
 /**
  * The statements of updateDeckSlides, in order (exported for the retention race test).
  * The write bumps `revision` in the same UPDATE; with a `baseRevision` it only matches
  * that revision (N6), so a save from a stale copy matches no row. Without one (an old
  * client) it writes unconditionally and still bumps.
+ *
+ * The lease (versioning-v2): a write with a `claim` is the HOLDER's (an AI edit that wrote: fenced by its own token, it clears the lease and is a version,
+ * `bump`); a write without one is a manual save and only matches a deck NO live lease holds (it never steals or clears someone's lease; the head trigger
+ * refuses it too, 55006, as the backstop). `bump` makes the write a version (vN+1, a legacy row 0 -> 2); without it the save is an autosave: the head
+ * changes and the trigger marks it a draft.
  */
 export function deckEditStatements(
   deckId: Id,
@@ -2147,7 +2170,8 @@ export function deckEditStatements(
   slides: unknown,
   meta: unknown,
   baseRevision: number | null = null,
-  claim: string | null = null
+  claim: string | null = null,
+  bump = false
 ): [string, unknown[]][] {
   const params: unknown[] = [title, JSON.stringify(slides), JSON.stringify(meta || {}), deckId, userEmail]
   if (baseRevision != null) params.push(baseRevision)
@@ -2159,8 +2183,8 @@ export function deckEditStatements(
     [touchSessionOfArtifact('chat_decks'), [deckId, userEmail]],
     [
       `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
-              tweak_claim = NULL, tweak_claim_until = NULL
-        WHERE id = $4 AND ${artifactWriteSql('chat_decks', '$5', 'deck')}${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ''}
+              tweak_claim = NULL, tweak_claim_until = NULL${bump ? ', ' + VERSION_BUMP_SQL : ''}
+        WHERE id = $4 AND ${artifactWriteSql('chat_decks', '$5', 'deck')}${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ' AND ' + NO_LIVE_LEASE_SQL}
         RETURNING revision`,
       params,
     ],
@@ -2180,14 +2204,14 @@ export async function updateDeckSlides(
   slides: unknown,
   meta: unknown,
   baseRevision: number | null = null,
-  claim: string | null = null
+  claim: string | null = null,
+  opts: StudioWriteOpts = {}
 ) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     let last: { rows: Row[] } | undefined
-    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save is V1's legacy opt-out
-    if (claim != null) await c.query(HOLDER_SQL, [claim])
-    else await markLegacyWrite(c)
-    for (const [sql, params] of deckEditStatements(deckId, userEmail, title, slides, meta, baseRevision, claim)) last = await c.query(sql, params)
+    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save holds nothing and is refused under a lease
+    await declareWrite(c, claim, opts)
+    for (const [sql, params] of deckEditStatements(deckId, userEmail, title, slides, meta, baseRevision, claim, claim != null || opts.commit === true)) last = await c.query(sql, params)
     const done = (last as { rows: Row[] }).rows
     return done.length ? { revision: Number((done[0] as Row).revision) } : null
   })
@@ -2209,6 +2233,9 @@ export async function claimDeckTweak(userEmail: Ident, userToken: Ident, deckId:
   return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null // busy reads as null here: the route reads the deck again to tell which
 }
 
+/** Whether another edit holds the artifact right now: { phase, retryAfterMs } for the 409 <kind>_busy, or null (not held, or not readable by the caller). */
+export const artifactBusy = (userEmail: Ident, userToken: Ident, kind: VersionedKind, id: Id) => readArtifactBusy(String(userEmail), userToken, kind, id)
+
 /** Gives the lease back (an edit that ended without writing). Only the holder's own claim is cleared. */
 export async function releaseDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, claim: unknown) {
   await releaseArtifact({ email: String(userEmail), token: userToken, kind: 'deck', id: String(deckId), claim: String(claim), revision: 0 })
@@ -2223,14 +2250,16 @@ export async function createSpreadsheet(userEmail: Ident, userToken: Ident, sess
 
 export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.spec, d.revision, d.updated_by, ${readOnlyOf('d', 'spreadsheet')} AS read_only, ${liveSharedOf('d', 'spreadsheet')} AS live_shared
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.spec, d.revision, d.updated_by, ${readOnlyOf('d', 'spreadsheet')} AS read_only, ${liveSharedOf('d', 'spreadsheet')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
          FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'spreadsheet')}`, [
       sheetId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
+    // sessionId (the chat of the artifact) only when the caller can read that chat, as for decks: the update_* tools refuse an artifact of another chat
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
@@ -2240,7 +2269,7 @@ export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId
  * revision, so a save from a stale copy matches no row. `claim` fences an AI edit's own write by its lease
  * token (same as decks, N6 QA r2).
  */
-function artifactEditSql(table: string, sets: string, setParams: unknown[], id: Id, userEmail: Ident, baseRevision: number | null, claim: string | null): [string, unknown[]] {
+function artifactEditSql(table: string, sets: string, setParams: unknown[], id: Id, userEmail: Ident, baseRevision: number | null, claim: string | null, bump = false): [string, unknown[]] {
   const params: unknown[] = [...setParams, id, userEmail]
   const idParam = '$' + (setParams.length + 1)
   const mailParam = '$' + (setParams.length + 2)
@@ -2252,19 +2281,20 @@ function artifactEditSql(table: string, sets: string, setParams: unknown[], id: 
   if (claim != null) {
     params.push(claim)
     where += ` AND tweak_claim = $${params.length}::uuid`
+  } else {
+    where += ` AND ${NO_LIVE_LEASE_SQL}` // a manual save never overwrites an edit in flight, nor clears its lease (versioning-v2)
   }
   return [
-    `UPDATE ${table} SET ${sets}, revision = revision + 1, updated_at = NOW(), updated_by = ${mailParam}, tweak_claim = NULL, tweak_claim_until = NULL WHERE ${where} RETURNING revision`,
+    `UPDATE ${table} SET ${sets}, revision = revision + 1, updated_at = NOW(), updated_by = ${mailParam}, tweak_claim = NULL, tweak_claim_until = NULL${bump ? ', ' + VERSION_BUMP_SQL : ''} WHERE ${where} RETURNING revision`,
     params,
   ]
 }
 
-async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null) {
+async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null, opts: StudioWriteOpts = {}) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    if (claim != null) await c.query(HOLDER_SQL, [claim]) // the claim-fenced AI edit is the lease holder
-    else await markLegacyWrite(c) // a manual save: V1 keeps overwriting under a lease; versioning-v2 replaces this with the 409 <kind>_busy
+    await declareWrite(c, claim, opts) // the claim-fenced AI edit is the lease holder; a manual save holds nothing and is refused under a lease
     await c.query(touchSessionOfArtifact(table), [id, userEmail]) // see updateDeckSlides
-    const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim)
+    const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim, claim != null || opts.commit === true)
     const r = await c.query(sql, params)
     return r.rows.length ? { revision: Number((r.rows[0] as Row).revision) } : null
   })
@@ -2288,8 +2318,8 @@ async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: s
  * is gone / not the caller's, or (with `baseRevision`) it moved on since the caller read it, or (with
  * `claim`) the AI-edit lease was no longer the caller's. The route tells them apart by reading it again.
  */
-export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown, baseRevision: number | null = null, claim: string | null = null) {
-  return editArtifact(userEmail, userToken, 'chat_spreadsheets', 'title = $1, spec = $2', [title, JSON.stringify(spec || {})], sheetId, baseRevision, claim)
+export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown, baseRevision: number | null = null, claim: string | null = null, opts: StudioWriteOpts = {}) {
+  return editArtifact(userEmail, userToken, 'chat_spreadsheets', 'title = $1, spec = $2', [title, JSON.stringify(spec || {})], sheetId, baseRevision, claim, opts)
 }
 /** Takes the AI-edit lease (see claimDeckTweak): one conditional UPDATE before the model call. */
 export const claimSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
@@ -2305,20 +2335,21 @@ export async function createDocument(userEmail: Ident, userToken: Ident, session
 
 export async function getDocument(userEmail: Ident, userToken: Ident, docId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.revision, d.updated_by, ${readOnlyOf('d', 'document')} AS read_only, ${liveSharedOf('d', 'document')} AS live_shared
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.markdown, d.revision, d.updated_by, ${readOnlyOf('d', 'document')} AS read_only, ${liveSharedOf('d', 'document')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
          FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'document')}`, [
       docId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
 /** Saves a document; same contract as updateSpreadsheet. */
-export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null, baseRevision: number | null = null, claim: string | null = null) {
-  return editArtifact(userEmail, userToken, 'chat_documents', 'title = $1, markdown = $2', [title, markdown || ''], docId, baseRevision, claim)
+export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null, baseRevision: number | null = null, claim: string | null = null, opts: StudioWriteOpts = {}) {
+  return editArtifact(userEmail, userToken, 'chat_documents', 'title = $1, markdown = $2', [title, markdown || ''], docId, baseRevision, claim, opts)
 }
 export const claimDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
   claimArtifactTweak(userEmail, userToken, 'chat_documents', id, baseRevision, DOCUMENT_TWEAK_LEASE_SECONDS)

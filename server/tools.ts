@@ -63,6 +63,8 @@ interface ToolCtx {
   onProgress?: (p: Json) => void
   send?: (event: unknown) => void
   artifacts?: Json
+  // versioning-v2: the turn's artifact lease registry (server/turnLeases.ts); only the artifact tools read it
+  leases?: Json
   toolCallId?: unknown
   // MCP Apps: how many Apps this turn captured so far (the turn owns it); absent = never capture
   uiCapture?: { count: number }
