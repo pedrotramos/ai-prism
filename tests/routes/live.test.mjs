@@ -236,14 +236,14 @@ const PROBES = {
   'POST /api/documents/:id/tweak': (w) => ['POST', `/api/documents/${w.doc}/tweak`, { instruction: '', baseRevision: 1 }],
   'GET /api/images/:id': (w) => ['GET', `/api/images/${w.img}`],
   'DELETE /api/artifacts/:kind/:id': (w) => ['DELETE', `/api/artifacts/deck/${w.deck}`],
-  // the versions API (versioning-v3): a version's reads are rank 1; save version and restore take the base revision from the body here (If-Match is the header form)
+  // the versions API (versioning-v3): a version's reads are rank 1; save version and restore take the base revision from the If-Match HEADER only (a body baseRevision is refused: 428)
   'GET /api/artifacts/:kind/:id/state': (w) => ['GET', `/api/artifacts/deck/${w.deck}/state`],
   'GET /api/artifacts/:kind/:id/versions': (w) => ['GET', `/api/artifacts/document/${w.doc}/versions`],
   'GET /api/artifacts/:kind/:id/versions/:n': (w) => ['GET', `/api/artifacts/spreadsheet/${w.sheet}/versions/1`],
   'GET /api/artifacts/:kind/:id/versions/:n/export': (w) => ['GET', `/api/artifacts/document/${w.doc}/versions/1/export?format=md`],
   'POST /api/artifacts/:kind/:id/versions/:n/export': (w) => ['POST', `/api/artifacts/deck/${w.deck}/versions/1/export`, { slides: [] }],
-  'POST /api/artifacts/:kind/:id/versions': (w) => ['POST', `/api/artifacts/deck/${w.deck}/versions`, { baseRevision: 1 }],
-  'POST /api/artifacts/:kind/:id/versions/:n/restore': (w) => ['POST', `/api/artifacts/document/${w.doc}/versions/1/restore`, { baseRevision: 1 }],
+  'POST /api/artifacts/:kind/:id/versions': (w) => ['POST', `/api/artifacts/deck/${w.deck}/versions`, {}, { headers: { 'if-match': '1' } }],
+  'POST /api/artifacts/:kind/:id/versions/:n/restore': (w) => ['POST', `/api/artifacts/document/${w.doc}/versions/1/restore`, {}, { headers: { 'if-match': '1' } }],
 }
 // the routes of the table the matrix does not call, each with the test that does
 const COVERED_ELSEWHERE = {
@@ -264,6 +264,19 @@ test('GET /api/artifacts/:kind/:id/chat-snapshots (rank 4): the chat’s creator
     const r = await call('GET', `/api/artifacts/deck/${w.deck}/chat-snapshots`, email)
     assert.deepEqual([r.status, r.body], [404, { error: 'artifact_not_found' }], `${name}: ${r.status} ${r.text.slice(0, 120)}`)
   }
+})
+
+test('save version and restore need the If-Match HEADER: a body baseRevision is 428 for the owner and writes nothing; with the header it is 200 and says whether a version was created', { skip: SKIP }, async () => {
+  const w = await world()
+  const before = (await q(`SELECT revision, version_no FROM chat_decks WHERE id = $1`, [w.deck]))[0]
+  for (const [p, body] of [[`/api/artifacts/deck/${w.deck}/versions`, { baseRevision: Number(before.revision) }], [`/api/artifacts/deck/${w.deck}/versions/1/restore`, { baseRevision: Number(before.revision) }]]) {
+    const r = await call('POST', p, OWNER, body)
+    assert.deepEqual([r.status, r.body?.error], [428, 'revision_required'], `${p}: ${r.status} ${r.text.slice(0, 120)}`)
+  }
+  assert.deepEqual((await q(`SELECT revision, version_no FROM chat_decks WHERE id = $1`, [w.deck]))[0], before, 'nothing was written')
+  const ok = await call('POST', `/api/artifacts/deck/${w.deck}/versions`, OWNER, {}, { headers: { 'if-match': String(before.revision) } })
+  assert.equal(ok.status, 200, ok.text.slice(0, 160))
+  assert.equal(typeof ok.body?.created, 'boolean')
 })
 
 test('the matrix has a probe for every classified route that reaches a chat or an artifact (a new row without one fails)', { skip: SKIP }, () => {

@@ -32,8 +32,8 @@ async function withApp(deps: Record<string, unknown>, fn: (url: string, calls: C
     getState: async (...a: Call) => (calls.state.push(a), { phase: 'idle', phaseUntil: null, versionNo: 3, revision: 9, draft: false }),
     listVersions: async (...a: Call) => (calls.list.push(a), { items: [META], draft: false, phase: 'idle', nextCursor: null }),
     getVersion: async (_e: string, _t: string, kind: string, _id: string, n: number) => (calls.get.push([kind, n]), VERSIONS[kind]?.[n] ?? null),
-    sealDraft: async (...a: Call) => (calls.seal.push(a), { ok: true, versionNo: 4, revision: 10 }),
-    restoreVersion: async (...a: Call) => (calls.restore.push(a), { ok: true, versionNo: 4, revision: 10 }),
+    sealDraft: async (...a: Call) => (calls.seal.push(a), { ok: true, versionNo: 4, revision: 10, created: true }),
+    restoreVersion: async (...a: Call) => (calls.restore.push(a), { ok: true, versionNo: 4, revision: 10, created: true }),
     readBusy: async (...a: Call) => (calls.busy.push(a), { phase: 'reviewing', retryAfterMs: 42_000 }),
     getTemplate: async () => null,
     renderPptxFromOps: async (...a: Call) => (calls.ops.push(a), Buffer.from('PPTX')),
@@ -132,13 +132,44 @@ test('GET versions/:n returns the version with its content; 404 version_not_foun
   })
 })
 
-test('a database failure is a 500 internal_error with no detail', async () => {
-  await withApp({ listVersions: async () => { throw new Error('connection to 10.1.2.3 refused: password authentication failed') } }, async (url) => {
-    const r = await fetch(`${url}/api/artifacts/deck/7/versions`)
-    assert.equal(r.status, 500)
-    assert.deepEqual(await r.json(), { error: 'internal_error' })
+test('a database failure is a 500 internal_error with a localized message (pt, en, es) and no detail', async () => {
+  const seen: Record<string, string> = {}
+  for (const [lang, key] of [['pt-BR,pt;q=0.9', 'pt'], ['en-US,en;q=0.9', 'en'], ['es-AR,es;q=0.9', 'es'], ['', 'default']] as const) {
+    await withApp({ listVersions: async () => { throw new Error('connection to 10.1.2.3 refused: password authentication failed') } }, async (url) => {
+      const r = await fetch(`${url}/api/artifacts/deck/7/versions`, { headers: lang ? { 'accept-language': lang } : {} })
+      assert.equal(r.status, 500)
+      const body = await r.json()
+      assert.deepEqual(Object.keys(body).sort(), ['code', 'error', 'message'], 'only the localized fields')
+      assert.deepEqual([body.error, body.code], ['internal_error', 'internal_error'])
+      assert.ok(typeof body.message === 'string' && body.message.length > 5 && body.message !== body.code)
+      assert.equal(JSON.stringify(body).includes('10.1.2'), false, 'no detail of the failure')
+      seen[key] = body.message
+    })
+  }
+  assert.equal(new Set([seen.pt, seen.en, seen.es]).size, 3)
+  assert.equal(seen.default, seen.pt, 'pt is the default')
+})
+
+test('every route\'s database failure (state, one version, export, save version, restore) is the same localized 500', async () => {
+  const boom = async () => { throw new Error('relation "chat_decks" does not exist') }
+  await withApp({ getState: boom, getVersion: boom, sealDraft: boom, restoreVersion: boom }, async (url) => {
+    const rs = [
+      await fetch(`${url}/api/artifacts/deck/7/state`, { headers: { 'accept-language': 'en' } }),
+      await fetch(`${url}/api/artifacts/document/7/versions/1`, { headers: { 'accept-language': 'en' } }),
+      await fetch(`${url}/api/artifacts/document/7/versions/1/export`, { headers: { 'accept-language': 'en' } }),
+      await post(`${url}/api/artifacts/deck/7/versions/1/export`, { slides: [{ ops: [] }] }, { 'accept-language': 'en' }),
+      await post(`${url}/api/artifacts/deck/7/versions`, {}, { 'if-match': '9', 'accept-language': 'en' }),
+      await post(`${url}/api/artifacts/deck/7/versions/1/restore`, {}, { 'if-match': '9', 'accept-language': 'en' }),
+    ]
+    for (const r of rs) {
+      assert.equal(r.status, 500)
+      const b = await r.json()
+      assert.deepEqual([b.error, b.code, typeof b.message], ['internal_error', 'internal_error', 'string'])
+      assert.equal(JSON.stringify(b).includes('chat_decks'), false)
+    }
   })
 })
+
 
 // ---- writes -------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -163,7 +194,7 @@ for (const [name, path] of [['save version', 'versions'], ['restore', 'versions/
       for (const hdr of ['9', '"9"']) {
         const r = await post(`${url}/api/artifacts/spreadsheet/7/${path}`, {}, { 'if-match': hdr })
         assert.equal(r.status, 200)
-        assert.deepEqual(await r.json(), { versionNo: 4, revision: 10 })
+        assert.deepEqual(await r.json(), { versionNo: 4, revision: 10, created: true })
       }
       const sent = calls[key][0] as unknown[]
       assert.deepEqual(sent.slice(0, 5), ['a@example.com', 'tok', 'spreadsheet', '7', ...(name === 'restore' ? [1] : [9])].slice(0, 5))
@@ -317,4 +348,96 @@ test('GET export of a deck has no native renderer on the server: 400 export_unsu
     const p = await post(`${url}/api/artifacts/spreadsheet/7/versions/1/export`, {})
     assert.equal(p.status, 400)
   })
+})
+
+// ---- the QA r1 round: header-only If-Match, created, the slide-count guard, read access before 400 ----------------------------------------------------
+
+for (const [name, path, key] of [['save version', 'versions', 'seal'], ['restore', 'versions/1/restore', 'restore']] as const) {
+  test(`POST ${name}: a body baseRevision (or any body field) never replaces the If-Match header: 428, nothing reaches the database`, async () => {
+    await withApp({}, async (url, calls) => {
+      for (const body of [{ baseRevision: 9 }, { baseRevision: '9' }, { revision: 9 }, { baseRevision: 9, ifMatch: 9 }]) {
+        const r = await post(`${url}/api/artifacts/deck/7/${path}`, body)
+        assert.equal(r.status, 428, JSON.stringify(body))
+        assert.equal((await r.json()).error, 'revision_required')
+      }
+      // a blank header is no header; a malformed one is 400 even when the body has a good revision
+      assert.equal((await post(`${url}/api/artifacts/deck/7/${path}`, { baseRevision: 9 }, { 'if-match': '  ' })).status, 428)
+      assert.equal((await post(`${url}/api/artifacts/deck/7/${path}`, { baseRevision: 9 }, { 'if-match': 'abc' })).status, 400)
+      assert.equal(calls[key].length, 0)
+    })
+  })
+}
+
+test('POST save version and restore answer created: false for the no-op and true for a written version (both writes, the three kinds)', async () => {
+  for (const kind of KINDS) {
+    await withApp({ sealDraft: async () => ({ ok: true, versionNo: 3, revision: 9, created: false }) }, async (url) => {
+      const r = await post(`${url}/api/artifacts/${kind}/7/versions`, {}, { 'if-match': '9' })
+      assert.deepEqual(await r.json(), { versionNo: 3, revision: 9, created: false }, kind)
+    })
+    await withApp({ sealDraft: async () => ({ ok: true, versionNo: 4, revision: 10, created: true }), restoreVersion: async () => ({ ok: true, versionNo: 5, revision: 11, created: true }) }, async (url) => {
+      assert.deepEqual(await (await post(`${url}/api/artifacts/${kind}/7/versions`, {}, { 'if-match': '9' })).json(), { versionNo: 4, revision: 10, created: true })
+      assert.deepEqual(await (await post(`${url}/api/artifacts/${kind}/7/versions/1/restore`, {}, { 'if-match': '9' })).json(), { versionNo: 5, revision: 11, created: true })
+    })
+  }
+})
+
+test('deck export: the posted slide count must equal the version\'s; a mismatch is 400 export_slides_mismatch in pt, en and es, with no content, and the renderer never runs', async () => {
+  const three = { ...(VERSIONS.deck![1] as object), content: { slides: ['<section>a</section>', '<section>b</section>', '<section>c</section>'], meta: {} } }
+  const msgs: Record<string, string> = {}
+  for (const [lang, key] of [['pt-BR', 'pt'], ['en-US', 'en'], ['es-AR', 'es']] as const) {
+    await withApp({ getVersion: async () => three }, async (url, calls) => {
+      for (const n of [0, 1, 2, 4, 5, 500]) {
+        const r = await post(`${url}/api/artifacts/deck/7/versions/1/export`, { slides: Array.from({ length: n }, () => ({ ops: [] })) }, { 'accept-language': lang })
+        assert.equal(r.status, 400, `${n} slides`)
+        const b = await r.json()
+        assert.equal(b.error, n === 0 ? 'no_slides' : 'export_slides_mismatch', `${n} slides`)
+        assert.ok(Object.keys(b).every((k) => ERROR_KEYS.has(k)), `${n}: ${Object.keys(b)}`)
+        assert.equal(JSON.stringify(b).includes('Deck v1') || JSON.stringify(b).includes('<section>'), false, 'no content, no title')
+        if (n === 5) msgs[key] = b.message
+      }
+      assert.equal(calls.ops.length, 0, 'the renderer never ran')
+    })
+  }
+  assert.equal(new Set(Object.values(msgs)).size, 3, 'pt, en and es differ')
+  // the count that matches renders; a non-array and a non-object entry are refused before the renderer too
+  await withApp({ getVersion: async () => three }, async (url, calls) => {
+    assert.equal((await post(`${url}/api/artifacts/deck/7/versions/1/export`, { slides: [{ ops: [] }, { ops: [] }, { ops: [] }] })).status, 200)
+    assert.equal(calls.ops.length, 1)
+    for (const slides of ['x', { length: 3 }, [1, 2, 3], [null, {}, {}]]) {
+      assert.equal((await post(`${url}/api/artifacts/deck/7/versions/1/export`, { slides })).status, 400, JSON.stringify(slides))
+    }
+    assert.equal(calls.ops.length, 1, 'still one render')
+  })
+})
+
+test('deck export: a legacy version with a `slides` of the wrong shape counts as zero slides and is refused, not rendered', async () => {
+  const odd = { ...(VERSIONS.deck![1] as object), content: { slides: 'not an array', meta: {} } }
+  await withApp({ getVersion: async () => odd }, async (url, calls) => {
+    const r = await post(`${url}/api/artifacts/deck/7/versions/1/export`, { slides: [{ ops: [] }] })
+    assert.equal(r.status, 400)
+    assert.equal((await r.json()).error, 'export_slides_mismatch')
+    assert.equal(calls.ops.length, 0)
+  })
+})
+
+test('GET export of a deck version reads first: an unreadable version is the same 404 version_not_found as a missing one, never the 400 export_unsupported', async () => {
+  const seen: unknown[] = []
+  await withApp({ getVersion: async () => null }, async (url) => {
+    const stranger = await fetch(`${url}/api/artifacts/deck/7/versions/1/export`)
+    const missing = await fetch(`${url}/api/artifacts/deck/99999/versions/9/export`)
+    assert.equal(stranger.status, 404)
+    assert.equal(missing.status, 404)
+    const [a, b] = [await stranger.json(), await missing.json()]
+    assert.equal(a.error, 'version_not_found')
+    assert.deepEqual(a, b)
+    seen.push(a)
+  })
+  // a readable version is the 400 (so the answer says "unsupported", and only to someone who may read it)
+  await withApp({}, async (url, calls) => {
+    const r = await fetch(`${url}/api/artifacts/deck/7/versions/1/export`)
+    assert.equal(r.status, 400)
+    assert.equal((await r.json()).error, 'export_unsupported')
+    assert.equal(calls.get.length, 1, 'the version was read BEFORE the 400')
+  })
+  assert.equal(seen.length, 1)
 })
