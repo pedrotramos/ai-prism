@@ -14,6 +14,11 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"email\":\"e2e-user@example.com\",\"isAdmin\":true,\"isOwner\":true}"
   },
+  "GET /api/tour": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"status\":\"completed\",\"step\":6}"
+  },
   "GET /api/usage/summary": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

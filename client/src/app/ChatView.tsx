@@ -276,6 +276,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
         type="button"
         onClick={managerShare ? () => setManageOpen(true) : onShare}
         data-topbar-share
+        data-tour="share"
         aria-busy={sharePending}
         title={t('shell.shareTitle')}
         className="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-9 [@media(pointer:coarse)]:min-h-11 min-w-9 [@media(pointer:coarse)]:min-w-11 px-2 rounded-control text-label font-semibold text-[var(--muted)] aria-busy:cursor-progress aria-busy:opacity-60 hover:bg-[var(--surface-3)] hover:text-[var(--text)] transition duration-fast"
