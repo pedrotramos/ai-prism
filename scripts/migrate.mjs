@@ -17,7 +17,7 @@
 //                                            owner command: links the duplicate chains an older chat
 //                                            edit left behind and gives every legacy artifact its first
 //                                            version (v2 versioning). A dry run unless --apply; --undo
-//                                            restores; idempotent; counts only; see docs/operations.md
+//                                            restores; idempotent; counts only; see docs/artifact-versions-backfill.md
 //   node scripts/migrate.mjs backfill-usage      one-time copy of pre-ledger history into
 //                                            usage_ledger (W2-1 data migration, as the
 //                                            owner: it reads every user's rows); idempotent

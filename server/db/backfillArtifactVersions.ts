@@ -15,13 +15,14 @@
 //              is only LINKED: it is never renumbered and nothing is copied onto it.
 //   Remaining  every other non-superseded row with version_no = 0 gets v1 = head.
 //   Skipped    a chain with a member that holds a live lease (tweak_claim_until in the future) is skipped whole and reported; so is a remaining
-//              row with a live lease. The command sets no lease opt-out: it never sets the V1 legacy opt-out of the lease gate. It runs while holding the locks below, so
+//              row with a live lease; so is a chain whose older copy has versions of its own (the user works on it: `skippedActiveChains`). The command sets no lease opt-out: it never sets the V1 legacy opt-out of the lease gate. It runs while holding the locks below, so
 //              no lease can be taken between the check and the write.
 //   Idempotent only rows with version_no = 0 are versioned, links are written only where they differ, and the version insert is
 //              ON CONFLICT DO NOTHING on the unique key: a second --apply does 0 writes.
 //   --undo     clears superseded_by and deletes the `backfill` versions, restoring version_no = 0 on the heads it versioned. A head that has a
-//              version of its own made after the apply, or whose backfill version a share lists, is KEPT (deleting would leave a hole in its
-//              numbering or in a share) and reported; its chain stays linked.
+//              version of its own made after the apply, whose backfill version a share lists, or that was autosaved since (head_dirty: the
+//              backfill version is then the only copy of what the autosave replaced) is KEPT and reported; its chain stays linked. A leased
+//              head or chain is skipped, as in apply.
 //
 // WHY THE OWNER. It reads and writes EVERY user's rows, which row-level security denies to the app role; FORCE ROW LEVEL SECURITY binds the table
 // owner too, so inside ONE transaction, as the owner, it switches FORCE off on the tables it touches and back on before COMMIT (a rollback restores
@@ -31,6 +32,9 @@
 // THE HEAD TRIGGERS. The version row of a head UPDATE is written by the aipv_head_* triggers (0036), whose rules (a legacy row moves to version 1 or
 // 2) cannot express "v1..vk copied from other rows". For the three UPDATE statements that move version_no it disables aipv_head_before/after on
 // the three heads INSIDE the transaction (rolled back with it), after having checked the lease itself. Nothing else runs without the triggers.
+// While they are off nothing else enforces what they guarantee, so before COMMIT the command PROVES it (verify()): contiguous version numbers, no open
+// version, the latest version's hash equal to the row's, head_dirty false and phase idle, sound superseded_by links; and that exactly the 6 triggers
+// are enabled again, by name. Any failure rolls the whole run back. No setting-based exemption is ever added to the triggers (design delta k).
 import { consoleLogger } from '../log.ts'
 import type { DbClient } from './pool.ts'
 import { ownerRoleName } from './grants.ts'
@@ -57,13 +61,22 @@ export interface BackfillReport {
   skippedMessages: number
   /** edges dropped: an end is missing or in another chat */
   droppedEdges: number
-  /** undo: heads kept because they have a version of their own, or a share lists a backfill version */
+  /** chains skipped because an older copy has versions of its own (the user is working on it) */
+  skippedActiveChains: number
+  /** undo: heads kept because they have a version of their own, a share lists a backfill version, or they were autosaved since */
   keptHeads: number
+  /** milliseconds the ACCESS EXCLUSIVE locks were held (acquisition to the end of the transaction); a dry run holds them too */
+  lockHeldMs: number
   /** rows written (inserted, updated or deleted); 0 in a dry run */
   writes: number
 }
 
 type Log = { log: (...a: unknown[]) => void }
+/** Test-only seams: `afterPlan` runs after the plan is read, `afterWrites` while the head triggers are still off (before they are re-enabled). */
+export interface Hooks {
+  afterPlan?: (c: DbClient) => Promise<void>
+  afterWrites?: (c: DbClient) => Promise<void>
+}
 type Row = Record<string, any> // any: a row of an ad-hoc query: the callers read named columns
 
 export type Kind = 'deck' | 'spreadsheet' | 'document'
@@ -74,6 +87,8 @@ const TOOL_KIND: Record<string, { kind: Kind; action: 'create' | 'update' }> = O
   KINDS.flatMap((kind) => (['create', 'update'] as const).map((action) => [`${action}_${kind}`, { kind, action }]))
 )
 const LOCK_TIMEOUT = '10s'
+// repeated in every UPDATE of an artifact row: the lease gate is off while the triggers are, so the statement says it itself (design delta k)
+const NO_LEASE = '(tweak_claim IS NULL OR tweak_claim_until IS NULL OR tweak_claim_until <= now())'
 const BIGINT_MAX = 9223372036854775807n
 
 export const BACKFILL_TABLES = Object.freeze([...Object.values(TABLE), 'artifact_versions', 'share_versions', 'chat_messages', 'chat_tool_calls'])
@@ -195,9 +210,11 @@ interface Chain {
   linkOnly: boolean
   /** older rows whose superseded_by is not yet the head */
   toLink: string[]
+  /** per row of [...older, head]: the version number of the row it was edited from (the lineage), or null for the root */
+  base: Array<number | null>
 }
 interface Plan {
-  report: Omit<BackfillReport, 'mode' | 'writes' | 'keptHeads'>
+  report: Omit<BackfillReport, 'mode' | 'writes' | 'keptHeads' | 'lockHeldMs'>
   chains: Chain[]
   /** per kind: the rows that get v1 = head */
   singles: Record<Kind, string[]>
@@ -230,9 +247,9 @@ async function readEdges(c: DbClient): Promise<{ edges: Edge[]; skippedMessages:
               coalesce((SELECT jsonb_agg(jsonb_build_object('type', e.b ->> 'type',
                                                             'id', CASE e.b ->> 'type' WHEN 'deck-html' THEN e.b -> 'deckId' WHEN 'spreadsheet' THEN e.b -> 'spreadsheetId'
                                                                                      WHEN 'document' THEN e.b -> 'documentId' END) ORDER BY e.ord)
-                          FROM jsonb_array_elements(m.blocks) WITH ORDINALITY AS e(b, ord)
+                          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.blocks) = 'array' THEN m.blocks ELSE '[]'::jsonb END) WITH ORDINALITY AS e(b, ord)
                          WHERE e.b ->> 'type' IN ('deck-html', 'spreadsheet', 'document')), '[]'::jsonb) AS arts
-         FROM chat_messages m WHERE m.id = ANY ($1::bigint[]) AND jsonb_typeof(m.blocks) = 'array'`,
+         FROM chat_messages m WHERE m.id = ANY ($1::bigint[])`,
       [chunk]
     )
     const seen = new Set<string>()
@@ -242,7 +259,7 @@ async function readEdges(c: DbClient): Promise<{ edges: Edge[]; skippedMessages:
       if (got) edges.push(...got)
       else skippedMessages++
     }
-    // tool calls on a message without stored blocks: nothing to pair with, so nothing is linked (not a mismatch to report)
+    // a message with tool calls but no blocks at all (SQL NULL, or not an array) reads as zero blocks: messageEdges() calls it a mismatch and it is counted
   }
   return { edges, skippedMessages }
 }
@@ -260,12 +277,14 @@ async function readMembers(c: DbClient, kind: Kind): Promise<Map<string, Member>
 
 async function plan(c: DbClient): Promise<Plan> {
   const { edges, skippedMessages } = await readEdges(c)
-  const report = { chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedMessages, droppedEdges: 0 }
+  const report = { chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedActiveChains: 0, skippedMessages, droppedEdges: 0 }
   const chains: Chain[] = []
   const singles: Record<Kind, string[]> = { deck: [], spreadsheet: [], document: [] }
   for (const kind of KINDS) {
     const members = await readMembers(c, kind)
     const valid: Array<[string, string]> = []
+    // the row each row was edited FROM (several sources: the latest one)
+    const parent = new Map<string, string>()
     const seenEdge = new Set<string>()
     for (const e of edges) {
       if (e.kind !== kind) continue
@@ -279,32 +298,43 @@ async function plan(c: DbClient): Promise<Plan> {
       if (seenEdge.has(key)) continue
       seenEdge.add(key)
       valid.push([e.from, e.to])
+      const had = parent.get(e.to)
+      if (had === undefined || BigInt(e.from) > BigInt(had)) parent.set(e.to, e.from)
     }
     const inChain = new Set<string>()
     for (const ids of components(valid)) {
       for (const id of ids) inChain.add(id)
       const head = ids[ids.length - 1]!
       const older = ids.slice(0, -1)
+      const h = members.get(head)!
+      const linkOnly = h.versionNo > 0
+      const toLink = older.filter((id) => members.get(id)!.supersededBy !== head)
+      // a chain already done is not reported again
+      if (linkOnly && !toLink.length) continue
       if (ids.some((id) => members.get(id)!.leased)) {
         report.skippedLeasedChains++
         continue
       }
-      const h = members.get(head)!
-      const linkOnly = h.versionNo > 0
-      const toLink = older.filter((id) => members.get(id)!.supersededBy !== head)
-      if (linkOnly) {
-        if (!toLink.length) continue
-        report.chains++
-        report.linkOnlyChains++
-        report.olderRowsToLink += toLink.length
-        chains.push({ kind, head, older, linkOnly, toLink })
+      // an older copy with versions of its own is one the user works on: hiding it would take it out of the lists
+      if (older.some((id) => members.get(id)!.versionNo > 0)) {
+        report.skippedActiveChains++
         continue
       }
+      const rows = [...older, head]
+      const base = rows.map((id) => {
+        const from = parent.get(id)
+        const at = from === undefined ? -1 : rows.indexOf(from)
+        return at >= 0 ? at + 1 : null
+      })
       report.chains++
       report.olderRowsToLink += toLink.length
-      report.headsToSeal++
-      report.versionsToWrite += older.length + 1
-      chains.push({ kind, head, older, linkOnly, toLink })
+      if (linkOnly) {
+        report.linkOnlyChains++
+      } else {
+        report.headsToSeal++
+        report.versionsToWrite += rows.length
+      }
+      chains.push({ kind, head, older, linkOnly, toLink, base })
     }
     for (const m of members.values()) {
       if (inChain.has(m.id) || m.versionNo !== 0 || m.supersededBy != null) continue
@@ -327,8 +357,8 @@ function copyVersionsSql(kind: Kind): string {
   return `INSERT INTO artifact_versions (artifact_kind, artifact_id, session_id, version_no, title, content, content_bytes, content_sha256, source, base_version_no, created_by, created_at, sealed_at)
           SELECT '${kind}', p.target, r.session_id, p.no, left(r.title, 300), b.body, octet_length(b.body::text),
                  encode(sha256(convert_to(r.title || E'\\n' || b.body::text, 'UTF8')), 'hex'), 'backfill',
-                 CASE WHEN p.no > 1 THEN p.no - 1 END, lower(r.user_email), coalesce(r.updated_at, r.created_at, now()), coalesce(r.updated_at, r.created_at, now())
-            FROM unnest($1::bigint[], $2::bigint[], $3::int[]) AS p(src, target, no)
+                 p.base, lower(r.user_email), coalesce(r.updated_at, r.created_at, now()), coalesce(r.updated_at, r.created_at, now())
+            FROM unnest($1::bigint[], $2::bigint[], $3::int[], $4::int[]) AS p(src, target, no, base)
             JOIN ${TABLE[kind]} r ON r.id = p.src
            CROSS JOIN LATERAL (SELECT ai_prism.aipv_body('${kind}', to_jsonb(r)) AS body) b
           ON CONFLICT (artifact_kind, artifact_id, version_no) DO NOTHING`
@@ -340,6 +370,7 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
     const src: string[] = []
     const target: string[] = []
     const no: number[] = []
+    const base: Array<number | null> = []
     const heads: string[] = []
     const headNo: number[] = []
     const link: string[] = []
@@ -355,6 +386,7 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
         src.push(id)
         target.push(ch.head)
         no.push(i + 1)
+        base.push(ch.base[i] ?? null)
       })
       heads.push(ch.head)
       headNo.push(rows.length)
@@ -363,15 +395,16 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
       src.push(id)
       target.push(id)
       no.push(1)
+      base.push(null)
       heads.push(id)
       headNo.push(1)
     }
-    if (src.length) writes += (await c.query(copyVersionsSql(kind), [src, target, no])).rowCount ?? 0
+    if (src.length) writes += (await c.query(copyVersionsSql(kind), [src, target, no, base])).rowCount ?? 0
     if (heads.length) {
       writes +=
         (
           await c.query(
-            `UPDATE ${TABLE[kind]} t SET version_no = p.no FROM unnest($1::bigint[], $2::int[]) AS p(id, no) WHERE t.id = p.id AND t.version_no = 0`,
+            `UPDATE ${TABLE[kind]} t SET version_no = p.no FROM unnest($1::bigint[], $2::int[]) AS p(id, no) WHERE t.id = p.id AND t.version_no = 0 AND ${NO_LEASE}`,
             [heads, headNo]
           )
         ).rowCount ?? 0
@@ -381,7 +414,7 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
         (
           await c.query(
             `UPDATE ${TABLE[kind]} t SET superseded_by = p.head FROM unnest($1::bigint[], $2::bigint[]) AS p(id, head)
-              WHERE t.id = p.id AND t.superseded_by IS DISTINCT FROM p.head`,
+              WHERE t.id = p.id AND t.superseded_by IS DISTINCT FROM p.head AND ${NO_LEASE}`,
             [link, linkTo]
           )
         ).rowCount ?? 0
@@ -390,34 +423,105 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
   return writes
 }
 
-async function undoAll(c: DbClient): Promise<{ writes: number; keptHeads: number }> {
-  let writes = 0
-  let keptHeads = 0
+type Touched = Record<Kind, string[]>
+const noneTouched = (): Touched => ({ deck: [], spreadsheet: [], document: [] })
+
+interface UndoResult {
+  writes: number
+  keptHeads: number
+  skippedLeasedChains: number
+  skippedLeasedRows: number
+  touched: Touched
+}
+
+async function undoAll(c: DbClient): Promise<UndoResult> {
+  const out: UndoResult = { writes: 0, keptHeads: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, touched: noneTouched() }
   for (const kind of KINDS) {
+    const members = await readMembers(c, kind)
     // the heads that hold backfill versions, and whether each may be restored
     const heads = await c.query(
       `SELECT v.artifact_id::text AS id,
               bool_or(v.source <> 'backfill') AS has_own,
               EXISTS (SELECT 1 FROM share_versions sv JOIN artifact_versions b ON b.id = sv.version_id
-                       WHERE b.artifact_kind = $1 AND b.artifact_id = v.artifact_id AND b.source = 'backfill') AS shared
+                       WHERE b.artifact_kind = $1 AND b.artifact_id = v.artifact_id AND b.source = 'backfill') AS shared,
+              coalesce((SELECT d.head_dirty FROM ${TABLE[kind]} d WHERE d.id = v.artifact_id), false) AS dirty
          FROM artifact_versions v
         WHERE v.artifact_kind = $1
           AND v.artifact_id IN (SELECT artifact_id FROM artifact_versions WHERE artifact_kind = $1 AND source = 'backfill')
         GROUP BY v.artifact_id`,
       [kind]
     )
+    // the chains: every head some row points at, and every head that holds backfill versions
+    const linked = new Map<string, string[]>()
+    for (const m of members.values()) if (m.supersededBy != null) (linked.get(m.supersededBy) ?? linked.set(m.supersededBy, []).get(m.supersededBy)!).push(m.id)
+    const universe = new Set<string>([...linked.keys(), ...heads.rows.map((h) => h.id as string)])
+    const skip = new Set<string>()
+    for (const h of universe) {
+      const group = [h, ...(linked.get(h) ?? [])]
+      if (!group.some((id) => members.get(id)?.leased)) continue
+      skip.add(h)
+      if (linked.get(h)?.length) out.skippedLeasedChains++
+      else out.skippedLeasedRows++
+    }
     const restore: string[] = []
     const keep: string[] = []
-    for (const h of heads.rows) (h.has_own || h.shared ? keep : restore).push(h.id)
-    keptHeads += keep.length
-    if (restore.length) {
-      writes += (await c.query(`DELETE FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = ANY ($2::bigint[]) AND source = 'backfill'`, [kind, restore])).rowCount ?? 0
-      writes += (await c.query(`UPDATE ${TABLE[kind]} SET version_no = 0, head_dirty = false WHERE id = ANY ($1::bigint[]) AND version_no > 0`, [restore])).rowCount ?? 0
+    for (const h of heads.rows) {
+      if (skip.has(h.id)) continue
+      // kept: a version of its own, a share lists a backfill version, or autosaved edits whose pre-edit content only the backfill version holds
+      ;(h.has_own || h.shared || h.dirty ? keep : restore).push(h.id)
     }
-    // superseded_by is set only by this command: clear it, except on the chains of a kept head
-    writes += (await c.query(`UPDATE ${TABLE[kind]} SET superseded_by = NULL WHERE superseded_by IS NOT NULL AND NOT (superseded_by = ANY ($1::bigint[]))`, [keep])).rowCount ?? 0
+    out.keptHeads += keep.length
+    if (restore.length) {
+      out.writes += (await c.query(`DELETE FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = ANY ($2::bigint[]) AND source = 'backfill'`, [kind, restore])).rowCount ?? 0
+      out.writes +=
+        (await c.query(`UPDATE ${TABLE[kind]} SET version_no = 0, head_dirty = false WHERE id = ANY ($1::bigint[]) AND version_no > 0 AND ${NO_LEASE}`, [restore])).rowCount ?? 0
+      out.touched[kind].push(...restore)
+    }
+    // superseded_by is set only by this command: clear it, except on the chains of a kept or skipped head
+    out.writes +=
+      (
+        await c.query(
+          `UPDATE ${TABLE[kind]} SET superseded_by = NULL WHERE superseded_by IS NOT NULL AND NOT (superseded_by = ANY ($1::bigint[])) AND ${NO_LEASE}`,
+          [[...keep, ...skip]]
+        )
+      ).rowCount ?? 0
   }
-  return { writes, keptHeads }
+  return out
+}
+
+/**
+ * What the head triggers would have guaranteed, proven while they are off (design delta k): for every artifact touched, contiguous version numbers
+ * 1..version_no with none open (0 versions for a restored row), a latest version whose hash equals the row's (the aipv_head_after formula), head_dirty
+ * false and the effective phase idle (the phase means something only while the lease is live); and every superseded_by points at a row of the same chat that is not itself superseded. Throws a counts-only error.
+ */
+async function verify(c: DbClient, touched: Touched): Promise<void> {
+  const bad: string[] = []
+  for (const kind of KINDS) {
+    const ids = touched[kind]
+    if (ids.length) {
+      const r = await c.query(
+        `SELECT t.id FROM ${TABLE[kind]} t
+           LEFT JOIN LATERAL (SELECT count(*)::int AS n, min(version_no) AS lo, max(version_no) AS hi, coalesce(bool_or(sealed_at IS NULL), false) AS open
+                                FROM artifact_versions v WHERE v.artifact_kind = $1 AND v.artifact_id = t.id) s ON true
+          WHERE t.id = ANY ($2::bigint[])
+            AND (CASE WHEN t.version_no = 0 THEN s.n <> 0
+                      ELSE s.n <> t.version_no OR s.lo <> 1 OR s.hi <> t.version_no OR s.open OR t.head_dirty
+                           OR (t.version_phase <> 'idle' AND t.tweak_claim IS NOT NULL AND t.tweak_claim_until > now()) -- the phase counts only while the lease is live
+                           OR NOT EXISTS (SELECT 1 FROM artifact_versions v
+                                           WHERE v.artifact_kind = $1 AND v.artifact_id = t.id AND v.version_no = t.version_no
+                                             AND v.content_sha256 = encode(sha256(convert_to(t.title || E'\n' || ai_prism.aipv_body($1, to_jsonb(t))::text, 'UTF8')), 'hex'))
+                 END)`,
+        [kind, ids]
+      )
+      if (r.rows.length) bad.push(`${r.rows.length} ${kind}(s) with inconsistent versions`)
+    }
+    const links = await c.query(
+      `SELECT a.id FROM ${TABLE[kind]} a LEFT JOIN ${TABLE[kind]} b ON b.id = a.superseded_by
+        WHERE a.superseded_by IS NOT NULL AND (b.id IS NULL OR b.id = a.id OR b.session_id <> a.session_id OR b.superseded_by IS NOT NULL)`
+    )
+    if (links.rows.length) bad.push(`${links.rows.length} ${kind}(s) with an unsound superseded_by`)
+  }
+  if (bad.length) throw new Error(`backfill-artifact-versions: consistency check failed (${bad.join('; ')}); rolled back, nothing was written`)
 }
 
 const q = (role: string) => `"${role.replace(/"/g, '""')}"`
@@ -428,7 +532,7 @@ const q = (role: string) => `"${role.replace(/"/g, '""')}"`
  */
 export async function backfillArtifactVersions(
   c: DbClient,
-  { mode = 'dry-run', owner = ownerRoleName(), log = consoleLogger }: { mode?: BackfillMode; owner?: string; log?: Log } = {}
+  { mode = 'dry-run', owner = ownerRoleName(), log = consoleLogger, hooks = {} }: { mode?: BackfillMode; owner?: string; log?: Log; hooks?: Hooks } = {}
 ): Promise<BackfillReport> {
   if (mode !== 'dry-run' && mode !== 'apply' && mode !== 'undo') throw new Error(`backfill-artifact-versions: unknown mode ${String(mode)}`)
   await c.query('SET search_path TO ai_prism, public')
@@ -457,35 +561,49 @@ export async function backfillArtifactVersions(
           '(run it as the deploying identity, a member of the owner role, after `migrate.mjs up`)'
       )
     }
+    // the locks are held from here to the end of the transaction (taken in this order, before any trigger is touched)
+    const lockedAt = Date.now()
     for (const t of BACKFILL_TABLES) await c.query(`ALTER TABLE ai_prism.${t} NO FORCE ROW LEVEL SECURITY`)
 
-    const report: BackfillReport = { mode, chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedMessages: 0, droppedEdges: 0, keptHeads: 0, writes: 0 }
+    const report: BackfillReport = { mode, chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedActiveChains: 0, skippedMessages: 0, droppedEdges: 0, keptHeads: 0, lockHeldMs: 0, writes: 0 }
     const heads = Object.values(TABLE)
     // the version_no UPDATEs below are the one thing the head triggers cannot express; see the header
     const triggers = async (state: 'DISABLE' | 'ENABLE') => {
       for (const t of heads) for (const trg of ['aipv_head_before', 'aipv_head_after']) await c.query(`ALTER TABLE ai_prism.${t} ${state} TRIGGER ${trg}`)
     }
+    let touched = noneTouched()
     if (mode === 'undo') {
       await triggers('DISABLE')
       const u = await undoAll(c)
+      await hooks.afterWrites?.(c)
       await triggers('ENABLE')
       report.writes = u.writes
       report.keptHeads = u.keptHeads
+      report.skippedLeasedChains = u.skippedLeasedChains
+      report.skippedLeasedRows = u.skippedLeasedRows
+      touched = u.touched
     } else {
       const p = await plan(c)
       Object.assign(report, p.report)
+      await hooks.afterPlan?.(c)
       if (mode === 'apply') {
         await triggers('DISABLE')
         report.writes = await applyPlan(c, p)
+        await hooks.afterWrites?.(c)
         await triggers('ENABLE')
+        for (const ch of p.chains) if (!ch.linkOnly) touched[ch.kind].push(ch.head)
+        for (const k of KINDS) touched[k].push(...p.singles[k])
       }
     }
-    // nothing may leave the transaction with a trigger off or a table without FORCE
-    const off = await one(
+    // exactly the 6 triggers this command disabled are enabled again, by name and table (a dropped one would pass a "none disabled" check)
+    const enabled = await one(
       c,
-      `SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('aipv_head_before', 'aipv_head_after') AND tgenabled <> 'O' AND NOT tgisinternal`
+      `SELECT count(*)::int AS n FROM pg_trigger
+        WHERE tgname IN ('aipv_head_before', 'aipv_head_after') AND tgrelid = ANY ($1::regclass[]) AND tgenabled = 'O' AND NOT tgisinternal`,
+      [heads.map((t) => `ai_prism.${t}`)]
     )
-    if (off.n) throw new Error('backfill-artifact-versions: a head trigger is still disabled; rolled back')
+    if (enabled.n !== 6) throw new Error(`backfill-artifact-versions: ${enabled.n} of the 6 head triggers are enabled; rolled back`)
+    await verify(c, touched)
     for (const t of BACKFILL_TABLES) await c.query(`ALTER TABLE ai_prism.${t} FORCE ROW LEVEL SECURITY`)
     if (mode === 'dry-run') {
       await c.query('ROLLBACK')
@@ -493,10 +611,11 @@ export async function backfillArtifactVersions(
     } else {
       await c.query('COMMIT')
     }
+    report.lockHeldMs = Date.now() - lockedAt
     log.log(
       `backfill-artifact-versions ${mode}: ${report.chains} chains (${report.linkOnlyChains} link-only), ${report.olderRowsToLink} older rows to link, ` +
         `${report.headsToSeal} heads to seal, ${report.versionsToWrite} versions to write, skipped: ${report.skippedLeasedChains} leased chains, ` +
-        `${report.skippedLeasedRows} leased rows, ${report.skippedMessages} messages, ${report.droppedEdges} edges; kept ${report.keptHeads}; writes ${report.writes}`
+        `${report.skippedLeasedRows} leased rows, ${report.skippedActiveChains} active chains, ${report.skippedMessages} messages, ${report.droppedEdges} edges; kept ${report.keptHeads}; writes ${report.writes}; locks held ${report.lockHeldMs} ms`
     )
     return report
   } catch (e) {

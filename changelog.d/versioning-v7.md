@@ -10,3 +10,7 @@
   compartilhamento lista. Recusa-se sem os direitos do dono, pula (e informa) a cadeia que tem uma concessão de
   edição ativa, nunca renumera um artefato que já tem versões e não escreve conteúdo nem título em nenhum log.
   Procedimento em `docs/artifact-versions-backfill.md` (pt-BR, en e es).
+  Também confere, antes de confirmar, que os números de versão não têm buracos, que cada última versão bate com a sua linha e
+  que os seis gatilhos de versão voltaram a ficar ligados (senão desfaz tudo); pula a cadeia cuja cópia antiga já tem versões
+  próprias; registra a linhagem verdadeira em `base_version_no`; o `--undo` mantém o artefato com autosave posterior e respeita
+  as concessões; e toda execução informa `lockHeldMs` (se a simulação segurou os locks por mais de 30 s, pare o app para o `--apply`).

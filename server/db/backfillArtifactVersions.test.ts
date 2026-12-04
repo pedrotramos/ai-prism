@@ -803,7 +803,7 @@ test('32 every mode reports lockHeldMs, and every report value is a number (or t
   const d = await fresh()
   await threeRowChain(d)
   for (const mode of ['dry-run', 'apply', 'undo'] as const) {
-    const r = (await backfill(d, mode)) as Record<string, unknown>
+    const r = (await backfill(d, mode)) as unknown as Record<string, unknown>
     assert.equal(typeof r.lockHeldMs, 'number', mode)
     assert.ok((r.lockHeldMs as number) >= 0)
     for (const [k, v] of Object.entries(r)) if (k !== 'mode') assert.equal(typeof v, 'number', `${mode}.${k}`)

@@ -21,6 +21,11 @@ the lists.
   linked, with nothing copied onto it.
 - **Never touches a locked artifact.** A chain with a member under a live edit lease is skipped and reported, and so is an
   unversioned artifact under a lease. The command sets no lease opt-out. Run it again once the edits end.
+- **Never hides a copy in use.** If an older copy of a chain has versions of its own (someone saved or edited it since the
+  upgrade), the whole chain is skipped and reported as `skippedActiveChains`: the user is still working on that copy, so
+  leave it for them to resolve.
+- **Keeps the true lineage.** Each copied version records the version it was edited from (`base_version_no`), so a chain that
+  branched (one source edited twice) shows both children based on the same version.
 - **Skips an answer it cannot read.** If an answer's artifact tool calls and its artifact blocks do not pair one to one, that answer
   links nothing and is counted.
 
@@ -32,8 +37,10 @@ It prints counts only. It never writes an artifact's content or title to the ter
 2. Take a Lakebase branch or a backup if the data matters: the command writes rows, although `--undo` restores them.
 3. Run it as the deploying identity, a member of the owner role, off-hours. It reads every user's rows, which row-level
    security denies to the app role, so it refuses to run as the app's service principal.
-4. It holds `ACCESS EXCLUSIVE` locks on the artifact tables, their versions, `chat_messages` and `chat_tool_calls` until it ends: app
-   requests on chats wait meanwhile. A dry run takes the same locks and rolls back.
+4. It holds `ACCESS EXCLUSIVE` locks on the artifact tables, their versions, `chat_messages` and `chat_tool_calls` until it ends: every
+   chat query waits meanwhile, which in practice pauses every chat. A dry run takes the same locks and rolls back, and every run
+   prints `lockHeldMs`, how long they were held. **Run the dry run first. If it held the locks for more than 30 seconds, stop the
+   app for `--apply`** (the maintenance procedure of the deploy docs) instead of relying on off-hours.
 
 ## Run
 
@@ -67,18 +74,21 @@ Applying again is safe: it writes 0 rows when there is nothing left to do (`writ
 | `headsToSeal` | artifacts that go from "unversioned" to their first version number |
 | `versionsToWrite` | version rows to insert (the chains' history and the first versions) |
 | `skippedLeasedChains`, `skippedLeasedRows` | skipped because an edit lease is live; run again later |
+| `skippedActiveChains` | chains skipped because an older copy has versions of its own |
 | `skippedMessages` | answers whose tool calls and artifact blocks do not pair one to one |
 | `droppedEdges` | lineage links whose artifact is missing or in another chat |
 | `keptHeads` | `--undo` only: artifacts kept (see below) |
+| `lockHeldMs` | milliseconds the locks were held, in every mode |
 | `writes` | rows written; always 0 in a dry run |
 
 ## Undo
 
 `--undo` clears `superseded_by`, deletes the `backfill` versions and sets the artifacts it versioned back to unversioned, so the
 database returns to its state before `--apply`. It **keeps** an artifact (`keptHeads`) that has a version of its own made after the
-apply, or whose backfill version a share lists, because deleting those would leave a hole in its numbering or in a share. Its chain
-stays linked. Undo also runs twice safely.
+apply, whose backfill version a share lists, or that was autosaved since (the backfill version is then the only copy of what the
+autosave replaced), because deleting those would lose content or leave a hole in its numbering or in a share. Its chain stays
+linked. Like `--apply`, it skips an artifact or chain under a live edit lease and reports it. Undo also runs twice safely.
 
 ## If it stops
 
-It runs in one transaction: an error or a lock timeout (10 s to acquire the locks) leaves the database as it was. Run it again when the app is quiet.
+It runs in one transaction: an error, a cancel, a lost connection or a lock timeout (10 s to acquire the locks) leaves the database as it was. While it writes it switches off the two version triggers of the artifact tables inside that transaction; before it commits it checks that the version numbers have no gaps, that each latest version matches its row, that the links are sound and that exactly those six triggers are on again, and it rolls back if any check fails. Run it again when the app is quiet.
