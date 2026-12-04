@@ -163,6 +163,21 @@
    "status": 200,
    "contentType": "application/json; charset=utf-8",
    "body": "{\"skills\":[],\"uc\":[],\"isAdmin\":true}"
+  },
+  "GET /api/artifacts/deck/9/state": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"phase\": \"idle\", \"phaseUntil\": null, \"versionNo\": 1, \"revision\": 1, \"draft\": false}"
+  },
+  "GET /api/artifacts/spreadsheet/8/state": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"phase\": \"idle\", \"phaseUntil\": null, \"versionNo\": 1, \"revision\": 1, \"draft\": false}"
+  },
+  "GET /api/artifacts/document/18/state": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"phase\": \"idle\", \"phaseUntil\": null, \"versionNo\": 1, \"revision\": 1, \"draft\": false}"
   }
  }
 }

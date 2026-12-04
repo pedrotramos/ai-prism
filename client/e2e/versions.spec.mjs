@@ -3,7 +3,8 @@
 // The versions API is served from page.route with a small stateful model, so nothing here reaches the fixture server without a recording.
 import { test, expect } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { loadFixtures, contextOptions, FETCH_SHIM } from './lib.mjs'
+import AxeBuilder from '@axe-core/playwright'
+import { loadFixtures, contextOptions, FETCH_SHIM, AXE_TAGS } from './lib.mjs'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -478,6 +479,21 @@ for (const theme of ['light', 'dark']) {
     expect(JSON.stringify(posted.head.slides)).toContain('EDITED IN V3')
     writeFileSync(`${OPS_DIR}/v1-${theme}.json`, JSON.stringify(posted.v1))
     writeFileSync(`${OPS_DIR}/head-${theme}.json`, JSON.stringify(posted.head))
+    await ctx.close()
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`axe is clean with the version panel, the viewing bar and the lock banner open (${theme})`, async ({ browser, baseURL }) => {
+    const { ctx, page } = await open(browser, { theme })
+    const root = await openDeckStudio(page, baseURL)
+    await openPanel(root)
+    await root.locator('[data-version-row="2"] button').click()
+    await expect(root.locator('[data-version-viewing="2"]')).toBeVisible()
+    await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'deck', artifactId: id, phase: 'reviewing' }), ids.deck)
+    await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+    const res = await new AxeBuilder({ page }).include('[data-studio="deck"]').exclude('iframe').withTags(AXE_TAGS).analyze()
+    expect(res.violations.map((x) => `${x.id} (${x.nodes.length}): ${x.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([])
     await ctx.close()
   })
 }
