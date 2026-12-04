@@ -618,3 +618,14 @@ test('truncation: every cut is free of isolated surrogates, for every offset of 
     }
   }
 })
+
+test('sankey truncation collisions never retarget a link to another node', () => {
+  const shorterId = 'x'.repeat(59)
+  const longerId = `${shorterId}😀`
+  const r = v(spec('sankey', {
+    nodes: [{ id: shorterId }, { id: longerId }, { id: 'C' }],
+    links: [{ from: longerId, to: 'C', value: 1 }],
+  }))
+  const redirected = r.spec?.data.links.some((link: Loose) => link.from === shorterId && link.to === 'C') ?? false
+  assert.equal(redirected, false, 'a link from the colliding ID must not be reassigned to the shorter node')
+})
