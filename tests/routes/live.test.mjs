@@ -236,6 +236,14 @@ const PROBES = {
   'POST /api/documents/:id/tweak': (w) => ['POST', `/api/documents/${w.doc}/tweak`, { instruction: '', baseRevision: 1 }],
   'GET /api/images/:id': (w) => ['GET', `/api/images/${w.img}`],
   'DELETE /api/artifacts/:kind/:id': (w) => ['DELETE', `/api/artifacts/deck/${w.deck}`],
+  // the versions API (versioning-v3): a version's reads are rank 1; save version and restore take the base revision from the body here (If-Match is the header form)
+  'GET /api/artifacts/:kind/:id/state': (w) => ['GET', `/api/artifacts/deck/${w.deck}/state`],
+  'GET /api/artifacts/:kind/:id/versions': (w) => ['GET', `/api/artifacts/document/${w.doc}/versions`],
+  'GET /api/artifacts/:kind/:id/versions/:n': (w) => ['GET', `/api/artifacts/spreadsheet/${w.sheet}/versions/1`],
+  'GET /api/artifacts/:kind/:id/versions/:n/export': (w) => ['GET', `/api/artifacts/document/${w.doc}/versions/1/export?format=md`],
+  'POST /api/artifacts/:kind/:id/versions/:n/export': (w) => ['POST', `/api/artifacts/deck/${w.deck}/versions/1/export`, { slides: [] }],
+  'POST /api/artifacts/:kind/:id/versions': (w) => ['POST', `/api/artifacts/deck/${w.deck}/versions`, { baseRevision: 1 }],
+  'POST /api/artifacts/:kind/:id/versions/:n/restore': (w) => ['POST', `/api/artifacts/document/${w.doc}/versions/1/restore`, { baseRevision: 1 }],
 }
 // the routes of the table the matrix does not call, each with the test that does
 const COVERED_ELSEWHERE = {
