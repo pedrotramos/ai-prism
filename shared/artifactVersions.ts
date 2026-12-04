@@ -52,10 +52,12 @@ export interface ArtifactState {
   retryAfterMs?: number
 }
 
-/** What POST …/versions (save version) and POST …/versions/:n/restore answer: the head's version and its new revision (the next If-Match). */
+/** What POST …/versions (save version) and POST …/versions/:n/restore answer: the head's version and its new revision (the next If-Match), and whether a version was written. */
 export interface VersionWriteResponse {
   versionNo: number
   revision: number
+  /** true when a version row was written; false for "save version" with no draft (nothing to seal: the head's current version and revision come back) */
+  created: boolean
 }
 
 /** One page of GET /api/artifacts/:kind/:id/versions: newest first. */

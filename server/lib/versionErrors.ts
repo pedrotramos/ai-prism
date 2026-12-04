@@ -56,6 +56,11 @@ const MESSAGES = {
     en: 'this kind does not export by GET: POST the paint operations the client extracted',
     es: 'este tipo no se exporta por GET: envía por POST las operaciones de pintura del cliente',
   },
+  export_slides_mismatch: {
+    pt: 'o número de slides enviados não é o da versão: exporte os slides desta versão, não os de outra',
+    en: 'the number of slides sent is not the version\'s: export the slides of this version, not another one\'s',
+    es: 'el número de diapositivas enviadas no es el de la versión: exporta las diapositivas de esta versión, no las de otra',
+  },
   no_slides: { pt: 'sem slides para exportar', en: 'no slides to export', es: 'sin diapositivas para exportar' },
   internal_error: { pt: 'erro interno', en: 'internal error', es: 'error interno' },
 } satisfies Record<string, Words>

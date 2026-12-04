@@ -10,8 +10,8 @@
 //                                                               A deck has no server-side native renderer: it is the POST below | 400 export_unsupported
 //   POST /api/artifacts/deck/:id/versions/:n/export      read   { slides: paint-ops, embedFonts? } → the native .pptx of THAT version (renderPptxFromOps), exactly like
 //                                                               POST /api/decks/:id/export-html does for the head; the client extracts the ops off the rendered version
-//   POST /api/artifacts/:kind/:id/versions               write  If-Match required. "Save version": seals the draft as vN+1 → 200 { versionNo, revision }
-//   POST /api/artifacts/:kind/:id/versions/:n/restore    write  If-Match required. Seals the draft, then vN+1 = vK → 200 { versionNo, revision }
+//   POST /api/artifacts/:kind/:id/versions               write  If-Match HEADER required (a body baseRevision does not count). "Save version": seals the draft as vN+1 → 200 { versionNo, revision, created }
+//   POST /api/artifacts/:kind/:id/versions/:n/restore    write  If-Match HEADER required. Seals the draft, then vN+1 = vK → 200 { versionNo, revision, created: true }
 //          Both writes: 428 revision_required | 400 <kind>_revision_invalid | 404 artifact_not_found | 403 artifact_read_only | 409 <kind>_conflict {revision}
 //          | 409 <kind>_busy {phase, retryAfterMs} (a lease held by someone else, or the database's 55006: the same helper the save routes use). They take no lease.
 //   :kind is deck | spreadsheet | document (an image has no versions: 400 invalid_kind); 400 invalid_id | invalid_version for a malformed path.
@@ -91,7 +91,7 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
     const lost = (e as { code?: string } | null)?.code === '42501' || /row-level security/i.test(String((e as Error | null)?.message || ''))
     if (lost) return sendVersionError(req, res, 404, 'artifact_not_found')
     logger.warn(`artifact versions: ${what} failed`, { err: e })
-    return res.status(500).json({ error: 'internal_error' })
+    return sendVersionError(req, res, 500, 'internal_error')
   }
   const ident = (req: Request) => ({ email: authed(req).email, token: authed(req).token })
 
@@ -201,6 +201,10 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
       if (!v) return sendVersionError(req, res, 404, 'version_not_found')
       const slides = Array.isArray(req.body?.slides) ? req.body.slides : []
       if (!slides.length) return sendVersionError(req, res, 400, 'no_slides')
+      // a guard against a client that extracted the ops off the wrong deck (the head's while the user looks at v3), and the bound on the work: the count of slide
+      // entries must be the version's own (never more than what was stored), whatever the bytes. Checked before the renderer or the template are touched.
+      const stored = (v.content as { slides?: unknown } | null)?.slides
+      if (slides.length !== (Array.isArray(stored) ? stored.length : 0) || !slides.every((s: unknown) => s != null && typeof s === 'object' && !Array.isArray(s))) return sendVersionError(req, res, 400, 'export_slides_mismatch')
       // high-fidelity option: embed the design system's font files so the deck renders in the brand face where the font isn't installed
       const embedFonts = req.body?.embedFonts === true
       const template = embedFonts ? await getTemplate(email, token) : null
@@ -216,7 +220,7 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
 
   /** Answers a write's outcome: 200 {versionNo, revision} or the refusal, in the same shape the save routes use. */
   function answer(req: Request, res: Response, kind: VersionedKind, r: Awaited<ReturnType<typeof api.sealDraft>>) {
-    if (r.ok) return res.json({ versionNo: r.versionNo, revision: r.revision })
+    if (r.ok) return res.json({ versionNo: r.versionNo, revision: r.revision, created: r.created })
     switch (r.reason) {
       case 'not_found': return sendVersionError(req, res, 404, 'artifact_not_found')
       case 'version_not_found': return sendVersionError(req, res, 404, 'version_not_found')
@@ -230,9 +234,12 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
     const { email, token } = ident(req)
     return sendVersionBusy(req, res, kind, await readBusy(email, token, kind, id).catch(() => null))
   }
-  /** If-Match is required: a write that names no base would be a silent last-writer-wins on an artifact other people can edit. */
+  /**
+   * If-Match is required, as a HEADER: a write that names no base would be a silent last-writer-wins on an artifact other people can edit. `readBaseRevision`
+   * falls back to a body `baseRevision` (the save routes keep that for old tabs); these routes are new and have no old tabs, so the body is hidden from it.
+   */
   function base(req: Request, res: Response, kind: VersionedKind): number | null {
-    const rev = readBaseRevision(req)
+    const rev = readBaseRevision({ get: (name: string) => req.get(name), body: null })
     if (rev.invalid) return void sendVersionRevisionInvalid(req, res, kind), null
     if (rev.base == null) return void sendVersionError(req, res, 428, 'revision_required'), null
     return rev.base

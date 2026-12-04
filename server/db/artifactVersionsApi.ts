@@ -21,7 +21,7 @@ import type { ArtifactPhase, ArtifactState, ArtifactVersion, ArtifactVersionsPag
 type Row = Record<string, any> // any: a pg row
 
 export type VersionWriteResult =
-  | { ok: true; versionNo: number; revision: number }
+  | { ok: true; versionNo: number; revision: number; created: boolean }
   | { ok: false; reason: 'not_found' | 'read_only' | 'version_not_found' }
   | { ok: false; reason: 'conflict'; revision: number }
   | { ok: false; reason: 'busy'; phase: Exclude<ArtifactPhase, 'idle'>; retryAfterMs: number }
@@ -84,17 +84,17 @@ async function why(c: DbClient, email: string, kind: VersionedKind, id: string, 
 
 /**
  * "Save version" (`POST …/versions`, If-Match): the autosaved draft becomes its own version, vN+1 (`draft_seal`). The content is not touched. With no draft there
- * is nothing to seal and nothing is written: the answer is the head's current version and revision (the studio disables the button then; a second click is harmless).
+ * is nothing to seal and nothing is written: the answer is the head's current version and revision with `created: false` (the studio disables the button then; a second click is harmless).
  */
 export async function sealDraftTx(c: DbClient, email: string, kind: VersionedKind, id: string, base: number): Promise<VersionWriteResult> {
   const h = await readHead(c, email, kind, id)
   const no = refusal(h, base)
   if (no) return no
-  if (h!.head_dirty !== true) return { ok: true, versionNo: Math.max(Number(h!.version_no), 1), revision: Number(h!.revision) }
+  if (h!.head_dirty !== true) return { ok: true, versionNo: Math.max(Number(h!.version_no), 1), revision: Number(h!.revision), created: false }
   await touchChat(c, email, kind, id)
   await withLeaseWrite(c, null, 'draft_seal')
   const done = await bumpHead(c, email, kind, id, base, '', [], 'version_no = CASE WHEN version_no = 0 THEN 1 ELSE version_no + 1 END')
-  return done ? { ok: true, versionNo: Number(done.version_no), revision: Number(done.revision) } : why(c, email, kind, id, base)
+  return done ? { ok: true, versionNo: Number(done.version_no), revision: Number(done.revision), created: true } : why(c, email, kind, id, base)
 }
 
 /** The columns a version's content goes back into, and the parameters (after `title`, $1). Defensive about the shape: a version is trigger-written, but never trusted. */
@@ -127,7 +127,7 @@ export async function restoreVersionTx(c: DbClient, email: string, kind: Version
   await withLeaseWrite(c, null, 'restore')
   const { sets, params } = contentSets(kind, v)
   const done = await bumpHead(c, email, kind, id, revision, sets, params, 'version_no = CASE WHEN version_no = 0 THEN 2 ELSE version_no + 1 END')
-  return done ? { ok: true, versionNo: Number(done.version_no), revision: Number(done.revision) } : why(c, email, kind, id, revision)
+  return done ? { ok: true, versionNo: Number(done.version_no), revision: Number(done.revision), created: true } : why(c, email, kind, id, revision)
 }
 
 // ---- what the routes call (each runs under withTx: the identity and RLS) ------------------------------------------------------------------------------------

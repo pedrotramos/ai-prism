@@ -75,7 +75,7 @@ test('write responses expose whether a new version was created', async () => {
 })
 
 test('500 version API errors include localized internal_error messages in pt, en and es', async () => {
-  const messages = []
+  const messages: string[] = []
   for (const lang of ['pt-BR', 'en-US', 'es-AR']) {
     await withApp({ listVersions: async () => { throw new Error('database details must stay private') } }, async (url) => {
       const r = await fetch(`${url}/api/artifacts/deck/7/versions`, { headers: { 'accept-language': lang } })
