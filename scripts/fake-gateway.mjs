@@ -30,7 +30,8 @@
 //   - "[fake:tool]" with `tools` in the request and no tool result yet
 //       → a tool call to the first tool, arguments {"question":"fake"}
 //   - "[fake:tool:<name>]" with a tool of that name in the request and no tool
-//       result yet → a call to THAT tool; its arguments are "[fake:args:<base64url
+//       result yet → a call to THAT tool (several markers chain: the Nth tool round
+//       makes the Nth call, each with the "[fake:args:...]" that follows it); its arguments are "[fake:args:<base64url
 //       JSON>]" when the prompt carries one, else a canned set per artifact tool
 //       (create_deck / create_spreadsheet / create_document), else {}. A tool the
 //       request does not offer → the text "fake: tool <name> not offered"
@@ -141,15 +142,25 @@ export const FAKE_TOOL_ARGS = {
   create_document: { title: 'Fake tool document', markdown: '# Fake tool document\n\nOne sentence from the fake gateway.' },
 }
 
-function namedToolCall(prompt, body) {
-  const m = /\[fake:tool:([A-Za-z0-9_-]+)\]/.exec(prompt)
-  if (!m) return null
-  const name = m[1]
-  const offered = Array.isArray(body?.tools) && body.tools.some((t) => t?.function?.name === name)
-  if (!offered) return { text: `fake: tool ${name} not offered` }
-  const enc = /\[fake:args:([A-Za-z0-9_-]+={0,2})\]/.exec(prompt)
-  const args = enc ? Buffer.from(enc[1], 'base64url').toString('utf8') : JSON.stringify(FAKE_TOOL_ARGS[name] || {})
-  return { toolCall: { name, arguments: args } }
+// Every "[fake:tool:<name>]" of the prompt, in order, each with the first "[fake:args:...]" between it and the next one (the canned arguments when none).
+// The Nth tool round of a turn makes the Nth call, so a prompt can chain several (an update that is refused, then a create); with one marker it is the
+// single call it always was.
+function namedToolCalls(prompt) {
+  const marks = [...prompt.matchAll(/\[fake:tool:([A-Za-z0-9_-]+)\]/g)]
+  return marks.map((m, i) => {
+    const from = m.index + m[0].length
+    const to = i + 1 < marks.length ? marks[i + 1].index : prompt.length
+    const enc = /\[fake:args:([A-Za-z0-9_-]+={0,2})\]/.exec(prompt.slice(from, to))
+    return { name: m[1], args: enc ? Buffer.from(enc[1], 'base64url').toString('utf8') : null }
+  })
+}
+
+function namedToolCall(prompt, body, nth = 0) {
+  const call = namedToolCalls(prompt)[nth]
+  if (!call) return null
+  const offered = Array.isArray(body?.tools) && body.tools.some((t) => t?.function?.name === call.name)
+  if (!offered) return { text: `fake: tool ${call.name} not offered` }
+  return { toolCall: { name: call.name, arguments: call.args ?? JSON.stringify(FAKE_TOOL_ARGS[call.name] || {}) } }
 }
 
 const FENCE_RE = /\[fake:fence:([A-Za-z0-9_-]+={0,2})\]/
@@ -164,9 +175,12 @@ export function planReply(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : []
   const prompt = lastUserText(messages)
   const lastUserIdx = messages.map((m) => m?.role).lastIndexOf('user')
-  const toolResult = messages.slice(lastUserIdx + 1).filter((m) => m?.role === 'tool').at(-1)
+  const toolResults = messages.slice(lastUserIdx + 1).filter((m) => m?.role === 'tool')
+  const toolResult = toolResults.at(-1)
   if (/\[fake:error\]/.test(prompt)) return { error: true }
   const fence = FENCE_RE.exec(prompt)
+  // a named call still waiting for its round (the Nth tool result asks for the (N+1)th call)
+  if (toolResult && toolResults.length < namedToolCalls(prompt).length) return namedToolCall(prompt, body, toolResults.length)
   if (toolResult) return { text: fence ? fenceAnswer(fence[1]) : `The tool returned: ${textOf(toolResult.content)}` }
   const named = namedToolCall(prompt, body)
   if (named) return named
