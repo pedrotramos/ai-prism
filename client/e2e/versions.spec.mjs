@@ -359,6 +359,7 @@ test('the chat card shows its version and, when the head moved on, opens that ve
   await expect(badge).toBeVisible()
   await expect(badge.getByRole('button', { name: 'v1' })).toBeVisible()
   await expect(badge.getByRole('button', { name: 'See current version (v3)' })).toBeVisible()
+  await badge.scrollIntoViewIfNeeded()
   await shot(page, 'card-badge-dark-en')
   await badge.getByRole('button', { name: 'v1' }).click()
   const root = page.locator('[data-studio="deck"]')
