@@ -1,3 +1,3 @@
 ### Changed
 
-- **Job de E2E termina na CI**: o Playwright roda com 4 workers (`E2E_WORKERS` sobrescreve; 1 volta ao modo serial) em vez de 1. A suíte completa cai de cerca de 25 min (o timeout do job) para cerca de 8 min, com os mesmos 675 testes e o mesmo baseline.
+- **CI: job de E2E com mais folga de tempo**: o limite do job `e2e` (`.github/workflows/ci.yml`) passou de 25 para 45 minutos, porque a suíte (cerca de 777 testes) já levava 23-24 minutos e cada onda de 2.0 adiciona specs. O passo "Upload report" agora tolera execuções canceladas ou com timeout (`continue-on-error`), então um timeout aparece como timeout e não como erro de artefato.
