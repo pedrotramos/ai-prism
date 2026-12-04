@@ -5,8 +5,12 @@
 //
 //   GET    /api/shares/preview?mode=&sessionId= | artifactKind=&artifactId=   { dataSources (with keys), requiresAcknowledgment, sharedToolPayloads,
 //                                                                              toolPayloadsPresent, snapshotBytes, existingShares }
-//   POST   /api/shares                         { mode?, kind, sessionId | artifact, recipients, expiresIn?: {value, unit: hours|days}|null (null = never), expiresInDays? (legacy), includeToolPayloads?, acknowledgedSources }
-//                                              → 201 { token, url, mode, expiresAt, dataSources }
+//   POST   /api/shares                         { mode?, kind, sessionId | artifact, recipients, expiresIn?: {value, unit: hours|days}|null (null = never), expiresInDays? (legacy), includeToolPayloads?, acknowledgedSources,
+//                                                access?: edit | manage | all_versions | versions, versionNos?, baseRevision? }
+//                                              → 201 { token, url, mode, expiresAt, dataSources, access? }
+//                                              `access` (versioning-v5; deck, spreadsheet and document only) names the mode and the role itself: edit / manage / all_versions are LIVE
+//                                              (role edit / manage / view), versions is a snapshot whose manifest is v2 and whose `versionNos` (1..20, sealed) are rows of share_versions.
+//                                              A legacy artifact (version_no 0) gets its v1 in this transaction (baseRevision = the revision the sharer saw: 409 <kind>_conflict / <kind>_busy).
 //   GET    /api/shares?direction=out|in&sourceKind=&cursor=&limit=      { items: ShareSummary[], nextCursor }
 //   GET    /api/shares/:token                  the snapshot (or the live pointer); ONE 404 body for every way of not being able to read it
 //   PATCH  /api/shares/:token                  owner: { expiresIn } | { expiresInDays }  → { expiresAt: string | null }
@@ -15,13 +19,14 @@
 //   POST   /api/shares/:token/recipients       { kind, principal, role? } snapshot: the owner only, role 'view'
 //   PATCH  /api/shares/:token/recipients/:kind/:principal   { role }   live only (a snapshot answers 400 invalid_role)
 //   DELETE /api/shares/:token/recipients/:kind/:principal   the owner, a live manager, or the recipient herself (leave) → 204
-//   POST   /api/shares/:token/fork             rank >= 1, policy allowCopy: a chat or artifact of the caller's own → 201
+//   POST   /api/shares/:token/fork             rank >= 1, policy allowCopy: a chat or artifact of the caller's own → 201 ({ versionNo } for a `versions` share: 400 version_required)
+//   GET    /api/shares/:token/versions[/:n[/export]] and POST …/versions/:n/export   a `versions` share's listed versions (server/routes/shareVersions.ts)
 //   GET    /api/shares/:token/images/:imageId  an image of the snapshot, by its id only
 //
 // Errors: 400 sources_changed | invalid_recipient | invalid_role | expiry_out_of_range | never_expire_disabled | snapshot_too_large (and the malformed-request
-// codes), 403 sharing_disabled | not_owner | role_not_allowed | copy_disabled, 404 source_not_found (a source that is not the caller's) or
+// codes), 400 invalid_access | share_versions_invalid | version_required, 403 sharing_disabled | not_owner | role_not_allowed | copy_disabled | artifact_read_only, 404 source_not_found (a source that is not the caller's) or
 // share_not_found (every failure to read a share: missing, malformed, expired, revoked, not a recipient, mode switched off: the same body),
-// 409 use_project_membership | ephemeral_chat | too_many_recipients, 503 scim_unavailable.
+// 409 use_project_membership | ephemeral_chat | too_many_recipients | <kind>_busy | <kind>_conflict, 503 scim_unavailable.
 // Recipients are resolved through SCIM with the CALLER's token (fail closed, server/principal.ts). Counts and kinds only reach admin_audit.
 import { authed } from './authed.ts'
 import type { Express, Request, Response } from 'express'

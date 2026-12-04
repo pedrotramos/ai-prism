@@ -21,7 +21,7 @@ import { fetchActiveMessages } from '../db.ts'
 import { attachShareVersions, getSharedVersion, listSharedVersions, prepareVersionsShare, VERSIONS_MANIFEST, VERSIONS_MANIFEST_BYTES } from './shareVersions.ts'
 import { withLeaseWrite } from '../artifactLease.ts'
 import { shareAccessOf } from '../shareAccess.ts'
-import type { ArtifactVersion, ArtifactVersionMeta, ShareAccess, VersionedKind } from '../../shared/artifactVersions.ts'
+import type { ArtifactVersion, ShareAccess, VersionedKind } from '../../shared/artifactVersions.ts'
 import {
   insertOwnedDeck,
   insertOwnedDocument,
