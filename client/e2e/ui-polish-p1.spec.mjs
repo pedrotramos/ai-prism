@@ -1,5 +1,5 @@
 // UI polish r3, P1 (items 3, 7, 11, 12): the sidebar pin toggle, no redundant Admin chip in Settings,
-// no cost chip in the chat header, and composer menus that stay fully inside the viewport.
+// no MONTH cost chip in the chat header (the chat's own chip is back: session-cost-chip.spec.mjs), and composer menus that stay fully inside the viewport.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { newVariantContext, SCREENS, loadFixtures, clickSettings } from './lib.mjs'
@@ -48,11 +48,11 @@ test('item 7: the Admin group is a header with a shield and no second "Admin" ch
   await ctx.close()
 })
 
-test('item 11: the chat header has no cost chip; the sidebar keeps the month spend', async ({ browser, baseURL }) => {
+test('item 11: the chat header has no MONTH cost chip (only the chat\'s own, session-cost-chip.spec); the sidebar keeps the month spend', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await SCREENS['chat-rich'](page, baseURL, ids)
-  await expect(page.locator('main header button[title^="Cost meter"]')).toHaveCount(0)
-  await expect(page.locator('main header').getByText('this chat')).toHaveCount(0)
+  await expect(page.locator('main header').getByText('Month', { exact: true })).toHaveCount(0)
+  await expect(page.locator('main header button[aria-label*="this month"]')).toHaveCount(0)
   await expect(page.getByTestId('sidebar-spend')).toBeVisible()
   await ctx.close()
 })

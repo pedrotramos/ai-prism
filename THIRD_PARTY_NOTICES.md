@@ -35,3 +35,8 @@ SOFTWARE.
 ```
 
 The marks themselves remain trademarks of their owners (Anthropic, OpenAI, Google, DeepSeek, Zhipu AI, Moonshot AI, Alibaba, Meta, and the Model Context Protocol project). They identify models and imply no affiliation or endorsement.
+
+## Map geometry (Natural Earth, IBGE)
+
+The map layers in `shared/geo/data` come from **Natural Earth** (1:110m Admin 0 countries, public domain) and **IBGE** (state and municipality meshes, CC BY 4.0, "Fonte: IBGE"). The licence text, the sources and the attribution lines are in `shared/geo/data/NOTICE`. Build tools: `mapshaper` (MPL-2.0, development only) and `d3-geo` (ISC, also used at runtime to project points).
+
