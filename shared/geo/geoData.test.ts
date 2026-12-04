@@ -16,6 +16,11 @@ type Entry = { name: string; layer: string; scope?: string; bytes: number; sha25
 const files: Entry[] = manifest.files
 const geo = files.filter((f) => !f.name.startsWith('keys.'))
 const byLayer = (layer: string) => geo.filter((f) => f.layer === layer)
+const one = (layer: string): Entry => {
+  const [f] = byLayer(layer)
+  assert.ok(f, `a ${layer} file`)
+  return f
+}
 
 test('manifest lists every data file, and each hash matches its name and its content', () => {
   const onDisk = fs.readdirSync(DATA).filter((n) => n.endsWith('.json') && n !== 'manifest.json').sort()
@@ -30,15 +35,15 @@ test('manifest lists every data file, and each hash matches its name and its con
 })
 
 test('feature counts: Natural Earth 110m countries, 27 UFs, 5,570 municipalities', () => {
-  const world = JSON.parse(read(byLayer('world')[0].name).toString())
+  const world = JSON.parse(read(one('world').name).toString())
   assert.ok(world.features.length >= 170 && world.features.length <= 180, `world ${world.features.length}`)
   assert.equal(new Set(world.features.map((f: { k: string }) => f.k)).size, world.features.length, 'world keys unique')
-  const uf = JSON.parse(read(byLayer('br-uf')[0].name).toString())
+  const uf = JSON.parse(read(one('br-uf').name).toString())
   assert.equal(uf.features.length, 27)
   assert.ok(uf.features.some((f: { k: string }) => f.k === 'BR-SP'))
   const allMun = byLayer('br-mun').filter((f) => !f.scope)
   assert.equal(allMun.length, 1)
-  const mun = JSON.parse(read(allMun[0].name).toString())
+  const mun = JSON.parse(read(allMun[0]!.name).toString())
   assert.equal(mun.features.length, 5570)
   assert.equal(new Set(mun.features.map((f: { k: string }) => f.k)).size, 5570, 'municipality keys unique')
   assert.ok(mun.features.every((f: { k: string }) => /^\d{7}$/.test(f.k)))
@@ -48,8 +53,8 @@ test('feature counts: Natural Earth 110m countries, 27 UFs, 5,570 municipalities
 })
 
 test('size budgets (§1.3): world <= 250 KB, UF <= 150 KB, municipalities per UF <= 450 KB, all municipalities <= 3.5 MB', () => {
-  assert.ok(byLayer('world')[0].bytes <= 250 * KB, `world ${byLayer('world')[0].bytes}`)
-  assert.ok(byLayer('br-uf')[0].bytes <= 150 * KB, `br-uf ${byLayer('br-uf')[0].bytes}`)
+  assert.ok(one('world').bytes <= 250 * KB, `world ${one('world').bytes}`)
+  assert.ok(one('br-uf').bytes <= 150 * KB, `br-uf ${one('br-uf').bytes}`)
   for (const f of byLayer('br-mun')) {
     if (f.scope) assert.ok(f.bytes <= 450 * KB, `${f.name} ${f.bytes}`)
     else assert.ok(f.bytes <= 3500 * KB, `${f.name} ${f.bytes}`)

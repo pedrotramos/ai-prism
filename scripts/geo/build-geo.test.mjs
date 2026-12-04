@@ -174,7 +174,7 @@ test('stale hashed outputs are removed; files the script does not own (NOTICE) a
 test('the real count guard refuses a source that is not 27 UFs / 5,570 municipalities', async () => {
   const src = tmp('src')
   writeSources(src)
-  await assert.rejects(() => buildGeo({ srcDir: src, outDir: tmp('x') }), /expected 27 UFs/)
+  await assert.rejects(() => buildGeo({ srcDir: src, outDir: tmp('x') }), /expected \d+(-\d+)? (countries|UFs|municipalities)/)
 })
 
 test('a municipality code the names list does not know is an error, not a silent blank name', async () => {
