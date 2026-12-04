@@ -88,4 +88,9 @@ test('shareAccessOf mirrors ai_prism.aip_share_access', () => {
   assert.equal(a('artifact', 'snapshot', null, 'view'), 'legacy_snapshot')
   assert.equal(a('artifact', 'snapshot', null, 'edit'), null)
   assert.equal(a('bogus', 'live', null, 'view'), null)
+  // a missing role is not defaulted (as the SQL): only an artifact snapshot reads as view
+  assert.equal(shareAccessOf({ kind: 'chat', mode: 'snapshot', role: null }), null)
+  assert.equal(shareAccessOf({ kind: 'chat', mode: 'live', role: null }), null)
+  assert.equal(shareAccessOf({ kind: 'artifact', mode: 'live', role: null }), null)
+  assert.equal(shareAccessOf({ kind: 'artifact', mode: 'snapshot', snapshotVersion: 2, role: null }), 'versions')
 })

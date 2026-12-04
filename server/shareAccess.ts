@@ -104,11 +104,12 @@ export function parseShareAccess(b: Record<string, unknown>): ParsedAccess {
 }
 
 /** The name of a share's grant: the JS twin of ai_prism.aip_share_access (migration 0036; a test holds the two together). null = not a grant. */
-export function shareAccessOf(s: { kind: string; mode: string; snapshotVersion?: number | null; role?: string | null }): string | null {
-  const role = s.role ?? 'view'
+export function shareAccessOf(s: { kind: string; mode: string; snapshotVersion?: number | null; role: string | null }): string | null {
+  // exactly aip_share_access: a missing role is NOT defaulted, except for an artifact snapshot (always view: the role guard of 0027), as in the SQL
+  const role = s.role
   if (s.kind === 'chat' && s.mode === 'snapshot' && role === 'view') return 'chat_snapshot'
-  if (s.kind === 'chat' && s.mode === 'live' && (SHARE_ROLES as readonly string[]).includes(role)) return `chat_live_${role}`
+  if (s.kind === 'chat' && s.mode === 'live' && role != null && (SHARE_ROLES as readonly string[]).includes(role)) return `chat_live_${role}`
   if (s.kind === 'artifact' && s.mode === 'live') return role === 'view' ? 'all_versions' : role === 'edit' || role === 'manage' ? role : null
-  if (s.kind === 'artifact' && s.mode === 'snapshot' && role === 'view') return s.snapshotVersion === 2 ? 'versions' : 'legacy_snapshot'
+  if (s.kind === 'artifact' && s.mode === 'snapshot' && (role ?? 'view') === 'view') return s.snapshotVersion === 2 ? 'versions' : 'legacy_snapshot'
   return null
 }

@@ -20,6 +20,19 @@ type Row = Record<string, any> // any: a pg row
 
 export type VersionsShareRefusal = { ok: false; status: number; error: string; extra?: Record<string, unknown> }
 export type PreparedVersionsShare = { ok: true; versionIds: string[] } | VersionsShareRefusal
+/**
+ * A refusal found AFTER the legacy v1 write. withTx commits whatever its callback resolves, so such a refusal must be THROWN (the transaction rolls back, the v1
+ * bump with it) and turned back into the same 4xx body by the caller (createShare). Never return a refusal value once a write has happened.
+ */
+export class VersionsShareAbort extends Error {
+  readonly refusal: VersionsShareRefusal
+  constructor(refusal: VersionsShareRefusal) {
+    super(refusal.error)
+    this.name = 'VersionsShareAbort'
+    this.refusal = refusal
+  }
+}
+
 const refuse = (status: number, error: string, extra?: Record<string, unknown>): VersionsShareRefusal => (extra ? { ok: false, status, error, extra } : { ok: false, status, error })
 
 /**
@@ -36,6 +49,7 @@ export async function prepareVersionsShare(c: DbClient, email: string, kind: Ver
   const legacy = Number(head.rows[0].version_no) === 0
   // a legacy row has exactly one version to choose: the v1 the share is about to write
   if (legacy && !(nos.length === 1 && nos[0] === 1)) return invalid
+  let wrote = false
   if (legacy) {
     const sealed = await sealLegacyTx(c, email, kind, id, base)
     if (!sealed.ok) {
@@ -47,12 +61,17 @@ export async function prepareVersionsShare(c: DbClient, email: string, kind: Ver
         default: return refuse(404, 'source_not_found')
       }
     }
+    wrote = sealed.created
   }
   const r = await c.query(
     `SELECT v.id FROM ai_prism.artifact_versions v WHERE v.artifact_kind = $1 AND v.artifact_id = $2 AND v.version_no = ANY($3::int[]) AND v.sealed_at IS NOT NULL ORDER BY v.version_no`,
     [kind, id, nos]
   )
-  if (r.rows.length !== nos.length) return invalid
+  if (r.rows.length !== nos.length) {
+    // the v1 row the head bump should have produced is missing (or a version vanished): undo the bump by aborting, never by returning
+    if (wrote) throw new VersionsShareAbort(invalid)
+    return invalid
+  }
   return { ok: true, versionIds: r.rows.map((x: Row) => String(x.id)) }
 }
 

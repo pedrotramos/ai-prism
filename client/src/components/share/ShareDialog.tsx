@@ -406,7 +406,7 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <div className="sticky bottom-0 z-raised -mx-5 -mb-5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-5 pb-5 pt-3">
               {onMoveToProject && (
                 <button type="button" className={`${ghostBtn} mr-auto border-transparent bg-transparent`} onClick={onMoveToProject} disabled={movePending} aria-busy={movePending}>
                   {t('share.projectInstead')}

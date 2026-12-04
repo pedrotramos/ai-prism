@@ -368,3 +368,20 @@ test('aip_share_access and shareAccessOf also agree for omitted and null roles',
   }
   assert.deepEqual(mismatches, [])
 })
+
+test('aip_share_access and shareAccessOf agree on EVERY kind x mode x snapshot manifest x role, null included', { skip: SKIP }, async () => {
+  const snaps = [null, { v: 1 }, { v: 2, versions: 'ref' }]
+  const mismatches = []
+  let n = 0
+  for (const kind of ['chat', 'artifact', 'image', 'bogus'])
+    for (const mode of ['snapshot', 'live', 'other'])
+      for (const snap of snaps)
+        for (const role of ['view', 'edit', 'manage', 'owner', '', null]) {
+          n++
+          const sql = (await q(`SELECT ai_prism.aip_share_access($1, $2, $3::jsonb, $4) AS a`, [kind, mode, snap ? JSON.stringify(snap) : null, role]))[0].a
+          const js = shareAccessOf({ kind, mode, snapshotVersion: snap?.v ?? null, role })
+          if (js !== sql) mismatches.push({ kind, mode, snap, role, js, sql })
+        }
+  assert.equal(n, 4 * 3 * 3 * 6)
+  assert.deepEqual(mismatches, [])
+})

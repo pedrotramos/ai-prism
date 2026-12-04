@@ -18,7 +18,7 @@ import type { ShareMode, ShareRole } from '../shareAccess.ts'
 import { acknowledgmentKeys, buildSnapshot, publicSnapshot, SHARE_SNAPSHOT_MAX_BYTES, SnapshotTooLargeError } from '../shareSnapshot.ts'
 import type { ArtifactInput, ShareSnapshot, ThreadMessage } from '../shareSnapshot.ts'
 import { fetchActiveMessages } from '../db.ts'
-import { attachShareVersions, getSharedVersion, listSharedVersions, prepareVersionsShare, VERSIONS_MANIFEST, VERSIONS_MANIFEST_BYTES } from './shareVersions.ts'
+import { VersionsShareAbort, attachShareVersions, getSharedVersion, listSharedVersions, prepareVersionsShare, VERSIONS_MANIFEST, VERSIONS_MANIFEST_BYTES } from './shareVersions.ts'
 import { withLeaseWrite } from '../artifactLease.ts'
 import { shareAccessOf } from '../shareAccess.ts'
 import type { ArtifactVersion, ShareAccess, VersionedKind } from '../../shared/artifactVersions.ts'
@@ -231,6 +231,16 @@ export interface CreatedShare {
 }
 
 export async function createShare(email: Ident, userToken: Ident, input: CreateInput): Promise<CreatedShare | Refusal> {
+  try {
+    return await createShareTx(email, userToken, input)
+  } catch (e) {
+    // a refusal found after the legacy v1 write: the transaction was rolled back (it threw), the client still gets the plain 4xx
+    if (e instanceof VersionsShareAbort) return refuse(e.refusal.status, e.refusal.error, e.refusal.extra)
+    throw e
+  }
+}
+
+async function createShareTx(email: Ident, userToken: Ident, input: CreateInput): Promise<CreatedShare | Refusal> {
   return withTx(email, userToken, async (c) => {
     const source = await resolveSource(c, email, input.source)
     if (isRefusal(source)) return source
