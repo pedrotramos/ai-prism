@@ -21,6 +21,8 @@ import pg from 'pg'
 
 import { loadMigrations, migrateDown, migrateUp } from './db/migrate.ts'
 import { APP_TABLES, applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
+import { isSingleSelectStatement } from './readOnlySql.ts'
+import { fitRefsToBudget } from './resultRefsBudget.ts'
 import { writeRoutingPolicyTx } from './db/modelRouting.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -461,6 +463,65 @@ test('as the app role: no identity → 0 rows; another user → 0 rows in every 
   await as(db, sp, async (c) => {
     assert.equal((await c.query(`SELECT count(*)::int AS n FROM chat_sessions`)).rows[0].n, 0)
   })
+})
+
+test('chat_tool_calls.result_refs (the stored SQL of a Genie answer): another user\'s role reads none of it and cannot rewrite it', { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  const { m } = await seedA(db)
+  await as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ deepLink: null, items: [{ sql: 'SELECT 1' }] })]))
+  const refsSeenBy = (email) => asApp(db, sp, email, async (c) => (await c.query(`SELECT result_refs FROM chat_tool_calls WHERE message_id = $1`, [m])).rows)
+  assert.deepEqual(await refsSeenBy(B), [], 'B reads no row, so no result_refs')
+  assert.equal((await refsSeenBy(A))[0].result_refs.items[0].sql, 'SELECT 1', 'A reads her own')
+  await asApp(db, sp, B, async (c) => {
+    const r = await c.query(`UPDATE chat_tool_calls SET result_refs = '{}'::jsonb WHERE message_id = $1`, [m])
+    assert.equal(r.rowCount, 0, 'B updates nothing')
+  })
+  assert.equal((await refsSeenBy(A))[0].result_refs.items[0].sql, 'SELECT 1', 'and A\'s value is intact')
+  // QA r2: what the app is willing to store ALWAYS fits the CHECK, whatever it was handed (a same-host link of 1.1 MB, heavy items, NUL, a lone
+  // surrogate): the answer's commit can never fail on refs. The worst inputs go through the SAME write-time function the INSERT uses.
+  const nasty = { name: '\u0001'.repeat(256), type: 'STRING' }
+  const heavyItem = (i) => ({ kind: 'genie-one', conversationId: `c${i}`, responseId: `r${i}`, itemId: `q${i}`, sql: 'SELECT 1', columns: Array.from({ length: 1000 }, () => nasty), inlineRows: 1, truncated: true, genieState: 'SUCCEEDED' })
+  for (const refs of [
+    { deepLink: `https://adb-1.example.com/${'x'.repeat(1_100_000)}`, items: [] },
+    { deepLink: `https://adb-1.example.com/${'"\\'.repeat(5000)}`, items: [0, 1, 2, 3, 4].map(heavyItem) },
+    { deepLink: 'https://adb-1.example.com/a\u0000b', items: [{ ...heavyItem(0), columns: [{ name: 'a\ud800b', type: 'STRING' }] }] },
+  ]) {
+    const fitted = fitRefsToBudget(refs, { log: () => {} })
+    await as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, fitted ? JSON.stringify(fitted) : null]))
+  }
+  // the size CHECK of the column (0035): a payload over 1 MiB is refused by the database itself
+  await assert.rejects(
+    as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify({ x: 'y'.repeat(1_100_000) })])),
+    /chat_tool_calls_result_refs_size|check constraint/
+  )
+})
+
+test('result_refs accepts four maximum-length SQL items that pass the application gate', { skip: SKIP }, async () => {
+  const { db } = await deployment()
+  const { m } = await seedA(db)
+  const quote = String.fromCharCode(39)
+  const slash = String.fromCharCode(92)
+  const sql = `SELECT ${quote}${slash.repeat(19990)}${quote} `
+  assert.equal(sql.length, 20_000)
+  assert.equal(isSingleSelectStatement(sql), true)
+  const refs = {
+    deepLink: null,
+    items: Array.from({ length: 4 }, (_, i) => ({
+      kind: 'genie-one',
+      conversationId: `c${i}`,
+      responseId: `r${i}`,
+      itemId: `q${i}`,
+      sql,
+      columns: [],
+      inlineRows: 0,
+      truncated: false,
+      genieState: 'SUCCEEDED',
+    })),
+  }
+  await assert.doesNotReject(
+    as(db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET result_refs = $2::jsonb WHERE message_id = $1`, [m, JSON.stringify(refs)])),
+    'the accepted per-item limits must fit the migration size constraint'
+  )
 })
 
 test('WITH CHECK: the app role cannot write a row for another user, nor into her session', { skip: SKIP }, async () => {

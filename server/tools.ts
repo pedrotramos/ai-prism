@@ -1085,7 +1085,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     // askGenieOne recovers it as rows so we can build the same deterministic
     // chart candidates a per-space Genie query or a spreadsheet upload would.
     const chartCandidates = queryRows?.length >= 2 ? chartCandidatesFromRows('Genie One', queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
+    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }), ...(asked.resultRefs ? { resultRefs: asked.resultRefs } : {}), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
   }
 
   if (resolver.kind === 'vector-search') {
