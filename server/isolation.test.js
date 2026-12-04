@@ -518,3 +518,40 @@ test('SQL cru como o papel do app: 0 linhas alheias em toda tabela por usuário;
     await app.end().catch(() => {})
   }
 })
+
+test('model_route: o registro de roteamento da Ana volta só para ela; a outra usuária não o lê por lista nem por SQL como o papel do app', { skip }, async () => {
+  const rec = { v: 1, mode: 'on', questions: 'r1', route: 'chat', applied: true, decision: { tier: 'complex', model: 'm1', segredo: `roteado-${stamp}` }, router: { endpoint: 'ep', status: 'ok', ms: 120 }, usage: { prompt_tokens: 900, completion_tokens: 0 } }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'resposta roteada da Ana', model: 'm1', modelRoute: rec })
+  // the owner reads it back through listMessages (otherwise the negative checks below prove nothing)
+  const mine = (await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id))
+  assert.deepEqual(mine.model_route, rec)
+  // the other user: not through her list of A's chat, and not on the row itself
+  assert.deepEqual(await db.listMessages(B, 'token-b', fx.sA), [])
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [B])
+    const rawRows = await app.query(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id])
+    await app.query('COMMIT')
+    assert.equal(rawRows.rows.length, 0, 'B nao enxerga a linha de A, com a coluna model_route')
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // B's own chat never carries A's record
+  const bS = await db.createSession(B, 'token-b', 'Sessao do B', 'm1', null, [])
+  await db.addMessage(B, 'token-b', { sessionId: bS, role: 'assistant', content: 'resposta do B', model: 'm1' })
+  assert.ok(!JSON.stringify(await db.listMessages(B, 'token-b', bS)).includes(`roteado-${stamp}`))
+})
+
+test('model_route (gravacao tardia): so a dona grava o registro de uma mensagem dela, uma vez; a outra usuaria nao grava nem sobrescreve', { skip }, async () => {
+  const rec = { v: 1, mode: 'shadow', applied: false, tag: `tardio-${stamp}` }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'sem registro', model: 'm1' })
+  assert.equal(await db.setMessageModelRoute(B, 'token-b', m.id, rec), 0, 'B nao grava na mensagem de A')
+  assert.equal((await q(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id]))[0].model_route, null)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, rec), 1, 'A grava na propria')
+  assert.deepEqual((await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id)).model_route, rec)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, { ...rec, tag: 'outro' }), 0, 'uma vez so: nao sobrescreve')
+  assert.equal((await q(`SELECT model_route->>'tag' AS t FROM chat_messages WHERE id = $1`, [m.id]))[0].t, rec.tag)
+})

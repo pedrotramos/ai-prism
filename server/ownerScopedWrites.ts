@@ -167,6 +167,19 @@ export async function activateOwnedVariantGroup(client: Queryable, userEmail: un
   return result.rowCount || 0
 }
 
+/**
+ * Stores the routing record of a message the caller OWNS (0037), once: the record of a shadow turn whose router answered after the
+ * answer committed. Only the session owner's own message, and only while it has no record. Returns how many rows changed.
+ */
+export async function setOwnedMessageModelRoute(client: Queryable, userEmail: unknown, messageId: unknown, route: unknown): Promise<number> {
+  const result = await client.query(
+    `UPDATE chat_messages AS m SET model_route = $3::jsonb
+      WHERE m.id = $1 AND m.model_route IS NULL AND EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = m.session_id AND ${ownSessionSql('os', '$2')})`,
+    [messageId, userEmail, JSON.stringify(route)]
+  )
+  return result.rowCount || 0
+}
+
 /** Grava o embedding de uma skill: globais (escritas só por admin na rota) ou as do próprio usuário. */
 export async function setOwnedSkillEmbedding(client: Queryable, userEmail: unknown, id: unknown, vector: unknown): Promise<number> {
   const result = await client.query(
@@ -381,6 +394,8 @@ export async function insertOwnedMessage(
     ucSkills?: unknown
     // what the turn's model calls cost as the ledger priced them (0032); null for a message without one
     costUsd?: number | null
+    // the smart-routing record of the turn (0037): what the router saw and decided; null for every message without one
+    modelRoute?: unknown
   }
 ): Promise<{ id: string; created_at: unknown }> {
   // chat_messages has no user_email of its own — ownership is inherited from the
@@ -388,8 +403,8 @@ export async function insertOwnedMessage(
   // session belongs to the caller, so a client can never inject a message into
   // someone else's thread by passing a guessed (enumerable BIGSERIAL) session id.
   const r = await client.query(
-    `INSERT INTO chat_messages (session_id, role, content, attachments, model, prompt_tokens, completion_tokens, blocks, variant_group, media_processing, intent_classify, reasoning, sources, uc_skills, cost_usd)
-     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13, $14, $15, $16
+    `INSERT INTO chat_messages (session_id, role, content, attachments, model, prompt_tokens, completion_tokens, blocks, variant_group, media_processing, intent_classify, reasoning, sources, uc_skills, cost_usd, model_route)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13, $14, $15, $16, $17
      WHERE ${msg.variantGroup == null ? ownedSessionSql('$1', '$10') : `EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = $1 AND ${historyWriteSql('os', '$10')})`}
      RETURNING id, created_at`,
     [
@@ -409,6 +424,7 @@ export async function insertOwnedMessage(
       Array.isArray(msg.sources) && msg.sources.length ? JSON.stringify(msg.sources) : null,
       Array.isArray(msg.ucSkills) && msg.ucSkills.length ? JSON.stringify(msg.ucSkills) : null,
       typeof msg.costUsd === 'number' && Number.isFinite(msg.costUsd) ? msg.costUsd : null,
+      msg.modelRoute ? JSON.stringify(msg.modelRoute) : null,
     ]
   )
   if (!r.rows.length) throw notFound()

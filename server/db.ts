@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
 import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
@@ -16,6 +15,7 @@ import {
   insertOwnedSpreadsheet,
   insertOwnedToolCalls,
   setOwnedGenieConversation,
+  setOwnedMessageModelRoute,
   setOwnedSkillEmbedding,
   updateOwnedChartCandidates,
   upsertOwnedMessageEmbedding,
@@ -28,6 +28,8 @@ import {
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
+import { claimArtifact, HOLDER_SQL, markLegacyWrite, releaseArtifact } from './artifactLease.ts'
+import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
@@ -632,6 +634,11 @@ export async function addMessage(userEmail: Ident, userToken: Ident, msg: Parame
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedMessage(c, userEmail, msg))
 }
 
+/** The routing record of a message the caller owns, written after its commit (a shadow router that answered late). */
+export async function setMessageModelRoute(userEmail: Ident, userToken: Ident, messageId: Id, route: unknown): Promise<number> {
+  return withTx(userEmail, userToken, (c: DbClient) => setOwnedMessageModelRoute(c, userEmail, messageId, route))
+}
+
 // Raw row lookup for a single message — used by the edit endpoint to verify
 // role/ownership and to carry over the variant_group + attachment tail.
 export async function getMessageRaw(userEmail: Ident, userToken: Ident, messageId: Id) {
@@ -733,7 +740,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd,
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd, m.model_route,
             s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
@@ -798,6 +805,9 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     reasoning: x.reasoning || null,
     sources: x.sources || null,
     uc_skills: x.uc_skills || null,
+    // the smart-routing record of the answer (0037); null for a message without one
+    // owner-only: the routing record is the owner's disclosure; a live-share viewer or a project member reads the answer, not how it was routed
+    model_route: x.session_owner === userEmail ? x.model_route || null : null,
     sent_by: x.sent_by ?? null,
     // what the ledger priced this answer at (NUMERIC arrives as a string); null = no stored figure (older message, unpriced model)
     cost_usd: x.cost_usd != null ? Number(x.cost_usd) : null,
@@ -2173,6 +2183,9 @@ export async function updateDeckSlides(
 ) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     let last: { rows: Row[] } | undefined
+    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save is V1's legacy opt-out
+    if (claim != null) await c.query(HOLDER_SQL, [claim])
+    else await markLegacyWrite(c)
     for (const [sql, params] of deckEditStatements(deckId, userEmail, title, slides, meta, baseRevision, claim)) last = await c.query(sql, params)
     const done = (last as { rows: Row[] }).rows
     return done.length ? { revision: Number((done[0] as Row).revision) } : null
@@ -2191,24 +2204,13 @@ export const DECK_TWEAK_LEASE_SECONDS = 120
  * The lease is not an edit: revision and updated_at stay as they were.
  */
 export async function claimDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, baseRevision: number | null = null) {
-  const claim = randomUUID()
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(
-      `UPDATE chat_decks SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND ${artifactWriteSql('chat_decks', '$2', 'deck')} AND ($5::int IS NULL OR revision = $5::int)
-          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
-        RETURNING revision`,
-      [deckId, userEmail, claim, String(DECK_TWEAK_LEASE_SECONDS), baseRevision]
-    )
-    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
-  })
+  const got = await claimArtifact(String(userEmail), userToken, 'deck', deckId, { baseRevision, phase: 'generating', seconds: DECK_TWEAK_LEASE_SECONDS })
+  return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null // busy reads as null here: the route reads the deck again to tell which
 }
 
 /** Gives the lease back (an edit that ended without writing). Only the holder's own claim is cleared. */
 export async function releaseDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, claim: unknown) {
-  await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE chat_decks SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND ${artifactWriteSql('chat_decks', '$2', 'deck')} AND tweak_claim = $3`, [deckId, userEmail, claim])
-  )
+  await releaseArtifact({ email: String(userEmail), token: userToken, kind: 'deck', id: String(deckId), claim: String(claim), revision: 0 })
 }
 
 // ---- spreadsheets (see sanitizeSpreadsheet in blocks.js) — mirrors the deck
@@ -2258,6 +2260,8 @@ function artifactEditSql(table: string, sets: string, setParams: unknown[], id: 
 
 async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    if (claim != null) await c.query(HOLDER_SQL, [claim]) // the claim-fenced AI edit is the lease holder
+    else await markLegacyWrite(c) // a manual save: V1 keeps overwriting under a lease; versioning-v2 replaces this with the 409 <kind>_busy
     await c.query(touchSessionOfArtifact(table), [id, userEmail]) // see updateDeckSlides
     const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim)
     const r = await c.query(sql, params)
@@ -2270,23 +2274,12 @@ export const SPREADSHEET_TWEAK_LEASE_SECONDS = 120
 export const DOCUMENT_TWEAK_LEASE_SECONDS = 120
 
 async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, baseRevision: number | null, seconds: number) {
-  const claim = randomUUID()
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(
-      `UPDATE ${table} SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND ${artifactWriteSql(table, '$2', KIND_OF_TABLE[table] as ArtifactKind)} AND ($5::int IS NULL OR revision = $5::int)
-          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
-        RETURNING revision`,
-      [id, userEmail, claim, String(seconds), baseRevision]
-    )
-    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
-  })
+  const got = await claimArtifact(String(userEmail), userToken, KIND_OF_TABLE[table] as VersionedKind, id, { baseRevision, phase: 'generating', seconds })
+  return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null
 }
 
 async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, claim: unknown) {
-  await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE ${table} SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND ${artifactWriteSql(table, '$2', KIND_OF_TABLE[table] as ArtifactKind)} AND tweak_claim = $3`, [id, userEmail, claim])
-  )
+  await releaseArtifact({ email: String(userEmail), token: userToken, kind: KIND_OF_TABLE[table] as VersionedKind, id: String(id), claim: String(claim), revision: 0 })
 }
 
 /**

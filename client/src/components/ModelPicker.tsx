@@ -197,6 +197,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
       <button
         ref={triggerRef}
         type="button"
+        data-tour="model-picker"
         disabled={disabled}
         onClick={() => (open ? close() : setOpen(true))}
         aria-haspopup="dialog"
