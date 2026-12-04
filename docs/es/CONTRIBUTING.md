@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=afb5b7ebf03d5b7d26d9ff354761c77854eea689 status=machine -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=0b1919654bb65131cbe8052ce5379b0ba8b433f0 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -258,6 +258,7 @@ verificaciones ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)).
 
 ```bash
 npm run local:up        # Postgres 17 + pgvector en 127.0.0.1:55432 (una vez)
+export PGPORT=55432     # obligatorio: las pruebas de BD no asumen puerto por defecto, así no tocan tu BD de desarrollo por error
 npm test                # descubre y ejecuta todo; muestra archivos, totales y omitidas
 node tests/run.mjs --list                                          # solo lista los archivos
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # igual que la CI: falla ante cualquier omisión, salvo las '[infra-skip:' (advertencias)
