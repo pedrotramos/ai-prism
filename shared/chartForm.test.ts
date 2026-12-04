@@ -242,6 +242,19 @@ const NEGATION_CASES: Array<[string, string, string | null]> = [
   ['es', 'no quiero un gráfico de dispersión', null],
   ['es', 'tampoco un gráfico de área', null],
   ['es', 'hazlo en línea', 'line'],
+  // preference verbs after a negated form (QA r2): the preference is the request; a negated preference is not
+  ['pt', 'não quero um gráfico de linha, prefiro barras', 'bar'],
+  ['pt', 'sem pizza, melhor barras', 'bar'],
+  ['pt', 'não em linha, prefiro pizza', 'pie'],
+  ['pt', 'não prefiro barras', null],
+  ['en', 'not a line chart, I prefer bars', 'bar'],
+  ['en', "no pie chart, I'd rather have bars", 'bar'],
+  ['en', 'not a line chart, prefer a pie', 'pie'],
+  ['en', "I don't prefer bars", null],
+  ['es', 'no quiero un gráfico de línea, prefiero barras', 'bar'],
+  ['es', 'sin torta, mejor barras', 'bar'],
+  ['es', 'no quiero línea, prefiero una torta', 'pie'],
+  ['es', 'no prefiero barras', null],
 ]
 for (const [lang, text, want] of NEGATION_CASES) {
   test(`detectExplicitChartRequest negation (${lang}): ${JSON.stringify(text)} -> ${want}`, () => {
