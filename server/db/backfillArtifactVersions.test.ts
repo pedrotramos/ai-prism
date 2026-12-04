@@ -372,8 +372,7 @@ test('7 a chain whose head holds a live lease is skipped and reported; the comma
   const r2 = await backfill(d, 'apply')
   assert.equal(r2.chains, 1)
   assert.equal((await headOf(d, c)).version_no, 3)
-  const src = fs.readFileSync(path.join(HERE, 'backfillArtifactVersions.ts'), 'utf8')
-  assert.ok(!/lease_gate/.test(src), 'no lease opt-out anywhere in the command')
+  // that the command never sets a lease opt-out is enforced for the whole of server/ by versioning-v2's scan (server/artifactLease.test.ts)
 })
 
 test('8 every remaining version_no = 0 row gets v1 = head', { skip: SKIP }, async () => {
