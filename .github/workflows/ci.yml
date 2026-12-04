@@ -297,7 +297,10 @@ jobs:
     # any serious/critical axe node; it is meant to be turned on once the UX
     # waves have cleared the baseline.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The suite is one job on purpose: the baseline counts are aggregated across
+    # the whole run. It took 23-24 min at ~777 tests and every wave adds specs, so
+    # keep headroom instead of letting a timeout cancel a green run.
+    timeout-minutes: 45
     env:
       E2E_STRICT: ${{ vars.E2E_STRICT || '0' }}
     steps:
@@ -323,6 +326,9 @@ jobs:
 
       - name: Upload report
         if: always()
+        # A cancelled or timed-out run leaves half-written traces (ENOENT while
+        # zipping); that must not mask the timeout with an artifact error.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: e2e-report
