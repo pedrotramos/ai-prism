@@ -44,6 +44,7 @@ import registerModelRoutingRoutes from './routes/modelRouting.ts'
 import registerShareRoutes from './routes/shares.ts'
 import registerArtifactRoutes from './routes/artifacts.ts'
 import registerAdminShareRoutes from './routes/adminShares.ts'
+import registerGenieExportRoutes from './routes/genieExport.ts'
 import { startRetentionScheduler } from './retention.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
@@ -108,6 +109,7 @@ const routes = [
   registerShareRoutes,
   registerArtifactRoutes,
   registerAdminShareRoutes,
+  registerGenieExportRoutes,
   registerPreferencesRoutes,
 ]
 for (const register of routes) register(app)
