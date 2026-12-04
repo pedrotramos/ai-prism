@@ -324,7 +324,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       }
       skillsButton={<UcSkillsPicker skills={uc.list} onChange={uc.setMode} onOpenSettings={() => cfg.openSettings('skills')} onFailed={() => notify({ message: t('ucskills.picker.saveFailed'), tone: 'error' })} disabled={streaming || skillsLocked} />}
       styleButton={<StylePicker value={s.systemPrompt} onChange={setChatStyle} onOpenSettings={() => cfg.openSettings()} disabled={settingsLocked} />}
-      modelButton={<ModelPicker models={cfg.models} value={cfg.model as string} onChange={setChatModel} disabled={settingsLocked} placement="up" />}
+      modelButton={<ModelPicker models={cfg.models} routing={cfg.routing} value={cfg.model as string} onChange={setChatModel} disabled={settingsLocked} placement="up" />}
     />
     </>
   )

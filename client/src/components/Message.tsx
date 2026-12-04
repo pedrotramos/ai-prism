@@ -26,6 +26,7 @@ import { useT, useI18n } from '../lib/i18n.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
 import { shortMessageDate } from '../lib/date.ts'
 import CostBadge, { fmtCost, estimateCost } from './CostBadge.tsx'
+import { routeChipOf } from '../lib/modelRouting.ts'
 
 // message/NoticeCard types its callbacks as optional (undefined); the row passes null when there is none (a runtime no-op).
 type VoidFn = () => void
@@ -101,6 +102,8 @@ interface MessageData {
   reasoning?: string
   media_processing?: { model?: string; files?: string[]; usage?: MessageUsage }
   intent_classify?: { model?: string; usage?: MessageUsage }
+  // smart routing: the router's record, present for the owner only (see lib/modelRouting.ts routeChipOf)
+  model_route?: unknown
   // the Unity Catalog skills this answer applied: the PINNED version (sha256 of the approved SKILL.md), persisted with the answer (SK2)
   uc_skills?: { id: number; name: string; title: string; sha256: string }[] | null
 }
@@ -356,6 +359,9 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const hasVariants = variants && variants.length > 1 && variantIndex !== -1
 
   const meta = models.find((m) => m.id === msg.model)
+  // an answer the router picked (Auto): "Auto → model · level"; no record (live-share viewer, shadow, older answer) = the plain chip
+  const routeChip = routeChipOf(msg)
+  const routedMeta = routeChip ? models.find((m) => m.id === routeChip.model) : undefined
   const pt = msg.prompt_tokens
   const ct = msg.completion_tokens
   // only estimate when the model actually has list prices — an uncurated,
@@ -657,8 +663,14 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
               </span>
             )}
             <span className="inline-flex items-center gap-1 whitespace-nowrap ml-auto">
-              {meta && (
-                <span className="inline-flex items-center gap-1 font-medium text-muted">
+              {routeChip && (
+                <span className="inline-flex items-center gap-1 font-medium text-muted" data-testid="route-chip" title={t('message.routeChipTitle', { tier: t(`models.routing.tier.${routeChip.tier}`) })}>
+                  <Icon.Sparkle size={14} className="shrink-0 text-accent-text" />
+                  {t('message.routeChip', { model: routedMeta?.label || routeChip.model, level: t(`modelPicker.effort.${routeChip.effort || 'default'}`) })}
+                </span>
+              )}
+              {!routeChip && meta && (
+                <span className="inline-flex items-center gap-1 font-medium text-muted" data-testid="model-chip">
                   <ProviderMark model={{ provider: meta.provider, id: meta.id }} size={14} title={meta.label || meta.id} className="shrink-0" />
                   {meta.label}
                 </span>
@@ -704,6 +716,19 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
             )}
             {/* Intent-classifier disclosure: a cheap/fast model read the
                 request's intent before the answer; its spend is shown. */}
+            {/* Smart-routing disclosure: OpenJev picked the model and the level before the answer; its spend is shown. */}
+            {routeChip?.usage && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap" data-testid="route-cost" title={t('message.routeCostTitle')}>
+                {t('message.routeCostBy')}
+                {/* the router endpoint is usually not a catalog model (no list price): then only the disclosure shows */}
+                {models.some((m) => m.id === routeChip.endpoint) && (
+                  <>
+                    {' · '}
+                    <CostBadge usage={routeChip.usage} model={routeChip.endpoint || undefined} models={models} />
+                  </>
+                )}
+              </span>
+            )}
             {msg.intent_classify?.usage && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap" title={t('message.intentClassifyTitle')}>
                 <Icon.Sparkle size={12} className="shrink-0 opacity-70" />
