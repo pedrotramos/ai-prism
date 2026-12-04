@@ -1831,7 +1831,21 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
  * returning the placeholder-bearing text plus the ordered, resolved blocks.
  * This is the exact shape persisted to the DB and sent to the frontend.
  */
-export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [], template?: Json, imageRefs: Json[] = [], uncertainty: UncertaintyContext = {}) {
+/**
+ * `stagedFences`: the exact JSON text of each fence the SERVER injected for a tool-made artifact (ArtifactStage.stagedFences). It is the only way a block is
+ * marked `staged`: a block whose own text is one of these (each record spent once, in order) is the server's. A `staged` key INSIDE any parsed block, however
+ * the model spelled it (escaped, repeated, any case), is never read and never survives: provenance is not something a block can claim for itself.
+ */
+export function extractPrismBlocks(
+  fullText: Json,
+  chartCandidates: Json[] = [],
+  template?: Json,
+  imageRefs: Json[] = [],
+  uncertainty: UncertaintyContext = {},
+  stagedFences: Iterable<string> = []
+) {
+  const unspent = new Map<string, number>()
+  for (const f of stagedFences) unspent.set(f, (unspent.get(f) ?? 0) + 1)
   const uncState = { ctx: uncertainty, used: new Set<string>() }
   const byId = new Map(chartCandidates.map((c) => [c.id, c]))
   // image refs the image tool produced this session, keyed by the `img_<id>`
@@ -1888,8 +1902,13 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
     // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
     const of = ofOf(resolved, parsed)
     if (of) resolved.of = of
-    // a block a tool staged (applyStagedArtifacts): the fence pass leaves it alone. Server-only like `of`: commitTurnAnswer strips it.
-    if (parsed?.staged === true && OF_KIND[resolved?.type as string]) resolved.staged = true
+    // `staged` is the SERVER's mark and comes from its record only (see above): whatever the model wrote under that name is gone, then the record decides.
+    // The fence pass leaves a staged block alone. Server-only like `of`: commitTurnAnswer strips it.
+    delete resolved.staged
+    if (OF_KIND[resolved?.type as string] && (unspent.get(scanned.json) ?? 0) > 0) {
+      unspent.set(scanned.json, (unspent.get(scanned.json) as number) - 1)
+      resolved.staged = true
+    }
     // past the cap a VALID block is left out and counted, so the turn can say so
     // (a malformed one above never counts: it was never going to render)
     if (blocks.length >= MAX_BLOCKS) {

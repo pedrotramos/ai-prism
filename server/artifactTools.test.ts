@@ -378,16 +378,23 @@ test('round 2 R1: create_* takes no lease and is never refused', async () => {
   assert.deepEqual(l.refused, [])
 })
 
-test('round 2: a staged block is marked `staged` (a create is never confused with a model-written fence of a refused kind); an update names `of`', async () => {
+test('round 3: a block a tool staged is recognised by the stage\'s record of the injected fence (never by a key in its JSON); an update names `of`, a create does not', async () => {
   const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', sessionId: '1', title: 'Memo', markdown: '# Memo' }) })
   const a = ctxFor({ leases: refusingLeases({ lease: leaseOf('document', '3') }).leases })
   await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# new' }, a.ctx, deps)
   const b = ctxFor()
   await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, b.ctx, fakeDeps().deps)
-  assert.equal((staged(a.ctx)[0] as Loose).staged, true)
-  assert.equal((staged(b.ctx)[0] as Loose).staged, true)
-  assert.deepEqual((staged(a.ctx)[0] as Loose).of, { kind: 'document', id: '3' })
-  assert.equal((staged(b.ctx)[0] as Loose).of, undefined)
+  const parse = (ctx: Ctx & { artifacts: NonNullable<Ctx['artifacts']> }) => {
+    const answer = applyStagedArtifacts(`{{toolcall:${ctx.toolCallId}}}`, ctx.artifacts)
+    assert.ok(!/staged/i.test(answer), 'no marker in the fence text')
+    return extractPrismBlocks(answer, [], undefined, [], {}, ctx.artifacts.stagedFences()).blocks as Loose[]
+  }
+  assert.equal(parse(a.ctx)[0].staged, true)
+  assert.equal(parse(b.ctx)[0].staged, true)
+  assert.deepEqual(parse(a.ctx)[0].of, { kind: 'document', id: '3' })
+  assert.equal(parse(b.ctx)[0].of, undefined)
+  // and without the record (a model-written copy of the same text) the same block is NOT staged
+  assert.equal((staged(a.ctx)[0] as Loose).staged, undefined)
 })
 
 test('versioning-v2: a text fence naming `of` (a canonical id of the block\'s own kind) keeps it; anything else is dropped', () => {

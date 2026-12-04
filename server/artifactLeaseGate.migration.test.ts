@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -22,10 +23,10 @@ const GATE = ['lease', '_gate'].join('') // the setting the V1 body reads; spell
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
+requirePgPort(env) // an explicit PGPORT, never a default: the owner's dev database is not a test database
 const ADMIN_DB = env.PGDATABASE || 'ai_prism'
 const SUPERUSER = env.PGUSER
 delete env.DATABRICKS_CLIENT_ID

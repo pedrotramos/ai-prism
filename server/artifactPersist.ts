@@ -49,6 +49,9 @@ const FAMILY: Record<string, string> = {
 class ArtifactStage {
   #items: StagedEntry[] = []
   #byKey = new Map<unknown, StagedEntry>()
+  // The exact text of every fence applyStagedArtifacts injected into the answer. This record is the ONLY provenance of "a tool made this block": nothing
+  // inside a block's own JSON (which a model can write in any spelling) is ever trusted for it.
+  #injected: string[] = []
 
   get size() {
     return this.#items.length
@@ -98,6 +101,19 @@ class ArtifactStage {
   /** The staged entries, in staging order (copies). */
   entries(): StagedEntry[] {
     return this.#items.map((e) => ({ ...e, block: structuredClone(e.block) }))
+  }
+
+  /** Records the fences applyStagedArtifacts injected (replacing an earlier record: a turn injects once). */
+  recordInjected(fences: readonly string[]): void {
+    this.#injected = [...fences]
+  }
+
+  /**
+   * The exact JSON text of each fence the server injected, in injection order (a copy). extractPrismBlocks marks a parsed block as tool-made only when its
+   * own text is one of these, spending each record once: provenance is decided here, on the server, never by a key the model could have written.
+   */
+  stagedFences(): string[] {
+    return [...this.#injected]
   }
 }
 
@@ -188,17 +204,17 @@ function suppressDeckOutlines(text: string): string {
   return text.replace(OUTLINE_TYPE_RE, '"type":"deck-outline-suppressed"')
 }
 
-// `staged: true` marks a block the SERVER wrote (a tool made it): the fence pass never confuses it with a model-written fence of a refused kind (server/artifactRefusal.ts)
-const fenceOf = (block: StagedBlock) => '```prism-block\n' + JSON.stringify({ ...block, staged: true }) + '\n```'
+// The fence text of a staged block. It carries NO marker: whether a tool made a block is recorded by the stage (stagedFences), not written into JSON a model
+// could also write (an escaped or duplicated key defeated every in-band marker QA tried; server/artifactRefusal.ts reads the record, via blocks.ts).
+const fenceJson = (block: StagedBlock) => JSON.stringify(block)
+const fenceOf = (json: string) => '```prism-block\n' + json + '\n```'
 
 /**
  * Writes the staged artifacts of a turn into its answer (see the header). An
  * empty or missing stage returns `answer` itself, so a turn without artifact
  * tools is byte-for-byte unchanged.
  */
-export function applyStagedArtifacts(rawAnswer: string, stage?: { entries?: () => StagedEntry[] } | null): string {
-  // `staged` is the server's own mark: a model that writes it in its text must not make its fence look tool-made (the fence pass spares those)
-  const answer = typeof rawAnswer === 'string' ? rawAnswer.replace(/"staged"\s*:\s*true/g, '"staged":false') : rawAnswer
+export function applyStagedArtifacts(answer: string, stage?: { entries?: () => StagedEntry[]; recordInjected?: (fences: readonly string[]) => void } | null): string {
   const entries = stage?.entries?.() || []
   if (!entries.length) return answer
   let text = String(answer ?? '')
@@ -209,8 +225,11 @@ export function applyStagedArtifacts(rawAnswer: string, stage?: { entries?: () =
     text = suppressDeckOutlines(text)
   }
 
+  const injected: string[] = []
   for (const e of entries) {
-    const fence = `\n\n${fenceOf(e.block)}\n\n`
+    const json = fenceJson(e.block)
+    injected.push(json)
+    const fence = `\n\n${fenceOf(json)}\n\n`
     const marker = `{{toolcall:${e.toolCallId}}}`
     const at = e.toolCallId ? text.indexOf(marker) : -1
     if (at >= 0) {
@@ -220,5 +239,6 @@ export function applyStagedArtifacts(rawAnswer: string, stage?: { entries?: () =
       text = `${text}${fence}`
     }
   }
+  stage?.recordInjected?.(injected)
   return text
 }

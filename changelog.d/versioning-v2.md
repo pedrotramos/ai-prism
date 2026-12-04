@@ -11,6 +11,11 @@
   própria mensagem. Nada é criado, nenhuma versão é escrita e um rascunho não salvo não é selado. «Regenerar» é a nova
   tentativa. Quem era membro de um projeto e pedia ao chat para editar o artefato de outro membro recebia, em silêncio,
   uma cópia própria; agora recebe o aviso `read_only` e pode pedir a cópia de forma explícita.
+- **Um bloco escrito pelo modelo não consegue se passar por artefato gerado pelo servidor.** Depois que uma edição é
+  recusada, um bloco do mesmo tipo escrito à mão no texto é descartado; a exceção para o que uma ferramenta gerou deixou de
+  depender de uma chave `staged` dentro do JSON (que o modelo podia escrever com escape unicode ou chave duplicada e assim
+  criar um segundo artefato). O servidor agora guarda o texto exato dos blocos que ele mesmo injetou e só confia nesse
+  registro; qualquer chave `staged` vinda do modelo é ignorada e removida, seja qual for a grafia.
 - **A concessão não vence no meio de uma geração longa.** A renovação a cada 30 s só desiste quando a concessão foi
   de fato perdida; um erro passageiro do banco é tentado de novo no próximo ciclo. A escrita final do turno libera a
   concessão (o estúdio destrava assim que a versão é anunciada).

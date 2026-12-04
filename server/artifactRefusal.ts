@@ -179,8 +179,8 @@ export function dropBlocks(content: string, blocks: readonly Block[], drop: Read
  *   - a block naming an artifact (`of`) keeps it only if the turn can hold that artifact's lease; otherwise the refusal is recorded (with its reason) and the
  *     block is DROPPED, never converted;
  *   - a block of a versioned kind WITHOUT `of`, in a turn whose update_* tool of that kind was refused, is the model writing the artifact inline after the tool
- *     said no: it is dropped too (one refused artifact of that kind or several; turn-scoped evidence, no title heuristic). Tool-staged blocks (`staged`) are
- *     never touched, and a kind nobody refused is never touched.
+ *     said no: it is dropped too (one refused artifact of that kind or several; turn-scoped evidence, no title heuristic). Tool-staged blocks are never touched
+ *     (`staged` is set by the parser from the server's own record of the fences it injected, never from the block's JSON), and a kind nobody refused is never touched.
  * `leases` null (a headless run): a block naming an artifact is dropped, since nothing can hold its lease.
  */
 export async function applyEditRefusals(content: string, blocks: readonly Block[], leases: RefusalLeases | null): Promise<{ content: string; blocks: Block[] }> {
