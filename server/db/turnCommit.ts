@@ -121,7 +121,7 @@ async function insertArtifact(
  *           blocks?: Array<Record<string, any>>, message: Record<string, any>,
  *           toolTrace?: unknown[], leases?: { get(kind, id): { claim: string } | null } }} answer
  *   `message` is insertOwnedMessage's input without sessionId and blocks (content,
- *   reasoning, model, token counts, variantGroup, mediaProcessing, intentClassify, sources:
+ *   reasoning, model, token counts, variantGroup, mediaProcessing, intentClassify, modelRoute, sources:
  *   the answer's resolved source list, stored in the same row, C2). `leases` are the
  *   artifact leases the turn holds (a revision writes as their holder).
  * @param {{ signal?: AbortSignal }} [opts]

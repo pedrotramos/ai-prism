@@ -15,6 +15,7 @@ import {
   insertOwnedSpreadsheet,
   insertOwnedToolCalls,
   setOwnedGenieConversation,
+  setOwnedMessageModelRoute,
   setOwnedSkillEmbedding,
   updateOwnedChartCandidates,
   upsertOwnedMessageEmbedding,
@@ -632,6 +633,11 @@ export async function addMessage(userEmail: Ident, userToken: Ident, msg: Parame
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedMessage(c, userEmail, msg))
 }
 
+/** The routing record of a message the caller owns, written after its commit (a shadow router that answered late). */
+export async function setMessageModelRoute(userEmail: Ident, userToken: Ident, messageId: Id, route: unknown): Promise<number> {
+  return withTx(userEmail, userToken, (c: DbClient) => setOwnedMessageModelRoute(c, userEmail, messageId, route))
+}
+
 // Raw row lookup for a single message — used by the edit endpoint to verify
 // role/ownership and to carry over the variant_group + attachment tail.
 export async function getMessageRaw(userEmail: Ident, userToken: Ident, messageId: Id) {
@@ -733,7 +739,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd,
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd, m.model_route,
             s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
@@ -793,6 +799,9 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
     reasoning: x.reasoning || null,
     sources: x.sources || null,
     uc_skills: x.uc_skills || null,
+    // the smart-routing record of the answer (0037); null for a message without one
+    // owner-only: the routing record is the owner's disclosure; a live-share viewer or a project member reads the answer, not how it was routed
+    model_route: x.session_owner === userEmail ? x.model_route || null : null,
     sent_by: x.sent_by ?? null,
     // what the ledger priced this answer at (NUMERIC arrives as a string); null = no stored figure (older message, unpriced model)
     cost_usd: x.cost_usd != null ? Number(x.cost_usd) : null,
