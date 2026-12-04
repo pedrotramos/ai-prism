@@ -36,7 +36,8 @@ import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { previewSession } from '../db/sharePreview.ts'
 import * as shares from '../db/shares.ts'
 import { resolveExpiry } from '../shareExpiry.ts'
-import { isShareToken, roleRank, SHARE_ROLES } from '../shareAccess.ts'
+import { accessGrant, isShareToken, parseShareAccess, roleRank, SHARE_ROLES } from '../shareAccess.ts'
+import registerShareVersionRoutes from './shareVersions.ts'
 import type { ShareRole } from '../shareAccess.ts'
 import { snapshotImageFile, SHARE_SNAPSHOT_MAX_BYTES } from '../shareSnapshot.ts'
 import { auditDenied, auditView } from '../shareAudit.ts'
@@ -177,12 +178,24 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
     try {
       const b = obj(req.body)
       const email = authed(req).email
-      const mode = b.mode === undefined ? 'snapshot' : b.mode
+      const acc = parseShareAccess(b)
+      if (!acc.ok) return res.status(400).json({ error: acc.error })
+      const grant = acc.access ? accessGrant(acc.access) : null
+      // an `access` names the mode itself: a `mode` that says otherwise is a contradiction, not a preference
+      if (grant && b.mode !== undefined && b.mode !== grant.mode) return res.status(400).json({ error: 'invalid_mode' })
+      const mode = grant ? grant.mode : b.mode === undefined ? 'snapshot' : b.mode
       if (mode !== 'snapshot' && mode !== 'live') return res.status(400).json({ error: 'invalid_mode' })
       const src = readSource(b)
       if ('error' in src) return res.status(400).json({ error: src.error })
-      const rec = readRecipients(b.recipients, mode, email)
+      // access is for the artifacts that have versions: not for a chat, not for an image
+      if (grant && (src.source.kind !== 'artifact' || !(shares.VERSIONED_ARTIFACT_KINDS as readonly string[]).includes(src.source.artifactKind))) return res.status(400).json({ error: 'invalid_access' })
+      const baseRevision = b.baseRevision === undefined ? null : b.baseRevision
+      if (baseRevision !== null && (typeof baseRevision !== 'number' || !Number.isInteger(baseRevision) || baseRevision < 1)) return res.status(400).json({ error: 'invalid_request' })
+      // the recipients' role is what the access grants; one that says otherwise is refused
+      const rawRecipients = grant && Array.isArray(b.recipients) ? b.recipients.map((x) => (x && typeof x === 'object' && !Array.isArray(x) && (x as Record<string, unknown>).role === undefined ? { ...(x as object), role: grant.role } : x)) : b.recipients
+      const rec = readRecipients(rawRecipients, mode, email)
       if ('error' in rec) return res.status(400).json({ error: rec.error })
+      if (grant && rec.recipients.some((r) => r.role !== grant.role)) return res.status(400).json({ error: 'invalid_role' })
       const ack = b.acknowledgedSources
       if (!Array.isArray(ack) || ack.length > 200 || ack.some((x) => typeof x !== 'string')) return res.status(400).json({ error: 'invalid_request' })
       if (b.includeToolPayloads !== undefined && typeof b.includeToolPayloads !== 'boolean') return res.status(400).json({ error: 'invalid_request' })
@@ -214,6 +227,9 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
         includeToolPayloads: b.includeToolPayloads === true,
         acknowledgedSources: ack as string[],
         maxSnapshotBytes: maxSnapshotBytes() ?? SHARE_SNAPSHOT_MAX_BYTES,
+        access: acc.access,
+        versionNos: acc.versionNos,
+        baseRevision,
       })
       return send(res, out, 201)
     } catch (e) {
@@ -396,13 +412,16 @@ export default function registerShareRoutes(app: Express, deps: ShareRouteDeps =
       const t = req.params.token
       if (!isShareToken(t)) return await notFound(req, res, null)
       await ensureReady(authed(req))
-      const out = await shares.forkShare(authed(req).email, authed(req).token, t, { copyImage })
+      const out = await shares.forkShare(authed(req).email, authed(req).token, t, { copyImage }, { versionNo: obj(req.body).versionNo })
       if (shares.isRefusal(out)) return await refusal(req, res, out, out.status === 403 ? await idOf(req, t) : null)
       res.status(201).json(out)
     } catch (e) {
       fail(res, e, 'fork')
     }
   })
+
+  // ---- the versions of a `versions` share (versioning-v5) ----------------------------------------------------------
+  registerShareVersionRoutes(app, (req, res, shareId) => notFound(req, res, shareId))
 
   // ---- images ------------------------------------------------------------------------------------------------------
   app.get('/api/shares/:token/images/:imageId', auth, async (req, res) => {

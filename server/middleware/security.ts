@@ -284,6 +284,8 @@ export const JSON_ROUTE_LIMITS = [
   route('PATCH', '/api/shares/:token/recipients/:kind/:principal', 'default'),
   route('DELETE', '/api/shares/:token/recipients/:kind/:principal', 'default'),
   route('POST', '/api/shares/:token/fork', 'default'),
+  // versions of a `versions` share (versioning-v5): the deck export carries the client's paint-ops, as the artifact route does
+  route('POST', '/api/shares/:token/versions/:n/export', 'studioMedia'),
   // SH6: an admin revokes a share by id (no body)
   route('DELETE', '/api/admin/shares/:id', 'default'),
   // scheduled agents (W4-4d): a definition is ≤ 8000 + 4000 characters of text plus a few fields, well inside 1 MB

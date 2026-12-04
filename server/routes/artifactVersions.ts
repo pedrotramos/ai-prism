@@ -25,7 +25,7 @@ import { readArtifactBusy } from '../artifactLease.ts'
 import { renderXlsx as realRenderXlsx } from '../xlsx-export.ts'
 import { renderDocx as realRenderDocx } from '../docx-export.ts'
 import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
-import { setArtifactHeaders } from '../artifactHeaders.ts'
+import { exportFormatOk, sendDeckVersionPptx, sendSheetOrDocExport } from '../lib/versionExport.ts'
 import { isLeaseBusy } from '../lib/artifactBusy.ts'
 import { readBaseRevision } from '../lib/deckRevision.ts'
 import { sendVersionBusy, sendVersionConflict, sendVersionError, sendVersionRevisionInvalid } from '../lib/versionErrors.ts'
@@ -51,9 +51,6 @@ interface VersionRouteDeps {
   renderDocx?: typeof realRenderDocx
   renderPptxFromOps?: typeof realRenderPptxFromOps
 }
-
-/** a name safe for a download, from a version's title */
-const safeName = (title: unknown, fallback: string) => String(title || fallback).replace(/[^\w-]+/g, '_').slice(0, 60) || fallback
 
 // `deps` overrides the collaborators in tests; production passes nothing.
 export default function registerArtifactVersionRoutes(app: Express, deps: VersionRouteDeps = {}) {
@@ -163,25 +160,10 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
         if (!known) return sendVersionError(req, res, 404, 'version_not_found')
         return sendVersionError(req, res, 400, 'export_unsupported')
       }
-      if (t.kind === 'spreadsheet' ? fmt !== '' && fmt !== 'xlsx' : fmt !== '' && !['docx', 'md', 'markdown'].includes(fmt)) return sendVersionError(req, res, 400, 'invalid_format')
+      if (!exportFormatOk(t.kind, fmt)) return sendVersionError(req, res, 400, 'invalid_format')
       const v = await getVersion(email, token, t.kind, t.id, n)
       if (!v) return sendVersionError(req, res, 404, 'version_not_found')
-      const content = (v.content && typeof v.content === 'object' ? v.content : {}) as Record<string, unknown>
-      if (t.kind === 'spreadsheet') {
-        // the workbook wears the caller's selected design system, as the head's export does
-        const template = await getTemplate(email, token)
-        const buf = await renderXlsx({ title: v.title, ...((content.spec && typeof content.spec === 'object' ? content.spec : {}) as object) } as never, template)
-        setArtifactHeaders(res, { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename: `${safeName(v.title, 'planilha')}.xlsx` })
-        return void res.send(buf)
-      }
-      const markdown = typeof content.markdown === 'string' ? content.markdown : ''
-      if (fmt === 'md' || fmt === 'markdown') {
-        setArtifactHeaders(res, { contentType: 'text/markdown; charset=utf-8', filename: `${safeName(v.title, 'documento')}.md` })
-        return void res.send(markdown)
-      }
-      const buf = await renderDocx({ title: v.title, markdown })
-      setArtifactHeaders(res, { contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: `${safeName(v.title, 'documento')}.docx` })
-      res.send(buf)
+      await sendSheetOrDocExport(res, v, fmt, { renderXlsx, renderDocx, getTemplate: () => getTemplate(email, token) })
     } catch (e) {
       fail(req, res, 'export', e)
     }
@@ -199,18 +181,7 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
       const { email, token } = ident(req)
       const v = await getVersion(email, token, 'deck', t.id, n)
       if (!v) return sendVersionError(req, res, 404, 'version_not_found')
-      const slides = Array.isArray(req.body?.slides) ? req.body.slides : []
-      if (!slides.length) return sendVersionError(req, res, 400, 'no_slides')
-      // a guard against a client that extracted the ops off the wrong deck (the head's while the user looks at v3), and the bound on the work: the count of slide
-      // entries must be the version's own (never more than what was stored), whatever the bytes. Checked before the renderer or the template are touched.
-      const stored = (v.content as { slides?: unknown } | null)?.slides
-      if (slides.length !== (Array.isArray(stored) ? stored.length : 0) || !slides.every((s: unknown) => s != null && typeof s === 'object' && !Array.isArray(s))) return sendVersionError(req, res, 400, 'export_slides_mismatch')
-      // high-fidelity option: embed the design system's font files so the deck renders in the brand face where the font isn't installed
-      const embedFonts = req.body?.embedFonts === true
-      const template = embedFonts ? await getTemplate(email, token) : null
-      const buf = await renderPptxFromOps({ title: v.title }, slides, { embedFonts, fontAssets: template?.fontAssets || [] })
-      setArtifactHeaders(res, { contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', filename: `${safeName(v.title, 'apresentacao')}.pptx` })
-      res.send(buf)
+      await sendDeckVersionPptx(req, res, v, { renderPptxFromOps, getTemplate: () => getTemplate(email, token) })
     } catch (e) {
       fail(req, res, 'export', e)
     }

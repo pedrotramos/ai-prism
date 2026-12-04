@@ -97,7 +97,11 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'POST /api/shares/:token/recipients': { rank: 3, how: 'share', note: 'live: manage up to manage (and maxRole); snapshot: the owner, role view' },
   'PATCH /api/shares/:token/recipients/:kind/:principal': { rank: 3, how: 'share', note: 'live only' },
   'DELETE /api/shares/:token/recipients/:kind/:principal': { rank: 3, how: 'share', note: 'a manager, the owner, or the recipient herself (leave)' },
-  'POST /api/shares/:token/fork': { rank: 1, how: 'share', note: 'both modes; a live fork builds the snapshot under the forker’s own RLS (buildSnapshot)' },
+  'POST /api/shares/:token/fork': { rank: 1, how: 'share', note: 'both modes; a live fork builds the snapshot under the forker’s own RLS (buildSnapshot); a `versions` share needs versionNo and copies that one version (v1 `fork`)' },
+  'GET /api/shares/:token/versions': { rank: 1, how: 'share', note: 'a `versions` share: the listed versions, metadata only; every other shape and every failure is the one 404' },
+  'GET /api/shares/:token/versions/:n': { rank: 1, how: 'share', note: 'a `versions` share: ONE listed version with its content; an unlisted number, the head’s, and every failure to read are the one 404' },
+  'GET /api/shares/:token/versions/:n/export': { rank: 1, how: 'share', note: 'xlsx / docx / md of a listed spreadsheet or document version' },
+  'POST /api/shares/:token/versions/:n/export': { rank: 1, how: 'share', note: 'a listed deck version’s native pptx from the client’s paint-ops, slide count guarded (read: it writes nothing)' },
   'GET /api/shares/:token/images/:imageId': { rank: 1, how: 'share', note: 'snapshot images only' },
 })
 

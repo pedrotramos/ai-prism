@@ -7,8 +7,9 @@ import ManageSharesPanel from './ManageSharesPanel.tsx'
 import ShareInfoPopover from './ShareInfoPopover.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
 import ExpiryPicker, { expiryError } from './ExpiryPicker.tsx'
-import { DEFAULT_EXPIRY_CHOICE, ackKeys, allowedRoles, authorCount, createBody, createBodyLive, liveDialogState, needsAck, parseRecipientInput, shareErrorKey } from './shareLogic.ts'
-import type { ExpiryChoice, LiveRole, Preview, Recipient, Source } from './shareLogic.ts'
+import { DEFAULT_EXPIRY_CHOICE, MAX_SHARED_VERSIONS, accessOf, accessOptions, ackKeys, allowedRoles, authorCount, createBody, createBodyAccess, createBodyLive, isVersionedKind, liveDialogState, needsAck, parseRecipientInput, shareErrorKey, toggleVersion, versionsPickError } from './shareLogic.ts'
+import type { AccessChoice, ExpiryChoice, LiveRole, Preview, Recipient, Source } from './shareLogic.ts'
+import type { VersionMeta } from './shareApi.ts'
 
 // Share a chat or an artifact (ui-polish-r3 SH6/SH8, design section 2 "UX"). Snapshot is the default and has no role select, only a fixed
 // "View" (D87). Live (SH8) is offered while the admin switch `sharing.live` is on (the preview carries it) and shows a role select per
@@ -23,6 +24,8 @@ export interface ShareDialogProps {
   /** a live manager (not the owner): the manage view of the live shares she may change, and nothing else */
   manageOnly?: boolean
   initialTab?: 'new' | 'manage'
+  /** an artifact the studio is showing at this version: it is the one ticked first in "only these versions" */
+  preselectVersion?: number
   onClose: () => void
   /** a personal chat can also be put in a project (the previous Share flow) */
   onMoveToProject?: () => void
@@ -31,7 +34,7 @@ export interface ShareDialogProps {
   onChanged?: () => void
 }
 
-export default function ShareDialog({ source, inProject = false, manageOnly = false, initialTab = 'new', onClose, onMoveToProject, movePending = false, onChanged }: ShareDialogProps) {
+export default function ShareDialog({ source, inProject = false, manageOnly = false, initialTab = 'new', preselectVersion, onClose, onMoveToProject, movePending = false, onChanged }: ShareDialogProps) {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -49,6 +52,14 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
   const [error, setError] = useState<ShareApiError | null>(null)
   const [projectConflict, setProjectConflict] = useState(false)
   const [created, setCreated] = useState<string | null>(null)
+  // versioning-v5: an artifact that has versions is shared by ACCESS (only these versions / every version / edit), not by snapshot or live
+  const versioned = source.kind === 'artifact' && isVersionedKind(source.artifact.kind)
+  const [access, setAccess] = useState<AccessChoice>('versions')
+  const [manage, setManage] = useState(false)
+  const [versionList, setVersionList] = useState<VersionMeta[] | null>(null)
+  const [versionsError, setVersionsError] = useState(false)
+  const [picked, setPicked] = useState<number[]>([])
+  const [baseRevision, setBaseRevision] = useState<number | null>(null)
   const [waitUntil, setWaitUntil] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   useModalDialog(ref, { onClose: busy ? undefined : onClose })
@@ -59,6 +70,22 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
     shareApi.preview(source).then(setPreview, (e) => setPreviewError(e as ShareApiError))
   }
   useEffect(loadPreview, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the versions the owner can pick (sealed ones, newest first; a legacy artifact lists its synthetic v1) and the revision a legacy v1 is written against
+  const loadVersions = () => {
+    if (manageOnly || source.kind !== 'artifact' || !versioned) return
+    setVersionsError(false)
+    const a = source.artifact
+    Promise.all([shareApi.artifactVersions(a.kind, a.id), shareApi.artifactState(a.kind, a.id)]).then(
+      ([page, st]) => {
+        setVersionList(page.items)
+        setPicked((prev) => (prev.length ? prev : [page.items.some((v) => v.versionNo === preselectVersion) ? (preselectVersion as number) : (page.items[0]?.versionNo ?? 1)]))
+        setBaseRevision(page.items.length === 1 && page.items[0]?.source === 'legacy' ? st.revision : null)
+      },
+      () => setVersionsError(true)
+    )
+  }
+  useEffect(loadVersions, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Retry-After: the Share button waits out the seconds the server asked for
   useEffect(() => {
@@ -76,7 +103,10 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
   const authors = preview ? authorCount(preview) : 1
   const acknowledged = !preview || !needsAck(preview) || understood
   const expiryBad = expiryError(expiry, preview?.policy) !== null
-  const canSubmit = !!preview && recipients.length > 0 && acknowledged && !expiryBad && !busy && waitSeconds === 0
+  const accessChoices = accessOptions({ inProject, projectConflict, policy: preview?.policy })
+  const accessDisabled = accessChoices.find((o) => o.id === access)?.disabled === true
+  const versionsOk = !versioned || access !== 'versions' || (versionList !== null && versionsPickError(picked) === null)
+  const canSubmit = !!preview && recipients.length > 0 && acknowledged && !expiryBad && !busy && waitSeconds === 0 && versionsOk && !(versioned && accessDisabled)
 
   const addRecipient = () => {
     const r = parseRecipientInput(text)
@@ -90,8 +120,11 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
     setBusy(true)
     setError(null)
     try {
-      const build = isLive ? createBodyLive : createBody
-      const out = await shareApi.create(build({ source, recipients, expiry, ack: ackKeys(preview) }))
+      const out = await shareApi.create(
+        versioned
+          ? createBodyAccess({ source, recipients, expiry, ack: ackKeys(preview), access: accessOf(access, manage), versionNos: picked, baseRevision })
+          : (isLive ? createBodyLive : createBody)({ source, recipients, expiry, ack: ackKeys(preview) })
+      )
       setCreated(out.token)
       setTab('manage')
       onChanged?.()
@@ -103,6 +136,8 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
         setMode('snapshot')
       }
       if (f.code === 'sources_changed') loadPreview()
+      // the artifact moved under the dialog (a new version, a lease): reload what the picker shows, then the owner decides again
+      if (f.code?.endsWith('_conflict') || f.code === 'share_versions_invalid') loadVersions()
       if (f.retryAfter) {
         setWaitUntil(Date.now() + f.retryAfter * 1000)
         setNow(Date.now())
@@ -174,6 +209,63 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
         </div>
         {!manageOnly && (
           <div role="tabpanel" id={`${titleId}-panel-new`} aria-labelledby={`${titleId}-tab-new`} hidden={tab !== 'new'} className="space-y-4">
+            {versioned ? (
+              <fieldset className="space-y-2">
+                <legend className="text-label font-semibold text-[var(--text)]">{t('share.access.label')}</legend>
+                <div role="radiogroup" aria-label={t('share.access.label')} className="space-y-2">
+                  {accessChoices.map((o) => (
+                    <label
+                      key={o.id}
+                      title={o.reason === 'project' ? t('share.live.project') : o.reason === 'admin' ? t('share.live.adminOff') : undefined}
+                      className={`flex items-center gap-2 min-h-9 px-3 rounded-control border text-label font-medium [@media(hover:none)]:min-h-11 ${access === o.id ? 'border-[var(--accent)] bg-[var(--surface-3)] text-[var(--text)]' : o.disabled ? 'border-[var(--border)] text-[var(--muted)] opacity-70' : 'border-[var(--border)] text-[var(--muted)]'}`}
+                    >
+                      <input type="radio" name={`${titleId}-access`} checked={access === o.id} disabled={o.disabled} onChange={() => setAccess(o.id)} className="accent-[var(--accent)]" />
+                      {t(`share.access.${o.id}`)}
+                    </label>
+                  ))}
+                </div>
+                {accessChoices.some((o) => o.id !== 'versions' && o.reason === 'admin') && preview && <p className="text-label text-[var(--muted)]">{t('share.live.adminOff')}</p>}
+                {accessChoices.some((o) => o.reason === 'project') && <p className="text-label text-[var(--muted)]">{t('share.live.project')}</p>}
+                {access === 'edit' && (
+                  <label className="flex items-center gap-2 text-label text-[var(--text)] min-h-9 [@media(hover:none)]:min-h-11">
+                    <input type="checkbox" checked={manage} disabled={(preview?.policy?.maxRole ?? 'view') !== 'manage'} onChange={(e) => setManage(e.target.checked)} className="accent-[var(--accent)]" />
+                    {t('share.access.manage')}
+                  </label>
+                )}
+                {access === 'all_versions' && <p className="text-label text-[var(--muted)]">{t('share.access.allHint')}</p>}
+                {access === 'edit' && <p className="text-label text-[var(--muted)]">{t('share.access.editHint')}</p>}
+                {access === 'versions' && (
+                  <div className="space-y-1.5">
+                    <p className="text-label text-[var(--muted)]">{t('share.access.versionsHint', { max: MAX_SHARED_VERSIONS })}</p>
+                    {versionsError ? (
+                      <div role="alert" className="flex items-start gap-2 text-label font-semibold text-[var(--text)]">
+                        <Icon.AlertTriangle size={16} className="shrink-0 text-[var(--danger)]" />
+                        <span className="min-w-0 flex-1">{t('share.versions.error')}</span>
+                        <button type="button" className={ghostBtn} onClick={loadVersions}>
+                          {t('projects.retry')}
+                        </button>
+                      </div>
+                    ) : versionList === null ? (
+                      <p role="status" className="text-label text-[var(--muted)]">{t('share.versions.loading')}</p>
+                    ) : (
+                      <ul className="max-h-40 overflow-y-auto space-y-1" aria-label={t('share.access.versions')}>
+                        {versionList.map((v) => (
+                          <li key={v.versionNo}>
+                            <label className="flex items-center gap-2 text-body text-[var(--text)] min-h-9 [@media(hover:none)]:min-h-11">
+                              <input type="checkbox" checked={picked.includes(v.versionNo)} onChange={() => setPicked((prev) => toggleVersion(prev, v.versionNo))} className="accent-[var(--accent)]" />
+                              <span className="font-semibold">{t('share.versions.item', { n: v.versionNo })}</span>
+                              <span className="min-w-0 flex-1 truncate text-label text-[var(--muted)]">{v.title}</span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {baseRevision !== null && <p className="text-label text-[var(--muted)]">{t('share.versions.legacy')}</p>}
+                    {versionList !== null && versionsPickError(picked) && <p className="text-label text-[var(--muted)]">{t('share.versions.pick')}</p>}
+                  </div>
+                )}
+              </fieldset>
+            ) : (
             <fieldset className="space-y-2">
               <legend className="text-label font-semibold text-[var(--text)]">{t('share.mode.label')}</legend>
               <div className="flex flex-wrap items-center gap-2">
@@ -195,6 +287,7 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
               {live.reason === 'project' && <p className="text-label text-[var(--muted)]">{t('share.live.project')}</p>}
               {live.reason === 'admin' && preview && <p className="text-label text-[var(--muted)]">{t('share.live.adminOff')}</p>}
             </fieldset>
+            )}
 
             <div className="space-y-2">
               <label htmlFor={inputId} className="block text-label font-semibold text-[var(--text)]">
@@ -236,6 +329,8 @@ export default function ShareDialog({ source, inProject = false, manageOnly = fa
                             </option>
                           ))}
                         </select>
+                      ) : versioned && access !== 'versions' ? (
+                        <span className="text-label text-[var(--muted)]">{t(`share.role.${access === 'edit' ? (manage ? 'manage' : 'edit') : 'view'}`)}</span>
                       ) : (
                         <span title={t('share.recipient.viewTip')} className="text-label text-[var(--muted)]">
                           {t('share.recipient.view')}

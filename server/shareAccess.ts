@@ -70,3 +70,45 @@ export async function shareRank(userEmail: Ident, userToken: Ident, target: Shar
   }
   return c ? run(c) : withTx(userEmail, userToken, run)
 }
+
+// ---- the access of an artifact share (versioning-v5, design-versioning.md §4.5) -----------------------------------------------------------------------------
+import { SHARE_VERSIONS_MAX } from '../shared/artifactVersions.ts'
+import type { ShareAccess } from '../shared/artifactVersions.ts'
+
+export const SHARE_ACCESSES: readonly ShareAccess[] = Object.freeze(['edit', 'manage', 'all_versions', 'versions'])
+
+/** What an access means as a share: edit, manage and all_versions are LIVE (a recipient follows the artifact, future versions included); versions is a snapshot, view only. */
+export function accessGrant(access: ShareAccess): { mode: ShareMode; role: ShareRole } {
+  switch (access) {
+    case 'edit': return { mode: 'live', role: 'edit' }
+    case 'manage': return { mode: 'live', role: 'manage' }
+    case 'all_versions': return { mode: 'live', role: 'view' }
+    case 'versions': return { mode: 'snapshot', role: 'view' }
+  }
+}
+
+export type ParsedAccess = { ok: true; access: ShareAccess | null; versionNos: number[] | null } | { ok: false; error: 'invalid_access' | 'share_versions_invalid' }
+
+/**
+ * `access` and `versionNos` of a create body. No `access` is the legacy shape (null). `versionNos` go with `versions` and only with it: 1 to 20 distinct positive
+ * integers (returned ascending). The database decides whether they are sealed versions of the artifact.
+ */
+export function parseShareAccess(b: Record<string, unknown>): ParsedAccess {
+  const { access, versionNos } = b
+  if (access === undefined) return versionNos === undefined ? { ok: true, access: null, versionNos: null } : { ok: false, error: 'share_versions_invalid' }
+  if (typeof access !== 'string' || !(SHARE_ACCESSES as readonly string[]).includes(access)) return { ok: false, error: 'invalid_access' }
+  if (access !== 'versions') return versionNos === undefined ? { ok: true, access: access as ShareAccess, versionNos: null } : { ok: false, error: 'share_versions_invalid' }
+  if (!Array.isArray(versionNos) || versionNos.length < 1 || versionNos.length > SHARE_VERSIONS_MAX) return { ok: false, error: 'share_versions_invalid' }
+  if (!versionNos.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 999_999_999) || new Set(versionNos).size !== versionNos.length) return { ok: false, error: 'share_versions_invalid' }
+  return { ok: true, access, versionNos: [...(versionNos as number[])].sort((x, y) => x - y) }
+}
+
+/** The name of a share's grant: the JS twin of ai_prism.aip_share_access (migration 0036; a test holds the two together). null = not a grant. */
+export function shareAccessOf(s: { kind: string; mode: string; snapshotVersion?: number | null; role?: string | null }): string | null {
+  const role = s.role ?? 'view'
+  if (s.kind === 'chat' && s.mode === 'snapshot' && role === 'view') return 'chat_snapshot'
+  if (s.kind === 'chat' && s.mode === 'live' && (SHARE_ROLES as readonly string[]).includes(role)) return `chat_live_${role}`
+  if (s.kind === 'artifact' && s.mode === 'live') return role === 'view' ? 'all_versions' : role === 'edit' || role === 'manage' ? role : null
+  if (s.kind === 'artifact' && s.mode === 'snapshot' && role === 'view') return s.snapshotVersion === 2 ? 'versions' : 'legacy_snapshot'
+  return null
+}
