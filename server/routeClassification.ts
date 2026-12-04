@@ -109,6 +109,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/skills(\/|$)/,
   /^GET \/api\/(models|image-models|tool-policy|usage\/summary|costs|costs\/meta|health|me|keepalive)$/, // usage/summary sums the caller's own ledger rows
   /^PUT \/api\/image-models\/selected$/,
+  /^GET \/api\/geo\/:file$/, // public reference geometry (Natural Earth, IBGE): no chat, no artifact, no identity (charts C3)
   /^(GET|PUT) \/api\/preferences$/, // the caller's own display preferences
   /^(GET|PUT) \/api\/tour$/, // the caller's own first-visit tour state (user_tour, owner-only)
   /^GET \/api\/tools\//, // the tool catalogs and their search

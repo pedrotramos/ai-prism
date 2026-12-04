@@ -96,6 +96,7 @@ const EXPECTED_ROUTES = [
   'GET /api/documents/:id/export [auth,<anonymous>]',
   'GET /api/full-exports/:exportId [auth,<anonymous>]',
   'GET /api/full-exports/:exportId/file [auth,<anonymous>]',
+  'GET /api/geo/:file [handler]',
   'GET /api/health [auth,healthHandler]',
   'GET /api/image-models [auth,<anonymous>]',
   'GET /api/images/:id [auth,<anonymous>]',
