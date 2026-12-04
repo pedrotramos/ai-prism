@@ -16,15 +16,28 @@ export interface BusyInfo {
 }
 
 const DEFAULT_RETRY_MS = 2000
-const MESSAGES: Record<VersionedKind, string> = {
-  deck: 'outra edição com IA está em andamento neste deck; tente de novo em instantes',
-  spreadsheet: 'outra edição com IA está em andamento nesta planilha; tente de novo em instantes',
-  document: 'outra edição com IA está em andamento neste documento; tente de novo em instantes',
+export type BusyLang = 'pt' | 'en' | 'es'
+const MESSAGES: Record<BusyLang, Record<VersionedKind, string>> = {
+  pt: {
+    deck: 'outra edição com IA está em andamento neste deck; tente de novo em instantes',
+    spreadsheet: 'outra edição com IA está em andamento nesta planilha; tente de novo em instantes',
+    document: 'outra edição com IA está em andamento neste documento; tente de novo em instantes',
+  },
+  en: {
+    deck: 'another AI edit is in progress on this deck; try again in a moment',
+    spreadsheet: 'another AI edit is in progress on this spreadsheet; try again in a moment',
+    document: 'another AI edit is in progress on this document; try again in a moment',
+  },
+  es: {
+    deck: 'otra edición con IA está en curso en este deck; inténtalo de nuevo en unos instantes',
+    spreadsheet: 'otra edición con IA está en curso en esta hoja de cálculo; inténtalo de nuevo en unos instantes',
+    document: 'otra edición con IA está en curso en este documento; inténtalo de nuevo en unos instantes',
+  },
 }
 
-/** The body of a 409 <kind>_busy. `info` null (the lease lapsed between the refusal and the read) still carries a phase and a delay. */
-export function busyBody(kind: VersionedKind, info: Partial<BusyInfo> | null | undefined) {
+/** The body of a 409 <kind>_busy. `info` null (the lease lapsed between the refusal and the read) still carries a phase and a delay. `lang` picks the message (pt by default). */
+export function busyBody(kind: VersionedKind, info: Partial<BusyInfo> | null | undefined, lang: BusyLang = 'pt') {
   const phase = info?.phase === 'reviewing' ? 'reviewing' : 'generating'
   const ms = Number.isFinite(info?.retryAfterMs) && (info!.retryAfterMs as number) > 0 ? Math.min(Math.ceil(info!.retryAfterMs as number), ARTIFACT_LEASE_SECONDS * 1000) : DEFAULT_RETRY_MS
-  return { error: `${kind}_busy`, code: `${kind}_busy`, message: MESSAGES[kind], phase, retryAfterMs: ms }
+  return { error: `${kind}_busy`, code: `${kind}_busy`, message: MESSAGES[lang][kind] ?? MESSAGES.pt[kind], phase, retryAfterMs: ms }
 }

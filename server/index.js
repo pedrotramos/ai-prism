@@ -43,6 +43,7 @@ import registerEgressRoutes from './routes/egress.ts'
 import registerModelRoutingRoutes from './routes/modelRouting.ts'
 import registerShareRoutes from './routes/shares.ts'
 import registerArtifactRoutes from './routes/artifacts.ts'
+import registerArtifactVersionRoutes from './routes/artifactVersions.ts'
 import registerAdminShareRoutes from './routes/adminShares.ts'
 import { startRetentionScheduler } from './retention.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
@@ -107,6 +108,7 @@ const routes = [
   registerModelRoutingRoutes,
   registerShareRoutes,
   registerArtifactRoutes,
+  registerArtifactVersionRoutes,
   registerAdminShareRoutes,
   registerPreferencesRoutes,
 ]

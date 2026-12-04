@@ -48,6 +48,14 @@ export interface ArtifactState {
   revision: number
   /** the head has autosaved edits that no version holds */
   draft: boolean
+  /** present only while a lease is live: how long until it lapses by itself, read under the caller's RLS (the client's /state poll waits this long) */
+  retryAfterMs?: number
+}
+
+/** What POST …/versions (save version) and POST …/versions/:n/restore answer: the head's version and its new revision (the next If-Match). */
+export interface VersionWriteResponse {
+  versionNo: number
+  revision: number
 }
 
 /** One page of GET /api/artifacts/:kind/:id/versions: newest first. */

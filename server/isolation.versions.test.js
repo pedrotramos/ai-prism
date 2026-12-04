@@ -330,6 +330,7 @@ test('7 a live VIEW recipient cannot restore or save a version: read_only, and n
 })
 
 test('8 a live EDIT recipient restores: vN+1 of the SAME id with the content of vK; the history keeps every earlier version', { skip: SKIP }, async () => {
+  const rowsBefore = (await q(`SELECT (SELECT count(*) FROM chat_decks) + (SELECT count(*) FROM chat_spreadsheets) + (SELECT count(*) FROM chat_documents) AS n`))[0].n
   for (const kind of KINDS) {
     const id = fx.a[kind].id
     const h = await headRow(kind, id)
@@ -347,7 +348,8 @@ test('8 a live EDIT recipient restores: vN+1 of the SAME id with the content of 
     assert.equal(head.head_dirty, false)
     assert.equal(String(head.id), id, 'the same artifact, no new row')
   }
-  assert.equal((await q(`SELECT count(*)::int AS n FROM chat_decks WHERE user_email = $1`, [ALICE]))[0].n, 1, 'a restore never creates a row')
+  const rowsAfter = (await q(`SELECT (SELECT count(*) FROM chat_decks) + (SELECT count(*) FROM chat_spreadsheets) + (SELECT count(*) FROM chat_documents) AS n`))[0].n
+  assert.equal(rowsAfter, rowsBefore, 'a restore never creates an artifact row')
 })
 
 test('restore seals a dirty draft first (draft_seal), then writes the restored content: nothing is lost', { skip: SKIP }, async () => {

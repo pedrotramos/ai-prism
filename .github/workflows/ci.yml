@@ -97,7 +97,7 @@ jobs:
         # FORCE ROW LEVEL SECURITY) must pass all 22 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 17.
         env:
           PGPORT: '55432' # the service container's published port; tests never default it
-        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=22 --expect server/rls.test.js=17 --expect server/db/artifactVersions.rls.test.ts=16
+        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=22 --expect server/rls.test.js=17 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=14
 
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
