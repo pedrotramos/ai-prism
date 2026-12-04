@@ -22,6 +22,7 @@ import StudioAIPanelJs from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
+import { inertAttr } from './studio/versionsLogic.ts'
 import {
   SaveStatus,
   StudioConfirmDialog,
@@ -149,6 +150,8 @@ interface TweakPreview {
 }
 interface Hotkeys {
   blocked?: boolean
+  /** the lock (an AI edit holds the deck) or an older version on screen: navigation stays, every editing shortcut is off (versioning-v4) */
+  locked?: boolean
   htmlActive?: boolean
   hasSel?: boolean
   nav?: (d: number) => unknown
@@ -328,9 +331,6 @@ function PresentMode({ deck, template, onClose }: PresentModeProps) {
   )
   /* data:end */
 }
-
-/** React 18 has no `inert` prop: the attribute makes a subtree unfocusable and unclickable (the lock and an older version on screen turn the edit surfaces off). */
-const inertWhen = (on: boolean): Record<string, unknown> => (on ? { inert: '' } : {})
 
 function emptySlide() {
   return { html: '<section class="slide"></section>' }
@@ -563,6 +563,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
     reloadHead: reloadHeadDeck,
     hasPendingSave: () => save.status === 'error',
     retryPendingSave: () => save.retry(),
+    hasUnsavedEdits: () => htmlDirtyRef.current || !!tweakPreviewRef.current,
     onConflict: () => setVersionConflict(true),
     toast: (m) => pushToast?.(m),
     notify: (m) => notify?.(m),
@@ -683,7 +684,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       // arrows / PageUp-Down / Home-End change slide unless the user is typing
       // or a selection is being edited on the canvas (the frame nudges it)
       const navKeys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }
-      if (inStudio && !inField && !ownsArrows && !(ev.metaKey || ev.ctrlKey || ev.altKey) && !(hk.htmlActive && hk.hasSel)) {
+      if (inStudio && !inField && !ownsArrows && !(ev.metaKey || ev.ctrlKey || ev.altKey) && !(hk.htmlActive && hk.hasSel && !hk.locked)) {
         if (ev.key in navKeys) {
           ev.preventDefault()
           hk.nav?.(navKeys[ev.key] as number) // guarded by `in navKeys`
@@ -698,6 +699,11 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       // HTML Edit mode: full editor hotkey set (but never steal from a field)
       if (hk.htmlActive && !inField) {
         const k = ev.key.toLowerCase()
+        if (hk.locked) {
+          // the lock: undo, copy, cut, paste, duplicate, group and delete are not consumed (the browser keeps them); Esc still leaves
+          if (k === 'escape') hk.escape?.()
+          return
+        }
         if (meta && k === 'z') {
           ev.preventDefault()
           ev.shiftKey ? hk.redo?.() : hk.undo?.()
@@ -926,6 +932,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // undo/redo the current slide's HTML — pushes the inverse onto the other stack
   // and pushes the restored html into the live editor (setHtml replaces <section>)
   const htmlUndo = () => {
+    if (ro) return
     const h = htmlHist.current
     if (!h.past.length) return
     const cur = slideHtml(deck!.slides[activeIndex])
@@ -937,6 +944,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
     setHtmlSel(null)
   }
   const htmlRedo = () => {
+    if (ro) return
     const h = htmlHist.current
     if (!h.future.length) return
     const cur = slideHtml(deck!.slides[activeIndex])
@@ -950,6 +958,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
 
   // right-click / hotkey structural ops routed to the iframe runtime
   const htmlOp = (op: string) => {
+    if (ro) return
     if (op === 'copy' || op === 'cut') {
       // copy the selected nodes' outerHTML from the current slide's DOM
       const paths = htmlSel?.paths || []
@@ -971,6 +980,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // discard we restore the pre-edit deck AND push the original HTML back into the
   // live editor iframe so the canvas reverts too.
   const submitHtmlTweak = async (override?: { instruction: string; scope: 'element' }) => {
+    if (ro) return
     const instruction = (override?.instruction ?? tweak).trim()
     const runScope = override?.scope ?? effectiveScope
     if (!instruction || tweaking || !deck?.id) return
@@ -1032,6 +1042,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
     }
   }
   const acceptHtmlTweak = async () => {
+    if (ro) return
     if (!tweakPreview) return
     // Accepting an AI edit folds it into the working deck (already live in
     // `deck`) AND persists immediately (item 3) — the user shouldn't have to
@@ -1075,7 +1086,10 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   }
   // Save persists the current working deck; Discard restores the snapshot taken
   // when Edit mode opened and pushes it back onto the live canvas.
-  const saveHtmlEdits = () => persistDeck(deck)
+  const saveHtmlEdits = () => {
+    if (ro) return Promise.resolve(false) // never writes the lock's (or an older version's) deck over the head
+    return persistDeck(deck)
+  }
   const discardHtmlEdits = () => {
     const base = htmlBaseline.current
     if (!base) {
@@ -1176,6 +1190,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // keep the global hotkey handler pointed at the live HTML-edit closures
   hotkeysRef.current = {
     blocked: presenting || !!closeConfirm,
+    locked: ro,
     htmlActive: htmlEditMode && isHtmlDeck,
     closeOverlay: overlay ? requestClose : undefined,
     // clearSel is assigned in this same object, so it exists whenever escape runs
@@ -1194,6 +1209,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   }
 
   const addSlide = () => {
+    if (ro) return
     setDeck((d) => {
       const slides = [...d!.slides]
       slides.splice(activeIndex + 1, 0, emptySlide())
@@ -1203,6 +1219,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   }
 
   const duplicateSlide = () => {
+    if (ro) return
     setDeck((d) => {
       const slides = [...d!.slides]
       slides.splice(activeIndex + 1, 0, JSON.parse(JSON.stringify(slides[activeIndex])))
@@ -1215,7 +1232,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // offer persists across a reload (sessionStorage) and Undo writes the slide
   // back through the autosave.
   const deleteSlide = () => {
-    if (!deck || deck.slides.length <= 1) return
+    if (ro || !deck || deck.slides.length <= 1) return
     const index = activeIndex
     // afterHash stays null until the deletion's own save lands (writeLatest)
     const at = Date.now()
@@ -1226,6 +1243,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
     writeDeckUndo(u)
   }
   const undoDelete = () => {
+    if (ro) return
     if (!undoDel) return
     const u = undoDel
     if (undoTimeLeft(u) <= 0) return dismissUndo()
@@ -1240,7 +1258,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   }
 
   const reorder = (from: number, to: number) => {
-    if (from === to) return
+    if (ro || from === to) return
     setDeck((d) => {
       const slides = [...d!.slides]
       const [moved] = slides.splice(from, 1)
@@ -1643,7 +1661,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
             <div className="flex-1 min-h-0 flex flex-col md:flex-row">
             {/* tool rail (Edit mode only): vertical beside the canvas, a strip above it on phones */}
             {htmlEditMode && slide && (
-              <div {...inertWhen(ro)} className="shrink-0 flex justify-center md:items-start px-3 md:px-0 md:pl-3 pt-3 motion-safe:animate-fade-in">
+              <div {...inertAttr(ro)} className="shrink-0 flex justify-center md:items-start px-3 md:px-0 md:pl-3 pt-3 motion-safe:animate-fade-in">
                 <HtmlEditToolbar
                   tool={htmlTool}
                   onTool={(tName: string) => {
@@ -1656,7 +1674,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
             )}
             <div data-deck-stage tabIndex={-1} className="relative flex-1 min-w-0 min-h-0 overflow-y-auto px-3 md:px-6 py-3 flex flex-col bg-sunk bg-[radial-gradient(var(--border-soft)_1px,transparent_1px)] [background-size:16px_16px]">
               {/* selection quick actions: over the canvas while one element is selected */}
-              {htmlEditMode && canTweak && singleSel && !tweakPreview && (
+              {!ro && htmlEditMode && canTweak && singleSel && !tweakPreview && (
                 <div role="toolbar" aria-label={t('deckStudio.quick.label')} data-quick-actions className="sticky top-0 z-raised mx-auto mb-2 flex flex-wrap items-center justify-center gap-1 rounded-card border border-border bg-raised shadow-overlay p-1 motion-safe:animate-fade-in">
                   <button type="button" disabled={tweaking} onClick={() => quickAction('adjust')} className="min-h-8 max-md:min-h-11 inline-flex items-center gap-1.5 rounded-control px-2.5 text-label font-semibold text-accent-text hover:bg-accent-soft disabled:text-disabled-text">
                     <Icon.Sparkle size={13} aria-hidden /> {t('deckStudio.quick.adjust')}
@@ -1671,7 +1689,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
               <div className="my-auto mx-auto w-full" /* data */ style={stageMax}>
                 {slide ? (
                   htmlEditMode ? (
-<div {...inertWhen(ro)} className="relative">
+<div {...inertAttr(ro)} className="relative">
                     <HtmlSlideEditor
                       ref={htmlEditorRef}
                       html={slideHtml(slide)}
@@ -1770,7 +1788,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
 
           {/* DOM inspector — only in Edit mode */}
           {htmlEditMode && slide && (
-            <div {...inertWhen(ro)} className="shrink-0 md:w-72 border-t md:border-t-0 md:border-l border-border bg-raised flex flex-col min-h-0 max-h-[45vh] md:max-h-none motion-safe:animate-fade-in">
+            <div {...inertAttr(ro)} className="shrink-0 md:w-72 border-t md:border-t-0 md:border-l border-border bg-raised flex flex-col min-h-0 max-h-[45vh] md:max-h-none motion-safe:animate-fade-in">
               <HtmlSlideInspector
                 view="design"
                 html={slideHtml(slide)}
@@ -1805,7 +1823,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
         </div>
       )}
       {presenting && deck && <PresentMode deck={deck} template={template} onClose={() => setPresenting(false)} />}
-      <HtmlEditContextMenu menu={htmlMenu as ComponentProps<typeof HtmlEditContextMenu>['menu']} canPaste={!!htmlClip?.length} onAction={(action: string) => htmlOp(action)} onClose={() => setHtmlMenu(null)} />
+      <HtmlEditContextMenu menu={(ro ? null : htmlMenu) as ComponentProps<typeof HtmlEditContextMenu>['menu']} canPaste={!!htmlClip?.length} onAction={(action: string) => htmlOp(action)} onClose={() => setHtmlMenu(null)} />
 
       {undoDel && deck && undoDel.deckId === deck.id && (
         <StudioSnackbar message={t('deckStudio.slideDeleted', { n: undoDel.n })} actionLabel={t('deckStudio.undo')} onAction={undoDelete} onDismiss={dismissUndo} />

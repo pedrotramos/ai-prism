@@ -93,3 +93,18 @@ export function refusalNotice(r: EditRefusal): { key: string; vars: Record<strin
   if (r.reason === 'read_only' || r.reason === 'gone' || r.reason === 'other_chat') return { key: `versions.refused.${r.reason}`, vars: {} }
   return { key: 'versions.refused.busy', vars: { phaseKey: r.phase === 'reviewing' ? 'versions.phase.reviewing' : 'versions.phase.generating' } }
 }
+
+// ---- the lease ended (QA round 1, B1) ------------------------------------------------------------------------------------------------------------------
+
+/**
+ * What a studio does once the lease ends: send a save that failed on the lock again; keep typed-but-unsaved edits (they are on a stale base, so their save meets the
+ * existing conflict dialog instead of being wiped by a reload); take the new head when it moved; otherwise nothing.
+ */
+export function afterUnlock(a: { pendingSave: boolean; unsavedEdits: boolean; moved: boolean }): 'retry' | 'keep' | 'reload' | 'none' {
+  if (a.pendingSave) return 'retry'
+  if (a.unsavedEdits) return 'keep'
+  return a.moved ? 'reload' : 'none'
+}
+
+/** React 18 has no `inert` prop: the attribute makes a subtree unfocusable, unclickable and unreachable by keyboard (the lock and an older version on screen use it). */
+export const inertAttr = (on: boolean): Record<string, unknown> => (on ? { inert: '' } : {})

@@ -597,3 +597,117 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 }
+
+// ---- QA round 1 (B1, B3): the lock reaches every edit path; a stale /state answer never overrides newer news ---------------------------------------------------
+
+test('a /state answer issued before a newer lock event never unlocks the studio', async ({ browser, baseURL }) => {
+  const { ctx, page, model } = await open(browser)
+  const root = await openDeckStudio(page, baseURL)
+  await openPanel(root)
+  let armed = false
+  let held = false
+  let release
+  let started
+  const gate = new Promise((r) => (release = r))
+  const startedP = new Promise((r) => (started = r))
+  await ctx.route(`**/api/artifacts/deck/${ids.deck}/state`, async (route) => {
+    if (armed && !held) {
+      held = true
+      started()
+      await gate // the poll's read: issued while the lock is a busy answer, resolving after a newer event
+      return route.fulfill({ json: { phase: 'idle', phaseUntil: null, versionNo: 3, revision: model.head.revision, draft: true } })
+    }
+    return route.fulfill({ json: { phase: 'reviewing', phaseUntil: null, versionNo: 3, revision: model.head.revision, draft: true, retryAfterMs: 60_000 } })
+  })
+  model.busyOn = 'save'
+  await root.locator('[data-version-save]').click()
+  await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+  armed = true
+  await startedP // the first poll tick (2 s) is in flight
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'deck', artifactId: id, phase: 'generating' }), ids.deck)
+  await expect(root.locator('[data-version-lock="generating"]')).toBeVisible()
+  release() // the stale "idle" lands now
+  await page.waitForTimeout(600)
+  await expect(root.locator('[data-version-lock="generating"]')).toBeVisible()
+  await ctx.close()
+})
+
+test('the lock does not consume Cmd+V either, and arrows keep navigating slides while the editor is locked', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const root = await openDeckStudio(page, baseURL)
+  await root.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'deck', artifactId: id, phase: 'generating' }), ids.deck)
+  await expect(root.locator('[data-version-lock="generating"]')).toBeVisible()
+  const out = await root.evaluate((studio) => {
+    const stage = studio.querySelector('[data-deck-stage]')
+    const fire = (key, opts = {}) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...opts })
+      stage.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    return { cmdX: fire('x', { metaKey: true }), cmdD: fire('d', { metaKey: true }), del: fire('Delete'), next: fire('ArrowRight') }
+  })
+  expect(out).toMatchObject({ cmdX: false, cmdD: false, del: false })
+  expect(out.next).toBe(true) // navigation is the one thing the lock leaves on
+  await expect(root.getByText('Slide 2 of 3').first()).toBeVisible()
+  await ctx.close()
+})
+
+test('an unlock keeps typed-but-unsaved document edits instead of reloading over them', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const block = sessionBlocks.find((b) => b.type === 'document')
+  await ctx.route(`**/api/documents/${ids.doc}`, (route) => route.fulfill({ json: { document: { id: ids.doc, title: block.title, markdown: block.markdown, revision: 1 } } }))
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  await page.locator('[data-artifact-card="document"] [data-card-primary]').first().click()
+  const root = page.locator('[data-studio="doc"]')
+  await root.getByRole('button', { name: 'Edit' }).click()
+  await root.getByRole('button', { name: 'Edit as Markdown' }).click()
+  const box = root.locator('#doc-studio-md')
+  await box.fill('MY UNSAVED DRAFT')
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'document', artifactId: id, phase: 'reviewing' }), ids.doc)
+  await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+  await expect(box).toHaveAttribute('readonly', '')
+  await expect(root.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await page.evaluate((id) => emit('prism:artifact-version', { artifactKind: 'document', artifactId: id, versionNo: 2, source: 'chat_edit' }), ids.doc)
+  await expect(root.locator('[data-version-lock]')).toHaveCount(0)
+  await expect(box).toHaveValue('MY UNSAVED DRAFT')
+  await expect(root.getByRole('button', { name: 'Save' })).toBeEnabled()
+  await ctx.close()
+})
+
+test('spreadsheet: the selection quick actions go away under the lock and come back after it', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const sheetBlock = sessionBlocks.find((b) => b.type === 'spreadsheet')
+  await ctx.route(`**/api/spreadsheets/${ids.sheet}`, (route) => route.fulfill({ json: { spreadsheet: { id: ids.sheet, title: sheetBlock.title, sheets: sheetBlock.sheets, revision: 1 } } }))
+  await ctx.route('**/api/deck-templates/selected', (route) => route.fulfill({ json: { template: null } }))
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  await page.locator('[data-artifact-card="spreadsheet"] [data-card-primary]').first().click()
+  const root = page.locator('[data-studio="sheet"]')
+  const grid = root.locator('[data-ds-paper]')
+  await grid.waitFor()
+  await grid.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(root.locator('[data-quick-actions]')).toBeVisible()
+  await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'spreadsheet', artifactId: id, phase: 'generating' }), ids.sheet)
+  await expect(root.locator('[data-version-lock="generating"]')).toBeVisible()
+  await expect(root.locator('[data-quick-actions]')).toHaveCount(0)
+  await expect(root.locator('[data-studio-ai-panel]')).toHaveCount(0)
+  await page.evaluate((id) => emit('prism:artifact-version', { artifactKind: 'spreadsheet', artifactId: id, versionNo: 2 }), ids.sheet)
+  await expect(root.locator('[data-version-lock]')).toHaveCount(0)
+  await expect(root.locator('[data-studio-ai-panel]')).toHaveCount(1)
+  await ctx.close()
+})
+
+test('a superseded legacy card with a stamped version shows the old-copy action, and the action opens the surviving artifact', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, { cardVersion: 1 })
+  await ctx.route(`**/api/artifacts/deck/${ids.deck}/state`, (route) =>
+    route.fulfill({ json: { phase: 'idle', phaseUntil: null, versionNo: 3, revision: 4, draft: false, supersededBy: String(ids.deck) } }),
+  )
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const badge = page.locator('[data-artifact-card="deck"] [data-version-badge="1"]').first()
+  await expect(badge.getByRole('button', { name: 'Old copy · open the current one' })).toBeVisible()
+  await expect(badge.getByRole('button', { name: /See current version/ })).toHaveCount(0)
+  await badge.getByRole('button', { name: 'Old copy · open the current one' }).click()
+  await expect(page.locator('[data-studio="deck"]')).toBeVisible()
+  await ctx.close()
+})

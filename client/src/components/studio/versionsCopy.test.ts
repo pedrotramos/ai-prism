@@ -56,7 +56,7 @@ test('the deck lock gates the window-level shortcuts and every editor entry poin
   for (const fn of ['htmlUndo', 'htmlRedo', 'htmlOp', 'submitHtmlTweak', 'addSlide', 'duplicateSlide', 'deleteSlide', 'undoDelete', 'reorder', 'saveHtmlEdits', 'acceptHtmlTweak']) {
     const at = src.indexOf(`const ${fn} = `)
     assert.ok(at > 0, `${fn} exists`)
-    assert.match(src.slice(at, at + 400), /if \(ro\)/, `${fn} is gated by the lock`)
+    assert.match(src.slice(at, at + 400), /if \(ro\b/, `${fn} is gated by the lock`)
   }
   assert.match(src, /!ro && htmlEditMode && canTweak && singleSel/, 'the selection quick actions are removed under the lock')
 })
@@ -69,7 +69,8 @@ test('the document and spreadsheet lock turn the editors and their Save off', ()
 
 test('the chat cards read the head through the ordered store, never a private cache', () => {
   const badge = read('../blocks/VersionBadge.tsx')
-  assert.match(badge, /artifactHeadStore/)
+  assert.match(badge, /useHeadState/)
+  assert.match(read('./useHeadState.ts'), /artifactHeadStore/)
   assert.doesNotMatch(badge, /new Map<string, \{ n: number/, 'no second cache')
   assert.match(badge, /versions\.card\.oldCopy/, 'the legacy-copy action')
 })

@@ -11,7 +11,8 @@ import { onArtifactPhase, onArtifactVersion, sameId } from '../../lib/artifactEv
 import type { ArtifactState, VersionedKind } from '../../../../shared/artifactVersions.ts'
 import { createVersionsApi } from './versionsApi.ts'
 import type { VersionsApi } from './versionsApi.ts'
-import { UNLOCKED, isLocked, pollDelay, reduceLock, shouldPoll } from './versionsLogic.ts'
+import { UNLOCKED, afterUnlock, isLocked, pollDelay, reduceLock, shouldPoll } from './versionsLogic.ts'
+import { createStateGate } from './stateGate.ts'
 import type { LockEvent, LockState } from './versionsLogic.ts'
 
 export interface ArtifactStateOptions {
@@ -25,6 +26,8 @@ export interface ArtifactStateOptions {
   /** this tab holds an edit that failed to save (a busy refusal): after the unlock, send it again */
   hasPendingSave: () => boolean
   retryPendingSave: () => unknown
+  /** typed-but-unsaved edits (hand-editing, an AI preview): the unlock never wipes them with a reload; their save meets the conflict dialog if the base moved */
+  hasUnsavedEdits: () => boolean
   /** an error the user should see (the shell's error notifier: it maps raw backend text behind Details) */
   toast?: (message: string) => void
   /** good news ("v5 criada pelo chat"): an info toast, not an error one; falls back to `toast` when the shell passes none */
@@ -50,23 +53,31 @@ export function useArtifactState(o: ArtifactStateOptions) {
   const idRef = useRef(o.artifactId)
   idRef.current = o.artifactId
   const knownVersion = useRef<number | null>(null)
+  // orders every /state read against the events that raced it (stateGate.ts): a stale answer never overwrites newer news or unlocks a newer lock
+  const gateRef = useRef(createStateGate())
 
-  const refreshState = useCallback(async (): Promise<ArtifactState | null> => {
+  /** One /state read, ordered by the gate. null when it failed or was stale; `drivesLock` says whether it may change the lock. */
+  const readState = useCallback(async (): Promise<{ state: ArtifactState; drivesLock: boolean } | null> => {
     const { kind, artifactId, open } = optsRef.current
     if (!open || artifactId == null) return null
+    const gate = gateRef.current
+    const ticket = gate.begin()
     try {
       const s = await api.state(kind, artifactId)
-      if (!sameId(idRef.current, artifactId)) return null // another artifact took the studio meanwhile
+      if (gate !== gateRef.current || !sameId(idRef.current, artifactId)) return null // another artifact took the studio meanwhile
+      if (!gate.accept(ticket, s)) return null // an older answer than what is known
       setState(s)
       knownVersion.current = s.versionNo
-      return s
+      return { state: s, drivesLock: gate.drivesLock(ticket) }
     } catch {
       return null
     }
   }, [api])
+  const refreshState = useCallback(async (): Promise<ArtifactState | null> => (await readState())?.state ?? null, [readState])
 
   // a different artifact (or the studio closing) starts clean
   useEffect(() => {
+    gateRef.current = createStateGate()
     dispatch({ type: 'phase', phase: 'idle' })
     setState(null)
     knownVersion.current = null
@@ -79,13 +90,14 @@ export function useArtifactState(o: ArtifactStateOptions) {
       const op = optsRef.current
       const n = versionNo ?? s?.versionNo
       const moved = s ? s.revision !== op.revisionRef.current : true
-      if (op.hasPendingSave()) {
+      const what = afterUnlock({ pendingSave: op.hasPendingSave(), unsavedEdits: op.hasUnsavedEdits(), moved })
+      if (what === 'retry') {
         // this tab holds an edit that never saved: sending it now answers with the existing conflict dialog if the base moved, or saves it if the lease ended without a write
         await op.retryPendingSave()
-      } else if (moved) {
+      } else if (what === 'reload') {
         await op.reloadHead()
-        if (n != null) (op.notify ?? op.toast)?.(t('versions.createdByChat', { n }))
       }
+      if (what !== 'retry' && what !== 'none' && n != null) (op.notify ?? op.toast)?.(t('versions.createdByChat', { n }))
       await refreshState()
     },
     [refreshState, t],
@@ -95,10 +107,13 @@ export function useArtifactState(o: ArtifactStateOptions) {
   useEffect(() => {
     if (!o.open || o.artifactId == null) return undefined
     const offPhase = onArtifactPhase((d) => {
-      if (d.artifactKind === optsRef.current.kind && sameId(d.artifactId, idRef.current)) dispatch({ type: 'phase', phase: d.phase })
+      if (d.artifactKind !== optsRef.current.kind || !sameId(d.artifactId, idRef.current)) return
+      gateRef.current.noteEvent() // a read issued before this event can no longer change the lock
+      dispatch({ type: 'phase', phase: d.phase })
     })
     const offVersion = onArtifactVersion((d) => {
       if (d.artifactKind !== optsRef.current.kind || !sameId(d.artifactId, idRef.current)) return
+      gateRef.current.noteVersion(d.versionNo) // a read issued before this event answers below it and is dropped
       dispatch({ type: 'version', versionNo: d.versionNo }) // the lease ended with the commit: no wait for idle
       void adoptSealed(null, d.versionNo)
     })
@@ -122,12 +137,13 @@ export function useArtifactState(o: ArtifactStateOptions) {
     let timer: ReturnType<typeof setTimeout> | undefined
     let alive = true
     const tick = async () => {
-      const s = await refreshState()
+      const r = await readState()
       if (!alive) return
-      if (s) {
-        dispatch({ type: 'state', state: s })
-        if (s.phase === 'idle') {
-          void adoptSealed(s)
+      // a read issued before a newer lock event may refresh the numbers but never unlocks (or relocks) the studio
+      if (r?.drivesLock) {
+        dispatch({ type: 'state', state: r.state })
+        if (r.state.phase === 'idle') {
+          void adoptSealed(r.state)
           return
         }
       }
@@ -138,10 +154,13 @@ export function useArtifactState(o: ArtifactStateOptions) {
       alive = false
       clearTimeout(timer)
     }
-  }, [polling, o.open, o.artifactId, refreshState, adoptSealed])
+  }, [polling, o.open, o.artifactId, readState, adoptSealed])
 
   /** A write of this studio answered 409 busy: lock, and let the poll take over once the queue's one automatic retry is spent. */
-  const noteBusy = useCallback((e: { phase?: string; retryAfterMs?: number }) => dispatch({ type: 'busy', phase: e.phase, retryAfterMs: e.retryAfterMs }), [])
+  const noteBusy = useCallback((e: { phase?: string; retryAfterMs?: number }) => {
+    gateRef.current.noteEvent()
+    dispatch({ type: 'busy', phase: e.phase, retryAfterMs: e.retryAfterMs })
+  }, [])
 
   return { api, lock, locked: isLocked(lock), state, setState, refreshState, noteBusy }
 }

@@ -14,7 +14,8 @@ import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
-import { ArtifactConcurrencyDialogs, artifactRequest, handledError, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
+import { inertAttr } from './studio/versionsLogic.ts'
+import { ArtifactConcurrencyDialogs, artifactRequest, handledError, studioFocusFallback, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // Full-screen studio for a generated `document` — the prose sibling of Deck/
@@ -209,6 +210,7 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
     reloadHead: reloadHeadDoc,
     hasPendingSave: () => save.status === 'error',
     retryPendingSave: () => save.retry(),
+    hasUnsavedEdits: () => state.current.dirty || !!state.current.tweakPreview,
     onConflict: () => setVersionConflict(true),
     toast: pushToast,
     notify,
@@ -267,7 +269,7 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
   // reaches the database once the user accepts (acceptTweak).
   const runTweak = async () => {
     const instruction = tweak.trim()
-    if (!instruction || tweaking || saving) return
+    if (ro || !instruction || tweaking || saving) return
     setLastInstruction(instruction)
     setTweaking(true)
     try {
@@ -312,7 +314,7 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
 
   // returns true once saved; a failure keeps the editor open with Retry
   const saveEdit = async () => {
-    if (saving) return false
+    if (saving || ro) return false
     return save.run(writeDraft) // writeDraft marks the save busy itself
   }
 
@@ -539,7 +541,8 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
                         <textarea
                           id="doc-studio-md"
                           value={draft}
-                          onChange={(e) => setDraft(e.target.value)}
+                          readOnly={ro}
+                          onChange={(e) => !ro && setDraft(e.target.value)}
                           spellCheck
                           autoFocus
                           className="min-h-[50vh] flex-1 resize-none bg-transparent p-4 font-mono text-body"
@@ -561,12 +564,16 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
                   </div>
                 ) : (
                   // default: WYSIWYG rich-text editor (click-and-type), toolbar over the page
-                  <RichTextEditor markdown={draft} onChange={setDraft} />
+                  // the lock: the rich editor has no read-only mode of its own, so its subtree is inert (unfocusable, unclickable, no shortcuts)
+                  <div {...inertAttr(ro)} aria-readonly={ro || undefined} className="contents">
+                    <RichTextEditor markdown={draft} onChange={setDraft} />
+                  </div>
                 )}
                 <div className="shrink-0 flex flex-wrap items-center gap-2 justify-between border-t border-border bg-raised px-3 py-2">
                   <button
                     type="button"
                     onClick={() => setRawMode((r) => !r)}
+                    disabled={ro}
                     className="min-h-8 max-md:min-h-11 flex items-center gap-1.5 rounded-control px-2.5 text-label font-medium text-muted hover:text-fg hover:bg-surface-3"
                     title={t('docStudio.toggleRawHint')}
                   >
@@ -580,7 +587,7 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
                     <button
                       type="button"
                       onClick={saveEdit}
-                      disabled={saving}
+                      disabled={saving || ro}
                       className="min-h-9 max-md:min-h-11 px-3 rounded-control text-body font-semibold bg-action text-on-action hover:opacity-90 disabled:bg-disabled disabled:text-disabled-text"
                     >
                       {saving ? t('common.saving') : t('docStudio.save')}
@@ -639,6 +646,7 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
           title={t('docStudio.conflict.title')}
           body={t('versions.conflictBody')}
           onCancel={() => setVersionConflict(false)}
+          returnFocus={() => studioFocusFallback('doc')}
           actions={[{ id: 'reload', label: t('docStudio.conflict.reload'), tone: 'primary', default: true, onClick: () => { setVersionConflict(false); void reloadHeadDoc() } }]}
         />
       )}

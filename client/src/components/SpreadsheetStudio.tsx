@@ -18,7 +18,7 @@ import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { sheetChartToBlock, chartValueResolver } from './studio/sheetChart.ts'
 import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
-import { ArtifactConcurrencyDialogs, artifactRequest, handledError, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
+import { ArtifactConcurrencyDialogs, artifactRequest, handledError, studioFocusFallback, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
@@ -637,6 +637,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     reloadHead: reloadHeadSheet,
     hasPendingSave: () => save.status === 'error',
     retryPendingSave: () => save.retry(),
+    hasUnsavedEdits: () => !!live.current.tweakPreview,
     onConflict: () => setVersionConflict(true),
     toast: pushToast,
     notify,
@@ -838,7 +839,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
   // `override` is a quick action's prompt (always the current sheet); the ask bar sends what was typed.
   const runTweak = async (override?: string) => {
     const instruction = (override ?? tweak).trim()
-    if (!instruction || tweaking || saving) return
+    if (ro || !instruction || tweaking || saving) return
     const whole = override === undefined && tweakWhole
     setLastInstruction(instruction)
     setLastWhole(whole)
@@ -1255,6 +1256,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
           title={t('sheetStudio.conflict.title')}
           body={t('versions.conflictBody')}
           onCancel={() => setVersionConflict(false)}
+          returnFocus={() => studioFocusFallback('sheet')}
           actions={[{ id: 'reload', label: t('sheetStudio.conflict.reload'), tone: 'primary', default: true, onClick: () => { setVersionConflict(false); void reloadHeadSheet() } }]}
         />
       )}
