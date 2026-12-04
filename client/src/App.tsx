@@ -38,6 +38,13 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang })
   const [voiceOpen, setVoiceOpen] = useState(false)
 
+  // Smart routing (D10): a NEW chat starts on Auto while the org has routing on; an explicit pick then sticks for that chat, and
+  // an opened chat keeps the model it stored (useSessions → onSessionModel).
+  useEffect(() => {
+    if (cfg.routing.available && s.currentId == null && !s.loadingSession && s.missingId == null) cfg.setModel('auto')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg.routing.available, s.currentId, s.loadingSession])
+
   useEffect(() => {
     s.boot(cfg.loadCatalog)
     // eslint-disable-next-line react-hooks/exhaustive-deps

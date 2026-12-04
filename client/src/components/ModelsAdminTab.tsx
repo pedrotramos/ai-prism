@@ -8,6 +8,7 @@ import type { RateSuggestion } from '../lib/listRates.ts'
 import { priceSourceOf } from '../lib/dsSettings.ts'
 import { Field, SaveStatus, Switch, inputCls } from './SettingsControls.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
+import ModelRoutingSection from './ModelRoutingSection.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -406,6 +407,8 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
           {error}
         </p>
       )}
+
+      {endpoints && <ModelRoutingSection open={open} endpoints={endpoints} onChanged={onModelsChanged} />}
 
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" aria-expanded={addOpen} onClick={() => setAddOpen((o) => !o)} className={inkBtn}>

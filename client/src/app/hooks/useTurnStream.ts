@@ -4,6 +4,7 @@ import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
 import { reasoningEffortFor } from '../../lib/reasoningEffort.ts'
+import { resolveChatModel, routeEventPatch } from '../../lib/modelRouting.ts'
 import type { useT } from '../../lib/i18n.tsx'
 import type { ToastsState } from '../Toasts.tsx'
 import { withNewSession } from './useSessions.ts'
@@ -22,6 +23,7 @@ type TurnEvent =
   | { type: 'meta'; sessionId: Id; isNew?: boolean; title?: string }
   | { type: 'token'; value: string }
   | { type: 'usage'; usage: { prompt_tokens: number; completion_tokens: number } }
+  | { type: 'model_route'; model: string; tier: string; reasoning?: string | null }
   | { type: 'deck_stream_start'; title?: string; total?: number }
   | { type: 'deck_slide'; index: number; html: string }
   | { type: 'reasoning'; value: string }
@@ -147,6 +149,11 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'usage':
         setTarget({ prompt_tokens: ev.usage.prompt_tokens, completion_tokens: ev.usage.completion_tokens })
+        break
+      case 'model_route':
+        // smart routing (Auto): the router's pick, before the first token. The model chip reads "Auto → model · level" while
+        // the answer streams; the reload after the turn brings the full record (with the router cost) for the owner.
+        setTarget(routeEventPatch(ev))
         break
       case 'deck_stream_start':
         // pure-HTML deck engine: the model started writing a deck. Open the
@@ -369,7 +376,9 @@ interface UseTurnStreamArgs {
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
   const { currentId, streaming, setStreaming, setMessages, messagesRef, stickToBottomRef, setCurrentId, setSessions, loadSessions, systemPrompt, enabledTools, setInput, setFiles } = s
-  const { model, imageModel, responseLang, notify } = cfg
+  const { imageModel, responseLang, notify } = cfg
+  // 'auto' is sent only while routing is available; otherwise the catalog default (the admin may turn it off under an open chat)
+  const model = resolveChatModel(cfg.model, cfg.routing, cfg.models)
   const { setDeckStudioId, setStreamingDeck } = studios
   // `reasoning_effort` is a getter on purpose: the send/regenerate/continue callbacks are memoized on
   // other deps, and the effort lives in a store, so it must be read when the body is serialized.
