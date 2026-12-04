@@ -31,6 +31,8 @@ import type { createArtifactStage } from './artifactPersist.ts'
 import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from './db.ts'
 import { canonicalRowId } from './lib/rowId.ts'
 import type { TurnLeases } from './turnLeases.ts'
+import { refusalToolText } from './artifactRefusal.ts'
+import type { RefusedEdit } from './artifactRefusal.ts'
 
 export const ARTIFACT_TOOL_KIND = 'artifact'
 // the usage_ledger kind of the model calls an artifact tool makes
@@ -65,6 +67,8 @@ interface ToolCtx {
   toolCallId?: unknown
   /** the turn's lease registry (server/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
   leases?: TurnLeases
+  /** the chat this turn belongs to: an artifact of another chat is refused (other_chat) */
+  sessionId?: string
 }
 interface Made {
   block: Record<string, unknown>
@@ -282,6 +286,8 @@ class NotFound extends Error {
     this.status = 404
   }
 }
+// the row was there when the lease was taken and is gone when it is read: the same refusal as any other `gone`
+const gone = (ctx: ToolCtx, kind: ArtifactKind, id: string) => refuseEdit(ctx, { kind, id, reason: 'gone' })
 
 // (canonicalRowId lives in lib/rowId.ts: blocks.ts reads the same canonical form for the `of` of a text fence)
 export { canonicalRowId }
@@ -293,15 +299,33 @@ function rowId(raw: unknown, what: string): string {
 }
 
 /**
- * The lease of the artifact a tool revises, taken for the turn BEFORE the source is read or anything is spent. Busy = another edit holds it (the AI edit of the
- * studio, another turn, the visual review): a tool error, nothing changed. Not writable by the caller / gone = no lease: the revision is still staged
- * (`of` set) and the commit gives the caller a copy instead of touching a row that is not hers.
+ * An update_* that cannot land is REFUSED, before the model is called and before anything is staged (ruling on PR #248, R1): the refusal is recorded in the
+ * turn's registry (it emits `artifact_edit_refused` and later gets its notice) and the tool answers the model with what happened and what not to do. A tool
+ * never stages a block for an artifact it could not hold: there is no copy to fall back to.
+ */
+function refuseEdit(ctx: ToolCtx, r: RefusedEdit): Error {
+  ctx.leases?.refuse(r)
+  return Object.assign(new Error(refusalToolText(r)), { status: r.reason === 'gone' ? 404 : 409 })
+}
+
+/**
+ * The lease of the artifact a tool revises, taken for the turn BEFORE the source is read or anything is spent. Refused when another edit holds it (the studio's
+ * AI edit, another turn, the visual review: busy, with the phase and the time left), and when the caller cannot write it or it is not there (the claim is null:
+ * read_only, gone, other_chat, told apart by reading the row under her RLS).
  */
 async function holdForRevision(ctx: ToolCtx, kind: ArtifactKind, id: string): Promise<void> {
-  const got = await ctx.leases?.acquire(kind, id)
-  if (got && 'busy' in got) {
-    throw new Error(`${kind} ${id} is being edited right now (${got.phase}); try again in a moment. Nothing was changed.`)
-  }
+  if (!ctx.leases) return
+  const got = await ctx.leases.acquire(kind, id)
+  // busy: the phase and the time left are the lease's; the title (for the notice) is read under the caller's RLS, she may read what she may write
+  if (got && 'busy' in got) throw refuseEdit(ctx, { kind, id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases.classify(kind, id)).title })
+  if (!got) throw refuseEdit(ctx, await ctx.leases.classify(kind, id))
+}
+
+/** The source this tool revises must be a row of THIS chat. A lease taken on one that is not is given back at once: the turn has no business holding it. */
+async function requireSameChat(ctx: ToolCtx, kind: ArtifactKind, id: string, source: { sessionId?: unknown; title?: unknown }): Promise<void> {
+  if (ctx.sessionId == null || String(source.sessionId ?? '') === String(ctx.sessionId)) return
+  await ctx.leases?.release(kind, id)
+  throw refuseEdit(ctx, { kind, id, reason: 'other_chat', title: typeof source.title === 'string' ? source.title : undefined })
 }
 
 function abortError(signal?: AbortSignal): unknown {
@@ -360,7 +384,8 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
   const id = rowId(args.deck_id, 'deck')
   await holdForRevision(ctx, 'deck', id)
   const source = await deps.getDeck(ctx.email, token, id)
-  if (!source) throw new NotFound('deck', id)
+  if (!source) throw gone(ctx, 'deck', id)
+  await requireSameChat(ctx, 'deck', id, source)
   const base: string[] = (source.slides || []).map(slideHtml)
   if (!base.length || base.some((h) => !h)) throw new Error(`deck ${id} is in an old format that cannot be revised; create a new deck`)
   const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : source.title
@@ -419,7 +444,8 @@ async function updateSpreadsheet(token: string | null | undefined, args: ToolArg
   const id = rowId(args.spreadsheet_id, 'spreadsheet')
   await holdForRevision(ctx, 'spreadsheet', id)
   const source = await deps.getSpreadsheet(ctx.email, token, id)
-  if (!source) throw new NotFound('spreadsheet', id)
+  if (!source) throw gone(ctx, 'spreadsheet', id)
+  await requireSameChat(ctx, 'spreadsheet', id, source)
   const incoming = Array.isArray(args.sheets) ? args.sheets.filter((s) => s && typeof s === 'object') : []
   const title = typeof args.title === 'string' && args.title.trim() ? args.title : source.title
   if (!incoming.length && title === source.title && !Array.isArray(args.instructions)) {
@@ -458,7 +484,8 @@ async function updateDocument(token: string | null | undefined, args: ToolArgs, 
   const id = rowId(args.document_id, 'document')
   await holdForRevision(ctx, 'document', id)
   const source = await deps.getDocument(ctx.email, token, id)
-  if (!source) throw new NotFound('document', id)
+  if (!source) throw gone(ctx, 'document', id)
+  await requireSameChat(ctx, 'document', id, source)
   const title = typeof args.title === 'string' && args.title.trim() ? args.title : source.title
   const doc = sanitizeDocument({ title, markdown: args.markdown })
   if (!doc) throw new Error('update_document needs the full revised markdown')

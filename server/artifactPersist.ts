@@ -188,14 +188,17 @@ function suppressDeckOutlines(text: string): string {
   return text.replace(OUTLINE_TYPE_RE, '"type":"deck-outline-suppressed"')
 }
 
-const fenceOf = (block: StagedBlock) => '```prism-block\n' + JSON.stringify(block) + '\n```'
+// `staged: true` marks a block the SERVER wrote (a tool made it): the fence pass never confuses it with a model-written fence of a refused kind (server/artifactRefusal.ts)
+const fenceOf = (block: StagedBlock) => '```prism-block\n' + JSON.stringify({ ...block, staged: true }) + '\n```'
 
 /**
  * Writes the staged artifacts of a turn into its answer (see the header). An
  * empty or missing stage returns `answer` itself, so a turn without artifact
  * tools is byte-for-byte unchanged.
  */
-export function applyStagedArtifacts(answer: string, stage?: { entries?: () => StagedEntry[] } | null): string {
+export function applyStagedArtifacts(rawAnswer: string, stage?: { entries?: () => StagedEntry[] } | null): string {
+  // `staged` is the server's own mark: a model that writes it in its text must not make its fence look tool-made (the fence pass spares those)
+  const answer = typeof rawAnswer === 'string' ? rawAnswer.replace(/"staged"\s*:\s*true/g, '"staged":false') : rawAnswer
   const entries = stage?.entries?.() || []
   if (!entries.length) return answer
   let text = String(answer ?? '')

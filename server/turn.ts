@@ -68,6 +68,7 @@ import { makeSlideStreamScanner } from './deckHtmlStream.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { createTurnLeases } from './turnLeases.ts'
+import { applyEditRefusals } from './artifactRefusal.ts'
 import { knownArtifacts } from './artifactTools.ts'
 import { getMcpCatalog, getHiddenMcpNames } from './externalMcp.ts'
 import { prepareCompactedReplay, compactionContext, compactConversation } from './compaction.ts'
@@ -704,7 +705,7 @@ async function runAssistantTurn({
   const artifacts = createArtifactStage()
   // the artifact leases this turn holds while it revises an artifact (versioning-v2): one per (turn, artifact), taken by the update_* tools before any
   // spend, handed to the commit, given back in finishTurn's `finally`. The stream carries artifact_phase for each.
-  const leases = createTurnLeases({ email: req.email, token: req.token, send })
+  const leases = createTurnLeases({ email: req.email, token: req.token, send, sessionId })
 
   // Pure-HTML deck streaming (task #25): as the model writes the deck-html
   // block, surface each slide the instant it closes so the Studio builds live
@@ -1663,17 +1664,6 @@ function routeOf(req: Loose): string {
   return path ? `${req.method} ${path}` : 'headless'
 }
 
-// A deck / spreadsheet / document block that names `of` revises that artifact (same id, vN+1), which needs the artifact's lease: the one the update_* tool
-// took, or one taken here for a text fence. An artifact that is busy, not the caller's to write, or gone is not revised: the block becomes a new artifact.
-async function holdRevisedArtifacts(blocks: Loose[], leases: Loose) {
-  for (const b of blocks) {
-    const of = b?.of
-    if (!of) continue
-    const got = leases ? await leases.acquire(of.kind, of.id) : null
-    if (!got || 'busy' in got) delete b.of
-  }
-}
-
 /**
  * The turn's routing record (persisted as chat_messages.model_route) and its telemetry event, for an answer the router has already
  * given: an applied turn decided earlier; a shadow turn decides here what it WOULD have done. Pure of waiting: the caller passes the
@@ -1772,6 +1762,11 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
     today: turnDeps.now(),
   }
   let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx)
+  // A block that names an existing artifact (`of`) lands on it as vN+1 or lands NOWHERE (item 19, ruling on PR #248): a fence naming a refused artifact, or a
+  // same-kind fence the model wrote inline after its update_* was refused, is dropped here (never converted into a new artifact), and the refusal is announced.
+  const edits = await applyEditRefusals(finalContent, blocks, result.leases ?? null)
+  finalContent = edits.content
+  blocks = edits.blocks
   // citations: the model's [[S1]] markers become {{cite:n}} against this turn's registry (unknown ids dropped, forged canonical
   // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
   let sources: Loose[] = []
@@ -1789,7 +1784,6 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   } catch {
     // never let telemetry fail the turn
   }
-  await holdRevisedArtifacts(blocks, result.leases)
   finalContent = applyTruncationNotice(truncated, finalContent, send, lang)
   finalContent = applyStoppedEarlyNotice(stoppedEarly, finalContent, send, lang)
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
@@ -1819,6 +1813,9 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
           blocks,
           toolTrace,
           leases: result.leases,
+          // the edits this turn already refused (a tool, a dropped fence) get their notice in the committed message; `lang` is the notice's language
+          refused: result.leases?.refusals() ?? [],
+          lang,
           message: {
             content: finalContent,
             reasoning,
@@ -1857,6 +1854,11 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   if (!written.committed) return dropImageFiles(), nothing
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
+  // an edit the COMMIT had to refuse (the lease moved on after the check) is announced like any other, before `blocks`; the registry sends each artifact once
+  for (const r of assistantMsg.refused ?? []) result.leases?.refuse(r)
+  // the commit's final write cleared each revised artifact's lease: the renewals stop (releaseAll in finishTurn's finally stays the safety net)
+  for (const v of assistantMsg.versions ?? []) if (v.source === 'chat_edit') result.leases?.settle(v.kind, v.id)
+  finalContent = assistantMsg.content // as stored: the refusal notices included
   if (routing && !routeSettled) recordRouteLater(routing, ctx, assistantMsg.id)
   blocks = assistantMsg.blocks
   // the turn's usage rows, with the answer they paid for (usage.js bufferTurnUsage);
@@ -1864,7 +1866,7 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   // must never fail a turn)
   flushTurnUsage(req.usageScope)
 
-  if (blocks.length || sources.length) send({ type: 'blocks', ...blocksEvent, blocks, ...(sources.length ? { sources } : {}), content: finalContent })
+  if (blocks.length || sources.length || assistantMsg.refused?.length) send({ type: 'blocks', ...blocksEvent, blocks, ...(sources.length ? { sources } : {}), content: finalContent })
   // each artifact the answer made or revised is a version now (the stream's own record of it; the client updates its card and any open studio)
   for (const v of assistantMsg.versions ?? []) send({ type: 'artifact_version', artifactKind: v.kind, artifactId: v.id, versionNo: v.versionNo, source: v.source })
   if (hadUsage) send({ type: 'usage', usage })

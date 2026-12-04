@@ -426,7 +426,7 @@ test('review fix: create_deck again with the same title and changed slides repla
 })
 
 test('review fix: update_deck with the same index twice generates that slide once (the later brief)', async () => {
-  const source = { id: '9', title: 'Old', slides: ['<section>A</section>', '<section>B</section>'], format: 'html' }
+  const source = { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>', '<section>B</section>'], format: 'html' }
   const { deps, calls } = fakeDeps({ getDeck: async () => source })
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'X' }, { index: 0, headline: 'Y' }] }, ctx, deps)
@@ -442,7 +442,7 @@ test('QA r1: numeric aliases of one update source ("7", "007", 7) stage ONE arti
   const { deps } = fakeDeps({
     getDocument: async (email: unknown, token: unknown, id: unknown) => {
       seen.push(id)
-      return { id: '7', title: 'Doc', markdown: '# Original' }
+      return { id: '7', sessionId: '1', title: 'Doc', markdown: '# Original' }
     },
   })
   const { ctx } = ctxFor()
@@ -463,7 +463,7 @@ test('QA r1: canonical ids also for decks and spreadsheets; out-of-range ids nev
     getSpreadsheet: async (e: unknown, t: unknown, id: unknown) => (seen.sheet.push(id), null),
   })
   const { ctx } = ctxFor()
-  await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '00042', title: 'x' }, ctx, deps), /deck 42 not found/)
+  await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '00042', title: 'x' }, ctx, deps), /deck 42 was not changed: it was not found/)
   await assert.rejects(invokeArtifactTool('tok', resolverFor('update_spreadsheet'), { spreadsheet_id: ' 0043 ', title: 'x' }, ctx, deps), /not found/)
   // past BIGINT (2^63-1): not a row id, refused before any read
   await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9223372036854775808', title: 'x' }, ctx, deps), /not found/)

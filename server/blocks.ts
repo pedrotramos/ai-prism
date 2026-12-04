@@ -1888,6 +1888,8 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
     // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
     const of = ofOf(resolved, parsed)
     if (of) resolved.of = of
+    // a block a tool staged (applyStagedArtifacts): the fence pass leaves it alone. Server-only like `of`: commitTurnAnswer strips it.
+    if (parsed?.staged === true && OF_KIND[resolved?.type as string]) resolved.staged = true
     // past the cap a VALID block is left out and counted, so the turn can say so
     // (a malformed one above never counts: it was never going to render)
     if (blocks.length >= MAX_BLOCKS) {

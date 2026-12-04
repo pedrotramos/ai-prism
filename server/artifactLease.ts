@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto'
 import { artifactReadSql, artifactWriteSql } from './artifactAccess.ts'
 import { withTx } from './db/pool.ts'
+import { logger } from './log.ts'
 import type { DbClient, Ident } from './db/pool.ts'
 import { ARTIFACT_LEASE_SECONDS } from '../shared/artifactVersions.ts'
 import type { ArtifactPhase, VersionSource, VersionedKind } from '../shared/artifactVersions.ts'
@@ -168,20 +169,30 @@ export async function readArtifactBusy(email: string, token: Ident, kind: Versio
 export const LEASE_RENEW_MS = 30_000
 
 /**
- * Keeps `lease` alive while its holder works (a preview tweak, a turn): renews it every `everyMs`, and stops by itself the moment the lease is lost (another
- * holder took it, the row is gone, the caller lost access) or a renewal throws: nothing is written after a loss, so there is nothing to keep. Returns the
- * `stop` function: the holder calls it before it gives the lease back (idempotent). The timer never keeps the process alive.
+ * Keeps `lease` alive while its holder works (a preview tweak, a turn): renews it every `everyMs`, and stops by itself ONLY when a renewal answers a definitive
+ * "lost" (another holder took it, the row is gone, the caller lost access): nothing is written after a loss, so there is nothing to keep. A renewal that
+ * THROWS (a pool reset, a token rotation) is not a loss: it is reported and tried again on the next tick, because a long generation (40 slides can outlast
+ * the 120 s lease) that let its lease lapse on one transient error would see its expensive edit refused at the commit (design-versioning.md §12 delta i).
+ * Returns the `stop` function: the holder calls it before it gives the lease back (idempotent). The timer never keeps the process alive.
  */
-export function keepLease(lease: ArtifactLease, { everyMs = LEASE_RENEW_MS, seconds = ARTIFACT_LEASE_SECONDS }: { everyMs?: number; seconds?: number } = {}): () => void {
+export function keepLease(
+  lease: ArtifactLease,
+  {
+    everyMs = LEASE_RENEW_MS,
+    seconds = ARTIFACT_LEASE_SECONDS,
+    renew = (l: ArtifactLease) => renewArtifactLease(l, seconds),
+    onError = (e: unknown) => logger.warn('artifact lease renewal failed; retrying on the next tick', { err: e }),
+  }: { everyMs?: number; seconds?: number; renew?: (lease: ArtifactLease) => Promise<boolean>; onError?: (e: unknown) => void } = {}
+): () => void {
   let stopped = false
   let busy = false
   const timer = setInterval(async () => {
     if (stopped || busy) return
     busy = true
     try {
-      if (!(await renewArtifactLease(lease, seconds))) stop()
-    } catch {
-      stop()
+      if (!(await renew(lease))) stop() // a definitive false: the lease is lost
+    } catch (e) {
+      onError(e) // not a loss: the lease may still be ours; the next tick tries again
     } finally {
       busy = false
     }

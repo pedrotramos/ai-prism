@@ -17,9 +17,11 @@
 // saved as it is now / not resurrected.
 //
 // A 409 <kind>_busy (versioning-v2: another edit holds the artifact; the server says for how long, `retryAfterMs`) is a failed write like any other: the
-// studio keeps the edits as typed and shows Couldn't save · Retry. The queue additionally retries ONCE, by itself, after the delay the server named (0.5-30 s,
-// 2 s when it named none). Only a busy refusal does this, and only once per failure chain: a retry that is refused busy again waits for the user, so a
+// studio keeps the edits as typed and shows Couldn't save · Retry. The queue additionally retries ONCE, by itself, after the delay the server named (0.5 s up to the
+// lease TTL of 120 s, 2 s when it named none). Only a busy refusal does this, and only once per failure chain: a retry that is refused busy again waits for the user, so a
 // long review can never turn into a request loop. A newer write (it already carries the latest edits) or reset() cancels the pending retry.
+import { ARTIFACT_LEASE_SECONDS } from '../../../../shared/artifactVersions.ts'
+
 export interface SaveState {
   status: 'idle' | 'saving' | 'saved' | 'error'
   error: string | null
@@ -34,7 +36,8 @@ const realSchedule: Scheduler = (fn, ms) => {
   return { cancel: () => clearTimeout(t) }
 }
 const BUSY_RETRY_MIN_MS = 500
-const BUSY_RETRY_MAX_MS = 30_000
+// a held lease never reports more than its TTL: the server's own bound, not a second literal (the old 30 s cap retried before a 90 s lease could lapse)
+const BUSY_RETRY_MAX_MS = ARTIFACT_LEASE_SECONDS * 1000
 const BUSY_RETRY_DEFAULT_MS = 2000
 
 const busyDelay = (e: unknown): number | null => {

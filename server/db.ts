@@ -2243,14 +2243,16 @@ export async function createSpreadsheet(userEmail: Ident, userToken: Ident, sess
 
 export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.spec, d.revision, d.updated_by, ${readOnlyOf('d', 'spreadsheet')} AS read_only, ${liveSharedOf('d', 'spreadsheet')} AS live_shared
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.spec, d.revision, d.updated_by, ${readOnlyOf('d', 'spreadsheet')} AS read_only, ${liveSharedOf('d', 'spreadsheet')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
          FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'spreadsheet')}`, [
       sheetId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
+    // sessionId (the chat of the artifact) only when the caller can read that chat, as for decks: the update_* tools refuse an artifact of another chat
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
@@ -2326,14 +2328,15 @@ export async function createDocument(userEmail: Ident, userToken: Ident, session
 
 export async function getDocument(userEmail: Ident, userToken: Ident, docId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.revision, d.updated_by, ${readOnlyOf('d', 'document')} AS read_only, ${liveSharedOf('d', 'document')} AS live_shared
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.markdown, d.revision, d.updated_by, ${readOnlyOf('d', 'document')} AS read_only, ${liveSharedOf('d', 'document')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
          FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'document')}`, [
       docId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
