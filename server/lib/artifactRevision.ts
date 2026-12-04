@@ -3,6 +3,8 @@
 // (`If-Match` or body `baseRevision`); a stale base is 409 <kind>_conflict with the current
 // artifact; a second simultaneous AI edit is 409 <kind>_busy before any model spend.
 import { logger } from '../log.ts'
+import { busyBody } from './artifactBusy.ts'
+import type { BusyInfo } from './artifactBusy.ts'
 
 export { readBaseRevision, refuseMissingBase } from './deckRevision.ts'
 import { readBaseRevision } from './deckRevision.ts'
@@ -13,15 +15,9 @@ interface ResLike {
 type BaseRevision = ReturnType<typeof readBaseRevision>
 export type ArtifactKind = 'spreadsheet' | 'document'
 
-const MESSAGES: Record<ArtifactKind, { conflict: string; busy: string }> = {
-  spreadsheet: {
-    conflict: 'esta planilha foi alterada em outra aba ou por outra sessão',
-    busy: 'outra edição com IA está em andamento nesta planilha; tente de novo em instantes',
-  },
-  document: {
-    conflict: 'este documento foi alterado em outra aba ou por outra sessão',
-    busy: 'outra edição com IA está em andamento neste documento; tente de novo em instantes',
-  },
+const MESSAGES: Record<ArtifactKind, { conflict: string }> = {
+  spreadsheet: { conflict: 'esta planilha foi alterada em outra aba ou por outra sessão' },
+  document: { conflict: 'este documento foi alterado em outra aba ou por outra sessão' },
 }
 
 export const conflictCode = (kind: ArtifactKind) => `${kind}_conflict`
@@ -45,7 +41,7 @@ export function sendConflict(res: ResLike, kind: ArtifactKind, current: { revisi
   res.status(409).json({ error: conflictCode(kind), code: conflictCode(kind), message: MESSAGES[kind].conflict, revision: current.revision, [kind]: current })
 }
 
-/** Sends 409 <kind>_busy: another AI edit holds the artifact. Sent BEFORE any model call; no content. */
-export function sendBusy(res: ResLike, kind: ArtifactKind): void {
-  res.status(409).json({ error: busyCode(kind), code: busyCode(kind), message: MESSAGES[kind].busy })
+/** Sends 409 <kind>_busy {phase, retryAfterMs}: another edit holds the artifact. Sent BEFORE any model call; no content. */
+export function sendBusy(res: ResLike, kind: ArtifactKind, info?: Partial<BusyInfo> | null): void {
+  res.status(409).json(busyBody(kind, info))
 }

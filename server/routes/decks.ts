@@ -1,6 +1,9 @@
 import { authed } from './authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak } from '../db.ts'
+import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak, artifactBusy } from '../db.ts'
+import { keepLease } from '../artifactLease.ts'
+import { isLeaseBusy } from '../lib/artifactBusy.ts'
+import { readStudioWrite } from '../lib/studioWrite.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
 import { cleanStoredSlides } from '../sanitizeDsHtml.ts'
@@ -100,7 +103,7 @@ async function conflictAfterTweak(res: Response, req: Request, base: number | nu
   if (base != null && now.revision !== base) return sendDeckConflict(res, now)
   // same revision, yet the write matched nothing: the lease was no longer ours (it lapsed during a
   // slow model call and a successor holds the deck). Nothing of the deck is sent.
-  if (fenced) return sendDeckBusy(res)
+  if (fenced) return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
   return res.status(404).json({ error: 'deck não encontrado' })
 }
 
@@ -187,10 +190,16 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           notesBySlide[i] ? { html, notes: notesBySlide[i] } : html
         )
         const meta = { format: 'html', audience: sanitized.audience, author: sanitized.author }
-        const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, finalSlides, meta, rev.base as null)
+        // autosave (no `commit`) changes the head and writes no version; Save / Accept (`commit: true`) writes vN+1 (versioning-v2)
+        const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, finalSlides, meta, rev.base as null, null as null, readStudioWrite(body))
         if (!saved) {
-          // no row matched: the deck moved on since the client read it (or vanished)
+          // no row matched: the deck moved on since the client read it, an AI edit holds it (409 deck_busy), or it vanished
           const now = await realGetDeck(authed(req).email, authed(req).token, (req.params.id as string))
+          if (now && rev.base != null && now.revision !== rev.base) return sendDeckConflict(res, now)
+          if (now) {
+            const busy = await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null)
+            if (busy) return sendDeckBusy(res, busy)
+          }
           if (now && rev.base != null) return sendDeckConflict(res, now)
           // the deck is gone (retention sweep, deleted chat) or never was the caller's: a save
           // that matched no row is a 404 with or without a base revision (N7-15)
@@ -207,13 +216,15 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       return res.status(410).json({ error: 'este deck está num formato antigo que não é mais editável — gere um novo deck' })
     } catch (e) {
       if (isAccessLost(e)) return sendAccessLost(res, 'PATCH /api/decks/:id')
+      // the database's own lock (55006): a lease was taken between the check and the write; the same 409 deck_busy, never a 500
+      if (isLeaseBusy(e)) return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     }
   })
 
   app.post('/api/decks/:id/tweak', auth, async (req, res) => {
     // the AI-edit lease this request holds (N6), until its write clears it or the finally gives it back
-    let held: { claim: unknown; revision?: number | null } | null = null
+    let held: { claim: unknown; revision?: number | null; stop?: () => void } | null = null
     // ...and it is given back BEFORE any answer that did not write goes out, so a client that retries
     // the moment it sees an error never meets its own stale lease
     const sendJson = res.json.bind(res)
@@ -221,6 +232,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       if (!held) return sendJson(body)
       const lease = held
       held = null
+      lease.stop?.() // the renewal ends before the lease is given back
       releaseLease(req, lease.claim).finally(() => sendJson(body))
       return res
     }
@@ -254,18 +266,18 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           ? { path: sel.path.slice(0, 80), label: String(sel.label || '').slice(0, 120), text: String(sel.text || '').slice(0, 400) }
           : null
 
-      // A write that will happen takes the deck's lease BEFORE the model is called, so a second
-      // simultaneous edit from the same base is refused here, spending nothing. (A preview writes
-      // nothing and needs no lease; it only had to agree with the base above.)
-      if (!preview) {
+      // The edit takes the deck's lease BEFORE the model is called, preview or not (versioning-v2): a second simultaneous edit from the same base,
+      // a manual save from another tab and the chat's own update_deck are refused here, spending nothing, while the model (and the visual review)
+      // work. The holder renews it every 30 s; it is given back on every way out (res.json below, or the finally).
+      {
         const got = await claimDeckTweak(authed(req).email, authed(req).token, (req.params.id as string), rev.base as null)
         if (!got) {
           const now = await realGetDeck(authed(req).email, authed(req).token, (req.params.id as string))
           if (!now) return res.status(404).json({ error: 'deck não encontrado' })
           if (rev.base != null && now.revision !== rev.base) return sendDeckConflict(res, now)
-          return sendDeckBusy(res)
+          return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
         }
-        held = got
+        held = { ...got, stop: keepLease({ email: String(authed(req).email), token: authed(req).token, kind: 'deck', id: String(req.params.id), claim: got.claim, revision: got.revision }) }
       }
       // the final write must still find the revision the lease was taken at (a save in between wins)
       const writeBase = held ? held.revision : rev.base
@@ -359,6 +371,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           if (!preview) {
             const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author }, writeBase as null, (held?.claim ?? null) as null)
             if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
+            held.stop?.()
             held = null // the write cleared the lease
             updated.revision = saved.revision
           }
@@ -377,6 +390,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         if (!preview) {
           const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author }, writeBase as null, (held?.claim ?? null) as null)
           if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
+          held.stop?.()
           held = null // the write cleared the lease
           updated.revision = saved.revision
         }
@@ -388,10 +402,14 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
       return res.status(410).json({ error: 'este deck está num formato antigo que não é mais editável — gere um novo deck' })
     } catch (e) {
       if (isAccessLost(e)) return sendAccessLost(res, 'POST /api/decks/:id/tweak')
+      if (isLeaseBusy(e)) return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     } finally {
       // a way out that sent no answer through res.json (the response already ended): still give the lease back
-      if (held) await releaseLease(req, held.claim)
+      if (held) {
+        held.stop?.()
+        await releaseLease(req, held.claim)
+      }
     }
   })
 

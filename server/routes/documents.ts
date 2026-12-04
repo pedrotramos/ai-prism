@@ -13,6 +13,9 @@ import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
 import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendBusy, sendConflict, warnMissingBase } from '../lib/artifactRevision.ts'
 import { logger } from '../log.ts'
+import { keepLease } from '../artifactLease.ts'
+import { isLeaseBusy } from '../lib/artifactBusy.ts'
+import { readStudioWrite } from '../lib/studioWrite.ts'
 
 interface DocumentRouteDeps {
   auth?: RequestHandler
@@ -22,6 +25,7 @@ interface DocumentRouteDeps {
   updateDocument?: typeof db.updateDocument
   claimDocumentTweak?: typeof db.claimDocumentTweak
   releaseDocumentTweak?: typeof db.releaseDocumentTweak
+  artifactBusy?: typeof db.artifactBusy
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
@@ -34,6 +38,7 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
     updateDocument = db.updateDocument,
     claimDocumentTweak = db.claimDocumentTweak,
     releaseDocumentTweak = db.releaseDocumentTweak,
+    artifactBusy = db.artifactBusy,
   } = deps
   // ---- documents (prose sibling of decks/spreadsheets) ----
   app.get('/api/documents/:id', auth, async (req, res) => {
@@ -53,6 +58,9 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
     const now = await getDocument(authed(req).email, authed(req).token, (req.params.id as string))
     if (!now) return res.status(404).json({ error: 'documento não encontrado' })
     if (base != null && now.revision !== base) return sendConflict(res, 'document', now)
+    // another edit holds it (an AI edit, the chat's own turn): 409 document_busy {phase, retryAfterMs}, the lease read under the caller's RLS
+    const busy = await artifactBusy(authed(req).email, authed(req).token, 'document', (req.params.id as string)).catch(() => null)
+    if (busy) return sendBusy(res, 'document', busy)
     if (fenced) return sendBusy(res, 'document') // the lease lapsed during a slow model call and a successor holds it
     return res.status(404).json({ error: 'documento não encontrado' })
   }
@@ -79,10 +87,12 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       if (rev.base == null) warnMissingBase('document', 'PATCH /api/documents/:id')
       const sanitized = sanitizeDocument({ type: 'document', title: req.body?.title, markdown: req.body?.markdown })
       if (!sanitized) return res.status(400).json({ error: 'documento inválido' })
-      const saved = await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown, rev.base as null)
+      const saved = await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown, rev.base as null, null as null, readStudioWrite(req.body))
       if (!saved) return afterLostWrite(req, res, rev.base)
       res.json({ document: { id: String((req.params.id as string)), title: sanitized.title, markdown: sanitized.markdown, revision: saved.revision } })
     } catch (e) {
+      // the database's own lock (55006): a lease was taken between the check and the write: the same 409 document_busy, never a 500
+      if (isLeaseBusy(e)) return sendBusy(res, 'document', await artifactBusy(authed(req).email, authed(req).token, 'document', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     }
   })
@@ -93,12 +103,13 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
   const DOC_TWEAK_MAX_TOKENS = 32768
   app.post('/api/documents/:id/tweak', auth, async (req, res) => {
     // the AI-edit lease this request holds (SH4); see POST /api/spreadsheets/:id/tweak
-    let held: { claim: string; revision: number } | null = null
+    let held: { claim: string; revision: number; stop?: () => void } | null = null
     const sendJson = res.json.bind(res)
     res.json = (body: unknown) => {
       if (!held) return sendJson(body)
       const lease = held
       held = null
+      lease.stop?.() // the renewal ends before the lease is given back
       releaseLease(req, lease.claim).finally(() => sendJson(body))
       return res
     }
@@ -132,10 +143,12 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       // Studio can show it with Accept/Discard; the client persists on accept via PATCH. Only a plain
       // (non-preview) tweak saves here, and only that one takes the lease, BEFORE the model is called.
       const preview = req.body?.preview === true
-      if (!preview) {
+      // versioning-v2: the lease is taken in BOTH modes (a preview holds it while the model, and later the visual review, work), BEFORE the model is called;
+      // the holder renews it every 30 s and gives it back on every way out
+      {
         const got = await claimDocumentTweak(authed(req).email, authed(req).token, (req.params.id as string), rev.base as null)
         if (!got) return afterLostWrite(req, res, rev.base, true)
-        held = got
+        held = { ...got, stop: keepLease({ email: String(authed(req).email), token: authed(req).token, kind: 'document', id: String(req.params.id), claim: got.claim, revision: got.revision }) }
       }
       // the final write must still find the revision the lease was taken at (a save in between wins)
       const writeBase = held ? held.revision : rev.base
@@ -154,17 +167,22 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
       // the model call took seconds: someone may have saved, or the chat been swept, meanwhile
       let revision = doc.revision
       if (!preview) {
-        const saved = await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown, writeBase as null, (held?.claim ?? null) as null)
+        const saved = await updateDocument(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, sanitized.markdown, writeBase as null, (held?.claim ?? null))
         if (!saved) return afterLostWrite(req, res, writeBase, held != null)
+        held.stop?.()
         held = null // the write cleared the lease
         revision = saved.revision
       }
       res.json({ document: { id: String((req.params.id as string)), title: sanitized.title, markdown: sanitized.markdown, revision }, usage: docUsage, model, preview })
     } catch (e) {
+      if (isLeaseBusy(e)) return sendBusy(res, 'document', await artifactBusy(authed(req).email, authed(req).token, 'document', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     } finally {
       // a way out that sent no answer through res.json: still give the lease back
-      if (held) await releaseLease(req, held.claim)
+      if (held) {
+        held.stop?.()
+        await releaseLease(req, held.claim)
+      }
     }
   })
 

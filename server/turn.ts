@@ -67,6 +67,8 @@ import { parseSkillModes } from './ucSkills/modes.ts'
 import { makeSlideStreamScanner } from './deckHtmlStream.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
+import { createTurnLeases } from './turnLeases.ts'
+import { applyEditRefusals } from './artifactRefusal.ts'
 import { knownArtifacts } from './artifactTools.ts'
 import { getMcpCatalog, getHiddenMcpNames } from './externalMcp.ts'
 import { prepareCompactedReplay, compactionContext, compactConversation } from './compaction.ts'
@@ -701,6 +703,9 @@ async function runAssistantTurn({
   // artifacts the artifact tools made this turn: staged in memory, persisted by
   // the answer commit (server/artifactPersist.js, ADR-W2-2-c), never written here
   const artifacts = createArtifactStage()
+  // the artifact leases this turn holds while it revises an artifact (versioning-v2): one per (turn, artifact), taken by the update_* tools before any
+  // spend, handed to the commit, given back in finishTurn's `finally`. The stream carries artifact_phase for each.
+  const leases = createTurnLeases({ email: req.email, token: req.token, send, sessionId })
 
   // Pure-HTML deck streaming (task #25): as the model writes the deck-html
   // block, surface each slide the instant it closes so the Studio builds live
@@ -847,7 +852,7 @@ async function runAssistantTurn({
           // so the chip shows "8s" ticking instead of a silent spinner
           const onProgress = ({ elapsedMs }: Loose) =>
             send({ type: 'tool_progress', id: tc.id, elapsedMs })
-          const invoked = await turnDeps.invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
+          const invoked = await turnDeps.invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, leases, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
           resultText = invoked.resultText
           // SH2: the context a new Genie conversation was seeded with is shown on the tool call (the viewer's own, so author-only)
           if (typeof invoked.contextSeed === 'string' && invoked.contextSeed) traceArgs = { ...args, contextSeed: invoked.contextSeed, ...(typeof invoked.contextSeedSource === 'string' ? { contextSeedSource: invoked.contextSeedSource } : {}), ...(Number.isFinite(invoked.contextSeedChars) ? { contextSeedChars: invoked.contextSeedChars } : {}) }
@@ -892,7 +897,7 @@ async function runAssistantTurn({
     }
   }
 
-  return { answer, toolCallIds, reasoning: reasoning || null, usage, hadUsage, toolTrace, imageRefs, artifacts, truncated: finishReason === 'length', finishReason, stoppedEarly, cancelled: !!signal?.aborted, error: turnError }
+  return { answer, toolCallIds, reasoning: reasoning || null, usage, hadUsage, toolTrace, imageRefs, artifacts, leases, truncated: finishReason === 'length', finishReason, stoppedEarly, cancelled: !!signal?.aborted, error: turnError }
 }
 
 // A `finish_reason: "length"` turn hit the model's max_tokens mid-answer. For
@@ -1709,7 +1714,16 @@ function recordRouteLater(r: TurnRouting, ctx: Loose, messageId: unknown): void 
   })()
 }
 
-async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED } = {}) {
+// The lease registry is given back on EVERY way out of the turn's end (the commit, a cancel, a failure), whichever route ran it.
+async function finishTurn(ctx: Loose, result: Loose, opts: Loose = {}) {
+  try {
+    return await finishTurnBody(ctx, result, opts)
+  } finally {
+    await result?.leases?.releaseAll()
+  }
+}
+
+async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED }: Loose = {}) {
   const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, routing } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
@@ -1747,7 +1761,14 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
     evidenceText: [userEvidence ?? '', ...(toolTrace ?? []).map((t: Loose) => (typeof t?.result === 'string' ? t.result : ''))].join('\n'),
     today: turnDeps.now(),
   }
-  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx)
+  // `result.artifacts.stagedFences()`: the exact text of the fences the server injected for tool-made artifacts. It alone decides which parsed blocks are
+  // tool-made; the model's own JSON is never asked (QA r2: an escaped `staged` key defeated every in-band marker).
+  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx, result.artifacts?.stagedFences?.() ?? [])
+  // A block that names an existing artifact (`of`) lands on it as vN+1 or lands NOWHERE (item 19, ruling on PR #248): a fence naming a refused artifact, or a
+  // same-kind fence the model wrote inline after its update_* was refused, is dropped here (never converted into a new artifact), and the refusal is announced.
+  const edits = await applyEditRefusals(finalContent, blocks, result.leases ?? null)
+  finalContent = edits.content
+  blocks = edits.blocks
   // citations: the model's [[S1]] markers become {{cite:n}} against this turn's registry (unknown ids dropped, forged canonical
   // placeholders removed); the numbered source list is stored with the message. The content already went through extractPrismBlocks.
   let sources: Loose[] = []
@@ -1793,6 +1814,10 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
           chartState,
           blocks,
           toolTrace,
+          leases: result.leases,
+          // the edits this turn already refused (a tool, a dropped fence) get their notice in the committed message; `lang` is the notice's language
+          refused: result.leases?.refusals() ?? [],
+          lang,
           message: {
             content: finalContent,
             reasoning,
@@ -1831,6 +1856,11 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   if (!written.committed) return dropImageFiles(), nothing
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
+  // an edit the COMMIT had to refuse (the lease moved on after the check) is announced like any other, before `blocks`; the registry sends each artifact once
+  for (const r of assistantMsg.refused ?? []) result.leases?.refuse(r)
+  // the commit's final write cleared each revised artifact's lease: the renewals stop (releaseAll in finishTurn's finally stays the safety net)
+  for (const v of assistantMsg.versions ?? []) if (v.source === 'chat_edit') result.leases?.settle(v.kind, v.id)
+  finalContent = assistantMsg.content // as stored: the refusal notices included
   if (routing && !routeSettled) recordRouteLater(routing, ctx, assistantMsg.id)
   blocks = assistantMsg.blocks
   // the turn's usage rows, with the answer they paid for (usage.js bufferTurnUsage);
@@ -1838,7 +1868,9 @@ async function finishTurn(ctx: Loose, result: Loose, { message = {}, blocksEvent
   // must never fail a turn)
   flushTurnUsage(req.usageScope)
 
-  if (blocks.length || sources.length) send({ type: 'blocks', ...blocksEvent, blocks, ...(sources.length ? { sources } : {}), content: finalContent })
+  if (blocks.length || sources.length || assistantMsg.refused?.length) send({ type: 'blocks', ...blocksEvent, blocks, ...(sources.length ? { sources } : {}), content: finalContent })
+  // each artifact the answer made or revised is a version now (the stream's own record of it; the client updates its card and any open studio)
+  for (const v of assistantMsg.versions ?? []) send({ type: 'artifact_version', artifactKind: v.kind, artifactId: v.id, versionNo: v.versionNo, source: v.source })
   if (hadUsage) send({ type: 'usage', usage })
   return { assistantMsg, finalContent, blocks }
 }

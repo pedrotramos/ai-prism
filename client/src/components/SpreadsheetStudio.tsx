@@ -16,7 +16,7 @@ import ChartBlock from './blocks/ChartBlock.tsx'
 import StudioAIPanel from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { sheetChartToBlock, chartValueResolver } from './studio/sheetChart.ts'
-import { ArtifactConcurrencyDialogs, artifactRequest, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
+import { ArtifactConcurrencyDialogs, artifactRequest, handledError, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
@@ -859,6 +859,8 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
       const body: Record<string, unknown> = { title: cur.title, sheets: cur.sheets }
       if (cur.instructions) body.instructions = cur.instructions
       if (cc.revisionRef.current != null) body.baseRevision = cc.revisionRef.current
+      // Accept of an AI preview: the save is a version, credited to the AI (versioning-v2)
+      Object.assign(body, { commit: true, source: 'studio_ai' })
       const r = await artifactRequest<{ spreadsheet?: SpreadsheetDto }>('spreadsheet', 'PATCH', `/api/spreadsheets/${spreadsheetId}`, body)
       if (r.spreadsheet) {
         setSpec(r.spreadsheet)
@@ -867,7 +869,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
       setTweakPreview(null)
       return true
     } catch (err) {
-      if (cc.handle(err, 'preview')) throw new Error(t('sheetStudio.conflict.title'))
+      if (cc.handle(err, 'preview')) throw handledError(err, t('sheetStudio.conflict.title'), t('sheetStudio.busy.title'))
       throw err
     } finally {
       setSaving(false)
