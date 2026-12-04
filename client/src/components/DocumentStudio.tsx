@@ -12,7 +12,7 @@ import { getJSON } from '../api.ts'
 import StudioAIPanel from './studio/StudioAIPanel.tsx'
 import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
-import { ArtifactConcurrencyDialogs, artifactRequest, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
+import { ArtifactConcurrencyDialogs, artifactRequest, handledError, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // Full-screen studio for a generated `document` — the prose sibling of Deck/
@@ -291,7 +291,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
     guardConflict()
     setSaving(true)
     try {
-      const r = await artifactRequest<{ document?: DocDto }>('document', 'PATCH', `/api/documents/${documentId}`, { title: s.doc.title, markdown: s.doc.markdown, baseRevision: cc.revisionRef.current ?? undefined })
+      const r = await artifactRequest<{ document?: DocDto }>('document', 'PATCH', `/api/documents/${documentId}`, { title: s.doc.title, markdown: s.doc.markdown, baseRevision: cc.revisionRef.current ?? undefined, commit: true, source: 'studio_ai' })
       if (r.document) {
         setDoc(r.document)
         cc.adopt(r.document)
@@ -300,7 +300,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
       setTweakPreview(null)
       return true
     } catch (e) {
-      if (cc.handle(e, 'preview')) throw new Error(t('docStudio.conflict.title'))
+      if (cc.handle(e, 'preview')) throw handledError(e, t('docStudio.conflict.title'), t('docStudio.busy.title'))
       throw e
     } finally {
       setSaving(false)
@@ -313,7 +313,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
     setSaving(true) // busy for the whole write, on every path (Save, Retry)
     try {
       const sent = s.draft
-      const r = await artifactRequest<{ document?: DocDto }>('document', 'PATCH', `/api/documents/${documentId}`, { title: s.doc.title, markdown: sent, baseRevision: cc.revisionRef.current ?? undefined })
+      const r = await artifactRequest<{ document?: DocDto }>('document', 'PATCH', `/api/documents/${documentId}`, { title: s.doc.title, markdown: sent, baseRevision: cc.revisionRef.current ?? undefined, commit: true })
       if (r.document) {
         setDoc(r.document)
         cc.adopt(r.document)
@@ -322,7 +322,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
       if (state.current.draft === sent) setEditing(false)
       return true
     } catch (e) {
-      if (cc.handle(e, 'save')) throw new Error(t('docStudio.conflict.title'))
+      if (cc.handle(e, 'save')) throw handledError(e, t('docStudio.conflict.title'), t('docStudio.busy.title'))
       throw e
     } finally {
       setSaving(false)

@@ -7,6 +7,8 @@
 // no base (a tab opened before this shipped) is accepted and logged, so a deploy does not
 // break open tabs; it still bumps the revision.
 import { logger } from '../log.ts'
+import { busyBody } from './artifactBusy.ts'
+import type { BusyInfo } from './artifactBusy.ts'
 
 // the slices of an Express request/response these helpers use
 interface ReqLike {
@@ -71,13 +73,9 @@ export function sendDeckConflict(res: ResLike, current: { revision?: unknown }):
 }
 
 /**
- * Sends 409 deck_busy: another AI edit holds the deck (it is running, or its process died and
- * the lease has not lapsed yet). Sent BEFORE any model call, so nothing is spent. No deck content.
+ * Sends 409 deck_busy {phase, retryAfterMs}: another edit holds the deck (an AI edit, the chat's own turn, the visual review: the lease lives
+ * until it lapses). Sent BEFORE any model call, so nothing is spent. No deck content.
  */
-export function sendDeckBusy(res: ResLike): void {
-  res.status(409).json({
-    error: DECK_BUSY,
-    code: DECK_BUSY,
-    message: 'outra edição com IA está em andamento neste deck; tente de novo em instantes',
-  })
+export function sendDeckBusy(res: ResLike, info?: Partial<BusyInfo> | null): void {
+  res.status(409).json(busyBody('deck', info))
 }

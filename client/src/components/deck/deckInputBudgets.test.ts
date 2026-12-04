@@ -147,3 +147,16 @@ test('a bare 413 from the server (the body class answers without a code) is read
     globalThis.fetch = realFetch
   }
 })
+
+
+// ---- versioning-v2: the busy answer carries what the server says about the wait ---------------------------------------------------------------------
+test('deckRequest: a 409 deck_busy is `busy` with its phase and retryAfterMs; a content-free body is all it needs', async () => {
+  const real = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'deck_busy', code: 'deck_busy', message: 'm', phase: 'reviewing', retryAfterMs: 7000 }), { status: 409, headers: { 'content-type': 'application/json' } })) as typeof fetch
+  try {
+    const { deckRequest } = await import('./deckInputBudgets.ts')
+    await assert.rejects(deckRequest('PATCH', '/api/decks/1', { slides: [] }), (e: any) => e.busy === true && e.status === 409 && e.retryAfterMs === 7000 && e.phase === 'reviewing')
+  } finally {
+    globalThis.fetch = real
+  }
+})

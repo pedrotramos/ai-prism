@@ -64,3 +64,23 @@ test('studio toolbars are named icon buttons of at least 32 px', () => {
     assert.equal(count(src, /className="p-2 (?:-ml-2 )?rounded-lg/g), 0, `${name}: unnamed p-2 icon buttons`)
   }
 })
+
+// ---- versioning-v2: an explicit save / an accepted AI edit commits a version; an autosave never does; a busy answer is handled --------------------
+
+test('versioning-v2: the AI Accept of the sheet and document studios commits a studio_ai version; the deck\'s explicit Save commits and its Accept is studio_ai; autosave sends no commit', () => {
+  for (const name of ['SpreadsheetStudio', 'DocumentStudio'] as const) {
+    assert.match(STUDIOS[name], /commit: true/, `${name}: Accept writes a version`)
+    assert.match(STUDIOS[name], /source: 'studio_ai'/, `${name}: and says it was the AI`)
+  }
+  const deck = STUDIOS.DeckStudio
+  assert.match(deck, /commit: true/, 'DeckStudio: the explicit Save commits')
+  assert.match(deck, /source: 'studio_ai'/, 'DeckStudio: accepting a preview commits as studio_ai')
+  // the debounced autosave goes through writeLatest WITHOUT a commit flag: the flag is only added by the commit path
+  assert.match(deck, /save\.run\(writeLatest\)/, 'autosave is still the plain write')
+})
+
+test('versioning-v2: every client of a 409 <kind>_busy reads retryAfterMs (the shared request helpers keep it on the error)', () => {
+  assert.match(read('./artifactConcurrency.tsx'), /retryAfterMs/)
+  assert.match(read('../deck/deckInputBudgets.ts'), /retryAfterMs/)
+  assert.match(read('./saveQueue.ts'), /retryAfterMs/)
+})
