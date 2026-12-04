@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/artifact-versions-backfill.md source-hash=5bf49edbfde19cb17d88ea525a16b6b3380ded29 status=machine -->
+<!-- i18n: source=docs/artifact-versions-backfill.md source-hash=784119d0c2280c00201dc1cbc2b90176f2a120dc status=machine -->
 # Backfill de las versiones de artefactos (operación)
 
 [English](../artifact-versions-backfill.md) · [Português (Brasil)](../pt-BR/artifact-versions-backfill.md) · **Español**
@@ -27,6 +27,9 @@ duplicados antiguos siguen apareciendo en las listas.
 - **Nunca oculta una copia en uso.** Si una copia antigua de una cadena tiene versiones propias (alguien la guardó o editó tras la
   actualización), toda la cadena se omite y se informa como `skippedActiveChains`: el usuario aún trabaja en esa copia, así que déjalo
   para que él lo resuelva.
+- **Deja en reposo toda cabeza que toca.** Una cabeza cuya concesión (lease) de edición expiró aún puede mostrar una fase «generating» o
+  «reviewing» vieja. El comando la vuelve a `idle` en las cabezas que versiona (y, en `--undo`, en las que restaura), solo cuando no hay
+  una concesión activa, y lo cuenta en `stalePhasesReset`. Nunca confirma una cabeza tocada en otra fase.
 - **Mantiene el linaje verdadero.** Cada versión copiada registra la versión de la que se editó (`base_version_no`), así que una cadena
   que se ramificó (un origen editado dos veces) muestra los dos hijos basados en la misma versión.
 - **Omite una respuesta que no puede leer.** Si las llamadas de herramienta de artefacto y los bloques de artefacto de una respuesta no
@@ -79,6 +82,7 @@ Aplicar otra vez es seguro: escribe 0 filas cuando no queda nada por hacer (`wri
 | `versionsToWrite` | filas de versión por insertar (el historial de las cadenas y las primeras versiones) |
 | `skippedLeasedChains`, `skippedLeasedRows` | omitidas porque hay una concesión de edición activa; ejecútalo de nuevo más tarde |
 | `skippedActiveChains` | cadenas omitidas porque una copia antigua tiene versiones propias |
+| `stalePhasesReset` | cabezas cuya fase vieja no en reposo (sin concesión activa) se devolvió a `idle` |
 | `skippedMessages` | respuestas cuyas llamadas de herramienta y bloques de artefacto no se emparejan uno a uno |
 | `droppedEdges` | enlaces de linaje cuyo artefacto no existe o está en otro chat |
 | `keptHeads` | solo en `--undo`: artefactos conservados (ver abajo) |
@@ -95,4 +99,4 @@ compartido. Su cadena sigue unida. Como `--apply`, omite un artefacto o cadena b
 
 ## Si se detiene
 
-Corre en una sola transacción: un error, una cancelación, una conexión perdida o un timeout de bloqueo (10 s para obtener los bloqueos) deja la base como estaba. Mientras escribe, apaga los dos disparadores de versión de las tablas de artefactos dentro de esa transacción; antes de confirmar comprueba que los números de versión no tienen huecos, que cada última versión coincide con su fila, que los enlaces son coherentes y que exactamente esos seis disparadores están encendidos de nuevo, y lo deshace todo si una comprobación falla. Ejecútalo de nuevo cuando la app esté tranquila.
+Corre en una sola transacción: un error, una cancelación, una conexión perdida o un timeout de bloqueo (10 s para obtener los bloqueos) deja la base como estaba. Mientras escribe, apaga los dos disparadores de versión de las tablas de artefactos dentro de esa transacción; antes de confirmar comprueba que los números de versión no tienen huecos, que cada última versión coincide con su fila, que toda cabeza tocada está en reposo, que los enlaces son coherentes y que exactamente esos seis disparadores están encendidos de nuevo, y lo deshace todo si una comprobación falla. Ejecútalo de nuevo cuando la app esté tranquila.

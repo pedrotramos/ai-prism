@@ -33,7 +33,7 @@
 // 2) cannot express "v1..vk copied from other rows". For the three UPDATE statements that move version_no it disables aipv_head_before/after on
 // the three heads INSIDE the transaction (rolled back with it), after having checked the lease itself. Nothing else runs without the triggers.
 // While they are off nothing else enforces what they guarantee, so before COMMIT the command PROVES it (verify()): contiguous version numbers, no open
-// version, the latest version's hash equal to the row's, head_dirty false and phase idle, sound superseded_by links; and that exactly the 6 triggers
+// version, the latest version's hash equal to the row's, head_dirty false and phase idle (a stale non-idle phase with no live lease is first reset to idle on the touched heads and counted, `stalePhasesReset`), sound superseded_by links; and that exactly the 6 triggers
 // are enabled again, by name. Any failure rolls the whole run back. No setting-based exemption is ever added to the triggers (design delta k).
 import { consoleLogger } from '../log.ts'
 import type { DbClient } from './pool.ts'
@@ -173,6 +173,8 @@ interface Member {
   versionNo: number
   supersededBy: string | null
   leased: boolean
+  /** the stored phase (it means something only while a lease is live; a stale one is normalized on the heads the run touches) */
+  phase: string
 }
 
 /** Connected components of the edges (union-find), each as its member ids sorted ascending. Only components of two or more rows. */
@@ -216,7 +218,7 @@ interface Chain {
   base: Array<number | null>
 }
 interface Plan {
-  report: Omit<BackfillReport, 'mode' | 'writes' | 'keptHeads' | 'lockHeldMs' | 'stalePhasesReset'>
+  report: Omit<BackfillReport, 'mode' | 'writes' | 'keptHeads' | 'lockHeldMs'>
   chains: Chain[]
   /** per kind: the rows that get v1 = head */
   singles: Record<Kind, string[]>
@@ -269,17 +271,17 @@ async function readEdges(c: DbClient): Promise<{ edges: Edge[]; skippedMessages:
 async function readMembers(c: DbClient, kind: Kind): Promise<Map<string, Member>> {
   const r = await c.query(
     `SELECT id::text AS id, session_id::text AS session_id, version_no, superseded_by::text AS superseded_by,
-            (tweak_claim IS NOT NULL AND tweak_claim_until IS NOT NULL AND tweak_claim_until > now()) AS leased
+            (tweak_claim IS NOT NULL AND tweak_claim_until IS NOT NULL AND tweak_claim_until > now()) AS leased, version_phase AS phase
        FROM ${TABLE[kind]}`
   )
   const out = new Map<string, Member>()
-  for (const x of r.rows) out.set(x.id, { id: x.id, sessionId: x.session_id, versionNo: Number(x.version_no), supersededBy: x.superseded_by, leased: x.leased === true })
+  for (const x of r.rows) out.set(x.id, { id: x.id, sessionId: x.session_id, versionNo: Number(x.version_no), supersededBy: x.superseded_by, leased: x.leased === true, phase: String(x.phase) })
   return out
 }
 
 async function plan(c: DbClient): Promise<Plan> {
   const { edges, skippedMessages } = await readEdges(c)
-  const report = { chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedActiveChains: 0, skippedMessages, droppedEdges: 0 }
+  const report = { chains: 0, linkOnlyChains: 0, olderRowsToLink: 0, headsToSeal: 0, versionsToWrite: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, skippedActiveChains: 0, stalePhasesReset: 0, skippedMessages, droppedEdges: 0 }
   const chains: Chain[] = []
   const singles: Record<Kind, string[]> = { deck: [], spreadsheet: [], document: [] }
   for (const kind of KINDS) {
@@ -335,6 +337,7 @@ async function plan(c: DbClient): Promise<Plan> {
       } else {
         report.headsToSeal++
         report.versionsToWrite += rows.length
+        if (h.phase !== 'idle') report.stalePhasesReset++
       }
       chains.push({ kind, head, older, linkOnly, toLink, base })
     }
@@ -345,6 +348,7 @@ async function plan(c: DbClient): Promise<Plan> {
         continue
       }
       singles[kind].push(m.id)
+      if (m.phase !== 'idle') report.stalePhasesReset++
       report.headsToSeal++
       report.versionsToWrite++
     }
@@ -366,8 +370,9 @@ function copyVersionsSql(kind: Kind): string {
           ON CONFLICT (artifact_kind, artifact_id, version_no) DO NOTHING`
 }
 
-async function applyPlan(c: DbClient, p: Plan): Promise<number> {
+async function applyPlan(c: DbClient, p: Plan): Promise<{ writes: number; stalePhasesReset: number }> {
   let writes = 0
+  let stalePhasesReset = 0
   for (const kind of KINDS) {
     const src: string[] = []
     const target: string[] = []
@@ -411,6 +416,12 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
           )
         ).rowCount ?? 0
     }
+    if (heads.length) {
+      // a stale non-idle phase (the lease lapsed or was released without resetting it) must not be committed on a head this run versions (C1)
+      const reset = (await c.query(`UPDATE ${TABLE[kind]} SET version_phase = 'idle' WHERE id = ANY ($1::bigint[]) AND version_phase <> 'idle' AND ${NO_LEASE}`, [heads])).rowCount ?? 0
+      writes += reset
+      stalePhasesReset += reset
+    }
     if (link.length) {
       writes +=
         (
@@ -422,7 +433,7 @@ async function applyPlan(c: DbClient, p: Plan): Promise<number> {
         ).rowCount ?? 0
     }
   }
-  return writes
+  return { writes, stalePhasesReset }
 }
 
 type Touched = Record<Kind, string[]>
@@ -430,6 +441,7 @@ const noneTouched = (): Touched => ({ deck: [], spreadsheet: [], document: [] })
 
 interface UndoResult {
   writes: number
+  stalePhasesReset: number
   keptHeads: number
   skippedLeasedChains: number
   skippedLeasedRows: number
@@ -437,7 +449,7 @@ interface UndoResult {
 }
 
 async function undoAll(c: DbClient): Promise<UndoResult> {
-  const out: UndoResult = { writes: 0, keptHeads: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, touched: noneTouched() }
+  const out: UndoResult = { writes: 0, stalePhasesReset: 0, keptHeads: 0, skippedLeasedChains: 0, skippedLeasedRows: 0, touched: noneTouched() }
   for (const kind of KINDS) {
     const members = await readMembers(c, kind)
     // the heads that hold backfill versions, and whether each may be restored
@@ -475,6 +487,10 @@ async function undoAll(c: DbClient): Promise<UndoResult> {
     out.keptHeads += keep.length
     if (restore.length) {
       out.writes += (await c.query(`DELETE FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = ANY ($2::bigint[]) AND source = 'backfill'`, [kind, restore])).rowCount ?? 0
+      // the heads undo restores leave idle, like the heads apply versions (C1); a kept or skipped head is not touched at all
+      const reset = (await c.query(`UPDATE ${TABLE[kind]} SET version_phase = 'idle' WHERE id = ANY ($1::bigint[]) AND version_phase <> 'idle' AND ${NO_LEASE}`, [restore])).rowCount ?? 0
+      out.writes += reset
+      out.stalePhasesReset += reset
       out.writes +=
         (await c.query(`UPDATE ${TABLE[kind]} SET version_no = 0, head_dirty = false WHERE id = ANY ($1::bigint[]) AND version_no > 0 AND ${NO_LEASE}`, [restore])).rowCount ?? 0
       out.touched[kind].push(...restore)
@@ -494,7 +510,7 @@ async function undoAll(c: DbClient): Promise<UndoResult> {
 /**
  * What the head triggers would have guaranteed, proven while they are off (design delta k): for every artifact touched, contiguous version numbers
  * 1..version_no with none open (0 versions for a restored row), a latest version whose hash equals the row's (the aipv_head_after formula), head_dirty
- * false and the effective phase idle (the phase means something only while the lease is live); and every superseded_by points at a row of the same chat that is not itself superseded. Throws a counts-only error.
+ * false and version_phase idle (a stale phase on a touched head is reset to idle first, and counted); and every superseded_by points at a row of the same chat that is not itself superseded. Throws a counts-only error.
  */
 async function verify(c: DbClient, touched: Touched): Promise<void> {
   const bad: string[] = []
@@ -506,9 +522,9 @@ async function verify(c: DbClient, touched: Touched): Promise<void> {
            LEFT JOIN LATERAL (SELECT count(*)::int AS n, min(version_no) AS lo, max(version_no) AS hi, coalesce(bool_or(sealed_at IS NULL), false) AS open
                                 FROM artifact_versions v WHERE v.artifact_kind = $1 AND v.artifact_id = t.id) s ON true
           WHERE t.id = ANY ($2::bigint[])
-            AND (CASE WHEN t.version_no = 0 THEN s.n <> 0
+            AND (CASE WHEN t.version_no = 0 THEN s.n <> 0 OR t.version_phase <> 'idle'
                       ELSE s.n <> t.version_no OR s.lo <> 1 OR s.hi <> t.version_no OR s.open OR t.head_dirty
-                           OR (t.version_phase <> 'idle' AND t.tweak_claim IS NOT NULL AND t.tweak_claim_until > now()) -- the phase counts only while the lease is live
+                           OR t.version_phase <> 'idle' -- no lease exception: a touched head is never live (it was skipped), so it commits idle
                            OR NOT EXISTS (SELECT 1 FROM artifact_versions v
                                            WHERE v.artifact_kind = $1 AND v.artifact_id = t.id AND v.version_no = t.version_no
                                              AND v.content_sha256 = encode(sha256(convert_to(t.title || E'\n' || ai_prism.aipv_body($1, to_jsonb(t))::text, 'UTF8')), 'hex'))
@@ -581,6 +597,7 @@ export async function backfillArtifactVersions(
       await triggers('ENABLE')
       report.writes = u.writes
       report.keptHeads = u.keptHeads
+      report.stalePhasesReset = u.stalePhasesReset
       report.skippedLeasedChains = u.skippedLeasedChains
       report.skippedLeasedRows = u.skippedLeasedRows
       touched = u.touched
@@ -590,7 +607,9 @@ export async function backfillArtifactVersions(
       await hooks.afterPlan?.(c)
       if (mode === 'apply') {
         await triggers('DISABLE')
-        report.writes = await applyPlan(c, p)
+        const applied = await applyPlan(c, p)
+        report.writes = applied.writes
+        report.stalePhasesReset = applied.stalePhasesReset
         await hooks.afterWrites?.(c)
         await triggers('ENABLE')
         for (const ch of p.chains) if (!ch.linkOnly) touched[ch.kind].push(ch.head)
@@ -617,7 +636,7 @@ export async function backfillArtifactVersions(
     log.log(
       `backfill-artifact-versions ${mode}: ${report.chains} chains (${report.linkOnlyChains} link-only), ${report.olderRowsToLink} older rows to link, ` +
         `${report.headsToSeal} heads to seal, ${report.versionsToWrite} versions to write, skipped: ${report.skippedLeasedChains} leased chains, ` +
-        `${report.skippedLeasedRows} leased rows, ${report.skippedActiveChains} active chains, ${report.skippedMessages} messages, ${report.droppedEdges} edges; kept ${report.keptHeads}; writes ${report.writes}; locks held ${report.lockHeldMs} ms`
+        `${report.skippedLeasedRows} leased rows, ${report.skippedActiveChains} active chains, ${report.stalePhasesReset} stale phases reset, ${report.skippedMessages} messages, ${report.droppedEdges} edges; kept ${report.keptHeads}; writes ${report.writes}; locks held ${report.lockHeldMs} ms`
     )
     return report
   } catch (e) {

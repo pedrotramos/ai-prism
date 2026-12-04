@@ -18,7 +18,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `b6a400b` | [current](pt-BR/README.md) | [machine](es/README.md) |  |
 | `docs/agents.md` | `f4cdf97` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
-| `docs/artifact-versions-backfill.md` | `5bf49ed` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
+| `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
 | `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
 | `docs/costs-and-positioning.md` | `2d6be2c` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
 | `docs/fleet-governance.md` | `5131b41` | [current](pt-BR/fleet-governance.md) | [machine](es/fleet-governance.md) |  |

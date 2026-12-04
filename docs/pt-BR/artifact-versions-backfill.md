@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/artifact-versions-backfill.md source-hash=5bf49edbfde19cb17d88ea525a16b6b3380ded29 status=current -->
+<!-- i18n: source=docs/artifact-versions-backfill.md source-hash=784119d0c2280c00201dc1cbc2b90176f2a120dc status=current -->
 # Backfill das versões de artefatos (operação)
 
 [English](../artifact-versions-backfill.md) · **Português (Brasil)** · [Español](../es/artifact-versions-backfill.md)
@@ -24,6 +24,9 @@ continuam aparecendo nas listas.
 - **Nunca esconde uma cópia em uso.** Se uma cópia antiga de uma cadeia tem versões próprias (alguém a salvou ou editou depois da
   atualização), a cadeia inteira é pulada e reportada como `skippedActiveChains`: o usuário ainda trabalha nessa cópia, então deixe
   para ele resolver.
+- **Deixa ociosa toda cabeça que toca.** Uma cabeça cuja concessão (lease) de edição expirou ainda pode mostrar uma fase «generating» ou
+  «reviewing» velha. O comando a volta para `idle` nas cabeças que versiona (e, no `--undo`, nas que restaura), só quando não há
+  concessão ativa, e conta em `stalePhasesReset`. Ele nunca confirma uma cabeça tocada em outra fase.
 - **Mantém a linhagem verdadeira.** Cada versão copiada registra a versão de que foi editada (`base_version_no`), então uma cadeia que
   se ramificou (uma origem editada duas vezes) mostra os dois filhos baseados na mesma versão.
 - **Pula uma resposta que não consegue ler.** Se as chamadas de ferramenta de artefato e os blocos de artefato de uma resposta não
@@ -76,6 +79,7 @@ Aplicar de novo é seguro: grava 0 linhas quando não há mais nada a fazer (`wr
 | `versionsToWrite` | linhas de versão a inserir (o histórico das cadeias e as primeiras versões) |
 | `skippedLeasedChains`, `skippedLeasedRows` | puladas porque há uma concessão de edição ativa; rode de novo depois |
 | `skippedActiveChains` | cadeias puladas porque uma cópia antiga tem versões próprias |
+| `stalePhasesReset` | cabeças cuja fase velha não ociosa (sem concessão ativa) foi voltada para `idle` |
 | `skippedMessages` | respostas cujas chamadas de ferramenta e blocos de artefato não casam um a um |
 | `droppedEdges` | ligações de linhagem cujo artefato não existe ou está em outro chat |
 | `keptHeads` | só no `--undo`: artefatos mantidos (veja abaixo) |
@@ -92,4 +96,4 @@ continua ligada. Como o `--apply`, ele pula um artefato ou cadeia sob concessão
 
 ## Se ele parar
 
-Roda numa única transação: um erro, um cancelamento, uma conexão perdida ou um timeout de lock (10 s para obter os locks) deixa o banco como estava. Enquanto grava, ele desliga os dois gatilhos de versão das tabelas de artefatos dentro dessa transação; antes de confirmar, verifica que os números de versão não têm buracos, que cada última versão bate com a sua linha, que as ligações são consistentes e que exatamente esses seis gatilhos estão ligados de novo, e desfaz tudo se uma verificação falhar. Rode de novo quando o app estiver quieto.
+Roda numa única transação: um erro, um cancelamento, uma conexão perdida ou um timeout de lock (10 s para obter os locks) deixa o banco como estava. Enquanto grava, ele desliga os dois gatilhos de versão das tabelas de artefatos dentro dessa transação; antes de confirmar, verifica que os números de versão não têm buracos, que cada última versão bate com a sua linha, que toda cabeça tocada está ociosa, que as ligações são consistentes e que exatamente esses seis gatilhos estão ligados de novo, e desfaz tudo se uma verificação falhar. Rode de novo quando o app estiver quieto.

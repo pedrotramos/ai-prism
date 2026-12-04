@@ -24,6 +24,9 @@ the lists.
 - **Never hides a copy in use.** If an older copy of a chain has versions of its own (someone saved or edited it since the
   upgrade), the whole chain is skipped and reported as `skippedActiveChains`: the user is still working on that copy, so
   leave it for them to resolve.
+- **Leaves every head it touches idle.** A head whose edit lease lapsed can still show a stale "generating" or "reviewing"
+  phase. The command resets that to idle on the heads it versions (and, for `--undo`, on the heads it restores), only when no
+  lease is live, and counts it as `stalePhasesReset`. It never commits a touched head in any other phase.
 - **Keeps the true lineage.** Each copied version records the version it was edited from (`base_version_no`), so a chain that
   branched (one source edited twice) shows both children based on the same version.
 - **Skips an answer it cannot read.** If an answer's artifact tool calls and its artifact blocks do not pair one to one, that answer
@@ -75,6 +78,7 @@ Applying again is safe: it writes 0 rows when there is nothing left to do (`writ
 | `versionsToWrite` | version rows to insert (the chains' history and the first versions) |
 | `skippedLeasedChains`, `skippedLeasedRows` | skipped because an edit lease is live; run again later |
 | `skippedActiveChains` | chains skipped because an older copy has versions of its own |
+| `stalePhasesReset` | heads whose stale non-idle phase (no live lease) was reset to idle |
 | `skippedMessages` | answers whose tool calls and artifact blocks do not pair one to one |
 | `droppedEdges` | lineage links whose artifact is missing or in another chat |
 | `keptHeads` | `--undo` only: artifacts kept (see below) |
@@ -91,4 +95,4 @@ linked. Like `--apply`, it skips an artifact or chain under a live edit lease an
 
 ## If it stops
 
-It runs in one transaction: an error, a cancel, a lost connection or a lock timeout (10 s to acquire the locks) leaves the database as it was. While it writes it switches off the two version triggers of the artifact tables inside that transaction; before it commits it checks that the version numbers have no gaps, that each latest version matches its row, that the links are sound and that exactly those six triggers are on again, and it rolls back if any check fails. Run it again when the app is quiet.
+It runs in one transaction: an error, a cancel, a lost connection or a lock timeout (10 s to acquire the locks) leaves the database as it was. While it writes it switches off the two version triggers of the artifact tables inside that transaction; before it commits it checks that the version numbers have no gaps, that each latest version matches its row, that every touched head is idle, that the links are sound and that exactly those six triggers are on again, and it rolls back if any check fails. Run it again when the app is quiet.
