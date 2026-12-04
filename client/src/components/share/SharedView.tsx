@@ -7,6 +7,7 @@ import { ghostBtn, primaryBtn } from '../projects/ui.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
 import type { ReceivedShare } from './shareApi.ts'
 import { shareErrorKey } from './shareLogic.ts'
+import SharedVersionsView from './SharedVersionsView.tsx'
 
 // A received snapshot (design section 2): read only, frozen as it was shared. "Make my copy" forks it into something the reader owns.
 // EVERY failure to open a share (missing, expired, revoked, not a recipient, a server error) is the same generic page: it never says which.
@@ -20,7 +21,7 @@ interface Props {
   onMenu: () => void
 }
 
-type State = { kind: 'loading' } | { kind: 'missing' } | { kind: 'live'; share: ReceivedShare } | { kind: 'ready'; share: ReceivedShare }
+type State = { kind: 'loading' } | { kind: 'missing' } | { kind: 'live'; share: ReceivedShare } | { kind: 'ready'; share: ReceivedShare } | { kind: 'versions'; share: ReceivedShare }
 
 const who = (email: string | null | undefined) => (email ? email.split('@')[0] || email : '')
 // the placeholders a message carries for blocks and tool calls: the frozen view shows the words around them
@@ -41,6 +42,8 @@ export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts,
         if (cancelled) return
         // SH8: a live chat opens as the chat itself (the recipient reads it through the database policies); a live artifact has its own page
         if (share.mode === 'live' && share.sessionId) return void onOpenChat(String(share.sessionId))
+        // versioning-v5: a share of chosen versions lists them (no snapshot); the reader sees those versions only
+        if (share.access === 'versions' && Array.isArray(share.versions)) return void setState({ kind: 'versions', share })
         setState(share.mode === 'live' && share.artifact ? { kind: 'live', share } : share.snapshot ? { kind: 'ready', share } : { kind: 'missing' })
       },
       () => !cancelled && setState({ kind: 'missing' })
@@ -97,6 +100,7 @@ export default function SharedView({ token, onBack, onOpenChat, onOpenArtifacts,
       </main>
     )
   }
+  if (state.kind === 'versions') return <SharedVersionsView token={token} share={state.share} header={header} onOpenArtifacts={onOpenArtifacts} />
   if (state.kind === 'missing') {
     return (
       <main aria-labelledby={titleId} className="flex-1 min-w-0 flex flex-col overflow-y-auto">

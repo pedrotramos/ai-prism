@@ -185,3 +185,48 @@ test('the never-expire refusal has its own catalog key', () => {
   assert.ok(SHARE_ERROR_CODES.includes('never_expire_disabled'))
   assert.equal(shareErrorKey({ status: 400, code: 'never_expire_disabled' }), 'share.error.never_expire_disabled')
 })
+
+// ---- versioning-v5: the access of an artifact share ------------------------------------------------------------------------------------------------------
+import { accessOf, accessOptions, createBodyAccess, isVersionedKind, MAX_SHARED_VERSIONS, toggleVersion, versionsPickError } from './shareLogic.ts'
+
+test('accessOptions: "only these versions" is always offered; the live ones follow the admin switch, a project chat and the maxRole (fail closed without a policy)', () => {
+  const o = (policy: Parameters<typeof accessOptions>[0]['policy'], extra = {}) => accessOptions({ inProject: false, projectConflict: false, policy, ...extra })
+  assert.deepEqual(o({ live: true, maxRole: 'manage' }).map((x) => [x.id, x.disabled]), [['versions', false], ['all_versions', false], ['edit', false]])
+  assert.deepEqual(o({ live: false, maxRole: 'manage' }).map((x) => [x.id, x.disabled, x.reason]), [['versions', false, null], ['all_versions', true, 'admin'], ['edit', true, 'admin']])
+  assert.deepEqual(o(undefined).map((x) => x.disabled), [false, true, true])
+  assert.deepEqual(o({ live: true, maxRole: 'view' }).map((x) => [x.id, x.disabled, x.reason]), [['versions', false, null], ['all_versions', false, null], ['edit', true, 'role']])
+  assert.deepEqual(o({ live: true, maxRole: 'manage' }, { inProject: true }).map((x) => [x.disabled, x.reason]), [[false, null], [true, 'project'], [true, 'project']])
+})
+
+test('accessOf: "can edit" with the manage box is `manage`; nothing else changes', () => {
+  assert.equal(accessOf('edit', true), 'manage')
+  assert.equal(accessOf('edit', false), 'edit')
+  assert.equal(accessOf('versions', true), 'versions')
+  assert.equal(accessOf('all_versions', true), 'all_versions')
+})
+
+test('toggleVersion keeps the selection ascending, unticks, and stops at the maximum', () => {
+  assert.deepEqual(toggleVersion([], 5), [5])
+  assert.deepEqual(toggleVersion([5], 2), [2, 5])
+  assert.deepEqual(toggleVersion([2, 5], 5), [2])
+  const full = Array.from({ length: MAX_SHARED_VERSIONS }, (_, i) => i + 1)
+  assert.deepEqual(toggleVersion(full, 99), full)
+  assert.deepEqual(toggleVersion(full, 3).length, MAX_SHARED_VERSIONS - 1)
+  assert.equal(versionsPickError([]), 'pick')
+  assert.equal(versionsPickError([1]), null)
+})
+
+test('createBodyAccess sends access (never a mode), the versions and the base only for `versions`; isVersionedKind excludes images', () => {
+  const expiry = { kind: 'preset', days: 30 } as const
+  const rec = [{ kind: 'user', principal: 'a@x.test' }] as const
+  const v = createBodyAccess({ source: deck, recipients: [...rec], expiry, ack: [], access: 'versions', versionNos: [7, 3], baseRevision: 4 })
+  assert.deepEqual(v, { kind: 'artifact', artifact: { kind: 'deck', id: '7' }, access: 'versions', versionNos: [3, 7], baseRevision: 4, recipients: [{ kind: 'user', principal: 'a@x.test' }], expiresIn: { value: 30, unit: 'days' }, acknowledgedSources: [] })
+  assert.equal('mode' in v, false)
+  const e = createBodyAccess({ source: deck, recipients: [...rec], expiry, ack: [], access: 'manage', versionNos: [1] })
+  assert.equal(e.access, 'manage')
+  assert.equal('versionNos' in e, false)
+  assert.equal('baseRevision' in e, false)
+  assert.equal(isVersionedKind('deck') && isVersionedKind('document') && isVersionedKind('spreadsheet'), true)
+  assert.equal(isVersionedKind('image'), false)
+  for (const code of ['share_versions_invalid', 'invalid_access', 'version_required', 'deck_busy', 'document_conflict']) assert.equal(shareErrorKey({ status: 400, code }), `share.error.${code}`, code)
+})
