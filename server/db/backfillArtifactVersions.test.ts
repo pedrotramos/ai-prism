@@ -414,3 +414,45 @@ test('13 an edge to another chat or a missing row is dropped and reported; there
   assert.equal(r.droppedEdges, 2)
   for (const id of [a, b, c]) assert.equal((await headOf(d, id)).superseded_by, null, 'identical titles link nothing')
 })
+
+test('14 undo keeps a head whose backfill version a share lists (a share must not lose a version)', { skip: SKIP }, async () => {
+  const d = await fresh()
+  const { a, c, email, sid } = await threeRowChain(d)
+  await backfill(d, 'apply')
+  const share = await sup(
+    d,
+    `INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, snapshot)
+     VALUES (substr(md5(random()::text), 1, 22), 'snapshot', 'artifact', $1, 'deck', $2, 'share', $3, now() + interval '1 day', '{"v":2}'::jsonb) RETURNING id`,
+    [sid, c, email]
+  )
+  const v1 = (await sup(d, `SELECT id FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 1`, [c])).rows[0].id
+  await sup(d, `INSERT INTO share_versions (share_id, version_id) VALUES ($1, $2)`, [share.rows[0].id, v1])
+  const r = await backfill(d, 'undo')
+  assert.equal(r.keptHeads, 1)
+  assert.equal((await versionsOf(d, c)).length, 3)
+  assert.equal(Number((await headOf(d, a)).superseded_by), c)
+  assert.equal((await sup(d, `SELECT count(*)::int AS n FROM share_versions`)).rows[0].n, 1)
+})
+
+// ---- the lineage rules, with no database --------------------------------------------------
+
+import { components, messageEdges } from './backfillArtifactVersions.ts'
+const call = (tool: string, argsKey: string, srcId?: unknown, title?: unknown) => ({ tool, argsKey, srcId: srcId ?? null, title: title ?? null })
+
+test('15 lineage: the same call twice is one artifact, and a later update of the same source replaces the earlier one in place', () => {
+  assert.deepEqual(messageEdges([call('update_deck', 'k1', '5'), call('update_deck', 'k1', '5')], [{ type: 'deck-html', id: '9' }]), [{ kind: 'deck', from: '5', to: '9' }])
+  assert.deepEqual(messageEdges([call('update_deck', 'k1', '5'), call('update_deck', 'k2', 5)], [{ type: 'deck-html', id: '9' }]), [{ kind: 'deck', from: '5', to: '9' }])
+  assert.deepEqual(messageEdges([call('create_document', 'k1', null, ' Memo  A '), call('create_document', 'k2', null, 'memo a')], [{ type: 'document', id: '3' }]), [])
+})
+
+test('16 lineage: a count, kind or id mismatch gives null (the message is skipped); a create gives no edge', () => {
+  assert.equal(messageEdges([call('update_deck', 'k1', '5')], []), null)
+  assert.equal(messageEdges([call('update_deck', 'k1', '5')], [{ type: 'spreadsheet', id: '9' }]), null)
+  assert.equal(messageEdges([call('update_deck', 'k1', '5')], [{ type: 'deck-html', id: null }]), null)
+  assert.equal(messageEdges([call('update_deck', 'k1', 'not-an-id')], [{ type: 'deck-html', id: '9' }]), null)
+  assert.deepEqual(messageEdges([call('create_deck', 'k1', null, 'T'), call('update_spreadsheet', 'k2', '7')], [{ type: 'deck-html', id: '4' }, { type: 'spreadsheet', id: '8' }]), [{ kind: 'spreadsheet', from: '7', to: '8' }])
+})
+
+test('17 lineage: components join branches, sort by numeric id and ignore lone rows', () => {
+  assert.deepEqual(components([['2', '10'], ['10', '30'], ['2', '11'], ['100', '101']]).sort(), [['100', '101'], ['2', '10', '11', '30']])
+})
