@@ -260,6 +260,15 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     assert.equal(session?.model, 'auto', 'the next turn after reload must still use routing')
   })
 
+  test('a new chat with an explicit model persists that model, not the sentinel', async () => {
+    reset('on')
+    const r = await chat({ prompt: `Responda OK explicit-${RUN}`, model: MODEL })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const session = (await query(`SELECT model FROM chat_sessions WHERE id = $1`, [sessionId]))[0]
+    assert.equal(session?.model, MODEL)
+  })
+
   test('manual compaction resolves Auto to the catalog default without invoking routing', async () => {
     reset('on')
     const sessionId = await newSession()
