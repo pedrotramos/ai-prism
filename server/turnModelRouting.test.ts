@@ -250,6 +250,38 @@ after(async () => {
 })
 
 describe('model routing in the turn', { skip: SKIP }, () => {
+  test('new Auto chats persist the Auto sentinel on the session for reload', async () => {
+    reset('on')
+    const marker = `session-model-auto-${RUN}`
+    const r = await chat({ prompt: `Responda OK ${marker}`, model: 'auto' })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const session = (await query(`SELECT model FROM chat_sessions WHERE id = $1`, [sessionId]))[0]
+    assert.equal(session?.model, 'auto', 'the next turn after reload must still use routing')
+  })
+
+  test('a new chat with an explicit model persists that model, not the sentinel', async () => {
+    reset('on')
+    const r = await chat({ prompt: `Responda OK explicit-${RUN}`, model: MODEL })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const session = (await query(`SELECT model FROM chat_sessions WHERE id = $1`, [sessionId]))[0]
+    assert.equal(session?.model, MODEL)
+  })
+
+  test('manual compaction resolves Auto to the catalog default without invoking routing', async () => {
+    reset('on')
+    const sessionId = await newSession()
+    const before = routerCalls.length
+    const res = await fetch(`${base}/api/sessions/${sessionId}/compact`, as(USER, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'auto' }),
+    }))
+    assert.equal(res.status, 200, await res.text())
+    assert.equal(routerCalls.length, before, 'compaction is not a routed turn')
+    const row = (await query(`SELECT model FROM chat_compactions WHERE session_id = $1 ORDER BY id DESC LIMIT 1`, [sessionId]))[0]
+    assert.equal(row?.model, MODEL, 'unknown model sentinel resolves to the catalog default')
+  })
+
   // one test per route: the same wiring, the same observable outcome
   for (const route of ['chat', 'continue', 'regenerate'] as const) {
     test(`${route}: mode on + model "auto" runs the decided model and effort, tells the client, and persists the record`, async () => {

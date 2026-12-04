@@ -53,6 +53,8 @@ export function effortLevelsOf(model: EffortModel | null | undefined): string[] 
 
 /** The `reasoning_effort` to put in a turn body: undefined unless chosen AND accepted by `model`. */
 export function reasoningEffortFor(models: EffortModel[] = [], modelId: string | undefined, effort: string = current): string | undefined {
+  // Auto: the router picks the level so nothing is sent
+  if (modelId === 'auto') return undefined
   const model = models.find((m) => m.id === modelId)
   return effortLevelsOf(model).includes(effort) ? effort : undefined
 }
