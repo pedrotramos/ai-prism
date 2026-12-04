@@ -78,6 +78,21 @@ test('named tool scenario: [fake:args:<base64url>] overrides the arguments; an u
   assert.equal(none.text, 'fake: tool create_deck not offered')
 })
 
+test('named tool scenario: several [fake:tool:<name>] markers chain, the Nth tool round makes the Nth call with the args that follow it; then the model answers', async () => {
+  const fn = (name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })
+  const tools = [fn('update_document'), fn('create_document')]
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const user = { role: 'user', content: `edit [fake:tool:update_document] [fake:args:${enc({ document_id: '7' })}] then [fake:tool:create_document] [fake:args:${enc({ title: 'N' })}]` }
+  const asked = (name) => ({ role: 'assistant', content: null, tool_calls: [{ id: `c_${name}`, type: 'function', function: { name, arguments: '{}' } }] })
+  const first = await drain(llm.streamChat('t', MODEL, [user], { tools }))
+  assert.deepEqual([first.final.toolCalls[0].function.name, JSON.parse(first.final.toolCalls[0].function.arguments)], ['update_document', { document_id: '7' }])
+  const second = await drain(llm.streamChat('t', MODEL, [user, asked('update_document'), { role: 'tool', tool_call_id: 'c_update_document', content: 'err' }], { tools }))
+  assert.deepEqual([second.final.toolCalls[0].function.name, JSON.parse(second.final.toolCalls[0].function.arguments)], ['create_document', { title: 'N' }])
+  const third = await drain(llm.streamChat('t', MODEL, [user, asked('update_document'), { role: 'tool', tool_call_id: 'c_update_document', content: 'err' }, asked('create_document'), { role: 'tool', tool_call_id: 'c_create_document', content: 'ok' }], { tools }))
+  assert.equal(third.final.toolCalls, null)
+  assert.match(third.text, /The tool returned: ok/)
+})
+
 test('streaming chat: after a tool result the model answers instead of calling again', async () => {
   const tools = [{ type: 'function', function: { name: 'lookup_rows', parameters: { type: 'object', properties: {} } } }]
   const r = await drain(

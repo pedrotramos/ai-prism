@@ -185,6 +185,7 @@ interface DeckRequestError extends Error {
   conflict?: Deck
   busy?: boolean
   budget?: unknown
+  retryAfterMs?: number
 }
 
 // The AI-edit attachments with their budget said out loud (W2-16): the attach
@@ -434,6 +435,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
   const [presenting, setPresenting] = useState(false)
   const dragFrom = useRef<number | null>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const commitSourceRef = useRef<'studio_save' | 'studio_ai'>('studio_save') // who the next committing save is credited to (versioning-v2)
   const skipNextSave = useRef(true)
   // pure-HTML deck manual editing (Claude Design "Pro" parity): Edit mode turns
   // the slide into a full design surface (select/create/restyle). Selection is a
@@ -763,7 +765,9 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
   // one PATCH of the current working deck — the autosave and Retry both call
   // this, so a retry writes what is on screen now, not a stale snapshot
   // Runs inside the serialized save queue, so it reads the deck when it RUNS.
-  function writeLatest() {
+  // `commit` (versioning-v2): the explicit Save and the Accept of an AI preview write a VERSION (the server records vN+1 of this deck); the debounced
+  // autosave does not (it changes the head and marks a draft). An Accept says it was the AI's (`studio_ai`).
+  function writeLatest(commit = false) {
     const d = deckRef.current
     if (!d?.id) return Promise.resolve(true)
     // a conflict is waiting for a decision: never re-send (no autosave loop on 409);
@@ -777,6 +781,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
     const offerId = undoRef.current?.id
     const body: Record<string, unknown> = { title: d.title, slides: d.slides, audience: d.audience, author: d.author, narrative: d.narrative }
     if (Number.isInteger(revisionRef.current)) body.baseRevision = revisionRef.current
+    if (commit) Object.assign(body, { commit: true, ...(commitSourceRef.current === 'studio_ai' ? { source: 'studio_ai' } : {}) })
     // input budgets (W2-16): a note over 9 MiB is refused here, before the
     // upload, and by the server; either way the write fails like any failed
     // save (Couldn't save + Retry) with the limit named, and the deck on
@@ -788,6 +793,9 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
         setConflict({ deck: e.conflict, open: true })
         throw new Error(t('deckStudio.conflict.title'))
       }
+      // 409 deck_busy on a save (an AI edit or the chat holds the deck): the edits stay as typed, "Couldn't save · Retry", and the queue retries once after
+      // the delay the server named (versioning-v2); the message is the studio's own words, not the code
+      if (e.busy) throw Object.assign(new Error(t('deckStudio.busy.title')), { busy: true, retryAfterMs: e.retryAfterMs })
       throw e.budget ? new Error(budgetMessage(t, e.budget)) : e
     }).then((r) => {
       if (Number.isInteger(r?.deck?.revision)) revisionRef.current = r.deck.revision
@@ -809,7 +817,7 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
   }
   // commit an Edit-mode save: write, then the written deck is the new baseline
   async function writeCommitted() {
-    await writeLatest()
+    await writeLatest(true)
     htmlBaseline.current = deckRef.current
     setHtmlDirty(false)
     return true
@@ -988,7 +996,8 @@ export default function DeckStudio({ open, deckId, streamingDeck, onClose, pushT
     setHtmlHistTick((n) => n + 1)
     // persist now; on failure we leave the deck dirty so the Save bar is the
     // explicit retry path (and the edit isn't lost).
-    const ok = await persistDeck(deck)
+    commitSourceRef.current = 'studio_ai' // this save is the accepted AI edit
+    const ok = await persistDeck(deck).finally(() => (commitSourceRef.current = 'studio_save'))
     if (!ok) setHtmlDirty(true)
   }
   const discardHtmlTweak = () => {
