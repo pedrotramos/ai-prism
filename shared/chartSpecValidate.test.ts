@@ -549,3 +549,18 @@ test('property: inputs built with real __proto__ keys, NaN/Infinity and numeric 
     }
   }
 })
+
+test('truncating a long label never leaves an unpaired surrogate', () => {
+  const r = v(spec('bar', { series: [{ name: 'A', data: [{ label: `${'x'.repeat(59)}😀`, value: 1 }] }] }))
+  const label = r.spec.data.series[0].data[0].label as string
+  let unpaired = false
+  for (let i = 0; i < label.length; i++) {
+    const code = label.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = label.charCodeAt(i + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) unpaired = true
+      else i++
+    } else if (code >= 0xdc00 && code <= 0xdfff) unpaired = true
+  }
+  assert.equal(unpaired, false, 'text truncation must not split a Unicode surrogate pair')
+})
