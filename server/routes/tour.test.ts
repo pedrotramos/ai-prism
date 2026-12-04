@@ -24,19 +24,16 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 
 async function serve(opts: { failWrites?: boolean } = {}) {
   const rows = new Map<string, TourState>()
-  const seqAt = new Map<string, number>()
-  const seqs: Array<number | undefined> = []
+  const writeArgs: number[] = [] // how many arguments each write got: the contract is (email, token, state), nothing else
   const store: TourStore = {
     async read(email) {
       return rows.get(String(email)) ?? { ...DEFAULT_TOUR }
     },
-    async write(email, _token, state, seq) {
+    // the contract: the store keeps whichever write ARRIVES last (plain upsert, no precondition) and answers with what it stored
+    async write(...args) {
+      writeArgs.push(args.length)
+      const [email, , state] = args
       if (opts.failWrites) throw new Error('db down')
-      seqs.push(seq)
-      // the contract: a write older than the stored one (lower seq) changes nothing and answers with what is stored
-      const at = seqAt.get(String(email)) ?? -1
-      if (seq !== undefined && seq < at) return rows.get(String(email)) ?? { ...DEFAULT_TOUR }
-      if (seq !== undefined) seqAt.set(String(email), seq)
       rows.set(String(email), { ...state })
       return { ...state }
     },
@@ -52,7 +49,7 @@ async function serve(opts: { failWrites?: boolean } = {}) {
       headers: { 'content-type': 'application/json', ...(email ? { 'x-test-email': email } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-  return { call, rows, seqs, close: () => new Promise((r) => server.close(r)) }
+  return { call, rows, writeArgs, close: () => new Promise((r) => server.close(r)) }
 }
 
 test('a user who never touched the tour reads not_started at step 0', async () => {
@@ -106,25 +103,26 @@ test('PUT /api/tour has a body-limit class (the default 1 mb)', () => {
   assert.ok(JSON_ROUTE_LIMITS.some((r) => r.method === 'PUT' && r.path === '/api/tour' && r.class === 'default'))
 })
 
-test('PUT takes an optional seq (a non-negative safe integer) and hands it to the store; a stale one answers with the stored state', async () => {
+test('arrival order wins: the write that arrives last is the one stored, whatever the client clocks say', async () => {
   const s = await serve()
-  await s.call('PUT', 'ana@example.com', { status: 'not_started', seq: 10 })
-  assert.deepEqual(await (await s.call('PUT', 'ana@example.com', { status: 'skipped', step: 2, seq: 20 })).json(), { status: 'skipped', step: 2 })
-  // the late Redo (seq 15) must not undo the later Skip (seq 20)
-  assert.deepEqual(await (await s.call('PUT', 'ana@example.com', { status: 'not_started', seq: 15 })).json(), { status: 'skipped', step: 2 })
+  const day = 86_400_000
+  // a client whose clock is 24 h AHEAD sends a Redo, then a client 24 h BEHIND sends the later Skip
+  await s.call('PUT', 'ana@example.com', { status: 'not_started', seq: Date.now() + day })
+  assert.deepEqual(await (await s.call('PUT', 'ana@example.com', { status: 'skipped', step: 2, seq: Date.now() - day })).json(), { status: 'skipped', step: 2 })
   assert.deepEqual(await (await s.call('GET', 'ana@example.com')).json(), { status: 'skipped', step: 2 })
-  assert.deepEqual(s.seqs, [10, 20, 15])
-  await s.call('PUT', 'ana@example.com', { status: 'skipped' })
-  assert.equal(s.seqs.at(-1), undefined) // no seq: the store treats it as "now"
+  // and the other way round
+  await s.call('PUT', 'ana@example.com', { status: 'skipped', seq: Date.now() + day })
+  assert.deepEqual(await (await s.call('PUT', 'ana@example.com', { status: 'not_started', seq: 1 })).json(), { status: 'not_started', step: 0 })
+  assert.deepEqual(await (await s.call('GET', 'ana@example.com')).json(), { status: 'not_started', step: 0 })
   await s.close()
 })
 
-test('PUT rejects a seq that is not a non-negative safe integer (400, nothing stored)', async () => {
+test('a seq in the body is not part of the contract: it is not validated and never reaches the store', async () => {
   const s = await serve()
   for (const seq of [-1, 1.5, '3', null, 2 ** 60, true]) {
     const r = await s.call('PUT', 'ana@example.com', { status: 'skipped', seq })
-    assert.equal(r.status, 400, String(seq))
+    assert.equal(r.status, 200, String(seq))
   }
-  assert.equal(s.rows.size, 0)
+  assert.deepEqual([...new Set(s.writeArgs)], [3])
   await s.close()
 })

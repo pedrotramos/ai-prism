@@ -113,32 +113,34 @@ const read = (c: pg.Client, email: string) => c.query(READ_TOUR_SQL, [email]).th
 test('each user reads and writes only their own row; no row reads as empty', { skip: SKIP }, async () => {
   const d = await deployment()
   assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [])
-  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6, 1]))
-  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 2, 2])) // the upsert replaces
+  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6]))
+  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 2])) // the upsert replaces
   assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'skipped', step: 2 }])
   // Bia sees nothing of Ana's, even naming her address
   assert.deepEqual(await asApp(d, BIA, (c) => read(c, ANA)), [])
   assert.deepEqual(await asApp(d, BIA, (c) => read(c, BIA)), [])
   // and cannot write a row in Ana's name (WITH CHECK)
-  await assert.rejects(asApp(d, BIA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6, 1])), /row-level security/i)
+  await assert.rejects(asApp(d, BIA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6])), /row-level security/i)
   assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'skipped', step: 2 }])
 })
 
 test('the CHECK constraints refuse an unknown status and a step out of range', { skip: SKIP }, async () => {
   const d = await deployment()
-  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'in_progress', 0, 1])), /check constraint/i)
-  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', -1, 1])), /check constraint/i)
-  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 21, 1])), /check constraint/i)
+  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'in_progress', 0])), /check constraint/i)
+  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', -1])), /check constraint/i)
+  await assert.rejects(asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'skipped', 21])), /check constraint/i)
 })
 
-test('a write older than the stored one changes nothing (late Redo cannot undo a later Skip); an equal or newer one applies', { skip: SKIP }, async () => {
+test('the last write to ARRIVE wins, in either direction (no client clock, no precondition); the table has no client_seq', { skip: SKIP }, async () => {
   const d = await deployment()
-  const write = (status: string, step: number, seq: number) => asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, status, step, seq]).then((r) => r.rows))
-  assert.deepEqual(await write('skipped', 2, 20), [{ status: 'skipped', step: 2 }])
-  assert.deepEqual(await write('not_started', 0, 15), [], 'older: no row returned, nothing changed')
-  assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'skipped', step: 2 }])
-  assert.deepEqual(await write('completed', 5, 20), [{ status: 'completed', step: 5 }], 'equal applies')
-  assert.deepEqual(await write('not_started', 0, 21), [{ status: 'not_started', step: 0 }], 'newer applies')
+  const write = (status: string, step: number) => asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, status, step]).then((r) => r.rows))
+  assert.deepEqual(await write('not_started', 0), [{ status: 'not_started', step: 0 }])
+  assert.deepEqual(await write('skipped', 2), [{ status: 'skipped', step: 2 }])
+  assert.deepEqual(await write('not_started', 0), [{ status: 'not_started', step: 0 }], 'a Redo after a Skip is stored')
+  assert.deepEqual(await write('completed', 5), [{ status: 'completed', step: 5 }])
+  assert.deepEqual(await asApp(d, ANA, (c) => read(c, ANA)), [{ status: 'completed', step: 5 }])
+  const cols = await as(d.db, SUPERUSER, (c) => c.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'user_tour' ORDER BY column_name`))
+  assert.deepEqual(cols.rows.map((r) => r.column_name), ['status', 'step', 'updated_at', 'user_email'])
 })
 
 test('0034 down drops the table and its policy; up again recreates them; a second up changes nothing', { skip: SKIP }, async () => {
@@ -146,7 +148,7 @@ test('0034 down drops the table and its policy; up again recreates them; a secon
   const fs = await import('node:fs')
   const sql = (n: string) => fs.readFileSync(new URL(`../migrations/${n}`, import.meta.url), 'utf8')
   const exists = async (c: pg.Client) => (await c.query(`SELECT to_regclass('ai_prism.user_tour') IS NOT NULL AS t`)).rows[0].t
-  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6, 1]))
+  await asApp(d, ANA, (c) => c.query(WRITE_TOUR_SQL, [ANA, 'completed', 6]))
   await as(d.db, SUPERUSER, async (c) => {
     assert.equal(await exists(c), true)
     await c.query(sql('0034_user_tour.down.sql'))

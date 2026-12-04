@@ -1,5 +1,6 @@
 // w1-tour QA round 1, kept as permanent tests: a failed save must not look like a success, and a late "Redo tour" must not overwrite
-// a later "Skip tour". /api/tour is an in-memory fake that follows the server contract (a PUT with an older seq changes nothing).
+// a later "Skip tour". /api/tour is an in-memory fake that follows the server contract: the write that arrives last is the one stored.
+// Ordering is the tab's job (one write at a time, in click order), never a client clock.
 import { test, expect } from '@playwright/test'
 import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
 
@@ -7,27 +8,26 @@ const { ids } = loadFixtures()
 const sidebar = (page) => page.locator('#app-sidebar')
 const popover = (page) => page.getByTestId('tour-popover')
 
-function stateServer(initial, { failPuts = 0, delayFirstNotStartedMs = 0 } = {}) {
-  const srv = { state: { ...initial }, seqAt: -1, arrivals: [], failLeft: failPuts, delayLeft: delayFirstNotStartedMs }
+function stateServer(initial, { failPuts = 0, holdFirstNotStarted = false } = {}) {
+  const srv = { state: { ...initial }, arrivals: [], bodies: [], failLeft: failPuts, release: () => {} }
+  const gate = holdFirstNotStarted ? new Promise((r) => (srv.release = r)) : null
+  let held = false
   srv.attach = async (ctx) => {
     await ctx.route('**/api/tour', async (route) => {
       const req = route.request()
       if (req.method() !== 'PUT') return route.fulfill({ json: srv.state })
       const body = JSON.parse(req.postData() || '{}')
-      if (srv.delayLeft && body.status === 'not_started') {
-        const ms = srv.delayLeft
-        srv.delayLeft = 0
-        await new Promise((r) => setTimeout(r, ms))
+      srv.bodies.push(body)
+      if (gate && !held && body.status === 'not_started') {
+        held = true
+        await gate // a barrier the test opens, not a timer: the Redo write is in flight until then
       }
       if (srv.failLeft > 0) {
         srv.failLeft--
         return route.fulfill({ status: 500, json: { error: 'internal_error' } })
       }
       srv.arrivals.push(body.status)
-      if (typeof body.seq !== 'number' || body.seq >= srv.seqAt) {
-        srv.seqAt = body.seq ?? srv.seqAt
-        srv.state = { status: body.status, step: body.step ?? 0 }
-      }
+      srv.state = { status: body.status, step: body.step ?? 0 } // the server contract: the write that ARRIVES last is stored
       return route.fulfill({ json: srv.state })
     })
   }
@@ -69,20 +69,62 @@ test('a save that fails once is retried once and the user sees nothing', async (
   await a.ctx.close()
 })
 
-test('a late Redo cannot overwrite a later Skip: writes leave in click order and the server keeps the last choice', async ({ browser, baseURL }) => {
-  const srv = stateServer({ status: 'skipped', step: 3 }, { delayFirstNotStartedMs: 1500 })
+test('a late Redo cannot overwrite a later Skip: writes leave in click order, one at a time, and the server keeps the last to arrive', async ({ browser, baseURL }) => {
+  const srv = stateServer({ status: 'skipped', step: 3 }, { holdFirstNotStarted: true })
   const a = await open(browser, srv)
   const read = a.page.waitForResponse((r) => r.url().endsWith('/api/tour') && r.request().method() === 'GET')
   await SCREENS.welcome(a.page, baseURL, ids)
   await read
   await expect(popover(a.page)).toHaveCount(0)
   await openSettings(a.page)
-  await a.page.getByTestId('tour-settings').getByRole('button', { name: 'Redo tour' }).click() // its PUT is held for 1.5 s
+  await a.page.getByTestId('tour-settings').getByRole('button', { name: 'Redo tour' }).click() // its PUT is held at the barrier
   await expect(popover(a.page)).toBeVisible()
-  await a.page.getByTestId('tour-skip').click() // the Skip is clicked while the Redo write is still in flight
+  await expect.poll(() => srv.bodies.length).toBe(1)
+  await a.page.getByTestId('tour-skip').click() // clicked while the Redo write is still in flight
   await expect(popover(a.page)).toHaveCount(0)
-  await expect.poll(() => srv.arrivals.length, { timeout: 8000 }).toBe(2)
-  expect(srv.arrivals).toEqual(['not_started', 'skipped']) // click order, not completion order
+  expect(srv.bodies).toHaveLength(1) // the Skip waits its turn: it is not sent ahead of the Redo
+  srv.release()
+  await expect.poll(() => srv.arrivals).toEqual(['not_started', 'skipped']) // click order
   expect(srv.state.status).toBe('skipped')
+  for (const b of srv.bodies) expect(Object.keys(b).sort()).toEqual(['status', 'step']) // no client clock in the body
   await a.ctx.close()
 })
+
+// A browser's clock is not the user's click order. Browser A runs 24 h ahead and writes the Redo; browser B runs 24 h behind and writes the
+// Skip afterwards. The Skip arrived last, so it is the stored choice (a clock-based precondition would have kept the Redo).
+for (const [name, aSkew, bSkew] of [['A 24 h ahead, B 24 h behind', 86_400_000, -86_400_000], ['A 24 h behind, B 24 h ahead', -86_400_000, 86_400_000]]) {
+  test(`clock skew (${name}): the later click is stored, so a second browser does not replay a skipped tour`, async ({ browser, baseURL }) => {
+    const srv = stateServer({ status: 'skipped', step: 3 })
+    const skewed = async (skew) => {
+      const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+      await ctx.addInitScript((ms) => {
+        const real = Date.now.bind(Date)
+        Date.now = () => real() + ms
+      }, skew)
+      await srv.attach(ctx)
+      return { ctx, page: await ctx.newPage() }
+    }
+    const a = await skewed(aSkew)
+    await SCREENS.welcome(a.page, baseURL, ids)
+    await openSettings(a.page)
+    await a.page.getByTestId('tour-settings').getByRole('button', { name: 'Redo tour' }).click()
+    await expect(popover(a.page)).toBeVisible()
+    await expect.poll(() => srv.state.status).toBe('not_started')
+
+    const b = await skewed(bSkew) // the server says not_started: the tour starts here, and the user skips it
+    await SCREENS.welcome(b.page, baseURL, ids)
+    await expect(popover(b.page)).toBeVisible()
+    await b.page.getByTestId('tour-skip').click()
+    await expect.poll(() => srv.state.status).toBe('skipped')
+    expect(srv.arrivals).toEqual(['not_started', 'skipped'])
+
+    // a third browser never sees the tour
+    const c = await open(browser, srv)
+    const read = c.page.waitForResponse((r) => r.url().endsWith('/api/tour') && r.request().method() === 'GET')
+    await SCREENS.welcome(c.page, baseURL, ids)
+    await read
+    await c.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await expect(popover(c.page)).toHaveCount(0)
+    await Promise.all([a.ctx.close(), b.ctx.close(), c.ctx.close()])
+  })
+}

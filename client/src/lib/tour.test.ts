@@ -3,7 +3,8 @@
 //   node --test client/src/lib/tour.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { TOUR_STEPS, resolveTourSteps, shouldAutoStart, nextIndex, parseTourState, nextSeq } from './tour.ts'
+import { TOUR_STEPS, resolveTourSteps, shouldAutoStart, nextIndex, parseTourState } from './tour.ts'
+import * as tour from './tour.ts'
 
 test('the tour has 5 to 7 steps, each with a distinct anchor and its own i18n keys', () => {
   assert.ok(TOUR_STEPS.length >= 5 && TOUR_STEPS.length <= 7)
@@ -49,8 +50,7 @@ test('nextIndex moves within bounds and signals the end', () => {
   assert.equal(nextIndex(2, 1, 3), 3) // past the last step = finished
 })
 
-test('nextSeq is strictly increasing even inside one millisecond (writes are ordered by click, not by arrival)', () => {
-  const seqs = Array.from({ length: 50 }, () => nextSeq())
-  for (let i = 1; i < seqs.length; i++) assert.ok(seqs[i]! > seqs[i - 1]!)
-  assert.ok(Number.isSafeInteger(seqs[0]!))
+test('there is no client clock in the write path: no nextSeq export, and saveTourState takes (status, step) only', () => {
+  assert.equal('nextSeq' in tour, false)
+  assert.equal(tour.saveTourState.length, 1) // (status, stepIndex = 0): a defaulted parameter does not count
 })

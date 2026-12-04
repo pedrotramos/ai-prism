@@ -177,8 +177,7 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0) // Settings closes, the tour runs over the app
     await expect(popover(page)).toBeVisible()
     await expect(page.getByTestId('tour-progress')).toContainText('Step 1 of')
-    expect(server.puts[0]).toMatchObject({ status: 'not_started', step: 0 })
-    expect(Number.isSafeInteger(server.puts[0].seq)).toBe(true) // the click order the server uses to ignore a stale write
+    expect(server.puts[0]).toEqual({ status: 'not_started', step: 0 }) // no client clock in the body
 
     // leaving it again, then Settings reads skipped; regretting is one more click
     await page.getByTestId('tour-skip').click()
