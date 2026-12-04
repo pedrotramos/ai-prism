@@ -55,7 +55,7 @@ test('a new chat starts on Auto; the effort control gives way to the router hint
   await expect(panel.locator('[data-model-item][aria-pressed="true"]')).toContainText('Auto')
   await expect(panel.getByTestId('effort-control')).toHaveCount(0)
   await expect(panel.getByTestId('effort-auto-hint')).toBeVisible()
-  await panel.locator('[data-model-item]', { hasText: ROUTED.label }).first().click()
+  await panel.locator('[data-model-item]:not([data-auto-item])').first().click() // a pinned model, not the "More models" fold
   await modelButton(page).click()
   await expect(page.getByTestId('effort-auto-hint')).toHaveCount(0)
   await ctx.close()
@@ -64,9 +64,10 @@ test('a new chat starts on Auto; the effort control gives way to the router hint
 test('picking Auto stores it and a turn sends model "auto" with no reasoning_effort', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   const panel = await openPicker(page)
-  await panel.locator('[data-model-item]', { hasText: ROUTED.label }).first().click()
+  await panel.locator('[data-model-item]:not([data-auto-item])').first().click()
+  expect(await page.evaluate(() => localStorage.getItem('prism-model'))).not.toBe('auto')
   await modelButton(page).click()
-  await page.getByRole('dialog', { name: /model/i }).locator('[data-model-item]', { hasText: /^Auto/ }).click()
+  await page.getByRole('dialog', { name: /model/i }).locator('[data-auto-item]').click()
   expect(await page.evaluate(() => localStorage.getItem('prism-model'))).toBe('auto')
   await page.locator('textarea').first().fill('hello')
   await page.keyboard.press('Enter')
@@ -101,6 +102,8 @@ test('the answer chip reads "Auto → model · level" with the router cost; a vi
   await expect(chip).toHaveText(`Auto → ${ROUTED.label} · High`)
   await expect(page.getByTestId('route-cost')).toBeVisible()
   await expect(page.getByTestId('route-cost')).toHaveAttribute('title', /OpenJev/)
+  await page.waitForTimeout(450) // the message fades in
+  await page.locator('[data-testid="route-chip"]').scrollIntoViewIfNeeded()
   await shot(page, 'chip-dark')
   await ctx.close()
 
@@ -108,14 +111,16 @@ test('the answer chip reads "Auto → model · level" with the router cost; a vi
   await runTurn(viewer.page, { model: ROUTED.id, model_route: null })
   await expect(viewer.page.getByText('Hi there').first()).toBeVisible()
   await expect(viewer.page.getByTestId('route-chip')).toHaveCount(0)
-  await expect(viewer.page.locator('main').getByText(ROUTED.label).first()).toBeVisible()
+  await expect(viewer.page.getByTestId('model-chip').first()).toContainText(ROUTED.label) // the plain model chip
   await viewer.ctx.close()
 })
 
 test('the chip shows the level "Default" when the router sent no effort, and a shadow record stays the plain chip', async ({ browser }) => {
-  const a = await open(browser)
+  const a = await open(browser, { theme: 'light' })
   await runTurn(a.page, { model: ROUTED.id, model_route: { ...ROUTE, decision: { ...ROUTE.decision, reasoningEffort: null } } })
   await expect(a.page.getByTestId('route-chip')).toHaveText(`Auto → ${ROUTED.label} · Default`)
+  await a.page.waitForTimeout(450)
+  await shot(a.page, 'chip-light')
   await a.ctx.close()
   const b = await open(browser)
   await runTurn(b.page, { model: ROUTED.id, model_route: { ...ROUTE, mode: 'shadow', applied: false } })
@@ -169,7 +174,7 @@ test('admin: mode off / shadow / on with a beta badge on "on", 3 selects of enab
   const modes = section.getByRole('radiogroup', { name: 'Mode' })
   await expect(modes.getByRole('radio')).toHaveCount(3)
   await expect(modes.getByRole('radio', { name: /Shadow/ })).toBeChecked()
-  await expect(modes.getByRole('radio', { name: /^On/ })).toContainText('Beta')
+  await expect(modes.locator('label', { hasText: /^On/ })).toContainText('Beta')
   for (const tier of ['Complex', 'Balanced', 'Fast']) {
     const sel = section.getByLabel(tier, { exact: true })
     await expect(sel.locator('option')).toHaveText(['Choose a model', 'Big Model', 'Balanced Model', 'Fast Model'])
@@ -192,6 +197,7 @@ test('admin: "on" with a tier missing is held back before any request; tierStatu
   })
   await expect(section.getByText('This model is no longer enabled')).toBeVisible()
   await expect(section.getByText('Does not accept images')).toBeVisible()
+  await section.getByLabel('Balanced', { exact: true }).selectOption('') // a tier left empty
   await section.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: /^On/ }).check()
   await section.getByRole('button', { name: 'Save routing' }).click()
   await expect(section.getByRole('alert')).toContainText('all three')
@@ -217,12 +223,13 @@ for (const theme of ['light', 'dark']) {
     })
     await expect(section.getByLabel('Complex', { exact: true })).toHaveValue('m-big')
     await shot(page, `admin-${theme}`)
-    const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).include('[role="region"][aria-label="Smart routing"]').analyze()
+    const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).include('section[role="region"]').analyze()
     expect(res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([])
     await ctx.close()
 
     const p = await open(browser, { theme })
     await openPicker(p.page)
+    await p.page.waitForTimeout(450) // the panel fades in (250 ms): axe must see the final paint
     await shot(p.page, `picker-${theme}`)
     const r2 = await new AxeBuilder({ page: p.page }).withTags(AXE_TAGS).include('[role="dialog"]').analyze()
     expect(r2.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([])

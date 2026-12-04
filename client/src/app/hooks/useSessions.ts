@@ -60,6 +60,8 @@ export interface ChatMessage {
   tool_calls?: unknown
   created_at?: string | null
   sent_by?: string | null
+  // smart routing: the router's record for this answer (the owner only; null for everyone else), see lib/modelRouting.ts
+  model_route?: unknown
 }
 
 /** A tool toggled on for a chat, e.g. `{ kind: 'genie-one' }`. */
