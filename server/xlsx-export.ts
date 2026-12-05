@@ -51,6 +51,8 @@ interface XChartSpec {
   tableBlock?: number
   categoryColumn?: number | null
   valueColumns?: number[]
+  /** choropleth: table row indices with no geographic key; the colour scale skips them (server/sheetGeo.ts) */
+  geoSkipRows?: number[]
 }
 interface XSheet {
   name: string
@@ -556,6 +558,22 @@ function buildInstructionsSheet(wb: ExcelJS.Workbook, theme: SheetTheme, meta: B
 
 // ---- chart range resolution ----------------------------------------------
 
+// The contiguous runs of sheet rows first..last without the rows whose table index (row - base) is in `skip`: a colour scale over several ranges.
+function rowRuns(first: number, last: number, skip: number[] | undefined, base: number): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  const skipped = new Set(skip || [])
+  let start: number | null = null
+  for (let r = first; r <= last + 1; r++) {
+    const keep = r <= last && !skipped.has(r - base)
+    if (keep && start === null) start = r
+    if (!keep && start !== null) {
+      out.push([start, r - 1])
+      start = null
+    }
+  }
+  return out
+}
+
 // Resolve a chart's declared table block + category/value columns into
 // absolute, sheet-qualified A1 ranges against the grid we actually wrote. The
 // model gives a block index + column indices, never raw ranges — so a chart
@@ -580,7 +598,7 @@ function resolveChart(sheetBuilt: BuiltSheet, chart: XChartSpec): ResolvedChart 
     kind: chart.kind,
     title: chart.title || '',
     // heatmap: the value cells the colour scale covers (sheet-local refs)
-    cells: valCols.map((col: number) => `${colLetter(col)}${first}:${colLetter(col)}${last}`).join(' '),
+    cells: valCols.flatMap((col: number) => rowRuns(first, last, chart.geoSkipRows, first).map(([a, b]) => `${colLetter(col)}${a}:${colLetter(col)}${b}`)).join(' '),
     cat: q(catCol, first, last),
     series: valCols.map((col: number) => ({ name: headerCell(col), val: q(col, first, last) })),
     categoryCount: rowCount,

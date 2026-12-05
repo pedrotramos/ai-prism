@@ -11,6 +11,8 @@ import { sanitizeSpreadsheet } from './blocks.ts'
 type Json = any
 
 const UF = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']
+// ExcelJS reads conditional formats back but does not type them
+const cfRefs = (ws: ExcelJS.Worksheet): string[] => (ws as unknown as { conditionalFormattings: Array<{ ref: string }> }).conditionalFormattings.map((c) => c.ref)
 const table = (labels: string[]) => ({
   kind: 'table',
   columns: [{ header: 'UF' }, { header: 'Receita', format: 'currency' }],
@@ -91,5 +93,21 @@ test('xlsx choropleth colorScale excludes rows whose geographic key lost a colli
   await wb.xlsx.load((await renderXlsx(sanitizeSpreadsheet(spec(labels))!)) as unknown as ArrayBuffer)
   const ws = wb.getWorksheet('Receita')!
   assert.equal(ws.getCell(29, 3).value, null, 'the later alias row has no geographic key')
-  assert.deepEqual(ws.conditionalFormattings.map((rule) => rule.ref), ['B3:B28'], 'only keyed region values participate in the map scale')
+  assert.deepEqual(cfRefs(ws), ['B3:B28'], 'only keyed region values participate in the map scale')
+})
+
+test('xlsx choropleth colorScale: an alias row in the middle splits the range; the table values stay', async () => {
+  const labels = ['SP', 'São Paulo', 'RJ', 'MG', 'BA', 'CE', 'PR', 'SC']
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load((await renderXlsx(sanitizeSpreadsheet(spec(labels))!)) as unknown as ArrayBuffer)
+  const ws = wb.getWorksheet('Receita')!
+  assert.deepEqual(cfRefs(ws), ['B3 B5:B10'])
+  assert.equal(ws.getCell(4, 2).value, 110, 'the alias row keeps its value in the table')
+  assert.equal(ws.getCell(4, 3).value, null)
+})
+
+test('xlsx choropleth colorScale: with no collision the range is the whole column', async () => {
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load((await renderXlsx(sanitizeSpreadsheet(spec(UF))!)) as unknown as ArrayBuffer)
+  assert.deepEqual(cfRefs(wb.getWorksheet('Receita')!), ['B3:B29'])
 })

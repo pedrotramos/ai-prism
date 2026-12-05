@@ -122,6 +122,28 @@ const COLUMN_HINT: Array<[RegExp, GeoLayer]> = [
  * Unmatched labels keep a null key so `keys` lines up with the input.
  */
 export function matchGeo(index: GeoKeyIndex, labels: ReadonlyArray<string | number>, hint?: { column?: string }): GeoMatch | null {
+  const r = resolve(index, labels, hint)
+  if (!r || r.matched / r.total < GEO_MIN_SHARE) return null
+  const { layer, keys, matched, total, collisions } = r
+  const l = lookup(index)
+  let scope: string | undefined
+  let file = index.files[layer] as string
+  if (layer === 'br-mun') {
+    const ufs = new Set(keys.filter((k): k is string => !!k).map((k) => l.munUf.get(k)))
+    if (ufs.size === 1) {
+      const uf = [...ufs][0]!
+      const scoped = index.files.munByUf[uf]
+      if (scoped) {
+        scope = `BR-${uf}`
+        file = scoped
+      }
+    }
+  }
+  return { layer, ...(scope ? { scope } : {}), file, keys, matched, total, ...(collisions ? { collisions } : {}) }
+}
+
+/** The best layer's keys with collisions already removed, before any threshold: what matchGeo and the counts of matchGeoRows both read. */
+function resolve(index: GeoKeyIndex, labels: ReadonlyArray<string | number>, hint?: { column?: string }): { layer: GeoLayer; keys: (string | null)[]; matched: number; total: number; collisions: number } | null {
   const total = labels.length
   if (!total) return null
   const l = lookup(index)
@@ -155,23 +177,7 @@ export function matchGeo(index: GeoKeyIndex, labels: ReadonlyArray<string | numb
     collisions++
     return null
   })
-  const matched = best.matched - collisions
-  if (matched / total < GEO_MIN_SHARE) return null
-  const layer = best.layer
-  let scope: string | undefined
-  let file = index.files[layer] as string
-  if (layer === 'br-mun') {
-    const ufs = new Set(keys.filter((k): k is string => !!k).map((k) => l.munUf.get(k)))
-    if (ufs.size === 1) {
-      const uf = [...ufs][0]!
-      const scoped = index.files.munByUf[uf]
-      if (scoped) {
-        scope = `BR-${uf}`
-        file = scoped
-      }
-    }
-  }
-  return { layer, ...(scope ? { scope } : {}), file, keys, matched, total, ...(collisions ? { collisions } : {}) }
+  return { layer: best.layer, keys, matched: best.matched - collisions, total, collisions }
 }
 
 /** The `ValidateContext.matchGeo` of validateChartSpec (chartSpecValidate.ts): the share of rows that resolve. */
@@ -182,11 +188,7 @@ export function matchGeoRows(
 ): { matched: number; total: number } {
   if (type === 'pointmap') return { matched: geo.length, total: geo.length } // lat/lng ranges are checked by the validator itself
   const labels = geo.map((r) => String(r[0] ?? ''))
-  const m = matchGeo(index, labels)
-  if (m) return { matched: m.matched, total: m.total }
-  // under 80%: report the best layer's real rate so the caller can show a count
-  const l = lookup(index)
-  let best = 0
-  for (const run of [matchWorld, matchUf, matchMun]) best = Math.max(best, labels.reduce((n, t) => n + (t && run(l, t) ? 1 : 0), 0))
-  return { matched: best, total: labels.length }
+  // the counts of the best layer AFTER distinct-label collisions are removed, whether or not it reaches 80% (the validator applies the threshold)
+  const r = resolve(index, labels)
+  return r ? { matched: r.matched, total: r.total } : { matched: 0, total: labels.length }
 }

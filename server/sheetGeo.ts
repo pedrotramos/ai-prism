@@ -35,21 +35,25 @@ export function withGeoKeys<T extends { sheets?: Json[] }>(spec: T): T {
     if (!charts.some((c) => c.kind === 'choropleth')) return sheet
     const blocks: Json[] = [...(sheet.blocks || [])]
     const done = new Set<number>()
-    for (const ch of charts) {
-      if (ch.kind !== 'choropleth' || done.has(ch.tableBlock)) continue
+    const out = charts.map((ch: Json) => {
+      if (ch.kind !== 'choropleth') return ch
       const table = blocks[ch.tableBlock]
-      if (table?.kind !== 'table') continue
+      if (table?.kind !== 'table') return ch
       const m = matchSheetCategory(table, ch.categoryColumn)
-      if (!m) continue
-      done.add(ch.tableBlock)
-      blocks[ch.tableBlock] = {
-        ...table,
-        columns: [...table.columns, { header: GEO_KEY_HEADER, format: 'text', role: 'normal' }],
-        rows: table.rows.map((r: Json, i: number) => [...rowCells(table, r), m.keys[i] ?? '']),
+      if (!m) return ch
+      if (!done.has(ch.tableBlock)) {
+        done.add(ch.tableBlock)
+        blocks[ch.tableBlock] = {
+          ...table,
+          columns: [...table.columns, { header: GEO_KEY_HEADER, format: 'text', role: 'normal' }],
+          rows: table.rows.map((r: Json, i: number) => [...rowCells(table, r), m.keys[i] ?? '']),
+        }
       }
-    }
+      // rows with no key (a collision loser, or a label that is no region) stay in the table but are not on the map: the colour scale skips them
+      return { ...ch, geoSkipRows: m.keys.flatMap((k, i) => (k ? [] : [i])) }
+    })
     if (done.size) blocks.push({ kind: 'note', text: GEO_ATTRIBUTION })
-    return { ...sheet, blocks }
+    return { ...sheet, blocks, charts: out }
   })
   return { ...spec, sheets }
 }
