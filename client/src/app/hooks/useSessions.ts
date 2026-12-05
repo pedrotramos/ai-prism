@@ -153,6 +153,8 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
   const [navKey, setNavKey] = useState(0)
   const [streaming, setStreaming] = useState(false)
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
   const [systemPrompt, setSystemPrompt] = useState('')
   const [enabledTools, setEnabledTools] = useState<EnabledTool[]>(DEFAULT_TOOLS)
   const [input, setInput] = useState('')
@@ -264,7 +266,9 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   // pure state transitions — no URL side effects, safe to call from the
   // popstate handler (which must never push a *new* history entry back)
-  const resetToNewChat = () => {
+  // `keepDraft` is for the boot: the composer is on screen while the first loads are in flight, and what was typed meanwhile is not
+  // from a chat being left, so it is not cleared (an event passed by a click handler has no such flag, so it still clears).
+  const resetToNewChat = (opts?: { keepDraft?: boolean }) => {
     if (streaming) return
     leaveConversation(null)
     setPendingEphemeral(false)
@@ -273,8 +277,10 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     setMessages([])
     setSystemPrompt('')
     setEnabledTools(DEFAULT_TOOLS())
-    setInput('')
-    setFiles([])
+    if (opts?.keepDraft !== true) {
+      setInput('')
+      setFiles([])
+    }
     setView('chat')
   }
 
@@ -332,7 +338,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   // #/projects[/:id] is the Projects screen. #/costs is
   // the admin Costs page; for a non-admin the page itself says "admins only"
   // (the server answers 403), so a shared link never lands on a blank screen.
-  const applyRoute = (route: Route, list?: Session[]) => {
+  const applyRoute = (route: Route, list?: Session[], opts?: { keepDraft?: boolean }) => {
     if (route.view === 'projects') {
       setMissingId(null)
       setProjectId(route.projectId)
@@ -348,17 +354,22 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
       setView('share')
     }
     else if (route.view === 'chat' && route.sessionId) return loadSession(route.sessionId, list)
-    else resetToNewChat()
+    else resetToNewChat(opts)
   }
 
   // first load: `before` fetches the catalog (useSettingsState), then the list,
   // then the deep link. `list` is passed explicitly: `sessions` state is not
   // updated yet inside this closure.
+  //
+  // The boot runs from the mount effect, so its closure is the first render's: `streaming` in it is always false. The composer is
+  // usable before the loads settle, so a turn can already be streaming when the route is applied; then the URL is the user's now
+  // (replaceHash on the meta event) and applying the first one would reset the chat under the stream. `streamingRef` is the live value.
   const boot = async (before?: () => Promise<void> | void) => {
     try {
       await before?.()
       const list = await loadSessions()
-      await applyRoute(parseRoute(location.hash), list)
+      if (streamingRef.current) return
+      await applyRoute(parseRoute(location.hash), list, { keepDraft: true })
     } catch (e) {
       notifyError(e)
     } finally {

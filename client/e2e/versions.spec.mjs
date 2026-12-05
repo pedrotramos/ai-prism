@@ -509,6 +509,36 @@ for (const [locale, text] of [
   })
 }
 
+// The CI flake of the test above, made deterministic: the composer is usable while the boot's first loads are in flight, so the user can type AND send before they settle.
+// Typing then lost the draft (the boot opened "a new chat" over it), and a send then lost the streaming answer (the same reset ran under the stream), so the refusal had no bubble.
+test('a turn sent before the first load settles keeps its stream: the refusal notice still shows', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser, { held: true })
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let listed = false
+  await ctx.route(/\/api\/sessions(\?.*)?$/, async (route) => {
+    await gate
+    listed = true
+    await route.fallback()
+  })
+  try {
+    await page.goto(`${baseURL}/#/chat`)
+    await page.locator('textarea').first().fill('troque o slide 3')
+    await page.locator('textarea').first().press('Enter')
+    await page.waitForFunction(() => !!window.__held) // the stream is open while the boot is still waiting for the list
+    release()
+    await expect.poll(() => listed).toBe(true)
+    await expect(page.getByText('Ambiente local de demonstração').first()).toBeVisible() // the boot reached applyRoute (the next microtask after the list)
+    await page.evaluate((sid) => window.__held.send({ type: 'meta', sessionId: sid, isNew: true }), ids.s2)
+    await page.evaluate((e) => window.__held.send(e), { type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: ids.deck, reason: 'busy', phase: 'reviewing', retryAfterMs: 5000 })
+    await expect(page.locator('[data-edit-refused="busy"]')).toHaveCount(1)
+    expect(errors).toEqual([])
+  } finally {
+    release()
+    await ctx.close()
+  }
+})
+
 // the PR's screenshots: the panel with a version open, and the lock banner, in light and dark, in pt, en and es (only when E2E_SHOTS names a directory)
 for (const [locale, lang] of [['pt-BR', 'pt'], ['en-US', 'en'], ['es-ES', 'es']]) {
   for (const theme of ['light', 'dark']) {

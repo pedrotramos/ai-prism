@@ -810,3 +810,31 @@ test('a failed latest style save is reported when an older save never resolves',
     await ctx.close()
   }
 })
+
+// Boot race (the versions.spec "refused chat edit" CI flake): the composer is on screen while the first loads are still in flight. When the
+// boot lands on a plain #/chat it opened a "new chat", which cleared the box: a draft typed meanwhile vanished and Enter sent nothing.
+test('a draft typed before the first load settles survives it', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let listed = false
+  await ctx.route(/\/api\/sessions(\?.*)?$/, async (route) => {
+    await gate
+    listed = true
+    await route.fallback()
+  })
+  try {
+    await page.goto(`${baseURL}/#/chat`)
+    const box = page.getByRole('textbox', { name: 'Message' })
+    await box.fill('troque o slide 3')
+    release()
+    await expect.poll(() => listed).toBe(true)
+    // the list is in the sidebar once the boot has gone on to applyRoute (the next microtask after the list), so the draft is judged after it
+    await expect(page.getByText('Ambiente local de demonstração').first()).toBeVisible()
+    await expect(box).toHaveValue('troque o slide 3')
+  } finally {
+    release()
+    await ctx.close()
+  }
+})
