@@ -379,7 +379,7 @@ test('appendTurnEvents refuses a batch that does not start at last_seq + 1 (type
   const d = await deployment()
   const s = await session(d, ANA)
   const { runId } = (await start(d, ANA, s)) as { runId: string }
-  const append = (batch: ReturnType<typeof ev>) => asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', batch, 60_000, at(1)))
+  const append = (batch: { seqFrom: number; seqTo: number; events: { type: string }[] }) => asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', batch, 60_000, at(1)))
   const seqCode = (code: string) => (e: unknown) => e instanceof TurnSeqError && e.code === code
   await assert.rejects(append(ev(1, 2)), seqCode('turn_seq_gap'), 'the first batch must start at 1')
   await append(ev(3))
