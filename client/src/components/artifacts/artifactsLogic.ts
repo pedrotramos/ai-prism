@@ -3,8 +3,15 @@
 
 export const KINDS = ['deck', 'spreadsheet', 'document', 'image'] as const
 export type ArtifactKind = (typeof KINDS)[number]
-export const SCOPES = ['mine', 'projects', 'shared_with_me', 'shared_by_me'] as const
+/** "all" ("Todos") is the default tab (V6): one item per artifact the caller can reach, whatever the route. */
+export const SCOPES = ['all', 'mine', 'projects', 'shared_with_me', 'shared_by_me'] as const
 export type ArtifactScope = (typeof SCOPES)[number]
+export const DEFAULT_SCOPE: ArtifactScope = 'all'
+
+/** Why the caller sees an artifact (scope=all). Mirrors shared/artifactVersions.ts ArtifactAccess. */
+export const ACCESS_LEVELS = ['owner', 'project', 'chat_live_manage', 'chat_live_edit', 'chat_live_view', 'manage', 'edit', 'all_versions', 'versions', 'legacy_snapshot'] as const
+export type ArtifactAccess = (typeof ACCESS_LEVELS)[number]
+export type ArtifactPhase = 'idle' | 'generating' | 'reviewing'
 
 /** One row of GET /api/artifacts (the exact shape of design section 2). */
 export interface ArtifactItem {
@@ -20,6 +27,13 @@ export interface ArtifactItem {
   readOnly: boolean
   /** the creator of the source chat's e-mail, whoever authored the artifact */
   owner: string
+  // scope=all only
+  access?: ArtifactAccess
+  versionNo?: number
+  versionCount?: number
+  phase?: ArtifactPhase
+  /** the version numbers a `versions` share lists */
+  sharedVersionNos?: number[]
 }
 export interface ArtifactsPage {
   items: ArtifactItem[]
@@ -99,3 +113,22 @@ export function shareBadge(i: ArtifactItem): { modeKey: string; roleKey: string 
 
 /** GET: how many chat snapshots hold this artifact (they keep it after a delete). */
 export const deleteImpactUrl = (i: Pick<ArtifactItem, 'kind' | 'id'>): string => `/api/artifacts/${encodeURIComponent(i.kind)}/${encodeURIComponent(i.id)}/chat-snapshots`
+
+/** The catalog key of the access badge (scope=all), or null for a row from another scope. An unknown value from a newer server shows no badge rather than a raw key. */
+export function accessBadgeKey(i: Pick<ArtifactItem, 'access'>): string | null {
+  return i.access && (ACCESS_LEVELS as readonly string[]).includes(i.access) ? `artifacts.access.${i.access}` : null
+}
+
+/** "v3": the version a card is at (an image has none). For a `versions` share it is the newest version she was given. */
+export function versionChip(i: Pick<ArtifactItem, 'kind' | 'versionNo'>): string | null {
+  return i.kind !== 'image' && Number.isInteger(i.versionNo) && (i.versionNo as number) >= 1 ? `v${i.versionNo}` : null
+}
+
+/** "3, 7": the versions a `versions` share lists, in order; null when the item is not one. */
+export function sharedVersionsList(i: Pick<ArtifactItem, 'sharedVersionNos'>): string | null {
+  const n = i.sharedVersionNos
+  return Array.isArray(n) && n.length ? [...n].filter(Number.isInteger).sort((a, b) => a - b).join(', ') : null
+}
+
+/** An AI edit holds the artifact now (generating or reviewing). */
+export const isBusy = (i: Pick<ArtifactItem, 'phase'>): boolean => i.phase === 'generating' || i.phase === 'reviewing'

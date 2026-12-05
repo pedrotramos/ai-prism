@@ -27,6 +27,7 @@ import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
 import { artifactReadSql } from '../artifactAccess.ts'
 import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
 import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
+import type { ArtifactAccess, ArtifactPhase } from '../../shared/artifactVersions.ts'
 
 interface KindSpec {
   table: string
@@ -56,6 +57,13 @@ export interface ArtifactItem {
   share: { token: string; mode: 'snapshot' | 'live'; myRole: 'view' | 'edit' | 'manage' | 'owner' } | null
   readOnly: boolean
   owner: string
+  // scope=all only (V6): why the caller sees it, and what a card says about its versions
+  access?: ArtifactAccess
+  versionNo?: number
+  versionCount?: number
+  phase?: ArtifactPhase
+  /** the version numbers a `versions` share lists (and nothing else of the artifact) */
+  sharedVersionNos?: number[]
 }
 export interface ArtifactsPage {
   items: ArtifactItem[]
@@ -73,6 +81,7 @@ export function likeContains(text: string): string {
 export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 'kind' | 'scope' | 'limit' | 'q' | 'cursor'>): Promise<ArtifactsPage> {
   if (!email) return { items: [], nextCursor: null }
   if (query.scope === 'shared_with_me' || query.scope === 'shared_by_me') return listSharedTx(c, email, query)
+  if (query.scope === 'all') return listAllTx(c, email, query)
   const params: unknown[] = []
   const bind = (v: unknown) => (params.push(v), `$${params.length}`)
   const kinds = query.kind ? [query.kind] : [...ARTIFACT_KINDS]
@@ -117,6 +126,162 @@ export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<Art
     nextCursor: more && last ? encodeArtifactCursor({ ts: String(last.ts), kind: last.kind as ArtifactKind, id: String(last.id) }) : null,
   }
 }
+
+// ---- scope=all: "Todos os acessíveis" (versioning-v6) -----------------------------------------------------------------------------------------------------------
+// Every route into an artifact, as one UNION ALL, then ONE row per (kind, id): the highest rank wins (the newest date breaks a tie), THEN the keyset applies, so a page
+// boundary never repeats or skips an artifact even when two routes carry different dates. The sets of ids the caller reaches (her projects, the chats and artifacts
+// shared with her live, her valid shares, the versions they list) come from the database functions ONCE, in a materialized CTE: a branch reads them as an InitPlan on
+// that one row, so the work does not grow with the number of artifacts (no per-row function call). Metadata only: never a slide, a cell or a markdown body.
+//
+//   rank  access            route
+//   50    owner             her own artifact of a personal chat
+//   40    project           any artifact of a project chat she belongs to now
+//   36/35 chat_live_manage / chat_live_edit   a chat shared with her live (rank 3 / 2)
+//   34/33 manage / edit     an artifact shared with her live (rank 3 / 2)
+//   22    chat_live_view    a chat shared with her live (view)
+//   21    all_versions      an artifact shared with her live (view): every version, future ones included
+//   11    versions          a `versions` share: ONLY the sealed versions it lists (never the head: she cannot read it)
+//   10    legacy_snapshot   a frozen copy (a content snapshot made before versions)
+// Superseded rows (a legacy duplicate the backfill linked to its newest copy) are hidden only from a caller who can reach that successor (delta m); a temporary chat is never
+// listed. A received item has no chat of hers to open: its `share` is the way in (a second statement finds the token for the rows of the PAGE only).
+const ACCESS_RANK: Record<string, number> = { owner: 50, project: 40, chat_live_manage: 36, chat_live_edit: 35, manage: 34, edit: 33, chat_live_view: 22, all_versions: 21, versions: 11, legacy_snapshot: 10 }
+const VERSIONED = new Set<ArtifactKind>(['deck', 'spreadsheet', 'document'])
+/** The share (kind, mode) that explains a received access: where "open" goes. */
+const SHARE_OF: Record<string, { kind: 'chat' | 'artifact'; mode: 'live' | 'snapshot' }> = {
+  chat_live_manage: { kind: 'chat', mode: 'live' }, chat_live_edit: { kind: 'chat', mode: 'live' }, chat_live_view: { kind: 'chat', mode: 'live' },
+  manage: { kind: 'artifact', mode: 'live' }, edit: { kind: 'artifact', mode: 'live' }, all_versions: { kind: 'artifact', mode: 'live' },
+  versions: { kind: 'artifact', mode: 'snapshot' }, legacy_snapshot: { kind: 'artifact', mode: 'snapshot' },
+}
+const ROLE_OF_ACCESS = (a: string): 'view' | 'edit' | 'manage' => (a.endsWith('manage') ? 'manage' : a.endsWith('edit') ? 'edit' : 'view')
+
+const ACC_CTE = `acc AS MATERIALIZED (SELECT
+    (ai_prism.aip_my_project_ids())::bigint[] AS projects,
+    ai_prism.aip_my_live_session_ids(1) AS s1, ai_prism.aip_my_live_session_ids(2) AS s2, ai_prism.aip_my_live_session_ids(3) AS s3,
+    ai_prism.aip_my_live_artifact_ids('deck', 1) AS deck_1, ai_prism.aip_my_live_artifact_ids('deck', 2) AS deck_2, ai_prism.aip_my_live_artifact_ids('deck', 3) AS deck_3,
+    ai_prism.aip_my_live_artifact_ids('spreadsheet', 1) AS spreadsheet_1, ai_prism.aip_my_live_artifact_ids('spreadsheet', 2) AS spreadsheet_2, ai_prism.aip_my_live_artifact_ids('spreadsheet', 3) AS spreadsheet_3,
+    ai_prism.aip_my_live_artifact_ids('document', 1) AS document_1, ai_prism.aip_my_live_artifact_ids('document', 2) AS document_2, ai_prism.aip_my_live_artifact_ids('document', 3) AS document_3,
+    ai_prism.aip_my_live_artifact_ids('image', 1) AS image_1,
+    (ai_prism.aip_my_share_ids())::bigint[] AS sids,
+    ai_prism.aip_my_shared_version_ids() AS vids)`
+// the cast makes it an array EXPRESSION: `x = ANY ((SELECT col FROM acc))` would read as ANY over sub-select rows
+const acc = (col: string) => `((SELECT ${col} FROM acc)::bigint[])`
+
+/** One page of every artifact the caller reaches, one item each, highest access first on a tie of the date. */
+async function listAllTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 'kind' | 'limit' | 'q' | 'cursor'>): Promise<ArtifactsPage> {
+  const params: unknown[] = []
+  const bind = (v: unknown) => (params.push(v), `$${params.length}`)
+  const me = bind(email)
+  const pattern = query.q ? bind(likeContains(query.q)) : null
+  const kinds = query.kind ? [query.kind] : [...ARTIFACT_KINDS]
+  const limit = bind(query.limit + 1)
+  const after = query.cursor ? `WHERE (x.at, x.kind, x.id) < (${bind(query.cursor.ts)}::timestamptz, ${bind(query.cursor.kind)}::text, ${bind(query.cursor.id)}::bigint)` : ''
+  const like = (expr: string) => (pattern ? ` AND ${expr} ILIKE ${pattern} ESCAPE '\\'` : '')
+
+  const branches: string[] = []
+  for (const kind of kinds) {
+    const k = KINDS[kind]
+    const versioned = VERSIONED.has(kind)
+    const vno = versioned ? 'greatest(a.version_no, 1)' : '1'
+    const phase = versioned ? `CASE WHEN a.tweak_claim IS NOT NULL AND a.tweak_claim_until > now() THEN (CASE a.version_phase WHEN 'reviewing' THEN 'reviewing' ELSE 'generating' END) ELSE 'idle' END` : `'idle'`
+    // the caller can read the head that replaced this copy: the same read rule as artifactReadSql, from the CTE's sets (no function call per row)
+    const reach = (h: string) =>
+      `(EXISTS (SELECT 1 FROM chat_sessions rs WHERE rs.id = ${h}.session_id AND ((rs.project_id IS NULL AND (${h}.user_email = ${me} OR rs.user_email = ${me})) OR (rs.project_id IS NOT NULL AND rs.project_id = ANY (${acc('projects')})))) ` +
+      `OR ${h}.session_id = ANY (${acc('s1')}) OR ${h}.id = ANY (${acc(`${kind}_1`)}))`
+    const live = versioned ? ` AND (a.superseded_by IS NULL OR NOT EXISTS (SELECT 1 FROM ${k.table} h WHERE h.id = a.superseded_by AND ${reach('h')}))` : ''
+    const cols = (rank: string, access: string, session: string, project: string, owner: string) =>
+      `SELECT '${kind}'::text AS kind, a.id, ${k.title} AS title, ${k.at} AS at, ${k.updatedBy} AS updated_by, ${rank} AS rank, ${access} AS access, ${vno}::int AS version_no, ${vno}::int AS version_count,
+              ${phase} AS phase, NULL::int[] AS shared_nos, ${session}::bigint AS session_id, ${project}::bigint AS project_id, ${owner}::text AS chat_owner`
+    // owner / project
+    branches.push(
+      `${cols(`CASE WHEN s.project_id IS NULL THEN 50 ELSE 40 END`, `CASE WHEN s.project_id IS NULL THEN 'owner' ELSE 'project' END`, 'a.session_id', 's.project_id', 's.user_email')}
+         FROM ${k.table} a JOIN chat_sessions s ON s.id = a.session_id
+        WHERE NOT s.ephemeral AND ((a.user_email = ${me} AND s.user_email = ${me} AND s.project_id IS NULL) OR (s.project_id IS NOT NULL AND s.project_id = ANY (${acc('projects')})))${like(k.title)}${live}`
+    )
+    // a chat shared with her live (the chat row is not hers to read: no join)
+    branches.push(
+      `${cols(`CASE WHEN a.session_id = ANY (${acc('s3')}) THEN 36 WHEN a.session_id = ANY (${acc('s2')}) THEN 35 ELSE 22 END`, `CASE WHEN a.session_id = ANY (${acc('s3')}) THEN 'chat_live_manage' WHEN a.session_id = ANY (${acc('s2')}) THEN 'chat_live_edit' ELSE 'chat_live_view' END`, 'a.session_id', 'NULL', 'NULL')}
+         FROM ${k.table} a WHERE a.session_id = ANY (${acc('s1')})${like(k.title)}${live}`
+    )
+    // the artifact itself shared with her live
+    const edit = kind === 'image' ? null : { m: acc(`${kind}_3`), e: acc(`${kind}_2`) }
+    branches.push(
+      `${cols(edit ? `CASE WHEN a.id = ANY (${edit.m}) THEN 34 WHEN a.id = ANY (${edit.e}) THEN 33 ELSE 21 END` : '21', edit ? `CASE WHEN a.id = ANY (${edit.m}) THEN 'manage' WHEN a.id = ANY (${edit.e}) THEN 'edit' ELSE 'all_versions' END` : `'all_versions'`, 'a.session_id', 'NULL', 'NULL')}
+         FROM ${k.table} a WHERE a.id = ANY (${acc(`${kind}_1`)})${like(k.title)}${live}`
+    )
+    if (versioned) {
+      // a `versions` share: the sealed versions it lists, never the head (the caller cannot read it: aipv_share_read is the policy that lets these rows out)
+      branches.push(
+        `SELECT * FROM (SELECT v.artifact_kind AS kind, v.artifact_id AS id, (array_agg(v.title ORDER BY v.version_no DESC))[1] AS title, max(v.created_at) AS at, NULL::text AS updated_by,
+                11 AS rank, 'versions'::text AS access, max(v.version_no)::int AS version_no, count(*)::int AS version_count, 'idle'::text AS phase, array_agg(v.version_no ORDER BY v.version_no) AS shared_nos,
+                NULL::bigint AS session_id, NULL::bigint AS project_id, NULL::text AS chat_owner
+           FROM artifact_versions v WHERE v.artifact_kind = '${kind}' AND v.id = ANY (${acc('vids')}) AND v.sealed_at IS NOT NULL GROUP BY v.artifact_kind, v.artifact_id) vv
+          WHERE true${like('vv.title')}`
+      )
+    }
+    // a frozen copy made before versions (a manifest v2 is a `versions` share, above)
+    branches.push(
+      `SELECT s.artifact_kind AS kind, s.artifact_id AS id, s.title AS title, s.created_at AS at, NULL::text AS updated_by, 10 AS rank, 'legacy_snapshot'::text AS access, 1 AS version_no, 1 AS version_count,
+              'idle'::text AS phase, NULL::int[] AS shared_nos, NULL::bigint AS session_id, NULL::bigint AS project_id, NULL::text AS chat_owner
+         FROM shares s WHERE s.kind = 'artifact' AND s.mode = 'snapshot' AND s.artifact_kind = '${kind}' AND s.id = ANY (${acc('sids')}) AND s.snapshot ->> 'v' IS DISTINCT FROM '2'${like('s.title')}`
+    )
+  }
+  const r = await c.query(
+    `WITH ${ACC_CTE}
+     SELECT x.*, to_char(x.at AT TIME ZONE 'UTC', ${TS_FORMAT}) AS ts FROM (
+       SELECT DISTINCT ON (u.kind, u.id) u.* FROM (${branches.join('\n UNION ALL\n')}) u ORDER BY u.kind, u.id, u.rank DESC, u.at DESC) x
+      ${after}
+      ORDER BY x.at DESC, x.kind DESC, x.id DESC LIMIT ${limit}`,
+    params
+  )
+  const more = r.rows.length > query.limit
+  const rows = r.rows.slice(0, query.limit)
+  const last = rows[rows.length - 1]
+  // the way in for what is not hers: the share that explains each received row (one statement for the page, never one per row)
+  const received = rows.filter((x: Record<string, unknown>) => x.access !== 'owner' && x.access !== 'project')
+  const via = new Map<string, { token: string; mode: 'snapshot' | 'live'; owner: string }>()
+  if (received.length) {
+    const s = await c.query(
+      `SELECT DISTINCT ON (x.kind, x.id) x.kind, x.id, s.token, s.mode, s.created_by
+         FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::text[], $5::text[]) AS x(kind, id, sid, skind, smode)
+         JOIN shares s ON s.id = ANY ((SELECT ai_prism.aip_my_share_ids())::bigint[])
+          AND ((s.kind = 'artifact' AND s.artifact_kind = x.kind AND s.artifact_id = x.id) OR (s.kind = 'chat' AND s.session_id = x.sid))
+        ORDER BY x.kind, x.id, (s.kind = x.skind) DESC, (s.mode = x.smode) DESC, s.created_at DESC, s.id DESC`,
+      [
+        received.map((x: Record<string, unknown>) => x.kind), received.map((x: Record<string, unknown>) => x.id), received.map((x: Record<string, unknown>) => x.session_id ?? null),
+        received.map((x: Record<string, unknown>) => SHARE_OF[String(x.access)]?.kind ?? 'artifact'), received.map((x: Record<string, unknown>) => SHARE_OF[String(x.access)]?.mode ?? 'live'),
+      ]
+    )
+    for (const x of s.rows) via.set(`${x.kind}:${x.id}`, { token: String(x.token), mode: x.mode, owner: String(x.created_by) })
+  }
+  return {
+    items: rows.map((x: Record<string, unknown>) => {
+      const access = String(x.access) as ArtifactAccess
+      const own = access === 'owner' || access === 'project'
+      const sh = via.get(`${x.kind}:${x.id}`)
+      return {
+        kind: x.kind as ArtifactKind,
+        id: String(x.id),
+        title: String(x.title ?? ''),
+        updatedAt: String(x.ts).replace(/\.(\d{3})\d*Z$/, '.$1Z'),
+        updatedBy: (x.updated_by as string | null) ?? null,
+        // an owner or a project member opens the chat; a recipient has none of her own, only the share
+        sessionId: own && x.session_id != null ? String(x.session_id) : null,
+        projectId: access === 'project' && x.project_id != null ? String(x.project_id) : null,
+        share: own || !sh ? null : { token: sh.token, mode: sh.mode, myRole: ROLE_OF_ACCESS(access) },
+        // the owner is the creator of the source chat (D83), not the author of the artifact; a received item is never hers to delete
+        readOnly: own ? x.chat_owner !== email : true,
+        owner: own ? String(x.chat_owner) : (sh?.owner ?? ''),
+        access,
+        versionNo: Number(x.version_no),
+        versionCount: Number(x.version_count),
+        phase: String(x.phase) as ArtifactPhase,
+        ...(Array.isArray(x.shared_nos) ? { sharedVersionNos: (x.shared_nos as unknown[]).map(Number) } : {}),
+      }
+    }),
+    nextCursor: more && last ? encodeArtifactCursor({ ts: String(last.ts), kind: last.kind as ArtifactKind, id: String(last.id) }) : null,
+  }
+}
+void ACCESS_RANK
 
 const ID_RE = /^[0-9]{1,18}$/
 const ROLE_BY_RANK = ['view', 'view', 'edit', 'manage'] as const

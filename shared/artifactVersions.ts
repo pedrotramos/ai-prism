@@ -50,6 +50,8 @@ export interface ArtifactState {
   draft: boolean
   /** present only while a lease is live: how long until it lapses by itself, read under the caller's RLS (the client's /state poll waits this long) */
   retryAfterMs?: number
+  /** the id of the artifact that replaced this legacy copy (the backfill's `superseded_by`), only when the caller can reach it; omitted otherwise (design delta m) */
+  supersededBy?: string
 }
 
 /** What POST …/versions (save version) and POST …/versions/:n/restore answer: the head's version and its new revision (the next If-Match), and whether a version was written. */

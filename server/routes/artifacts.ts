@@ -7,6 +7,9 @@
 //          `mine` = what the caller created in his personal chats; `projects` = every artifact of the project chats he is a member of
 //          (another member's is readOnly). `shared_with_me` / `shared_by_me` (SH6) = the artifact SHARES she received / made: `share` is
 //          { token, mode, myRole } (myRole 'owner' for shared_by_me); a received item has no chat (sessionId null), "open" is its share.
+//          `all` (V6, "Todos os acessíveis"): ONE item per artifact the caller reaches by any of those routes, the highest access winning; superseded copies the caller can
+//          replace by their head, and temporary chats, are left out. Its items also carry { access, versionNo, versionCount, phase, sharedVersionNos? } (design-versioning.md
+//          §4.6). A `versions` recipient sees the numbers she was given, never the head. The keyset applies AFTER the one-row-per-artifact step. The query default stays `mine`.
 //   GET    /api/artifacts/:kind/:id/chat-snapshots   200 { count }: the live chat snapshots that still contain the artifact (the owner's
 //          delete confirmation); 404 artifact_not_found for anyone but the chat's creator; 400 invalid_kind | invalid_id.
 //   DELETE /api/artifacts/:kind/:id

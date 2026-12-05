@@ -13,6 +13,9 @@ const KEYS = [
   'artifacts.delete', 'artifacts.deleteAria',
   'artifacts.confirm.title', 'artifacts.confirm.body', 'artifacts.confirm.cancel', 'artifacts.confirm.ok', 'artifacts.deleting', 'artifacts.deleted',
   'artifacts.by', 'artifacts.editedBy', 'artifacts.inProject', 'artifacts.untitled',
+  'artifacts.scope.all', 'artifacts.versions.shared', 'artifacts.phase.busy',
+  'artifacts.access.owner', 'artifacts.access.project', 'artifacts.access.chat_live_view', 'artifacts.access.chat_live_edit', 'artifacts.access.chat_live_manage',
+  'artifacts.access.edit', 'artifacts.access.manage', 'artifacts.access.all_versions', 'artifacts.access.versions', 'artifacts.access.legacy_snapshot',
   'artifacts.error.list', 'artifacts.error.delete', 'artifacts.error.network', 'artifacts.error.notOwner', 'artifacts.error.gone', 'artifacts.retry',
 ]
 

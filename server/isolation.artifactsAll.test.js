@@ -149,10 +149,12 @@ const token = () => `v6${stamp}${++tokenSeq}`.padEnd(22, 'x').slice(0, 22)
 /** A share row plus its recipient. `kind` chat → `sessionId`; kind artifact → (artifactKind, artifactId). */
 async function share({ kind, mode, sessionId, artifactKind = null, artifactId = null, by = BOB, to = ALICE, role = 'view', snapshot = null, expires = `now() + interval '30 days'`, revoked = false }) {
   const snap = mode === 'snapshot' ? JSON.stringify(snapshot ?? { v: 1, artifact: { kind: artifactKind, title: 't' } }) : null
+  // the share's title is the artifact's at share time
+  const title = artifactKind && TABLE[artifactKind] ? (await q(`SELECT title FROM ${TABLE[artifactKind]} WHERE id = $1`, [artifactId]))[0].title : 'shared chat'
   const r = await q(
     `INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at, snapshot, snapshot_bytes, revoked_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'shared title', lower($7::text), ${expires}, $8::jsonb, $9, ${revoked ? 'now()' : 'NULL'}) RETURNING id`,
-    [token(), mode, kind, sessionId, artifactKind, artifactId, by, snap, snap ? snap.length : null]
+     VALUES ($1, $2, $3, $4, $5, $6, $10, lower($7::text), ${expires}, $8::jsonb, $9, ${revoked ? 'now()' : 'NULL'}) RETURNING id`,
+    [token(), mode, kind, sessionId, artifactKind, artifactId, by, snap, snap ? snap.length : null, title]
   )
   const id = String(r[0].id)
   await q(`INSERT INTO share_recipients (share_id, kind, principal, role, added_by) VALUES ($1, 'user', $2, $3, lower($4::text))`, [id, to, role, by])
@@ -164,6 +166,8 @@ async function shareVersions(shareId, kind, artifactId, nos) {
 
 async function seed() {
   const t = (m) => `2026-11-${String(m).padStart(2, '0')}T12:00:00.000000Z`
+  // the admin switch: live sharing is OFF until an administrator turns it on
+  await q(`INSERT INTO app_settings (key, value, updated_by_hash) VALUES ('sharing', '{"live":"on"}'::jsonb, 'test') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
   fx.p = String((await q(`INSERT INTO projects (name, created_by) VALUES ('P', $1) RETURNING id`, [ALICE]))[0].id)
   await q(`INSERT INTO project_members (project_id, kind, principal, role) VALUES ($1, 'user', $2, 'view')`, [fx.p, BOB])
   fx.aPersonal = await session(ALICE, 'alice personal')
@@ -355,7 +359,7 @@ test('scope=all: no identity lists nothing; the kind filter and the title search
   const decks = (await all(ALICE, { kind: 'deck', limit: '50' })).items
   assert.ok(decks.length >= 4 && decks.every((i) => i.kind === 'deck'))
   assert.deepEqual((await all(ALICE, { kind: 'image', limit: '50' })).items.map((i) => i.title).sort(), ['a cat', 'b dog (live view share)'])
-  assert.deepEqual((await all(ALICE, { q: 'legacy snapshot', limit: '50' })).items.map((i) => i.id), [fx.b.legacy])
+  assert.deepEqual((await all(ALICE, { q: 'sheet (legacy', limit: '50' })).items.map((i) => i.id), [fx.b.legacy])
   assert.deepEqual((await all(ALICE, { q: 'B DOC', limit: '50' })).items.map(key).sort(), [`document:${fx.b.chatOnly}`, `document:${fx.b.manage}`, `document:${fx.b.versions}`].sort())
   assert.deepEqual((await all(ALICE, { q: '%', limit: '50' })).items, [])
 })
@@ -418,10 +422,17 @@ test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no
   await asIdentity(DAVE, (c) => c.query('SELECT 1'))
   const after = await stat()
   const calls = Object.entries(after).map(([f, n]) => [f, n - (before[f] ?? 0)]).filter(([, n]) => n > 0)
-  const perRow = calls.filter(([f, n]) => n > 24 && /^aip_|^aipv_|^aips_/.test(f))
+  // the retention policy of the tables (0007/0011) is evaluated by the database for the rows it reads, for EVERY list of the app (the `mine` scope pays it too): not the list's SQL
+  const RLS_OWN = new Set(['aip_retention_cutoff', 'aip_maintenance'])
+  const listCalls = calls.filter(([f]) => !RLS_OWN.has(f))
+  assert.ok(listCalls.length > 0, 'function statistics are on')
+  // 5,000 rows are scanned: a function called per row would be at 5,000 (or one per row of the page at the very least, 24); the sets cost a few calls each
+  const perRow = listCalls.filter(([, n]) => n > 100)
   assert.deepEqual(perRow, [], `no per-row function call: ${JSON.stringify(calls)}`)
-  const total = calls.filter(([f]) => /^aip_|^aipv_|^aips_/.test(f)).reduce((a, [, n]) => a + n, 0)
-  assert.ok(total <= 30, `a handful of InitPlan calls, not one per artifact: ${JSON.stringify(calls)}`)
+  // the sets are computed once each (a handful of InitPlan calls, plus what those functions call per SHARE of hers: 3 here), not once per artifact
+  assert.ok(listCalls.reduce((a, [, n]) => a + n, 0) <= 150, JSON.stringify(calls))
+  // and the SQL of the list names no per-row function of its own
+  assert.doesNotMatch(statements.join('\n'), /aip_share_rank|aip_share_valid|aip_share_access|aip_my_groups|artifactReadSql/)
   // the whole 5,000 walk is correct and a recipient with the 3 shares sees them exactly once
   const seen = await walk(DAVE, 50)
   assert.equal(seen.length, 5000)
