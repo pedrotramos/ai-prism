@@ -462,3 +462,13 @@ test('/state supersededBy: the owner reads the id of the artifact that replaced 
   // a stranger reads nothing at all
   assert.equal(await state(CARL, 'deck', fx.old), null)
 })
+
+test('scope=all chooses artifact manage over chat edit when both reach the same artifact', { skip: SKIP }, async () => {
+  const id = await artifact('document', BOB, fx.bOther, 'B document reached by chat edit and artifact manage')
+  await share({ kind: 'chat', mode: 'live', sessionId: fx.bOther, by: BOB, to: ALICE, role: 'edit' })
+  await share({ kind: 'artifact', mode: 'live', sessionId: fx.bOther, artifactKind: 'document', artifactId: id, by: BOB, to: ALICE, role: 'manage' })
+  const item = (await all(ALICE, { limit: '50' })).items.find((x) => x.kind === 'document' && x.id === id)
+  assert.ok(item)
+  assert.equal(item.access, 'manage')
+  assert.equal(item.share.myRole, 'manage')
+})
