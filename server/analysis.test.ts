@@ -106,3 +106,75 @@ test('describeCandidates summarizes the new kinds without dumping every point', 
   assert.match(pivotLine, /4 linhas × 3 colunas/)
   assert.ok(text.length < 6000)
 })
+
+// ---- geo descriptors (charts C4, design-charts §R.7): the server says the data is geographic and how it matches; the model picks the chart ----
+
+const UF_SIGLAS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']
+const ufRows = UF_SIGLAS.map((uf, i) => ({ uf, receita: 1000 + i * 37, pedidos: 10 + i }))
+
+test('a Genie-style UF table yields a candidate with a geo descriptor; its chartType stays the model-neutral bar', () => {
+  const c = chartCandidatesFromRows('genie', ufRows)
+  const withGeo = c.filter((x: Json) => x.geo)
+  assert.ok(withGeo.length >= 1, 'a candidate carries geo')
+  const g = withGeo[0].geo
+  assert.equal(withGeo[0].chartType, 'bar')
+  assert.equal(g.kind, 'regions')
+  assert.equal(g.layer, 'br-uf')
+  assert.equal(g.matched, 27)
+  assert.equal(g.total, 27)
+  assert.match(g.file, /^br-uf\.[0-9a-f]{10}\.json$/)
+  assert.equal(g.rows.length, 27)
+  assert.deepEqual(g.rows.find((r: Json) => r[0] === 'BR-SP'), ['BR-SP', 1000 + 24 * 37])
+  assert.ok(c.every((x: Json) => x.chartType !== 'choropleth' && x.chartType !== 'pointmap'), 'the model picks the type, not the server')
+})
+
+test('the 27 UFs are a dimension although they exceed the 20-category cap; the bar series keeps the bar limit (30)', () => {
+  const bar = chartCandidatesFromRows('genie', ufRows).find((x: Json) => x.geo)
+  assert.equal(bar.series[0].data.length, 27)
+})
+
+test('UF names and country names match too; a region name like Sudeste does not', () => {
+  const names = chartCandidatesFromRows('g', [['São Paulo', 5], ['Minas Gerais', 4], ['Bahia', 3], ['Paraná', 2]].map(([estado, v]) => ({ estado, receita: v })))
+  assert.equal(names.find((x: Json) => x.geo)?.geo.layer, 'br-uf')
+  const countries = chartCandidatesFromRows('g', [['Brasil', 5], ['Argentina', 4], ['Chile', 3], ['Peru', 2]].map(([pais, v]) => ({ pais, vendas: v })))
+  assert.equal(countries.find((x: Json) => x.geo)?.geo.layer, 'world')
+  const { chartCandidates } = analyzeSpreadsheet('vendas.csv', CSV)
+  assert.ok(chartCandidates.every((x: Json) => !x.geo), 'regiao (Sudeste, Sul…) is not geography the map layers know')
+})
+
+test('unmatched labels are not in geo.rows and are counted', () => {
+  const rows = [...ufRows.slice(0, 9), { uf: 'Narnia', receita: 5, pedidos: 1 }]
+  const g = chartCandidatesFromRows('g', rows).find((x: Json) => x.geo).geo
+  assert.equal(g.matched, 9)
+  assert.equal(g.total, 10)
+  assert.equal(g.rows.length, 9)
+})
+
+test('a column under 80% geographic gets no descriptor', () => {
+  const rows = [...ufRows.slice(0, 3), ...['Foo', 'Bar', 'Baz', 'Qux'].map((uf, i) => ({ uf, receita: i + 1, pedidos: 1 }))]
+  assert.ok(chartCandidates(rows).every((x: Json) => !x.geo))
+})
+const chartCandidates = (rows: Json) => chartCandidatesFromRows('g', rows)
+
+test('lat/lng columns yield a points descriptor with the value and the label', () => {
+  const rows = [
+    { cidade: 'São Paulo', lat: -23.55, lng: -46.63, vendas: 10 },
+    { cidade: 'Rio', lat: -22.9, lng: -43.17, vendas: 7 },
+    { cidade: 'Salvador', lat: -12.97, lng: -38.5, vendas: 5 },
+  ]
+  const c = chartCandidates(rows).filter((x: Json) => x.geo?.kind === 'points')
+  assert.equal(c.length, 1)
+  assert.deepEqual(c[0].geo.rows[0], [-23.55, -46.63, 10, 'São Paulo'])
+  assert.equal(c[0].geo.rows.length, 3)
+})
+
+test('lat/lng out of range or the wrong way round get no descriptor', () => {
+  const rows = [{ lat: 123, lng: -46, v: 1 }, { lat: 10, lng: 400, v: 2 }, { lat: 11, lng: 5, v: 3 }]
+  assert.ok(chartCandidates(rows).every((x: Json) => x.geo?.kind !== 'points'))
+})
+
+test('describeCandidates tells the model a map is possible, without the rows', () => {
+  const text = describeCandidates(chartCandidatesFromRows('g', ufRows).map((c: Json, i: number) => ({ ...c, id: `candidate_${i + 1}` })))
+  assert.match(text, /mapa/i)
+  assert.ok(!text.includes('BR-SP'))
+})
