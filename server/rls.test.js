@@ -313,7 +313,7 @@ test('0039 turn_runs / turn_events: one owner policy each, in the InitPlan form,
       ['turn_events', 'aitr_events_owner', '*', true],
       ['turn_runs', 'aitr_runs_owner', '*', true],
     ])
-    for (const x of r.rows) assert.match(x.q, /owner_email = \(SELECT NULLIF\(current_setting\('app\.user_email'/, `${x.polname}: the identity is read once per statement (InitPlan)`)
+    for (const x of r.rows) assert.match(x.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'/, `${x.polname}: the identity is read once per statement (InitPlan)`)
     for (const t of ['turn_runs', 'turn_events']) assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, `${t}: no identity, no rows`)
   })
 })

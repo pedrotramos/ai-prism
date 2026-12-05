@@ -145,7 +145,7 @@ test('0039 up twice changes nothing; two policies in the InitPlan form, ENABLE +
       ['turn_runs', 'aitr_runs_owner', true, true],
     ])
     for (const r of first) {
-      assert.match(r.q, /owner_email = \(SELECT NULLIF\(current_setting\('app\.user_email'::text, true\), ''::text\)/i, `${r.polname}: the owner test is an InitPlan (SELECT ...)`)
+      assert.match(r.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'::text, true\), ''::text\)/i, `${r.polname}: the owner test is an InitPlan (SELECT ...)`)
       assert.match(r.w, /SELECT NULLIF\(current_setting/i)
       assert.match(r.w, /chat_sessions|turn_runs/, `${r.polname}: WITH CHECK also names the parent row`)
     }
