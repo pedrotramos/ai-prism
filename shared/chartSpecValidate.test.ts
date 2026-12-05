@@ -694,6 +694,42 @@ const PREFIX = 'x'.repeat(60) // the 60-unit cut of LONGP
 const LONGP = `${PREFIX}a`
 const LONGE = `${SHORT}é` // a combining mark: the cluster does not fit, so it cuts to SHORT
 const BIDI = `${SHORT}‮` // the SAME key as SHORT once the bidi override is stripped (K1)
+// QA r4 red tests, moved here as written (only the local names and the Loose cast differ)
+const short59 = 'x'.repeat(59)
+const long61 = `${short59}😀`
+const validate = (type: string, data: unknown, format: unknown = {}): Loose =>
+  validateChartSpec({ v: 2, type, data, format } as never, { locale: 'en' })
+
+test('distinct full heatmap column names that truncate alike are not summed together', () => {
+  const r = validate('heatmap', { series: [
+    { name: short59, data: [{ label: 'R', value: 1 }] },
+    { name: long61, data: [{ label: 'R', value: 100 }] },
+  ] })
+  const series: Loose[] = r.spec?.data && 'series' in r.spec.data ? r.spec.data.series : []
+  assert.ok(r.fatal || (series.length === 1 && series[0]?.data[0]?.value === 1),
+    'keep only the first column (or make the chart fatal); do not merge the second value into it')
+})
+
+test('distinct full bubble group names that truncate alike do not merge points into one group', () => {
+  const r = validate('bubble', { points: [
+    { x: 1, y: 1, size: 1, group: short59 },
+    { x: 2, y: 2, size: 1, group: long61 },
+  ] })
+  const points: Loose[] = r.spec?.data && 'points' in r.spec.data ? r.spec.data.points : []
+  assert.ok(r.fatal || points.length < 2 || new Set(points.map((point) => point.group)).size === points.length,
+    'drop a colliding group or make the chart fatal; do not collapse distinct groups')
+})
+
+test('distinct full series names that truncate alike remain uniquely addressable', () => {
+  const r = validate('combo', { series: [
+    { name: short59, data: [{ label: 'A', value: 1 }] },
+    { name: long61, data: [{ label: 'A', value: 100 }] },
+  ] }, { series: [{ name: long61, mark: 'line' }] })
+  const series: Loose[] = r.spec?.data && 'series' in r.spec.data ? r.spec.data.series : []
+  assert.ok(r.fatal || new Set(series.map((item) => item.name)).size === series.length,
+    'drop an unaddressable series or make the chart fatal; do not output duplicate identity keys')
+})
+
 const STRUCTURAL = /^$|^(data|format|v|type)(\.[A-Za-z0-9]+|\[\d+\])*$/
 const noLeak = (r: Loose): void => {
   assert.ok(r.issues.every((i: Loose) => STRUCTURAL.test(i.path)), `non-structural issue path: ${JSON.stringify(r.issues)}`)
@@ -780,9 +816,9 @@ test('keys K-04: labels that collide across series or repeat in one series never
   const r = v(spec('bar', { series: [{ name: 'X', data: [{ label: SHORT, value: 1 }, { label: 'z', value: 8 }] }, { name: 'Y', data: [{ label: LONG, value: 2 }, { label: 'z', value: 4 }] }] }))
   assert.deepEqual(r.spec.data.series.map((s: Loose) => s.data.map((p: Loose) => p.label)), [[SHORT, 'z'], ['z']])
   assert.ok(hasIssue(r, 'unknown_key', 'data.series[1].data[0]'))
-  const pct = percentStack(r.spec.data.series)
+  const pct = percentStack(r.spec.data.series) as Loose[]
   assert.equal(pct[0].data[0].value, 1, 'SHORT is not pooled with the dropped LONG point')
-  const sorted = sortSeries(r.spec.data.series, { by: 'value', order: 'desc' }, 'en')
+  const sorted = sortSeries(r.spec.data.series, { by: 'value', order: 'desc' }, 'en') as Loose[]
   assert.deepEqual(sorted[0].data.map((p: Loose) => p.label), ['z', SHORT])
   const w = v(spec('waterfall', { series: [{ name: 'W', data: [{ label: 'a', value: 1 }, { label: 'a', value: 5 }, { label: 'b', value: 2 }] }] }, { totals: ['b'] }))
   assert.deepEqual(w.spec.data.series[0].data.map((p: Loose) => p.value), [1, 2])
@@ -934,4 +970,191 @@ test('keys X-05: a v1 scatter with colliding long series names upgrades, validat
   const down = downgradeChartBlock(r.spec) as Loose
   assert.equal(down.series.length, 1)
   assert.equal(down.series[0].data.length, 1)
+})
+
+// ---- property: keys near the cap -----------------------------------------------------------------------------------------------------------
+// A seeded generator builds, for every one of the 21 types, namespaces of keys with a base of 57-61 units plus a suffix that cuts alike or not (an
+// emoji, a combining mark, a bidi override, ...). Every element carries a distinct power of two, so a merge or a sum shows in the arithmetic. The
+// expected survivors come from a plain first-wins pass over the input (the rule, not the validator).
+function keyRng(seed: number): () => number { // mulberry32
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const SEG = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const cut60 = (s: string): string => {
+  if (s.length <= 60) return s
+  let out = ''
+  for (const { segment } of SEG.segment(s.slice(0, 480))) {
+    if (out.length + segment.length > 60) break
+    out += segment
+  }
+  return out
+}
+// eslint-disable-next-line no-control-regex
+const plainOf = (s: string): string => s.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/g, '')
+const SUFFIXES = ['', '😀', 'é', 'a', 'b', '‮', '😀😀', '‍👩']
+
+interface PEl { raw: string; full: string; value: number }
+interface PCheck { got: (r: Loose) => Array<{ key: string | null; value: number }>; want: Array<{ key: string | null; value: number }>; unique: boolean }
+interface PCase { type: string; data: Loose; checks: PCheck[]; admitted: string[]; ns: 'names' | 'labels' | null; fatal?: boolean }
+
+/** First wins: a later element is blocked when its output text is taken by a different key (or, under `unique`, by the same key). */
+function survivors(els: PEl[], policy: 'unique' | 'member'): Array<PEl & { out: string }> {
+  const owner = new Map<string, string>()
+  const kept: Array<PEl & { out: string }> = []
+  for (const el of els) {
+    const out = cut60(el.full)
+    const o = owner.get(out)
+    if (o === undefined) { owner.set(out, el.full); kept.push({ ...el, out }) } else if (o === el.full && policy === 'member') kept.push({ ...el, out })
+  }
+  return kept
+}
+const asKV = (xs: Array<{ out: string; value: number }>) => xs.map((x) => ({ key: x.out, value: x.value }))
+/** The pivot rule: repeats of one key (member) are one column/row whose value is the sum. */
+function folded(xs: Array<PEl & { out: string }>): Array<{ key: string; value: number }> {
+  const m = new Map<string, number>()
+  for (const x of xs) m.set(x.out, (m.get(x.out) ?? 0) + x.value)
+  return [...m].map(([key, value]) => ({ key, value }))
+}
+
+function genCase(type: string, rand: () => number): PCase {
+  const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1))
+  const key = (): string => 'x'.repeat(int(57, 61)) + SUFFIXES[int(0, SUFFIXES.length - 1)]
+  const els = (n: number): PEl[] => Array.from({ length: n }, (_, i) => { const raw = key(); return { raw, full: plainOf(raw), value: 2 ** i } })
+  const one = (variant: string): PCase => {
+    switch (variant) {
+      case 'names': case 'names2': case 'namesSlope': {
+        const e = els(variant === 'names2' ? 2 : int(2, 6))
+        const w = variant === 'namesSlope' ? 2 : 1
+        const data = { series: e.map((x) => ({ name: x.raw, data: Array.from({ length: w }, (_, k) => ({ label: k ? 'b' : 'a', value: x.value * 2 ** k }) ) })) }
+        // a slope has two points per series, so its values are 2^(2i) and 2^(2i+1)
+        if (variant === 'namesSlope') e.forEach((x, i) => { x.value = 4 ** i; (data.series[i] as Loose).data = [{ label: 'a', value: 4 ** i }, { label: 'b', value: 2 * 4 ** i }] })
+        const s = survivors(e, 'unique')
+        return { type, data, checks: [{ got: (r) => r.spec.data.series.map((x: Loose) => ({ key: x.name, value: x.data[0].value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'names', fatal: variant === 'names2' && s.length !== 2 }
+      }
+      case 'labelsSingle': {
+        const e = els(int(2, 8))
+        const s = survivors(e, 'unique')
+        return { type, data: { series: [{ name: 'S', data: e.map((x) => ({ label: x.raw, value: x.value })) }] }, checks: [{ got: (r) => r.spec.data.series[0].data.map((p: Loose) => ({ key: p.label, value: p.value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' }
+      }
+      case 'labelsCross': {
+        const e = els(int(2, 5))
+        const s = survivors(e, 'member') // across series the same key is one category
+        return { type, data: { series: e.map((x, i) => ({ name: `S${i}`, data: [{ label: x.raw, value: x.value }] })) }, checks: [{ got: (r) => r.spec.data.series.map((x: Loose) => ({ key: x.data[0].label, value: x.data[0].value })), want: asKV(s), unique: false }], admitted: s.map((x) => x.full), ns: 'labels' }
+      }
+      case 'cols': {
+        const e = els(int(2, 6))
+        return { type, data: { series: e.map((x) => ({ name: x.raw, data: [{ label: 'R', value: x.value }] })) }, checks: [{ got: (r) => r.spec.data.series.map((x: Loose) => ({ key: x.name, value: x.data[0].value })), want: folded(survivors(e, 'member')), unique: true }], admitted: survivors(e, 'member').map((x) => x.full), ns: 'names' }
+      }
+      case 'rows': {
+        const e = els(int(2, 8))
+        return { type, data: { series: [{ name: 'S', data: e.map((x) => ({ label: x.raw, value: x.value })) }] }, checks: [{ got: (r) => r.spec.data.series[0].data.map((p: Loose) => ({ key: p.label, value: p.value })), want: folded(survivors(e, 'member')), unique: true }], admitted: survivors(e, 'member').map((x) => x.full), ns: 'labels' }
+      }
+      case 'groups': {
+        const e = els(int(2, 6))
+        const s = survivors(e, 'member') // a group is a member key: the same group joins, a different key that cuts alike is removed WITH its point
+        const sv = type === 'bubble' ? { size: 1 } : {}
+        return { type, data: { points: e.map((x) => ({ x: x.value, y: 1, group: x.raw, ...sv })) }, checks: [{ got: (r) => r.spec.data.points.map((p: Loose) => ({ key: p.group, value: p.x })), want: asKV(s), unique: false }], admitted: s.map((x) => x.full), ns: 'names' }
+      }
+      case 'plabels': {
+        const e = els(int(2, 8))
+        const s = survivors(e, 'member')
+        const out = new Map(s.map((x) => [x.value, x.out] as const))
+        const sv = type === 'bubble' ? { size: 1 } : {}
+        return { type, data: { points: e.map((x) => ({ x: x.value, y: 1, label: x.raw, ...sv })) }, checks: [{ got: (r) => r.spec.data.points.map((p: Loose) => ({ key: p.label ?? null, value: p.x })), want: e.map((x) => ({ key: out.get(x.value) ?? null, value: x.value })), unique: false }], admitted: s.map((x) => x.full), ns: 'labels' }
+      }
+      case 'dists': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { distributions: e.map((x) => ({ name: x.raw, values: [x.value] })) }, checks: [{ got: (r) => r.spec.data.distributions.map((d: Loose) => ({ key: d.name, value: d.values[0] })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'names' } }
+      case 'roots': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { items: e.map((x) => ({ label: x.raw, value: x.value })) }, checks: [{ got: (r) => r.spec.data.items.map((i: Loose) => ({ key: i.label, value: i.value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' } }
+      case 'bullets': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { bullets: e.map((x) => ({ label: x.raw, value: x.value })) }, checks: [{ got: (r) => r.spec.data.bullets.map((b: Loose) => ({ key: b.label, value: b.value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' } }
+      case 'geo': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { geo: e.map((x) => [x.raw, x.value]) }, checks: [{ got: (r) => r.spec.data.geo.map((g: Loose) => ({ key: g[0], value: g[1] })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' } }
+      case 'nodes': {
+        const e = els(int(2, 8))
+        const s = survivors(e, 'unique')
+        const full = new Set(s.map((x) => x.full))
+        const outOf = new Map(s.map((x) => [x.full, x.out] as const))
+        const kept = e.filter((x) => full.has(x.full)) // a link names a node by its FULL id: it survives while that id does, even when its own node was a repeat
+        return {
+          type,
+          data: { nodes: [{ id: 'HUB' }, ...e.map((x) => ({ id: x.raw }))], links: e.map((x) => ({ from: 'HUB', to: x.raw, value: x.value })) },
+          checks: [
+            { got: (r) => r.spec.data.nodes.filter((n: Loose) => n.id !== 'HUB').map((n: Loose, i: number) => ({ key: n.id, value: 2 ** i })), want: asKV(s).map((x, i) => ({ key: x.key, value: 2 ** i })), unique: true },
+            { got: (r) => r.spec.data.links.map((l: Loose) => ({ key: l.to, value: l.value })), want: kept.map((x) => ({ key: outOf.get(x.full) as string, value: x.value })), unique: false },
+          ],
+          admitted: ['HUB', ...s.map((x) => x.full)], ns: 'labels', // HUB is a node too, so a reference to it resolves
+        }
+      }
+      case 'kpi': return { type, data: { kpi: { value: 1, label: key() } }, checks: [], admitted: [], ns: null }
+      default: return { type, data: { geo: [[1, 2, 3, key()]] }, checks: [], admitted: [], ns: null } // pointmap
+    }
+  }
+  const VARIANTS: Record<string, string[]> = {
+    bar: ['names', 'labelsSingle', 'labelsCross'], line: ['names', 'labelsSingle', 'labelsCross'], area: ['names', 'labelsSingle', 'labelsCross'], combo: ['names', 'labelsSingle', 'labelsCross'],
+    waterfall: ['labelsSingle'], funnel: ['labelsSingle'], pie: ['labelsSingle'], donut: ['labelsSingle'], histogram: ['labelsSingle'], slope: ['namesSlope'], dumbbell: ['names2'],
+    heatmap: ['cols', 'rows'], scatter: ['groups', 'plabels'], bubble: ['groups', 'plabels'], box: ['dists'], treemap: ['roots'], sankey: ['nodes'], bullet: ['bullets'],
+    choropleth: ['geo'], kpi: ['kpi'], pointmap: ['pointmap'],
+  }
+  const variants = VARIANTS[type] as string[]
+  return one(variants[int(0, variants.length - 1)] as string)
+}
+
+test('property: random keys near the cap never merge, never retarget, never leak', () => {
+  const SEED = 20261204
+  const rand = keyRng(SEED)
+  const REF_ISSUES = ['unknown_key', 'unknown_series_ref', 'unknown_label_ref']
+  let cases = 0
+  const seen = new Set<string>()
+  for (let n = 0; n < 1050; n++) {
+    const type = CHART_TYPES[n % CHART_TYPES.length] as string
+    seen.add(type)
+    const c = genCase(type, rand)
+    const tag = `seed=${SEED} case=${n} type=${type}`
+    // 0-6 references: a full key (maybe dropped), the 60-unit prefix of a key, or noise
+    const pool: PEl[] = []
+    const refs: string[] = []
+    if (c.ns) {
+      const fulls = (c.data.series ?? c.data.points ?? c.data.distributions ?? c.data.items ?? c.data.bullets ?? c.data.geo ?? c.data.nodes).map((x: Loose) => (typeof x === 'object' && !Array.isArray(x) ? x.name ?? x.id ?? x.label ?? x.group : x[0])).filter((x: unknown) => typeof x === 'string' && x !== 'S' && !/^S\d$/.test(x as string)) as string[]
+      const candidates = fulls.length ? fulls : ['x']
+      for (let k = Math.floor(rand() * 7); k > 0; k--) {
+        const pick = candidates[Math.floor(rand() * candidates.length)] as string
+        const roll = rand()
+        refs.push(roll < 0.5 ? pick : roll < 0.85 ? plainOf(pick).slice(0, 60) : `q${Math.floor(rand() * 100)}`)
+      }
+    }
+    void pool
+    const format = !c.ns || !refs.length ? undefined : c.ns === 'names' ? { highlight: { series: refs } } : { highlight: { points: refs.map((label) => ({ label })) } }
+    const r = v(spec(c.type, c.data, format))
+    if (c.fatal) { assert.equal(r.fatal, true, `${tag}: expected fatal`); continue }
+    assert.equal(r.fatal, false, `${tag}: ${JSON.stringify(r.issues)}`)
+    cases++
+    for (const check of c.checks) {
+      const got = check.got(r)
+      assert.deepEqual(got, check.want, `${tag}: survivors differ (a merge, a retarget or the wrong element won)`)
+      if (check.unique) {
+        const keys = got.map((g) => g.key)
+        assert.equal(new Set(keys).size, keys.length, `${tag}: duplicate output keys in a unique namespace`)
+      }
+      for (const g of got) if (type !== 'heatmap') assert.ok(g.value > 0 && (g.value & (g.value - 1)) === 0, `${tag}: ${g.value} is not one input's value (merged)`)
+    }
+    if (c.ns) {
+      const admitted = new Set(c.admitted)
+      const outs = refs.filter((ref) => admitted.has(plainOf(ref))).map((ref) => cut60(plainOf(ref)))
+      const got = c.ns === 'names' ? r.spec.format?.highlight?.series ?? [] : (r.spec.format?.highlight?.points ?? []).map((p: Loose) => p.label)
+      assert.deepEqual(got, c.ns === 'names' ? [...new Set(outs)] : outs, `${tag}: a reference resolved on something other than an exact full key`)
+      const refIssues = r.issues.filter((i: Loose) => i.path.startsWith('format.') && i.code === (c.ns === 'names' ? 'unknown_series_ref' : 'unknown_label_ref')).length
+      assert.equal(refIssues, refs.filter((ref) => !admitted.has(plainOf(ref))).length, `${tag}: refused references`)
+    }
+    assert.ok(r.issues.every((i: Loose) => STRUCTURAL.test(i.path)), `${tag}: non-structural path ${JSON.stringify(r.issues)}`)
+    assert.ok(!/x{8}|‮|‍/.test(JSON.stringify(r.issues)), `${tag}: an issue carries a key`)
+    const again = v(r.spec)
+    assert.deepEqual(again.spec, r.spec, `${tag}: re-validating changes the spec`)
+    assert.ok(again.issues.every((i: Loose) => !REF_ISSUES.includes(i.code)) && again.issues.length === 0, `${tag}: re-validating reports ${JSON.stringify(again.issues)}`)
+  }
+  assert.equal(seen.size, 21)
+  assert.ok(cases >= 1000, `only ${cases} non-fatal cases ran`)
 })

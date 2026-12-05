@@ -14,6 +14,10 @@
 // This file is the v1 chart vocabulary and stays valid forever: `CHART_KINDS` is the list of the 8 v1 kinds (NOT the list of chart types; the 21
 // types of spec v2 are `CHART_TYPES` in chartSpec.ts). A v1 block maps to and from a v2 spec in chartSpecUpgrade.ts; its Series/ValuePoint
 // shapes, limits and binning are reused by the v2 validator (chartSpecValidate.ts) and by chartDerive.ts.
+//
+// Identity keys (CH1b, D44): `str`/`seriesName` below cut by code unit and the pivot merges by the CUT text, so on RAW v1 input two distinct names that
+// cut alike would merge (and a surrogate could split). The v2 path reaches this file only after chartSpecValidate.ts, whose keys are matched on their
+// full text and are already cut, distinct (and one-to-one with the full key) when they get here: the pivot then only ever sums the SAME key.
 
 export const CHART_KINDS = ['bar', 'line', 'area', 'pie', 'pivot', 'heatmap', 'scatter', 'histogram'] as const
 export type ChartKind = (typeof CHART_KINDS)[number]
