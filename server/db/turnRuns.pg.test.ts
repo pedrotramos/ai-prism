@@ -299,3 +299,38 @@ test("owner scoping: B cannot create a run in A's session, read, cancel, append 
   await asApp(d, ANA, (c) => c.query(`DELETE FROM chat_sessions WHERE id = $1`, [s]))
   assert.equal((await as(d.db, SUPERUSER, (c) => c.query(`SELECT (SELECT count(*) FROM ai_prism.turn_runs)::int AS r, (SELECT count(*) FROM ai_prism.turn_events)::int AS e`))).rows[0].r, 0)
 })
+
+test("a project owner can start after another member's run lease expires", { skip: SKIP }, async () => {
+  const d = await deployment()
+  const projectId = (await admin(
+    `INSERT INTO ai_prism.projects (name, created_by) VALUES ('turn-run-${stamp}', '${ANA}') RETURNING id`,
+    d.db
+  )).rows[0].id as string
+  await admin(
+    `INSERT INTO ai_prism.project_members (project_id, kind, principal, role, added_by) VALUES (${projectId}, 'user', '${BIA}', 'view', '${ANA}')`,
+    d.db
+  )
+  const s = (await asApp(d, ANA, (c) => c.query(
+    `INSERT INTO chat_sessions (user_email, title, model, project_id) VALUES ($1, 'shared', 'm', $2) RETURNING id`,
+    [ANA, projectId]
+  ))).rows[0].id as string
+  const memberRun = await start(d, BIA, s, { now: T0 })
+  assert.ok(typeof memberRun === 'object')
+  const { runId } = memberRun as { runId: string }
+  assert.equal((await asApp(d, BIA, (c) => readTurnEventsTx(c, BIA, runId, 0)))?.status, 'running')
+  assert.equal(await asApp(d, ANA, (c) => readTurnEventsTx(c, ANA, runId, 0)), null, "the chat owner cannot attach to another member's live run")
+  assert.equal(await asApp(d, ANA, (c) => recoverExpiredTx(c, ANA, { sessionId: s, now: at(61_000) })), 0)
+  const ownerRun = await start(d, ANA, s, { now: at(61_000), instanceId: 'owner-after-expiry' })
+  assert.ok(typeof ownerRun === 'object', 'an expired run in the chat must not leave every other project member stuck busy')
+})
+
+
+test('appendTurnEvents rejects a seq range that does not match the event count', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const { runId } = (await start(d, ANA, s)) as { runId: string }
+  await assert.rejects(
+    asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', { seqFrom: 1, seqTo: 2, events: [{ type: 'token' }] }, 60_000, at(1))),
+    /seq|event count/i
+  )
+})
