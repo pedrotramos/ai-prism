@@ -351,3 +351,53 @@ test('found by looking at the screenshots: padded value axes, a heatmap highligh
   assert.equal(tm.find((n: any) => n.name === 'Hardware').children.find((n: any) => n.name === 'Laptops').itemStyle.color, DEFAULT_CHART_THEME.series[0])
   assert.ok(compile(withFormat(FIXTURES.funnel, { highlight: { points: [{ label: 'Visits' }] } })).series[0].data.every((d: any) => /^#[0-9a-f]{6}$/i.test(d.label.color)))
 })
+
+// ---- QA r1 fix round: the sweep for name-keyed lookups ---------------------------------------------------------------------------------
+
+test('format.series is resolved once to indices: with a repeated name only the first series takes the format, the second stays itself', () => {
+  const twin: ChartSpec = {
+    v: 2, type: 'combo',
+    data: { series: [{ name: 'Same', data: pts3([1, 2, 3]) }, { name: 'Same', data: pts3([4, 5, 6]) }] },
+    format: { series: [{ name: 'Same', mark: 'line', axis: 'y2' }] },
+  }
+  const o = compile(twin)
+  assert.deepEqual(o.series.map((s: any) => [s.id, s.type, s.yAxisIndex ?? 0]), [['s0', 'line', 1], ['s1', 'line', 0]], 'the format landed on s0 only; s1 keeps the combo default')
+})
+
+test('a reference line on y rides the first series bound to y, not series 0 when that one is on y2', () => {
+  const spec: ChartSpec = {
+    v: 2, type: 'combo',
+    data: { series: [{ name: 'Margin', data: pts3([10, 15, 12]) }, { name: 'Revenue', data: pts3([100, 120, 90]) }] },
+    format: {
+      series: [{ name: 'Margin', mark: 'line', axis: 'y2' }, { name: 'Revenue', mark: 'bar', axis: 'y' }],
+      annotations: [{ kind: 'line', axis: 'y', value: 100, label: 'Target' }, { kind: 'line', axis: 'y2', value: 12 }],
+    },
+  }
+  const o = compile(spec)
+  assert.equal(o.series[0].markLine.data[0].yAxis, 12, 'the y2 line is on the y2 series')
+  assert.equal(o.series[1].markLine.data[0].yAxis, 100, 'the y line is on the y series')
+})
+
+test('a combo draws bar labels inside and gives line labels a halo, so Q2 values do not overlap', () => {
+  const o = compile(withFormat(FIXTURES.combo, { labels: { show: 'all' } }))
+  assert.equal(o.series[0].label.position, 'inside')
+  assert.equal(o.series[1].label.position, 'top')
+  assert.equal(o.series[1].label.textBorderColor, DEFAULT_CHART_THEME.surface)
+  // a plain bar chart keeps its labels outside
+  assert.equal(compile(withFormat(FIXTURES.bar, { labels: { show: 'all' } })).series[0].label.position, 'top')
+})
+
+test('an unqualified scatter reference matches that label in every group; a qualified one only its group', () => {
+  const spec = (ref: Record<string, unknown>): ChartSpec => ({
+    v: 2, type: 'scatter',
+    data: { points: [{ x: 1, y: 1, label: 'shared', group: 'A' }, { x: 9, y: 9, label: 'shared', group: 'B' }, { x: 5, y: 5, label: 'other', group: 'A' }] },
+    format: { highlight: { points: [ref as any] } },
+  })
+  const colors = (o: Record<string, any>) => o.series.map((s: any) => s.data.map((d: any) => d.itemStyle.color))
+  const both = colors(compile(spec({ label: 'shared' })))
+  assert.deepEqual(both, [[DEFAULT_CHART_THEME.accent, DEFAULT_CHART_THEME.muted], [DEFAULT_CHART_THEME.accent]])
+  const onlyB = colors(compile(spec({ series: 'B', label: 'shared' })))
+  assert.deepEqual(onlyB, [[DEFAULT_CHART_THEME.muted, DEFAULT_CHART_THEME.muted], [DEFAULT_CHART_THEME.accent]])
+  const none = colors(compile(spec({ series: 'A', label: 'missing' })))
+  assert.deepEqual(none.flat().every((c: string) => c !== DEFAULT_CHART_THEME.muted), true, 'an unknown reference mutes nothing')
+})

@@ -12,7 +12,7 @@
 // Security: every model string is `plain()`ed; tooltip and label formatters are OUR functions (escaping HTML, formatting numbers with Intl); no
 // model string ever reaches an ECharts formatter template. The toolbox dataView and registerMap are not used.
 import type { EChartsCoreOption } from 'echarts/core'
-import type { Annotation, ChartFormat, ChartSpec, ChartType, NumberFormat } from '../chartSpec.ts'
+import type { Annotation, ChartFormat, ChartSpec, ChartType, NumberFormat, SeriesFormat } from '../chartSpec.ts'
 import { binValues, boxStats, percentStack, referenceStat, sortSeries, waterfallSteps } from '../chartDerive.ts'
 import { heatColor, pivotMatrix, readableOn, type Series } from '../chartValue.ts'
 import type { ChartTheme } from './theme.ts'
@@ -43,6 +43,20 @@ const firstIndex = (keys: readonly string[]): Map<string, number> => {
     if (!m.has(k)) m.set(k, i)
   })
   return m
+}
+
+/**
+ * `format.series` resolved ONCE to an array aligned with the series, so nothing downstream finds a series' format by its name. A name is a key the
+ * model wrote; it resolves to the first series that carries it (the validator keeps names unique, K7), and the first format that names a series wins.
+ */
+function resolveSeriesFormats(list: readonly SeriesFormat[] | undefined, names: readonly string[]): Array<SeriesFormat | undefined> {
+  const ix = firstIndex(names)
+  const out: Array<SeriesFormat | undefined> = names.map(() => undefined)
+  for (const sf of list ?? []) {
+    const i = ix.get(plain(sf.name, 400))
+    if (i !== undefined && out[i] === undefined) out[i] = sf
+  }
+  return out
 }
 
 interface Cx {
@@ -302,8 +316,8 @@ interface AnnoCtx {
   horizontal: boolean
   axisOf: (s: number) => 'y' | 'y2'
   xs?: number[] // scatter x values
-  pointLabels?: Map<string, number> // scatter label -> point index
-  pts?: Array<[number, number]>
+  /** scatter: a point reference `(series?, label)` resolved through per-group point tables; s = the group (the series that carries the note) */
+  pointRef?: (series: string | undefined, label: string) => { s: number; xy: [number, number] } | null
 }
 const TONE = (c: Cx, tone: string | undefined): string => (tone === 'alert' ? c.th.negative : tone === 'target' ? c.th.accent : c.th.textMuted)
 
@@ -318,6 +332,8 @@ function annotationMarks(c: Cx, a: AnnoCtx): { target: number; marks: Opt }[] {
     if (!e) out.set(s, (e = { markLine: [], markArea: [], markPoint: [] }))
     return e
   }
+  // a line or band on a value axis rides the first series bound to THAT axis (a combo's series 0 may be on y2)
+  const onAxis = (axis: 'y' | 'y2'): number => Math.max(0, a.names.findIndex((_, s) => a.axisOf(s) === axis))
   const valueKey = a.horizontal ? 'xAxis' : 'yAxis'
   const catKey = a.horizontal ? 'yAxis' : 'xAxis'
   const isScatter = !!a.xs
@@ -354,7 +370,7 @@ function annotationMarks(c: Cx, a: AnnoCtx): { target: number; marks: Opt }[] {
         }
       }
       if (!datum) continue
-      const target = an.axis === 'y2' ? Math.max(0, a.names.findIndex((_, s) => a.axisOf(s) === 'y2')) : 0
+      const target = an.axis === 'y2' ? onAxis('y2') : an.axis === 'y' ? onAxis('y') : 0
       slot(target).markLine.push({ ...datum, lineStyle: { color, type: an.tone === 'target' ? 'solid' : 'dashed', width: 1.5 }, label: { show: !!text, formatter: () => text ?? '', position: 'insideEndTop', color, fontSize: 11, fontFamily: c.th.fontFamily } })
     } else if (an.kind === 'band') {
       const color = an.tone === 'alert' ? c.th.negative : c.th.axis
@@ -372,23 +388,30 @@ function annotationMarks(c: Cx, a: AnnoCtx): { target: number; marks: Opt }[] {
       }
       if (!pair) continue
       pair[0] = { ...pair[0], itemStyle: { color, opacity: an.tone === 'alert' ? 0.12 : 0.35 }, label: { show: !!text, formatter: () => text ?? '', position: 'insideTopLeft', color: c.th.textMuted, fontSize: 11 } }
-      slot(0).markArea.push(pair)
+      slot(an.axis === 'y' ? onAxis('y') : 0).markArea.push(pair)
     } else {
       const text = plain(an.text, 80)
       let coord: [number, number] | null = null
+      let target = 0 // the series the note rides: its own axis and scale
       if ('label' in an.at) {
         if (isScatter) {
-          const i = a.pointLabels?.get(plain(an.at.label, 400))
-          if (i !== undefined && a.pts) coord = a.pts[i] ?? null
+          const r = a.pointRef?.(an.at.series, plain(an.at.label, 400))
+          if (r) {
+            coord = r.xy
+            target = r.s
+          }
         } else {
           const k = catIx.get(plain(an.at.label, 400))
           const sIdx = an.at.series === undefined ? 0 : nameIx.get(plain(an.at.series, 400))
           const v = k !== undefined && sIdx !== undefined ? a.vals[sIdx]?.[k] : null
-          if (k !== undefined && v !== null && v !== undefined) coord = a.horizontal ? [v, k] : [k, v]
+          if (k !== undefined && sIdx !== undefined && v !== null && v !== undefined) {
+            coord = a.horizontal ? [v, k] : [k, v]
+            target = sIdx
+          }
         }
       } else if (finiteNum(an.at.x) && finiteNum(an.at.y)) coord = [an.at.x, an.at.y]
       if (!coord) continue
-      slot(0).markPoint.push({ coord, symbol: 'circle', symbolSize: 9, itemStyle: { color: c.th.accent, borderColor: c.th.surface, borderWidth: 2 }, label: { show: true, formatter: () => text, position: 'top', distance: 10, color: c.th.text, backgroundColor: c.th.surface, borderColor: c.th.axis, borderWidth: 1, borderRadius: 4, padding: [3, 6], fontSize: 11, fontFamily: c.th.fontFamily } })
+      slot(target).markPoint.push({ coord, symbol: 'circle', symbolSize: 9, itemStyle: { color: c.th.accent, borderColor: c.th.surface, borderWidth: 2 }, label: { show: true, formatter: () => text, position: 'top', distance: 10, color: c.th.text, backgroundColor: c.th.surface, borderColor: c.th.axis, borderWidth: 1, borderRadius: 4, padding: [3, 6], fontSize: 11, fontFamily: c.th.fontFamily } })
     }
   }
   return [...out.entries()].map(([target, e]) => ({
@@ -441,14 +464,14 @@ function cartesian(c: Cx): EChartsCoreOption {
   const names = series.map((s) => s.name)
   const horizontal = spec.type === 'bar' && f.orientation === 'horizontal'
   const hl = resolveHl(c, names, cats)
-  const sfByName = new Map((f.series ?? []).map((s) => [plain(s.name, 400), s] as const).reverse())
+  const sfOf = resolveSeriesFormats(f.series, names)
   const stacked = (f.stack === 'stacked' || percent) && (spec.type === 'bar' || spec.type === 'area')
   const kindOf = (i: number): 'bar' | 'line' | 'area' => {
-    const sf = sfByName.get(at(names, i))
+    const sf = sfOf[i]
     if (spec.type === 'combo') return sf?.mark ?? (i === 0 ? 'bar' : 'line')
     return spec.type === 'area' ? 'area' : spec.type === 'line' ? 'line' : 'bar'
   }
-  const axisOf = (i: number): 'y' | 'y2' => (spec.type === 'combo' && sfByName.get(at(names, i))?.axis === 'y2' ? 'y2' : 'y')
+  const axisOf = (i: number): 'y' | 'y2' => (spec.type === 'combo' && sfOf[i]?.axis === 'y2' ? 'y2' : 'y')
   const hasY2 = names.some((_, i) => axisOf(i) === 'y2')
   const hist = spec.type === 'histogram'
   const fmt = valueFmt(c, f.axes?.y?.format, percent)
@@ -457,19 +480,22 @@ function cartesian(c: Cx): EChartsCoreOption {
   const direct = f.legend?.position === 'direct'
   const multi = series.length > 1
   const lineLike = series.map((_, i) => kindOf(i) !== 'bar')
+  const mixed = lineLike.some(Boolean) && lineLike.some((x) => !x) // bars and lines in one chart (a combo)
   const endW = direct && lineLike.some(Boolean) ? Math.min(140, 18 + Math.max(...names.map((n) => Math.min(plain(n, 24).length, 24))) * 6.5) : 0
   const showSymbols = (n: number) => (f.markers === 'all' ? true : f.markers === 'none' ? false : n <= 24)
 
   const serColor = (i: number): string => (hl.series.size && hl.mute && !hl.series.has(i) ? th.muted : at(th.series, i % th.series.length))
   const built: Opt[] = series.map((s, i) => {
     const kind = kindOf(i)
-    const sf = sfByName.get(at(names, i))
+    const sf = sfOf[i]
     const color = serColor(i)
     const v = at(vals, i)
     const lab = (position: string, extra: Opt = {}): Opt => ({ show: true, position, color: th.text, fontSize: 11, fontFamily: th.fontFamily, formatter: (p: any) => fmt(lastNum(p.value) ?? NaN), ...extra })
-    const barPos = pos === 'inside' || (pos === 'auto' && stacked) ? 'inside' : horizontal ? 'right' : 'top'
+    // in a combo the bars' labels sit inside them, so they never meet the labels of a line drawn over them; a line label gets a halo to read on any fill
+    const barPos = pos === 'inside' || (pos === 'auto' && (stacked || mixed)) ? 'inside' : horizontal ? 'right' : 'top'
     const position = kind === 'bar' ? barPos : 'top'
     const labelColor = kind === 'bar' && position === 'inside' ? readableOn(color, [th.text, th.surface]) : th.text
+    const halo: Opt = kind === 'bar' ? {} : { textBorderColor: th.surface, textBorderWidth: 3 }
     const hlIdx = new Set<number>()
     cats.forEach((_, k) => (hit(hl, i, k) || (hl.series.has(i) && show === 'highlighted')) && hlIdx.add(k))
     const chosen = show === 'all' || show === 'none' ? null : pickIdx(show, v, hlIdx)
@@ -493,7 +519,7 @@ function cartesian(c: Cx): EChartsCoreOption {
       }
       if (chosen?.has(k)) {
         need = true
-        o.label = lab(position, { color: labelColor })
+        o.label = lab(position, { color: labelColor, ...halo })
       } else if (directBar && k === lastIdx) {
         need = true
         o.label = lab(position, { formatter: () => plain(at(names, i), 40) })
@@ -505,7 +531,7 @@ function cartesian(c: Cx): EChartsCoreOption {
       name: plain(s.name, 60),
       data,
       emphasis: { focus: 'series' },
-      label: show === 'all' ? lab(position, { color: labelColor }) : { show: false },
+      label: show === 'all' ? lab(position, { color: labelColor, ...halo }) : { show: false },
       ...(axisOf(i) === 'y2' ? { yAxisIndex: 1 } : {}),
     }
     if (kind === 'bar') {
@@ -563,14 +589,28 @@ function scatter(c: Cx): EChartsCoreOption {
     const g = p.group ?? ''
     if (!gix.has(g)) (gix.set(g, groups.length), groups.push(g))
   }
-  const labelIx = new Map<string, number>()
-  pts.forEach((p, i) => p.label !== undefined && !labelIx.has(p.label) && labelIx.set(p.label, i))
+  // points -> groups and labels -> points, resolved once to indices. A reference `(series?, label)` is looked up in that group's table (or, without a
+  // series, in every group's), never in one chart-wide label map: two groups may both have a point called 'shared'.
+  const groupOf = pts.map((p) => gix.get(p.group ?? '') as number)
+  const idxsByGroup: number[][] = groups.map(() => [])
+  groupOf.forEach((g, i) => idxsByGroup[g]?.push(i))
+  const labelsByGroup: Array<Map<string, number[]>> = groups.map(() => new Map())
+  const labelsAny = new Map<string, number[]>()
+  pts.forEach((p, i) => {
+    if (p.label === undefined) return
+    const m = labelsByGroup[groupOf[i] as number] as Map<string, number[]>
+    m.set(p.label, [...(m.get(p.label) ?? []), i])
+    labelsAny.set(p.label, [...(labelsAny.get(p.label) ?? []), i])
+  })
+  const groupIx = firstIndex(groups)
+  const pointsOf = (series: string | undefined, label: string): number[] => {
+    if (series === undefined) return labelsAny.get(label) ?? []
+    const g = groupIx.get(plain(series, 400))
+    return g === undefined ? [] : (labelsByGroup[g]?.get(label) ?? [])
+  }
   const hl = resolveHl(c, groups, [])
   const hlPts = new Set<number>()
-  for (const r of f.highlight?.points ?? []) {
-    const i = labelIx.get(plain(r.label, 400))
-    if (i !== undefined) hlPts.add(i)
-  }
+  for (const r of f.highlight?.points ?? []) for (const i of pointsOf(r.series, plain(r.label, 400))) hlPts.add(i)
   const bubble = spec.type === 'bubble'
   const maxSize = Math.max(1e-9, ...pts.map((p) => (finiteNum(p.size) ? p.size : 0)))
   const show = f.labels?.show ?? 'none'
@@ -578,7 +618,7 @@ function scatter(c: Cx): EChartsCoreOption {
   const fmtY = numberFormatter(f.axes?.y?.format ?? f.numbers, c.locale)
   const diam = bubble ? Math.max(28, Math.min(56, c.ctx.width / 11)) : 9
   const built: Opt[] = groups.map((g, gi) => {
-    const idxs = pts.flatMap((p, i) => ((p.group ?? '') === g ? [i] : []))
+    const idxs = idxsByGroup[gi] as number[]
     const hitSeries = hl.series.size && hl.mute && !hl.series.has(gi)
     const color = hitSeries ? th.muted : at(th.series, gi % th.series.length)
     const data = idxs.map((i) => {
@@ -599,7 +639,11 @@ function scatter(c: Cx): EChartsCoreOption {
       ...(spec.type === 'scatter' ? { symbol: ['circle', 'rect', 'triangle', 'diamond'][gi % 4] } : {}),
     }
   })
-  const marks = annotationMarks(c, { cats: [], names: groups, vals: groups.map((g) => pts.filter((p) => (p.group ?? '') === g).map((p) => p.y)), horizontal: false, axisOf: () => 'y', xs: pts.map((p) => p.x), pointLabels: labelIx, pts: pts.map((p) => [p.x, p.y]) })
+  const pointRef = (series: string | undefined, label: string) => {
+    const i = pointsOf(series, label)[0]
+    return i === undefined ? null : { s: groupOf[i] as number, xy: [at(pts, i).x, at(pts, i).y] as [number, number] }
+  }
+  const marks = annotationMarks(c, { cats: [], names: groups, vals: idxsByGroup.map((ix) => ix.map((i) => at(pts, i).y)), horizontal: false, axisOf: () => 'y', xs: pts.map((p) => p.x), pointRef })
   for (const m of marks) if (built[m.target]) Object.assign(built[m.target] as Opt, m.marks)
   const leg = legendOpt(c, groups, groups.length, true)
   return finish(c, {
