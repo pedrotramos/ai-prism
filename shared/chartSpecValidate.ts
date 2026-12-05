@@ -84,17 +84,76 @@ function truncate(s: string, max: number): string {
 }
 
 /**
- * Keys are matched on their FULL text and truncated only for the output. Two distinct full keys that truncate to the same output text would
- * silently merge or retarget (a link, a parent, a row); the first one keeps the output text, the later one is refused (the caller drops it and
- * reports an issue). The same full key claiming again is not a collision.
+ * Identity keys (D44, charts-ch1b-keys.md K0-K7). A key is any model string that something else finds by text. It is matched on its FULL cleaned
+ * text (`plain`: nothing else, no trim, no folding) and truncated only in the output:
+ *   - the first claim of an output text wins; a later DIFFERENT full key that cuts to it is a collision and its element is removed and reported;
+ *   - the same full key again is a repeat: `member` namespaces treat it as the same entity, `unique` ones remove the later element like a collision;
+ *   - a reference resolves only when `plain(ref)` is exactly an admitted full key, and is emitted as that key's output text.
+ * Nothing is ever retargeted, merged or summed. Admission runs before the series/point slices and the exactly-N checks, so a removed element
+ * takes no slot. Downstream code (chartDerive, the pivot, the renderers) may rely on: distinct outputs in a unique namespace, one-to-one
+ * output<->full, and every surviving reference equal to a surviving output.
  */
-function claim(owners: Map<string, string>, out: string, full: string): boolean {
-  const owner = owners.get(out)
-  if (owner === undefined) {
-    owners.set(out, full)
-    return true
+type Admit = { out: string } | 'collision' | 'repeat'
+class KeyTable {
+  private readonly byFull = new Map<string, string>()
+  private readonly byOut = new Map<string, string>()
+  readonly cap: number
+  readonly repeat: 'unique' | 'member'
+  constructor(cap: number, repeat: 'unique' | 'member') {
+    this.cap = cap
+    this.repeat = repeat
   }
-  return owner === full
+  /** What admit() would answer, without claiming. */
+  peek(full: string): Admit {
+    const known = this.byFull.get(full)
+    if (known !== undefined) return this.repeat === 'unique' ? 'repeat' : { out: known }
+    const out = truncate(full, this.cap)
+    return this.byOut.has(out) ? 'collision' : { out }
+  }
+  admit(full: string): Admit {
+    const r = this.peek(full)
+    if (typeof r !== 'string' && !this.byFull.has(full)) {
+      this.byFull.set(full, r.out)
+      this.byOut.set(r.out, full)
+    }
+    return r
+  }
+  /** The output of the key `ref` names EXACTLY (never its cut text), or undefined. */
+  resolve(ref: unknown): string | undefined {
+    return typeof ref === 'string' ? this.byFull.get(plain(ref)) : undefined
+  }
+  has(out: string): boolean {
+    return this.byOut.has(out)
+  }
+  get outs(): string[] {
+    return [...this.byOut.keys()]
+  }
+  /** The same table keeping only the keys whose output is in `outs` (what survived the slices and the removals). */
+  subset(outs: Iterable<string>): KeyTable {
+    const t = new KeyTable(this.cap, this.repeat)
+    for (const out of new Set(outs)) {
+      const full = this.byOut.get(out)
+      if (full !== undefined) t.admit(full)
+    }
+    return t
+  }
+}
+/** The surviving key tables of validated data, which every format reference is checked against. */
+interface Keys {
+  names?: KeyTable // series names, scatter groups, distribution names
+  labels?: KeyTable // what a label ref may name: categories, point labels, items, bullets, node ids, geo keys
+  labelsOf?: Map<string, KeyTable> // series (or group) output name -> the labels of that series
+}
+const EMPTY_KEYS: Keys = {}
+
+/** K1: a string is a key; where `numeric`, a finite number is too (String(n)). Anything else is not a key. Two raws that differ only in stripped characters are one key. */
+function keyOf(raw: unknown, numeric = false): string | undefined {
+  const s = typeof raw === 'string' ? raw : numeric && typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : undefined
+  return s === undefined ? undefined : plain(s)
+}
+/** Reports a text_too_long for `full` over the cap (the check text() makes on a field). */
+function overCap(R: Run, full: string, max: number, path: string): void {
+  if (full.length > max) R.add('text_too_long', path)
 }
 
 /** A string field: a string or (when `numeric`) a number; truncated to `max` with a text_too_long issue. undefined when it is neither. */
@@ -139,39 +198,89 @@ const pruneObj = <T extends object>(o: T): T | undefined => (Object.keys(o).leng
 const SERIES_TYPES: readonly ChartType[] = ['bar', 'line', 'area', 'combo', 'heatmap', 'waterfall', 'funnel', 'pie', 'donut', 'slope', 'dumbbell']
 const GAP_TYPES: readonly ChartType[] = ['line', 'area', 'combo'] // a null value is a gap, not a bad point
 
-function seriesList(R: Run, raw: unknown, path: string): Array<{ name: string; list: unknown[]; index: number }> {
+/** What every sanitizer returns: the data that survived, and the key tables of what survived (format references resolve against them). */
+interface Sanitized {
+  data: ChartData
+  keys: Keys
+}
+interface SeriesIn {
+  name: string // the output name (cut)
+  full: string // the key
+  list: unknown[]
+  index: number
+}
+
+function seriesList(R: Run, raw: unknown, path: string): SeriesIn[] {
   if (!Array.isArray(raw)) return fatal('shape_mismatch', path)
-  const out: Array<{ name: string; list: unknown[]; index: number }> = []
+  const out: SeriesIn[] = []
   raw.forEach((s, index) => {
     const name = isRec(s) ? text(R, s.name, TEXT_MAX.name, `${path}[${index}].name`) : undefined
     if (!isRec(s) || name === undefined || !Array.isArray(s.data)) R.add('unknown_key', `${path}[${index}]`)
     else {
       unknownKeys(R, s, ['name', 'data'], `${path}[${index}]`)
-      out.push({ name, list: s.data, index })
+      out.push({ name, full: plain(s.name as string), list: s.data, index })
     }
   })
   return out
 }
 
-function sanitizeSeries(R: Run, type: ChartType, d: Rec): ChartData {
+/** K-04: a category label is admitted chart-wide (a different key that cuts alike is a collision) and once per series (an exact repeat has no second slot). */
+function admitLabel(R: Run, chart: KeyTable, local: KeyTable, full: string, path: string): string | undefined {
+  const c = chart.peek(full)
+  if (c === 'collision' || local.peek(full) === 'repeat' || typeof c === 'string') {
+    R.add('unknown_key', path)
+    return undefined
+  }
+  chart.admit(full)
+  local.admit(full)
+  return c.out
+}
+
+interface Cleaned extends Series {
+  index: number
+  local: KeyTable
+}
+/** The key tables of the series family, cut down to the series and points that survived. */
+function seriesKeys(names: KeyTable, cats: KeyTable, out: Array<{ name: string; data: ValuePoint[]; local: KeyTable }>): Keys {
+  return {
+    names: names.subset(out.map((s) => s.name)),
+    labels: cats.subset(out.flatMap((s) => s.data.map((p) => p.label))),
+    labelsOf: new Map(out.map((s) => [s.name, s.local.subset(s.data.map((p) => p.label))] as const)),
+  }
+}
+
+function sanitizeSeries(R: Run, type: ChartType, d: Rec): Sanitized {
   const lim = CHART_LIMITS[type]
   if (type === 'heatmap') return sanitizeMatrix(R, d, lim)
   const list = seriesList(R, d.series, 'data.series')
-  const cleaned: Array<Series & { index: number }> = []
+  const names = new KeyTable(TEXT_MAX.name, 'unique')
+  const cats = new KeyTable(TEXT_MAX.label, 'member')
+  const cleaned: Cleaned[] = []
   for (const s of list) {
+    if (typeof names.peek(s.full) === 'string') { // a colliding or repeated name: the series goes with its points, before anything counts it
+      R.add('unknown_key', `data.series[${s.index}]`)
+      continue
+    }
+    const local = new KeyTable(TEXT_MAX.label, 'unique')
     const data: ValuePoint[] = []
     s.list.forEach((p, j) => {
       const pp = `data.series[${s.index}].data[${j}]`
       if (!isRec(p)) return R.add('non_finite', pp)
       unknownKeys(R, p, ['label', 'value'], pp)
+      const full = keyOf(p.label === undefined ? '' : p.label, true) // absent is the empty key; an explicit null is not a key
+      if (full === undefined) return R.add('unknown_key', pp) // a label that is not a key removes the point
       const value = num(p.value)
       const gap = p.value === null && GAP_TYPES.includes(type)
       if (value === null && !gap) return dropNum(R, p, pp, ['value'])
-      const label = text(R, p.label ?? '', TEXT_MAX.label, `${pp}.label`, true) ?? ''
-      data.push({ label, value })
+      overCap(R, full, TEXT_MAX.label, `${pp}.label`)
+      const label = admitLabel(R, cats, local, full, pp)
+      if (label !== undefined) data.push({ label, value })
     })
     if (!data.length) R.add('non_finite', `data.series[${s.index}]`)
-    else cleaned.push({ name: s.name, data, index: s.index })
+    else {
+      names.admit(s.full)
+      cleaned.push({ name: s.name, data, index: s.index, local })
+    }
   }
   if (!cleaned.length) return fatal('shape_mismatch', 'data.series')
   const exactly = type === 'pie' || type === 'donut' || type === 'waterfall' || type === 'funnel' ? 1 : type === 'dumbbell' ? 2 : 0
@@ -201,43 +310,63 @@ function sanitizeSeries(R: Run, type: ChartType, d: Rec): ChartData {
       }
     }
   }
-  return { series: out.map(({ name, data }) => ({ name, data })) }
+  return { data: { series: out.map(({ name, data }) => ({ name, data })) }, keys: seriesKeys(names, cats, out) }
 }
 
-// the pivot rule of v1 (a repeated cell is summed, a missing one stays null) is kept by delegating to sanitizeChartSeries
-function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number }): ChartData {
+// the pivot rule of v1 (a repeated cell is summed, a missing one stays null) is kept by delegating to sanitizeChartSeries. A column and a row are
+// both `member` keys: the SAME full key is one column/row (summed), a DIFFERENT full key that cuts alike is removed (column: the whole series; row: the cell)
+function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number }): Sanitized {
   const list = seriesList(R, d.series, 'data.series')
-  const names = new Set(list.map((s) => s.name))
-  if (names.size > lim.series) R.add('too_many_series', 'data.series')
-  // a row is its FULL label; a distinct label that truncates to an earlier row's text would be summed into that row by the pivot rule, so its cells
-  // are dropped instead (see claim)
-  const owners = new Map<string, string>()
-  const clean = list.map((s) => ({
-    name: s.name,
-    data: s.list.flatMap((p, j) => {
+  const cols = new KeyTable(TEXT_MAX.name, 'member')
+  const rows = new KeyTable(TEXT_MAX.label, 'member')
+  const clean: Array<{ name: string; data: ValuePoint[] }> = []
+  for (const s of list) {
+    if (cols.peek(s.full) === 'collision') {
+      R.add('unknown_key', `data.series[${s.index}]`)
+      continue
+    }
+    const data = s.list.flatMap((p, j): ValuePoint[] => {
       if (!isRec(p)) return []
       const cp = `data.series[${s.index}].data[${j}]`
       unknownKeys(R, p, ['label', 'value'], cp)
-      const full = plain(String(p.label ?? ''))
-      const label = truncate(full, TEXT_MAX.label)
-      if (!claim(owners, label, full)) {
+      const full = keyOf(p.label === undefined ? '' : p.label, true) // absent is the empty key; an explicit null is not a key
+      if (full === undefined) {
+        R.add('unknown_key', cp)
+        return []
+      }
+      overCap(R, full, TEXT_MAX.label, `${cp}.label`)
+      const row = rows.admit(full)
+      if (typeof row === 'string') {
         R.add('unknown_key', cp)
         return []
       }
       if (typeof p.value === 'string') R.add('unknown_key', `${cp}.value`)
-      return [{ label, value: num(p.value) }]
-    }),
-  }))
-  if (owners.size > lim.points) R.add('too_many_points', `data.series[${list[0]?.index ?? 0}].data`)
+      return [{ label: row.out, value: num(p.value) }]
+    })
+    cols.admit(s.full)
+    clean.push({ name: s.name, data })
+  }
+  if (cols.outs.length > lim.series) R.add('too_many_series', 'data.series')
+  if (rows.outs.length > lim.points) R.add('too_many_points', `data.series[${list[0]?.index ?? 0}].data`)
   const out = sanitizeChartSeries('heatmap', clean)
   if (!out) return fatal('shape_mismatch', 'data.series')
-  return { series: out as Series[] }
+  return {
+    data: { series: out as Series[] },
+    keys: {
+      names: cols.subset(out.map((s) => s.name)),
+      labels: rows.subset(out.flatMap((s) => s.data.map((p) => p.label))),
+      labelsOf: new Map(out.map((s) => [s.name, rows.subset(s.data.map((p) => p.label))] as const)), // the pivot gives every column every row
+    },
+  }
 }
 
-function sanitizePoints(R: Run, type: ChartType, d: Rec): ChartData {
+function sanitizePoints(R: Run, type: ChartType, d: Rec): Sanitized {
   if (!Array.isArray(d.points)) return fatal('shape_mismatch', 'data.points')
   const lim = CHART_LIMITS[type]
-  let points: ScatterPoint[] = []
+  const groupsT = new KeyTable(TEXT_MAX.name, 'member')
+  const labelsT = new KeyTable(TEXT_MAX.label, 'member')
+  interface Kept { pt: ScatterPoint; gfull?: string; lfull?: string }
+  let points: Kept[] = []
   d.points.forEach((p, i) => {
     const pp = `data.points[${i}]`
     if (!isRec(p)) return R.add('non_finite', pp)
@@ -252,31 +381,66 @@ function sanitizePoints(R: Run, type: ChartType, d: Rec): ChartData {
       else pt.size = size
     }
     if (type === 'bubble' && pt.size === undefined) return R.add('non_finite', `${pp}.size`)
-    const label = text(R, p.label, TEXT_MAX.label, `${pp}.label`)
-    const group = text(R, p.group, TEXT_MAX.name, `${pp}.group`)
-    if (label) pt.label = label
-    if (group !== undefined) pt.group = group
-    points.push(pt)
+    // K-06: a group is a key; "" is the same as an absent group. A different key that cuts to a taken group removes the POINT (it cannot join another group)
+    const gfull = p.group === undefined ? undefined : keyOf(p.group)
+    if (p.group !== undefined && gfull === undefined) return R.add('unknown_key', `${pp}.group`)
+    if (gfull) {
+      overCap(R, gfull, TEXT_MAX.name, `${pp}.group`)
+      const g = groupsT.peek(gfull)
+      if (typeof g === 'string') return R.add('unknown_key', pp)
+      pt.group = g.out
+    }
+    // K-07: a point label is a key too (a reference targets it); a collision drops only the LABEL, the point stays
+    let lfull: string | undefined
+    const lraw = p.label === undefined ? undefined : keyOf(p.label)
+    if (p.label !== undefined && lraw === undefined) R.add('unknown_key', `${pp}.label`)
+    else if (lraw !== undefined) { // '' is a key too
+      overCap(R, lraw, TEXT_MAX.label, `${pp}.label`)
+      const l = labelsT.peek(lraw)
+      if (typeof l === 'string') R.add('unknown_key', `${pp}.label`)
+      else {
+        pt.label = l.out
+        lfull = lraw
+        labelsT.admit(lraw)
+      }
+    }
+    if (gfull) groupsT.admit(gfull)
+    points.push({ pt, ...(gfull ? { gfull } : {}), ...(lfull !== undefined ? { lfull } : {}) })
   })
   const groups: string[] = []
-  for (const p of points) if (!groups.includes(p.group ?? '')) groups.push(p.group ?? '')
+  for (const { pt } of points) if (!groups.includes(pt.group ?? '')) groups.push(pt.group ?? '')
   if (groups.length > lim.series) {
     R.add('too_many_series', 'data.points')
     const keep = new Set(groups.slice(0, lim.series))
-    points = points.filter((p) => keep.has(p.group ?? ''))
+    points = points.filter(({ pt }) => keep.has(pt.group ?? ''))
   }
   if (points.length > lim.points) {
     R.add('too_many_points', 'data.points')
     points = points.slice(0, lim.points)
   }
   if (!points.length) return fatal('shape_mismatch', 'data.points')
-  return { points }
+  const labelsOf = new Map<string, KeyTable>()
+  for (const { pt, gfull, lfull } of points) {
+    if (gfull === undefined || pt.group === undefined) continue
+    const t = labelsOf.get(pt.group) ?? new KeyTable(TEXT_MAX.label, 'member') // a group without labelled points still owns an (empty) table
+    if (lfull !== undefined) t.admit(lfull)
+    labelsOf.set(pt.group, t)
+  }
+  return {
+    data: { points: points.map(({ pt }) => pt) },
+    keys: {
+      names: groupsT.subset(points.flatMap(({ pt }) => (pt.group === undefined ? [] : [pt.group]))),
+      labels: labelsT.subset(points.flatMap(({ pt }) => (pt.label === undefined ? [] : [pt.label]))),
+      labelsOf,
+    },
+  }
 }
 
-function sanitizeDistributions(R: Run, type: ChartType, d: Rec): ChartData {
+function sanitizeDistributions(R: Run, type: ChartType, d: Rec): Sanitized {
   if (!Array.isArray(d.distributions)) return fatal('shape_mismatch', 'data.distributions')
   const lim = CHART_LIMITS[type]
   const cap = type === 'histogram' ? MAX_RAW_VALUES : lim.points
+  const names = new KeyTable(TEXT_MAX.name, 'unique') // K-08: a distribution name is its category, so it is unique
   let out: Array<{ name: string; values: number[] }> = []
   d.distributions.forEach((s, i) => {
     const name = isRec(s) ? text(R, s.name, TEXT_MAX.name, `data.distributions[${i}].name`) : undefined
@@ -288,38 +452,37 @@ function sanitizeDistributions(R: Run, type: ChartType, d: Rec): ChartData {
       R.add('too_many_points', `data.distributions[${i}].values`)
       values = values.slice(0, cap)
     }
-    if (values.length) out.push({ name, values })
+    if (!values.length) return
+    if (typeof names.admit(plain(s.name as string)) === 'string') return R.add('unknown_key', `data.distributions[${i}]`)
+    out.push({ name, values })
   })
   if (!out.length) return fatal('shape_mismatch', 'data.distributions')
   if (out.length > lim.series) {
     R.add('too_many_series', 'data.distributions')
     out = out.slice(0, lim.series)
   }
-  return { distributions: out }
+  const kept = names.subset(out.map((s) => s.name))
+  return { data: { distributions: out }, keys: { names: kept, labels: kept } }
 }
 
-function sanitizeSankey(R: Run, d: Rec): ChartData {
+function sanitizeSankey(R: Run, d: Rec): Sanitized {
   if (!Array.isArray(d.nodes) || !Array.isArray(d.links)) return fatal('shape_mismatch', 'data')
-  // links resolve against the FULL node ids; the output id is the truncated one. A node whose truncated id is already taken by a different
-  // full id is dropped with every link that names it, so a link can never end up on another node.
-  let nodes: Array<{ id: string; label?: string; full: string }> = []
-  const owners = new Map<string, string>()
-  const seen = new Set<string>()
+  // K-09: a node id is unique; links resolve against the FULL ids, so a link can never end up on another node
+  const ids = new KeyTable(TEXT_MAX.name, 'unique')
+  let nodes: Array<{ id: string; label?: string }> = []
   d.nodes.forEach((n, i) => {
     const id = isRec(n) ? text(R, n.id, TEXT_MAX.name, `data.nodes[${i}].id`) : undefined
     if (!isRec(n) || !id || typeof n.id !== 'string') return R.add('unknown_key', `data.nodes[${i}]`)
-    const full = plain(n.id)
-    if (seen.has(full) || !claim(owners, id, full)) return R.add('unknown_key', `data.nodes[${i}]`)
+    if (typeof ids.admit(plain(n.id)) === 'string') return R.add('unknown_key', `data.nodes[${i}]`)
     unknownKeys(R, n, ['id', 'label'], `data.nodes[${i}]`)
-    seen.add(full)
     const label = text(R, n.label, TEXT_MAX.label, `data.nodes[${i}].label`)
-    nodes.push(label === undefined ? { id, full } : { id, label, full })
+    nodes.push(label === undefined ? { id } : { id, label })
   })
   if (nodes.length > MAX_SANKEY_NODES) {
     R.add('too_many_points', 'data.nodes')
     nodes = nodes.slice(0, MAX_SANKEY_NODES)
   }
-  const outOf = new Map(nodes.map((n) => [n.full, n.id] as const))
+  const live = ids.subset(nodes.map((n) => n.id))
   let links: Array<{ from: string; to: string; value: number }> = []
   d.links.forEach((l, i) => {
     const lp = `data.links[${i}]`
@@ -328,8 +491,8 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
     const value = num(l.value)
     if (value === null) return dropNum(R, l, lp, ['value'])
     if (value <= 0) return R.add('non_finite', lp)
-    const from = outOf.get(plain(l.from))
-    const to = outOf.get(plain(l.to))
+    const from = live.resolve(l.from)
+    const to = live.resolve(l.to)
     if (from === undefined || to === undefined) return R.add('unknown_label_ref', lp)
     links.push({ from, to, value })
   })
@@ -351,49 +514,75 @@ function sanitizeSankey(R: Run, d: Rec): ChartData {
     return false
   }
   for (const n of next.keys()) if (visit(n)) return fatal('sankey_cycle', 'data.links')
-  return { nodes: nodes.map(({ id, label }) => (label === undefined ? { id } : { id, label })), links }
+  // K-10: a reference names a node by its ID; a node label is display text and is never a reference target
+  return { data: { nodes: nodes.map(({ id, label }) => (label === undefined ? { id } : { id, label })), links }, keys: { labels: live } }
 }
 
-function sanitizeItems(R: Run, d: Rec): ChartData {
+function sanitizeItems(R: Run, d: Rec): Sanitized {
   if (!Array.isArray(d.items)) return fatal('shape_mismatch', 'data.items')
   const lim = CHART_LIMITS.treemap
-  // parents resolve against the FULL labels (see claim): a distinct label that truncates to an earlier one is dropped, never merged into it
-  let items: Array<{ label: string; value: number; parent?: string; full: string; fullParent?: string }> = []
-  const owners = new Map<string, string>()
+  // K-11: every label is one chart-wide namespace (a different key that cuts alike is removed); a ROOT is unique; a child is unique under its parent
+  // (the same child label under two parents is two items); a parent resolves against the ROOTS, on the full label
+  const all = new KeyTable(TEXT_MAX.label, 'member')
+  const roots = new KeyTable(TEXT_MAX.label, 'unique')
+  interface Adm { i: number; label: string; full: string; value: number; pfull?: string }
+  let adm: Adm[] = []
   d.items.forEach((it, i) => {
     const ip = `data.items[${i}]`
-    const label = isRec(it) ? text(R, it.label, TEXT_MAX.label, `${ip}.label`, true) : undefined
-    if (!isRec(it) || !label) return R.add('unknown_key', ip)
+    const full = isRec(it) ? keyOf(it.label, true) : undefined
+    if (!isRec(it) || !full) return R.add('unknown_key', ip)
+    overCap(R, full, TEXT_MAX.label, `${ip}.label`)
     unknownKeys(R, it, ['label', 'value', 'parent'], ip)
     const value = num(it.value)
     if (value === null) return dropNum(R, it, ip, ['value'])
     if (value < 0) return fatal('shape_mismatch', ip)
-    const full = plain(typeof it.label === 'number' ? String(it.label) : (it.label as string))
-    if (!claim(owners, label, full)) return R.add('unknown_key', ip)
-    const parent = text(R, it.parent, TEXT_MAX.label, `${ip}.parent`, true)
-    if (parent === undefined) items.push({ label, value, full })
-    else items.push({ label, value, parent, full, fullParent: plain(typeof it.parent === 'number' ? String(it.parent) : (it.parent as string)) })
-  })
-  if (items.length > lim.points) {
-    R.add('too_many_points', 'data.items')
-    items = items.slice(0, lim.points)
-  }
-  if (!items.length) return fatal('shape_mismatch', 'data.items')
-  const outOf = new Map(items.map((i) => [i.full, i.label] as const))
-  const resolved = items.map((it, i): { label: string; value: number; parent?: string } => {
-    if (it.fullParent === undefined) return { label: it.label, value: it.value }
-    const parent = it.fullParent === it.full ? undefined : outOf.get(it.fullParent)
-    if (parent === undefined) {
-      R.add('unknown_label_ref', `data.items[${i}].parent`)
-      return { label: it.label, value: it.value }
+    const a = all.peek(full)
+    if (a === 'collision') return R.add('unknown_key', ip)
+    const pfull = it.parent === undefined ? undefined : keyOf(it.parent, true)
+    if (it.parent !== undefined && pfull === undefined) return R.add('unknown_key', `${ip}.parent`) // a parent that is not a key removes the item
+    if (pfull !== undefined) overCap(R, pfull, TEXT_MAX.label, `${ip}.parent`)
+    if (pfull === undefined) {
+      if (typeof roots.admit(full) === 'string') return R.add('unknown_key', ip)
     }
-    return { label: it.label, value: it.value, parent }
+    all.admit(full)
+    adm.push({ i, label: (a as { out: string }).out, full, value, ...(pfull === undefined ? {} : { pfull }) })
   })
-  items = resolved as typeof items
-  const parentOf = new Map<string, string | undefined>()
-  for (const it of items) if (!parentOf.has(it.label)) parentOf.set(it.label, it.parent)
-  if (items.some((it) => it.parent !== undefined && parentOf.get(it.parent) !== undefined)) return fatal('shape_mismatch', 'data.items') // depth > 2
-  return { items: items.map(({ label, value, parent }) => (parent === undefined ? { label, value } : { label, value, parent })) }
+  if (adm.length > lim.points) {
+    R.add('too_many_points', 'data.items')
+    adm = adm.slice(0, lim.points)
+  }
+  if (!adm.length) return fatal('shape_mismatch', 'data.items')
+  const live = roots.subset(adm.filter((x) => x.pfull === undefined).map((x) => x.label))
+  const declaredChildren = new Set(adm.filter((x) => x.pfull !== undefined).map((x) => x.full))
+  const children = new Map<string, KeyTable>() // parent output -> its children
+  const demoted = new Set<string>() // a child whose parent did not resolve is kept top-level (as before); it must still be unique among the top level
+  const out: Array<{ label: string; value: number; parent?: string }> = []
+  for (const it of adm) {
+    if (it.pfull === undefined) {
+      out.push({ label: it.label, value: it.value })
+      continue
+    }
+    const parent = it.pfull === it.full ? undefined : live.resolve(it.pfull)
+    if (parent === undefined) {
+      if (it.pfull !== it.full && declaredChildren.has(it.pfull)) return fatal('shape_mismatch', 'data.items') // depth > 2: the parent is itself a child
+      R.add('unknown_label_ref', `data.items[${it.i}].parent`)
+      if (live.peek(it.full) === 'repeat' || demoted.has(it.full)) {
+        R.add('unknown_key', `data.items[${it.i}]`)
+        continue
+      }
+      demoted.add(it.full)
+      out.push({ label: it.label, value: it.value })
+      continue
+    }
+    const siblings = children.get(parent) ?? new KeyTable(TEXT_MAX.label, 'unique')
+    if (typeof siblings.admit(it.full) === 'string') {
+      R.add('unknown_key', `data.items[${it.i}]`)
+      continue
+    }
+    children.set(parent, siblings)
+    out.push({ label: it.label, value: it.value, parent })
+  }
+  return { data: { items: out }, keys: { labels: all.subset(out.map((x) => x.label)) } }
 }
 
 function finiteList(R: Run, raw: unknown, max: number, path: string): number[] | undefined {
@@ -430,8 +619,9 @@ function sanitizeKpi(R: Run, d: Rec): ChartData {
   return { kpi: out }
 }
 
-function sanitizeBullets(R: Run, d: Rec): ChartData {
+function sanitizeBullets(R: Run, d: Rec): Sanitized {
   if (!Array.isArray(d.bullets)) return fatal('shape_mismatch', 'data.bullets')
+  const labels = new KeyTable(TEXT_MAX.label, 'unique') // K-14: a bullet label is its category
   let bullets: Array<{ label: string; value: number; target?: number; ranges?: number[] }> = []
   d.bullets.forEach((b, i) => {
     const bp = `data.bullets[${i}]`
@@ -448,6 +638,7 @@ function sanitizeBullets(R: Run, d: Rec): ChartData {
     }
     const ranges = finiteList(R, b.ranges, 4, `${bp}.ranges`)
     if (ranges?.length) out.ranges = ranges
+    if (typeof labels.admit(keyOf(b.label, true) as string) === 'string') return R.add('unknown_key', bp)
     bullets.push(out)
   })
   if (bullets.length > CHART_LIMITS.bullet.points) {
@@ -455,29 +646,31 @@ function sanitizeBullets(R: Run, d: Rec): ChartData {
     bullets = bullets.slice(0, CHART_LIMITS.bullet.points)
   }
   if (!bullets.length) return fatal('shape_mismatch', 'data.bullets')
-  return { bullets }
+  return { data: { bullets }, keys: { labels: labels.subset(bullets.map((x) => x.label)) } }
 }
 
-function sanitizeGeo(R: Run, type: ChartType, d: Rec): ChartData {
+function sanitizeGeo(R: Run, type: ChartType, d: Rec): Sanitized {
   if (!Array.isArray(d.geo)) return fatal('shape_mismatch', 'data.geo')
   const lim = CHART_LIMITS[type]
   const pairs = type === 'choropleth'
   const rows: unknown[] = []
-  const owners = new Map<string, string>() // choropleth keys: a distinct key that truncates to an earlier one would be read as that region
+  const regions = new KeyTable(TEXT_MAX.label, 'unique') // K-12: one row per region key
   d.geo.forEach((row, i) => {
     const rp = `data.geo[${i}]`
     if (!Array.isArray(row)) return R.add('non_finite', rp)
     if (pairs) {
-      const full = typeof row[0] === 'string' ? plain(row[0]) : undefined
-      const key = full === undefined ? undefined : truncate(full, TEXT_MAX.label)
+      const full = keyOf(row[0])
+      if (!full) return R.add('unknown_key', rp) // not a key (or an empty one): a region needs a name
+      overCap(R, full, TEXT_MAX.label, `${rp}[0]`)
       const value = num(row[1])
-      if (!key || full === undefined || value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
-      if (!claim(owners, key, full)) return R.add('unknown_key', rp)
-      rows.push([key, value])
+      if (value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
+      const key = regions.admit(full)
+      if (typeof key === 'string') return R.add('unknown_key', rp)
+      rows.push([key.out, value])
     } else {
       const [lat, lon, value] = [num(row[0]), num(row[1]), num(row[2])]
       if (lat === null || lon === null || value === null || lat < -90 || lat > 90 || lon < -180 || lon > 180 || row.length > 4) return dropNum(R, row, rp, [0, 1, 2])
-      const label = typeof row[3] === 'string' ? truncate(plain(row[3]), TEXT_MAX.label) : undefined
+      const label = typeof row[3] === 'string' ? truncate(plain(row[3]), TEXT_MAX.label) : undefined // a display label, not a key
       rows.push(label === undefined ? [lat, lon, value] : [lat, lon, value, label])
     }
   })
@@ -486,7 +679,8 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): ChartData {
     rows.length = lim.points
   }
   if (!rows.length) return fatal('shape_mismatch', 'data.geo')
-  return { geo: rows as GeoRows }
+  const keys: Keys = pairs ? { labels: regions.subset((rows as Array<[string, number]>).map((r) => r[0])) } : EMPTY_KEYS
+  return { data: { geo: rows as GeoRows }, keys }
 }
 
 const DATA_KEYS: Partial<Record<ChartType, readonly string[]>> = {
@@ -494,7 +688,7 @@ const DATA_KEYS: Partial<Record<ChartType, readonly string[]>> = {
   sankey: ['nodes', 'links'], kpi: ['kpi'], bullet: ['bullets'], choropleth: ['geo'], pointmap: ['geo'],
 }
 
-function sanitizeData(R: Run, type: ChartType, d: Rec): ChartData {
+function sanitizeData(R: Run, type: ChartType, d: Rec): Sanitized {
   const keys = DATA_KEYS[type] ?? ['series']
   const used = type === 'histogram' ? (own(d, 'distributions') ? ['distributions'] : ['series']) : keys
   unknownKeys(R, d, used, 'data')
@@ -507,7 +701,7 @@ function sanitizeData(R: Run, type: ChartType, d: Rec): ChartData {
       return sanitizeHistogramSeries(R, d)
     case 'treemap': return sanitizeItems(R, d)
     case 'sankey': return sanitizeSankey(R, d)
-    case 'kpi': return sanitizeKpi(R, d)
+    case 'kpi': return { data: sanitizeKpi(R, d), keys: EMPTY_KEYS }
     case 'bullet': return sanitizeBullets(R, d)
     case 'choropleth': case 'pointmap': return sanitizeGeo(R, type, d)
     default: return sanitizeSeries(R, type, d)
@@ -515,90 +709,95 @@ function sanitizeData(R: Run, type: ChartType, d: Rec): ChartData {
 }
 
 // a pre-binned histogram (the v1 shape): one series of label/value bars
-function sanitizeHistogramSeries(R: Run, d: Rec): ChartData {
+function sanitizeHistogramSeries(R: Run, d: Rec): Sanitized {
   const lim = CHART_LIMITS.histogram
   const list = seriesList(R, d.series, 'data.series')
-  let out: Series[] = []
+  const names = new KeyTable(TEXT_MAX.name, 'unique')
+  const cats = new KeyTable(TEXT_MAX.label, 'member')
+  let out: Array<{ name: string; data: ValuePoint[]; local: KeyTable }> = []
   for (const s of list) {
+    if (typeof names.peek(s.full) === 'string') {
+      R.add('unknown_key', `data.series[${s.index}]`)
+      continue
+    }
+    const local = new KeyTable(TEXT_MAX.label, 'unique')
     const data: ValuePoint[] = []
     s.list.forEach((p, j) => {
       const pp = `data.series[${s.index}].data[${j}]`
-      const value = isRec(p) ? num(p.value) : null
-      if (!isRec(p) || value === null) return isRec(p) ? dropNum(R, p, pp, ['value']) : R.add('non_finite', pp)
+      if (!isRec(p)) return R.add('non_finite', pp)
       unknownKeys(R, p, ['label', 'value'], pp)
-      data.push({ label: text(R, p.label ?? '', TEXT_MAX.label, `${pp}.label`, true) ?? '', value })
+      const full = keyOf(p.label === undefined ? '' : p.label, true) // absent is the empty key; an explicit null is not a key
+      if (full === undefined) return R.add('unknown_key', pp) // a label that is not a key removes the point
+      const value = num(p.value)
+      if (value === null) return dropNum(R, p, pp, ['value'])
+      overCap(R, full, TEXT_MAX.label, `${pp}.label`)
+      const label = admitLabel(R, cats, local, full, pp)
+      if (label !== undefined) data.push({ label, value })
     })
     if (data.length > lim.points) {
       R.add('too_many_points', `data.series[${s.index}].data`)
       data.length = lim.points
     }
-    if (data.length) out.push({ name: s.name, data })
+    if (data.length) {
+      names.admit(s.full)
+      out.push({ name: s.name, data, local })
+    }
   }
   if (!out.length) return fatal('shape_mismatch', 'data.series')
   if (out.length > lim.series) {
     R.add('too_many_series', 'data.series')
     out = out.slice(0, lim.series)
   }
-  return { series: out }
+  return { data: { series: out.map(({ name, data }) => ({ name, data })) }, keys: seriesKeys(names, cats, out) }
 }
 
 // ---- format -------------------------------------------------------------------------------------------------------------------------------
 interface Facts {
-  names: string[] // series names, scatter groups, distribution names
-  labels: Set<string> // the category labels a ref may name
+  keys: Keys // the surviving key tables: every reference resolves against them (K4), never against output text
   values: { x: number[]; y: number[]; y2: (names: Set<string>) => number[] }
 }
 
-function factsOf(data: ChartData): Facts {
-  const names: string[] = []
-  const labels = new Set<string>()
+/** The numbers the log-scale check needs. The identities come from `keys` (built by the sanitizers), not from the truncated output strings. */
+function factsOf(data: ChartData, keys: Keys): Facts {
   const x: number[] = []
   const y: number[] = []
-  let byName: Array<[string, number[]]> = []
+  const byName: Array<[string, number[]]> = [] // keyed by the output name, which is unique (K-01)
   if ('series' in data) {
     for (const s of data.series) {
-      names.push(s.name)
       const vals = s.data.map((p) => p.value).filter((v): v is number => typeof v === 'number')
       y.push(...vals)
       byName.push([s.name, vals])
-      for (const p of s.data) labels.add(p.label)
     }
   } else if ('points' in data) {
     for (const p of data.points) {
       x.push(p.x)
       y.push(p.y)
-      if (p.group !== undefined && !names.includes(p.group)) names.push(p.group)
-      if (p.label) labels.add(p.label)
     }
   } else if ('distributions' in data) {
-    for (const s of data.distributions) {
-      names.push(s.name)
-      labels.add(s.name)
-      y.push(...s.values)
-    }
+    for (const s of data.distributions) y.push(...s.values)
   } else if ('items' in data) {
-    for (const i of data.items) {
-      labels.add(i.label)
-      y.push(i.value)
-    }
+    for (const i of data.items) y.push(i.value)
   } else if ('bullets' in data) {
-    for (const b of data.bullets) {
-      labels.add(b.label)
-      y.push(b.value, ...(b.target === undefined ? [] : [b.target]))
-    }
+    for (const b of data.bullets) y.push(b.value, ...(b.target === undefined ? [] : [b.target]))
   } else if ('nodes' in data) {
-    for (const n of data.nodes) {
-      labels.add(n.id)
-      if (n.label) labels.add(n.label)
-    }
     y.push(...data.links.map((l) => l.value))
   } else if ('kpi' in data) {
     y.push(data.kpi.value)
-  } else if ('geo' in data) {
-    for (const r of data.geo) if (typeof r[0] === 'string') labels.add(r[0])
   }
-  byName = byName.slice()
-  return { names, labels, values: { x, y, y2: (on) => byName.filter(([n]) => on.has(n)).flatMap(([, v]) => v) } }
+  return { keys, values: { x, y, y2: (on) => byName.filter(([n]) => on.has(n)).flatMap(([, v]) => v) } }
+}
+
+type Pair = { series?: string; label: string } | 'unknown_label_ref' | 'unknown_series_ref'
+/** A `{series?, label}` reference (highlight.points, note.at): both resolve on full keys, and with a series the label must exist in THAT series. */
+function resolvePair(k: Keys, label: unknown, series: unknown): Pair {
+  const l = k.labels?.resolve(label)
+  if (l === undefined) return 'unknown_label_ref'
+  if (series === undefined) return { label: l }
+  const s = k.names?.resolve(series)
+  if (s === undefined) return 'unknown_series_ref'
+  const inSeries = k.labelsOf?.get(s) // a series without a label table owns no labels: the scoped label is unresolved
+  if (inSeries === undefined || inSeries.resolve(label) === undefined) return 'unknown_label_ref'
+  return { series: s, label: l }
 }
 
 const NF_STYLES = ['number', 'percent', 'currency', 'compact'] as const
@@ -727,7 +926,6 @@ function sanitizeAnnotations(R: Run, raw: unknown, f: Facts): Annotation[] | und
     const p = `format.annotations[${i}]`
     if (!isRec(a)) return R.add('unknown_key', p)
     const kind = a.kind
-    const refOk = (v: unknown): boolean => typeof v !== 'string' || f.labels.has(v)
     if (kind === 'line') {
       unknownKeys(R, a, ['kind', 'axis', 'value', 'label', 'tone'], p)
       const axis = oneOf(R, a.axis, ['x', 'y', 'y2'] as const, `${p}.axis`)
@@ -735,9 +933,10 @@ function sanitizeAnnotations(R: Run, raw: unknown, f: Facts): Annotation[] | und
       const stat = a.value === 'mean' || a.value === 'median'
       const n = num(a.value)
       if (typeof a.value === 'string' && !stat && axis !== 'x') return R.add('unknown_key', `${p}.value`)
-      if (typeof a.value === 'string' && !stat && !f.labels.has(plain(a.value)) && n === null) return R.add('unknown_label_ref', p)
-      const value: number | string | null = stat ? (a.value as string) : n !== null && axis !== 'x' ? n : typeof a.value === 'string' ? plain(a.value) : n
-      if (value === null) return R.add('non_finite', `${p}.value`)
+      const ref = typeof a.value === 'string' && !stat ? f.keys.labels?.resolve(a.value) : undefined // R-07: the full label, emitted as its output
+      if (typeof a.value === 'string' && !stat && ref === undefined && n === null) return R.add('unknown_label_ref', p)
+      const value: number | string | null | undefined = stat ? (a.value as string) : n !== null && axis !== 'x' ? n : typeof a.value === 'string' ? ref : n
+      if (value === null || value === undefined) return R.add('non_finite', `${p}.value`)
       const line: Annotation = { kind: 'line', axis, value }
       const label = text(R, a.label, TEXT_MAX.label, `${p}.label`)
       const tone = oneOf(R, a.tone, ['neutral', 'target', 'alert'] as const, `${p}.tone`)
@@ -750,8 +949,10 @@ function sanitizeAnnotations(R: Run, raw: unknown, f: Facts): Annotation[] | und
       if (!axis) return
       const ends = [a.from, a.to].map((v) => v)
       if (ends.some((v) => typeof v !== 'string' && num(v) === null)) return R.add('non_finite', p)
-      if (ends.some((v) => typeof v === 'string' && (axis === 'y' || !refOk(plain(v))))) return R.add(axis === 'y' ? 'unknown_key' : 'unknown_label_ref', p)
-      const [from, to] = ends.map((v) => (typeof v === 'string' ? plain(v) : (num(v) as number))) as [string | number, string | number]
+      if (ends.some((v) => typeof v === 'string') && axis === 'y') return R.add('unknown_key', p)
+      const resolved = ends.map((v) => (typeof v === 'string' ? f.keys.labels?.resolve(v) : (num(v) as number))) // R-08: both ends on full labels
+      if (resolved.some((v) => v === undefined)) return R.add('unknown_label_ref', p)
+      const [from, to] = resolved as [string | number, string | number]
       const band: Annotation = { kind: 'band', axis, from, to }
       const label = text(R, a.label, TEXT_MAX.label, `${p}.label`)
       const tone = oneOf(R, a.tone, ['neutral', 'alert'] as const, `${p}.tone`)
@@ -764,10 +965,8 @@ function sanitizeAnnotations(R: Run, raw: unknown, f: Facts): Annotation[] | und
       if (t === undefined || !isRec(a.at)) return R.add('unknown_key', p)
       const at = a.at
       if (typeof at.label === 'string') {
-        if (!f.labels.has(plain(at.label))) return R.add('unknown_label_ref', p)
-        if (at.series !== undefined && (typeof at.series !== 'string' || !f.names.includes(plain(at.series)))) return R.add('unknown_series_ref', p)
-        const target: { series?: string; label: string } = { label: plain(at.label) }
-        if (typeof at.series === 'string') target.series = plain(at.series)
+        const target = resolvePair(f.keys, at.label, at.series) // R-09
+        if (typeof target === 'string') return R.add(target, p)
         out.push({ kind: 'note', at: target, text: t })
       } else {
         const x = num(at.x)
@@ -787,14 +986,14 @@ const FORMAT_KEYS = [
   'annotations', 'numbers', 'locale', 'color', 'interaction', 'totals', 'bins', 'valueLabel', 'view',
 ] as const
 
-function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateContext): ChartFormat | undefined {
+function sanitizeFormat(R: Run, raw: unknown, data: ChartData, keys: Keys, ctx: ValidateContext): ChartFormat | undefined {
   if (raw === undefined) return undefined
   if (!isRec(raw)) {
     R.add('unknown_key', 'format')
     return undefined
   }
   unknownKeys(R, raw, FORMAT_KEYS, 'format')
-  const f = factsOf(data)
+  const f = factsOf(data, keys)
   const out: ChartFormat = {}
   const logs: LogCheck[] = []
   for (const key of Object.keys(raw)) {
@@ -823,13 +1022,16 @@ function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateCont
         const list = strList(R, v, p)
         if (!list) break
         const kept: Array<{ i: number; s: SeriesFormat }> = []
+        const styled = new Set<string>() // one SeriesFormat per series
         list.forEach((e, i) => {
           const ep = `${p}[${i}]`
           if (!isRec(e)) return R.add('unknown_key', ep)
           unknownKeys(R, e, ['name', 'mark', 'axis', 'role', 'dashed'], ep)
-          const name = text(R, e.name, TEXT_MAX.name, `${ep}.name`)
-          if (name === undefined) return R.add('unknown_key', ep)
-          if (!f.names.includes(name)) return R.add('unknown_series_ref', ep)
+          if (typeof e.name !== 'string') return R.add('unknown_key', ep)
+          const name = f.keys.names?.resolve(e.name) // R-02: the full series name, emitted as its output
+          if (name === undefined) return R.add('unknown_series_ref', ep)
+          if (styled.has(name)) return R.add('unknown_key', ep)
+          styled.add(name)
           const s: SeriesFormat = { name }
           const mark = oneOf(R, e.mark, ['bar', 'line', 'area'] as const, `${ep}.mark`)
           const axis = oneOf(R, e.axis, ['y', 'y2'] as const, `${ep}.axis`)
@@ -843,7 +1045,7 @@ function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateCont
         })
         // every series on y2 and none on y: the second axis has nothing to be second to, so they move to y
         const onY2 = new Set(kept.filter((k) => k.s.axis === 'y2').map((k) => k.s.name))
-        if (onY2.size > 0 && f.names.every((n) => onY2.has(n))) {
+        if (onY2.size > 0 && (f.keys.names?.outs ?? []).every((n) => onY2.has(n))) {
           for (const k of kept) {
             if (k.s.axis === 'y2') {
               k.s.axis = 'y'
@@ -880,10 +1082,12 @@ function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateCont
         const order = oneOf(R, v.order, ['asc', 'desc'] as const, `${p}.order`)
         let series: string | undefined
         if (v.series !== undefined) {
-          const s = text(R, v.series, TEXT_MAX.name, `${p}.series`)
-          if (s === undefined) R.add('unknown_key', `${p}.series`)
-          else if (!f.names.includes(s)) R.add('unknown_series_ref', `${p}.series`)
-          else series = s
+          if (typeof v.series !== 'string') R.add('unknown_key', `${p}.series`)
+          else {
+            const s = f.keys.names?.resolve(v.series) // R-04
+            if (s === undefined) R.add('unknown_series_ref', `${p}.series`)
+            else series = s
+          }
         }
         if (by) out.sort = { by, ...(order ? { order } : {}), ...(series === undefined ? {} : { series }) }
         break
@@ -896,10 +1100,10 @@ function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateCont
         if (sl) {
           const kept: string[] = []
           sl.forEach((s, i) => {
-            const name = typeof s === 'string' ? plain(s) : undefined
-            if (name === undefined) R.add('unknown_key', `${p}.series[${i}]`)
-            else if (!f.names.includes(name)) R.add('unknown_series_ref', `${p}.series[${i}]`)
-            else kept.push(name)
+            if (typeof s !== 'string') return R.add('unknown_key', `${p}.series[${i}]`)
+            const name = f.keys.names?.resolve(s) // R-05: the full name; the list is a set, so a repeat collapses
+            if (name === undefined) R.add('unknown_series_ref', `${p}.series[${i}]`)
+            else if (!kept.includes(name)) kept.push(name)
           })
           if (kept.length) h.series = kept
         }
@@ -909,10 +1113,9 @@ function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateCont
           pl.forEach((e, i) => {
             const ep = `${p}.points[${i}]`
             if (!isRec(e) || typeof e.label !== 'string') return R.add('unknown_key', ep)
-            const label = plain(e.label)
-            if (!f.labels.has(label)) return R.add('unknown_label_ref', ep)
-            if (e.series !== undefined && (typeof e.series !== 'string' || !f.names.includes(plain(e.series)))) return R.add('unknown_series_ref', ep)
-            kept.push(typeof e.series === 'string' ? { series: plain(e.series), label } : { label })
+            const target = resolvePair(f.keys, e.label, e.series) // R-06
+            if (typeof target === 'string') return R.add(target, ep)
+            kept.push(target)
           })
           if (kept.length) h.points = kept
         }
@@ -949,9 +1152,9 @@ function sanitizeFormat(R: Run, raw: unknown, data: ChartData, ctx: ValidateCont
         if (!list) break
         const kept: string[] = []
         list.slice(0, 30).forEach((t, i) => {
-          const label = typeof t === 'string' ? plain(t) : undefined
-          if (label === undefined) R.add('unknown_key', `${p}[${i}]`)
-          else if (!f.labels.has(label)) R.add('unknown_label_ref', `${p}[${i}]`)
+          if (typeof t !== 'string') return R.add('unknown_key', `${p}[${i}]`)
+          const label = f.keys.labels?.resolve(t) // R-10: the full label, emitted as its output
+          if (label === undefined) R.add('unknown_label_ref', `${p}[${i}]`)
           else kept.push(label)
         })
         if (kept.length) out.totals = kept
@@ -1023,8 +1226,8 @@ export function validateChartSpec(raw: unknown, ctx: ValidateContext): ChartVali
       if (Object.keys(d).length > 1) R.add('unknown_key', 'data')
       d = cand
     }
-    const data = sanitizeData(R, t, d)
-    const format = sanitizeFormat(R, raw.format, data, ctx)
+    const { data, keys } = sanitizeData(R, t, d)
+    const format = sanitizeFormat(R, raw.format, data, keys, ctx)
     if (format?.stack === 'percent' && STACKABLE.includes(t) && 'series' in data && data.series.some((s) => s.data.some((p) => typeof p.value === 'number' && p.value < 0))) {
       return fail(R, 'percent_negative', 'format.stack')
     }
@@ -1094,6 +1297,7 @@ function fnv1a64(s: string): string {
 /**
  * FNV-1a 64 over the chart TYPE and the canonical data, sorted so the row and series order do not matter. The format is NOT part of it: the
  * same data and type with another title is the same chart (the dedupe in extractPrismBlocks); the same data in another type is not.
+ * It hashes the OUTPUT keys: two inputs that differ only after the 60th unit render identically, so treating them as one chart is correct.
  */
 export function chartDataSignature(spec: ChartSpec): string {
   const d = spec.data
