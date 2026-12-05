@@ -38,7 +38,7 @@ function spy(over: Partial<RunDeps> = {}): Spy {
     spToken: async () => 'sp-token',
     readAgent: async () => ({ status: 'approved', approvalExpiresAt: FUTURE, definition: DEF }),
     admissionContext: async () => ({ toolPolicy: {}, catalog: new Map([['acme.tools.ok', { credentialClass: 'databricks' }]]) }),
-    modelAllowed: async () => true,
+    resolveModel: async (_o, _t, m) => m,
     createSession: async () => (calls.sessions++, NO_SESSION),
     addUserMessage: async () => void calls.messages++,
     runTurn: async (input) => {
@@ -82,7 +82,7 @@ test('AC8: the code of every failure is one of the §1.8 vocabulary, and no mess
     ['revoked', { readAgent: async () => ({ status: 'revoked', approvalExpiresAt: FUTURE, definition: DEF }) }, 'approval_changed'],
     ['expired', { readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() - 1000).toISOString(), definition: DEF }) }, 'approval_expired'],
     ['live definition moved', { readAgent: async () => ({ status: 'approved', approvalExpiresAt: FUTURE, definition: { ...DEF, prompt: 'outra coisa' } }) }, 'approval_changed'],
-    ['model left the catalog', { modelAllowed: async () => false }, 'model_not_allowed'],
+    ['model left the catalog', { resolveModel: async () => null }, 'model_not_allowed'],
     ['tool refused today', { admissionContext: async () => ({ toolPolicy: {}, catalog: new Map([['acme.tools.ok', { credentialClass: 'per_user' }]]) }) }, 'tool_not_admitted'],
     ['readiness read fails', { readAgent: async () => { throw new Error(SECRET) } }, 'db_error'],
     ['personal credential', { runTurn: async () => { throw Object.assign(new Error(SECRET), { code: 'sp_no_user_credentials' }) } }, 'sp_no_user_credentials'],
@@ -131,7 +131,7 @@ test('AC8: a connection failure while the run touches the database maps to db_er
 })
 
 test('a refused run creates no session and calls no model', async () => {
-  const s = spy({ modelAllowed: async () => false })
+  const s = spy({ resolveModel: async () => null })
   await exec(s)
   assert.equal(s.calls.sessions, 0)
   assert.equal(s.calls.turns.length, 0)

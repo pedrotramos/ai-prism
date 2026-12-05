@@ -4,8 +4,8 @@
 // multer, the SSE writer and the DB layer all run exactly as in production —
 // only the AI Gateway is fake.
 //
-// Requirements: the same local database as server/isolation.test.js (default
-// 127.0.0.1:55432/ai_prism, see `npm run local:up`; CI uses a pgvector
+// Requirements: the same local database as server/isolation.test.js (named by PGPORT,
+// see `npm run local:up`; CI uses a pgvector
 // service). Without it the suite is SKIPPED with the reason; CI runs with
 // `--fail-on-skip`, so a skip there is a failure. Rows are written under
 // *.test.invalid users and deleted at the end.
@@ -19,7 +19,8 @@ import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'

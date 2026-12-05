@@ -44,6 +44,9 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@databricks/appkit": "0.76.1",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@fontsource/ibm-plex-serif": "^5.3.0",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@opentelemetry/api": "1.9.0",
@@ -63,6 +66,7 @@
     "lighthouse": "13.6.0",
     "lucide-static": "^1.22.0",
     "mammoth": "^1.8.0",
+    "mapshaper": "0.8.15",
     "marked": "^18.0.7",
     "multer": "^2.0.1",
     "pdf-parse": "^1.1.1",
@@ -83,6 +87,8 @@
     "xlsx": "^0.18.5"
   },
   "dependencies": {
-    "sanitize-html": "2.18.2"
+    "d3-geo": "3.1.2",
+    "sanitize-html": "2.18.2",
+    "zod": "4.4.3"
   }
 }

@@ -16,6 +16,10 @@ import registerSessionRoutes from './routes/sessions.js'
 import registerToolsSearchRoutes from './routes/toolsSearch.js'
 import registerMcpConnectionRoutes from './routes/mcpConnections.js'
 import registerMcpCatalogRoutes from './routes/mcpCatalog.js'
+import registerUcSkillsRoutes from './routes/ucSkills.ts'
+import registerUcSkillsUserRoutes from './routes/ucSkillsUser.ts'
+import registerPreferencesRoutes from './routes/preferences.ts'
+import registerTourRoutes from './routes/tour.ts'
 import registerSkillRoutes from './routes/skills.js'
 import registerDeckTemplateRoutes from './routes/deckTemplates.js'
 import registerDeckRoutes from './routes/decks.js'
@@ -35,6 +39,14 @@ import registerAdminUsageRoutes from './routes/adminUsage.js'
 import registerAgentRoutes from './routes/agents.js'
 import registerAdminAgentRoutes from './routes/adminAgents.js'
 import registerMcpAppsRoutes from './routes/mcpApps.js'
+import registerEgressRoutes from './routes/egress.ts'
+import registerGeoRoutes from './routes/geo.ts'
+import registerModelRoutingRoutes from './routes/modelRouting.ts'
+import registerShareRoutes from './routes/shares.ts'
+import registerArtifactRoutes from './routes/artifacts.ts'
+import registerArtifactVersionRoutes from './routes/artifactVersions.ts'
+import registerAdminShareRoutes from './routes/adminShares.ts'
+import registerGenieExportRoutes from './routes/genieExport.ts'
 import { startRetentionScheduler } from './retention.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
@@ -73,6 +85,9 @@ const routes = [
   registerToolsSearchRoutes,
   registerMcpConnectionRoutes,
   registerMcpCatalogRoutes,
+  registerUcSkillsRoutes,
+  registerUcSkillsUserRoutes,
+  registerTourRoutes,
   registerSkillRoutes,
   registerDeckTemplateRoutes,
   registerDeckRoutes,
@@ -91,6 +106,15 @@ const routes = [
   registerAgentRoutes,
   registerAdminAgentRoutes,
   registerMcpAppsRoutes,
+  registerEgressRoutes,
+  registerGeoRoutes,
+  registerModelRoutingRoutes,
+  registerShareRoutes,
+  registerArtifactRoutes,
+  registerArtifactVersionRoutes,
+  registerAdminShareRoutes,
+  registerGenieExportRoutes,
+  registerPreferencesRoutes,
 ]
 for (const register of routes) register(app)
 

@@ -37,6 +37,9 @@
 //            agents and writes run bookkeeping; a BEFORE trigger (aip_agents_guard) enforces
 //            the approval rules for every writer. Also aiau_sched_insert on admin_audit.
 //
+//   ucprefs (0028, SK2) user_skill_prefs: direct (own rows only); chat_sessions.skill_modes rides on the chat's own policies.
+//   ucskills (0025, SK1) uc_skill_releases: global read, write with the admin flag; the pinned text of each released UC skill.
+//
 // schema_migrations has no RLS (no user data; the app role can only SELECT it).
 // Kept equal to the lists in 0003_rls.{up,down}.sql (and 0007 for the tables it
 // creates) and to APP_TABLES (server/db/grants.js) by server/rls.test.js.
@@ -77,12 +80,32 @@ export const RLS_0007_TABLES = Object.freeze([...RLS_SETTINGS_TABLES, ...RLS_AUD
 export const RLS_PROJECT_TABLES = Object.freeze(['projects', 'project_members', 'project_files'])
 export const RLS_0005_TABLES = RLS_PROJECT_TABLES
 // RLS on (ENABLE) but not FORCE: see 'project' above
-export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members'])
+export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members', 'shares', 'share_recipients'])
 // created with their policies by 0006_user_memories (direct family: own rows only)
 export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_state'])
 
 // created with their policies and trigger by 0015_agents (W4-4a)
 export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
+
+// created with their policies by 0025_uc_skills (SK1): the admin's pinned releases of UC skills. Global family: every user
+// reads, a write needs the admin flag (the 0007 app_settings shape).
+export const RLS_0025_TABLES = Object.freeze(['uc_skill_releases'])
+
+// created with their policies, functions and triggers by 0027_shares (ui-polish-r3 SH5). ENABLE without FORCE, like project_members: the
+// definer functions of the share set read them as their owner (see RLS_NOT_FORCED_TABLES)
+export const RLS_0027_TABLES = Object.freeze(['shares', 'share_recipients'])
+
+// created with its policy by 0028_uc_skill_prefs (SK2): each user's mode per released UC skill. Direct family: own rows only.
+export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
+
+// created with its policy by 0033_user_preferences (v2-scope w1-confidence): each user's display preferences. Direct family: own rows only.
+export const RLS_0033_TABLES = Object.freeze(['user_preferences'])
+// created with its policy by 0034_user_tour (w1-tour): where each user is in the first-visit tour. Direct family: own rows only.
+export const RLS_0034_TABLES = Object.freeze(['user_tour'])
+
+// created with their policies, functions and triggers by 0036_artifact_versions (v2-scope versioning-v1): the immutable version history of the three
+// editable artifact kinds, written only by triggers on the head tables, and the versions a `versions` share lists. Both ENABLE + FORCE.
+export const RLS_0036_TABLES = Object.freeze(['artifact_versions', 'share_versions'])
 
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
@@ -92,4 +115,10 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0005_TABLES,
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
+  ...RLS_0025_TABLES,
+  ...RLS_0027_TABLES,
+  ...RLS_0028_TABLES,
+  ...RLS_0033_TABLES,
+  ...RLS_0036_TABLES,
+  ...RLS_0034_TABLES,
 ])

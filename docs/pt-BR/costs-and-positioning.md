@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/costs-and-positioning.md source-hash=6918323fe848004e39ad024f45fe1a078447810c status=current -->
+<!-- i18n: source=docs/costs-and-positioning.md source-hash=2d6be2ce391fe7d4c8db3044582f394539dde10e status=current -->
 # Custos do AI Prism e como ele se posiciona
 
 [English](../costs-and-positioning.md) · **Português (Brasil)** · [Español](../es/costs-and-positioning.md)
@@ -88,8 +88,8 @@ administradores").
 - **Período:** últimos 7, 30 ou 90 dias, ou qualquer intervalo de até 366 dias.
 - **Exportar CSV** da tabela na tela.
 - **Mesmos números do dashboard** para o mesmo período (± arredondamento): o Model
-  Serving é o custo faturado diário de cada endpoint, rateado entre os usuários pela
-  fatia de tokens de cada um; o escopo é `usage_context['application'] = 'ai-prism'`
+  Serving é uma estimativa: o custo faturado diário de cada endpoint (que cobre todos os
+  chamadores do workspace) vezes a fatia do AI Prism em TODOS os tokens do endpoint no dia; o escopo é `usage_context['application'] = 'ai-prism'`
   em `system.serving.endpoint_usage`.
 
 **Requisitos.** O admin precisa de `SELECT` em `system.billing.usage`,

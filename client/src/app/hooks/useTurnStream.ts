@@ -4,8 +4,13 @@ import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
 import { reasoningEffortFor } from '../../lib/reasoningEffort.ts'
+import { resolveChatModel, routeEventPatch } from '../../lib/modelRouting.ts'
+import { emitArtifactPhase, emitArtifactVersion } from '../../lib/artifactEvents.ts'
+import type { ArtifactPhaseDetail, ArtifactVersionDetail } from '../../lib/artifactEvents.ts'
+import type { EditRefusal } from '../../components/studio/versionsLogic.ts'
 import type { useT } from '../../lib/i18n.tsx'
 import type { ToastsState } from '../Toasts.tsx'
+import { withNewSession } from './useSessions.ts'
 import type { ChatMessage, RetryRoute, SessionsState } from './useSessions.ts'
 import type { SettingsState } from './useSettingsState.ts'
 import type { StudiosState } from './useStudios.ts'
@@ -18,9 +23,10 @@ type SetTarget = (patch: Partial<ChatMessage> | ((m: ChatMessage) => ChatMessage
 
 /** The SSE frames the turn routes emit (server/routes). Anything else is ignored by the handler. */
 type TurnEvent =
-  | { type: 'meta'; sessionId: Id; isNew?: boolean }
+  | { type: 'meta'; sessionId: Id; isNew?: boolean; title?: string }
   | { type: 'token'; value: string }
   | { type: 'usage'; usage: { prompt_tokens: number; completion_tokens: number } }
+  | { type: 'model_route'; model: string; tier: string; reasoning?: string | null }
   | { type: 'deck_stream_start'; title?: string; total?: number }
   | { type: 'deck_slide'; index: number; html: string }
   | { type: 'reasoning'; value: string }
@@ -28,9 +34,24 @@ type TurnEvent =
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
   | { type: 'tool_progress'; id: string; elapsedMs?: number }
   | { type: 'tool_result'; id: string; status?: string; result?: unknown; durationMs?: number }
-  | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[] }
+  | { type: 'source'; toolCallId?: string | null; sources: StreamSource[] }
+  | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
   | { type: 'title'; sessionId: Id; title: string }
+  | { type: 'notice'; code?: string; message: string }
+  | ({ type: 'artifact_phase' } & ArtifactPhaseDetail)
+  | ({ type: 'artifact_version' } & ArtifactVersionDetail)
+  | ({ type: 'artifact_edit_refused' } & EditRefusal)
   | { type: 'error'; error: string }
+
+// One entry of the turn's source registry as the server streams it (server MessageSource). Only `id` is read
+// here; the chat row reads the rest (message/citationMarks.ts).
+interface StreamSource {
+  id: string
+  n: number | null
+  [key: string]: unknown
+}
+// the chat row carries the registry next to its other fields (ChatMessage is owned by useSessions.ts)
+type WithSources = ChatMessage & { sources?: StreamSource[] }
 
 // what the SSE parser hands over: a frame whose shape the server owns
 interface RawStreamEvent {
@@ -135,6 +156,11 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
       case 'usage':
         setTarget({ prompt_tokens: ev.usage.prompt_tokens, completion_tokens: ev.usage.completion_tokens })
         break
+      case 'model_route':
+        // smart routing (Auto): the router's pick, before the first token. The model chip reads "Auto → model · level" while
+        // the answer streams; the reload after the turn brings the full record (with the router cost) for the owner.
+        setTarget(routeEventPatch(ev))
+        break
       case 'deck_stream_start':
         // pure-HTML deck engine: the model started writing a deck. Open the
         // Studio immediately with an empty live deck so slides stream IN (kills
@@ -175,7 +201,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         setTarget((m) => ({
           ...m,
           content: accRef.value,
-          toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running' }],
+          toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running', startedAt: Date.now() }],
         }))
         break
       case 'tool_progress':
@@ -192,12 +218,26 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
           ),
         }))
         break
+      case 'source':
+        // sources a tool produced this turn: known ids are what lets a live [[S1]] become a chip
+        setTarget((m) => {
+          const have = (m as WithSources).sources || []
+          const add = (ev.sources || []).filter((x) => x && typeof x.id === 'string' && !have.some((h) => h.id === x.id))
+          const next: WithSources = { ...m, sources: [...have, ...add] }
+          return next
+        })
+        break
       case 'blocks':
         // backend swaps the raw ```prism-block fences for {{block:N}}
         // placeholders in `content` — replace wholesale so it matches exactly
-        // what gets persisted/reloaded
+        // what gets persisted/reloaded. `sources` (when the turn had any) is the
+        // final registry with the display numbers of the cited ones.
         accRef.value = ev.content
-        setTarget({ content: ev.content, blocks: ev.blocks })
+        setTarget((m) => {
+          // the stored content carries the refusal notice as text: the live element is replaced, never shown twice
+          const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, refusals: undefined, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
+          return next
+        })
         {
           const freshDeck = ev.blocks.find((b) => (b.type === 'deck' || b.type === 'deck-html') && b.deckId)
           if (freshDeck) {
@@ -210,6 +250,29 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'title':
         onTitle?.(ev)
+        break
+      // versioning-v4: an AI edit holds an artifact (the studio of that artifact locks), its sealed version landed (it unlocks and reloads), or the edit was refused
+      // (no row, no version: a notice under the answer, once per artifact). The three turn routes share this handler, so they stay in parity.
+      case 'artifact_phase':
+        emitArtifactPhase({ artifactKind: ev.artifactKind, artifactId: ev.artifactId, phase: ev.phase, versionNo: ev.versionNo })
+        break
+      case 'artifact_version':
+        emitArtifactVersion({ artifactKind: ev.artifactKind, artifactId: ev.artifactId, versionNo: ev.versionNo, source: ev.source })
+        break
+      case 'artifact_edit_refused':
+        setTarget((m) => {
+          const have = m.refusals || []
+          if (have.some((r) => r.artifactKind === ev.artifactKind && String(r.artifactId) === String(ev.artifactId))) return m
+          const { artifactKind, artifactId, reason, phase, retryAfterMs } = ev
+          return { ...m, refusals: [...have, { artifactKind, artifactId, reason, phase, retryAfterMs }] }
+        })
+        break
+      case 'notice':
+        // an informational line the server also persists in the answer (e.g. the image model it replaced): inline, not a failure
+        if (ev.message) {
+          accRef.value += (accRef.value ? '\n\n' : '') + ev.message
+          setTarget({ content: accRef.value })
+        }
         break
       case 'error':
         streamErrors.push(ev.error)
@@ -336,7 +399,9 @@ interface UseTurnStreamArgs {
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
   const { currentId, streaming, setStreaming, setMessages, messagesRef, stickToBottomRef, setCurrentId, setSessions, loadSessions, systemPrompt, enabledTools, setInput, setFiles } = s
-  const { model, imageModel, responseLang, notify } = cfg
+  const { imageModel, responseLang, notify } = cfg
+  // 'auto' is sent only while routing is available; otherwise the catalog default (the admin may turn it off under an open chat)
+  const model = resolveChatModel(cfg.model, cfg.routing, cfg.models)
   const { setDeckStudioId, setStreamingDeck } = studios
   // `reasoning_effort` is a getter on purpose: the send/regenerate/continue callbacks are memoized on
   // other deps, and the effort lives in a store, so it must be read when the body is serialized.
@@ -419,7 +484,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
 
   // core: send a turn, stream the answer, resolve with final text (for voice)
   const sendMessage = useCallback(
-    async (text: string, fileList: File[] = [], { keepDraft = false }: { keepDraft?: boolean } = {}): Promise<string> => {
+    async (text: string, fileList: File[] = [], { keepDraft = false, skills, skillModes }: { keepDraft?: boolean; skills?: (string | number)[]; skillModes?: Record<string, string> } = {}): Promise<string> => {
       const prompt = (text || '').trim()
       if ((!prompt && fileList.length === 0) || streaming) return ''
       const compactInstructions = fileList.length === 0 ? parseCompactCommand(prompt) : null
@@ -478,7 +543,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       // `projectId` too: a new chat started from a project's "new chat" lives in that project (W3-2).
       // A temporary chat can never be in a project, so it never carries one.
       const inProject = !currentId && !startsTemporary && s.pendingProjectId ? { projectId: s.pendingProjectId } : {}
-      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...turnBody, prompt }))
+      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...(skills?.length ? { skills } : {}), ...(!currentId && skillModes && Object.keys(skillModes).length ? { skillModes } : {}), ...turnBody, prompt }))
       for (const f of uploadFiles) fd.append('files', f)
 
       const handler = handlerFor(setLast, {
@@ -486,6 +551,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           createdId = ev.sessionId
           if (ev.isNew) {
             if (startsTemporary) s.markTemporary?.(ev.sessionId)
+            // the chat is listed now, under its provisional title; the title event renames this same row
+            else if (ev.title) setSessions((prev) => withNewSession(prev, { id: ev.sessionId, title: ev.title, model, system_prompt: systemPrompt, enabled_tools: enabledTools, ephemeral: false, project_id: inProject.projectId ?? null }))
             s.clearPendingProject?.()
             setCurrentId(ev.sessionId)
             // gives the freshly-created session a URL without adding a
@@ -541,7 +608,11 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           next[i] = typeof patch === 'function' ? patch(next[i]!) : { ...next[i]!, ...patch } // i is in range
           return next
         })
-      setTarget({ content: '', blocks: undefined, toolCalls: undefined, activeSkills: undefined, reasoning: undefined, error: undefined, streaming: true })
+      // the new variant gets its own sources: the previous answer's registry must not linger
+      setTarget((m) => {
+        const next: WithSources = { ...m, content: '', blocks: undefined, toolCalls: undefined, activeSkills: undefined, reasoning: undefined, error: undefined, streaming: true, sources: undefined }
+        return next
+      })
       setStreaming(true)
       const ctrl = new AbortController()
       abortRef.current = ctrl

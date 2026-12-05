@@ -60,6 +60,9 @@ function deployDir(name, files) {
   const dir = path.join(work, name)
   mkdirSync(path.join(dir, 'server-dist'), { recursive: true })
   for (const f of files) cpSync(path.join(distDir, f), path.join(dir, 'server-dist', f))
+  // the app deploys with source_code_path ./, so the committed geometry sits next to server-dist (charts C3)
+  const geoData = path.join(ROOT, 'shared', 'geo', 'data')
+  if (existsSync(geoData)) cpSync(geoData, path.join(dir, 'shared', 'geo', 'data'), { recursive: true })
   mkdirSync(path.join(dir, 'client', 'dist'), { recursive: true })
   writeFileSync(path.join(dir, 'client', 'dist', 'index.html'), `<!doctype html><html><body><div id="root"></div><!-- ${SPA_MARKER} --></body></html>`)
   return dir
@@ -268,6 +271,18 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
     assert.deepEqual(await r.json(), { error: 'not found' })
   })
 
+  test('GET /api/geo serves the committed geometry from the bundle (shared/geo/data next to server-dist), without identity', async () => {
+    const m = await fetch(`${srv.base}/api/geo/manifest.json`)
+    assert.equal(m.status, 200)
+    const manifest = await m.json()
+    const world = manifest.files.find((f) => f.layer === 'world' && !f.name.startsWith('keys.'))
+    const r = await fetch(`${srv.base}/api/geo/${world.name}`)
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+    assert.equal((await r.json()).layer, 'world')
+    assert.equal((await fetch(`${srv.base}/api/geo/..%2f..%2fpackage.json`)).status, 404)
+  })
+
   test('the launcher logs the boot path it chose', () => {
     assert.match(srv.output(), /\[boot\] APPKIT_BOOT=\(unset\): AppKit/)
   })
@@ -319,6 +334,12 @@ describe('APPKIT_BOOT=0: legacy Express listener', () => {
   after(async () => {
     await srv?.stop()
     await ws?.close()
+  })
+
+  test('GET /api/geo serves the committed geometry from the legacy bundle too', async () => {
+    const m = await fetch(`${srv.base}/api/geo/manifest.json`)
+    assert.equal(m.status, 200)
+    assert.ok((await m.json()).files.length >= 30)
   })
 
   test('GET / serves the SPA and GET /api/me without proxy headers is 401', async () => {

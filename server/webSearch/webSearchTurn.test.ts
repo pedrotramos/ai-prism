@@ -18,7 +18,8 @@ import { startFakeGateway } from '../../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -346,5 +347,46 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.deepEqual(shape(viaCont), shape(viaChat))
     const rows = await waitFor(async () => ((await ledger(sessionId)).length === 3 ? ledger(sessionId) : null))
     assert.equal(rows?.length, 3, 'one row per answered search on each route')
+  })
+
+  test('conversation opt-out: with { kind: "web-search", off: true } neither web_search nor web_fetch is offered on chat, continue and regenerate', async () => {
+    installMcp({ [MANAGED]: managedServer() })
+    await ws.warmWebSearch({ token: 'x', email: USER })
+    const sessionId = await newSession()
+    const toolNames = (since: number): string[][] =>
+      gw!.requests
+        .slice(since)
+        .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions')
+        .map((r: Loose) => (r.body?.tools || []).map((x: Loose) => x.function?.name))
+    const prompt = `Qual a taxa Selic hoje? (optout ${RUN})`
+    const OFF = [{ kind: 'web-search', off: true }]
+    const run = async (enabledTools: Loose[]) => {
+      const out: Record<string, string[][]> = {}
+      let n = gw!.requests.length
+      assert.equal((await chat(USER, { prompt, sessionId, enabledTools })).status, 200)
+      out.chat = toolNames(n)
+      n = gw!.requests.length
+      assert.equal((await postTurn(USER, `/api/sessions/${sessionId}/messages/${await lastAssistantId(sessionId)}/regenerate`, { enabledTools })).status, 200)
+      out.regenerate = toolNames(n)
+      await query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', $2)`, [sessionId, prompt])
+      n = gw!.requests.length
+      assert.equal((await postTurn(USER, `/api/sessions/${sessionId}/continue`, { enabledTools })).status, 200)
+      out.continue = toolNames(n)
+      return out
+    }
+    // control: without the opt-out the model is offered both tools on every route (so the assertion below can fail)
+    const on = await run([])
+    for (const [route, reqs] of Object.entries(on)) {
+      assert.ok(reqs.length > 0, `${route}: the model was called`)
+      assert.ok(reqs[0]!.includes('web_search') && reqs[0]!.includes('web_fetch'), `${route}: offered by default`)
+    }
+    const off = await run(OFF)
+    for (const [route, reqs] of Object.entries(off)) {
+      assert.ok(reqs.length > 0, `${route}: the model was called`)
+      for (const names of reqs) {
+        assert.ok(!names.includes('web_search'), `${route}: web_search offered despite the opt-out`)
+        assert.ok(!names.includes('web_fetch'), `${route}: web_fetch offered despite the opt-out`)
+      }
+    }
   })
 })

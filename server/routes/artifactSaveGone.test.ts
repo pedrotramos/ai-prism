@@ -28,7 +28,7 @@ async function serve(register: (app: Express, deps: never) => void, deps: Record
 }
 
 test('N7-15: PATCH /api/spreadsheets/:id is 404 when the row vanished between the read and the write', async () => {
-  const s = await serve(registerSpreadsheetRoutes, { getSpreadsheet: async () => SHEET, updateSpreadsheet: async () => false })
+  const s = await serve(registerSpreadsheetRoutes, { getSpreadsheet: async () => SHEET, updateSpreadsheet: async () => null })
   try {
     const r = await s.call('PATCH', '/api/spreadsheets/5', { title: 'T', sheets: SHEET.sheets })
     assert.equal(r.status, 404)
@@ -37,18 +37,18 @@ test('N7-15: PATCH /api/spreadsheets/:id is 404 when the row vanished between th
 })
 
 test('N7-15: ...and 200 when the row was written (control)', async () => {
-  const s = await serve(registerSpreadsheetRoutes, { getSpreadsheet: async () => SHEET, updateSpreadsheet: async () => true })
+  const s = await serve(registerSpreadsheetRoutes, { getSpreadsheet: async () => SHEET, updateSpreadsheet: async () => ({ revision: 2 }) })
   try {
     assert.equal((await s.call('PATCH', '/api/spreadsheets/5', { title: 'T', sheets: SHEET.sheets })).status, 200)
   } finally { s.close() }
 })
 
 test('N7-15: PATCH /api/documents/:id is 404 when the row vanished, 200 when written', async () => {
-  const gone = await serve(registerDocumentRoutes, { getDocument: async () => DOC, updateDocument: async () => false })
+  const gone = await serve(registerDocumentRoutes, { getDocument: async () => DOC, updateDocument: async () => null })
   try {
     assert.equal((await gone.call('PATCH', '/api/documents/6', { title: 'D', markdown: '# new' })).status, 404)
   } finally { gone.close() }
-  const ok = await serve(registerDocumentRoutes, { getDocument: async () => DOC, updateDocument: async () => true })
+  const ok = await serve(registerDocumentRoutes, { getDocument: async () => DOC, updateDocument: async () => ({ revision: 2 }) })
   try {
     assert.equal((await ok.call('PATCH', '/api/documents/6', { title: 'D', markdown: '# new' })).status, 200)
   } finally { ok.close() }

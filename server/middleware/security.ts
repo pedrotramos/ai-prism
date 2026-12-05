@@ -16,7 +16,7 @@
 // 3. POST /api/csp-report: handled here, BEFORE the CSRF guard: reports from a
 //    sandboxed srcdoc frame arrive with `Origin: null` and would be refused.
 //    Each violation becomes ONE JSON log line with only the directive, the
-//    blocked origin (or a keyword such as inline/eval/data), the document path
+//    blocked origin (or a keyword such as inline/eval/data), the about:srcdoc/blank sentinel (never a page path)
 //    and the disposition: no query strings, no samples, no identity. A per-user
 //    cap (CSP_REPORT_PER_MIN, default 60) keeps a noisy page from flooding logs.
 //
@@ -67,15 +67,10 @@ function blockedOf(value: unknown): string {
   }
 }
 
-/** The document reduced to its path (no query, no fragment); about:srcdoc/blank kept. */
-function documentOf(value: unknown): string {
+/** The document: only the about:srcdoc / about:blank sentinels are kept. A page URL never is (its path can carry ids), and neither is its query. */
+function documentOf(value: unknown): string | undefined {
   const v = typeof value === 'string' ? value.trim() : ''
-  if (v === 'about:srcdoc' || v === 'about:blank') return v
-  try {
-    const u = new URL(v)
-    if (u.protocol === 'http:' || u.protocol === 'https:') return clip(u.pathname)
-  } catch {}
-  return v ? 'other' : 'unknown'
+  return v === 'about:srcdoc' || v === 'about:blank' ? v : undefined
 }
 
 function directiveOf(...candidates: unknown[]): string {
@@ -91,7 +86,7 @@ function summarize({ directive, blocked, document, disposition }: { directive: s
     event: 'csp_violation',
     directive,
     blocked: blockedOf(blocked),
-    document: documentOf(document),
+    ...(documentOf(document) ? { document: documentOf(document) } : {}),
     disposition: disposition === 'enforce' ? 'enforce' : 'report',
   }
 }
@@ -194,15 +189,25 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/tool-policy/:key', 'default'),
   route('PUT', '/api/admin/model-endpoints/:endpointId', 'default'),
   route('PUT', '/api/admin/model-endpoints-order', 'default'),
+  route('DELETE', '/api/admin/model-endpoints/:endpointId', 'default'),
+  route('POST', '/api/admin/model-endpoints/:endpointId/restore', 'default'),
   route('PUT', '/api/admin/tool-prices/:key', 'default'),
   route('POST', '/api/admin/mcp-catalog/inspect', 'default'),
   route('PUT', '/api/admin/mcp-apps/settings', 'default'),
+  route('PUT', '/api/admin/egress/settings', 'default'),
+  route('PUT', '/api/admin/model-routing', 'default'),
+  route('PUT', '/api/admin/uc-skills/sources', 'default'),
+  route('POST', '/api/admin/uc-skills/release', 'default'),
+  route('POST', '/api/admin/uc-skills/resync', 'default'),
+  route('DELETE', '/api/admin/uc-skills/:id', 'default'),
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
   route('PUT', '/api/admin/settings', 'default'),
   route('POST', '/api/admin/web-search/verify', 'default'),
+  route('PUT', '/api/admin/web-search/engine', 'default'),
   // models, sessions, messages
   route('PUT', '/api/image-models/selected', 'default'),
+  route('PUT', '/api/preferences', 'default'),
   route('POST', '/api/sessions/:id/compact', 'default'),
   route('PATCH', '/api/sessions/:id', 'default'),
   route('DELETE', '/api/sessions/:id', 'default'),
@@ -210,6 +215,9 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/sessions/:id/messages/:messageId/regenerate', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/edit', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/question-answers', 'default'),
+  // item 34: the body is { item: n }; the export itself is fetched by anchor navigation
+  route('POST', '/api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export', 'default'),
+  route('DELETE', '/api/full-exports/:exportId', 'default'),
   route('PATCH', '/api/messages/:id/activate', 'default'),
   // multipart routes: the files go through multer and its per-route limits
   // (server/middleware/index.ts); a JSON body there stays small
@@ -222,6 +230,9 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/mcp/connections/:name', 'default'),
   route('DELETE', '/api/mcp/connections/:name', 'default'),
   route('POST', '/api/skills', 'default'),
+  route('PUT', '/api/skills/uc/:id/mode', 'default'),
+  // first-visit tour state (w1-tour): a status word and a step number
+  route('PUT', '/api/tour', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters
@@ -234,9 +245,17 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/deck-templates', 'deckTemplates'),
   route('POST', '/api/deck-templates/label-assets', 'deckTemplates'),
   route('PATCH', '/api/deck-templates/:id', 'deckTemplates'),
+  route('PATCH', '/api/deck-templates/:id/logos', 'default'),
   route('POST', '/api/deck-templates/:id/select', 'default'),
   route('DELETE', '/api/deck-templates/:id', 'default'),
   route('POST', '/api/deck-templates/:id/scope', 'default'),
+  route('PUT', '/api/deck-templates/default', 'default'),
+  // the Artifacts tab (SH3): the owner's delete carries only the ids in the path
+  route('DELETE', '/api/artifacts/:kind/:id', 'default'),
+  // versions (versioning-v3): save version and restore carry only ids and If-Match; a deck version's native export carries the client's paint-ops, as export-html does
+  route('POST', '/api/artifacts/:kind/:id/versions', 'default'),
+  route('POST', '/api/artifacts/:kind/:id/versions/:n/restore', 'default'),
+  route('POST', '/api/artifacts/:kind/:id/versions/:n/export', 'studioMedia'),
   // studios
   route('PATCH', '/api/decks/:id', 'studioMedia'),
   route('POST', '/api/decks/:id/tweak', 'studioMedia'),
@@ -257,6 +276,18 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/projects/:id/files/:fileId', 'default'),
   route('POST', '/api/projects/:id/sessions', 'default'),
   route('DELETE', '/api/projects/:id/sessions/:sessionId', 'default'),
+  // shares (ui-polish-r3 SH5): small JSON (a recipient list of up to 50, a role, an expiry, the acknowledged data-source keys)
+  route('POST', '/api/shares', 'default'),
+  route('PATCH', '/api/shares/:token', 'default'),
+  route('DELETE', '/api/shares/:token', 'default'),
+  route('POST', '/api/shares/:token/recipients', 'default'),
+  route('PATCH', '/api/shares/:token/recipients/:kind/:principal', 'default'),
+  route('DELETE', '/api/shares/:token/recipients/:kind/:principal', 'default'),
+  route('POST', '/api/shares/:token/fork', 'default'),
+  // versions of a `versions` share (versioning-v5): the deck export carries the client's paint-ops, as the artifact route does
+  route('POST', '/api/shares/:token/versions/:n/export', 'studioMedia'),
+  // SH6: an admin revokes a share by id (no body)
+  route('DELETE', '/api/admin/shares/:id', 'default'),
   // scheduled agents (W4-4d): a definition is ≤ 8000 + 4000 characters of text plus a few fields, well inside 1 MB
   route('POST', '/api/agents', 'default'),
   route('POST', '/api/agents/schedule-preview', 'default'),

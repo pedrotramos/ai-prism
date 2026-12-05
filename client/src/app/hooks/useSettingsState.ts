@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import { setExternalAssetOrigins } from '../../lib/egressPolicy.ts'
 import { getJSON } from '../../api.ts'
+import { loadPreferences } from '../../lib/preferences.ts'
+import { AUTO_MODEL, NO_ROUTING, parseRouting } from '../../lib/modelRouting.ts'
+import type { RoutingInfo } from '../../lib/modelRouting.ts'
 
 // Who the user is, what the org enabled (models, file types, tool policy) and
 // the personal preferences kept in localStorage (theme, response language,
@@ -38,12 +42,14 @@ const persist = (key: string, value: string): void => {
 
 export function useSettingsState({ notifyError }: { notifyError: (err: unknown) => void }) {
   // 'dark' | 'light' | 'system' (anything else stored is applied as is)
-  const [theme, setTheme] = useState(() => stored('prism-theme', 'dark'))
+  const [theme, setTheme] = useState(() => stored('prism-theme', 'system'))
   const [responseLang, setResponseLang] = useState(() => stored('prism-response-lang', 'auto'))
   const [notify, setNotify] = useState(() => stored('prism-notify') === '1')
   const [email, setEmail] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
   const [models, setModels] = useState<CatalogModel[]>([])
+  // smart routing (GET /api/models `routing`): the picker offers Auto only while `available`
+  const [routing, setRouting] = useState<RoutingInfo>(NO_ROUTING)
   const [supportedExt, setSupportedExt] = useState<string[]>([])
   const [mediaExt, setMediaExt] = useState<string[]>([])
   const [model, setModel] = useState<string | undefined>(() => stored('prism-model'))
@@ -56,6 +62,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   const [imageModelDefaultId, setImageModelDefaultId] = useState<string | null>(null)
   // org tool policy ({ [toolKey]: boolean }); a missing key means enabled.
   const [toolPolicy, setToolPolicy] = useState<Record<string, boolean>>({})
+  // the user's turns can offer web search now (org policy on and a backend up): the tools menu lists it only then
+  const [webSearchAvailable, setWebSearchAvailable] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<string | null>(null)
 
@@ -82,7 +90,9 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   }, [model])
   useEffect(() => persist('prism-image-model', imageModel || ''), [imageModel])
 
-  const applyModels = (m: { models: CatalogModel[]; supported_extensions: string[]; media_extensions?: string[] }) => {
+  const applyModels = (m: { models: CatalogModel[]; supported_extensions: string[]; media_extensions?: string[]; routing?: unknown }) => {
+    const r = parseRouting(m.routing)
+    setRouting(r)
     setModels(m.models)
     setSupportedExt(m.supported_extensions)
     setMediaExt(m.media_extensions || [])
@@ -90,7 +100,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
     // catalog (ids change as models are updated) — drop it so the UI doesn't
     // sit on a phantom id (which would silently fall back to MODELS[0]
     // server-side on every turn)
-    setModel((prev) => (prev && m.models.some((x) => x.id === prev) ? prev : m.models[0]?.id))
+    // 'auto' is not a catalog entry: it is valid while the server says routing is available
+    setModel((prev) => (prev && ((prev === AUTO_MODEL && r.available) || m.models.some((x) => x.id === prev)) ? prev : m.models[0]?.id))
   }
 
   // boot: /api/me and /api/models are independent — fetched in parallel so the
@@ -98,11 +109,13 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   // (the caller shows it); image models and tool policy are best-effort.
   const loadCatalog = async () => {
     const [me, m] = await Promise.all([
-      getJSON<{ email: string; isAdmin?: boolean }>('/api/me'),
+      getJSON<{ email: string; isAdmin?: boolean; externalAssetOrigins?: string[] }>('/api/me'),
       getJSON<Parameters<typeof applyModels>[0]>('/api/models'),
     ])
     setEmail(me.email)
     setIsAdmin(!!me.isAdmin)
+    // image egress allowlist (md-exfil T4); absent = empty = every external image is a placeholder
+    setExternalAssetOrigins(me.externalAssetOrigins)
     applyModels(m)
     getJSON<ImageModelsPayload>('/api/image-models')
       .then((im) => {
@@ -112,9 +125,13 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
         if (im.selected) setImageModel(im.selected)
       })
       .catch(() => {})
+    loadPreferences()
     // absent keys mean enabled, so a failure leaves everything available
-    getJSON<{ policy?: Record<string, boolean> }>('/api/tool-policy')
-      .then((tp) => setToolPolicy(tp.policy || {}))
+    getJSON<{ policy?: Record<string, boolean>; webSearch?: boolean }>('/api/tool-policy')
+      .then((tp) => {
+        setToolPolicy(tp.policy || {})
+        setWebSearchAvailable(tp.webSearch === true)
+      })
       .catch(() => {})
   }
 
@@ -142,8 +159,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
 
   return {
     theme, setTheme, responseLang, setResponseLang, notify, setNotify, email, isAdmin,
-    models, supportedExt, mediaExt, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
-    toolPolicy, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
+    models, routing, supportedExt, mediaExt, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
+    toolPolicy, webSearchAvailable, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
   }
 }
 

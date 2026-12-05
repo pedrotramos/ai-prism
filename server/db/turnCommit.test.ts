@@ -21,7 +21,8 @@ type Row = any
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -297,7 +298,7 @@ test('N7-14: a cancel before COMMIT leaves no chat_images row', { skip: SKIP }, 
   assert.deepEqual(await q(`SELECT id FROM chat_images WHERE session_id = $1`, [sessionId]), [])
 })
 
-test('N7-15: updateSpreadsheet / updateDocument report whether a row matched (false once the row is gone)', { skip: SKIP }, async () => {
+test('N7-15: updateSpreadsheet / updateDocument report the new revision, or null once the row is gone', { skip: SKIP }, async () => {
   const { sessionId } = await sessionWithPrompt('gone')
   const out = await commitTurnAnswer(A, TOKEN, {
     sessionId,
@@ -305,10 +306,253 @@ test('N7-15: updateSpreadsheet / updateDocument report whether a row matched (fa
     message: { content: 'x', model: 'm1' },
   })
   const [sheet, doc] = out.blocks as [Row, Row]
-  assert.equal(await db.updateSpreadsheet(A, TOKEN, sheet.spreadsheetId, 's2', {}), true)
-  assert.equal(await db.updateDocument(A, TOKEN, doc.documentId, 'd2', '# d2'), true)
+  assert.deepEqual(await db.updateSpreadsheet(A, TOKEN, sheet.spreadsheetId, 's2', {}), { revision: 2 })
+  assert.deepEqual(await db.updateDocument(A, TOKEN, doc.documentId, 'd2', '# d2'), { revision: 2 })
   await q(`DELETE FROM chat_spreadsheets WHERE id = $1`, [sheet.spreadsheetId]) // what the sweep's cascade does
   await q(`DELETE FROM chat_documents WHERE id = $1`, [doc.documentId])
-  assert.equal(await db.updateSpreadsheet(A, TOKEN, sheet.spreadsheetId, 's3', {}), false)
-  assert.equal(await db.updateDocument(A, TOKEN, doc.documentId, 'd3', '# d3'), false)
+  assert.equal(await db.updateSpreadsheet(A, TOKEN, sheet.spreadsheetId, 's3', {}), null)
+  assert.equal(await db.updateDocument(A, TOKEN, doc.documentId, 'd3', '# d3'), null)
+})
+
+// ---- versioning-v2: a chat edit keeps the artifact's identity (design-versioning.md §4.1) ----------------------------------------------------------
+
+const versionsOf = async (kind: string, id: string) =>
+  (await q(`SELECT version_no, source, sealed_at IS NOT NULL AS sealed, review FROM artifact_versions WHERE artifact_kind = $1 AND artifact_id = $2 ORDER BY version_no`, [kind, id])).map((r: Row) => [r.version_no, r.source, r.sealed, r.review])
+const headOf = async (table: string, id: string) => (await q(`SELECT version_no, head_dirty, revision, title, tweak_claim, version_phase FROM ${table} WHERE id = $1`, [id]))[0]
+async function seedDeck(label: string, owner = A, tok = TOKEN) {
+  const sessionId = owner === A ? (await sessionWithPrompt(label)).sessionId : await db.createSession(owner, tok, `tc ${label}`, 'm1', null, [])
+  const deckId = await db.createDeck(owner, tok, sessionId, `deck ${label}`, ['<section>v1</section>'], { format: 'html' })
+  return { sessionId, deckId: String(deckId) }
+}
+const editBlock = (type: 'deck-html' | 'spreadsheet' | 'document', id: string, tag: string): Block =>
+  type === 'deck-html'
+    ? { type, title: `edited ${tag}`, slides: [`<section>${tag}</section>`], audience: 'x', author: 'y', of: { kind: 'deck', id } }
+    : type === 'spreadsheet'
+      ? { type, title: `edited ${tag}`, sheets: [], of: { kind: 'spreadsheet', id } }
+      : { type, title: `edited ${tag}`, markdown: `# ${tag}`, of: { kind: 'document', id } }
+type Block = Record<string, any>
+
+test('versioning-v2: a block with `of` UPDATES that artifact (same id, vN+1 chat_edit) instead of inserting a copy; the stored message keeps no `of` and carries the version', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('of-deck')
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'second')], message: { content: 'edit', model: 'm1' } })
+  assert.equal(out.blocks[0]!.deckId, deckId, 'the same identity')
+  assert.equal(out.blocks[0]!.versionNo, 2)
+  assert.equal('of' in out.blocks[0]!, false, 'the server-only `of` is stripped')
+  assert.deepEqual(out.versions, [{ kind: 'deck', id: deckId, versionNo: 2, source: 'chat_edit' }])
+  assert.equal((await persisted(sessionId)).decks, 1, 'no second artifact (item 19)')
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']])
+  const h = await headOf('chat_decks', deckId)
+  assert.equal(h.version_no, 2)
+  assert.equal(h.revision, 2)
+  assert.equal(h.title, 'edited second')
+  const [m] = await q(`SELECT blocks FROM chat_messages WHERE id = $1`, [out.id])
+  assert.equal(JSON.stringify(m.blocks).includes('"of"'), false)
+  assert.equal(m.blocks[0].deckId, deckId)
+  assert.equal(m.blocks[0].versionNo, 2)
+  // and a create stamps v1
+  const c = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [{ type: 'document', title: 'new', markdown: '# n' }], message: { content: 'c', model: 'm1' } })
+  assert.equal(c.blocks[0]!.versionNo, 1)
+  assert.deepEqual(c.versions, [{ kind: 'document', id: c.blocks[0]!.documentId, versionNo: 1, source: 'chat_create' }])
+})
+
+for (const [type, kind, table, key] of [
+  ['spreadsheet', 'spreadsheet', 'chat_spreadsheets', 'spreadsheetId'],
+  ['document', 'document', 'chat_documents', 'documentId'],
+] as const) {
+  test(`versioning-v2: a ${kind} block with \`of\` is vN+1 on the same row`, { skip: SKIP }, async () => {
+    const { sessionId } = await sessionWithPrompt(`of-${kind}`)
+    const first = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [type === 'document' ? { type, title: 't', markdown: '# t' } : { type, title: 't', sheets: [] }], message: { content: 'a', model: 'm1' } })
+    const id = String(first.blocks[0]![key])
+    const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock(type, id, 'second')], message: { content: 'b', model: 'm1' } })
+    assert.equal(out.blocks[0]![key], id)
+    assert.equal(out.blocks[0]!.versionNo, 2)
+    assert.deepEqual(await versionsOf(kind, id), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']])
+    assert.equal((await q(`SELECT count(*)::int AS n FROM ${table} WHERE session_id = $1`, [sessionId]))[0].n, 1)
+  })
+}
+
+test('versioning-v2: an unsaved draft is sealed as its own draft_seal version first, then the edit is the next one (nothing is ever lost)', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('draft')
+  assert.ok(await db.updateDeckSlides(A, TOKEN, deckId, 'deck draft', ['<section>autosaved</section>'], { format: 'html' })) // autosave: no commit
+  assert.equal((await headOf('chat_decks', deckId)).head_dirty, true)
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'chat-edit')], message: { content: 'e', model: 'm1' } })
+  assert.equal(out.blocks[0]!.versionNo, 3)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'draft_seal', true, 'none'], [3, 'chat_edit', true, 'none']])
+  const [seal] = await q(`SELECT content FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 2`, [deckId])
+  assert.deepEqual(seal.content.slides, ['<section>autosaved</section>'], 'the sealed draft is the autosaved content, untouched by the edit')
+  assert.equal((await headOf('chat_decks', deckId)).head_dirty, false)
+  assert.deepEqual(out.versions, [{ kind: 'deck', id: deckId, versionNo: 3, source: 'chat_edit' }])
+})
+
+test('versioning-v2: a legacy row (version_no 0) edited by chat bumps 0 -> 2: v1 legacy plus v2 chat_edit', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('legacy')
+  await q(`ALTER TABLE chat_decks DISABLE TRIGGER USER`)
+  try {
+    await q(`DELETE FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1`, [deckId])
+    await q(`UPDATE chat_decks SET version_no = 0 WHERE id = $1`, [deckId])
+  } finally {
+    await q(`ALTER TABLE chat_decks ENABLE TRIGGER USER`)
+  }
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'on-legacy')], message: { content: 'e', model: 'm1' } })
+  assert.equal(out.blocks[0]!.versionNo, 2)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'legacy', true, 'none'], [2, 'chat_edit', true, 'none']])
+  const [v1] = await q(`SELECT content FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 AND version_no = 1`, [deckId])
+  assert.deepEqual(v1.content.slides, ['<section>v1</section>'], 'v1 is what the row was before the edit')
+})
+
+// ---- round 2 (ruling on PR #248, deltas e-i): an edit that names an artifact lands on it as vN+1 or lands NOWHERE --------------------------------------
+
+async function refusedCase(reasonSetup: () => Promise<{ sessionId: string; id: string; kind: 'deck' | 'document'; table: string }>, reason: string) {
+  const { sessionId, id, kind, table } = await reasonSetup()
+  const rowsBefore = (await q(`SELECT count(*)::int AS n FROM ${table}`))[0].n
+  const headBefore = (await q(`SELECT title, revision, version_no, head_dirty FROM ${table} WHERE id = $1`, [id]))[0]
+  const block = kind === 'deck' ? editBlock('deck-html', id, 'must-not-land') : editBlock('document', id, 'must-not-land')
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [block, { type: 'chart', spec: { kind: 'bar' } }], message: { content: 'the model text', model: 'm1' }, lang: 'en' })
+  assert.equal(out.refused.length, 1, reason)
+  assert.equal(out.refused[0]!.reason, reason)
+  assert.equal(out.refused[0]!.id, id)
+  assert.deepEqual(out.blocks.map((b) => b.type), ['chart'], `${reason}: the refused block is not stored, an unrelated block is`)
+  assert.equal((await q(`SELECT count(*)::int AS n FROM ${table}`))[0].n, rowsBefore, `${reason}: NO new row (item 19)`)
+  assert.deepEqual((await q(`SELECT title, revision, version_no, head_dirty FROM ${table} WHERE id = $1`, [id]))[0], headBefore, `${reason}: the head is untouched`)
+  assert.ok(out.content.startsWith('the model text'), reason)
+  assert.match(out.content, /did not change|not change/i, `${reason}: the notice is in the content`)
+  assert.ok(!JSON.stringify(out.blocks).includes('must-not-land'))
+  const [m] = await q(`SELECT content, blocks FROM chat_messages WHERE id = $1`, [out.id])
+  assert.equal(m.content, out.content, `${reason}: the notice is PERSISTED with the message`)
+  assert.ok(!JSON.stringify(m.blocks).includes('must-not-land'))
+  return out
+}
+
+test('round 2 (QA B1): a turn commit under a FOREIGN live lease refuses the edit as busy {phase, retryAfterMs}: no new row, the head untouched, the notice persisted (inverts the copy fallback)', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const out = await refusedCase(async () => {
+    const { sessionId, deckId } = await seedDeck('busy')
+    const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+    assert.ok(got && 'lease' in got)
+    return { sessionId, id: deckId, kind: 'deck', table: 'chat_decks' }
+  }, 'busy')
+  assert.equal(out.refused[0]!.phase, 'generating')
+  assert.ok(out.refused[0]!.retryAfterMs! > 100_000 && out.refused[0]!.retryAfterMs! <= 120_000, String(out.refused[0]!.retryAfterMs))
+  assert.deepEqual(out.versions, [], 'no version was written')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1`, [out.refused[0]!.id]))[0].n, 1)
+})
+
+test('round 2: the refusal reasons at commit time: gone, other_chat, read_only (each: no row, the head untouched, the notice persisted)', { skip: SKIP }, async () => {
+  await refusedCase(async () => ({ sessionId: (await seedDeck('gone')).sessionId, id: '999999999', kind: 'deck', table: 'chat_decks' }), 'gone')
+  // a stranger's deck is not even readable: it is "gone" to the caller, never "read-only" (nothing about it is confirmed)
+  const theirs = await seedDeck('theirs', B, 'token-b')
+  await refusedCase(async () => ({ sessionId: (await seedDeck('mine-for-stranger')).sessionId, id: theirs.deckId, kind: 'deck', table: 'chat_decks' }), 'gone')
+  await refusedCase(async () => {
+    const mine = await seedDeck('mine-oc')
+    const other = await seedDeck('other-chat')
+    return { sessionId: mine.sessionId, id: other.deckId, kind: 'deck', table: 'chat_decks' }
+  }, 'other_chat')
+  // read_only: A may read and post in a project chat but the document is another member's (the author is the only writer, D83)
+  const projects = await import('./projects.ts')
+  const proj = await projects.createProject(B, 'token-b', { name: `ro-${stamp}` })
+  await projects.addMember(B, 'token-b', proj.id, { kind: 'user', principal: A, role: 'owner' })
+  const sessionId = String(await db.createSession(B, 'token-b', 'project chat', 'm1', null, [], proj.id))
+  const docId = String(await db.createDocument(B, 'token-b', sessionId, 'Theirs', '# theirs'))
+  const out = await refusedCase(async () => ({ sessionId, id: docId, kind: 'document', table: 'chat_documents' }), 'read_only')
+  assert.equal(out.refused[0]!.title, 'Theirs', 'a readable title is carried for the notice')
+})
+
+test('round 2: the notice is localized by `lang` (pt default, en, es), appended INSIDE the commit, and the input is never mutated (the callback may rerun)', { skip: SKIP }, async () => {
+  const { sessionId } = await seedDeck('lang')
+  const input = { sessionId, blocks: [editBlock('deck-html', '999999999', 'x')], message: { content: 'resposta', model: 'm1' } }
+  const snapshot = structuredClone(input)
+  const pt = await commitTurnAnswer(A, TOKEN, input)
+  assert.deepEqual(input, snapshot)
+  assert.match(pt.content, /^resposta\n\n/)
+  assert.match(pt.content, /N[ãa]o alterei/)
+  const en = await commitTurnAnswer(A, TOKEN, { ...input, lang: 'en' })
+  assert.match(en.content, /did not change/i)
+  const es = await commitTurnAnswer(A, TOKEN, { ...input, lang: 'es' })
+  assert.match(es.content, /No modifiqu[eé]/i)
+})
+
+test('round 2: refusals the turn already knows (a refused update_* tool call, a dropped fence) are passed in and get their notice in the same message; a commit-time one is added once', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('prerefused')
+  const pre = [{ kind: 'document' as const, id: '55', reason: 'busy' as const, phase: 'reviewing' as const, retryAfterMs: 9000, title: 'Memo' }]
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', '999999999', 'g'), { type: 'chart', spec: {} }], message: { content: 'x', model: 'm1' }, refused: pre, lang: 'en' })
+  assert.deepEqual(out.refused.map((r) => [r.kind, r.id, r.reason]), [['document', '55', 'busy'], ['deck', '999999999', 'gone']])
+  assert.equal(out.content.split('\n\n').length, 3, 'the text, then one paragraph per refused artifact')
+  assert.ok(out.content.includes('Memo'))
+  void deckId
+})
+
+test('round 2: a draft the user left unsaved is NOT sealed by a refused edit (the draft_seal rolls back with it): head_dirty stays, no version appears', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId } = await seedDeck('draft-refused')
+  assert.ok(await db.updateDeckSlides(A, TOKEN, deckId, 'deck draft-refused', ['<section>autosaved</section>'], { format: 'html' })) // autosave: a draft
+  const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'reviewing' })
+  assert.ok(got && 'lease' in got)
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'refused')], message: { content: 'x', model: 'm1' }, lang: 'en' })
+  assert.equal(out.refused[0]!.reason, 'busy')
+  assert.equal(out.refused[0]!.phase, 'reviewing')
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none']], 'no draft_seal row')
+  const h = await headOf('chat_decks', deckId)
+  assert.deepEqual([h.version_no, h.head_dirty], [1, true])
+  await lease.releaseArtifact(got.lease)
+})
+
+test('round 2: with the HOLDER\'s lease the same edit lands as vN+1 on the same id, and the commit CLEARS the lease (R7): a studio save works the moment the commit returns', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId } = await seedDeck('holder')
+  const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  const held = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'holder')], message: { content: 'y', model: 'm1' }, leases: { get: (k: string, id: string) => (k === 'deck' && id === deckId ? got.lease : null) } })
+  assert.equal(held.refused.length, 0)
+  assert.equal(held.blocks[0]!.deckId, deckId)
+  assert.equal(held.blocks[0]!.versionNo, 2)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']], 'sealed, not left open')
+  const h = await headOf('chat_decks', deckId)
+  assert.deepEqual([h.tweak_claim, h.version_phase], [null, 'idle'], 'the final write cleared the lease and the phase')
+  // BEFORE releaseAll: another writer is not blocked by a lease the turn no longer needs
+  const manual = await db.updateDeckSlides(A, TOKEN, deckId, 'deck holder', ['<section>manual</section>'], { format: 'html' })
+  assert.ok(manual, 'a studio autosave right after the commit')
+  // and the safety net stays idempotent and holder-only
+  await lease.releaseArtifact(got.lease)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']])
+})
+
+test('round 2: two blocks revising the same artifact in one answer are two versions with the holder\'s lease (only the LAST write clears it)', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId } = await seedDeck('twice')
+  const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'one'), editBlock('deck-html', deckId, 'two')], message: { content: 'y', model: 'm1' }, leases: { get: () => got.lease } })
+  assert.deepEqual(out.blocks.map((b) => b.versionNo), [2, 3])
+  assert.equal(out.refused.length, 0)
+  assert.equal((await headOf('chat_decks', deckId)).tweak_claim, null)
+  await lease.releaseArtifact(got.lease)
+})
+
+test('round 2: a turn that holds a lease that was LOST (cleared or taken over) is refused busy, never a copy', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId } = await seedDeck('lost')
+  const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+  assert.ok(got && 'lease' in got)
+  await q(`UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '90 seconds', version_phase = 'reviewing' WHERE id = $1`, [deckId]) // a successor
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'late')], message: { content: 'y', model: 'm1' }, leases: { get: () => got.lease }, lang: 'en' })
+  assert.deepEqual(out.refused.map((r) => [r.reason, r.phase]), [['busy', 'reviewing']])
+  assert.equal((await persisted(sessionId)).decks, 1)
+  assert.equal((await headOf('chat_decks', deckId)).version_no, 1)
+})
+
+test('round 2: a block WITHOUT `of` is still a new artifact (v1): only an edit that names an artifact is refused', { skip: SKIP }, async () => {
+  const { sessionId } = await seedDeck('plain')
+  const out = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [{ type: 'document', title: 'fresh', markdown: '# f' }], message: { content: 'y', model: 'm1' } })
+  assert.equal(out.refused.length, 0)
+  assert.equal(out.blocks[0]!.versionNo, 1)
+  assert.equal(out.content, 'y')
+})
+
+test('versioning-v2: a cancel before COMMIT rolls the edit back (no version, no change to the head)', { skip: SKIP }, async () => {
+  const { sessionId, deckId } = await seedDeck('cancel')
+  const ac = new AbortController()
+  ac.abort()
+  await assert.rejects(commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'never')], message: { content: 'x', model: 'm1' } }, { signal: ac.signal }))
+  assert.equal((await headOf('chat_decks', deckId)).version_no, 1)
+  assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none']])
 })

@@ -210,3 +210,49 @@ test('estimateTokens grows with content and is zero for an empty thread', () => 
 test('CompactionError keeps main\'s own keys (only `code`): `code` is not a class field', () => {
   assert.deepEqual(Object.keys(new CompactionError('nothing_to_compact')), ['code'])
 })
+
+// D84 (SH1 r1, C4): a summary is stored once and replayed into every participant's later turns
+const withTools = (shared: boolean) => [
+  { id: '1', role: 'user', content: 'quanto vendemos?', tool_calls: null, blocks: null, ...(shared ? { shared: true } : {}) },
+  {
+    id: '2',
+    role: 'assistant',
+    content: 'Vendemos bastante.',
+    blocks: null,
+    ...(shared ? { shared: true } : {}),
+    tool_calls: [{ id: 'c1', name: 'genie__sales', label: 'Vendas', args: { question: 'ARG-CANARY' }, result: 'RESULT-CANARY 1234', status: 'ok' }],
+  },
+]
+async function transcriptOf(messages: unknown[]) {
+  let seen = ''
+  await summarizeConversation({
+    token: 't',
+    model: 'm',
+    messages: messages as never,
+    complete: (async (_t: string, _m: string, msgs: { content: string }[]) => {
+      seen = msgs.map((x) => x.content).join('\n')
+      return { text: 'x'.repeat(400), usage: null }
+    }) as never,
+  })
+  return seen
+}
+
+test('C4: the summary input of a shared chat carries no tool payload (the calls are listed, withheld)', async () => {
+  const seen = await transcriptOf(withTools(true))
+  assert.ok(!seen.includes('ARG-CANARY') && !seen.includes('RESULT-CANARY'))
+  assert.match(seen, /genie__sales/)
+  assert.match(seen, /another participant of this chat/)
+})
+
+test('C4: a personal single-author chat keeps the full recap in its summary input', async () => {
+  const seen = await transcriptOf(withTools(false))
+  assert.ok(seen.includes('RESULT-CANARY'))
+})
+
+test('C4: the tool recap cache never serves a payload recapped for the author to a viewer who may not read it', async () => {
+  const { buildToolRecap } = await import('./toolRecap.ts')
+  const call = { id: 'c1', name: 'genie__sales', args: { q: 'CACHE-ARG' }, result: 'CACHE-RESULT', status: 'ok' }
+  assert.ok(buildToolRecap([call], 'msg-cache-1').includes('CACHE-RESULT'))
+  const hidden = buildToolRecap([{ ...call, args: null, result: null, payloadHidden: true }], 'msg-cache-1')
+  assert.ok(!hidden.includes('CACHE-'))
+})

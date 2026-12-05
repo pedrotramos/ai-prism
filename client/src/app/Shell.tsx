@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, Dispatch, SetStateAction } from 'react'
 import Sidebar from '../components/Sidebar.tsx'
 import HistoryPage from '../components/HistoryPage.tsx'
@@ -11,9 +12,25 @@ import AgentsPanel from '../components/agents/AgentsPanel.tsx'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
 import ProjectDetail from '../components/projects/ProjectDetail.tsx'
+import ArtifactsPage from '../components/artifacts/ArtifactsPage.tsx'
+import type { ArtifactsPageProps } from '../components/artifacts/ArtifactsPage.tsx'
+import MoveToProjectDialog from '../components/projects/MoveToProjectDialog.tsx'
+import ShareDialog from '../components/share/ShareDialog.tsx'
+import SharedView from '../components/share/SharedView.tsx'
+import type { Source as ShareSource } from '../components/share/shareLogic.ts'
+import { useReceivedShares } from '../components/share/useReceivedShares.ts'
+import { useIsOverlay } from '../components/studio/StudioChrome.tsx'
 import { useProjectsList } from '../components/projects/useProjectsList.ts'
 import { mergeProjectChats, useProjectChats } from '../components/projects/useProjectChats.ts'
+import { useMonthSpend } from '../components/CostMeter.tsx'
+import { firstNameFromEmail } from '../components/welcome/suggestions.ts'
 import ChatView from './ChatView.tsx'
+import { useT } from '../lib/i18n.tsx'
+import { planShare } from './shareChat.ts'
+import { closeUnsavedStudios } from './studioClose.ts'
+import { createStudioFocusMap } from './studioFocus.ts'
+import type { StudioCloseHandle } from './studioClose.ts'
+import type { ShareSession } from './shareChat.ts'
 import Toasts from './Toasts.tsx'
 import type { ToastsState } from './Toasts.tsx'
 import type { SessionsState } from './hooks/useSessions.ts'
@@ -31,6 +48,35 @@ export type ShellPersonal = Pick<
   'theme' | 'setTheme' | 'responseLang' | 'setResponseLang' | 'notify' | 'setNotify' | 'imageModel' | 'setImageModel' | 'imageModels' | 'imageModelDefaultId'
 > & { uiLang: string; setUiLang: Dispatch<SetStateAction<string>> }
 
+/**
+ * After "Share" the Projects screen opens on the project: once its members form is on screen, scroll to it and
+ * put the cursor on its first control (the same target as the page's own "Share project" button). The page loads
+ * its data first, so this waits for the form for a few seconds and then gives up quietly.
+ */
+function useFocusMembers(projectId: string | null, done: () => void) {
+  const doneRef = useRef(done)
+  doneRef.current = done
+  useEffect(() => {
+    if (!projectId) return undefined
+    let raf = 0
+    const until = Date.now() + 5000
+    const tick = () => {
+      const first = document.querySelector<HTMLElement>('[data-share-first]')
+      if (first) {
+        const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        first.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
+        first.focus({ preventScroll: true })
+        doneRef.current()
+        return
+      }
+      if (Date.now() > until) return doneRef.current()
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [projectId])
+}
+
 interface ShellProps {
   s: SessionsState
   cfg: SettingsState
@@ -42,6 +88,45 @@ interface ShellProps {
   personal: ShellPersonal
   onCreateSkill: () => void
   speakText: (text: string) => void
+}
+
+type StudioFocusMap = ReturnType<typeof createStudioFocusMap<HTMLElement>>
+
+/** Focus hand-off for one studio kind: on open capture the opener and focus the panel; on close restore (see studioFocus.ts). */
+function useStudioFocus(kind: 'deck' | 'sheet' | 'doc', open: boolean, focus: StudioFocusMap) {
+  // the opener is read in the layout phase: the studio's own passive effects (which may move focus inside the panel) run after it
+  const opener = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    const panel = () => document.querySelector<HTMLElement>(`[data-studio="${kind}"]`)
+    let raf = 0
+    let frames = 0
+    const take = () => {
+      const el = panel()
+      if (!el && frames++ < 20) {
+        raf = requestAnimationFrame(take) // the panel mounts a frame after the id is set
+        return
+      }
+      if (el && !el.contains(document.activeElement)) el.focus()
+    }
+    focus.opened(kind, opener.current, () => null)
+    take()
+    return () => {
+      cancelAnimationFrame(raf)
+      // the opener is gone: the remaining studio's panel, then the composer, but only when focus was lost (a studio's own
+      // overlay restore, or the user's click elsewhere, wins)
+      focus.closed(kind, () =>
+        document.activeElement && document.activeElement !== document.body
+          ? null
+          : (document.querySelector<HTMLElement>('[data-studio]') ?? document.querySelector<HTMLElement>('[data-composer] textarea')),
+      )
+    }
+  }, [open, kind, focus])
 }
 
 export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, personal, onCreateSkill, speakText }: ShellProps) {
@@ -57,9 +142,117 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   const refreshProjects = () => Promise.all([projects.reload(), s.loadSessions()])
   // scheduled agents (W4-4e): everything below is hidden unless the server says the feature is on (fails closed)
   const agents = useAgentsStatus()
+  const monthSpend = useMonthSpend(s.streaming)
+  const overlay = useIsOverlay() // ≤ 1100 px: the deck panel floats over the chat and gets a scrim
+
+  // Share (Q4-B): put the open chat in a project, then open that project's members
+  const [moving, setMoving] = useState<ShareSession | null>(null)
+  // the sharing dialog (SH6): a personal chat, or one artifact of a studio
+  const [shareTarget, setShareTarget] = useState<ShareSource | null>(null)
+  // SH8: bumped when the sharing dialog changed something: the open chat reads its live-share state again, the sidebar its received list
+  const [shareVersion, setShareVersion] = useState(0)
+  const received = useReceivedShares(shareVersion)
+  const [membersFor, setMembersFor] = useState<string | null>(null)
+  useFocusMembers(s.view === 'projects' && s.projectId != null && String(s.projectId) === membersFor ? membersFor : null, () => setMembersFor(null))
+  const currentRow = sidebarSessions.find((x) => String(x.id) === String(s.currentId)) as (ShareSession & { title?: string | null }) | undefined
+  const sharePlan = planShare({ session: currentRow ?? null, projects: projects.projects as unknown[], email: cfg.email })
+  // each studio's guarded close (design-guarded-close.md): Share asks the studios that hold unsaved work, by kind, through
+  // their own prompts. closeStudios() below never clears a studio that still holds unsaved work behind its back.
+  const docClose = useRef<StudioCloseHandle>(null)
+  const deckClose = useRef<StudioCloseHandle>(null)
+  const sheetClose = useRef<StudioCloseHandle>(null)
+  // WCAG 2.4.3: a studio takes keyboard focus when it opens (its panel root is focusable) and gives it back to the control that
+  // opened THAT studio when it closes. One effect per studio kind, so a second studio opening or closing while another is
+  // open hands focus off too. A guarded close that was cancelled keeps the studio open, so nothing moves.
+  const studioFocus = useRef(createStudioFocusMap<HTMLElement>())
+  useStudioFocus('deck', !!studios.deckStudioId, studioFocus.current)
+  useStudioFocus('sheet', !!studios.spreadsheetStudioId, studioFocus.current)
+  useStudioFocus('doc', !!studios.documentStudioId, studioFocus.current)
+  const currentIdRef = useRef(s.currentId)
+  currentIdRef.current = s.currentId
+  const closeStudios = () => {
+    if (!deckClose.current?.hasUnsavedWork()) studios.closeDeck()
+    if (!sheetClose.current?.hasUnsavedWork()) studios.setSpreadsheetStudioId(null)
+    if (!docClose.current?.hasUnsavedWork()) studios.setDocumentStudioId(null)
+  }
+  const openMembers = (projectId: string) => {
+    closeStudios()
+    setMembersFor(projectId)
+    s.openProjects(projectId)
+  }
+  const t = useT()
+  const act = (plan: ReturnType<typeof planShare>) => {
+    // a chat already in a project goes to that project's members
+    if (plan.kind === 'open-members') return openMembers(plan.projectId)
+    // a personal chat is shared as a snapshot (the dialog); "add to a project instead" is the previous flow
+    if ((plan.kind === 'choose-project' || plan.kind === 'no-projects') && s.currentId != null) return setShareTarget({ kind: 'chat', sessionId: String(s.currentId) })
+  }
+  // a studio names its artifact: a chat in a project still goes to its members, a personal chat's artifact opens the sharing dialog
+  const share = (target?: ShareSource) => (target && sharePlan.kind !== 'open-members' ? setShareTarget(target) : act(sharePlan))
+  const sharePending = false
+  // Every studio that holds unsaved edits is closed through its own prompt BEFORE anything moves: Cancel anywhere leaves the
+  // chat, the studios and their drafts exactly as they were (nothing is attached, no members screen opens). Clean studios
+  // are not touched and stay open under the Move dialog, as before.
+  const shareRef = useRef(share)
+  shareRef.current = share
+  const sharing = useRef(false)
+  const startShare = async (target?: ShareSource) => {
+    if (sharing.current) return // set before the first await: a second click while a prompt is up does nothing
+    sharing.current = true
+    const chat = String(s.currentId)
+    try {
+      if (!(await closeUnsavedStudios({ doc: docClose, deck: deckClose, sheet: sheetClose }))) return
+      if (String(currentIdRef.current) !== chat) return // the user went to another chat while the prompt was up: drop the Share
+      shareRef.current(target) // the latest render's handler: the state may have moved while the prompt was up
+    } finally {
+      sharing.current = false
+    }
+  }
+  const onShare = sharePlan.kind === 'unavailable' ? undefined : () => void startShare()
+  const shareStudio = (kind: 'deck' | 'spreadsheet' | 'document', id: string | number | null) => (sharePlan.kind === 'unavailable' || !id ? undefined : () => void startShare({ kind: 'artifact', artifact: { kind, id: String(id) } }))
+  // Leaving the chat (sidebar, New chat, Home, projects, agents, browser Back) closes its studios. useSessions asks this
+  // guard first: every studio holding unsaved work goes through ITS OWN Save / Discard / Cancel prompt, and the navigation
+  // happens only on `true`. It shares the `sharing` flag with Share, so the two never put two prompts up at once.
+  s.leaveGuardRef.current = async () => {
+    if (sharing.current) return false
+    sharing.current = true
+    const chat = String(currentIdRef.current)
+    try {
+      if (!(await closeUnsavedStudios({ doc: docClose, deck: deckClose, sheet: sheetClose }))) return false
+      return String(currentIdRef.current) === chat // moved elsewhere under the prompt: this navigation is stale
+    } finally {
+      sharing.current = false
+    }
+  }
+  // The Artifacts tab (SH3): "Open" goes to the artifact's chat, then its studio. Studios close when the chat changes
+  // (useStudios, on navKey), so the studio is requested here and opened once the chat is on screen, one tick after that
+  // commit (a child's effect runs before App's, which is where the studios are closed).
+  const [pendingStudio, setPendingStudio] = useState<{ sessionId: string | null; studio: { kind: 'deck' | 'sheet' | 'doc'; id: string }; at: number } | null>(null)
+  const openArtifact: ArtifactsPageProps['onOpen'] = async (plan) => {
+    closeDrawer()
+    // an artifact shared with me opens as the received share
+    if ('shareToken' in plan) return s.openShare(plan.shareToken)
+    const went = await s.openSession(plan.sessionId)
+    if (went && plan.studio) setPendingStudio({ sessionId: plan.sessionId, studio: plan.studio, at: Date.now() })
+  }
+  useEffect(() => {
+    if (!pendingStudio) return
+    if (Date.now() - pendingStudio.at > 15000) return setPendingStudio(null) // the chat never came up: drop the request
+    if (s.view !== 'chat' || s.loadingSession || String(s.currentId ?? '') !== (pendingStudio.sessionId ?? '')) return
+    const { studio } = pendingStudio
+    setPendingStudio(null)
+    setTimeout(() => {
+      if (studio.kind === 'deck') studios.openDeck(studio.id)
+      else if (studio.kind === 'sheet') studios.openSpreadsheet(studio.id)
+      else studios.openDocument(studio.id)
+    }, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStudio, s.view, s.loadingSession, s.currentId])
   const routeKey = `${s.view}:${s.currentId ?? ''}:${s.navKey}`
+  // the sharing dialog belongs to the screen it was opened on: another chat, tab or share link closes it
+  useEffect(() => setShareTarget(null), [routeKey])
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="flex h-full overflow-hidden [&>main]:bg-[var(--surface)]">
       <Sidebar
         open={layout.sidebarOpen}
         email={cfg.email}
@@ -81,15 +274,27 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
         onOpenProjects={() => (closeDrawer(), s.openProjects())}
         projectsActive={s.view === 'projects'}
+        onOpenArtifacts={() => (closeDrawer(), s.openArtifacts())}
+        artifactsActive={s.view === 'artifacts'}
         onOpenProject={(id: number) => (closeDrawer(), s.openProjects(id as unknown as string))} // type-only: project ids reach the hook as given, never converted
         onNewChatInProject={(id: string | number) => (closeDrawer(), s.newChatInProject(id))}
         onProjectsChanged={refreshProjects as unknown as () => Promise<void>} // type-only: the caller only awaits it
         onOpenSettings={() => (closeDrawer(), cfg.openSettings())}
+        theme={String(personal.theme)}
+        onSetTheme={(v) => personal.setTheme(v as typeof personal.theme)}
+        uiLang={personal.uiLang}
+        onSetUiLang={personal.setUiLang}
         collapsed={layout.sidebarCollapsed}
         onToggleCollapse={layout.toggleSidebarCollapse}
         // expanded studio leaves only a narrow chat column — expanding the
         // sidebar there overlays the chat instead of squeezing it further
         overlay={layout.focused}
+        monthSpend={monthSpend}
+        displayName={firstNameFromEmail(cfg.email)}
+        received={received.items.map((r) => ({ token: r.token, mode: r.mode, title: r.title, owner: r.owner, sessionId: r.sessionId }))}
+        // a live chat opens as the chat itself; a snapshot as the frozen copy (the share link)
+        onOpenReceived={(r) => (closeDrawer(), r.mode === 'live' && r.sessionId ? void s.openSession(r.sessionId) : s.openShare(r.token))}
+        activeShareToken={s.view === 'share' ? s.shareToken : null}
       />
 
       {s.view === 'projects' && s.projectId ? (
@@ -106,6 +311,31 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         />
       ) : s.view === 'projects' ? (
         <ProjectsPage list={projects} onOpen={s.openProjects} onNewChat={s.newChatInProject} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} />
+      ) : s.view === 'artifacts' ? (
+        <ArtifactsPage
+          email={cfg.email}
+          projectNames={projectNames}
+          onOpen={openArtifact}
+          onNewChat={() => void s.newChat()}
+          onBack={s.closeHistory}
+          onOpenMenu={() => layout.setSidebarOpen(true)}
+          notify={toasts.pushToast}
+        />
+      ) : s.view === 'share' && s.shareToken ? (
+        <SharedView
+          key={s.shareToken}
+          token={s.shareToken}
+          onBack={s.closeHistory}
+          onOpenChat={(id) => void s.loadSessions().then(() => s.openSession(id))}
+          onOpenArtifacts={s.openArtifacts}
+          // a live artifact: a fresh chat screen, then its studio (the recipient reads and edits it through the database policies)
+          onOpenArtifact={(a) => {
+            void s.newChat().then((went) => {
+              if (went) setPendingStudio({ sessionId: null, studio: { kind: a.kind === 'spreadsheet' ? 'sheet' : a.kind === 'document' ? 'doc' : 'deck', id: a.id }, at: Date.now() })
+            })
+          }}
+          onMenu={() => layout.setSidebarOpen(true)}
+        />
       ) : s.view === 'agents' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}
@@ -113,7 +343,12 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           uiLang={personal.uiLang}
           isAdmin={cfg.isAdmin}
           onOpenChat={s.openSession}
-          onTryInChat={(draft) => (s.newChat(), s.setSystemPrompt(draft.instructions), s.setInput(draft.prompt))}
+          onTryInChat={(draft) =>
+            void s.newChat().then((went) => {
+              if (!went) return // the studios kept their work: the draft stays where it was
+              s.setSystemPrompt(draft.instructions)
+              s.setInput(draft.prompt)
+            })}
           onBack={s.closeHistory}
           onOpenMenu={() => layout.setSidebarOpen(true)}
         />
@@ -146,6 +381,9 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           routeKey={routeKey}
           projects={projects.projects}
           sharedSessions={sidebarSessions}
+          onShare={onShare}
+          shareVersion={shareVersion}
+          sharePending={sharePending}
           speakText={speakText}
           onOpenMenu={() => layout.setSidebarOpen(true)}
           onOpenVoice={() => voice.setOpen(true)}
@@ -165,28 +403,56 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         onModelsChanged={cfg.refreshModels}
         onCreateWithClaude={onCreateSkill}
         personal={personal as unknown as ComponentProps<typeof SettingsModal>['personal']}
+        defaults={{ models: cfg.models, model: cfg.model, onModelChange: cfg.setModel, toolPolicy: cfg.toolPolicy }}
       />
 
-      <VoiceOverlay open={voice.open} onClose={() => voice.setOpen(false)} onSend={(text: string) => turn.sendMessage(text, [])} />
+      <VoiceOverlay
+        open={voice.open}
+        onClose={() => voice.setOpen(false)}
+        onSend={(text: string) => turn.sendMessage(text, [])}
+        // the active chat's model: its mark and name show in the overlay's hint line (undefined until the catalog loads)
+        model={cfg.models.find((m) => m.id === cfg.model)}
+      />
 
+      {/* ≤ 1100 px the deck is a modal layer over the chat: this wrapper is its scrim. It sits ON the path to the
+          studio, never beside it (the studio makes its siblings inert), and docked it takes no part in the layout. */}
+      <div
+        data-studio-scrim={overlay && !!studios.deckStudioId ? '' : undefined}
+        className={overlay && studios.deckStudioId ? 'fixed inset-0 z-studio bg-scrim' : 'contents'}
+        // a click, not a mousedown: the browser moves focus to <body> AFTER mousedown, which would undo the focus return
+        onClick={(e) => {
+          if (e.target !== e.currentTarget) return
+          // the studio's own close path: it asks before dropping unsaved work
+          e.currentTarget.querySelector<HTMLElement>('[data-studio-close]')?.click()
+        }}
+      >
       <DeckStudio
         open={!!studios.deckStudioId}
         deckId={studios.deckStudioId === 'streaming' ? null : studios.deckStudioId}
         streamingDeck={studios.deckStudioId === 'streaming' ? (studios.streamingDeck as unknown as ComponentProps<typeof DeckStudio>['streamingDeck']) : null}
         onClose={studios.closeDeck}
         pushToast={toasts.notifyError}
+        notify={toasts.pushToast}
         focus={layout.deckFocus}
         onToggleFocus={layout.toggleDeckFocus}
         onEditModeChange={layout.setDeckEditFullscreen}
         onDeckSession={studios.setDeckSessionId as (sessionId: unknown) => void}
+        onShare={shareStudio('deck', studios.deckStudioId === 'streaming' ? null : studios.deckStudioId)}
+        sharePending={sharePending}
+        closeHandleRef={deckClose}
         models={cfg.models}
         model={cfg.model}
       />
+      </div>
       <SpreadsheetStudio
         open={!!studios.spreadsheetStudioId}
         spreadsheetId={studios.spreadsheetStudioId}
         onClose={() => studios.setSpreadsheetStudioId(null)}
         pushToast={toasts.notifyError}
+        notify={toasts.pushToast}
+        onShare={shareStudio('spreadsheet', studios.spreadsheetStudioId)}
+        sharePending={sharePending}
+        closeHandleRef={sheetClose}
         models={cfg.models}
         model={cfg.model}
       />
@@ -195,9 +461,52 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         documentId={studios.documentStudioId}
         onClose={() => studios.setDocumentStudioId(null)}
         pushToast={toasts.notifyError}
+        notify={toasts.pushToast}
+        onShare={shareStudio('document', studios.documentStudioId)}
+        sharePending={sharePending}
+        closeHandleRef={docClose}
         models={cfg.models}
         model={cfg.model}
       />
+
+      {shareTarget && (
+        <div className="relative z-dialog">
+          <ShareDialog
+            source={shareTarget}
+            inProject={shareTarget.kind === 'chat' ? currentRow?.project_id != null : false}
+            onClose={() => setShareTarget(null)}
+            onChanged={() => setShareVersion((v) => v + 1)}
+            movePending={projects.loading}
+            onMoveToProject={
+              currentRow
+                ? () => {
+                    setShareTarget(null)
+                    if (projects.error && (projects.projects as unknown[]).length === 0) {
+                      toasts.pushToast({ message: t('shell.shareProjectsFailed'), tone: 'error' })
+                      void projects.reload()
+                    } else if ((projects.projects as unknown[]).length > 0) setMoving(currentRow)
+                    else (closeStudios(), s.openProjects())
+                  }
+                : undefined
+            }
+          />
+        </div>
+      )}
+
+      {moving && (
+        // above the studios (z-studio): the dialog opens from the deck panel's Share too
+        <div className="relative z-dialog">
+          <MoveToProjectDialog
+            session={moving as ComponentProps<typeof MoveToProjectDialog>['session']}
+            projects={projects.projects as unknown as ComponentProps<typeof MoveToProjectDialog>['projects']}
+            onClose={() => setMoving(null)}
+            onMoved={async (p) => {
+              await refreshProjects()
+              openMembers(String(p.id))
+            }}
+          />
+        </div>
+      )}
 
       <Toasts toasts={toasts.toasts} onDismiss={toasts.dismissToast} />
     </div>

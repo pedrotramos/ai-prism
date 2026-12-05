@@ -27,6 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { SHARING_DEFAULTS } from './sharingPolicy.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -34,7 +35,8 @@ const MIGRATIONS = path.join(HERE, 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -298,7 +300,7 @@ test('every admin mutation route is classified for the audit trail (a new one fa
   }
   // the six families of the design row, plus settings, each name at least one route
   const actions = Object.values(audit.ADMIN_MUTATION_ROUTES).flat().filter(Boolean)
-  for (const family of ['admins.', 'mcp_catalog.', 'tool_policy.', 'template.', 'model_endpoints.', 'settings.']) {
+  for (const family of ['admins.', 'mcp_catalog.', 'tool_policy.', 'template.', 'model_endpoints.', 'settings.', 'uc_skill.', 'uc_skills.']) {
     assert.ok(actions.some((a) => a.startsWith(family)), `no route audits ${family}*`)
   }
   assert.equal(audit.ADMIN_MUTATION_ROUTES['POST /api/admin/mcp-catalog/inspect'], null, 'inspect is read-only (no audit)')
@@ -461,6 +463,12 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0011_ephemeral.up.sql'), 'utf8'))
     // and 0015 its aiau_sched_insert on admin_audit
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0015_agents.up.sql'), 'utf8'))
+    // and 0020 its aipa_project_audit_insert (the project.* rows of a user's own mutation)
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0020_sharing_hardening.up.sql'), 'utf8'))
+    // and 0026 its aipa_artifact_audit_insert (the artifact.delete row of a user's own delete)
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0026_artifact_audit.up.sql'), 'utf8'))
+    // and 0027 its aipa_share_audit_insert
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await state(), before, 'running the up body twice changes nothing')
 
@@ -493,7 +501,7 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
 test('settings: defaults; an admin write lands with its audit row; a non-admin write is refused by RLS', { skip: SKIP }, async () => {
   await q(`DELETE FROM app_settings`)
   await clearAudit()
-  assert.deepEqual(await adminDb.getAppSettings(A, 'tok'), { retentionDays: 0, orgInstructions: '', retentionLastSweepAt: null })
+  assert.deepEqual(await adminDb.getAppSettings(A, 'tok'), { retentionDays: 0, orgInstructions: '', retentionLastSweepAt: null, sharing: SHARING_DEFAULTS })
 
   await adminDb.updateAppSettings(OWNER, 'tok', { retentionDays: 45, orgInstructions: 'Use o glossário da empresa.' }, { admin: true })
   const s = await adminDb.getAppSettings(A, 'tok')
@@ -528,6 +536,8 @@ test('every admin mutation writes admin_audit in its own transaction, with a has
     ['template.scope', () => db.setDeckTemplateScope(OWNER, T, userTpl.id, 'global', ADM)],
     ['template.update', () => db.updateDeckTemplate(OWNER, T, userTpl.id, { name: 'org' }, true)],
     ['model_endpoints.upsert', () => db.upsertModelOverride(OWNER, T, `m-${stamp}`, { enabled: true, priceIn: 1, priceOut: 2 }, ADM)],
+    ['model_endpoints.remove', () => db.removeModelOverride(OWNER, T, `m-${stamp}`, { hide: true }, ADM)],
+    ['model_endpoints.restore', () => db.restoreModelOverride(OWNER, T, `m-${stamp}`, ADM)],
     ['model_endpoints.reorder', () => db.reorderModelOverrides(OWNER, T, [`m-${stamp}`], ADM)],
     ['model_endpoints.clear_prices', () => db.clearModelOverridePrices(OWNER, T, [`m-${stamp}`], ADM)],
     ['skill.upsert', async () => {
@@ -1122,4 +1132,25 @@ test('org instructions reach the model on a chat turn through the context-provid
   assert.ok((await systemOf()).includes(marker), 'injected')
   assert.equal((await call('PUT', '/api/admin/settings', OWNER, { orgInstructions: '' })).status, 200)
   assert.ok(!(await systemOf()).includes(marker), 'gone once cleared')
+})
+
+test('remove: a custom override row is deleted, a curated one is hidden (removed flag) and restore brings it back', { skip: SKIP }, async () => {
+  await db.upsertModelOverride(OWNER, 'tok', `custom-${stamp}`, { enabled: true, priceIn: 1, priceOut: 2 }, { admin: true })
+  await db.upsertModelOverride(OWNER, 'tok', `cur-${stamp}`, { enabled: true }, { admin: true })
+  await db.removeModelOverride(OWNER, 'tok', `custom-${stamp}`, { hide: false }, { admin: true })
+  await db.removeModelOverride(OWNER, 'tok', `cur-${stamp}`, { hide: true }, { admin: true })
+  let all = await db.listModelOverrides(OWNER, 'tok')
+  assert.equal(all[`custom-${stamp}`], undefined, 'custom row deleted')
+  assert.equal(all[`cur-${stamp}`].removed, true)
+  assert.equal(all[`cur-${stamp}`].enabled, false)
+  await db.restoreModelOverride(OWNER, 'tok', `cur-${stamp}`, { admin: true })
+  all = await db.listModelOverrides(OWNER, 'tok')
+  assert.equal(all[`cur-${stamp}`].removed, false)
+  assert.equal(all[`cur-${stamp}`].enabled, false, 'restored but not re-enabled')
+  // re-adding (the normal upsert) also clears a removal
+  await db.removeModelOverride(OWNER, 'tok', `cur-${stamp}`, { hide: true }, { admin: true })
+  await db.upsertModelOverride(OWNER, 'tok', `cur-${stamp}`, { enabled: true }, { admin: true })
+  assert.equal((await db.listModelOverrides(OWNER, 'tok'))[`cur-${stamp}`].removed, false)
+  // not an admin: the table's row-level security refuses
+  await assert.rejects(db.removeModelOverride(A, 'tok', `cur-${stamp}`, { hide: true }, { admin: false }), (e) => e.code === '42501')
 })
