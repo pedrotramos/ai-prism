@@ -28,7 +28,7 @@ export const FIXTURES: Record<Exclude<ChartType, 'choropleth' | 'pointmap'>, Cha
     v: 2,
     type: 'waterfall',
     data: { series: [{ name: 'Bridge', data: pts([100, 20, -35, 0, 15, 0], ['Start', 'Price', 'Churn', 'Mid', 'Upsell', 'End']) }] },
-    format: { totals: ['Start', 'Mid', 'End'] },
+    format: { totals: ['Mid', 'End'] },
   },
   funnel: { v: 2, type: 'funnel', data: { series: [{ name: 'Funnel', data: pts([1000, 600, 300, 90], ['Visits', 'Signups', 'Trials', 'Paid']) }] } },
   sankey: {

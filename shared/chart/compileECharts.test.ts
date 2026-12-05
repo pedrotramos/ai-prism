@@ -14,6 +14,7 @@ import { FIXTURES, RENDERABLE_TYPES, XSS_SPEC, HOSTILE } from './testFixtures.ts
 const CTX: CompileContext = { theme: DEFAULT_CHART_THEME, width: 640, height: 320, locale: 'en', mode: 'interactive', reducedMotion: false, strings: DEFAULT_CHART_STRINGS }
 const compile = (spec: ChartSpec, over: Partial<CompileContext> = {}) => compileECharts(spec, { ...CTX, ...over }) as Record<string, any>
 const withFormat = (spec: ChartSpec, format: ChartSpec['format']): ChartSpec => ({ ...spec, format: { ...spec.format, ...format } })
+const pts3 = (v: number[]) => v.map((value, i) => ({ label: `c${i}`, value }))
 const val = (d: any) => (d && typeof d === 'object' && !Array.isArray(d) && 'value' in d ? d.value : d)
 const colorOf = (d: any, s: any) => d?.itemStyle?.color ?? s?.itemStyle?.color
 // the indexes of a series' data that carry a visible label
@@ -139,7 +140,7 @@ test('annotations: a reference line, a band and a note land on the right axis; m
   assert.ok(Math.abs(lines[1].yAxis - 13.8) < 1e-9, 'the mean of 10,12,15,14,18')
   assert.deepEqual(s.markArea.data[0].map((e: any) => e.yAxis), [12, 14])
   const note = s.markPoint.data[0]
-  assert.deepEqual(note.coord, ['Mar', 15])
+  assert.deepEqual(note.coord, [2, 15], 'a category is addressed by its index, never by its text')
   assert.equal(note.label.formatter(), 'Launch')
   const h = compile(withFormat(FIXTURES.bar, { orientation: 'horizontal', annotations: [{ kind: 'line', axis: 'y', value: 30 }] }))
   assert.equal(h.series[0].markLine.data[0].xAxis, 30, 'the value axis is the horizontal one')
@@ -228,7 +229,7 @@ test('histogram bins raw values; box computes Tukey statistics; waterfall carrie
 
   const b = compile(FIXTURES.box)
   const stats = boxStats((FIXTURES.box.data as any).distributions[0].values)!
-  assert.deepEqual(b.series.find((s: any) => s.type === 'boxplot').data[0], [stats.low, stats.q1, stats.median, stats.q3, stats.high])
+  assert.deepEqual(val(b.series.find((s: any) => s.type === 'boxplot').data[0]), [stats.low, stats.q1, stats.median, stats.q3, stats.high])
   const out = b.series.find((s: any) => s.type === 'scatter')
   assert.deepEqual(out.data.map((d: any) => d[1] ?? d.value?.[1]), [40])
 
@@ -247,7 +248,8 @@ test('pie and donut, funnel, sankey, treemap, heatmap, slope, dumbbell and bulle
   assert.deepEqual(compile(FIXTURES.funnel).series[0].data.map((d: any) => d.name), ['Visits', 'Signups', 'Trials', 'Paid'])
   assert.equal(compile(FIXTURES.funnel).series[0].sort, 'none')
   const sk = compile(FIXTURES.sankey).series[0]
-  assert.deepEqual(sk.links.map((l: any) => [l.source, l.target, l.value]), [['a', 'b', 6], ['a', 'c', 4]])
+  assert.deepEqual(sk.links.map((l: any) => [l.source, l.target, l.value]), [[0, 1, 6], [0, 2, 4]], 'links point at node indices')
+  assert.deepEqual(sk.data.map((n: any) => n.name), ['a', 'b', 'c'])
   assert.equal(sk.label.formatter({ name: 'a' }), 'Budget')
   const tm = compile(FIXTURES.treemap).series[0].data
   assert.equal(tm.find((n: any) => n.name === 'Hardware').children.length, 2)
@@ -289,4 +291,41 @@ test('compile is memoized per (spec, context): the same input compiles once', ()
   assert.equal(compileStats.compiles, 2)
   memoCompileECharts(spec, { ...CTX, width: 900 })
   assert.equal(compileStats.compiles, 3)
+})
+
+test('series are keyed by index: ids s0.., groups g0.., helpers h.. ; two series with the same name stay two series', () => {
+  const ids = (o: Record<string, any>) => o.series.map((s: any) => s.id)
+  assert.deepEqual(ids(compile(FIXTURES.bar)), ['s0', 's1'])
+  assert.deepEqual(ids(compile(FIXTURES.scatter)), ['g0', 'g1'])
+  assert.ok(compile(FIXTURES.waterfall).series.every((s: any) => /^[sh]\d+$/.test(s.id)))
+  // built by hand, bypassing the validator (which makes names unique): compile must not merge them
+  const twin: ChartSpec = { v: 2, type: 'bar', data: { series: [{ name: 'Same', data: pts3([1, 2, 3]) }, { name: 'Same', data: pts3([4, 5, 6]) }] } }
+  const o = compile(twin)
+  assert.equal(o.series.length, 2)
+  assert.deepEqual(ids(o), ['s0', 's1'])
+  assert.deepEqual(o.series.map((s: any) => s.data.map(val)), [[1, 2, 3], [4, 5, 6]])
+  assert.equal(o.legend.selected, undefined, 'legend.selected is never set')
+  const same = compile({ v: 2, type: 'line', data: { series: [{ name: 'S', data: pts3([1, 2, 3]) }, { name: 'S', data: pts3([3, 2, 1]) }] }, format: { highlight: { series: ['S'] } } })
+  assert.deepEqual(same.series.map((s: any) => s.id), ['s0', 's1'])
+})
+
+test('categories are positional: aligned arrays, indices for heatmap cells and boxplot outliers, never [text, value]', () => {
+  const holes: ChartSpec = { v: 2, type: 'bar', data: { series: [{ name: 'A', data: [{ label: 'x', value: 1 }, { label: 'y', value: 2 }] }, { name: 'B', data: [{ label: 'y', value: 5 }, { label: 'z', value: 6 }] }] } }
+  const o = compile(holes)
+  assert.deepEqual(o.xAxis.data, ['x', 'y', 'z'])
+  assert.deepEqual(o.series.map((s: any) => s.data.map(val)), [[1, 2, null], [null, 5, 6]])
+  const strPair = (v: unknown): boolean => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
+  for (const t of RENDERABLE_TYPES) {
+    for (const s of compile(FIXTURES[t]).series) for (const d of s.data ?? []) assert.ok(!strPair(d) && !strPair(d?.value), `${t}: [text, value] datum`)
+  }
+  assert.deepEqual(compile(FIXTURES.heatmap).series[0].data.map((d: any) => d.value ?? d).every((v: unknown[]) => v.every((n) => typeof n === 'number')), true)
+  assert.equal(compile(FIXTURES.heatmap).dataset, undefined)
+})
+
+test('a label that is a prototype key is just a label', () => {
+  const spec: ChartSpec = { v: 2, type: 'bar', data: { series: [{ name: '__proto__', data: [{ label: 'constructor', value: 1 }, { label: 'toString', value: 2 }, { label: '__proto__', value: 3 }] }] }, format: { highlight: { points: [{ label: 'constructor' }] }, labels: { show: 'highlighted' } } }
+  const o = compile(spec)
+  assert.deepEqual(o.xAxis.data, ['constructor', 'toString', '__proto__'])
+  assert.deepEqual(o.series[0].data.map(val), [1, 2, 3])
+  assert.deepEqual(shown(o.series[0]), [0])
 })

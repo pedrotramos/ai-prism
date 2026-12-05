@@ -17,7 +17,7 @@ let mod: any
 before(async () => {
   const out = await build({
     stdin: {
-      contents: "export { default as ChartBlock } from './ChartBlock.tsx'\nexport { createElement } from 'react'\nexport { renderToString } from 'react-dom/server'\n",
+      contents: "export { default as ChartBlock } from './ChartBlock.tsx'\nexport { createElement } from 'react'\nexport { renderToString } from 'react-dom/server'\nexport { I18nProvider } from '../../lib/i18n.tsx'\n",
       resolveDir: HERE,
       loader: 'ts',
     },
@@ -41,7 +41,7 @@ after(() => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
-const render = (block: unknown) => mod.renderToString(mod.createElement(mod.ChartBlock, { block }))
+const render = (block: unknown) => mod.renderToString(mod.createElement(mod.I18nProvider, { uiLang: 'en' }, mod.createElement(mod.ChartBlock, { block })))
 
 test('a well-formed v1 bar chart renders its title, its text alternative and the toolbar', () => {
   const html = render({ type: 'chart', chartType: 'bar', title: 'Revenue', series: [{ name: 'Q1', data: [{ label: 'a', value: 1 }] }] })

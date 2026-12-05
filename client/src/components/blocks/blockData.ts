@@ -2,6 +2,9 @@
 // node --test can pin them (blockData.test.js).
 import { CHART_KINDS, contrastRatio, heatColor, readableOn } from '../../../../shared/chartValue.js'
 import type { ChartKind } from '../../../../shared/chartValue.js'
+import type { ChartSpec } from '../../../../shared/chartSpec.js'
+import { upgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
+import { validateChartSpec } from '../../../../shared/chartSpecValidate.js'
 
 // One point of any chart kind: value charts read label/value, scatter x/y.
 export interface ChartPoint {
@@ -21,6 +24,9 @@ export interface ChartSeries {
 export interface ChartBlockData {
   type?: string
   chartType?: ChartKind | string
+  v?: number
+  chartId?: string
+  spec?: unknown
   title?: string
   caption?: string | null
   series?: ChartSeries[]
@@ -90,6 +96,10 @@ export function documentTeaser(markdown: unknown, max = TEASER_MAX): string {
   return (space > 0 ? cut.slice(0, space) : cut).trimEnd() + '…'
 }
 
+/**
+ * @deprecated Not used by the UI any more (the type alternates are gone, design-charts.md §R.5). Kept as the oracle of the old fit rules that
+ * shared/chartSpecValidate.test.ts compares `compatibleTypes` against.
+ */
 /** A view of a chart block: one of its kinds, or the rows as a table. */
 export type ChartView = ChartKind | 'table'
 
@@ -130,6 +140,39 @@ export function chartViews(block: ChartBlockData | null | undefined): ChartView[
   }
   const order: ChartKind[] = ['bar', 'line', 'area', 'pie', 'histogram']
   return [...order.filter((k) => fits.has(k)), 'table']
+}
+
+export type ChartViewId = 'chart' | 'table' | 'pivot'
+
+/**
+ * The views a chart block offers: the chart and its table, nothing else. The type alternates are gone (design-charts.md §R.5): a format written for
+ * one type does not carry over to another, so changing the type is a request to the model. A matrix (heatmap or pivot) reads its table as the pivot.
+ */
+export function chartViewOptions(matrix: boolean): ChartViewId[] {
+  return matrix ? ['chart', 'pivot'] : ['chart', 'table']
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The spec v2 a chart block draws: a v2 block carries its spec, a v1 block (chartType + series) is upgraded. Either way the spec goes through
+ * validateChartSpec (the only input of the renderer); null means nothing renderable is left and the shell shows the data as a table.
+ */
+export function readChartSpec(block: unknown, locale = 'en'): ChartSpec | null {
+  if (!isObj(block)) return null
+  let raw: unknown
+  if (isObj(block.spec)) raw = block.spec
+  else if (block.v === 2) return null
+  else raw = upgradeChartBlock(block)
+  if (!raw) return null
+  const r = validateChartSpec(raw, { locale })
+  return r.fatal ? null : r.spec
+}
+
+export type ChartEngine = 'echarts' | 'legacy'
+/** CHART_ENGINE: `legacy` keeps today's Recharts path for the v1 kinds; anything else is ECharts (the default). */
+export function resolveChartEngine(raw: unknown): ChartEngine {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'legacy' ? 'legacy' : 'echarts'
 }
 
 /** The rows behind a chart as a `table` block, for the "View data" toggle. */

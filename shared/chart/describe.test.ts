@@ -44,7 +44,7 @@ test('chartToCsv: a header, one row per label, quoting, and formula cells defuse
 
 test('chartToCsv covers every data shape', () => {
   assert.match(chartToCsv(FIXTURES.scatter), /^x,y,group/)
-  assert.match(chartToCsv(FIXTURES.box), /^name,values|^name,count/)
+  assert.match(chartToCsv(FIXTURES.box), /^name,value/)
   assert.match(chartToCsv(FIXTURES.sankey), /^from,to,value/)
   assert.match(chartToCsv(FIXTURES.treemap), /^label,value,parent/)
   assert.match(chartToCsv(FIXTURES.kpi), /^label,value/)
