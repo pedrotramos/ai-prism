@@ -98,7 +98,7 @@ let raw
 let app
 const fx = {}
 const { parseArtifactsQuery } = await import('./artifactsList.ts')
-const { listArtifactsTx } = await import('./db/artifacts.ts')
+const { listArtifactsTx, ACCESS_RANK } = await import('./db/artifacts.ts')
 const { getArtifactState } = await import('./db/artifactVersions.ts')
 
 before(async () => {
@@ -471,4 +471,56 @@ test('scope=all chooses artifact manage over chat edit when both reach the same 
   assert.ok(item)
   assert.equal(item.access, 'manage')
   assert.equal(item.share.myRole, 'manage')
+})
+
+test('scope=all: every pair of accesses that can reach ONE artifact lists it once, as the stronger of the two (table test over the real SQL)', { skip: SKIP }, async () => {
+  const ORDER = ['owner', 'project', 'manage', 'edit', 'chat_live_manage', 'chat_live_edit', 'chat_live_view', 'all_versions', 'versions', 'legacy_snapshot']
+  assert.deepEqual(Object.keys(ACCESS_RANK).sort(), [...ORDER].sort())
+  // an artifact in a chat that Alice owns (owner), is in her project (project) or is Bob's (every grant); a route is added to it by a share
+  const CHAT_ROLE = { chat_live_manage: 'manage', chat_live_edit: 'edit', chat_live_view: 'view' }
+  const ART_ROLE = { manage: 'manage', edit: 'edit', all_versions: 'view' }
+  const chats = {}
+  const home = async (a) => (chats[a] ??= a === 'owner' ? fx.aPersonal : a === 'project' ? fx.aProject : null)
+  let n = 0
+  const made = []
+  for (let i = 0; i < ORDER.length; i++) {
+    for (let j = i + 1; j < ORDER.length; j++) {
+      const [strong, weak] = [ORDER[i], ORDER[j]]
+      // an artifact lives in ONE chat: it cannot be both Alice's personal one and a project one
+      if (strong === 'owner' && weak === 'project') continue
+      // a project chat cannot be shared live (D88, use_project_membership): a live grant never coexists with `project`
+      if (strong === 'project' && !['versions', 'legacy_snapshot'].includes(weak)) continue
+      const inherent = [strong, weak].find((a) => a === 'owner' || a === 'project')
+      const by = inherent ? ALICE : BOB
+      const sess = inherent ? await home(inherent) : await session(BOB, `pair chat ${++n}`)
+      const title = `PAIR ${strong} over ${weak}`
+      const id = await artifact('document', inherent ? ALICE : BOB, sess, title, { n: 2 })
+      for (const a of [strong, weak]) {
+        if (a === 'owner' || a === 'project') continue
+        if (CHAT_ROLE[a]) await share({ kind: 'chat', mode: 'live', sessionId: sess, by, role: CHAT_ROLE[a] })
+        else if (ART_ROLE[a]) await share({ kind: 'artifact', mode: 'live', sessionId: sess, artifactKind: 'document', artifactId: id, by, role: ART_ROLE[a] })
+        else if (a === 'versions') await shareVersions(await share({ kind: 'artifact', mode: 'snapshot', sessionId: sess, artifactKind: 'document', artifactId: id, by, snapshot: { v: 2, versions: 'ref' } }), 'document', id, [1])
+        else await share({ kind: 'artifact', mode: 'snapshot', sessionId: sess, artifactKind: 'document', artifactId: id, by })
+      }
+      made.push({ id, strong, weak, title })
+    }
+  }
+  assert.equal(made.length, 38, '45 pairs, minus owner+project (one chat) and the 6 live grants on a project chat (refused by the database); the pure table test covers all 45')
+  const listed = (await walk(ALICE, 50, { kind: 'document', q: 'PAIR ' })).map((k) => k.split(':')[1])
+  const items = []
+  let cursor
+  do {
+    const page = await all(ALICE, { kind: 'document', q: 'PAIR ', limit: '50', ...(cursor ? { cursor } : {}) })
+    items.push(...page.items)
+    cursor = page.nextCursor
+  } while (cursor)
+  assert.equal(items.length, made.length, 'one item per artifact, whatever the number of routes')
+  assert.equal(listed.length, made.length)
+  for (const m of made) {
+    const item = items.find((x) => x.id === m.id)
+    assert.ok(item, m.title)
+    assert.equal(item.access, m.strong, `${m.title}: got ${item.access}`)
+  }
+  // the role a card shows follows the winner too
+  assert.equal(items.find((x) => x.id === made.find((m) => m.strong === 'manage' && m.weak === 'chat_live_edit').id).share.myRole, 'manage')
 })

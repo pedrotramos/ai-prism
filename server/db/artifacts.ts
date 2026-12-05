@@ -136,15 +136,20 @@ export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<Art
 //   rank  access            route
 //   50    owner             her own artifact of a personal chat
 //   40    project           any artifact of a project chat she belongs to now
-//   36/35 chat_live_manage / chat_live_edit   a chat shared with her live (rank 3 / 2)
-//   34/33 manage / edit     an artifact shared with her live (rank 3 / 2)
-//   22    chat_live_view    a chat shared with her live (view)
+//   36/35 manage / edit     an artifact shared with her live (rank 3 / 2): an ARTIFACT-level grant outranks any CHAT-level one
+//   34/33/32 chat_live_manage / chat_live_edit / chat_live_view   a chat shared with her live
 //   21    all_versions      an artifact shared with her live (view): every version, future ones included
 //   11    versions          a `versions` share: ONLY the sealed versions it lists (never the head: she cannot read it)
 //   10    legacy_snapshot   a frozen copy (a content snapshot made before versions)
+// ACCESS_RANK below is the ONE table: the SQL takes its numbers from it (rankOf), and a table test holds every pair of accesses to a defined winner.
 // Superseded rows (a legacy duplicate the backfill linked to its newest copy) are hidden only from a caller who can reach that successor (delta m); a temporary chat is never
 // listed. A received item has no chat of hers to open: its `share` is the way in (a second statement finds the token for the rows of the PAGE only).
-const ACCESS_RANK: Record<string, number> = { owner: 50, project: 40, chat_live_manage: 36, chat_live_edit: 35, manage: 34, edit: 33, chat_live_view: 22, all_versions: 21, versions: 11, legacy_snapshot: 10 }
+export const ACCESS_RANK: Readonly<Record<ArtifactAccess, number>> = Object.freeze({
+  owner: 50, project: 40, manage: 36, edit: 35, chat_live_manage: 34, chat_live_edit: 33, chat_live_view: 32, all_versions: 21, versions: 11, legacy_snapshot: 10,
+})
+const rankOf = (a: ArtifactAccess): number => ACCESS_RANK[a]
+/** The access that wins when one artifact is reached by both: the higher rank (the ranks are all distinct). */
+export const strongerAccess = (a: ArtifactAccess, b: ArtifactAccess): ArtifactAccess => (ACCESS_RANK[a] >= ACCESS_RANK[b] ? a : b)
 const VERSIONED = new Set<ArtifactKind>(['deck', 'spreadsheet', 'document'])
 /** The share (kind, mode) that explains a received access: where "open" goes. */
 const SHARE_OF: Record<string, { kind: 'chat' | 'artifact'; mode: 'live' | 'snapshot' }> = {
@@ -193,26 +198,26 @@ async function listAllTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 
               ${phase} AS phase, NULL::int[] AS shared_nos, ${session}::bigint AS session_id, ${project}::bigint AS project_id, ${owner}::text AS chat_owner`
     // owner / project
     branches.push(
-      `${cols(`CASE WHEN s.project_id IS NULL THEN 50 ELSE 40 END`, `CASE WHEN s.project_id IS NULL THEN 'owner' ELSE 'project' END`, 'a.session_id', 's.project_id', 's.user_email')}
+      `${cols(`CASE WHEN s.project_id IS NULL THEN ${rankOf('owner')} ELSE ${rankOf('project')} END`, `CASE WHEN s.project_id IS NULL THEN 'owner' ELSE 'project' END`, 'a.session_id', 's.project_id', 's.user_email')}
          FROM ${k.table} a JOIN chat_sessions s ON s.id = a.session_id
         WHERE NOT s.ephemeral AND ((a.user_email = ${me} AND s.user_email = ${me} AND s.project_id IS NULL) OR (s.project_id IS NOT NULL AND s.project_id = ANY (${acc('projects')})))${like(k.title)}${live}`
     )
     // a chat shared with her live (the chat row is not hers to read: no join)
     branches.push(
-      `${cols(`CASE WHEN a.session_id = ANY (${acc('s3')}) THEN 36 WHEN a.session_id = ANY (${acc('s2')}) THEN 35 ELSE 22 END`, `CASE WHEN a.session_id = ANY (${acc('s3')}) THEN 'chat_live_manage' WHEN a.session_id = ANY (${acc('s2')}) THEN 'chat_live_edit' ELSE 'chat_live_view' END`, 'a.session_id', 'NULL', 'NULL')}
+      `${cols(`CASE WHEN a.session_id = ANY (${acc('s3')}) THEN ${rankOf('chat_live_manage')} WHEN a.session_id = ANY (${acc('s2')}) THEN ${rankOf('chat_live_edit')} ELSE ${rankOf('chat_live_view')} END`, `CASE WHEN a.session_id = ANY (${acc('s3')}) THEN 'chat_live_manage' WHEN a.session_id = ANY (${acc('s2')}) THEN 'chat_live_edit' ELSE 'chat_live_view' END`, 'a.session_id', 'NULL', 'NULL')}
          FROM ${k.table} a WHERE a.session_id = ANY (${acc('s1')})${like(k.title)}${live}`
     )
     // the artifact itself shared with her live
     const edit = kind === 'image' ? null : { m: acc(`${kind}_3`), e: acc(`${kind}_2`) }
     branches.push(
-      `${cols(edit ? `CASE WHEN a.id = ANY (${edit.m}) THEN 34 WHEN a.id = ANY (${edit.e}) THEN 33 ELSE 21 END` : '21', edit ? `CASE WHEN a.id = ANY (${edit.m}) THEN 'manage' WHEN a.id = ANY (${edit.e}) THEN 'edit' ELSE 'all_versions' END` : `'all_versions'`, 'a.session_id', 'NULL', 'NULL')}
+      `${cols(edit ? `CASE WHEN a.id = ANY (${edit.m}) THEN ${rankOf('manage')} WHEN a.id = ANY (${edit.e}) THEN ${rankOf('edit')} ELSE ${rankOf('all_versions')} END` : `${rankOf('all_versions')}`, edit ? `CASE WHEN a.id = ANY (${edit.m}) THEN 'manage' WHEN a.id = ANY (${edit.e}) THEN 'edit' ELSE 'all_versions' END` : `'all_versions'`, 'a.session_id', 'NULL', 'NULL')}
          FROM ${k.table} a WHERE a.id = ANY (${acc(`${kind}_1`)})${like(k.title)}${live}`
     )
     if (versioned) {
       // a `versions` share: the sealed versions it lists, never the head (the caller cannot read it: aipv_share_read is the policy that lets these rows out)
       branches.push(
         `SELECT * FROM (SELECT v.artifact_kind AS kind, v.artifact_id AS id, (array_agg(v.title ORDER BY v.version_no DESC))[1] AS title, max(v.created_at) AS at, NULL::text AS updated_by,
-                11 AS rank, 'versions'::text AS access, max(v.version_no)::int AS version_no, count(*)::int AS version_count, 'idle'::text AS phase, array_agg(v.version_no ORDER BY v.version_no) AS shared_nos,
+                ${rankOf('versions')} AS rank, 'versions'::text AS access, max(v.version_no)::int AS version_no, count(*)::int AS version_count, 'idle'::text AS phase, array_agg(v.version_no ORDER BY v.version_no) AS shared_nos,
                 NULL::bigint AS session_id, NULL::bigint AS project_id, NULL::text AS chat_owner
            FROM artifact_versions v WHERE v.artifact_kind = '${kind}' AND v.id = ANY (${acc('vids')}) AND v.sealed_at IS NOT NULL GROUP BY v.artifact_kind, v.artifact_id) vv
           WHERE true${like('vv.title')}`
@@ -220,7 +225,7 @@ async function listAllTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 
     }
     // a frozen copy made before versions (a manifest v2 is a `versions` share, above)
     branches.push(
-      `SELECT s.artifact_kind AS kind, s.artifact_id AS id, s.title AS title, s.created_at AS at, NULL::text AS updated_by, 10 AS rank, 'legacy_snapshot'::text AS access, 1 AS version_no, 1 AS version_count,
+      `SELECT s.artifact_kind AS kind, s.artifact_id AS id, s.title AS title, s.created_at AS at, NULL::text AS updated_by, ${rankOf('legacy_snapshot')} AS rank, 'legacy_snapshot'::text AS access, 1 AS version_no, 1 AS version_count,
               'idle'::text AS phase, NULL::int[] AS shared_nos, NULL::bigint AS session_id, NULL::bigint AS project_id, NULL::text AS chat_owner
          FROM shares s WHERE s.kind = 'artifact' AND s.mode = 'snapshot' AND s.artifact_kind = '${kind}' AND s.id = ANY (${acc('sids')}) AND s.snapshot ->> 'v' IS DISTINCT FROM '2'${like('s.title')}`
     )
@@ -281,7 +286,6 @@ async function listAllTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 
     nextCursor: more && last ? encodeArtifactCursor({ ts: String(last.ts), kind: last.kind as ArtifactKind, id: String(last.id) }) : null,
   }
 }
-void ACCESS_RANK
 
 const ID_RE = /^[0-9]{1,18}$/
 const ROLE_BY_RANK = ['view', 'view', 'edit', 'manage'] as const
