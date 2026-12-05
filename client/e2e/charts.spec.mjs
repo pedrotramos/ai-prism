@@ -78,6 +78,8 @@ test('every non-map type is drawn by ECharts with a text alternative and no var(
       await b.scrollIntoViewIfNeeded()
       if (t === 'kpi') await expect(b.locator('[data-kpi-tile] [data-kpi-value]')).toHaveText('1,250,000')
       else await expect(surface(b), `${t} ${theme}`).toBeVisible({ timeout: 20_000 })
+      // one text alternative per chart: ECharts' own role and label never stay nested inside it
+      await expect(b.locator('[role="img"]'), t).toHaveCount(1)
       await expect(b.locator('[role="img"]').first(), t).toHaveAttribute('aria-label', /.{20,}/)
       const svg = await b.locator('svg').first().evaluate((e) => e.outerHTML)
       expect(svg.includes('var('), `${t} ${theme}: var( in the SVG`).toBe(false)

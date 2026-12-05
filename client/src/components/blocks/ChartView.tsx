@@ -14,6 +14,7 @@ import { useChartStrings } from './chartStrings.ts'
 import EChartSurface from './EChartSurface.tsx'
 import type { SurfaceHandle } from './EChartSurface.tsx'
 import KpiTile from './KpiTile.tsx'
+import { sizeRef } from './sizeRef.ts'
 import ChartSkeleton from './ChartSkeleton.tsx'
 
 export interface ChartViewHandle {
@@ -68,7 +69,7 @@ export default function ChartView({ spec, frameRef, handleRef, onError }: Props)
   const theme = useChartTheme(frameRef)
   const reducedMotion = useMedia('(prefers-reduced-motion: reduce)')
   const decal = useMedia('(prefers-contrast: more)')
-  const wrap = useRef<HTMLDivElement>(null)
+  const wrap = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(640)
   const surface = useRef<SurfaceHandle | null>(null)
 
@@ -121,7 +122,7 @@ export default function ChartView({ spec, frameRef, handleRef, onError }: Props)
   }, [theme, ready, option, onErr])
 
   return (
-    <div ref={wrap} className="w-full" style={{ minHeight: spec.type === 'kpi' ? undefined : height }}>
+    <div ref={(n) => (sizeRef(spec.type === 'kpi' ? {} : { 'min-height': `${height}px` })(n), (wrap.current = n))} className="w-full">
       {!option && !theme ? null : !option ? (
         <ChartSkeleton height={height} />
       ) : spec.type === 'kpi' ? (
