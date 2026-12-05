@@ -25,7 +25,7 @@ import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
 import { NEUTRAL_RUN_ERRORS } from '../scheduler/run.ts'
 import type { ClaimedRun, RunOutcome } from '../scheduler/run.ts'
 
-/** pg advisory lock key of the claim (retention uses 0x41505232 and 0x41505233, migrations 0x41505231) */
+/** pg advisory lock key of the claim (retention uses 0x41505232, 0x41505233 and 0x41505235 for the share sweep, migrations 0x41505231) */
 export const AGENT_SCHEDULER_LOCK_KEY = 0x41505234 // "APR4"
 /** consecutive transient failures that disable a schedule (design §1.8) */
 export const DEFAULT_FAILURE_THRESHOLD = 3
