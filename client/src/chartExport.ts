@@ -1,5 +1,9 @@
-// Rasterizes a live Recharts <svg> into a downloadable PNG. Recharts sets
-// colors via CSS custom properties (var(--faint), var(--border), ...) so
+import { chartToCsv } from '../../shared/chart/describe.ts'
+import type { ChartSpec } from '../../shared/chartSpec.js'
+
+// Rasterizes a live chart <svg> into a downloadable PNG. The ECharts surface
+// paints resolved colours (no var()), so it serialises as is; the legacy Recharts
+// path sets colors via CSS custom properties (var(--faint), var(--border), ...) so
 // they follow the app's theme — but those only resolve inside this document.
 // A detached SVG loaded into an <img> from a blob URL has no access to this
 // page's :root variables, so every var(...) is inlined to its current
@@ -52,4 +56,14 @@ export function downloadChartAsPng(containerEl: HTMLElement | null | undefined, 
     }, 'image/png')
   }
   img.src = url
+}
+
+/** Downloads the rows behind a chart as a CSV file (UTF-8 with a BOM, so a spreadsheet reads the accents). */
+export function downloadChartCsv(spec: ChartSpec, filename = 'chart'): void {
+  const blob = new Blob(['\ufeff', chartToCsv(spec)], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${filename.replace(/[^\w\-]+/g, '_').slice(0, 80) || 'chart'}.csv`
+  a.click()
+  URL.revokeObjectURL(a.href)
 }
