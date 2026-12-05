@@ -20,10 +20,10 @@
 // (every request) never matches those policies (server/settingsAudit.test.js,
 // AC-S1).
 //
-// One sweep at a time, across every app instance: pg_try_advisory_xact_lock
+// One sweep at a time, across every app instance: the try-variant of the transaction-level advisory lock
 // inside the sweep's transaction. A second trigger while one runs is skipped
 // ('locked'), it never waits; the lock is released by COMMIT/ROLLBACK, so a
-// crashed sweep cannot leave it held (a session-level pg_advisory_lock on a
+// crashed sweep cannot leave it held (a session-level advisory lock on a
 // pooled socket could). Once a day: the run is stamped in app_settings
 // (retention_last_sweep_at) under the same lock, and a run less than
 // SWEEP_MIN_INTERVAL_MS after the stamp is skipped ('recent') unless forced.
@@ -48,13 +48,10 @@ import { deleteImageFile } from './imageStore.ts'
 import { turnLock } from './turnLock.ts'
 import { EPHEMERAL_IDLE_MS } from './db/ephemeral.ts'
 import { logger } from './log.ts'
+import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY } from './lockKeys.ts'
 
-// pg advisory lock key of the sweep (migrations use 0x41505231, "APR1")
-export const RETENTION_LOCK_KEY = 0x41505232 // "APR2"
-// the ephemeral rule's own lock: it runs hourly and independent of the daily stamp
-export const EPHEMERAL_LOCK_KEY = 0x41505233 // "APR3"
-// own key: 0x41505234 ("APR4") belongs to the agent scheduler claim, and a shared key makes the two skip each other
-export const SHARE_SWEEP_LOCK_KEY = 0x41505235 // "APR5"
+// The advisory-lock keys of the three sweeps live in server/lockKeys.ts (APR2, APR3, APR5), re-exported here.
+export { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY }
 export const SWEEP_MIN_INTERVAL_MS = 23 * 60 * 60 * 1000
 export const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000
 export const SCHEDULER_FIRST_DELAY_MS = 5 * 60 * 1000

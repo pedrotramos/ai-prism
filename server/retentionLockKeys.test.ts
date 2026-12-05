@@ -87,7 +87,7 @@ test('hash-derived locks: documented names, distinct namespaces, same strings as
 
 type Src = { where: string; text: string }
 
-/** Whole-line comments (// and /* ... */ blocks that open a line) are not code. A trailing comment is still scanned. */
+// Whole-line comments (a line that starts with a double slash, or a block comment that opens a line) are not code. A trailing comment is still scanned.
 function code(text: string): string {
   let inBlock = false
   return text
@@ -155,8 +155,7 @@ function sourceFiles(dir: string): Src[] {
 
 test('no file in server/ takes an advisory lock with a key that is not imported from lockKeys.ts', () => {
   const files = sourceFiles(SERVER)
-  const callers = files.filter((f) => ANY_LOCK_CALL.test(code(f.text)) || (ANY_LOCK_CALL.lastIndex = 0))
-  ANY_LOCK_CALL.lastIndex = 0
+  const callers = files.filter((f) => [...code(f.text).matchAll(ANY_LOCK_CALL)].length > 0)
   assert.ok(callers.length >= 4, `the guard saw only ${callers.length} files that take a lock; the pattern drifted`)
   assert.deepEqual(lockCallViolations(files), [])
 })
