@@ -150,6 +150,12 @@ test('unmatched labels are not in geo.rows and are counted', () => {
   assert.equal(g.rows.length, 9)
 })
 
+test('distinct labels that resolve to one region keep the first label value without summing', () => {
+  const rows = [...ufRows, { uf: 'São Paulo', receita: 5000, pedidos: 1 }]
+  const g = chartCandidatesFromRows('g', rows).find((x: Json) => x.geo).geo
+  assert.deepEqual(g.rows.find((r: Json) => r[0] === 'BR-SP'), ['BR-SP', 1000 + 24 * 37])
+})
+
 test('a column under 80% geographic gets no descriptor', () => {
   const rows = [...ufRows.slice(0, 3), ...['Foo', 'Bar', 'Baz', 'Qux'].map((uf, i) => ({ uf, receita: i + 1, pedidos: 1 }))]
   assert.ok(chartCandidates(rows).every((x: Json) => !x.geo))
