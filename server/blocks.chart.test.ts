@@ -1,91 +1,306 @@
-// Chart blocks for the W2-9 analysis kinds: Mode 1 (ref to a deterministic
-// candidate) and Mode 2 (inline series) must both work for pivot, heatmap,
-// scatter and histogram; the native spreadsheet charts accept the kinds the
-// .xlsx injection can draw.
+// Chart blocks on the server path (design-charts.md §R.5, CH3): the model's chart reaches the renderer unchanged.
+//   Mode 1 (a ref to a type-neutral candidate) and Mode 2 (inline data), each as a v2 fence or a v1 fence, go through validateChartSpec; the
+//   type and the format are kept as given; a fatal spec is stored as a table of its data; the same data in the same type is dropped, the same
+//   data in another type is kept and counted. Candidates carry no chart form (server/analysis.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { extractPrismBlocks, buildBlocksInstruction, sanitizeSpreadsheet } from './blocks.ts'
+import { extractPrismBlocks, sanitizeSpreadsheet } from './blocks.ts'
+import { validateChartSpec } from '../shared/chartSpecValidate.ts'
+import { CHART_TYPES } from '../shared/chartSpec.ts'
 
 // `any`: loosely-typed fixtures, the tests assert shapes at runtime.
 type Json = any
 
 const fence = (obj: Json) => '```prism-block\n' + JSON.stringify(obj) + '\n```'
-const one = (obj: Json, cands: Json[] = []) => extractPrismBlocks(`Antes\n${fence(obj)}\nDepois`, cands).blocks
+const run = (obj: Json, cands: Json[] = []) => extractPrismBlocks(`Antes\n${fence(obj)}\nDepois`, cands)
+const one = (obj: Json, cands: Json[] = []) => run(obj, cands).blocks
+const v2 = (spec: Json, extra: Json = {}) => ({ type: 'chart', v: 2, spec, ...extra })
 
-const PIVOT_SERIES = [
+const SALES = { name: 'receita', data: [{ label: 'Sul', value: 10 }, { label: 'Norte', value: 4 }, { label: 'Leste', value: 7 }] }
+const MATRIX = [
   { name: 'Loja', data: [{ label: 'Sul', value: 10 }, { label: 'Norte', value: 4 }] },
   { name: 'Online', data: [{ label: 'Sul', value: 7 }, { label: 'Norte', value: null }] },
 ]
-const CANDIDATES: Json[] = [
-  { id: 'candidate_1', chartType: 'pivot', title: 'Receita por região e canal', rowLabel: 'regiao', colLabel: 'canal', valueLabel: 'receita', series: PIVOT_SERIES },
-  { id: 'candidate_2', chartType: 'heatmap', title: 'Mapa de calor', rowLabel: 'regiao', colLabel: 'canal', valueLabel: 'receita', series: PIVOT_SERIES },
-  { id: 'candidate_3', chartType: 'scatter', title: 'Pedidos vs Receita', xLabel: 'receita', yLabel: 'pedidos', series: [{ name: 'Sul', data: [{ label: '', x: 1, y: 2 }] }] },
-  { id: 'candidate_4', chartType: 'histogram', title: 'Distribuição de receita', series: [{ name: 'receita', data: [{ label: '0–10', value: 3 }] }] },
+const CANDS: Json[] = [
+  { id: 'candidate_1', title: 'Receita por região', data: { series: [SALES] }, descriptors: { shape: 'series', rows: 3, series: 1, labels: 'categorical', signs: 'positive' } },
+  { id: 'candidate_2', title: 'Receita por região e canal', rowLabel: 'regiao', colLabel: 'canal', valueLabel: 'receita', data: { series: MATRIX }, descriptors: { shape: 'matrix', rows: 2, series: 2, labels: 'categorical', signs: 'positive' } },
+  { id: 'candidate_3', title: 'Pedidos vs Receita', xLabel: 'receita', yLabel: 'pedidos', data: { points: [{ x: 1, y: 2, group: 'Sul' }, { x: 3, y: 5, group: 'Norte' }] }, descriptors: { shape: 'points', rows: 2 } },
 ]
 
-test('Mode 1: a ref to each new kind resolves with its series and axis metadata', () => {
-  for (const cand of CANDIDATES) {
-    const [b] = one({ type: 'chart', ref: cand.id, caption: 'ok' }, CANDIDATES)
+// ---- Mode 1: a ref to a candidate ------------------------------------------------------------------------------------------------------------
+
+test('Mode 1 (v2): the model chooses the type and the format; the data comes from the candidate; nothing is substituted', () => {
+  for (const type of ['bar', 'line', 'area', 'pie', 'donut', 'waterfall', 'funnel']) {
+    const [b] = one(v2({ type, data: { ref: 'candidate_1' }, format: { title: 'Sul lidera', sort: { by: 'value', order: 'desc' } } }), CANDS)
     assert.equal(b.type, 'chart')
-    assert.equal(b.chartType, cand.chartType)
-    assert.equal(b.title, cand.title)
-    assert.deepEqual(b.series, cand.series)
-    assert.equal(b.caption, 'ok')
-    for (const k of ['xLabel', 'yLabel', 'rowLabel', 'colLabel', 'valueLabel']) assert.equal(b[k], cand[k], `${cand.chartType}.${k}`)
+    assert.equal(b.v, 2)
+    assert.equal(b.spec.type, type, 'the type is the one the model gave')
+    assert.deepEqual(b.spec.data, { series: [SALES] })
+    assert.equal(b.spec.format.title, 'Sul lidera')
+    assert.deepEqual(b.spec.format.sort, { by: 'value', order: 'desc' })
+    assert.ok(!('fatal' in b))
   }
 })
 
-test('Mode 2: inline pivot and heatmap keep missing cells as null and align rows', () => {
-  for (const chartType of ['pivot', 'heatmap']) {
-    const [b] = one({ type: 'chart', chartType, title: 'T', rowLabel: 'Região', colLabel: 'Canal', series: PIVOT_SERIES })
-    assert.equal(b.chartType, chartType)
-    assert.deepEqual(b.series, PIVOT_SERIES)
-    assert.equal(b.rowLabel, 'Região')
-    assert.equal(b.colLabel, 'Canal')
+test('Mode 1 (v2): a "poor" form is rendered as chosen (D39: no runtime override)', () => {
+  const [b] = one(v2({ type: 'pie', data: { ref: 'candidate_1' } }), CANDS) // 3 categories, fine; the server never moves it to a bar
+  assert.equal(b.spec.type, 'pie')
+  const [sc] = one(v2({ type: 'scatter', data: { ref: 'candidate_3' } }), CANDS)
+  assert.equal(sc.spec.type, 'scatter')
+  assert.deepEqual(sc.spec.data.points.map((p: Json) => p.group), ['Sul', 'Norte'])
+})
+
+test('Mode 1 (v1 shape): a bare ref has no type, so the data shape names the least surprising default; the candidate title and axis names carry over', () => {
+  const [bar] = one({ type: 'chart', ref: 'candidate_1', caption: 'ok' }, CANDS)
+  assert.equal(bar.v, 2)
+  assert.equal(bar.spec.type, 'bar')
+  assert.equal(bar.spec.format.title, 'Receita por região')
+  assert.equal(bar.spec.format.caption, 'ok')
+  const [m] = one({ type: 'chart', ref: 'candidate_2' }, CANDS)
+  assert.equal(m.spec.type, 'heatmap')
+  assert.equal(m.spec.format.valueLabel, 'receita')
+  assert.equal(m.spec.format.axes.x.title, 'canal')
+  assert.equal(m.spec.format.axes.y.title, 'regiao')
+  const [s] = one({ type: 'chart', ref: 'candidate_3' }, CANDS)
+  assert.equal(s.spec.type, 'scatter')
+  assert.equal(s.spec.format.axes.x.title, 'receita')
+  assert.equal(s.spec.format.axes.y.title, 'pedidos')
+})
+
+test('Mode 1 (v1 shape) honors a chartType the model wrote next to the ref, and the chartRef alias still resolves', () => {
+  const [b] = one({ type: 'chart', chartRef: 'candidate_1', chartType: 'line', title: 'Minha' }, CANDS)
+  assert.equal(b.spec.type, 'line')
+  assert.equal(b.spec.format.title, 'Minha')
+})
+
+test('Mode 1: a ref that names no candidate is dropped, never a table of nothing', () => {
+  assert.deepEqual(one(v2({ type: 'bar', data: { ref: 'candidate_9' } }), CANDS), [])
+  assert.deepEqual(one({ type: 'chart', ref: 'nope' }, CANDS), [])
+})
+
+test('Mode 1: a candidate stored by an older turn (chartType + series, no `data`) still resolves', () => {
+  const legacy = [{ id: 'candidate_1', chartType: 'line', title: 'Antigo', series: [SALES] }, { id: 'candidate_2', chartType: 'scatter', title: 'Dispersão', xLabel: 'x', yLabel: 'y', series: [{ name: 'Sul', data: [{ label: '', x: 1, y: 2 }] }] }]
+  const [a] = one({ type: 'chart', ref: 'candidate_1' }, legacy)
+  assert.equal(a.spec.type, 'line', 'the old chartType is the hint for a bare ref')
+  assert.deepEqual(a.spec.data.series, [SALES])
+  const [b] = one(v2({ type: 'scatter', data: { ref: 'candidate_2' } }), legacy)
+  assert.deepEqual(b.spec.data.points, [{ x: 1, y: 2, group: 'Sul' }])
+})
+
+// ---- Mode 2: inline data ---------------------------------------------------------------------------------------------------------------------
+
+test('Mode 2 (v2): every non-map type is kept as given, with its format', () => {
+  const cases: Array<[string, Json]> = [
+    ['bar', { series: [SALES] }],
+    ['combo', { series: [SALES, { name: 'pedidos', data: [{ label: 'Sul', value: 1 }, { label: 'Norte', value: 2 }, { label: 'Leste', value: 3 }] }] }],
+    ['waterfall', { series: [{ name: 'Δ', data: [{ label: 'Início', value: 100 }, { label: 'Vendas', value: 30 }, { label: 'Custos', value: -20 }, { label: 'Fim', value: 110 }] }] }],
+    ['scatter', { points: [{ x: 1, y: 2 }, { x: 2, y: 3 }] }],
+    ['histogram', { distributions: [{ name: 'receita', values: [1, 2, 2, 3, 3, 3, 4, 9] }] }],
+    ['treemap', { items: [{ label: 'A', value: 3 }, { label: 'B', value: 1 }] }],
+    ['sankey', { nodes: [{ id: 'a' }, { id: 'b' }], links: [{ from: 'a', to: 'b', value: 3 }] }],
+    ['kpi', { kpi: { value: 12, label: 'Receita', previous: 10 } }],
+    ['bullet', { bullets: [{ label: 'Meta', value: 8, target: 10 }] }],
+  ]
+  for (const [type, data] of cases) {
+    const [b] = one(v2({ type, data, format: { title: `T ${type}` } }))
+    assert.equal(b.spec.type, type, type)
+    assert.equal(b.spec.format.title, `T ${type}`)
+    assert.equal(b.v, 2)
   }
 })
 
-test('Mode 2: inline scatter takes {x,y} points and axis labels', () => {
-  const [b] = one({
-    type: 'chart',
-    chartType: 'scatter',
-    title: 'Preço vs volume',
-    xLabel: 'Preço',
-    yLabel: 'Volume',
-    series: [{ name: 'Produtos', data: [{ label: 'A', x: 10, y: 3 }, { x: 'bad', y: 1 }, { x: 12, y: 5 }] }],
-  })
-  assert.equal(b.chartType, 'scatter')
-  assert.deepEqual(b.series, [{ name: 'Produtos', data: [{ label: 'A', x: 10, y: 3 }, { label: '', x: 12, y: 5 }] }])
-  assert.equal(b.xLabel, 'Preço')
-  assert.equal(b.yLabel, 'Volume')
+test('Mode 2 (v2): format controls reach the spec: highlight, labels, an annotation, a y2 axis', () => {
+  const format = {
+    title: 'Sul lidera',
+    highlight: { points: [{ label: 'Sul' }] },
+    labels: { show: 'highlighted' },
+    annotations: [{ kind: 'note', at: { label: 'Norte' }, text: 'queda' }],
+    axes: { y: { title: 'R$' } },
+  }
+  const [b] = one(v2({ type: 'bar', data: { series: [SALES] }, format }))
+  assert.deepEqual(b.spec.format.highlight, { points: [{ label: 'Sul' }] })
+  assert.equal(b.spec.format.labels.show, 'highlighted')
+  assert.equal(b.spec.format.annotations.length, 1)
 })
 
-test('Mode 2: inline histogram from raw values is binned on the server', () => {
-  const [b] = one({ type: 'chart', chartType: 'histogram', title: 'Idades', series: [{ name: 'Idade', values: [21, 22, 25, 30, 31, 33, 40, 41, 45, 60] }] })
-  assert.equal(b.chartType, 'histogram')
-  assert.equal(b.series.length, 1)
-  assert.equal(b.series[0].data.reduce((a: Json, d: Json) => a + d.value, 0), 10)
-  const [pre] = one({ type: 'chart', chartType: 'histogram', series: [{ name: 'Idade', data: [{ label: '20–30', value: 4 }] }] })
-  assert.deepEqual(pre.series, [{ name: 'Idade', data: [{ label: '20–30', value: 4 }] }])
+test('Mode 2 (v1): the old fence upgrades to a v2 block of the same type and keeps its metadata, forever', () => {
+  const [line] = one({ type: 'chart', chartType: 'line', title: 'Receita', caption: 'mensal', series: [SALES] })
+  assert.equal(line.v, 2)
+  assert.equal(line.spec.type, 'line')
+  assert.equal(line.spec.format.title, 'Receita')
+  assert.equal(line.spec.format.caption, 'mensal')
+  assert.deepEqual(line.spec.data.series, [SALES])
+  const [pivot] = one({ type: 'chart', chartType: 'pivot', rowLabel: 'Região', colLabel: 'Canal', series: MATRIX })
+  assert.equal(pivot.spec.type, 'heatmap')
+  assert.equal(pivot.spec.format.view, 'pivot')
+  assert.deepEqual(pivot.spec.data.series, MATRIX, 'a missing cell stays null and the rows stay aligned')
+  const [sc] = one({ type: 'chart', chartType: 'scatter', xLabel: 'Preço', yLabel: 'Volume', series: [{ name: 'Produtos', data: [{ label: 'A', x: 10, y: 3 }, { x: 'bad', y: 1 }, { x: 12, y: 5 }] }] })
+  assert.equal(sc.spec.type, 'scatter')
+  assert.deepEqual(sc.spec.data.points, [{ x: 10, y: 3, group: 'Produtos', label: 'A' }, { x: 12, y: 5, group: 'Produtos' }])
+  assert.equal(sc.spec.format.axes.x.title, 'Preço')
 })
 
-test('the original kinds are unchanged and unknown kinds (map) are dropped', () => {
-  const [bar] = one({ type: 'chart', chartType: 'bar', series: [{ name: 'R', data: [{ label: 'A', value: '3' }] }] })
-  assert.deepEqual(bar.series, [{ name: 'R', data: [{ label: 'A', value: 3 }] }])
-  assert.equal(bar.xLabel, undefined)
-  const labels = one({ type: 'chart', chartType: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }] })
-  assert.deepEqual(labels[0].series, [{ name: 'S', data: [{ label: 'a', value: 1 }, { label: 'b', value: 2 }] }])
-  assert.deepEqual(one({ type: 'chart', chartType: 'map', series: [{ name: 'R', data: [{ label: 'SP', value: 1 }] }] }), [])
-  assert.deepEqual(one({ type: 'chart', ref: 'candidate_99' }, CANDIDATES), [])
+test('Mode 2 (v1): a histogram given raw values keeps them for the server to bin (the model never computes bins)', () => {
+  const values = [1, 2, 2, 3, 3, 3, 4, 4, 5, 9, 9, 10]
+  const [h] = one({ type: 'chart', chartType: 'histogram', series: [{ name: 'receita', values }] })
+  assert.equal(h.spec.type, 'histogram')
+  assert.deepEqual(h.spec.data.distributions, [{ name: 'receita', values }])
 })
 
-test('the chart policy teaches the four new chartTypes and their shapes', () => {
-  const text = buildBlocksInstruction([], null, { deck: false, spreadsheet: false })
-  for (const k of ['pivot', 'heatmap', 'scatter', 'histogram']) assert.ok(text.includes(`"${k}"`), k)
-  assert.match(text, /\{"x":/)
-  assert.ok(!/mapa geográfico|"map"/.test(text) || /sem mapas|não há mapa/i.test(text))
-  const withCands = buildBlocksInstruction(CANDIDATES, null, { deck: false, spreadsheet: false })
-  assert.match(withCands, /candidate_3 \(scatter\)/)
+test('Mode 2 (v1): drift shapes the old normalizer repaired still resolve (labels + values arrays)', () => {
+  const [b] = one({ type: 'chart', chartType: 'bar', series: [{ name: 'x', values: [1, 2], labels: ['a', 'b'] }] })
+  assert.deepEqual(b.spec.data.series, [{ name: 'x', data: [{ label: 'a', value: 1 }, { label: 'b', value: 2 }] }])
+})
+
+test('an unknown v1 chartType (a map) is dropped as before; garbage is dropped', () => {
+  assert.deepEqual(one({ type: 'chart', chartType: 'map', series: [SALES] }), [])
+  assert.deepEqual(one({ type: 'chart' }), [])
+  assert.deepEqual(one({ type: 'chart', chartType: 'bar', series: 'x' }), [])
+})
+
+// ---- fatal: a table of the data, with the footnote -------------------------------------------------------------------------------------------
+
+test('fatal (a pie of two series): the block keeps the data so the shell shows a table with the footnote; the type is never swapped', () => {
+  const [b] = one(v2({ type: 'pie', data: { series: [SALES, { ...SALES, name: 'outra' }] }, format: { title: 'Duas séries' } }))
+  assert.equal(b.type, 'chart')
+  assert.equal(b.v, 2)
+  assert.equal(b.fatal, true)
+  assert.equal(validateChartSpec(b.spec, { locale: 'pt' }).fatal, true, 'the client reads it as not drawable')
+  assert.deepEqual(b.spec.data.series.map((s: Json) => s.name), ['receita', 'outra'])
+  assert.equal(b.spec.data.series[0].data.length, 3)
+  assert.equal(b.spec.format.title, 'Duas séries')
+})
+
+test('fatal: an unknown type with data, a negative pie and a cyclic sankey each become a table; none leaks a model string as a type', () => {
+  const bad: Json[] = [
+    v2({ type: 'radar', data: { series: [SALES] } }),
+    v2({ type: 'pie', data: { series: [{ name: 'x', data: [{ label: 'a', value: -1 }, { label: 'b', value: 2 }] }] } }),
+    v2({ type: 'sankey', data: { nodes: [{ id: 'a' }, { id: 'b' }], links: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'a', value: 1 }] } }),
+  ]
+  for (const raw of bad) {
+    const [b] = one(raw)
+    assert.ok(b, JSON.stringify(raw).slice(0, 60))
+    assert.equal(b.fatal, true)
+    assert.equal(validateChartSpec(b.spec, { locale: 'pt' }).fatal, true)
+    assert.ok(!(CHART_TYPES as readonly string[]).includes(b.spec.type), 'the stored fallback is never a drawable type')
+  }
+})
+
+test('fatal with no table to show (no series, no ref) is dropped, like a malformed fence', () => {
+  assert.deepEqual(one(v2({ type: 'radar', data: {} })), [])
+  assert.deepEqual(one(v2({ type: 'bar' })), [])
+})
+
+test('the fallback table is bounded: a huge fatal spec stores at most a few dozen cells per series', () => {
+  const big = { name: 'x', data: Array.from({ length: 5000 }, (_, i) => ({ label: `l${i}`, value: i })) }
+  const [b] = one(v2({ type: 'radar', data: { series: Array.from({ length: 30 }, () => big) } }))
+  assert.ok(b.spec.data.series.length <= 12)
+  assert.ok(b.spec.data.series.every((s: Json) => s.data.length <= 60))
+})
+
+// ---- repaired parts and issues ---------------------------------------------------------------------------------------------------------------
+
+test('a repaired part is removed and the rest renders; the report carries codes and paths, never a label or a value', () => {
+  const secret = 'ROTULO-SECRETO-123'
+  const r = run(v2({ type: 'bar', data: { series: [{ name: 'x', data: [{ label: secret, value: 1 }, { label: 'b', value: 2 }] }] }, format: { highlight: { points: [{ label: 'inexistente-xyz' }] } } }))
+  const [b] = r.blocks as Json[]
+  assert.equal(b.spec.type, 'bar')
+  assert.equal(b.spec.format.highlight, undefined, 'the reference to an unknown label is removed')
+  assert.equal(r.chartReport.length, 1)
+  const rep = r.chartReport[0]
+  assert.equal(rep.type, 'bar')
+  assert.equal(rep.mode, 2)
+  assert.equal(rep.fatal, false)
+  assert.ok(rep.issues.some((i: Json) => i.code === 'unknown_label_ref'))
+  assert.ok(!JSON.stringify(rep).includes(secret) && !JSON.stringify(rep).includes('inexistente-xyz'))
+  assert.deepEqual(rep.features, ['highlight'])
+})
+
+test('the report says mode 1 for a ref and lists the format features the model used', () => {
+  const r = run(v2({ type: 'line', data: { ref: 'candidate_1' }, format: { annotations: [{ kind: 'line', axis: 'y', value: 'mean' }], labels: { show: 'last' } } }), CANDS)
+  assert.equal(r.chartReport[0].mode, 1)
+  assert.deepEqual([...r.chartReport[0].features].sort(), ['annotations', 'labels'])
+})
+
+// ---- dedupe ----------------------------------------------------------------------------------------------------------------------------------
+
+test('the same data in the same type is dropped and counted; a different title does not make it a different chart', () => {
+  const text = [
+    fence(v2({ type: 'bar', data: { ref: 'candidate_1' }, format: { title: 'A' } })),
+    fence(v2({ type: 'bar', data: { series: [SALES] }, format: { title: 'B' } })),
+  ].join('\n\n')
+  const r = extractPrismBlocks(text, CANDS)
+  assert.equal(r.blocks.length, 1)
+  assert.equal(r.droppedDuplicateCharts, 1)
+  assert.equal(r.chartSameDataForms, 0)
+  assert.equal(r.droppedBlocks, 0, 'a duplicate is not a block cap overflow')
+  assert.ok(!r.content.includes('{{block:1}}'))
+})
+
+test('the same data in ANOTHER type is kept (the model may show two forms on purpose) and counted as same-data forms', () => {
+  const text = [fence(v2({ type: 'bar', data: { ref: 'candidate_1' } })), fence(v2({ type: 'pie', data: { ref: 'candidate_1' } }))].join('\n\n')
+  const r = extractPrismBlocks(text, CANDS)
+  assert.deepEqual(r.blocks.map((b: Json) => b.spec.type), ['bar', 'pie'])
+  assert.equal(r.droppedDuplicateCharts, 0)
+  assert.equal(r.chartSameDataForms, 1)
+})
+
+test('different data in the same type is two charts; a v1 fence and a v2 fence of the same chart are the same chart', () => {
+  const other = { name: 'receita', data: [{ label: 'Sul', value: 99 }] }
+  const text = [
+    fence(v2({ type: 'bar', data: { series: [SALES] } })),
+    fence(v2({ type: 'bar', data: { series: [other] } })),
+    fence({ type: 'chart', chartType: 'bar', series: [SALES] }),
+  ].join('\n\n')
+  const r = extractPrismBlocks(text)
+  assert.equal(r.blocks.length, 2)
+  assert.equal(r.droppedDuplicateCharts, 1)
+})
+
+test('a fatal table is never deduped against a chart, and two identical fatal tables collapse to one', () => {
+  const bad = v2({ type: 'radar', data: { series: [SALES] } })
+  const r = extractPrismBlocks([fence(bad), fence(bad)].join('\n\n'))
+  assert.equal(r.blocks.length, 1)
+})
+
+// ---- maps: the geo carry-over from C4 --------------------------------------------------------------------------------------------------------
+
+const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']
+const GEO_CAND = {
+  id: 'candidate_1',
+  title: 'Receita por UF',
+  data: { series: [{ name: 'receita', data: UFS.map((uf, i) => ({ label: uf, value: 100 + i })) }] },
+  descriptors: { shape: 'series', rows: 27, series: 1, labels: 'categorical', signs: 'positive' },
+  geo: { kind: 'regions', layer: 'br-uf', file: 'br-uf.0123456789.json', column: 'uf', matched: 27, total: 27, rows: UFS.map((uf, i) => [`BR-${uf}`, 100 + i]) },
+}
+
+test('map types survive the server path: a choropleth ref takes the candidate geo rows, the validator checks them against the key index', () => {
+  const [b] = one(v2({ type: 'choropleth', data: { ref: 'candidate_1' }, format: { title: 'Mapa' } }), [GEO_CAND])
+  assert.equal(b.spec.type, 'choropleth')
+  assert.equal(b.spec.data.geo.length, 27)
+  assert.deepEqual(b.spec.data.geo[0], ['BR-AC', 100])
+  assert.ok(!b.fatal)
+})
+
+test('a map chosen over data that is not geographic is fatal (geo_unmatched): a table, never a blank map', () => {
+  const [b] = one(v2({ type: 'choropleth', data: { geo: [['Narnia', 1], ['Mordor', 2], ['Gondor', 3]] } }))
+  assert.equal(b.fatal, true)
+})
+
+test('a points candidate feeds a pointmap by ref', () => {
+  const c = { id: 'candidate_1', title: 'Pontos', data: { points: [{ x: -46.63, y: -23.55 }] }, descriptors: { shape: 'points', rows: 1 }, geo: { kind: 'points', latColumn: 'lat', lngColumn: 'lng', total: 1, rows: [[-23.55, -46.63, 10, 'São Paulo']] } }
+  const [b] = one(v2({ type: 'pointmap', data: { ref: 'candidate_1' } }), [c])
+  assert.equal(b.spec.type, 'pointmap')
+  assert.deepEqual(b.spec.data.geo, [[-23.55, -46.63, 10, 'São Paulo']])
+})
+
+// ---- the rest of the block kinds is unchanged ------------------------------------------------------------------------------------------------
+
+test('other block kinds go through untouched', () => {
+  const [t] = one({ type: 'table', columns: ['a'], rows: [['1']] })
+  assert.equal(t.type, 'table')
+  const [i] = one({ type: 'insight', title: 'T', body: 'B' })
+  assert.equal(i.type, 'insight')
 })
 
 const ssSpec = (kind: Json) => ({
@@ -93,9 +308,7 @@ const ssSpec = (kind: Json) => ({
   sheets: [
     {
       name: 'Dados',
-      blocks: [
-        { kind: 'table', columns: [{ header: 'Preço' }, { header: 'Volume' }, { header: 'Margem' }], rows: [[1, 2, 3], [4, 5, 6]] },
-      ],
+      blocks: [{ kind: 'table', columns: [{ header: 'Preço' }, { header: 'Volume' }, { header: 'Margem' }], rows: [[1, 2, 3], [4, 5, 6]] }],
       charts: [{ kind, title: 'G', tableBlock: 0, categoryColumn: 0, valueColumns: [1, 2] }],
     },
   ],

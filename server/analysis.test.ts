@@ -23,16 +23,24 @@ const ROWS = CSV.toString('utf8')
     return { regiao, canal, mes: Number(mes), receita: Number(receita), pedidos: Number(pedidos), desconto_pct: Number(desconto_pct) }
   })
 
-const byKind = (cands: Json, kind: Json) => cands.filter((c: Json) => c.chartType === kind)
+const byShape = (cands: Json, shape: Json) => cands.filter((c: Json) => c.descriptors?.shape === shape)
+const seriesOf = (c: Json) => c.data.series
 
-test('emits pivot, heatmap, scatter and histogram candidates after the original ones', () => {
+// Type-neutral candidates (design-charts §R.5, D39): a dataset plus descriptors, never a chart form. The model picks the type.
+test('candidates carry no chart form: no chartType, no pie twin, one matrix instead of a pivot plus a heatmap', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
-  for (const kind of ['pivot', 'heatmap', 'scatter', 'histogram']) assert.ok(byKind(c, kind).length >= 1, `${kind} candidate`)
-  // the original candidates keep their positions (and so their ids)
-  const firstNew = c.findIndex((x) => ['pivot', 'heatmap', 'scatter', 'histogram'].includes(x.chartType))
-  assert.equal(firstNew, 15, 'the 15 original candidates come first')
-  assert.ok(c.slice(0, 15).every((x) => ['bar', 'pie', 'line'].includes(x.chartType)))
-  assert.ok(c.every((x) => !['map', 'geo', 'choropleth'].includes(x.chartType)), 'no geodata kind')
+  assert.ok(c.length > 0)
+  for (const x of c) {
+    assert.equal('chartType' in x, false, `${x.id} carries no chartType`)
+    assert.ok(x.data && (x.data.series || x.data.points), `${x.id} carries ChartData`)
+    assert.ok(x.descriptors?.shape, `${x.id} carries a shape descriptor`)
+  }
+  const titles = c.map((x: Json) => x.title)
+  assert.ok(!titles.some((t: string) => /^Distribuição de .* por /.test(t)), 'the pie twin is gone')
+  assert.ok(!titles.some((t: string) => /^Mapa de calor/.test(t)), 'the heatmap twin of the pivot is gone')
+  assert.equal(byShape(c, 'matrix').length, 2, 'one matrix per dimension pair (was a pivot and a heatmap each)')
+  for (const shape of ['series', 'matrix', 'bins', 'points']) assert.ok(byShape(c, shape).length >= 1, `${shape} candidate`)
+  assert.ok(c.every((x: Json) => !['map', 'geo', 'choropleth'].includes(x.chartType)), 'no geodata kind')
 })
 
 test('ids are sequential candidate_N and the result is identical across runs', () => {
@@ -43,67 +51,79 @@ test('ids are sequential candidate_N and the result is identical across runs', (
   assert.equal(new Set(a.map((c) => c.id)).size, a.length)
 })
 
-test('pivot: one series per column key, cells are the real sums of the rows', () => {
+test('matrix: one series per column key, cells are the real sums of the rows', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
-  const pivot = byKind(c, 'pivot')[0]
-  assert.equal(pivot.rowLabel, 'regiao')
-  assert.equal(pivot.colLabel, 'canal')
-  assert.equal(pivot.valueLabel, 'receita')
-  assert.deepEqual(pivot.series.map((s: Json) => s.name).sort(), ['Loja', 'Online', 'Parceiro'])
-  const labels = pivot.series[0].data.map((d: Json) => d.label)
-  for (const s of pivot.series) assert.deepEqual(s.data.map((d: Json) => d.label), labels, 'rows aligned across columns')
+  const m = byShape(c, 'matrix')[0]
+  assert.equal(m.rowLabel, 'regiao')
+  assert.equal(m.colLabel, 'canal')
+  assert.equal(m.valueLabel, 'receita')
+  assert.deepEqual(seriesOf(m).map((s: Json) => s.name).sort(), ['Loja', 'Online', 'Parceiro'])
+  const labels = seriesOf(m)[0].data.map((d: Json) => d.label)
+  for (const s of seriesOf(m)) assert.deepEqual(s.data.map((d: Json) => d.label), labels, 'rows aligned across columns')
   const expected = ROWS.filter((r) => r.regiao === 'Sul' && r.canal === 'Online').reduce((a, r) => a + r.receita, 0)
-  const cell = pivot.series.find((s: Json) => s.name === 'Online').data.find((d: Json) => d.label === 'Sul').value
+  const cell = seriesOf(m).find((s: Json) => s.name === 'Online').data.find((d: Json) => d.label === 'Sul').value
   assert.equal(cell, Math.round(expected * 100) / 100)
-  const heat = byKind(c, 'heatmap')[0]
-  assert.deepEqual(heat.series, pivot.series, 'the heatmap shades the same matrix')
+  assert.deepEqual(m.descriptors, { shape: 'matrix', rows: 4, series: 3, labels: 'categorical', signs: 'positive' })
 })
 
-test('histogram: every row lands in one bin of the measure', () => {
+test('bins: every row lands in one bin of the measure', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
-  const h = byKind(c, 'histogram')[0]
-  assert.equal(h.series.length, 1)
-  assert.equal(h.series[0].name, 'receita')
-  assert.equal(h.series[0].data.reduce((a: Json, d: Json) => a + d.value, 0), ROWS.length)
-  assert.equal(h.series[0].data.length, Math.ceil(Math.log2(ROWS.length)) + 1)
+  const h = byShape(c, 'bins')[0]
+  assert.equal(seriesOf(h).length, 1)
+  assert.equal(seriesOf(h)[0].name, 'receita')
+  assert.equal(seriesOf(h)[0].data.reduce((a: Json, d: Json) => a + d.value, 0), ROWS.length)
+  assert.equal(seriesOf(h)[0].data.length, Math.ceil(Math.log2(ROWS.length)) + 1)
 })
 
-test('scatter: x/y points from two measures, grouped by the first dimension', () => {
+test('points: x/y points from two measures, grouped by the first dimension', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
-  const s = byKind(c, 'scatter')[0]
+  const s = byShape(c, 'points')[0]
   assert.equal(s.xLabel, 'receita')
   assert.equal(s.yLabel, 'pedidos')
-  assert.deepEqual(s.series.map((x: Json) => x.name).sort(), ['Nordeste', 'Norte', 'Sudeste', 'Sul'])
-  const points = s.series.flatMap((x: Json) => x.data)
-  assert.equal(points.length, ROWS.length)
+  assert.deepEqual([...new Set(s.data.points.map((p: Json) => p.group))].sort(), ['Nordeste', 'Norte', 'Sudeste', 'Sul'])
+  assert.equal(s.data.points.length, ROWS.length)
   const first = ROWS[0]!
-  assert.ok(s.series.find((x: Json) => x.name === first.regiao).data.some((p: Json) => p.x === first.receita && p.y === first.pedidos))
+  assert.ok(s.data.points.some((p: Json) => p.group === first.regiao && p.x === first.receita && p.y === first.pedidos))
 })
 
-test('chartCandidatesFromRows (Genie path) builds the same new kinds with local ids', () => {
+test('descriptors say what the labels are (temporal, ordinal, categorical) and the signs of the values, as facts', () => {
+  const rows = [['2024-01', 5], ['2024-02', -3], ['2024-03', 8], ['2024-04', 1]].map(([mes, v]) => ({ mes, receita: v }))
+  const t = chartCandidatesFromRows('x', rows).find((x: Json) => x.descriptors.shape === 'series')
+  assert.equal(t.descriptors.labels, 'temporal')
+  assert.equal(t.descriptors.signs, 'mixed')
+  assert.equal(t.descriptors.rows, 4)
+  const q = chartCandidatesFromRows('x', [['Baixo', 1], ['Médio', 2], ['Alto', 3]].map(([nivel, v]) => ({ nivel, receita: v }))).find((x: Json) => x.descriptors.shape === 'series')
+  assert.equal(q.descriptors.labels, 'ordinal')
+  assert.equal(q.descriptors.signs, 'positive')
+})
+
+test('chartCandidatesFromRows (Genie path) builds the same shapes with local ids', () => {
   const c = chartCandidatesFromRows('Genie One', ROWS)
-  for (const kind of ['pivot', 'heatmap', 'scatter', 'histogram']) assert.ok(byKind(c, kind).length >= 1, kind)
+  for (const shape of ['series', 'matrix', 'bins', 'points']) assert.ok(byShape(c, shape).length >= 1, shape)
   c.forEach((x, i) => assert.equal(x.id, `c${i + 1}`))
 })
 
-test('no new kind from data that cannot support it', () => {
-  // one dimension, one measure, 3 rows: no pivot (needs 2 dims), no scatter
-  // (needs 2 measures), no histogram (needs >= 10 values)
+test('no new shape from data that cannot support it; one dimension and one measure give ONE dataset, not a bar and a pie', () => {
   const c = chartCandidatesFromRows('x', [
     { regiao: 'Sul', receita: 1 },
     { regiao: 'Norte', receita: 2 },
     { regiao: 'Sul', receita: 3 },
   ])
-  assert.deepEqual(c.map((x) => x.chartType), ['bar', 'pie'])
+  assert.deepEqual(c.map((x) => x.descriptors.shape), ['series'])
 })
 
-test('describeCandidates summarizes the new kinds without dumping every point', () => {
+test('describeCandidates prints descriptors and never a chart form or the raw points', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
   const text = describeCandidates(c)
-  const scatterLine = text.split('\n').find((l: Json) => l.includes('(scatter)'))
-  assert.match(scatterLine, /72 pontos/)
-  const pivotLine = text.split('\n').find((l: Json) => l.includes('(pivot)'))
-  assert.match(pivotLine, /4 linhas × 3 colunas/)
+  const lines = text.split('\n')
+  assert.equal(lines.length, c.length)
+  assert.ok(!/\((bar|pie|line|area|pivot|heatmap|scatter|histogram)\)/.test(text), 'no chart type in parentheses')
+  const pointsLine = lines.find((l: Json) => l.includes('72 pontos'))
+  assert.ok(pointsLine, 'the point count is a descriptor')
+  assert.match(lines.find((l: Json) => l.includes('4 linhas × 3 colunas')) ?? '', /4 linhas × 3 colunas/)
+  assert.match(lines[0]!, /^- candidate_1: "Receita por Região" — /)
+  assert.match(lines[0]!, /4 categorias/)
+  assert.match(lines[0]!, /valores positivos/)
   assert.ok(text.length < 6000)
 })
 
@@ -112,12 +132,12 @@ test('describeCandidates summarizes the new kinds without dumping every point', 
 const UF_SIGLAS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']
 const ufRows = UF_SIGLAS.map((uf, i) => ({ uf, receita: 1000 + i * 37, pedidos: 10 + i }))
 
-test('a Genie-style UF table yields a candidate with a geo descriptor; its chartType stays the model-neutral bar', () => {
+test('a Genie-style UF table yields a candidate with a geo descriptor and no chart form', () => {
   const c = chartCandidatesFromRows('genie', ufRows)
   const withGeo = c.filter((x: Json) => x.geo)
   assert.ok(withGeo.length >= 1, 'a candidate carries geo')
   const g = withGeo[0].geo
-  assert.equal(withGeo[0].chartType, 'bar')
+  assert.equal('chartType' in withGeo[0], false)
   assert.equal(g.kind, 'regions')
   assert.equal(g.layer, 'br-uf')
   assert.equal(g.matched, 27)
@@ -125,12 +145,12 @@ test('a Genie-style UF table yields a candidate with a geo descriptor; its chart
   assert.match(g.file, /^br-uf\.[0-9a-f]{10}\.json$/)
   assert.equal(g.rows.length, 27)
   assert.deepEqual(g.rows.find((r: Json) => r[0] === 'BR-SP'), ['BR-SP', 1000 + 24 * 37])
-  assert.ok(c.every((x: Json) => x.chartType !== 'choropleth' && x.chartType !== 'pointmap'), 'the model picks the type, not the server')
+  assert.ok(c.every((x: Json) => !('chartType' in x)), 'the model picks the type, not the server')
 })
 
 test('the 27 UFs are a dimension although they exceed the 20-category cap; the bar series keeps the bar limit (30)', () => {
   const bar = chartCandidatesFromRows('genie', ufRows).find((x: Json) => x.geo)
-  assert.equal(bar.series[0].data.length, 27)
+  assert.equal(bar.data.series[0].data.length, 27)
 })
 
 test('UF names and country names match too; a region name like Sudeste does not', () => {
