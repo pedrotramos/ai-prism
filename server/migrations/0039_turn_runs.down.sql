@@ -3,3 +3,4 @@
 -- the process that runs it, if it survives). Idempotent.
 DROP TABLE IF EXISTS ai_prism.turn_events;
 DROP TABLE IF EXISTS ai_prism.turn_runs;
+DROP FUNCTION IF EXISTS ai_prism.aitr_runs_guard();

@@ -18,6 +18,7 @@ import {
   readTurnEventsTx,
   recoverExpiredTx,
   requestCancelTx,
+  TurnSeqError,
 } from './turnRuns.ts'
 
 const env = process.env
@@ -127,7 +128,7 @@ const start = (d: Dep, email: string, sessionId: string, extra: Record<string, u
   asApp(d, email, (c) => createTurnRunTx(c, email, { sessionId, route: 'chat', runAs: 'user', instanceId: 'inst-1', leaseMs: 60_000, now: T0, ...extra }))
 const ev = (n: number, from = 1) => ({ seqFrom: from, seqTo: from + n - 1, events: Array.from({ length: n }, (_, i) => ({ type: 'token', text: `t${from + i}` })) })
 
-test('0039 up twice changes nothing; two policies in the InitPlan form, ENABLE + FORCE on both tables; down round-trips', { skip: SKIP }, async () => {
+test('0039 up twice changes nothing; the two owner policies in the InitPlan form (plus the two recover policies), ENABLE + FORCE on both tables; down round-trips', { skip: SKIP }, async () => {
   const d = await deployment()
   const sql = (n: string) => fs.readFileSync(new URL(`../migrations/${n}`, import.meta.url), 'utf8')
   const state = async (c: pg.Client) =>
@@ -143,8 +144,10 @@ test('0039 up twice changes nothing; two policies in the InitPlan form, ENABLE +
     assert.deepEqual(first.map((r) => [r.relname, r.polname, r.rls, r.forced]), [
       ['turn_events', 'aitr_events_owner', true, true],
       ['turn_runs', 'aitr_runs_owner', true, true],
+      ['turn_runs', 'aitr_runs_recover', true, true],
+      ['turn_runs', 'aitr_runs_recover_read', true, true],
     ])
-    for (const r of first) {
+    for (const r of first.filter((x) => x.polname.endsWith('_owner'))) {
       assert.match(r.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'::text, true\), ''::text\)/i, `${r.polname}: the owner test is an InitPlan (SELECT ...)`)
       assert.match(r.w, /SELECT NULLIF\(current_setting/i)
       assert.match(r.w, /chat_sessions|turn_runs/, `${r.polname}: WITH CHECK also names the parent row`)
@@ -333,4 +336,60 @@ test('appendTurnEvents rejects a seq range that does not match the event count',
     asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', { seqFrom: 1, seqTo: 2, events: [{ type: 'token' }] }, 60_000, at(1))),
     /seq|event count/i
   )
+})
+
+test('shared chat: the recovery of a member run exposes no events and never touches a live run or an identity column', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const projectId = (await admin(`INSERT INTO ai_prism.projects (name, created_by) VALUES ('turn-run-b-${stamp}', '${ANA}') RETURNING id`, d.db)).rows[0].id as string
+  await admin(`INSERT INTO ai_prism.project_members (project_id, kind, principal, role, added_by) VALUES (${projectId}, 'user', '${BIA}', 'view', '${ANA}')`, d.db)
+  const s = (await asApp(d, ANA, (c) => c.query(`INSERT INTO chat_sessions (user_email, title, model, project_id) VALUES ($1, 'shared', 'm', $2) RETURNING id`, [ANA, projectId]))).rows[0].id as string
+  const { runId } = (await start(d, BIA, s, { now: T0 })) as { runId: string }
+  await asApp(d, BIA, (c) => appendTurnEventsTx(c, BIA, runId, 'inst-1', ev(2), 60_000, at(1)))
+  const raw = (email: string, sql: string, params: unknown[] = []) => asApp(d, email, async (c) => (await c.query(sql, params)).rows)
+  // live (lease until T0+60s): the chat owner neither sees nor touches the row
+  assert.equal(await asApp(d, ANA, (c) => start2(c, ANA, s, at(30_000))), 'busy', "a live member run still holds the chat")
+  assert.deepEqual(await raw(ANA, `SELECT id FROM turn_runs WHERE id = $1`, [runId]), [], 'a live run is invisible to the chat owner')
+  // the events are never visible to the chat owner, live or expired
+  assert.deepEqual(await raw(ANA, `SELECT 1 FROM turn_events WHERE run_id = $1`, [runId]), [])
+  // lapsed: the next creator recovers it (same transaction) and the member's events stay invisible
+  const mine = await asApp(d, ANA, (c) => start2(c, ANA, s, at(62_000)))
+  assert.ok(typeof mine === 'object', 'the chat owner can start once the member lease lapsed')
+  const after = await as(d.db, SUPERUSER, (c) => c.query(`SELECT status, error_code, finished_at IS NOT NULL AS fin FROM ai_prism.turn_runs WHERE id = $1`, [runId]))
+  assert.deepEqual(after.rows[0], { status: 'interrupted', error_code: 'turn_interrupted', fin: true })
+  assert.equal((await asApp(d, BIA, (c) => readTurnEventsTx(c, BIA, runId, 0)))?.events.length, 2, "the member's events are intact and hers")
+  assert.deepEqual(await raw(ANA, `SELECT 1 FROM turn_events WHERE run_id = $1`, [runId]), [])
+  // the recover policy cannot hand a lapsed run to another owner, nor edit anything but the end of it
+  assert.equal(await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, (mine as { runId: string }).runId, 'inst-x', { status: 'cancelled', errorCode: null, messageId: null, now: at(62_500) })), true)
+  const r2 = ((await asApp(d, BIA, (c) => start2(c, BIA, s, at(63_000)))) as { runId: string }).runId
+  await assert.rejects(
+    asApp(d, ANA, async (c) => {
+      await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at(200_000).toISOString()])
+      await c.query(`UPDATE turn_runs SET owner_email = $2, status = 'interrupted', error_code = 'turn_interrupted', finished_at = now() WHERE id = $1`, [r2, ANA])
+    }),
+    /immutable|row-level security/i,
+    'the owner cannot be rewritten'
+  )
+})
+
+function start2(c: pg.Client, email: string, sessionId: string, now: Date) {
+  return createTurnRunTx(c, email, { sessionId, route: 'chat', runAs: 'user', instanceId: 'inst-x', leaseMs: 60_000, now })
+}
+
+test('appendTurnEvents refuses a batch that does not start at last_seq + 1 (typed error), stores nothing, and tolerates the retry of the last batch', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const { runId } = (await start(d, ANA, s)) as { runId: string }
+  const append = (batch: ReturnType<typeof ev>) => asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', batch, 60_000, at(1)))
+  const seqCode = (code: string) => (e: unknown) => e instanceof TurnSeqError && e.code === code
+  await assert.rejects(append(ev(1, 2)), seqCode('turn_seq_gap'), 'the first batch must start at 1')
+  await append(ev(3))
+  await assert.rejects(append(ev(2, 5)), seqCode('turn_seq_gap'), 'a hole (4 missing)')
+  await assert.rejects(append(ev(2, 3)), seqCode('turn_seq_gap'), 'an overlap with what is stored')
+  await assert.rejects(append({ seqFrom: 4, seqTo: 6, events: [{ type: 'token' }] }), seqCode('turn_seq_invalid'), 'range and event count disagree')
+  await assert.rejects(append({ seqFrom: 4, seqTo: 4, events: [] }), seqCode('turn_seq_invalid'), 'no events')
+  assert.deepEqual(await append(ev(3)), { cancelRequested: false, leaseHeld: true }, 'a retry of the batch just stored is not an error')
+  const r = await asApp(d, ANA, (c) => readTurnEventsTx(c, ANA, runId, 0))
+  assert.deepEqual(r?.events.map((e) => e.seq), [1, 2, 3])
+  assert.equal(r?.lastSeq, 3, 'nothing advanced the cursor past the events that exist')
+  assert.deepEqual(await append(ev(2, 4)), { cancelRequested: false, leaseHeld: true }, 'the next contiguous batch is accepted')
 })

@@ -37,6 +37,16 @@ export const TURN_FINAL_STATUSES: readonly TurnFinalStatus[] = Object.freeze(['s
 /** The code a run gets when its lease lapses (recoverExpired). */
 export const TURN_INTERRUPTED_CODE = 'turn_interrupted'
 
+/** A batch the run cannot take: `turn_seq_invalid` (range and event count disagree) or `turn_seq_gap` (it does not start at last_seq + 1). Never stored. */
+export class TurnSeqError extends Error {
+  readonly code: 'turn_seq_invalid' | 'turn_seq_gap'
+  constructor(code: 'turn_seq_invalid' | 'turn_seq_gap', message: string) {
+    super(message)
+    this.name = 'TurnSeqError'
+    this.code = code
+  }
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v)
 
@@ -72,6 +82,27 @@ export function recoverExpired(ownerEmail: Ident, token: Ident, scope: { session
   return withTx(ownerEmail, token, (c) => recoverExpiredTx(c, String(ownerEmail), scope)) as Promise<number>
 }
 
+/**
+ * Recovery for the next creator of a run in a chat: moves EVERY expired `running` run of the chat to `interrupted`, whoever owns it. A project member's
+ * run on a shared chat is invisible to the chat owner (turn_runs_owner), so the owner-scoped recoverExpired cannot clear it and the unique index would
+ * answer `busy` for good. Row-level security decides which rows this can touch (migration 0039, aitr_runs_recover: an expired running run of a chat the
+ * caller sees); no events are read. The expiry clock is the database's, or the transaction-local app.turn_now when a test injects `now`.
+ */
+async function recoverChatLeasesTx(c: DbClient, sessionId: SessionId, now: Now): Promise<number> {
+  const at = nowParam(now)
+  if (at) await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at])
+  try {
+    const r = await c.query(
+      `UPDATE turn_runs SET status = 'interrupted', error_code = '${TURN_INTERRUPTED_CODE}', finished_at = COALESCE($2::timestamptz, now())
+        WHERE session_id = $1::bigint AND status = 'running' AND lease_expires_at < COALESCE($2::timestamptz, now())`,
+      [sessionId, at]
+    )
+    return r.rowCount ?? 0
+  } finally {
+    if (at) await c.query(`SELECT set_config('app.turn_now', '', true)`)
+  }
+}
+
 // ---- createTurnRun ---------------------------------------------------------------------------------------------------
 
 export interface CreateTurnRunInput {
@@ -85,14 +116,14 @@ export interface CreateTurnRunInput {
 }
 
 /**
- * Opens a run for the chat. An expired lease of the chat is recovered FIRST, in the same transaction, so a crashed run never blocks the next turn.
+ * Opens a run for the chat. An expired lease of the chat, the caller's or another member's, is recovered FIRST, in the same transaction, so a crashed run never blocks the next turn.
  * 'busy' = the partial unique index (one running run per chat) rejected the insert: a live run holds the chat (in this or another process).
  * The caller must be able to see the chat (the policy's WITH CHECK), otherwise the insert is refused by row-level security.
  */
 export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy'> {
   if (!TURN_ROUTES.includes(i.route)) throw new RangeError(`unknown route ${String(i.route)}`)
   const secs = leaseSecs(i.leaseMs)
-  await recoverExpiredTx(c, ownerEmail, { sessionId: i.sessionId, now: i.now })
+  await recoverChatLeasesTx(c, i.sessionId, i.now) // the caller's own expired run and any other member's, in this transaction
   const r = await c.query(
     `INSERT INTO turn_runs (owner_email, session_id, route, run_as, instance_id, started_at, lease_expires_at)
      VALUES ($1, $2::bigint, $3, $4, $5, COALESCE($6::timestamptz, now()), COALESCE($6::timestamptz, now()) + make_interval(secs => $7::double precision))
@@ -112,7 +143,9 @@ export function createTurnRun(ownerEmail: Ident, token: Ident, i: CreateTurnRunI
  * Stores one batch of events (seq_from..seq_to) AND renews the lease, in one transaction. Answers what the runner must know after every flush:
  * `leaseHeld` false = this instance no longer holds a running run (recovered, cancelled elsewhere, the chat was deleted): nothing was stored and
  * the runner must stop without committing; `cancelRequested` = a stop was asked (requestCancel) and the runner should abort.
- * A retried batch (same seqFrom) is stored once. The events of a batch are numbered seqFrom, seqFrom+1, ... in order.
+ * The stream has no holes: the batch must hold exactly seqTo - seqFrom + 1 events and start at last_seq + 1, otherwise a TurnSeqError is thrown and
+ * nothing changes (a replay cursor can then never skip an event). A RETRY of the batch just stored (same seqFrom and seqTo, e.g. the ack was lost)
+ * stores nothing again and only renews the lease.
  */
 export async function appendTurnEventsTx(
   c: DbClient,
@@ -124,21 +157,43 @@ export async function appendTurnEventsTx(
   now?: Now
 ): Promise<{ cancelRequested: boolean; leaseHeld: boolean }> {
   if (!Number.isInteger(batch?.seqFrom) || !Number.isInteger(batch?.seqTo) || batch.seqFrom < 1 || batch.seqTo < batch.seqFrom) {
-    throw new RangeError('invalid seq range: need integers 1 <= seqFrom <= seqTo')
+    throw new TurnSeqError('turn_seq_invalid', 'invalid seq range: need integers 1 <= seqFrom <= seqTo')
   }
   if (!Array.isArray(batch.events)) throw new TypeError('events must be an array')
+  if (batch.events.length !== batch.seqTo - batch.seqFrom + 1) {
+    throw new TurnSeqError('turn_seq_invalid', `seq range ${batch.seqFrom}..${batch.seqTo} does not match the event count ${batch.events.length}`)
+  }
   const secs = leaseSecs(leaseMs)
   if (!isUuid(runId)) return { cancelRequested: false, leaseHeld: false }
+  const at = nowParam(now)
   const u = await c.query(
-    `UPDATE turn_runs SET last_seq = GREATEST(last_seq, $4::int), lease_expires_at = COALESCE($5::timestamptz, now()) + make_interval(secs => $6::double precision)
-      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'
+    `UPDATE turn_runs SET last_seq = $4::int, lease_expires_at = COALESCE($5::timestamptz, now()) + make_interval(secs => $6::double precision)
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running' AND last_seq = $4::int - $7::int
       RETURNING cancel_requested_at IS NOT NULL AS cancel_requested`,
-    [runId, ownerEmail, instanceId, batch.seqTo, nowParam(now), secs]
+    [runId, ownerEmail, instanceId, batch.seqTo, at, secs, batch.events.length]
   )
-  if (!u.rows.length) return { cancelRequested: false, leaseHeld: false }
+  if (!u.rows.length) {
+    // not the contiguous next batch: no longer ours (leaseHeld false), a retry of the batch just stored, or a gap / overlap (refused)
+    const held = await c.query(
+      `SELECT r.last_seq, cancel_requested_at IS NOT NULL AS cancel_requested,
+              (SELECT e.seq_to FROM turn_events e WHERE e.run_id = r.id AND e.seq_from = $4::int) AS stored_to
+         FROM turn_runs r WHERE r.id = $1::uuid AND r.owner_email = $2 AND r.instance_id = $3 AND r.status = 'running'`,
+      [runId, ownerEmail, instanceId, batch.seqFrom]
+    )
+    const row = held.rows[0]
+    if (!row) return { cancelRequested: false, leaseHeld: false }
+    if (row.stored_to !== null && Number(row.stored_to) === batch.seqTo) {
+      await c.query(
+        `UPDATE turn_runs SET lease_expires_at = COALESCE($4::timestamptz, now()) + make_interval(secs => $5::double precision)
+          WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'`,
+        [runId, ownerEmail, instanceId, at, secs]
+      )
+      return { cancelRequested: row.cancel_requested === true, leaseHeld: true }
+    }
+    throw new TurnSeqError('turn_seq_gap', `batch ${batch.seqFrom}..${batch.seqTo} does not start at last_seq + 1 (last_seq is ${Number(row.last_seq)})`)
+  }
   await c.query(
-    `INSERT INTO turn_events (run_id, owner_email, seq_from, seq_to, events) VALUES ($1::uuid, $2, $3, $4, $5::jsonb)
-     ON CONFLICT (run_id, seq_from) DO NOTHING`,
+    `INSERT INTO turn_events (run_id, owner_email, seq_from, seq_to, events) VALUES ($1::uuid, $2, $3, $4, $5::jsonb)`,
     [runId, ownerEmail, batch.seqFrom, batch.seqTo, JSON.stringify(batch.events)]
   )
   return { cancelRequested: u.rows[0].cancel_requested === true, leaseHeld: true }

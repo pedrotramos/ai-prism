@@ -9,10 +9,22 @@
 --              reads `seq > N` in order. owner_email is denormalized so the policy needs no join. Deleted with its run (ON DELETE CASCADE) and,
 --              later, by the hourly retention sweep once the run ended more than an hour ago.
 --
--- RLS: ENABLE + FORCE on both, one owner policy each (prefix aitr_, so 0003's `aip\_%` drop loop never touches them), in the InitPlan form
+-- RLS: ENABLE + FORCE on both, one owner policy each (plus the two recover policies on turn_runs, see SHARED CHATS below) (prefix aitr_, so 0003's `aip\_%` drop loop never touches them), in the InitPlan form
 --   owner_email = (SELECT NULLIF(current_setting('app.user_email', true), ''))
 -- (the identity is read once per statement, not once per row). WITH CHECK also requires the parent row: a run only on a chat the caller can see,
 -- an events row only under a run of the same owner. No admin policy: the admin view is metadata only (usage_ledger), never turn content.
+--
+-- SHARED CHATS (QA r1): RLS lets a project member who can see a project chat own a run on it, and the chat owner cannot see that run. If the member's
+-- process dies, the run stays `running` until its lease lapses and the unique index would answer `busy` to everyone else in the chat for good. So two more
+-- policies (no SECURITY DEFINER function: FORCE RLS binds the table owner too, and a definer function could not check that the caller sees the chat):
+--   aitr_runs_recover_read  FOR SELECT  an EXPIRED `running` run of a chat the caller can see (the chat_sessions subquery runs under the caller's own RLS),
+--                                       or one already ended by that recovery (`interrupted` / turn_interrupted): Postgres also checks the NEW row of an
+--                                       UPDATE against the SELECT policies, so the result of the recovery has to be readable by it
+--   aitr_runs_recover       FOR UPDATE  an expired `running` run of such a chat; the new row must be `interrupted` / turn_interrupted with finished_at set
+-- Only run METADATA of a dead run (id, owner, route, times, status) becomes visible to the people who see the chat. turn_events keeps the owner-only policy, so the member's events stay
+-- invisible to the chat owner, and a live run is never visible or touchable. "Expired" is the database clock, or the transaction-local app.turn_now
+-- (set by the db module only when a test injects time). A guard trigger refuses any change of id, owner_email, session_id, instance_id, route, run_as and
+-- started_at, so the recover policy cannot hand a run to another owner. createTurnRun calls it in its own transaction, before the insert.
 --
 -- DDL only (after 0003 a migration never touches rows), idempotent (IF NOT EXISTS, drop + create policy). Down: 0039_turn_runs.down.sql.
 
@@ -62,6 +74,40 @@ CREATE POLICY aitr_events_owner ON ai_prism.turn_events FOR ALL
     owner_email = (SELECT NULLIF(current_setting('app.user_email', true), ''))
     AND EXISTS (SELECT 1 FROM ai_prism.turn_runs r WHERE r.id = turn_events.run_id AND r.owner_email = turn_events.owner_email)
   );
+
+DROP POLICY IF EXISTS aitr_runs_recover_read ON ai_prism.turn_runs;
+CREATE POLICY aitr_runs_recover_read ON ai_prism.turn_runs FOR SELECT
+  USING (
+    (
+      (status = 'running' AND lease_expires_at < COALESCE(NULLIF(current_setting('app.turn_now', true), '')::timestamptz, now()))
+      OR (status = 'interrupted' AND error_code = 'turn_interrupted')
+    )
+    AND EXISTS (SELECT 1 FROM ai_prism.chat_sessions s WHERE s.id = turn_runs.session_id)
+  );
+
+DROP POLICY IF EXISTS aitr_runs_recover ON ai_prism.turn_runs;
+CREATE POLICY aitr_runs_recover ON ai_prism.turn_runs FOR UPDATE
+  USING (
+    status = 'running'
+    AND lease_expires_at < COALESCE(NULLIF(current_setting('app.turn_now', true), '')::timestamptz, now())
+    AND EXISTS (SELECT 1 FROM ai_prism.chat_sessions s WHERE s.id = turn_runs.session_id)
+  )
+  WITH CHECK (status = 'interrupted' AND error_code = 'turn_interrupted' AND finished_at IS NOT NULL);
+
+CREATE OR REPLACE FUNCTION ai_prism.aitr_runs_guard() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = ai_prism, pg_temp AS $fn$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.owner_email IS DISTINCT FROM OLD.owner_email OR NEW.session_id IS DISTINCT FROM OLD.session_id
+     OR NEW.instance_id IS DISTINCT FROM OLD.instance_id OR NEW.route IS DISTINCT FROM OLD.route OR NEW.run_as IS DISTINCT FROM OLD.run_as
+     OR NEW.started_at IS DISTINCT FROM OLD.started_at THEN
+    RAISE EXCEPTION 'turn_runs: identity columns are immutable' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION ai_prism.aitr_runs_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS aitr_runs_guard ON ai_prism.turn_runs;
+CREATE TRIGGER aitr_runs_guard BEFORE UPDATE ON ai_prism.turn_runs FOR EACH ROW EXECUTE FUNCTION ai_prism.aitr_runs_guard();
 
 ALTER TABLE ai_prism.turn_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_prism.turn_runs FORCE ROW LEVEL SECURITY;

@@ -301,19 +301,21 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   }
 })
 
-test('0039 turn_runs / turn_events: one owner policy each, in the InitPlan form, FORCE RLS; the app role sees no turn without an identity', { skip: SKIP }, async () => {
+test('0039 turn_runs / turn_events: one owner policy each, in the InitPlan form (plus the two recover policies), FORCE RLS; the app role sees no turn without an identity', { skip: SKIP }, async () => {
   const { sp, db } = await deployment()
   await as(db, sp, async (c) => {
     const r = await c.query(
       `SELECT k.relname, k.relforcerowsecurity AS forced, p.polname, p.polcmd, pg_get_expr(p.polqual, p.polrelid) AS q
          FROM pg_class k JOIN pg_policy p ON p.polrelid = k.oid
-        WHERE k.relnamespace = 'ai_prism'::regnamespace AND k.relname IN ('turn_runs', 'turn_events') ORDER BY k.relname`
+        WHERE k.relnamespace = 'ai_prism'::regnamespace AND k.relname IN ('turn_runs', 'turn_events') ORDER BY k.relname, p.polname`
     )
     assert.deepEqual(r.rows.map((x) => [x.relname, x.polname, x.polcmd, x.forced]), [
       ['turn_events', 'aitr_events_owner', '*', true],
       ['turn_runs', 'aitr_runs_owner', '*', true],
+      ['turn_runs', 'aitr_runs_recover', 'w', true],
+      ['turn_runs', 'aitr_runs_recover_read', 'r', true],
     ])
-    for (const x of r.rows) assert.match(x.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'/, `${x.polname}: the identity is read once per statement (InitPlan)`)
+    for (const x of r.rows.filter((y) => y.polname.endsWith('_owner'))) assert.match(x.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'/, `${x.polname}: the identity is read once per statement (InitPlan)`)
     for (const t of ['turn_runs', 'turn_events']) assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, `${t}: no identity, no rows`)
   })
 })
@@ -443,11 +445,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0036 (artifact versions, versioning-v1): artifact_versions 7 (aipv_parent_read_deck / _spreadsheet / _document, aipv_share_read, and the trigger-only
     // aipv_trigger_insert / _update / _delete) + share_versions 2 (aipsv_read, aipsv_insert) = 9.
     // 0034 (w1-tour): user_tour owner policy = 1 (the term before the last, after 0036's).
-    // 0039 (runner-t1): aitr_runs_owner on turn_runs + aitr_events_owner on turn_events = 2 (the last term of the sum).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 2, 'exactly 186 policies')
+    // 0039 (runner-t1): aitr_runs_owner on turn_runs + aitr_events_owner on turn_events = 2, plus aitr_runs_recover_read / aitr_runs_recover on turn_runs
+    // (the expired run of a chat the caller sees, so a dead member run cannot hold a shared chat busy) = 4 (the last term of the sum).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4, 'exactly 188 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      186,
+      188,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
