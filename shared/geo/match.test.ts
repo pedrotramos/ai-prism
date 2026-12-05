@@ -131,3 +131,10 @@ test('collisions count against the 80%: 4 regions + 1 alias of the first is 80%,
 test('matchGeoRows (the validator context) does not count an alias as a matched region', () => {
   assert.deepEqual(matchGeoRows(index, 'choropleth', [['SP', 1], ['RJ', 2], ['MG', 3], ['BA', 4], ['São Paulo', 5]]), { matched: 4, total: 5 })
 })
+
+test('matchGeoRows reports collisions as unmatched when they put the labels below 80%', () => {
+  assert.deepEqual(
+    matchGeoRows(index, 'choropleth', [['SP', 1], ['RJ', 2], ['MG', 3], ['São Paulo', 4], ['sao paulo', 5]]),
+    { matched: 3, total: 5 },
+  )
+})

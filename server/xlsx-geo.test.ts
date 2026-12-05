@@ -84,3 +84,12 @@ test('xlsx choropleth: an alias of a region already in the table gets no key (fi
   assert.equal(keys.filter((k) => k === 'BR-SP').length, 1)
   assert.equal(ws.getCell(2 + labels.length, 3).value, null, 'the later alias row has an empty key')
 })
+
+test('xlsx choropleth colorScale excludes rows whose geographic key lost a collision', async () => {
+  const labels = [...UF.filter((u) => u !== 'SP').slice(0, 25), 'SP', 'São Paulo']
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load((await renderXlsx(sanitizeSpreadsheet(spec(labels))!)) as unknown as ArrayBuffer)
+  const ws = wb.getWorksheet('Receita')!
+  assert.equal(ws.getCell(29, 3).value, null, 'the later alias row has no geographic key')
+  assert.deepEqual(ws.conditionalFormattings.map((rule) => rule.ref), ['B3:B28'], 'only keyed region values participate in the map scale')
+})
