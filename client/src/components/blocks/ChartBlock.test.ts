@@ -1,8 +1,6 @@
-// ChartBlock keeps the pre-TypeScript failure mode for a series without `data`:
-// rendering throws (the message's block error boundary shows the fallback card)
-// instead of drawing an empty chart. The component is a .tsx that Node cannot
-// import, so the test bundles it with esbuild, together with React and
-// react-dom/server so both share one React instance.
+// The chart block shell, rendered on the server (renderToString) from a bundle made with esbuild: the lazy ECharts surface is not part of the
+// first paint, so these tests pin the shell: the frame, the title, the text alternative, the toolbar, and the table that stands in for anything
+// that cannot be drawn. The component is a .tsx that Node cannot import, so the test bundles it with React and react-dom/server (one React).
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,6 +27,7 @@ before(async () => {
     write: false,
     logLevel: 'silent',
     jsx: 'automatic',
+    splitting: false,
     loader: { '.svg': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl' },
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   })
@@ -42,12 +41,45 @@ after(() => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
-test('a series without data throws while rendering (the error boundary handles it)', () => {
-  const block = { type: 'chart', chartType: 'bar', title: 'Malformed series', series: [{ name: 'series without data' }] }
-  assert.throws(() => mod.renderToString(mod.createElement(mod.ChartBlock, { block })), /map/)
+const render = (block: unknown) => mod.renderToString(mod.createElement(mod.ChartBlock, { block }))
+
+test('a well-formed v1 bar chart renders its title, its text alternative and the toolbar', () => {
+  const html = render({ type: 'chart', chartType: 'bar', title: 'Revenue', series: [{ name: 'Q1', data: [{ label: 'a', value: 1 }] }] })
+  assert.match(html, /Revenue/)
+  assert.match(html, /role="img"[^>]*aria-label="Bar chart: Revenue/)
+  assert.match(html, /data-chart-type="bar"/)
+  assert.match(html, /Export as image \(PNG\)/)
+  assert.match(html, /Download CSV|Export data \(CSV\)/)
 })
 
-test('a well-formed bar chart renders its title', () => {
-  const block = { type: 'chart', chartType: 'bar', title: 'Revenue', series: [{ name: 'Q1', data: [{ label: 'a', value: 1 }] }] }
-  assert.match(mod.renderToString(mod.createElement(mod.ChartBlock, { block })), /Revenue/)
+test('a v2 block renders from its spec: the type of the spec, the title of the format', () => {
+  const spec = { v: 2, type: 'waterfall', data: { series: [{ name: 'Bridge', data: [{ label: 'Start', value: 10 }, { label: 'Up', value: 5 }] }] }, format: { title: 'Revenue bridge' } }
+  const html = render({ type: 'chart', v: 2, chartId: 'c:1:0', spec })
+  assert.match(html, /Revenue bridge/)
+  assert.match(html, /data-chart-type="waterfall"/)
+  assert.match(html, /Waterfall chart/)
+})
+
+test('a series without data is a chart that cannot be drawn: the table and a quiet footnote, never a crash', () => {
+  const html = render({ type: 'chart', chartType: 'bar', title: 'Malformed series', series: [{ name: 'series without data' }] })
+  assert.match(html, /Malformed series/)
+  assert.match(html, /could not be drawn|couldn.t be drawn|cannot be drawn/i)
+})
+
+test('a map type waits for its own renderer: it shows the data as a table', () => {
+  const spec = { v: 2, type: 'choropleth', data: { geo: [['SP', 1]] }, format: { title: 'Map' } }
+  assert.match(render({ type: 'chart', v: 2, spec }), /could not be drawn|couldn.t be drawn|cannot be drawn/i)
+})
+
+test('the type alternates are gone: only the chart and its table are offered', () => {
+  const html = render({ type: 'chart', chartType: 'bar', title: 'R', series: [{ name: 'Q1', data: [{ label: 'a', value: 1 }, { label: 'b', value: 2 }] }] })
+  const tabs = [...html.matchAll(/role="tab"[^>]*>(?:<[^>]+>)*([^<]+)/g)].map((m: RegExpMatchArray) => m[1])
+  assert.deepEqual(tabs, ['Chart', 'Table'])
+  assert.ok(!/>(Line|Area|Pie)</.test(html))
+})
+
+test('hostile text in a title or a label is escaped in the shell', () => {
+  const hostile = '<img src=x onerror=alert(1)>'
+  const html = render({ type: 'chart', chartType: 'bar', title: hostile, series: [{ name: hostile, data: [{ label: hostile, value: 1 }] }] })
+  assert.ok(!html.includes('<img src=x'), html)
 })
