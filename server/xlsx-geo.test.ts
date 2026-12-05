@@ -101,7 +101,7 @@ test('xlsx choropleth colorScale: an alias row in the middle splits the range; t
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load((await renderXlsx(sanitizeSpreadsheet(spec(labels))!)) as unknown as ArrayBuffer)
   const ws = wb.getWorksheet('Receita')!
-  assert.deepEqual(cfRefs(ws), ['B3 B5:B10'])
+  assert.deepEqual(cfRefs(ws), ['B3:B3 B5:B10'])
   assert.equal(ws.getCell(4, 2).value, 110, 'the alias row keeps its value in the table')
   assert.equal(ws.getCell(4, 3).value, null)
 })
