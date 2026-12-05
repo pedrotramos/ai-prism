@@ -73,3 +73,14 @@ test('the heatmap path is unchanged: a heatmap still gets a colorScale and no ke
   await wb.xlsx.load(buf as unknown as ArrayBuffer)
   assert.equal(wb.getWorksheet('Receita')!.getCell(2, 3).value, null)
 })
+
+test('xlsx choropleth: an alias of a region already in the table gets no key (first wins), so the map never reads it twice', async () => {
+  const labels = [...UF.filter((u) => u !== 'SP').slice(0, 25), 'SP', 'São Paulo']
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load((await renderXlsx(sanitizeSpreadsheet(spec(labels))!)) as unknown as ArrayBuffer)
+  const ws = wb.getWorksheet('Receita')!
+  const keys: unknown[] = []
+  for (let r = 3; r <= 2 + labels.length; r++) keys.push(ws.getCell(r, 3).value)
+  assert.equal(keys.filter((k) => k === 'BR-SP').length, 1)
+  assert.equal(ws.getCell(2 + labels.length, 3).value, null, 'the later alias row has an empty key')
+})

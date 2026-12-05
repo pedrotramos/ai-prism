@@ -149,3 +149,9 @@ test('a real choropleth over the 27 UFs lays out 27 regions', () => {
   assert.ok(l.regions.every((r) => r.value !== null && r.d.startsWith('M')))
   assert.deepEqual(l.viewBox, uf.viewBox)
 })
+
+test('choropleth: a key given twice colours its region from the first value, and the legend counts it once', () => {
+  const l = layoutMap('choropleth', tiny, vals([['BR-AA', 1], ['BR-AA', 100], ['BR-BB', 2]]), P, 'en')
+  assert.equal(l.regions[0]!.value, 1)
+  assert.equal(l.legend.stops.filter((s) => s.fill !== P.noData).length, 2, 'two classes: 1 and 2 (the 100 never counted)')
+})

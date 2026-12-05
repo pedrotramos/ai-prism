@@ -156,6 +156,22 @@ test('distinct labels that resolve to one region keep the first label value with
   assert.deepEqual(g.rows.find((r: Json) => r[0] === 'BR-SP'), ['BR-SP', 1000 + 24 * 37])
 })
 
+test('the first label owns the key whichever it is: São Paulo before SP keeps São Paulo, the alias is dropped and counted', () => {
+  const rows = [{ uf: 'São Paulo', receita: 5000, pedidos: 1 }, ...ufRows.filter((r) => r.uf !== 'SP'), { uf: 'SP', receita: 1888, pedidos: 1 }]
+  const g = chartCandidatesFromRows('g', rows).find((x: Json) => x.geo).geo
+  assert.deepEqual(g.rows.find((r: Json) => r[0] === 'BR-SP'), ['BR-SP', 5000])
+  assert.equal(g.rows.filter((r: Json) => r[0] === 'BR-SP').length, 1)
+  assert.equal(g.rows.length, 27)
+  assert.equal(g.collisions, 1)
+})
+
+test('an exact repeat of one label is the pivot rule: summed once into that label, no collision', () => {
+  const rows = [...ufRows, { uf: 'SP', receita: 10, pedidos: 1 }]
+  const g = chartCandidatesFromRows('g', rows).find((x: Json) => x.geo).geo
+  assert.deepEqual(g.rows.find((r: Json) => r[0] === 'BR-SP'), ['BR-SP', 1000 + 24 * 37 + 10])
+  assert.ok(!g.collisions)
+})
+
 test('a column under 80% geographic gets no descriptor', () => {
   const rows = [...ufRows.slice(0, 3), ...['Foo', 'Bar', 'Baz', 'Qux'].map((uf, i) => ({ uf, receita: i + 1, pedidos: 1 }))]
   assert.ok(chartCandidates(rows).every((x: Json) => !x.geo))

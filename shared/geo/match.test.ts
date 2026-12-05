@@ -105,3 +105,26 @@ test('matchGeoRows is the validator context: choropleth counts matched labels, p
   assert.deepEqual(matchGeoRows(index, 'choropleth', [['Foo', 1]]), { matched: 0, total: 1 })
   assert.deepEqual(matchGeoRows(index, 'pointmap', [[-23.5, -46.6, 10, 'SP'], [-22.9, -43.2, 5]]), { matched: 2, total: 2 })
 })
+
+test('two distinct labels resolving to one region: the first keeps the key, the later is unmatched and counted, never merged', () => {
+  const m = matchGeo(index, ['SP', 'RJ', 'MG', 'BA', 'CE', 'São Paulo'])!
+  assert.deepEqual(m.keys, ['BR-SP', 'BR-RJ', 'BR-MG', 'BR-BA', 'BR-CE', null])
+  assert.equal(m.matched, 5)
+  assert.equal(m.collisions, 1)
+  assert.equal(m.total, 6)
+})
+
+test('the same label twice is a repeat, not a collision: both keep the key', () => {
+  const m = matchGeo(index, ['SP', 'SP', 'RJ'])!
+  assert.deepEqual(m.keys, ['BR-SP', 'BR-SP', 'BR-RJ'])
+  assert.equal(m.collisions ?? 0, 0)
+})
+
+test('collisions count against the 80%: 4 regions + 1 alias of the first is 80%, two aliases is under', () => {
+  assert.ok(matchGeo(index, ['SP', 'RJ', 'MG', 'BA', 'São Paulo']))
+  assert.equal(matchGeo(index, ['SP', 'RJ', 'MG', 'São Paulo', 'sao paulo']), null)
+})
+
+test('matchGeoRows (the validator context) does not count an alias as a matched region', () => {
+  assert.deepEqual(matchGeoRows(index, 'choropleth', [['SP', 1], ['RJ', 2], ['MG', 3], ['BA', 4], ['São Paulo', 5]]), { matched: 4, total: 5 })
+})
