@@ -28,18 +28,21 @@ test('27 UF siglas: layer br-uf, every key resolved, the manifest file named', (
   assert.equal(m.scope, undefined)
 })
 
-test('UFs by name with accents dropped, by BR-SP and by IBGE code, case-insensitive', () => {
-  const m = matchGeo(index, ['São Paulo', 'ceara', 'PARANÁ', 'BR-RJ', '31', 35, 'distrito federal'] as unknown as string[])!
+test('UFs by name with accents dropped, by BR-SP and by IBGE code, case-insensitive (each spelling on its own region)', () => {
+  const m = matchGeo(index, ['São Paulo', 'ceara', 'PARANÁ', 'BR-RJ', '31', 53, 'bahia'] as unknown as string[])!
   assert.equal(m.layer, 'br-uf')
-  assert.deepEqual(m.keys, ['BR-SP', 'BR-CE', 'BR-PR', 'BR-RJ', 'BR-MG', 'BR-SP', 'BR-DF'])
+  assert.deepEqual(m.keys, ['BR-SP', 'BR-CE', 'BR-PR', 'BR-RJ', 'BR-MG', 'BR-DF', 'BR-BA'])
+  assert.equal(matchGeo(index, ['35', 'RJ', 'MG', 'BA', 'CE'])!.keys[0], 'BR-SP', 'IBGE code')
 })
 
-test('countries in pt, en and es plus ISO2 and ISO3', () => {
-  const m = matchGeo(index, ['Brasil', 'Germany', 'Alemania', 'US', 'ARG', 'Estados Unidos', 'Japão', 'França'])!
+test('countries in pt, en and es plus ISO2 and ISO3 (each spelling on its own country)', () => {
+  const m = matchGeo(index, ['Brasil', 'Germany', 'Argentina', 'US', 'FRA', 'Japão', 'Chile', 'España'])!
   assert.equal(m.layer, 'world')
   assert.equal(m.matched, 8)
-  assert.deepEqual(m.keys.slice(0, 6), ['BRA', 'DEU', 'DEU', 'USA', 'ARG', 'USA'])
+  assert.deepEqual(m.keys.slice(0, 5), ['BRA', 'DEU', 'ARG', 'USA', 'FRA'])
   assert.match(m.file, /^world\./)
+  assert.equal(matchGeo(index, ['Alemania', 'Francia', 'Brasil', 'Chile', 'Perú'])!.keys[0], 'DEU', 'es')
+  assert.equal(matchGeo(index, ['Estados Unidos', 'Francia', 'Brasil', 'Chile', 'Perú'])!.keys[0], 'USA', 'pt/es')
 })
 
 test('municipalities by 7-digit IBGE code; scope BR-SP and the per-UF file when all are in one UF', () => {

@@ -117,17 +117,19 @@ function geoDimensions(columns: Json, rows: Json, index: GeoKeyIndex | null): st
   return out
 }
 
-// geo.rows: [key, value] summed per canonical key (two spellings of one UF add up); unmatched labels are not in it, only counted.
+// geo.rows: [key, value], one per region. `agg` is in ROW order: when two distinct labels resolve to one region ("SP" then "São Paulo") the
+// first owns the key and the later one is dropped and counted in `collisions`, never summed (charts-ch1b-keys K-12; matchGeo does the claiming).
+// Unmatched labels are not in rows, only counted.
 function regionsDescriptor(index: GeoKeyIndex, column: string, agg: Array<{ label: string; value: number }>): Json {
   const m = matchGeo(index, agg.map((a) => a.label), { column })
   if (!m) return undefined
-  const sums = new Map<string, number>()
+  const rows: Array<[string, number]> = []
   agg.forEach((a, i) => {
     const k = m.keys[i]
-    if (k) sums.set(k, (sums.get(k) || 0) + a.value)
+    if (k) rows.push([k, a.value])
   })
-  const rows = [...sums.entries()].sort((a, b) => b[1] - a[1] || (a[0] > b[0] ? 1 : -1)).map(([k, v]) => [k, round2(v)])
-  return { kind: 'regions', layer: m.layer, ...(m.scope ? { scope: m.scope } : {}), file: m.file, column, matched: m.matched, total: m.total, rows }
+  rows.sort((a, b) => b[1] - a[1] || (a[0] > b[0] ? 1 : -1))
+  return { kind: 'regions', layer: m.layer, ...(m.scope ? { scope: m.scope } : {}), file: m.file, column, matched: m.matched, total: m.total, ...(m.collisions ? { collisions: m.collisions } : {}), rows }
 }
 
 // lat/lng columns with valid ranges (>= 80% of the filled rows): the rows a point map would draw, [lat, lng, value, label?].
@@ -188,7 +190,8 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
     .filter((c: Json) => !points || (c.name !== points.yLabel && c.name !== points.xLabel))
     .map((c: Json) => c.name)
 
-  const aggregateBy = (keyCol: Json, valueCol: Json, max = MAX_CATEGORIES) => {
+  // sorted by value (top `max`), or with `inRowOrder` the same top `max` back in the order the rows first named them (geo claims go by row order)
+  const aggregateBy = (keyCol: Json, valueCol: Json, max = MAX_CATEGORIES, inRowOrder = false) => {
     const agg = new Map()
     for (const r of rows) {
       const key = String(r[keyCol] ?? '—').trim() || '—'
@@ -196,10 +199,9 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
       if (isNaN(val)) continue
       agg.set(key, (agg.get(key) || 0) + val)
     }
-    return [...agg.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, max)
-      .map(([label, value]) => ({ label, value: Math.round(value * 100) / 100 }))
+    const top = [...agg.entries()].map(([label, value], idx) => ({ label, value, idx })).sort((a, b) => b.value - a.value).slice(0, max)
+    if (inRowOrder) top.sort((a, b) => a.idx - b.idx)
+    return top.map(({ label, value }) => ({ label, value: Math.round(value * 100) / 100 }))
   }
 
   const barKeys = [...categoricalCols.slice(0, 2), ...geoCols.filter((n: string) => !categoricalCols.slice(0, 2).includes(n)).slice(0, 1)]
@@ -210,7 +212,7 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
       const data = full.slice(0, isGeo ? MAX_BAR_POINTS : MAX_CATEGORIES)
       if (data.length < 2) continue
       const id: string = `c${candidates.length + 1}`
-      const geo = isGeo && geoIndex ? regionsDescriptor(geoIndex, keyCol, full) : undefined
+      const geo = isGeo && geoIndex ? regionsDescriptor(geoIndex, keyCol, aggregateBy(keyCol, valueCol, MAX_GEO_REGIONS, true)) : undefined
       candidates.push({
         id,
         chartType: 'bar',

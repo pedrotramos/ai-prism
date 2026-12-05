@@ -29,6 +29,8 @@ export interface GeoMatch {
   keys: (string | null)[]
   matched: number
   total: number
+  /** labels dropped because a DIFFERENT label already owns their region ("SP" then "São Paulo"); absent when 0 */
+  collisions?: number
 }
 
 export const GEO_MIN_SHARE = 0.8
@@ -136,8 +138,26 @@ export function matchGeo(index: GeoKeyIndex, labels: ReadonlyArray<string | numb
     const matched = keys.reduce((n, k) => n + (k ? 1 : 0), 0)
     if (!best || matched > best.matched || (matched === best.matched && layer === hinted)) best = { layer, keys, matched }
   }
-  if (!best || best.matched / total < GEO_MIN_SHARE) return null
-  const { layer, keys, matched } = best
+  if (!best) return null
+  // Two DISTINCT labels that resolve to one region are a collision (charts-ch1b-keys K-12): the first owns the key, the later is unmatched
+  // and never merged or summed. The same label repeated is a repeat (the caller's pivot rule), and keeps its key.
+  const owner = new Map<string, string>()
+  let collisions = 0
+  const keys = best.keys.map((k, i) => {
+    if (!k) return null
+    const text = texts[i] as string
+    const o = owner.get(k)
+    if (o === undefined) {
+      owner.set(k, text)
+      return k
+    }
+    if (o === text) return k
+    collisions++
+    return null
+  })
+  const matched = best.matched - collisions
+  if (matched / total < GEO_MIN_SHARE) return null
+  const layer = best.layer
   let scope: string | undefined
   let file = index.files[layer] as string
   if (layer === 'br-mun') {
@@ -151,7 +171,7 @@ export function matchGeo(index: GeoKeyIndex, labels: ReadonlyArray<string | numb
       }
     }
   }
-  return { layer, ...(scope ? { scope } : {}), file, keys, matched, total }
+  return { layer, ...(scope ? { scope } : {}), file, keys, matched, total, ...(collisions ? { collisions } : {}) }
 }
 
 /** The `ValidateContext.matchGeo` of validateChartSpec (chartSpecValidate.ts): the share of rows that resolve. */
