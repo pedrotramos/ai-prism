@@ -11,3 +11,7 @@
   dentro de uma série) também perdem a cópia posterior; células repetidas de heatmap continuam somadas (regra do
   pivô da v1). Referências só resolvem pelo texto completo de um elemento que sobreviveu e saem como o texto de
   saída dele; um rótulo de nó do Sankey deixa de ser alvo de referência.
+- **Chaves ausentes, nulas e vazias seguem a mesma regra em todo o validador.** Um `null` explícito onde há
+  chave (rótulo de categoria, grupo, pai de treemap, chave de região) remove o elemento com `unknown_key`,
+  em vez de virar a chave vazia; um rótulo vazio de ponto de dispersão é uma chave admitida; uma referência
+  com série exige que essa série tenha o rótulo; e uma chave de região longa reporta `text_too_long`.

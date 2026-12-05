@@ -267,11 +267,11 @@ function sanitizeSeries(R: Run, type: ChartType, d: Rec): Sanitized {
       const pp = `data.series[${s.index}].data[${j}]`
       if (!isRec(p)) return R.add('non_finite', pp)
       unknownKeys(R, p, ['label', 'value'], pp)
+      const full = keyOf(p.label === undefined ? '' : p.label, true) // absent is the empty key; an explicit null is not a key
+      if (full === undefined) return R.add('unknown_key', pp) // a label that is not a key removes the point
       const value = num(p.value)
       const gap = p.value === null && GAP_TYPES.includes(type)
       if (value === null && !gap) return dropNum(R, p, pp, ['value'])
-      const full = keyOf(p.label ?? '', true)
-      if (full === undefined) return R.add('unknown_key', `${pp}.label`)
       overCap(R, full, TEXT_MAX.label, `${pp}.label`)
       const label = admitLabel(R, cats, local, full, pp)
       if (label !== undefined) data.push({ label, value })
@@ -329,7 +329,7 @@ function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number })
       if (!isRec(p)) return []
       const cp = `data.series[${s.index}].data[${j}]`
       unknownKeys(R, p, ['label', 'value'], cp)
-      const full = keyOf(p.label ?? '', true)
+      const full = keyOf(p.label === undefined ? '' : p.label, true) // absent is the empty key; an explicit null is not a key
       if (full === undefined) {
         R.add('unknown_key', cp)
         return []
@@ -352,7 +352,11 @@ function sanitizeMatrix(R: Run, d: Rec, lim: { series: number; points: number })
   if (!out) return fatal('shape_mismatch', 'data.series')
   return {
     data: { series: out as Series[] },
-    keys: { names: cols.subset(out.map((s) => s.name)), labels: rows.subset(out.flatMap((s) => s.data.map((p) => p.label))) },
+    keys: {
+      names: cols.subset(out.map((s) => s.name)),
+      labels: rows.subset(out.flatMap((s) => s.data.map((p) => p.label))),
+      labelsOf: new Map(out.map((s) => [s.name, rows.subset(s.data.map((p) => p.label))] as const)), // the pivot gives every column every row
+    },
   }
 }
 
@@ -378,8 +382,8 @@ function sanitizePoints(R: Run, type: ChartType, d: Rec): Sanitized {
     }
     if (type === 'bubble' && pt.size === undefined) return R.add('non_finite', `${pp}.size`)
     // K-06: a group is a key; "" is the same as an absent group. A different key that cuts to a taken group removes the POINT (it cannot join another group)
-    const gfull = p.group == null ? undefined : keyOf(p.group)
-    if (p.group != null && gfull === undefined) return R.add('unknown_key', `${pp}.group`)
+    const gfull = p.group === undefined ? undefined : keyOf(p.group)
+    if (p.group !== undefined && gfull === undefined) return R.add('unknown_key', `${pp}.group`)
     if (gfull) {
       overCap(R, gfull, TEXT_MAX.name, `${pp}.group`)
       const g = groupsT.peek(gfull)
@@ -388,9 +392,9 @@ function sanitizePoints(R: Run, type: ChartType, d: Rec): Sanitized {
     }
     // K-07: a point label is a key too (a reference targets it); a collision drops only the LABEL, the point stays
     let lfull: string | undefined
-    const lraw = p.label == null ? undefined : keyOf(p.label)
-    if (p.label != null && lraw === undefined) R.add('unknown_key', `${pp}.label`)
-    else if (lraw) {
+    const lraw = p.label === undefined ? undefined : keyOf(p.label)
+    if (p.label !== undefined && lraw === undefined) R.add('unknown_key', `${pp}.label`)
+    else if (lraw !== undefined) { // '' is a key too
       overCap(R, lraw, TEXT_MAX.label, `${pp}.label`)
       const l = labelsT.peek(lraw)
       if (typeof l === 'string') R.add('unknown_key', `${pp}.label`)
@@ -401,7 +405,7 @@ function sanitizePoints(R: Run, type: ChartType, d: Rec): Sanitized {
       }
     }
     if (gfull) groupsT.admit(gfull)
-    points.push({ pt, ...(gfull ? { gfull } : {}), ...(lfull ? { lfull } : {}) })
+    points.push({ pt, ...(gfull ? { gfull } : {}), ...(lfull !== undefined ? { lfull } : {}) })
   })
   const groups: string[] = []
   for (const { pt } of points) if (!groups.includes(pt.group ?? '')) groups.push(pt.group ?? '')
@@ -417,9 +421,9 @@ function sanitizePoints(R: Run, type: ChartType, d: Rec): Sanitized {
   if (!points.length) return fatal('shape_mismatch', 'data.points')
   const labelsOf = new Map<string, KeyTable>()
   for (const { pt, gfull, lfull } of points) {
-    if (gfull === undefined || lfull === undefined || pt.group === undefined) continue
-    const t = labelsOf.get(pt.group) ?? new KeyTable(TEXT_MAX.label, 'member')
-    t.admit(lfull)
+    if (gfull === undefined || pt.group === undefined) continue
+    const t = labelsOf.get(pt.group) ?? new KeyTable(TEXT_MAX.label, 'member') // a group without labelled points still owns an (empty) table
+    if (lfull !== undefined) t.admit(lfull)
     labelsOf.set(pt.group, t)
   }
   return {
@@ -534,8 +538,8 @@ function sanitizeItems(R: Run, d: Rec): Sanitized {
     if (value < 0) return fatal('shape_mismatch', ip)
     const a = all.peek(full)
     if (a === 'collision') return R.add('unknown_key', ip)
-    const pfull = it.parent == null ? undefined : keyOf(it.parent, true)
-    if (it.parent != null && pfull === undefined) R.add('unknown_key', `${ip}.parent`)
+    const pfull = it.parent === undefined ? undefined : keyOf(it.parent, true)
+    if (it.parent !== undefined && pfull === undefined) return R.add('unknown_key', `${ip}.parent`) // a parent that is not a key removes the item
     if (pfull !== undefined) overCap(R, pfull, TEXT_MAX.label, `${ip}.parent`)
     if (pfull === undefined) {
       if (typeof roots.admit(full) === 'string') return R.add('unknown_key', ip)
@@ -655,9 +659,11 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): Sanitized {
     const rp = `data.geo[${i}]`
     if (!Array.isArray(row)) return R.add('non_finite', rp)
     if (pairs) {
-      const full = typeof row[0] === 'string' ? plain(row[0]) : undefined
+      const full = keyOf(row[0])
+      if (!full) return R.add('unknown_key', rp) // not a key (or an empty one): a region needs a name
+      overCap(R, full, TEXT_MAX.label, `${rp}[0]`)
       const value = num(row[1])
-      if (!full || value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
+      if (value === null || row.length !== 2) return dropNum(R, row, rp, [0, 1])
       const key = regions.admit(full)
       if (typeof key === 'string') return R.add('unknown_key', rp)
       rows.push([key.out, value])
@@ -718,11 +724,12 @@ function sanitizeHistogramSeries(R: Run, d: Rec): Sanitized {
     const data: ValuePoint[] = []
     s.list.forEach((p, j) => {
       const pp = `data.series[${s.index}].data[${j}]`
-      const value = isRec(p) ? num(p.value) : null
-      if (!isRec(p) || value === null) return isRec(p) ? dropNum(R, p, pp, ['value']) : R.add('non_finite', pp)
+      if (!isRec(p)) return R.add('non_finite', pp)
       unknownKeys(R, p, ['label', 'value'], pp)
-      const full = keyOf(p.label ?? '', true)
-      if (full === undefined) return R.add('unknown_key', `${pp}.label`)
+      const full = keyOf(p.label === undefined ? '' : p.label, true) // absent is the empty key; an explicit null is not a key
+      if (full === undefined) return R.add('unknown_key', pp) // a label that is not a key removes the point
+      const value = num(p.value)
+      if (value === null) return dropNum(R, p, pp, ['value'])
       overCap(R, full, TEXT_MAX.label, `${pp}.label`)
       const label = admitLabel(R, cats, local, full, pp)
       if (label !== undefined) data.push({ label, value })
@@ -788,8 +795,8 @@ function resolvePair(k: Keys, label: unknown, series: unknown): Pair {
   if (series === undefined) return { label: l }
   const s = k.names?.resolve(series)
   if (s === undefined) return 'unknown_series_ref'
-  const inSeries = k.labelsOf?.get(s)
-  if (inSeries && inSeries.resolve(label) === undefined) return 'unknown_label_ref'
+  const inSeries = k.labelsOf?.get(s) // a series without a label table owns no labels: the scoped label is unresolved
+  if (inSeries === undefined || inSeries.resolve(label) === undefined) return 'unknown_label_ref'
   return { series: s, label: l }
 }
 

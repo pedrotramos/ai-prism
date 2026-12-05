@@ -1158,3 +1158,35 @@ test('property: random keys near the cap never merge, never retarget, never leak
   assert.equal(seen.size, 21)
   assert.ok(cases >= 1000, `only ${cases} non-fatal cases ran`)
 })
+
+// ---- CH1b QA r1: absent is not null, '' is a key, a non-key is removed (the same sweep over every key field) --------------------------------
+test('keys sweep: a null where a key is required removes the element with unknown_key, and the type is checked before any number', () => {
+  const tp = v(spec('treemap', { items: [{ label: 'P', value: 1 }, { label: 'c', value: 2, parent: null }, { label: 'd', value: 4, parent: true }] }))
+  assert.deepEqual(tp.spec.data.items, [{ label: 'P', value: 1 }])
+  assert.ok(hasIssue(tp, 'unknown_key', 'data.items[1].parent') && hasIssue(tp, 'unknown_key', 'data.items[2].parent'))
+  const g = v(spec('scatter', { points: [{ x: 1, y: 1, group: null }, { x: 2, y: 2, label: null }, { x: 4, y: 4, group: 'g' }] }))
+  assert.deepEqual(g.spec.data.points, [{ x: 2, y: 2 }, { x: 4, y: 4, group: 'g' }], 'a null group removes the point, a null label only the label')
+  assert.ok(hasIssue(g, 'unknown_key', 'data.points[0].group') && hasIssue(g, 'unknown_key', 'data.points[1].label'))
+  const both = v(spec('bar', { series: [{ name: 'A', data: [{ label: {}, value: 'x' }, { label: 'ok', value: 1 }] }] }))
+  assert.ok(hasIssue(both, 'unknown_key', 'data.series[0].data[0]') && !codes(both).includes('non_finite'), 'the key type wins over the bad number')
+  const hist = v(spec('histogram', { series: [{ name: 'A', data: [{ label: null, value: 'x' }, { label: 'a', value: 1 }] }] }))
+  assert.ok(hasIssue(hist, 'unknown_key', 'data.series[0].data[0]') && !codes(hist).includes('non_finite'))
+  const geo = v(spec('choropleth', { geo: [[7, 'x'], ['', 1], ['SP', 2]] }))
+  assert.deepEqual(geo.spec.data.geo, [['SP', 2]])
+  assert.deepEqual(geo.issues.filter((i: Loose) => i.code === 'unknown_key').map((i: Loose) => i.path), ['data.geo[0]', 'data.geo[1]'])
+})
+
+test('keys sweep: an empty point label is a key (a highlight resolves it, and it repeats like any other)', () => {
+  const r = v(spec('scatter', { points: [{ x: 1, y: 1, label: '' }, { x: 2, y: 2, label: '' }] }, { highlight: { points: [{ label: '' }] } }))
+  assert.deepEqual(r.spec.data.points.map((p: Loose) => p.label), ['', ''])
+  assert.deepEqual(r.spec.format.highlight.points, [{ label: '' }])
+  assert.deepEqual(v(r.spec).spec, r.spec)
+})
+
+test('keys sweep: a series-scoped label needs a label table for that series (heatmap columns have one, a box has none)', () => {
+  const hm = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 'r', value: 1 }] }, { name: 'B', data: [{ label: 'r', value: 2 }] }] }, { highlight: { points: [{ series: 'B', label: 'r' }] } }))
+  assert.deepEqual(hm.spec.format.highlight.points, [{ series: 'B', label: 'r' }])
+  const box = v(spec('box', { distributions: [{ name: 'A', values: [1] }] }, { highlight: { points: [{ series: 'A', label: 'A' }] } }))
+  assert.equal(box.spec.format?.highlight, undefined)
+  assert.ok(hasIssue(box, 'unknown_label_ref', 'format.highlight.points[0]'))
+})
