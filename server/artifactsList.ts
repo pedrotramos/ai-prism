@@ -4,8 +4,11 @@
 export const ARTIFACT_KINDS = ['deck', 'spreadsheet', 'document', 'image'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 
-/** Served: what the caller owns, the project chats she belongs to, and (SH6) the artifact shares she received or made. */
-export const ARTIFACT_SCOPES = ['mine', 'projects', 'shared_with_me', 'shared_by_me'] as const
+/**
+ * Served: what the caller owns, the project chats she belongs to, (SH6) the artifact shares she received or made, and (V6) `all`: one item per artifact she can reach by
+ * any of those routes. The default of the QUERY stays `mine` (the client asks for `all` as its default tab).
+ */
+export const ARTIFACT_SCOPES = ['mine', 'projects', 'shared_with_me', 'shared_by_me', 'all'] as const
 export type ArtifactScope = (typeof ARTIFACT_SCOPES)[number]
 
 export const DEFAULT_LIMIT = 30

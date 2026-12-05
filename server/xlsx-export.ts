@@ -27,6 +27,7 @@ import { resolveDeckTheme, blend, contrastOn } from '../shared/deckTheme.js'
 import type { DeckTemplate } from '../shared/deckTheme.js'
 import { resolveFormula, colKey } from '../shared/sheetModel.js'
 import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
+import { withGeoKeys } from './sheetGeo.ts'
 
 // The spec is sanitized model output (sanitizeSpreadsheet in blocks.js): these
 // describe only the fields this module reads, loosely, like the sanitizer's shape.
@@ -50,6 +51,8 @@ interface XChartSpec {
   tableBlock?: number
   categoryColumn?: number | null
   valueColumns?: number[]
+  /** choropleth: table row indices with no geographic key; the colour scale skips them (server/sheetGeo.ts) */
+  geoSkipRows?: number[]
 }
 interface XSheet {
   name: string
@@ -555,6 +558,22 @@ function buildInstructionsSheet(wb: ExcelJS.Workbook, theme: SheetTheme, meta: B
 
 // ---- chart range resolution ----------------------------------------------
 
+// The contiguous runs of sheet rows first..last without the rows whose table index (row - base) is in `skip`: a colour scale over several ranges.
+function rowRuns(first: number, last: number, skip: number[] | undefined, base: number): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  const skipped = new Set(skip || [])
+  let start: number | null = null
+  for (let r = first; r <= last + 1; r++) {
+    const keep = r <= last && !skipped.has(r - base)
+    if (keep && start === null) start = r
+    if (!keep && start !== null) {
+      out.push([start, r - 1])
+      start = null
+    }
+  }
+  return out
+}
+
 // Resolve a chart's declared table block + category/value columns into
 // absolute, sheet-qualified A1 ranges against the grid we actually wrote. The
 // model gives a block index + column indices, never raw ranges — so a chart
@@ -579,7 +598,7 @@ function resolveChart(sheetBuilt: BuiltSheet, chart: XChartSpec): ResolvedChart 
     kind: chart.kind,
     title: chart.title || '',
     // heatmap: the value cells the colour scale covers (sheet-local refs)
-    cells: valCols.map((col: number) => `${colLetter(col)}${first}:${colLetter(col)}${last}`).join(' '),
+    cells: valCols.flatMap((col: number) => rowRuns(first, last, chart.geoSkipRows, first).map(([a, b]) => `${colLetter(col)}${a}:${colLetter(col)}${b}`)).join(' '),
     cat: q(catCol, first, last),
     series: valCols.map((col: number) => ({ name: headerCell(col), val: q(col, first, last) })),
     categoryCount: rowCount,
@@ -860,8 +879,9 @@ async function injectCharts(buffer: Buffer, built: BuiltSheet[], chartColors: st
 
 // ---- public API ------------------------------------------------------------
 
-export async function renderXlsx(spec: XSpec, template?: DeckTemplate | null): Promise<Buffer> {
+export async function renderXlsx(input: XSpec, template?: DeckTemplate | null): Promise<Buffer> {
   const theme = resolveSheetTheme(template)
+  const spec = withGeoKeys(input) // choropleth: key column + attribution note (server/sheetGeo.ts)
   const { wb, built, meta } = buildWorkbook(spec, theme)
 
   // auto Instructions sheet — ALWAYS appended by us so the color legend + how-
@@ -880,14 +900,15 @@ export async function renderXlsx(spec: XSpec, template?: DeckTemplate | null): P
   // another" bug). A chart box is 8 cols × 15 rows with a 3-row gap.
   for (const sheet of built) {
     const all = (sheet.charts || []).map((ch) => resolveChart(sheet, ch)).filter((x): x is ResolvedChart => x !== null)
-    // a heatmap is a native 2-colour scale over the value cells, not a chart part
-    for (const hm of all.filter((rc) => rc.kind === 'heatmap')) {
+    // a heatmap or a choropleth is a native 2-colour scale over the value cells, not a chart part
+    const isScale = (rc: ResolvedChart) => rc.kind === 'heatmap' || rc.kind === 'choropleth'
+    for (const hm of all.filter(isScale)) {
       sheet.ws.addConditionalFormatting({
         ref: hm.cells,
         rules: [{ type: 'colorScale', priority: 1, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: theme.heatLow }, { argb: theme.heatHigh }] }],
       })
     }
-    const resolved = all.filter((rc) => rc.kind !== 'heatmap')
+    const resolved = all.filter((rc) => !isScale(rc))
     const anchorCol = (sheet.maxCols || 1) + 1
     resolved.forEach((rc, i) => {
       rc.anchor = { col: anchorCol, row: 1 + i * 18, w: 8, h: 15 }

@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import { CHART_TYPES } from './chartSpec.ts'
 import { validateChartSpec, compatibleTypes, chartDataSignature } from './chartSpecValidate.ts'
 import { chartViews } from '../client/src/components/blocks/blockData.ts'
+import { percentStack, sortSeries, waterfallSteps } from './chartDerive.ts'
+import { upgradeChartBlock, downgradeChartBlock } from './chartSpecUpgrade.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const CTX = { locale: 'pt-BR' }
@@ -682,4 +684,509 @@ test('choropleth: a distinct key that cuts to an earlier key is dropped, not rea
   const r = v(spec('choropleth', { geo: [[SHORT, 1], [LONG, 2], ['SP', 3]] }))
   assert.deepEqual(r.spec.data.geo, [[SHORT, 1], ['SP', 3]])
   assert.ok(r.issues.some((i: Loose) => i.code === 'unknown_key' && i.path === 'data.geo[1]'))
+})
+
+// ---- CH1b: identity keys (D44) ---------------------------------------------------------------------------------------------------------------
+// One rule (charts-ch1b-keys.md K0-K7): a key is matched on its FULL cleaned text and truncated only in the output; the first claim wins, a later
+// colliding element (or an exact repeat in a `unique` namespace) is removed and reported structurally; a reference resolves only on a surviving
+// full key and is emitted as that key's output text.
+const PREFIX = 'x'.repeat(60) // the 60-unit cut of LONGP
+const LONGP = `${PREFIX}a`
+const LONGE = `${SHORT}é` // a combining mark: the cluster does not fit, so it cuts to SHORT
+const BIDI = `${SHORT}‮` // the SAME key as SHORT once the bidi override is stripped (K1)
+// QA r4 red tests, moved here as written (only the local names and the Loose cast differ)
+const short59 = 'x'.repeat(59)
+const long61 = `${short59}😀`
+const validate = (type: string, data: unknown, format: unknown = {}): Loose =>
+  validateChartSpec({ v: 2, type, data, format } as never, { locale: 'en' })
+
+test('distinct full heatmap column names that truncate alike are not summed together', () => {
+  const r = validate('heatmap', { series: [
+    { name: short59, data: [{ label: 'R', value: 1 }] },
+    { name: long61, data: [{ label: 'R', value: 100 }] },
+  ] })
+  const series: Loose[] = r.spec?.data && 'series' in r.spec.data ? r.spec.data.series : []
+  assert.ok(r.fatal || (series.length === 1 && series[0]?.data[0]?.value === 1),
+    'keep only the first column (or make the chart fatal); do not merge the second value into it')
+})
+
+test('distinct full bubble group names that truncate alike do not merge points into one group', () => {
+  const r = validate('bubble', { points: [
+    { x: 1, y: 1, size: 1, group: short59 },
+    { x: 2, y: 2, size: 1, group: long61 },
+  ] })
+  const points: Loose[] = r.spec?.data && 'points' in r.spec.data ? r.spec.data.points : []
+  assert.ok(r.fatal || points.length < 2 || new Set(points.map((point) => point.group)).size === points.length,
+    'drop a colliding group or make the chart fatal; do not collapse distinct groups')
+})
+
+test('distinct full series names that truncate alike remain uniquely addressable', () => {
+  const r = validate('combo', { series: [
+    { name: short59, data: [{ label: 'A', value: 1 }] },
+    { name: long61, data: [{ label: 'A', value: 100 }] },
+  ] }, { series: [{ name: long61, mark: 'line' }] })
+  const series: Loose[] = r.spec?.data && 'series' in r.spec.data ? r.spec.data.series : []
+  assert.ok(r.fatal || new Set(series.map((item) => item.name)).size === series.length,
+    'drop an unaddressable series or make the chart fatal; do not output duplicate identity keys')
+})
+
+const STRUCTURAL = /^$|^(data|format|v|type)(\.[A-Za-z0-9]+|\[\d+\])*$/
+const noLeak = (r: Loose): void => {
+  assert.ok(r.issues.every((i: Loose) => STRUCTURAL.test(i.path)), `non-structural issue path: ${JSON.stringify(r.issues)}`)
+  assert.ok(!/x{4}|‮|é/.test(JSON.stringify(r.issues)), 'an issue carries a key')
+}
+const hasIssue = (r: Loose, code: string, path: string): boolean => r.issues.some((i: Loose) => i.code === code && i.path === path)
+const sv = (r: Loose): unknown => r.spec?.data.series?.flatMap((s: Loose) => s.data.map((p: Loose) => p.value))
+const COLLIDE: Array<[string, string]> = [[SHORT, LONG], [LONG, SHORT], [SHORT, LONGE], [PREFIX, LONGP], [LONGP, PREFIX]]
+const REPEAT: Array<[string, string]> = [[SHORT, SHORT], [LONG, LONG], [SHORT, BIDI]]
+
+interface KeyRow { id: string; type: string; cases: Array<{ build: (a: string, b: string) => Loose; kept: (r: Loose) => unknown; path: string; repeat?: boolean }> }
+const ROWS: KeyRow[] = [
+  { id: 'K-01', type: 'bar', cases: [{ build: (a, b) => ({ series: [{ name: a, data: [{ label: 'p', value: 1 }] }, { name: b, data: [{ label: 'p', value: 2 }] }] }), kept: sv, path: 'data.series[1]', repeat: true }] },
+  { id: 'K-02', type: 'heatmap', cases: [{ build: (a, b) => ({ series: [{ name: a, data: [{ label: 'R', value: 1 }] }, { name: b, data: [{ label: 'R', value: 2 }] }] }), kept: sv, path: 'data.series[1]' }] },
+  { id: 'K-03', type: 'heatmap', cases: [{ build: (a, b) => ({ series: [{ name: 'A', data: [{ label: a, value: 1 }, { label: b, value: 2 }] }] }), kept: sv, path: 'data.series[0].data[1]' }] },
+  { id: 'K-04', type: 'bar', cases: [
+    { build: (a, b) => ({ series: [{ name: 'X', data: [{ label: a, value: 1 }] }, { name: 'Y', data: [{ label: b, value: 2 }] }] }), kept: sv, path: 'data.series[1].data[0]' },
+    { build: (a, b) => ({ series: [{ name: 'X', data: [{ label: a, value: 1 }, { label: b, value: 2 }] }] }), kept: sv, path: 'data.series[0].data[1]', repeat: true },
+  ] },
+  { id: 'K-06', type: 'scatter', cases: [{ build: (a, b) => ({ points: [{ x: 1, y: 1, group: a }, { x: 2, y: 2, group: b }] }), kept: (r) => r.spec?.data.points.map((p: Loose) => p.x).map((x: number) => 2 ** (x - 1)), path: 'data.points[1]' }] },
+  { id: 'K-08', type: 'box', cases: [{ build: (a, b) => ({ distributions: [{ name: a, values: [1] }, { name: b, values: [2] }] }), kept: (r) => r.spec?.data.distributions.flatMap((d: Loose) => d.values), path: 'data.distributions[1]', repeat: true }] },
+  { id: 'K-09', type: 'sankey', cases: [{ build: (a, b) => ({ nodes: [{ id: a }, { id: b }, { id: 'C' }], links: [{ from: a, to: 'C', value: 1 }, { from: b, to: 'C', value: 2 }] }), kept: (r) => r.spec?.data.links.map((l: Loose) => l.value), path: 'data.nodes[1]' }] },
+  { id: 'K-11', type: 'treemap', cases: [{ build: (a, b) => ({ items: [{ label: a, value: 1 }, { label: b, value: 2 }] }), kept: (r) => r.spec?.data.items.map((i: Loose) => i.value), path: 'data.items[1]', repeat: true }] },
+  { id: 'K-12', type: 'choropleth', cases: [{ build: (a, b) => ({ geo: [[a, 1], [b, 2]] }), kept: (r) => r.spec?.data.geo.map((g: Loose) => g[1]), path: 'data.geo[1]', repeat: true }] },
+  { id: 'K-14', type: 'bullet', cases: [{ build: (a, b) => ({ bullets: [{ label: a, value: 1 }, { label: b, value: 2 }] }), kept: (r) => r.spec?.data.bullets.map((x: Loose) => x.value), path: 'data.bullets[1]', repeat: true }] },
+]
+for (const row of ROWS) {
+  test(`keys ${row.id}: a colliding key loses to the first one in either order, an exact repeat in a unique namespace is removed, nothing is merged`, () => {
+    for (const c of row.cases) {
+      for (const [a, b] of COLLIDE) {
+        const r = v(spec(row.type, c.build(a, b)))
+        assert.equal(r.fatal, false, `${row.id} ${a.length}/${b.length}`)
+        assert.deepEqual(c.kept(r), [1], `${row.id}: the first element wins (swapped order included), never a merged value`)
+        assert.ok(hasIssue(r, 'unknown_key', c.path), `${row.id}: unknown_key at ${c.path}: ${JSON.stringify(r.issues)}`)
+        noLeak(r)
+      }
+      if (c.repeat) {
+        for (const [a, b] of REPEAT) {
+          const r = v(spec(row.type, c.build(a, b)))
+          assert.deepEqual(c.kept(r), [1], `${row.id}: an exact repeat keeps only the first`)
+          assert.ok(hasIssue(r, 'unknown_key', c.path), `${row.id}: repeat reported at ${c.path}`)
+          noLeak(r)
+        }
+      }
+    }
+  })
+}
+
+test('keys K-01: a dumbbell left with one series is fatal; an exact repeat leaves one series', () => {
+  const two = (a: string, b: string) => ({ series: [{ name: a, data: [{ label: 'p', value: 1 }] }, { name: b, data: [{ label: 'p', value: 2 }] }] })
+  const r = v(spec('dumbbell', two(SHORT, LONG)))
+  assert.equal(r.fatal, true)
+  assert.ok(hasIssue(r, 'shape_mismatch', 'data.series'))
+  noLeak(r)
+  const rep = v(spec('bar', { series: [{ name: 'A', data: [{ label: 'p', value: 1 }] }, { name: 'A', data: [{ label: 'p', value: 2 }] }] }))
+  assert.equal(rep.spec.data.series.length, 1)
+  assert.deepEqual(sv(rep), [1])
+})
+
+test('keys K-02: an exact repeated column is still summed (v1 pivot rule); a K1-equal column too; too_many_series counts admitted columns', () => {
+  const same = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 'R', value: 1 }] }, { name: 'A', data: [{ label: 'R', value: 4 }] }] }))
+  assert.deepEqual(sv(same), [5])
+  const bidi = v(spec('heatmap', { series: [{ name: SHORT, data: [{ label: 'R', value: 1 }] }, { name: BIDI, data: [{ label: 'R', value: 4 }] }] }))
+  assert.deepEqual(sv(bidi), [5], 'two raw names that differ only in stripped characters are one key')
+  const cols = Array.from({ length: 12 }, (_, i) => ({ name: `c${i}`, data: [{ label: 'R', value: 1 }] }))
+  const withCollision = [...cols.slice(0, 11), { name: SHORT, data: [{ label: 'R', value: 1 }] }, { name: LONG, data: [{ label: 'R', value: 1 }] }]
+  const r = v(spec('heatmap', { series: withCollision }))
+  assert.ok(!codes(r).includes('too_many_series'), 'a removed colliding column takes no slot')
+  assert.equal(r.spec.data.series.length, 12)
+})
+
+test('keys K-03: an object or boolean row label removes the cell (never "[object Object]"); a long row label reports text_too_long', () => {
+  const r = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: {}, value: 1 }, { label: true, value: 2 }, { label: 'ok', value: 4 }, { label: 'y'.repeat(61), value: 8 }] }] }))
+  assert.deepEqual(r.spec.data.series[0].data.map((p: Loose) => p.label), ['ok', 'y'.repeat(60)])
+  assert.ok(hasIssue(r, 'unknown_key', 'data.series[0].data[0]') && hasIssue(r, 'unknown_key', 'data.series[0].data[1]'))
+  assert.ok(hasIssue(r, 'text_too_long', 'data.series[0].data[3].label'))
+  assert.ok(!JSON.stringify(r.spec).includes('object Object'))
+  noLeak(r)
+  const num = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 1, value: 1 }, { label: '1', value: 2 }] }] }))
+  assert.deepEqual(sv(num), [3], 'a number label and its string are one key and sum')
+})
+
+test('keys K-04: labels that collide across series or repeat in one series never pool in percentStack, sortSeries or waterfallSteps', () => {
+  const r = v(spec('bar', { series: [{ name: 'X', data: [{ label: SHORT, value: 1 }, { label: 'z', value: 8 }] }, { name: 'Y', data: [{ label: LONG, value: 2 }, { label: 'z', value: 4 }] }] }))
+  assert.deepEqual(r.spec.data.series.map((s: Loose) => s.data.map((p: Loose) => p.label)), [[SHORT, 'z'], ['z']])
+  assert.ok(hasIssue(r, 'unknown_key', 'data.series[1].data[0]'))
+  const pct = percentStack(r.spec.data.series) as Loose[]
+  assert.equal(pct[0].data[0].value, 1, 'SHORT is not pooled with the dropped LONG point')
+  const sorted = sortSeries(r.spec.data.series, { by: 'value', order: 'desc' }, 'en') as Loose[]
+  assert.deepEqual(sorted[0].data.map((p: Loose) => p.label), ['z', SHORT])
+  const w = v(spec('waterfall', { series: [{ name: 'W', data: [{ label: 'a', value: 1 }, { label: 'a', value: 5 }, { label: 'b', value: 2 }] }] }, { totals: ['b'] }))
+  assert.deepEqual(w.spec.data.series[0].data.map((p: Loose) => p.value), [1, 2])
+  assert.deepEqual(waterfallSteps(w.spec.data.series[0].data, w.spec.format.totals).map((s) => [s.kind, s.end]), [['delta', 1], ['total', 1]])
+  const blank = v(spec('bar', { series: [{ name: 'A', data: [{ value: 1 }, { value: 2 }, { label: 'b', value: 4 }] }] }))
+  assert.deepEqual(sv(blank), [1, 4], 'a second unlabelled point is a repeat of the empty key')
+  assert.ok(hasIssue(blank, 'unknown_key', 'data.series[0].data[1]'))
+})
+
+test('keys K-05: slope categories that cut alike are different categories: fatal shape_mismatch', () => {
+  const r = v(spec('slope', { series: [{ name: 'A', data: [{ label: SHORT, value: 1 }, { label: 'X', value: 2 }] }, { name: 'B', data: [{ label: LONG, value: 3 }, { label: 'X', value: 4 }] }] }))
+  assert.equal(r.fatal, true)
+  assert.ok(hasIssue(r, 'shape_mismatch', 'data.series'))
+})
+
+test('keys K-06: group "" is the same as an absent group (no group key in the output)', () => {
+  const r = v(spec('scatter', { points: [{ x: 1, y: 1, group: '' }, { x: 2, y: 2 }, { x: 3, y: 3, group: 'g' }] }))
+  assert.deepEqual(r.spec.data.points, [{ x: 1, y: 1 }, { x: 2, y: 2 }, { x: 3, y: 3, group: 'g' }])
+})
+
+test('keys K-07: a colliding point label keeps the point and drops only the label; a highlight on the long label never marks the short one', () => {
+  const pts2 = (a: string, b: string) => ({ points: [{ x: 1, y: 1, label: a }, { x: 2, y: 2, label: b }] })
+  for (const [a, b] of COLLIDE) {
+    const r = v(spec('scatter', pts2(a, b)))
+    assert.equal(r.spec.data.points.length, 2)
+    assert.equal(r.spec.data.points[0].label, a === LONGP ? PREFIX : a.length > 60 ? SHORT : a, 'the first point keeps its label')
+    assert.equal('label' in r.spec.data.points[1], false)
+    assert.ok(hasIssue(r, 'unknown_key', 'data.points[1].label'))
+    noLeak(r)
+  }
+  const h = v(spec('scatter', pts2(SHORT, LONG), { highlight: { points: [{ label: LONG }] } }))
+  assert.equal(h.spec.format?.highlight, undefined)
+  assert.ok(hasIssue(h, 'unknown_label_ref', 'format.highlight.points[0]'))
+})
+
+test('keys K-10: a sankey reference resolves on node ids only, never on a node label', () => {
+  const data = { nodes: [{ id: 'A', label: 'B' }, { id: 'B' }, { id: 'C', label: 'Z' }], links: [{ from: 'A', to: 'C', value: 1 }] }
+  const r = v(spec('sankey', data, { highlight: { points: [{ label: 'B' }, { label: 'Z' }] } }))
+  assert.deepEqual(r.spec.format.highlight.points, [{ label: 'B' }])
+  assert.ok(hasIssue(r, 'unknown_label_ref', 'format.highlight.points[1]'))
+})
+
+test('keys K-11: a repeated child under one parent is removed, the same child under two parents is kept, a parent resolves to a root only', () => {
+  const r = v(spec('treemap', { items: [{ label: 'P', value: 1 }, { label: 'Q', value: 1 }, { label: 'k', value: 2, parent: 'P' }, { label: 'k', value: 4, parent: 'P' }, { label: 'k', value: 8, parent: 'Q' }] }))
+  assert.deepEqual(r.spec.data.items.map((i: Loose) => i.value), [1, 1, 2, 8])
+  assert.ok(hasIssue(r, 'unknown_key', 'data.items[3]'))
+  const deep = v(spec('treemap', { items: [{ label: 'P', value: 1 }, { label: 'k', value: 2, parent: 'P' }, { label: 'g', value: 4, parent: 'k' }] }))
+  assert.equal(deep.fatal, true, 'a parent that is not a root is depth > 2')
+  const roots = v(spec('treemap', { items: [{ label: SHORT, value: 1 }, { label: LONG, value: 2 }, { label: 'k', value: 4, parent: LONG }] }))
+  assert.ok(hasIssue(roots, 'unknown_label_ref', 'data.items[2].parent'), 'a ref to a dropped root is refused')
+})
+
+test('keys K-12: an exact repeated choropleth key is removed, never two rows for one region', () => {
+  const r = v(spec('choropleth', { geo: [['SP', 1], ['SP', 2], ['RJ', 4]] }))
+  assert.deepEqual(r.spec.data.geo, [['SP', 1], ['RJ', 4]])
+})
+
+// ---- references: resolve on the FULL key, emit the key's output (R-02 .. R-10) --------------------------------------------------------------
+const sd = (...names: string[]): Loose => ({ series: names.map((n, i) => ({ name: n, data: [{ label: 'a', value: 2 ** i }] })) })
+const ld = (...labels: string[]): Loose => ({ series: [{ name: 'A', data: labels.map((l, i) => ({ label: l, value: 2 ** i })) }] })
+
+/** (i) the long full key resolves to its output, (ii) its 60-unit prefix is refused, (iii) a dropped element is refused, (iv) the first of a colliding pair wins. */
+function refCases(type: string, dim: 'series' | 'label', fmt: (ref: string) => Loose, read: (r: Loose) => unknown, want: (out: string) => unknown, path: string, code: string): void {
+  const data = dim === 'series' ? sd : ld
+  const tail = dim === 'series' ? ['B'] : ['b']
+  const run = (names: string[], ref: string): Loose => v(spec(type, data(...names), fmt(ref)))
+  const ok = run([LONGP, ...tail], LONGP)
+  assert.deepEqual(read(ok), want(PREFIX), `(i) ${dim}: the long key resolves and is emitted as its output`)
+  assert.ok(!codes(ok).includes(code))
+  const prefix = run([LONGP, ...tail], PREFIX)
+  assert.equal(read(prefix), undefined, `(ii) ${dim}: a 60-unit prefix of a longer key is refused`)
+  assert.ok(hasIssue(prefix, code, path), `(ii) ${path}`)
+  noLeak(prefix)
+  const dropped = run([SHORT, LONG, ...tail], LONG)
+  assert.equal(read(dropped), undefined, `(iii) ${dim}: a reference to a dropped element is refused`)
+  assert.ok(hasIssue(dropped, code, path), `(iii) ${path}`)
+  noLeak(dropped)
+  const swapped = run([LONG, SHORT, ...tail], LONG)
+  assert.deepEqual(read(swapped), want(SHORT), `(iv) ${dim}: swapped, the first listed (LONG) wins`)
+  assert.equal(read(run([LONG, SHORT, ...tail], SHORT)), undefined, '(iv) the loser is refused')
+}
+
+test('keys R-02: format.series[].name resolves on the full series name; a second entry for one series is removed', () => {
+  refCases('combo', 'series', (ref) => ({ series: [{ name: ref, mark: 'line' }] }), (r) => r.spec.format?.series, (out) => [{ name: out, mark: 'line' }], 'format.series[0]', 'unknown_series_ref')
+  const r = v(spec('combo', sd('A', 'B'), { series: [{ name: 'A', mark: 'line' }, { name: 'A', mark: 'bar' }] }))
+  assert.deepEqual(r.spec.format.series, [{ name: 'A', mark: 'line' }])
+  assert.ok(hasIssue(r, 'unknown_key', 'format.series[1]'))
+})
+
+test('keys R-03: y2 with repeated or colliding series names never mixes the values of two series into the log check', () => {
+  const data = { series: [{ name: 'A', data: [{ label: 'p', value: 5 }] }, { name: 'B', data: [{ label: 'p', value: 7 }] }, { name: 'A', data: [{ label: 'p', value: -3 }] }] }
+  const r = v(spec('combo', data, { series: [{ name: 'A', axis: 'y2' }], axes: { y2: { scale: 'log' } } }))
+  assert.ok(!codes(r).includes('log_nonpositive'), 'the repeated A (-3) is gone, so y2 holds only 5')
+  assert.equal(r.spec.format.axes.y2.scale, 'log')
+  const c = { series: [{ name: SHORT, data: [{ label: 'p', value: 5 }] }, { name: 'B', data: [{ label: 'p', value: 7 }] }, { name: LONG, data: [{ label: 'p', value: -3 }] }] }
+  const r2 = v(spec('combo', c, { series: [{ name: SHORT, axis: 'y2' }], axes: { y2: { scale: 'log' } } }))
+  assert.ok(!codes(r2).includes('log_nonpositive'))
+})
+
+test('keys R-04: sort.series resolves on the full series name', () => {
+  refCases('bar', 'series', (ref) => ({ sort: { by: 'value', series: ref } }), (r) => r.spec.format?.sort?.series, (out) => out, 'format.sort.series', 'unknown_series_ref')
+})
+
+test('keys R-05: highlight.series[] resolves on the full name (a long valid reference is accepted, a prefix is not retargeted); repeats collapse', () => {
+  refCases('bar', 'series', (ref) => ({ highlight: { series: [ref] } }), (r) => r.spec.format?.highlight?.series, (out) => [out], 'format.highlight.series[0]', 'unknown_series_ref')
+  const r = v(spec('bar', sd('A', 'B'), { highlight: { series: ['A', 'A', 'B'] } }))
+  assert.deepEqual(r.spec.format.highlight.series, ['A', 'B'])
+  assert.equal(r.issues.length, 0)
+})
+
+test('keys R-06: highlight.points[] resolves series and label on the full key, and the label in THAT series', () => {
+  refCases('bar', 'series', (ref) => ({ highlight: { points: [{ series: ref, label: 'a' }] } }), (r) => r.spec.format?.highlight?.points, (out) => [{ series: out, label: 'a' }], 'format.highlight.points[0]', 'unknown_series_ref')
+  refCases('bar', 'label', (ref) => ({ highlight: { points: [{ label: ref }] } }), (r) => r.spec.format?.highlight?.points, (out) => [{ label: out }], 'format.highlight.points[0]', 'unknown_label_ref')
+  const two = { series: [{ name: 'A', data: [{ label: 'a', value: 1 }] }, { name: 'B', data: [{ label: 'b', value: 2 }] }] }
+  const r = v(spec('bar', two, { highlight: { points: [{ series: 'A', label: 'b' }, { series: 'B', label: 'b' }] } }))
+  assert.deepEqual(r.spec.format.highlight.points, [{ series: 'B', label: 'b' }])
+  assert.ok(hasIssue(r, 'unknown_label_ref', 'format.highlight.points[0]'), 'b exists only in series B')
+})
+
+test('keys R-07: an x-axis line annotation resolves on the full category label and is emitted as its output', () => {
+  refCases('bar', 'label', (ref) => ({ annotations: [{ kind: 'line', axis: 'x', value: ref }] }), (r) => r.spec.format?.annotations?.[0]?.value, (out) => out, 'format.annotations[0]', 'unknown_label_ref')
+  const r = v(spec('bar', ld('a', 'b'), { annotations: [{ kind: 'line', axis: 'y', value: 'mean' }, { kind: 'line', axis: 'y', value: 3 }] }))
+  assert.deepEqual(r.spec.format.annotations.map((a: Loose) => a.value), ['mean', 3])
+})
+
+test('keys R-08: a band on x resolves both ends on full category labels', () => {
+  refCases('bar', 'label', (ref) => ({ annotations: [{ kind: 'band', axis: 'x', from: ref, to: 'b' }] }), (r) => r.spec.format?.annotations?.[0]?.from, (out) => out, 'format.annotations[0]', 'unknown_label_ref')
+  const r = v(spec('bar', ld(LONGP, 'b'), { annotations: [{ kind: 'band', axis: 'x', from: 'b', to: LONGP }] }))
+  assert.deepEqual([r.spec.format.annotations[0].from, r.spec.format.annotations[0].to], ['b', PREFIX])
+})
+
+test('keys R-09: a note resolves series and label on full keys', () => {
+  refCases('bar', 'label', (ref) => ({ annotations: [{ kind: 'note', at: { label: ref }, text: 't' }] }), (r) => r.spec.format?.annotations?.[0]?.at, (out) => ({ label: out }), 'format.annotations[0]', 'unknown_label_ref')
+  refCases('bar', 'series', (ref) => ({ annotations: [{ kind: 'note', at: { series: ref, label: 'a' }, text: 't' }] }), (r) => r.spec.format?.annotations?.[0]?.at, (out) => ({ series: out, label: 'a' }), 'format.annotations[0]', 'unknown_series_ref')
+})
+
+test('keys R-10: totals resolve on full labels, so a reference can no longer turn a different delta into a total', () => {
+  refCases('waterfall', 'label', (ref) => ({ totals: [ref] }), (r) => r.spec.format?.totals, (out) => [out], 'format.totals[0]', 'unknown_label_ref')
+})
+
+test('keys X-05: a v1 scatter with colliding long series names upgrades, validates and downgrades without ever merging one group', () => {
+  const block = { type: 'chart', chartType: 'scatter', series: [{ name: SHORT, data: [{ label: '', x: 1, y: 1 }] }, { name: LONG, data: [{ label: '', x: 2, y: 2 }] }] }
+  const up = upgradeChartBlock(block)
+  assert.ok(up)
+  const r = v(up)
+  assert.equal(r.fatal, false)
+  assert.deepEqual(r.spec.data.points.map((p: Loose) => [p.x, p.group]), [[1, SHORT]])
+  assert.ok(hasIssue(r, 'unknown_key', 'data.points[1]'))
+  const down = downgradeChartBlock(r.spec) as Loose
+  assert.equal(down.series.length, 1)
+  assert.equal(down.series[0].data.length, 1)
+})
+
+// ---- property: keys near the cap -----------------------------------------------------------------------------------------------------------
+// A seeded generator builds, for every one of the 21 types, namespaces of keys with a base of 57-61 units plus a suffix that cuts alike or not (an
+// emoji, a combining mark, a bidi override, ...). Every element carries a distinct power of two, so a merge or a sum shows in the arithmetic. The
+// expected survivors come from a plain first-wins pass over the input (the rule, not the validator).
+function keyRng(seed: number): () => number { // mulberry32
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const SEG = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const cut60 = (s: string): string => {
+  if (s.length <= 60) return s
+  let out = ''
+  for (const { segment } of SEG.segment(s.slice(0, 480))) {
+    if (out.length + segment.length > 60) break
+    out += segment
+  }
+  return out
+}
+// eslint-disable-next-line no-control-regex
+const plainOf = (s: string): string => s.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/g, '')
+const SUFFIXES = ['', '😀', 'é', 'a', 'b', '‮', '😀😀', '‍👩']
+
+interface PEl { raw: string; full: string; value: number }
+interface PCheck { got: (r: Loose) => Array<{ key: string | null; value: number }>; want: Array<{ key: string | null; value: number }>; unique: boolean }
+interface PCase { type: string; data: Loose; checks: PCheck[]; admitted: string[]; ns: 'names' | 'labels' | null; fatal?: boolean }
+
+/** First wins: a later element is blocked when its output text is taken by a different key (or, under `unique`, by the same key). */
+function survivors(els: PEl[], policy: 'unique' | 'member'): Array<PEl & { out: string }> {
+  const owner = new Map<string, string>()
+  const kept: Array<PEl & { out: string }> = []
+  for (const el of els) {
+    const out = cut60(el.full)
+    const o = owner.get(out)
+    if (o === undefined) { owner.set(out, el.full); kept.push({ ...el, out }) } else if (o === el.full && policy === 'member') kept.push({ ...el, out })
+  }
+  return kept
+}
+const asKV = (xs: Array<{ out: string; value: number }>) => xs.map((x) => ({ key: x.out, value: x.value }))
+/** The pivot rule: repeats of one key (member) are one column/row whose value is the sum. */
+function folded(xs: Array<PEl & { out: string }>): Array<{ key: string; value: number }> {
+  const m = new Map<string, number>()
+  for (const x of xs) m.set(x.out, (m.get(x.out) ?? 0) + x.value)
+  return [...m].map(([key, value]) => ({ key, value }))
+}
+
+function genCase(type: string, rand: () => number): PCase {
+  const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1))
+  const key = (): string => 'x'.repeat(int(57, 61)) + SUFFIXES[int(0, SUFFIXES.length - 1)]
+  const els = (n: number): PEl[] => Array.from({ length: n }, (_, i) => { const raw = key(); return { raw, full: plainOf(raw), value: 2 ** i } })
+  const one = (variant: string): PCase => {
+    switch (variant) {
+      case 'names': case 'names2': case 'namesSlope': {
+        const e = els(variant === 'names2' ? 2 : int(2, 6))
+        const w = variant === 'namesSlope' ? 2 : 1
+        const data = { series: e.map((x) => ({ name: x.raw, data: Array.from({ length: w }, (_, k) => ({ label: k ? 'b' : 'a', value: x.value * 2 ** k }) ) })) }
+        // a slope has two points per series, so its values are 2^(2i) and 2^(2i+1)
+        if (variant === 'namesSlope') e.forEach((x, i) => { x.value = 4 ** i; (data.series[i] as Loose).data = [{ label: 'a', value: 4 ** i }, { label: 'b', value: 2 * 4 ** i }] })
+        const s = survivors(e, 'unique')
+        return { type, data, checks: [{ got: (r) => r.spec.data.series.map((x: Loose) => ({ key: x.name, value: x.data[0].value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'names', fatal: variant === 'names2' && s.length !== 2 }
+      }
+      case 'labelsSingle': {
+        const e = els(int(2, 8))
+        const s = survivors(e, 'unique')
+        return { type, data: { series: [{ name: 'S', data: e.map((x) => ({ label: x.raw, value: x.value })) }] }, checks: [{ got: (r) => r.spec.data.series[0].data.map((p: Loose) => ({ key: p.label, value: p.value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' }
+      }
+      case 'labelsCross': {
+        const e = els(int(2, 5))
+        const s = survivors(e, 'member') // across series the same key is one category
+        return { type, data: { series: e.map((x, i) => ({ name: `S${i}`, data: [{ label: x.raw, value: x.value }] })) }, checks: [{ got: (r) => r.spec.data.series.map((x: Loose) => ({ key: x.data[0].label, value: x.data[0].value })), want: asKV(s), unique: false }], admitted: s.map((x) => x.full), ns: 'labels' }
+      }
+      case 'cols': {
+        const e = els(int(2, 6))
+        return { type, data: { series: e.map((x) => ({ name: x.raw, data: [{ label: 'R', value: x.value }] })) }, checks: [{ got: (r) => r.spec.data.series.map((x: Loose) => ({ key: x.name, value: x.data[0].value })), want: folded(survivors(e, 'member')), unique: true }], admitted: survivors(e, 'member').map((x) => x.full), ns: 'names' }
+      }
+      case 'rows': {
+        const e = els(int(2, 8))
+        return { type, data: { series: [{ name: 'S', data: e.map((x) => ({ label: x.raw, value: x.value })) }] }, checks: [{ got: (r) => r.spec.data.series[0].data.map((p: Loose) => ({ key: p.label, value: p.value })), want: folded(survivors(e, 'member')), unique: true }], admitted: survivors(e, 'member').map((x) => x.full), ns: 'labels' }
+      }
+      case 'groups': {
+        const e = els(int(2, 6))
+        const s = survivors(e, 'member') // a group is a member key: the same group joins, a different key that cuts alike is removed WITH its point
+        const sv = type === 'bubble' ? { size: 1 } : {}
+        return { type, data: { points: e.map((x) => ({ x: x.value, y: 1, group: x.raw, ...sv })) }, checks: [{ got: (r) => r.spec.data.points.map((p: Loose) => ({ key: p.group, value: p.x })), want: asKV(s), unique: false }], admitted: s.map((x) => x.full), ns: 'names' }
+      }
+      case 'plabels': {
+        const e = els(int(2, 8))
+        const s = survivors(e, 'member')
+        const out = new Map(s.map((x) => [x.value, x.out] as const))
+        const sv = type === 'bubble' ? { size: 1 } : {}
+        return { type, data: { points: e.map((x) => ({ x: x.value, y: 1, label: x.raw, ...sv })) }, checks: [{ got: (r) => r.spec.data.points.map((p: Loose) => ({ key: p.label ?? null, value: p.x })), want: e.map((x) => ({ key: out.get(x.value) ?? null, value: x.value })), unique: false }], admitted: s.map((x) => x.full), ns: 'labels' }
+      }
+      case 'dists': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { distributions: e.map((x) => ({ name: x.raw, values: [x.value] })) }, checks: [{ got: (r) => r.spec.data.distributions.map((d: Loose) => ({ key: d.name, value: d.values[0] })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'names' } }
+      case 'roots': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { items: e.map((x) => ({ label: x.raw, value: x.value })) }, checks: [{ got: (r) => r.spec.data.items.map((i: Loose) => ({ key: i.label, value: i.value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' } }
+      case 'bullets': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { bullets: e.map((x) => ({ label: x.raw, value: x.value })) }, checks: [{ got: (r) => r.spec.data.bullets.map((b: Loose) => ({ key: b.label, value: b.value })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' } }
+      case 'geo': { const e = els(int(2, 8)); const s = survivors(e, 'unique'); return { type, data: { geo: e.map((x) => [x.raw, x.value]) }, checks: [{ got: (r) => r.spec.data.geo.map((g: Loose) => ({ key: g[0], value: g[1] })), want: asKV(s), unique: true }], admitted: s.map((x) => x.full), ns: 'labels' } }
+      case 'nodes': {
+        const e = els(int(2, 8))
+        const s = survivors(e, 'unique')
+        const full = new Set(s.map((x) => x.full))
+        const outOf = new Map(s.map((x) => [x.full, x.out] as const))
+        const kept = e.filter((x) => full.has(x.full)) // a link names a node by its FULL id: it survives while that id does, even when its own node was a repeat
+        return {
+          type,
+          data: { nodes: [{ id: 'HUB' }, ...e.map((x) => ({ id: x.raw }))], links: e.map((x) => ({ from: 'HUB', to: x.raw, value: x.value })) },
+          checks: [
+            { got: (r) => r.spec.data.nodes.filter((n: Loose) => n.id !== 'HUB').map((n: Loose, i: number) => ({ key: n.id, value: 2 ** i })), want: asKV(s).map((x, i) => ({ key: x.key, value: 2 ** i })), unique: true },
+            { got: (r) => r.spec.data.links.map((l: Loose) => ({ key: l.to, value: l.value })), want: kept.map((x) => ({ key: outOf.get(x.full) as string, value: x.value })), unique: false },
+          ],
+          admitted: ['HUB', ...s.map((x) => x.full)], ns: 'labels', // HUB is a node too, so a reference to it resolves
+        }
+      }
+      case 'kpi': return { type, data: { kpi: { value: 1, label: key() } }, checks: [], admitted: [], ns: null }
+      default: return { type, data: { geo: [[1, 2, 3, key()]] }, checks: [], admitted: [], ns: null } // pointmap
+    }
+  }
+  const VARIANTS: Record<string, string[]> = {
+    bar: ['names', 'labelsSingle', 'labelsCross'], line: ['names', 'labelsSingle', 'labelsCross'], area: ['names', 'labelsSingle', 'labelsCross'], combo: ['names', 'labelsSingle', 'labelsCross'],
+    waterfall: ['labelsSingle'], funnel: ['labelsSingle'], pie: ['labelsSingle'], donut: ['labelsSingle'], histogram: ['labelsSingle'], slope: ['namesSlope'], dumbbell: ['names2'],
+    heatmap: ['cols', 'rows'], scatter: ['groups', 'plabels'], bubble: ['groups', 'plabels'], box: ['dists'], treemap: ['roots'], sankey: ['nodes'], bullet: ['bullets'],
+    choropleth: ['geo'], kpi: ['kpi'], pointmap: ['pointmap'],
+  }
+  const variants = VARIANTS[type] as string[]
+  return one(variants[int(0, variants.length - 1)] as string)
+}
+
+test('property: random keys near the cap never merge, never retarget, never leak', () => {
+  const SEED = 20261204
+  const rand = keyRng(SEED)
+  const REF_ISSUES = ['unknown_key', 'unknown_series_ref', 'unknown_label_ref']
+  let cases = 0
+  const seen = new Set<string>()
+  for (let n = 0; n < 1050; n++) {
+    const type = CHART_TYPES[n % CHART_TYPES.length] as string
+    seen.add(type)
+    const c = genCase(type, rand)
+    const tag = `seed=${SEED} case=${n} type=${type}`
+    // 0-6 references: a full key (maybe dropped), the 60-unit prefix of a key, or noise
+    const pool: PEl[] = []
+    const refs: string[] = []
+    if (c.ns) {
+      const fulls = (c.data.series ?? c.data.points ?? c.data.distributions ?? c.data.items ?? c.data.bullets ?? c.data.geo ?? c.data.nodes).map((x: Loose) => (typeof x === 'object' && !Array.isArray(x) ? x.name ?? x.id ?? x.label ?? x.group : x[0])).filter((x: unknown) => typeof x === 'string' && x !== 'S' && !/^S\d$/.test(x as string)) as string[]
+      const candidates = fulls.length ? fulls : ['x']
+      for (let k = Math.floor(rand() * 7); k > 0; k--) {
+        const pick = candidates[Math.floor(rand() * candidates.length)] as string
+        const roll = rand()
+        refs.push(roll < 0.5 ? pick : roll < 0.85 ? plainOf(pick).slice(0, 60) : `q${Math.floor(rand() * 100)}`)
+      }
+    }
+    void pool
+    const format = !c.ns || !refs.length ? undefined : c.ns === 'names' ? { highlight: { series: refs } } : { highlight: { points: refs.map((label) => ({ label })) } }
+    const r = v(spec(c.type, c.data, format))
+    if (c.fatal) { assert.equal(r.fatal, true, `${tag}: expected fatal`); continue }
+    assert.equal(r.fatal, false, `${tag}: ${JSON.stringify(r.issues)}`)
+    cases++
+    for (const check of c.checks) {
+      const got = check.got(r)
+      assert.deepEqual(got, check.want, `${tag}: survivors differ (a merge, a retarget or the wrong element won)`)
+      if (check.unique) {
+        const keys = got.map((g) => g.key)
+        assert.equal(new Set(keys).size, keys.length, `${tag}: duplicate output keys in a unique namespace`)
+      }
+      for (const g of got) if (type !== 'heatmap') assert.ok(g.value > 0 && (g.value & (g.value - 1)) === 0, `${tag}: ${g.value} is not one input's value (merged)`)
+    }
+    if (c.ns) {
+      const admitted = new Set(c.admitted)
+      const outs = refs.filter((ref) => admitted.has(plainOf(ref))).map((ref) => cut60(plainOf(ref)))
+      const got = c.ns === 'names' ? r.spec.format?.highlight?.series ?? [] : (r.spec.format?.highlight?.points ?? []).map((p: Loose) => p.label)
+      assert.deepEqual(got, c.ns === 'names' ? [...new Set(outs)] : outs, `${tag}: a reference resolved on something other than an exact full key`)
+      const refIssues = r.issues.filter((i: Loose) => i.path.startsWith('format.') && i.code === (c.ns === 'names' ? 'unknown_series_ref' : 'unknown_label_ref')).length
+      assert.equal(refIssues, refs.filter((ref) => !admitted.has(plainOf(ref))).length, `${tag}: refused references`)
+    }
+    assert.ok(r.issues.every((i: Loose) => STRUCTURAL.test(i.path)), `${tag}: non-structural path ${JSON.stringify(r.issues)}`)
+    assert.ok(!/x{8}|‮|‍/.test(JSON.stringify(r.issues)), `${tag}: an issue carries a key`)
+    const again = v(r.spec)
+    assert.deepEqual(again.spec, r.spec, `${tag}: re-validating changes the spec`)
+    assert.ok(again.issues.every((i: Loose) => !REF_ISSUES.includes(i.code)) && again.issues.length === 0, `${tag}: re-validating reports ${JSON.stringify(again.issues)}`)
+  }
+  assert.equal(seen.size, 21)
+  assert.ok(cases >= 1000, `only ${cases} non-fatal cases ran`)
+})
+
+// ---- CH1b QA r1: absent is not null, '' is a key, a non-key is removed (the same sweep over every key field) --------------------------------
+test('keys sweep: a null where a key is required removes the element with unknown_key, and the type is checked before any number', () => {
+  const tp = v(spec('treemap', { items: [{ label: 'P', value: 1 }, { label: 'c', value: 2, parent: null }, { label: 'd', value: 4, parent: true }] }))
+  assert.deepEqual(tp.spec.data.items, [{ label: 'P', value: 1 }])
+  assert.ok(hasIssue(tp, 'unknown_key', 'data.items[1].parent') && hasIssue(tp, 'unknown_key', 'data.items[2].parent'))
+  const g = v(spec('scatter', { points: [{ x: 1, y: 1, group: null }, { x: 2, y: 2, label: null }, { x: 4, y: 4, group: 'g' }] }))
+  assert.deepEqual(g.spec.data.points, [{ x: 2, y: 2 }, { x: 4, y: 4, group: 'g' }], 'a null group removes the point, a null label only the label')
+  assert.ok(hasIssue(g, 'unknown_key', 'data.points[0].group') && hasIssue(g, 'unknown_key', 'data.points[1].label'))
+  const both = v(spec('bar', { series: [{ name: 'A', data: [{ label: {}, value: 'x' }, { label: 'ok', value: 1 }] }] }))
+  assert.ok(hasIssue(both, 'unknown_key', 'data.series[0].data[0]') && !codes(both).includes('non_finite'), 'the key type wins over the bad number')
+  const hist = v(spec('histogram', { series: [{ name: 'A', data: [{ label: null, value: 'x' }, { label: 'a', value: 1 }] }] }))
+  assert.ok(hasIssue(hist, 'unknown_key', 'data.series[0].data[0]') && !codes(hist).includes('non_finite'))
+  const geo = v(spec('choropleth', { geo: [[7, 'x'], ['', 1], ['SP', 2]] }))
+  assert.deepEqual(geo.spec.data.geo, [['SP', 2]])
+  assert.deepEqual(geo.issues.filter((i: Loose) => i.code === 'unknown_key').map((i: Loose) => i.path), ['data.geo[0]', 'data.geo[1]'])
+})
+
+test('keys sweep: an empty point label is a key (a highlight resolves it, and it repeats like any other)', () => {
+  const r = v(spec('scatter', { points: [{ x: 1, y: 1, label: '' }, { x: 2, y: 2, label: '' }] }, { highlight: { points: [{ label: '' }] } }))
+  assert.deepEqual(r.spec.data.points.map((p: Loose) => p.label), ['', ''])
+  assert.deepEqual(r.spec.format.highlight.points, [{ label: '' }])
+  assert.deepEqual(v(r.spec).spec, r.spec)
+})
+
+test('keys sweep: a series-scoped label needs a label table for that series (heatmap columns have one, a box has none)', () => {
+  const hm = v(spec('heatmap', { series: [{ name: 'A', data: [{ label: 'r', value: 1 }] }, { name: 'B', data: [{ label: 'r', value: 2 }] }] }, { highlight: { points: [{ series: 'B', label: 'r' }] } }))
+  assert.deepEqual(hm.spec.format.highlight.points, [{ series: 'B', label: 'r' }])
+  const box = v(spec('box', { distributions: [{ name: 'A', values: [1] }] }, { highlight: { points: [{ series: 'A', label: 'A' }] } }))
+  assert.equal(box.spec.format?.highlight, undefined)
+  assert.ok(hasIssue(box, 'unknown_label_ref', 'format.highlight.points[0]'))
 })

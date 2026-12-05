@@ -5,6 +5,7 @@ import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
 import { stripMarks } from '../shared/citations.ts'
 import { canonicalRowId } from './lib/rowId.ts'
+import { matchSheetCategory } from './sheetGeo.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -1407,7 +1408,9 @@ const SS_BLOCK_KINDS = new Set(['title', 'note', 'section', 'table', 'spacer'])
 // scatter: the category column is the numeric x; histogram: a bar chart with
 // no gap over a table of bins; heatmap: a colour scale over the value cells
 // (server/xlsx-export.js). Pivot needs no chart — the table IS the pivot.
-const SS_CHART_KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap'])
+// choropleth (charts C4): a colour scale over the value cells, a geographic key column and an attribution note (server/sheetGeo.ts); kept only
+// when the category column reads as regions (pruneSheetCharts), otherwise the table stays on its own.
+const SS_CHART_KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap', 'choropleth'])
 // Excel sheet-name rules: ≤31 chars, no []:*?/\ — and unique per workbook.
 function sanitizeSheetName(raw: Json, used: Json, idx: Json) {
   let name = typeof raw === 'string' ? raw.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) : ''
@@ -1520,6 +1523,7 @@ function pruneSheetCharts(sheet: Json) {
     const cols = table.columns.length
     if (ch.categoryColumn >= cols) return false
     ch.valueColumns = ch.valueColumns.filter((c: Json) => c < cols && c !== ch.categoryColumn)
+    if (ch.kind === 'choropleth' && !matchSheetCategory(table, ch.categoryColumn)) return false // geo_unmatched: a table, not a map
     return ch.valueColumns.length > 0
   })
   if (!sheet.charts.length) delete sheet.charts

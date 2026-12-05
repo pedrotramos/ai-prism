@@ -34,8 +34,11 @@ const PROJECTS = [
   row('spreadsheet', 22, 'Budget 2027', 6, { projectId: '3' }),
 ]
 
-function makeServer({ mine = MINE, projects = PROJECTS, page: pageSize = 24 } = {}) {
-  const server = { mine: [...mine], projects: [...projects], calls: [], deletes: [], fail: null, deleteFail: null, delay: 0 }
+// the "Todos" tab (scope=all): by default the mock answers it with the caller's own artifacts, each carrying its access, like the real route; a test that wants
+// shared, project and versions items passes `all`
+const withAccess = (items, access = 'owner') => items.map((i) => ({ access, versionNo: i.kind === 'image' ? 1 : 2, versionCount: i.kind === 'image' ? 1 : 2, phase: 'idle', ...i }))
+function makeServer({ mine = MINE, projects = PROJECTS, all = null, page: pageSize = 24 } = {}) {
+  const server = { mine: [...mine], projects: [...projects], all, calls: [], deletes: [], fail: null, deleteFail: null, delay: 0 }
   server.install = async (page) => {
     await page.route('**/api/artifacts**', async (route) => {
       const req = route.request()
@@ -44,7 +47,7 @@ function makeServer({ mine = MINE, projects = PROJECTS, page: pageSize = 24 } = 
         const [, , , kind, id] = url.pathname.split('/')
         server.deletes.push(`${kind}/${id}`)
         if (server.deleteFail) return route.fulfill({ status: server.deleteFail.status, json: { error: server.deleteFail.error } })
-        for (const k of ['mine', 'projects']) server[k] = server[k].filter((i) => !(i.kind === kind && i.id === id))
+        for (const k of ['mine', 'projects', 'all']) if (server[k]) server[k] = server[k].filter((i) => !(i.kind === kind && i.id === id))
         return route.fulfill({ status: 204, body: '' })
       }
       server.calls.push(url.search)
@@ -55,7 +58,8 @@ function makeServer({ mine = MINE, projects = PROJECTS, page: pageSize = 24 } = 
         return route.fulfill({ status: f.status, json: { error: f.error } })
       }
       const q = url.searchParams
-      let items = server[q.get('scope') === 'projects' ? 'projects' : 'mine']
+      const scope = q.get('scope')
+      let items = scope === 'all' ? (server.all ?? withAccess(server.mine)) : server[scope === 'projects' ? 'projects' : 'mine']
       if (q.get('kind')) items = items.filter((i) => i.kind === q.get('kind'))
       if (q.get('q')) items = items.filter((i) => i.title.toLowerCase().includes(q.get('q').toLowerCase()))
       const start = q.get('cursor') ? Number(Buffer.from(q.get('cursor'), 'base64url').toString()) : 0
@@ -95,9 +99,11 @@ test('the sidebar entry opens the tab: heading, scope and type filters, one card
   await expect(cards(page).first()).toContainText('Q3 revenue review')
   await expect(cards(page).first()).toContainText('Decks')
   await expect(cards(page).first()).toContainText('edited by maria.souza')
-  await expect(page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Mine' })).toHaveAttribute('aria-pressed', 'true')
+  // "Todos" (scope=all) is the default tab
+  await expect(page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Everything' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Mine' })).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  expect(server.calls[0]).toContain('scope=mine')
+  expect(server.calls[0]).toContain('scope=all')
   await page.waitForTimeout(400)
   await shot(page, 'after-desktop-list')
   await ctx.close()
@@ -134,6 +140,52 @@ test('scope Projects shows the project chats\' artifacts; one in another member\
   await expect(other).toContainText('by ana.lima')
   await expect(other.getByRole('button', { name: /^Delete/ })).toHaveCount(0)
   await expect(cards(page).filter({ hasText: 'Budget 2027' }).getByRole('button', { name: /^Delete/ })).toHaveCount(1)
+  await ctx.close()
+})
+
+test('the "Todos" tab lists owned, project and shared items with the right badge; a versions share shows only the numbers it was given', async ({ browser, baseURL }) => {
+  const shared = (over) => ({ sessionId: null, readOnly: true, owner: 'bob@example.com', share: { token: 'tok-1', mode: 'live', myRole: 'edit' }, ...over })
+  const all = [
+    ...withAccess([row('deck', 31, 'My own deck', 1)], 'owner'),
+    ...withAccess([row('deck', 32, 'Launch plan', 2, { projectId: '3', owner: 'ana.lima@example.com', readOnly: true, sessionId: '9' })], 'project'),
+    ...withAccess([row('document', 33, 'Edited with me', 3, shared({}))], 'edit'),
+    ...withAccess([row('document', 34, 'Two versions only', 4, shared({ share: { token: 'tok-2', mode: 'snapshot', myRole: 'view' } }))], 'versions').map((i) => ({ ...i, versionNo: 7, versionCount: 2, sharedVersionNos: [7, 3] })),
+    ...withAccess([row('spreadsheet', 35, 'An old frozen copy', 5, shared({ share: { token: 'tok-3', mode: 'snapshot', myRole: 'view' } }))], 'legacy_snapshot'),
+    ...withAccess([row('deck', 36, 'Being rewritten', 6, { phase: 'generating' })], 'owner').map((i) => ({ ...i, phase: 'generating' })),
+  ]
+  const server = makeServer({ all })
+  const { ctx, page } = await open(browser, baseURL, server)
+  await goToTab(page)
+  await expect(cards(page)).toHaveCount(6)
+  const badge = (title) => cards(page).filter({ hasText: title }).getByTestId('access-badge')
+  await expect(badge('My own deck')).toHaveText('Mine')
+  await expect(badge('Launch plan')).toHaveText('Project')
+  await expect(badge('Edited with me')).toHaveText('Can edit')
+  await expect(badge('Two versions only')).toHaveText('Selected versions')
+  await expect(badge('An old frozen copy')).toHaveText('Copy')
+  // the numbers a versions share lists, and the newest of them as the chip; no other version is named
+  const two = cards(page).filter({ hasText: 'Two versions only' })
+  await expect(two).toContainText('Versions 3, 7')
+  await expect(two.getByTestId('version-chip')).toHaveText('v7')
+  await expect(two).not.toContainText('v2')
+  await expect(cards(page).filter({ hasText: 'Being rewritten' }).getByTestId('busy-badge')).toHaveText('Being edited now')
+  // a received item is not hers to delete or share; her own is
+  await expect(cards(page).filter({ hasText: 'Edited with me' }).getByRole('button', { name: /^Delete/ })).toHaveCount(0)
+  await expect(cards(page).filter({ hasText: 'My own deck' }).getByRole('button', { name: /^Delete/ })).toHaveCount(1)
+  await shot(page, 'after-desktop-all-badges-dark')
+  expect(server.calls[0]).toContain('scope=all')
+  if (EVIDENCE) {
+    // the same tab in the light theme, for the PR screenshots
+    const light = await open(browser, baseURL, server, { theme: 'light', mobile: false })
+    await goToTab(light.page)
+    await expect(cards(light.page)).toHaveCount(6)
+    await shot(light.page, 'after-desktop-all-badges-light')
+    await light.ctx.close()
+  }
+  // switching to Mine asks the server for that scope
+  await page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Mine' }).click()
+  await expect(cards(page)).toHaveCount(6)
+  expect(server.calls.at(-1)).toContain('scope=mine')
   await ctx.close()
 })
 

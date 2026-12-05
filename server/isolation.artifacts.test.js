@@ -263,6 +263,23 @@ test('keyset cursor: every row once, across ties on updated_at and at microsecon
   // the order is (updated_at, kind, id) DESC throughout
   const full = (await list(ALICE, { limit: '50' })).items
   assert.deepEqual(full.map((i) => `${i.kind}:${i.id}`), seen)
+  // scope=all (V6): the same ties, walked with the dedup-then-keyset query: every row once and the same order at every page size
+  const walkAll = async (limit) => {
+    const out = []
+    let c
+    let n = 0
+    do {
+      const page = await asIdentity(ALICE, (cl) => listArtifactsTx(cl, ALICE, parse({ scope: 'all', limit: String(limit), ...(c ? { cursor: c } : {}) })))
+      out.push(...page.items.map((i) => `${i.kind}:${i.id}`))
+      c = page.nextCursor
+      assert.ok(++n < 40, 'the walk terminates')
+    } while (c)
+    return out
+  }
+  const everything = await walkAll(50)
+  assert.equal(new Set(everything).size, everything.length, 'scope=all: no row twice')
+  for (const m of made) assert.ok(everything.includes(m), `scope=all reaches ${m}`)
+  for (const size of [1, 3, 4]) assert.deepEqual(await walkAll(size), everything, `scope=all page size ${size}`)
 })
 
 test('one statement per kind: a list is 4 SELECTs on the artifact tables, whatever the page size', { skip: SKIP }, async () => {

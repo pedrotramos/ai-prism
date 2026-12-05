@@ -6,7 +6,7 @@ import type { TFn } from '../../lib/tFn.ts'
 import { relativeTime } from '../../lib/date.ts'
 import { ConfirmDialog, ProjectDot, ghostBtn, iconBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
 import { artifactsApi } from './artifactsApi.ts'
-import { KINDS, SCOPES, canDelete, canShare, deleteImpactUrl, failureKey, openPlan, shareBadge } from './artifactsLogic.ts'
+import { DEFAULT_SCOPE, KINDS, SCOPES, accessBadgeKey, canDelete, canShare, deleteImpactUrl, failureKey, isBusy, openPlan, shareBadge, sharedVersionsList, versionChip } from './artifactsLogic.ts'
 import ShareDialog from '../share/ShareDialog.tsx'
 import { shareApi } from '../share/shareApi.ts'
 import type { ApiFailure, ArtifactItem, ArtifactKind, ArtifactScope } from './artifactsLogic.ts'
@@ -49,7 +49,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
   const t: TFn = useT()
   const titleId = useId()
   const searchId = useId()
-  const [scope, setScope] = useState<ArtifactScope>('mine')
+  const [scope, setScope] = useState<ArtifactScope>(DEFAULT_SCOPE)
   const [kind, setKind] = useState<ArtifactKind | null>(null)
   const [search, setSearch] = useState('')
   const list = useArtifacts(scope, kind, search)
@@ -100,7 +100,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
     }
   }
 
-  const emptyCopy = filtered ? t('artifacts.emptyFiltered') : scope === 'projects' ? t('artifacts.emptyProjects') : scope === 'mine' ? t('artifacts.empty') : t('artifacts.emptyShared')
+  const emptyCopy = filtered ? t('artifacts.emptyFiltered') : scope === 'projects' ? t('artifacts.emptyProjects') : scope === 'mine' || scope === 'all' ? t('artifacts.empty') : t('artifacts.emptyShared')
 
   return (
     <main aria-labelledby={titleId} className="flex-1 min-w-0 flex flex-col overflow-y-auto">
@@ -174,8 +174,8 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
         ) : list.items.length === 0 ? (
           <div className="rounded-card border border-dashed border-[var(--border)] px-4 py-10 text-center space-y-3">
             <p className="text-body font-medium text-[var(--text)]">{emptyCopy}</p>
-            {!filtered && scope === 'mine' && <p className="text-label text-[var(--muted)]">{t('artifacts.emptyHint')}</p>}
-            {!filtered && scope === 'mine' && (
+            {!filtered && (scope === 'mine' || scope === 'all') && <p className="text-label text-[var(--muted)]">{t('artifacts.emptyHint')}</p>}
+            {!filtered && (scope === 'mine' || scope === 'all') && (
               <button type="button" onClick={onNewChat} className={primaryBtn}>
                 <Icon.Plus size={16} /> {t('artifacts.newChat')}
               </button>
@@ -257,7 +257,11 @@ function ArtifactCard({ item, email, projectName, onOpen, onDelete, onShare, t }
   const title = item.title || t('artifacts.untitled')
   const when = relativeTime(item.updatedAt)
   const mine = !!email && item.owner.toLowerCase() === email.toLowerCase()
-  const badge = shareBadge(item)
+  // scope=all names the access in ONE badge (the share's mode and role are inside it); the other scopes keep the share badges
+  const access = accessBadgeKey(item)
+  const badge = access ? null : shareBadge(item)
+  const chip = versionChip(item)
+  const versions = sharedVersionsList(item)
   const editor = item.updatedBy && item.updatedBy !== item.owner ? item.updatedBy : null
   return (
     <li className="group relative flex flex-col rounded-card border border-[var(--border)] bg-raised overflow-hidden hover:bg-[var(--surface-2)] focus-within:border-[var(--accent)] transition-colors duration-fast">
@@ -293,6 +297,22 @@ function ArtifactCard({ item, email, projectName, onOpen, onDelete, onShare, t }
             <span className="inline-flex items-center gap-1.5 rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)] max-w-full">
               <ProjectDot id={item.projectId} size="sm" />
               <span className="truncate">{projectName || t('artifacts.inProject')}</span>
+            </span>
+          )}
+          {access && (
+            <span data-testid="access-badge" data-access={item.access} className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">
+              {t(access)}
+            </span>
+          )}
+          {chip && (
+            <span data-testid="version-chip" title={versions ? t('artifacts.versions.shared', { list: versions }) : undefined} className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">
+              {chip}
+            </span>
+          )}
+          {versions && <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('artifacts.versions.shared', { list: versions })}</span>}
+          {isBusy(item) && (
+            <span data-testid="busy-badge" className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--text)]">
+              {t('artifacts.phase.busy')}
             </span>
           )}
           {badge && (

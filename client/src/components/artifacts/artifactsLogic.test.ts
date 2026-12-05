@@ -1,16 +1,37 @@
 // The Artifacts tab's pure logic (ui-polish-r3 SH3): the request URL, merging pages, what a card can do, where "Open" goes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { KINDS, SCOPES, canDelete, failureKey, listKey, listUrl, mergePages, openPlan, showsLoading } from './artifactsLogic.ts'
+import { ACCESS_LEVELS, DEFAULT_SCOPE, KINDS, SCOPES, accessBadgeKey, canDelete, failureKey, isBusy, listKey, listUrl, mergePages, openPlan, sharedVersionsList, showsLoading, versionChip } from './artifactsLogic.ts'
 import type { ArtifactItem } from './artifactsLogic.ts'
 
 const item = (over: Partial<ArtifactItem> = {}): ArtifactItem => ({
   kind: 'deck', id: '1', title: 'T', updatedAt: '2026-11-30T12:00:00.000Z', updatedBy: null, sessionId: '9', projectId: null, share: null, readOnly: false, owner: 'a@x.com', ...over,
 })
 
-test('the kinds and scopes the tab offers today (the shared scopes arrive with SH6/SH8)', () => {
+test('the kinds and scopes the tab offers; "Todos" (all) comes first and is the default (V6)', () => {
   assert.deepEqual([...KINDS], ['deck', 'spreadsheet', 'document', 'image'])
-  assert.deepEqual([...SCOPES], ['mine', 'projects', 'shared_with_me', 'shared_by_me'])
+  assert.deepEqual([...SCOPES], ['all', 'mine', 'projects', 'shared_with_me', 'shared_by_me'])
+  assert.equal(DEFAULT_SCOPE, 'all')
+  assert.equal(listUrl({ scope: DEFAULT_SCOPE }), '/api/artifacts?scope=all')
+})
+
+test('the access badge names every way in (scope=all); a row from another scope or an unknown access has none', () => {
+  for (const a of ACCESS_LEVELS) assert.equal(accessBadgeKey(item({ access: a })), `artifacts.access.${a}`)
+  assert.equal(accessBadgeKey(item()), null)
+  assert.equal(accessBadgeKey(item({ access: 'root' as never })), null)
+  assert.equal(ACCESS_LEVELS.length, 10)
+})
+
+test('the version chip, the shared version list and the busy flag', () => {
+  assert.equal(versionChip(item({ versionNo: 3 })), 'v3')
+  assert.equal(versionChip(item({ kind: 'image', versionNo: 1 })), null, 'an image has no versions')
+  assert.equal(versionChip(item()), null)
+  assert.equal(sharedVersionsList(item({ sharedVersionNos: [7, 3] })), '3, 7')
+  assert.equal(sharedVersionsList(item({ sharedVersionNos: [] })), null)
+  assert.equal(sharedVersionsList(item()), null)
+  assert.equal(isBusy(item({ phase: 'reviewing' })), true)
+  assert.equal(isBusy(item({ phase: 'idle' })), false)
+  assert.equal(isBusy(item()), false)
 })
 
 test('listUrl sends only what is set, encoded, scope always', () => {
@@ -69,8 +90,8 @@ import { SCOPES as SH6_SCOPES, canShare, deleteImpactUrl, shareBadge } from './a
 import type { ArtifactItem as SH6Item } from './artifactsLogic.ts'
 const sh6 = (over: Partial<SH6Item> = {}): SH6Item => ({ kind: 'deck', id: '5', title: 't', updatedAt: '2026-01-01T00:00:00Z', updatedBy: null, sessionId: '1', projectId: null, share: null, readOnly: false, owner: 'a@x.com', ...over })
 
-test('the shared scopes are served (SH6)', () => {
-  assert.deepEqual([...SH6_SCOPES], ['mine', 'projects', 'shared_with_me', 'shared_by_me'])
+test('the shared scopes are served (SH6) and "all" leads (V6)', () => {
+  assert.deepEqual([...SH6_SCOPES], ['all', 'mine', 'projects', 'shared_with_me', 'shared_by_me'])
 })
 test('share is offered to the owner of a personal artifact only; the badge names mode and role', () => {
   assert.equal(canShare(sh6()), true)
