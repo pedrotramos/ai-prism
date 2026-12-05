@@ -208,3 +208,35 @@ test('a notice event shows inline (ℹ️) in the live answer and is not a failu
   assert.deepEqual(x.calls.errors, [])
   assert.equal(detectTurnFailure({ streamErrors: x.h.streamErrors, text: x.msg.content }), null)
 })
+
+// versioning-v4: the artifact frames of the turn reach the studios as window events, and a refused edit shows once under the answer until the stored content replaces it.
+test('artifact_phase and artifact_version are handed to the studios as window events; blocks clears the live refusals', async () => {
+  const seen: Array<{ name: string; detail: unknown }> = []
+  const w = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = w
+  for (const name of ['prism:artifact-phase', 'prism:artifact-version']) w.addEventListener(name, (e) => seen.push({ name, detail: (e as CustomEvent).detail }))
+  try {
+    const x = harness()
+    x.h({ type: 'artifact_phase', artifactKind: 'deck', artifactId: 42, phase: 'generating' })
+    x.h({ type: 'artifact_version', artifactKind: 'deck', artifactId: 42, versionNo: 5, source: 'chat_edit' })
+    assert.deepEqual(seen.map((s) => s.name), ['prism:artifact-phase', 'prism:artifact-version'])
+    assert.deepEqual(seen[0]!.detail, { artifactKind: 'deck', artifactId: 42, phase: 'generating', versionNo: undefined })
+    assert.deepEqual(seen[1]!.detail, { artifactKind: 'deck', artifactId: 42, versionNo: 5, source: 'chat_edit' })
+    // a refusal: once per artifact (the stream may repeat it), then the stored content replaces the live element
+    x.h({ type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: 42, reason: 'busy', phase: 'reviewing', retryAfterMs: 5000 })
+    x.h({ type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: 42, reason: 'busy', phase: 'reviewing', retryAfterMs: 5000 })
+    x.h({ type: 'artifact_edit_refused', artifactKind: 'document', artifactId: 7, reason: 'read_only' })
+    assert.deepEqual(x.msg.refusals?.map((r) => `${r.artifactKind}:${r.artifactId}:${r.reason}`), ['deck:42:busy', 'document:7:read_only'])
+    assert.equal(x.msg.refusals?.[0]?.phase, 'reviewing')
+    x.h({ type: 'blocks', content: 'stored answer with the notice', blocks: [] })
+    assert.equal(x.msg.refusals, undefined)
+    assert.equal(x.msg.content, 'stored answer with the notice')
+  } finally {
+    delete (globalThis as { window?: unknown }).window
+  }
+})
+
+test('the artifact frames are inert without a window (the stream handler also runs in tests and workers)', () => {
+  const x = harness()
+  assert.doesNotThrow(() => x.h({ type: 'artifact_phase', artifactKind: 'deck', artifactId: 1, phase: 'idle' }))
+})

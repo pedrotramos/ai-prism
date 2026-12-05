@@ -1,5 +1,5 @@
 // Spanish UI catalog — studios: deck, spreadsheet and document studios.
-// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*.
+// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/studios.ts'
 
@@ -703,6 +703,52 @@ const catalog: Record<keyof typeof en, string> = {
   'docStudio.pageLabel': 'Página del documento',
   'sheetStudio.quick.explain': 'Explicar fórmula',
   'sheetStudio.quick.explainPrompt': 'Explica en lenguaje sencillo qué calcula la fórmula en {range}, en una nota bajo su tabla. No cambies ningún valor, fórmula ni formato.',
+  // versioning-v4: version panel, lock banner, viewing bar and the refused-edit notice
+  'versions.button': 'Versiones',
+  'versions.title': 'Versiones',
+  'versions.close': 'Cerrar versiones',
+  'versions.draft': 'Borrador sin guardar',
+  'versions.current': 'Actual',
+  'versions.viewing': 'Viendo v{n}',
+  'versions.restore': 'Restaurar',
+  'versions.export': 'Exportar',
+  'versions.backToCurrent': 'Volver a la versión actual',
+  'versions.saveVersion': 'Guardar versión',
+  'versions.saved': 'v{n} guardada',
+  'versions.restored': 'v{from} restaurada como v{n}',
+  'versions.createdByChat': 'v{n} creada por el chat',
+  'versions.restoreConfirmTitle': '¿Restaurar v{n}?',
+  'versions.restoreConfirmBody': 'El borrador actual se guardará antes como una versión.',
+  'versions.restoreConfirmOk': 'Restaurar',
+  'versions.restoreConfirmCancel': 'Cancelar',
+  'versions.reviewIncomplete': 'Revisión incompleta',
+  'versions.empty': 'Aún no hay versiones guardadas.',
+  'versions.loadError': 'No se pudieron cargar las versiones.',
+  'versions.writeError': 'No se pudo completar la acción de versiones.',
+  'versions.exportError': 'No se pudo exportar esta versión.',
+  'versions.lock.generating': 'Generando…',
+  'versions.lock.reviewing': 'Revisando visualmente…',
+  'versions.lock.busy': 'Hay otra edición en curso…',
+  'versions.source.chat_create': 'Creada en el chat',
+  'versions.source.chat_edit': 'Editada en el chat',
+  'versions.source.studio_save': 'Guardada en el estudio',
+  'versions.source.studio_ai': 'IA en el estudio',
+  'versions.source.draft_seal': 'Borrador guardado',
+  'versions.source.restore': 'Restauración',
+  'versions.source.legacy': 'Versión original',
+  'versions.source.backfill': 'Versión anterior',
+  'versions.source.fork': 'Copia',
+  'versions.phase.generating': 'generándose',
+  'versions.phase.reviewing': 'en revisión visual',
+  'versions.refused.busy': 'No cambié este artefacto: se está editando ahora ({phase}). No se cambió nada.',
+  'versions.refused.read_only': 'No cambié este artefacto: puedes verlo pero no editarlo. Pídeselo al dueño, o pide una copia.',
+  'versions.refused.gone': 'No cambié este artefacto: ya no existe.',
+  'versions.refused.other_chat': 'No cambié este artefacto: pertenece a otra conversación. Ábrelo allí para editar.',
+  'versions.refused.regenerate': 'Pídelo de nuevo en un momento o usa Regenerar en esta respuesta.',
+  'versions.card.badge': 'v{n}',
+  'versions.card.seeCurrent': 'Ver versión actual (v{n})',
+  'versions.card.oldCopy': 'Copia antigua · abrir la actual',
+  'versions.conflictBody': 'Otra pestaña o sesión modificó este artefacto después de que lo abriste, así que la acción de versiones no se hizo. Recarga la versión guardada e inténtalo de nuevo.',
 }
 
 export default catalog

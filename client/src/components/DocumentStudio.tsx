@@ -12,7 +12,10 @@ import { getJSON } from '../api.ts'
 import StudioAIPanel from './studio/StudioAIPanel.tsx'
 import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
-import { ArtifactConcurrencyDialogs, artifactRequest, handledError, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
+import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
+import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
+import { inertAttr } from './studio/versionsLogic.ts'
+import { ArtifactConcurrencyDialogs, artifactRequest, handledError, studioFocusFallback, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // Full-screen studio for a generated `document` — the prose sibling of Deck/
@@ -53,6 +56,8 @@ interface DocumentStudioProps {
   documentId?: number | string | null
   onClose?: () => void
   pushToast?: (message: string) => void
+  /** an info toast (good news such as "v5 saved"); pushToast is the shell's error notifier */
+  notify?: (message: string) => void
   models?: Array<{ id: string; in?: number; out?: number }>
   model?: string
   /** moves the chat into a project and opens its members; the button shows only when this is passed */
@@ -94,9 +99,11 @@ function TweakOverlay({ instruction }: { instruction: string }) {
   )
 }
 
-export default function DocumentStudio({ open, documentId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: DocumentStudioProps) {
+export default function DocumentStudio({ notify, open, documentId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: DocumentStudioProps) {
   const t = useT()
-  const [doc, setDoc] = useState<DocDto | null | undefined>(null)
+  // the head document: what the studio edits and saves. The document on screen (`doc`, below) is this, or an older version opened read-only (versioning-v4)
+  const [headDoc, setDoc] = useState<DocDto | null | undefined>(null)
+  const [versionConflict, setVersionConflict] = useState(false) // a version write answered 409 conflict: the existing conflict dialog, reload only
   // optimistic concurrency (SH4): the revision the document is based on, a pending 409 conflict, and 'another AI edit is running'
   const cc = useArtifactConcurrency<DocDto>()
   const [loading, setLoading] = useState(false)
@@ -123,11 +130,11 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
   const titleId = useId()
   const printRef = useRef<HTMLDivElement>(null)
 
-  const dirty = editing && !!doc && draft !== (doc.markdown || '')
+  const dirty = editing && !!headDoc && draft !== (headDoc.markdown || '')
   const state = useRef<StudioState>({} as StudioState)
   // live state for keyboard handlers and for writes that run later (queued
   // behind an older save, or re-run by Retry): they read it when they RUN
-  state.current = { editing, dirty, tweaking, saving, confirm, doc, draft, tweakPreview }
+  state.current = { editing, dirty, tweaking, saving, confirm, doc: headDoc, draft, tweakPreview } // writes read the HEAD, never a version on screen
 
   // Share's guarded close (design-guarded-close.md). The Shell asks through the handle and learns the outcome of THIS
   // studio's prompt. The promise lives exactly as long as the 'close' prompt on screen: Cancel, Keep editing, Esc, a new
@@ -182,6 +189,42 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
       .finally(() => setLoading(false))
   }, [open, documentId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // reload the head from the server (after a restore, the chat's sealed version, or a conflict): a fresh revision, nothing pending
+  const reloadHeadDoc = async () => {
+    if (!documentId) return
+    const r = await getJSON<{ document?: DocDto }>(`/api/documents/${documentId}`)
+    setDoc(r.document)
+    cc.adopt(r.document)
+    cc.setConflict(null)
+    setDraft(r.document?.markdown || '')
+    setEditing(false)
+    setTweakPreview(null)
+    save.reset()
+  }
+  // versioning-v4: the lock, the version panel and the read-only view of an older version. Writes read the revision from the same store the autosave uses.
+  const versioning = useArtifactVersioning({
+    kind: 'document',
+    artifactId: documentId,
+    open: !!open && !!documentId,
+    revisionRef: cc.revisionRef,
+    reloadHead: reloadHeadDoc,
+    hasPendingSave: () => save.status === 'error',
+    retryPendingSave: () => save.retry(),
+    hasUnsavedEdits: () => state.current.dirty || !!state.current.tweakPreview,
+    onConflict: () => setVersionConflict(true),
+    toast: pushToast,
+    notify,
+    localEditing: editing || !!tweakPreview || saving,
+  })
+  const ro = versioning.readOnly // the lock, or an older version on screen: every edit affordance is off
+  const viewedVersion = versioning.viewing
+  const doc: DocDto | null | undefined = viewedVersion
+    ? { ...(headDoc || {}), title: viewedVersion.title, markdown: (viewedVersion.content as { markdown?: string } | null)?.markdown ?? '' }
+    : headDoc
+  useEffect(() => {
+    if (save.status === 'saved') void versioning.refreshState()
+  }, [save.status]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const leaveEdit = () => {
     setDraft(doc?.markdown || '')
     setEditing(false)
@@ -226,7 +269,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
   // reaches the database once the user accepts (acceptTweak).
   const runTweak = async () => {
     const instruction = tweak.trim()
-    if (!instruction || tweaking || saving) return
+    if (ro || !instruction || tweaking || saving) return
     setLastInstruction(instruction)
     setTweaking(true)
     try {
@@ -271,7 +314,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
 
   // returns true once saved; a failure keeps the editor open with Retry
   const saveEdit = async () => {
-    if (saving) return false
+    if (saving || ro) return false
     return save.run(writeDraft) // writeDraft marks the save busy itself
   }
 
@@ -300,6 +343,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
       setTweakPreview(null)
       return true
     } catch (e) {
+      if ((e as { busy?: boolean })?.busy) versioning.noteBusy(e as { phase?: string; retryAfterMs?: number })
       if (cc.handle(e, 'preview')) throw handledError(e, t('docStudio.conflict.title'), t('docStudio.busy.title'))
       throw e
     } finally {
@@ -322,6 +366,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
       if (state.current.draft === sent) setEditing(false)
       return true
     } catch (e) {
+      if ((e as { busy?: boolean })?.busy) versioning.noteBusy(e as { phase?: string; retryAfterMs?: number })
       if (cc.handle(e, 'save')) throw handledError(e, t('docStudio.conflict.title'), t('docStudio.busy.title'))
       throw e
     } finally {
@@ -360,9 +405,17 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
   const download = async (format: string) => {
     setExporting(true)
     try {
-      const res = await fetch(`/api/documents/${documentId}/export?format=${format}`)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const blob = await res.blob()
+      let blob: Blob
+      if (viewedVersion) {
+        // an older version: the server renders ITS content (GET …/versions/:n/export), never the head's
+        const got = await versioning.exportViewed({ format })
+        if (!got) return
+        blob = got
+      } else {
+        const res = await fetch(`/api/documents/${documentId}/export?format=${format}`)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        blob = await res.blob()
+      }
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -425,12 +478,13 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
               <StudioIconButton
                 label={t('docStudio.edit')}
                 onClick={() => (editing ? requestLeaveEdit() : (setDraft(doc?.markdown || ''), setRawMode(false), setEditing(true)))}
-                disabled={!doc || !!tweakPreview}
+                disabled={!doc || !!tweakPreview || ro}
                 pressed={editing}
                 className={`grid-flow-col auto-cols-max gap-1.5 px-2 text-label font-semibold ${editing ? 'bg-accent-soft text-accent-text hover:text-accent-text' : ''}`}
               >
                 <Icon.Edit size={15} aria-hidden /> <span className="max-md:hidden">{t('docStudio.edit')}</span>
               </StudioIconButton>
+              {!!doc && !loading && <VersionsButton v={versioning} />}
               {onShare && (
                 <StudioIconButton
                   label={t('docStudio.share')}
@@ -461,8 +515,14 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
         />
       </div>
 
-      {/* body: the page, and the shared AI ask bar under it */}
-      <div className="doc-print-ancestor flex-1 min-h-0 flex flex-col">
+      <div className="no-print contents">
+        <LockBanner v={versioning} />
+        <ViewingBar v={versioning} onExport={() => download('docx')} />
+      </div>
+
+      {/* body: the page, and the shared AI ask bar under it; the version panel beside it */}
+      <div className="doc-print-ancestor flex-1 min-h-0 flex flex-col md:flex-row">
+      <div className="doc-print-ancestor flex-1 min-w-0 min-h-0 flex flex-col">
         <div className="doc-print-ancestor relative flex-1 min-h-0 flex flex-col">
           {loading && <div role="status" className="p-8 text-body text-muted">{t('docStudio.loading')}</div>}
           {loadError && <div role="alert" className="p-8 text-body text-danger">{loadError}</div>}
@@ -481,7 +541,8 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
                         <textarea
                           id="doc-studio-md"
                           value={draft}
-                          onChange={(e) => setDraft(e.target.value)}
+                          readOnly={ro}
+                          onChange={(e) => !ro && setDraft(e.target.value)}
                           spellCheck
                           autoFocus
                           className="min-h-[50vh] flex-1 resize-none bg-transparent p-4 font-mono text-body"
@@ -503,12 +564,16 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
                   </div>
                 ) : (
                   // default: WYSIWYG rich-text editor (click-and-type), toolbar over the page
-                  <RichTextEditor markdown={draft} onChange={setDraft} />
+                  // the lock: the rich editor has no read-only mode of its own, so its subtree is inert (unfocusable, unclickable, no shortcuts)
+                  <div {...inertAttr(ro)} aria-readonly={ro || undefined} className="contents">
+                    <RichTextEditor markdown={draft} onChange={setDraft} />
+                  </div>
                 )}
                 <div className="shrink-0 flex flex-wrap items-center gap-2 justify-between border-t border-border bg-raised px-3 py-2">
                   <button
                     type="button"
                     onClick={() => setRawMode((r) => !r)}
+                    disabled={ro}
                     className="min-h-8 max-md:min-h-11 flex items-center gap-1.5 rounded-control px-2.5 text-label font-medium text-muted hover:text-fg hover:bg-surface-3"
                     title={t('docStudio.toggleRawHint')}
                   >
@@ -522,7 +587,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
                     <button
                       type="button"
                       onClick={saveEdit}
-                      disabled={saving}
+                      disabled={saving || ro}
                       className="min-h-9 max-md:min-h-11 px-3 rounded-control text-body font-semibold bg-action text-on-action hover:opacity-90 disabled:bg-disabled disabled:text-disabled-text"
                     >
                       {saving ? t('common.saving') : t('docStudio.save')}
@@ -546,7 +611,7 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
         </div>
 
         {/* the shared AI ask bar — hidden while editing by hand (one editor at a time) */}
-        {!editing && doc && (
+        {!editing && doc && !ro && (
           <div className="no-print shrink-0 border-t border-border bg-surface px-3 py-3 md:px-6">
             <div className="mx-auto w-full max-w-3xl">
               <StudioAIPanel
@@ -570,7 +635,21 @@ export default function DocumentStudio({ open, documentId, onClose, pushToast, m
           </div>
         )}
       </div>
+      <div className="no-print contents">
+        <VersionsPanel v={versioning} />
+      </div>
+      </div>
 
+      <VersionsDialogs v={versioning} />
+      {versionConflict && (
+        <StudioConfirmDialog
+          title={t('docStudio.conflict.title')}
+          body={t('versions.conflictBody')}
+          onCancel={() => setVersionConflict(false)}
+          returnFocus={() => studioFocusFallback('doc')}
+          actions={[{ id: 'reload', label: t('docStudio.conflict.reload'), tone: 'primary', default: true, onClick: () => { setVersionConflict(false); void reloadHeadDoc() } }]}
+        />
+      )}
       {confirm && (
         <StudioConfirmDialog
           title={t('docStudio.discardTitle')}

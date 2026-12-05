@@ -16,7 +16,9 @@ import ChartBlock from './blocks/ChartBlock.tsx'
 import StudioAIPanel from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { sheetChartToBlock, chartValueResolver } from './studio/sheetChart.ts'
-import { ArtifactConcurrencyDialogs, artifactRequest, handledError, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
+import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
+import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
+import { ArtifactConcurrencyDialogs, artifactRequest, handledError, studioFocusFallback, useArtifactConcurrency } from './studio/artifactConcurrency.tsx'
 import { SaveStatus, StudioConfirmDialog, StudioHeader, StudioIconButton, studioPanelClass, useHistoryBack, useIsMobile, useIsOverlay, useSaveStatus, useStudioDialog } from './studio/StudioChrome.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
@@ -96,6 +98,8 @@ interface SpreadsheetStudioProps {
   spreadsheetId?: number | string | null
   onClose?: () => void
   pushToast?: (message: string) => void
+  /** an info toast (good news such as "v5 saved"); pushToast is the shell's error notifier */
+  notify?: (message: string) => void
   models?: Array<{ id: string; in?: number; out?: number }>
   model?: string
   /** moves the chat into a project and opens its members; the button shows only when this is passed */
@@ -550,10 +554,12 @@ function TweakOverlay({ instruction, scope }: { instruction: string; scope?: str
   )
 }
 
-export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushToast, models, model, onShare, sharePending = false, closeHandleRef }: SpreadsheetStudioProps) {
+export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushToast, notify, models, model, onShare, sharePending = false, closeHandleRef }: SpreadsheetStudioProps) {
   const t = useT() as Translate
   const { locale } = useI18n()
-  const [spec, setSpec] = useState<SpreadsheetDto | null>(null)
+  // the head workbook: what the studio saves. The workbook on screen (`spec`, below) is this, or an older version opened read-only (versioning-v4)
+  const [headSpec, setSpec] = useState<SpreadsheetDto | null>(null)
+  const [versionConflict, setVersionConflict] = useState(false) // a version write answered 409 conflict: the existing conflict dialog, reload only
   const [template, setTemplate] = useState<DeckTemplate | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -609,6 +615,42 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
       .catch((e: Error) => setLoadError(e.message || t('sheetStudio.loadError')))
       .finally(() => setLoading(false))
   }, [open, spreadsheetId, loadTick]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // reload the head from the server (after a restore, the chat's sealed version, or a conflict): a fresh revision, nothing pending
+  const reloadHeadSheet = async () => {
+    if (!spreadsheetId) return
+    const r = await getJSON<{ spreadsheet: SpreadsheetDto }>(`/api/spreadsheets/${spreadsheetId}`)
+    setSpec(r.spreadsheet)
+    cc.adopt(r.spreadsheet)
+    cc.setConflict(null)
+    setTweakPreview(null)
+    setTweakCost(null)
+    setSel(null)
+    save.reset()
+  }
+  // versioning-v4: the lock, the version panel and the read-only view of an older version. Writes read the revision from the same store the AI accept uses.
+  const versioning = useArtifactVersioning({
+    kind: 'spreadsheet',
+    artifactId: spreadsheetId,
+    open: !!open && !!spreadsheetId,
+    revisionRef: cc.revisionRef,
+    reloadHead: reloadHeadSheet,
+    hasPendingSave: () => save.status === 'error',
+    retryPendingSave: () => save.retry(),
+    hasUnsavedEdits: () => !!live.current.tweakPreview,
+    onConflict: () => setVersionConflict(true),
+    toast: pushToast,
+    notify,
+    localEditing: !!tweakPreview || saving,
+  })
+  const ro = versioning.readOnly // the lock, or an older version on screen: the AI panel and its quick actions are off
+  const viewedVersion = versioning.viewing
+  const spec: SpreadsheetDto | null = viewedVersion
+    ? ({ ...(headSpec || {}), ...(((viewedVersion.content as { spec?: object } | null)?.spec) || {}), title: viewedVersion.title } as SpreadsheetDto)
+    : headSpec
+  useEffect(() => {
+    if (save.status === 'saved') void versioning.refreshState()
+  }, [save.status]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const th = useMemo(() => resolveDeckTheme(template), [template])
   const fills = useMemo(() => roleFills(th), [th])
@@ -680,7 +722,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     }
   })
 
-  live.current = { spec, tweakPreview }
+  live.current = { spec: headSpec, tweakPreview } // a write reads the HEAD, never a version on screen
 
   // Guarded close (design-guarded-close.md). The workbook has no hand edits: the only work it can hold is an AI edit the
   // user ACCEPTED whose write has not landed (in flight, or failed and waiting for Retry). That edit lives only in this
@@ -767,9 +809,17 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
   const exportXlsx = async () => {
     setExporting(true)
     try {
-      const res = await fetch(`/api/spreadsheets/${spreadsheetId}/export`)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const blob = await res.blob()
+      let blob: Blob
+      if (viewedVersion) {
+        // an older version: the server renders ITS content (GET …/versions/:n/export), never the head's
+        const got = await versioning.exportViewed({})
+        if (!got) return
+        blob = got
+      } else {
+        const res = await fetch(`/api/spreadsheets/${spreadsheetId}/export`)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        blob = await res.blob()
+      }
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -789,7 +839,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
   // `override` is a quick action's prompt (always the current sheet); the ask bar sends what was typed.
   const runTweak = async (override?: string) => {
     const instruction = (override ?? tweak).trim()
-    if (!instruction || tweaking || saving) return
+    if (ro || !instruction || tweaking || saving) return
     const whole = override === undefined && tweakWhole
     setLastInstruction(instruction)
     setLastWhole(whole)
@@ -869,6 +919,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
       setTweakPreview(null)
       return true
     } catch (err) {
+      if ((err as { busy?: boolean })?.busy) versioning.noteBusy(err as { phase?: string; retryAfterMs?: number })
       if (cc.handle(err, 'preview')) throw handledError(err, t('sheetStudio.conflict.title'), t('sheetStudio.busy.title'))
       throw err
     } finally {
@@ -922,7 +973,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
     const key = { variance: 'variancePrompt', chart: 'chartPrompt', explain: 'explainPrompt' }[id]
     void runTweak(t(`sheetStudio.quick.${key}`, { range }))
   }
-  const showQuick = !!sel && !!mat && !tweakPreview && !tweaking && !saving && !quickOff
+  const showQuick = !!sel && !!mat && !tweakPreview && !tweaking && !saving && !quickOff && !ro
   const focusGrid = () => rootRef.current?.querySelector<HTMLElement>('[data-ds-paper]')?.focus()
   // Esc dismisses the selection actions and puts focus back on the grid; false when there was nothing to dismiss
   const dismissQuick = () => {
@@ -979,6 +1030,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
         actions={
           <>
             <SaveStatus status={save.status} error={save.error} onRetry={save.retry} />
+            {!!spec && !loading && <VersionsButton v={versioning} />}
             {onShare && (
               <StudioIconButton
                 label={t('sheetStudio.share')}
@@ -1004,6 +1056,9 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
         }
       />
 
+      <LockBanner v={versioning} />
+      <ViewingBar v={versioning} onExport={exportXlsx} />
+
       {loading && <div role="status" className="flex-1 grid place-items-center text-body text-muted">{t('sheetStudio.loading')}</div>}
       {loadError && !loading && (
         <div className="flex-1 grid place-items-center">
@@ -1017,7 +1072,8 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
       )}
 
       {spec && !loading && (
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           {/* formula bar: name box · fx · the resolved formula of the active cell */}
           <div role="group" aria-label={t('sheetStudio.formulaBar')} className="shrink-0 flex items-stretch h-10 border-b border-border bg-raised text-label">
             <span className="inline-flex items-center justify-center w-16 shrink-0 border-r border-border font-mono text-caption text-muted" aria-label={t('sheetStudio.nameBox')}>
@@ -1155,7 +1211,7 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
           </div>
 
           {/* the shared AI ask bar: this sheet or the whole workbook, with a reversible preview */}
-          <div ref={askRef} className="shrink-0 border-t border-border bg-surface px-3 py-3 flex flex-col gap-2 max-h-[45vh] overflow-y-auto">
+          {!ro && <div ref={askRef} className="shrink-0 border-t border-border bg-surface px-3 py-3 flex flex-col gap-2 max-h-[45vh] overflow-y-auto">
             <StudioAIPanel
               compact
               hint={t('sheetStudio.aiIntro')}
@@ -1189,8 +1245,20 @@ export default function SpreadsheetStudio({ open, spreadsheetId, onClose, pushTo
               <span className="font-medium">{instructionsSheetName(savedSheets.map((s) => s.name))}</span>
               {t('sheetStudio.footerNotePost')}
             </p>
-          </div>
+          </div>}
         </div>
+        <VersionsPanel v={versioning} />
+        </div>
+      )}
+      <VersionsDialogs v={versioning} />
+      {versionConflict && (
+        <StudioConfirmDialog
+          title={t('sheetStudio.conflict.title')}
+          body={t('versions.conflictBody')}
+          onCancel={() => setVersionConflict(false)}
+          returnFocus={() => studioFocusFallback('sheet')}
+          actions={[{ id: 'reload', label: t('sheetStudio.conflict.reload'), tone: 'primary', default: true, onClick: () => { setVersionConflict(false); void reloadHeadSheet() } }]}
+        />
       )}
       {confirmClose && (
         <StudioConfirmDialog

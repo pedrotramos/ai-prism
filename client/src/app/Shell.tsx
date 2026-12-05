@@ -432,6 +432,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         streamingDeck={studios.deckStudioId === 'streaming' ? (studios.streamingDeck as unknown as ComponentProps<typeof DeckStudio>['streamingDeck']) : null}
         onClose={studios.closeDeck}
         pushToast={toasts.notifyError}
+        notify={toasts.pushToast}
         focus={layout.deckFocus}
         onToggleFocus={layout.toggleDeckFocus}
         onEditModeChange={layout.setDeckEditFullscreen}
@@ -448,6 +449,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         spreadsheetId={studios.spreadsheetStudioId}
         onClose={() => studios.setSpreadsheetStudioId(null)}
         pushToast={toasts.notifyError}
+        notify={toasts.pushToast}
         onShare={shareStudio('spreadsheet', studios.spreadsheetStudioId)}
         sharePending={sharePending}
         closeHandleRef={sheetClose}
@@ -459,6 +461,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         documentId={studios.documentStudioId}
         onClose={() => studios.setDocumentStudioId(null)}
         pushToast={toasts.notifyError}
+        notify={toasts.pushToast}
         onShare={shareStudio('document', studios.documentStudioId)}
         sharePending={sharePending}
         closeHandleRef={docClose}

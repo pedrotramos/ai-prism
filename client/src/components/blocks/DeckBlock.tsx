@@ -3,6 +3,7 @@ import * as Icon from '../Icons.tsx'
 import HtmlSlideFrame from '../deck/HtmlSlideFrame.tsx'
 import type { FrameTemplate } from '../deck/HtmlSlideFrame.tsx'
 import ArtifactCard from './ArtifactCard.tsx'
+import VersionBadge from './VersionBadge.tsx'
 import { getJSON } from '../../api.ts'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
@@ -10,7 +11,7 @@ import type { TFn } from '../../lib/tFn.ts'
 type SlideLike = string | { html?: string } | null
 
 interface DeckBlockProps {
-  block: { type?: string; deckId?: string | number | null; title?: string; slides?: SlideLike[] }
+  block: { type?: string; deckId?: string | number | null; versionNo?: number; title?: string; slides?: SlideLike[] }
   onOpenDeck?: (id: string | number | null | undefined) => void
 }
 
@@ -96,6 +97,7 @@ export default function DeckBlock({ block, onOpenDeck }: DeckBlockProps) {
       }
     >
       {!isHtml && <p className="text-label text-muted">{t('deckBlock.legacy')}</p>}
+      <VersionBadge kind="deck" id={block.deckId} versionNo={block.versionNo} onOpen={onOpenDeck} />
     </ArtifactCard>
   )
 }
