@@ -1,7 +1,7 @@
 // Server- and deck-side rendering: `renderChartSvg` draws a spec with ECharts' zero-dependency SVG renderer (no DOM), then `sanitizeChartSvg` keeps
 // only an allowlist of drawing elements and attributes, so the string is safe to inject into a slide, a thumbnail or an <img> and carries no
 // external reference. It is self-contained (resolved colours, no var()): the deck export rasterizes exactly this (design-charts.md §R.13, D40).
-import { echarts } from './setup.ts'
+import { echarts } from './setupAll.ts'
 import { compileECharts, type CompileContext } from './compileECharts.ts'
 import type { ChartSpec } from '../chartSpec.ts'
 

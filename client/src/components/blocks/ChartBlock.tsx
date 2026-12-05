@@ -2,7 +2,7 @@
 // lazy: ChartView (ECharts) loads with the first chart, LegacyChart (Recharts) only under CHART_ENGINE=legacy. The shell reads the spec through
 // readChartSpec (v2 as stored, v1 upgraded, both validated) and never changes its type; what cannot be drawn is shown as the data in a table with
 // a quiet footnote.
-import { Component, Suspense, lazy, useId, useMemo, useRef, useState } from 'react'
+import { Component, Suspense, lazy, useCallback, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as Icon from '../Icons.tsx'
 import { downloadChartAsPng, downloadChartCsv } from '../../chartExport.ts'
@@ -16,12 +16,13 @@ import { chartToTable, chartViewOptions, readChartSpec, resolveChartEngine } fro
 import type { ChartBlockData, ChartEngine, ChartViewId, TableBlockData } from './blockData.ts'
 import { useChartStrings } from './chartStrings.ts'
 import type { ChartViewHandle } from './ChartView.tsx'
+import ChartSkeleton from './ChartSkeleton.tsx'
 import { describeChart, chartRows } from '../../../../shared/chart/describe.ts'
 import { isEChartsType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
 import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
 import type { ChartSpec } from '../../../../shared/chartSpec.js'
 
-const ChartView = lazy(() => import('./ChartView.tsx'))
+const loadChartView = () => lazy(() => import('./ChartView.tsx'))
 const LegacyChart = lazy(() => import('./LegacyChart.tsx'))
 
 // CHART_ENGINE: a build-time default (VITE_CHART_ENGINE) that a browser can override per profile (localStorage `prism.chartEngine`).
@@ -75,7 +76,12 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const panelId = `${uid}-panel`
   const frameRef = useRef<HTMLDivElement>(null)
   const handle = useRef<ChartViewHandle | null>(null)
-  const [loadFailed, setLoadFailed] = useState(false)
+  // 'draw': the chart cannot be drawn; 'load': a chunk did not load (a lazy import is cached as failed, so Try again makes a new one)
+  const [failure, setFailure] = useState<null | 'draw' | 'load'>(null)
+  const [attempt, setAttempt] = useState(0)
+  const ChartView = useMemo(loadChartView, [attempt])
+  const loadFailed = failure === 'load'
+  const onViewError = useCallback((k: 'draw' | 'load') => setFailure(k), [])
   const engine = useMemo(readEngine, [])
   const spec = useMemo(() => readChartSpec(block, locale), [block, locale])
   const isV1 = !block.spec && block.v !== 2
@@ -87,7 +93,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
     const v1 = spec ? downgradeChartBlock(spec) : null
     return v1 as ChartBlockData | null
   }, [engine, isV1, spec, block])
-  const drawable = !loadFailed && !!spec && (engine === 'legacy' ? !!legacy : isEChartsType(spec.type))
+  const drawable = failure === null && !!spec && (engine === 'legacy' ? !!legacy : isEChartsType(spec.type))
   const matrix = !!spec && spec.type === 'heatmap'
   const options = chartViewOptions(matrix)
   const firstView: ChartViewId = drawable ? (spec?.format?.view === 'pivot' ? 'pivot' : 'chart') : 'table'
@@ -107,11 +113,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
     label: t(`chart.view.${id}`),
     icon: id === 'chart' ? undefined : TABLE_ICON,
   }))
-  const fallback = (
-    <div className="flex items-center justify-center text-label text-faint" style={{ minHeight: height }} role="status" aria-busy="true">
-      {t('chart.loading')}
-    </div>
-  )
+  const fallback = <ChartSkeleton height={height} />
   const csvName = (title as string | undefined) || 'chart'
 
   return (
@@ -132,6 +134,12 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
         spec || legacy ? (
           <>
             {!drawable && <span data-chart-note className="mr-auto">{t(loadFailed ? 'chart.renderError' : 'chart.fallbackNote')}</span>}
+            {!drawable && loadFailed && (
+              <button type="button" data-chart-retry onClick={() => (setFailure(null), setAttempt((a) => a + 1))} className={BTN}>
+                <Icon.Regenerate size={14} />
+                <span>{t('chart.retry')}</span>
+              </button>
+            )}
             {view === 'chart' && drawable && (
               <button type="button" onClick={() => downloadChartAsPng(frameRef.current, title as string | undefined)} className={`${BTN} ml-auto`}>
                 <Icon.Download size={14} />
@@ -159,9 +167,9 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
       <div id={panelId} role="tabpanel" aria-labelledby={tabId(uid, view)} className="px-2 pt-1 pb-2">
         {view === 'chart' && drawable ? (
           <div role="img" aria-label={ariaLabel} className="w-full">
-            <Boundary onError={() => setLoadFailed(true)}>
+            <Boundary onError={() => setFailure('load')}>
               <Suspense fallback={fallback}>
-                {engine === 'legacy' && legacy ? <LegacyChart block={legacy} ariaLabel={ariaLabel} /> : <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={() => setLoadFailed(true)} />}
+                {engine === 'legacy' && legacy ? <LegacyChart block={legacy} ariaLabel={ariaLabel} /> : <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={onViewError} />}
               </Suspense>
             </Boundary>
           </div>

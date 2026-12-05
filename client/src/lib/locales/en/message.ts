@@ -156,6 +156,7 @@ export default {
   'chart.view.table': 'Table',
   'chart.switchLabel': 'Chart view',
   'chart.source': 'Source: {source}',
+  'chart.retry': 'Try again',
   'chart.loading': 'Loading chart…',
   'chart.fallbackNote': 'This chart could not be drawn; here is the data.',
   'chart.renderError': 'The chart could not be loaded; here is the data.',

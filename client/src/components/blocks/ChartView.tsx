@@ -5,6 +5,7 @@ import type { MutableRefObject, RefObject } from 'react'
 import { memoCompileECharts } from '../../../../shared/chart/compileECharts.ts'
 import type { CompileContext } from '../../../../shared/chart/compileECharts.ts'
 import { suggestHeight } from '../../../../shared/chart/support.ts'
+import { familyLoader, familyOf } from '../../../../shared/chart/families.ts'
 import { chartThemeFromApp } from '../../../../shared/chart/theme.ts'
 import type { ChartTheme } from '../../../../shared/chart/theme.ts'
 import type { ChartSpec } from '../../../../shared/chartSpec.ts'
@@ -13,6 +14,7 @@ import { useChartStrings } from './chartStrings.ts'
 import EChartSurface from './EChartSurface.tsx'
 import type { SurfaceHandle } from './EChartSurface.tsx'
 import KpiTile from './KpiTile.tsx'
+import ChartSkeleton from './ChartSkeleton.tsx'
 
 export interface ChartViewHandle {
   resetZoom: () => void
@@ -56,7 +58,8 @@ interface Props {
   spec: ChartSpec
   frameRef: RefObject<HTMLElement | null>
   handleRef: MutableRefObject<ChartViewHandle | null>
-  onError: () => void
+  /** 'draw': the chart cannot be drawn; 'load': a piece of code did not load (the shell offers Try again) */
+  onError: (kind: 'draw' | 'load') => void
 }
 
 export default function ChartView({ spec, frameRef, handleRef, onError }: Props) {
@@ -86,30 +89,46 @@ export default function ChartView({ spec, frameRef, handleRef, onError }: Props)
   }, [handleRef])
 
   const height = suggestHeight(spec, width)
-  const onErr = useCallback(() => onError(), [onError])
+  const onErr = useCallback(() => onError('draw'), [onError])
+  // a type outside the core loads its family first; the skeleton stays until it is registered (no flash of an empty chart)
+  const family = familyOf(spec.type)
+  const [, setLoaded] = useState(0)
+  const ready = familyLoader.isLoaded(family)
+  useEffect(() => {
+    if (ready) return
+    let live = true
+    familyLoader.load(family).then(
+      () => live && setLoaded((n) => n + 1),
+      () => live && onError('load')
+    )
+    return () => {
+      live = false
+    }
+  }, [family, ready, onError])
   const option = useMemo(() => {
-    if (!theme) return null
+    if (!theme || !ready) return null
     const ctx: CompileContext = { theme, width, height, locale, mode: 'interactive', reducedMotion, strings, decal }
     try {
       return memoCompileECharts(spec, ctx) as Record<string, unknown>
     } catch {
       return null
     }
-  }, [spec, theme, width, height, locale, reducedMotion, strings, decal])
+  }, [spec, theme, ready, width, height, locale, reducedMotion, strings, decal])
 
   // a compile failure is a chart that cannot be drawn: the shell shows the table
   useEffect(() => {
-    if (theme && !option) onErr()
-  }, [theme, option, onErr])
+    if (theme && ready && !option) onErr()
+  }, [theme, ready, option, onErr])
 
   return (
     <div ref={wrap} className="w-full" style={{ minHeight: spec.type === 'kpi' ? undefined : height }}>
-      {option &&
-        (spec.type === 'kpi' ? (
-          <KpiTile spec={spec} option={option} locale={locale} strings={strings} handleRef={surface} onError={onErr} />
-        ) : (
-          <EChartSurface option={option} height={height} handleRef={surface} onError={onErr} />
-        ))}
+      {!option && !theme ? null : !option ? (
+        <ChartSkeleton height={height} />
+      ) : spec.type === 'kpi' ? (
+        <KpiTile spec={spec} option={option} locale={locale} strings={strings} handleRef={surface} onError={onErr} />
+      ) : (
+        <EChartSurface option={option} height={height} handleRef={surface} onError={onErr} />
+      )}
     </div>
   )
 }

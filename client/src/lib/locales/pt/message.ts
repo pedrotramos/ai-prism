@@ -159,6 +159,7 @@ const catalog: Record<keyof typeof en, string> = {
   'chart.view.table': 'Tabela',
   'chart.switchLabel': 'Visualização do gráfico',
   'chart.source': 'Fonte: {source}',
+  'chart.retry': 'Tentar de novo',
   'chart.loading': 'Carregando gráfico…',
   'chart.fallbackNote': 'Não foi possível desenhar este gráfico; aqui estão os dados.',
   'chart.renderError': 'Não foi possível carregar o gráfico; aqui estão os dados.',

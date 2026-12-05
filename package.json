@@ -27,6 +27,7 @@
     "local:reset": "bash scripts/local-postgres.sh reset",
     "local:seed": "node --env-file=.env.local scripts/seed-local.mjs",
     "build:client": "vite build",
+    "check:chart-chunks": "node scripts/check-chart-chunks.mjs",
     "typecheck": "tsc --noEmit",
     "build:server": "node scripts/build-appkit.mjs",
     "bundle": "npm run build:client && npm run build:server",
