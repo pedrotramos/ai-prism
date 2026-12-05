@@ -22,7 +22,7 @@ const LOCK_DECL =
   /\b(?:export\s+)?const\s+([A-Z0-9_]*_LOCK(?:_KEY)?)(?:\s*:\s*[^=\n]+)?\s*=\s*(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*)\b/g
 
 function lockKeys(text: string): { name: string; value: number }[] {
-  return [...text.matchAll(LOCK_DECL)].map((m) => ({ name: m[1], value: Number(m[2].replaceAll('_', '')) }))
+  return [...text.matchAll(LOCK_DECL)].map((m) => ({ name: m[1]!, value: Number(m[2]!.replaceAll('_', '')) }))
 }
 
 function sourceFiles(dir: string): string[] {
