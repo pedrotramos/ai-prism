@@ -12,7 +12,7 @@ import TableBlock from './TableBlock.tsx'
 import PivotBlock from './PivotBlock.tsx'
 import BlockFrame from './BlockFrame.tsx'
 import BlockSwitch, { tabId } from './BlockSwitch.tsx'
-import { chartToTable, chartViewOptions, readChartSpec, resolveChartEngine } from './blockData.ts'
+import { chartToTable, chartViewOptions, rawSpecTable, rawSpecTitle, readChartSpec, resolveChartEngine } from './blockData.ts'
 import type { ChartBlockData, ChartEngine, ChartViewId, TableBlockData } from './blockData.ts'
 import { useChartStrings } from './chartStrings.ts'
 import type { ChartViewHandle } from './ChartView.tsx'
@@ -65,6 +65,8 @@ function tableOf(spec: ChartSpec | null, block: ChartBlockData, header: string):
     const { columns, rows } = chartRows(spec, header)
     return { type: 'table', title: null, columns, rows: rows.map((r) => r.map((c) => (c === null ? null : String(c)))) }
   }
+  const raw = rawSpecTable(block, header)
+  if (raw) return raw
   return Array.isArray(block.series) ? chartToTable({ ...block, series: block.series.map((s) => ({ ...s, data: Array.isArray(s?.data) ? s.data : [] })) }, header) : { type: 'table', title: null, columns: [], rows: [] }
 }
 
@@ -101,7 +103,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const view: ChartViewId = !drawable ? 'table' : picked && options.includes(picked) ? picked : firstView
 
   const f = spec?.format
-  const title = f?.title ?? block.title
+  const title = f?.title ?? block.title ?? (spec ? undefined : rawSpecTitle(block))
   const subtitle = [f?.subtitle, f?.caption ?? block.caption, f?.source ? t('chart.source', { source: f.source }) : null].filter(Boolean).join(' · ')
   const ariaLabel = spec ? describeChart(spec, locale, strings) : `${title || t('chart.untitled')}`
   const typeAttr = spec ? (spec.format?.view === 'pivot' ? 'pivot' : spec.type) : String(block.chartType ?? 'bar')

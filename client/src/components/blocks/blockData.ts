@@ -275,3 +275,26 @@ export function heatCell(palette: HeatPalette, t: number): { fill: string; text:
   if (contrastRatio(text, fill) >= AA || !palette.chip) return { fill, text, chip: null }
   return { fill, text: readableOn(palette.chip, palette.text), chip: palette.chip }
 }
+
+/**
+ * The data of a v2 block whose spec cannot be drawn, as a table: a best-effort read of its raw series, with every label coerced to text and every
+ * value to a finite number or an empty cell. Nothing from the raw spec is trusted beyond that (the validator already refused it).
+ */
+export function rawSpecTable(block: unknown, labelHeader: string): TableBlockData | null {
+  const spec = isObj(block) ? block.spec : null
+  const data = isObj(spec) ? spec.data : null
+  const list = isObj(data) && Array.isArray(data.series) ? data.series : null
+  if (!list) return null
+  const series: ChartSeries[] = list.filter(isObj).map((s) => ({
+    name: typeof s.name === 'string' ? s.name : undefined,
+    data: (Array.isArray(s.data) ? s.data : []).filter(isObj).map((p) => ({ label: String(p.label ?? ''), value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : null })),
+  }))
+  return chartToTable({ chartType: 'bar', series }, labelHeader)
+}
+
+/** The title a block shows when its spec could not be validated: the raw format title, as text. */
+export function rawSpecTitle(block: unknown): string | undefined {
+  const spec = isObj(block) ? block.spec : null
+  const f = isObj(spec) && isObj(spec.format) ? spec.format : null
+  return f && typeof f.title === 'string' ? f.title.slice(0, 120) : undefined
+}

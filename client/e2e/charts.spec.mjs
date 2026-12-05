@@ -1,10 +1,15 @@
-// Analysis kinds in the chat (W2-9): a pivot table, a heatmap, a scatter and a
-// histogram rendered from chart blocks, coloured from the theme tokens, each
-// with a text alternative and no serious axe violation. Served with page.route
-// so the recorded fixtures stay untouched.
+// Charts in the chat (design-charts.md §R.5, CH2): every non-map type drawn by ECharts from a model-authored spec, with the tooltip, the legend
+// toggle, zoom, the Chart/Table switch, PNG and CSV, the families that load on demand, the XSS fixture, the legacy engine, accessibility and the
+// artifact cards of the same messages. Served with page.route so the recorded fixtures stay untouched. State is read from data-* attributes
+// (data-zoom-range, data-hidden-series), never by dragging gestures.
+//
+// CHART_EVIDENCE_DIR=<dir> additionally saves a screenshot of every type, light and dark, plain / highlight / labels / annotations.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { mkdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { loadFixtures, newVariantContext, AXE_TAGS } from './lib.mjs'
+import { FIXTURES, XSS_SPEC, HOSTILE } from '../../shared/chart/testFixtures.ts'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -15,52 +20,17 @@ const PIVOT = [
   { name: 'Loja', data: [{ label: 'Sul', value: 120 }, { label: 'Norte', value: 80 }, { label: 'Sudeste', value: 300 }] },
   { name: 'Online', data: [{ label: 'Sul', value: 90 }, { label: 'Norte', value: null }, { label: 'Sudeste', value: 410 }] },
 ]
-const BLOCKS = [
-  { type: 'chart', chartType: 'pivot', title: 'Receita por região e canal', rowLabel: 'Região', colLabel: 'Canal', valueLabel: 'Receita', series: PIVOT },
-  { type: 'chart', chartType: 'heatmap', title: 'Intensidade de receita', rowLabel: 'Região', colLabel: 'Canal', valueLabel: 'Receita', series: PIVOT },
-  {
-    type: 'chart',
-    chartType: 'scatter',
-    title: 'Pedidos vs receita',
-    xLabel: 'Receita',
-    yLabel: 'Pedidos',
-    series: [
-      { name: 'Sul', data: [{ label: '', x: 10, y: 2 }, { label: '', x: 20, y: 5 }, { label: '', x: 30, y: 6 }] },
-      { name: 'Norte', data: [{ label: '', x: 12, y: 1 }, { label: '', x: 25, y: 3 }] },
-    ],
-  },
-  { type: 'chart', chartType: 'histogram', title: 'Distribuição de receita', series: [{ name: 'Receita', data: [{ label: '0–10', value: 3 }, { label: '10–20', value: 7 }, { label: '20–30', value: 4 }, { label: '30–40', value: 1 }] }] },
-]
+const v2 = (spec, i = 0) => ({ type: 'chart', v: 2, chartId: `c:9001:${i}`, spec })
+const TYPES = Object.keys(FIXTURES)
+const SURFACE = '[data-echart] svg[data-chart-surface]'
 
-// Readiness for the four blocks, read in ONE browser task (Recharts re-mounts
-// marks during its entrance animation): the pivot table rows, the 5 heatmap
-// cells painted with resolved token colours (not the pre-resolve var()
-// fallback), the 5 scatter symbols and the 4 histogram bars painted.
-async function chartsRendered(page) {
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const q = (k) => document.querySelector(`[data-chart-type="${k}"]`)
-          const painted = (els) => els.filter((e) => { const f = getComputedStyle(e).fill; return f && f !== 'none' }).length
-          const heat = [...(q('heatmap')?.querySelectorAll('[data-heat-cell][data-empty="false"]') || [])]
-          return {
-            pivotRows: q('pivot')?.querySelectorAll('tbody tr').length || 0,
-            heatResolved: heat.filter((e) => /^#[0-9a-f]{6}$/i.test(e.getAttribute('fill') || '')).length,
-            scatter: painted([...(q('scatter')?.querySelectorAll('.recharts-scatter-symbol path') || [])]),
-            bars: painted([...(q('histogram')?.querySelectorAll('.recharts-bar-rectangle path') || [])]),
-          }
-        }),
-      { message: 'all four analysis blocks rendered and painted', timeout: 15_000 }
-    )
-    .toEqual({ pivotRows: 3, heatResolved: 5, scatter: 5, bars: 4 })
-}
-
-async function openAnalysis(browser, variant, blocks = BLOCKS, ready = '[data-chart-type="histogram"]') {
+async function openBlocks(browser, variant, blocks, ready, extra = {}) {
   const ctx = await newVariantContext(browser, variant)
+  if (extra.init) await ctx.addInitScript(extra.init)
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
+  if (extra.reducedMotion) await page.emulateMedia({ reducedMotion: 'reduce' })
   const body = sessionBody(ids.s3)
   body.messages = [
     body.messages[0],
@@ -80,76 +50,293 @@ async function openAnalysis(browser, variant, blocks = BLOCKS, ready = '[data-ch
       reasoning: null,
     },
   ]
-  await page.route(`**/api/sessions/${ids.s3}/messages`, (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-  )
+  await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
+  if (extra.before) await extra.before(page)
   await page.goto(`/#/chat/${ids.s3}`)
-  await page.locator(ready).waitFor({ timeout: 15_000 })
+  if (ready) await page.locator(ready).first().waitFor({ timeout: 20_000 })
   return { ctx, page, errors }
 }
+const block = (page, type) => page.locator(`[data-block="chart"][data-chart-type="${type}"]`).first()
+const surface = (b) => b.locator(SURFACE).first()
 
-test('the four analysis kinds render with text alternatives and token colours', async ({ browser }) => {
-  const { ctx, page, errors } = await openAnalysis(browser, { theme: 'dark', mobile: false })
-
-  // pivot: a real table with row/column headers, totals and an em dash for the empty cell
-  const pivot = page.locator('[data-chart-type="pivot"]')
-  await expect(pivot.getByRole('table')).toBeVisible()
-  await expect(pivot.getByRole('columnheader', { name: 'Online' })).toBeVisible()
-  await expect(pivot.getByRole('rowheader', { name: 'Sudeste' })).toBeVisible()
-  await expect(pivot.getByRole('cell', { name: '—' })).toHaveCount(1)
-  await expect(pivot.getByRole('cell', { name: '710' })).toBeVisible() // Sudeste total
-  await expect(pivot.getByRole('cell', { name: '1,000' })).toBeVisible() // grand total
-
-  // heatmap: one shaded cell per row x column, labelled for assistive tech
-  const heat = page.locator('[data-chart-type="heatmap"]')
-  await expect(heat.locator('[role="img"]')).toHaveAttribute('aria-label', /Intensidade de receita/)
-  const cells = heat.locator('[data-heat-cell]')
-  await expect(cells).toHaveCount(6)
-  const fills = await cells.evaluateAll((els) => els.map((e) => e.getAttribute('fill')))
-  expect(new Set(fills.filter(Boolean)).size).toBeGreaterThan(2)
-  // the empty cell is not painted as a low value
-  await expect(heat.locator('[data-heat-cell][data-empty="true"]')).toHaveCount(1)
-
-  // scatter: one dot per point, two groups in two colours
-  const scatter = page.locator('[data-chart-type="scatter"]')
-  await expect(scatter.locator('[role="img"]')).toHaveAttribute('aria-label', /Pedidos vs receita/)
-  await expect
-    .poll(() => scatter.evaluate((c) => c.querySelectorAll('.recharts-scatter-symbol').length), { timeout: 10_000 })
-    .toBe(5)
-  const dotFills = await scatter.evaluate((c) => [...new Set([...c.querySelectorAll('.recharts-scatter-symbol path')].map((e) => getComputedStyle(e).fill))])
-  expect(dotFills.length).toBe(2)
-  expect(dotFills).not.toContain('rgb(0, 0, 0)')
-
-  // histogram: contiguous bars, one per bin
-  const hist = page.locator('[data-chart-type="histogram"]')
-  await expect
-    .poll(() => hist.evaluate((c) => c.querySelectorAll('.recharts-bar-rectangle').length), { timeout: 10_000 })
-    .toBe(4)
-  await expect(hist.locator('[role="img"]')).toHaveAttribute('aria-label', /Histogram/)
-
-  // the Table tab works for the new kinds too
-  await scatter.getByRole('tab', { name: 'Table' }).click()
-  await expect(scatter.getByRole('columnheader', { name: 'Receita' })).toBeVisible()
-  expect(errors).toEqual([])
-  await ctx.close()
+const series = (name, values, labels) => ({ name, data: values.map((value, i) => ({ label: labels[i] ?? `L${i + 1}`, value })) })
+const longLine = (n, zoom) => ({
+  v: 2,
+  type: 'line',
+  data: { series: [series('Daily', Array.from({ length: n }, (_, i) => 10 + (i % 17)), Array.from({ length: n }, (_, i) => `d${i + 1}`))] },
+  format: { title: 'A long series', ...(zoom ? { interaction: { zoom } } : {}) },
 })
 
-test('the analysis blocks have no serious or critical axe violations (both themes)', async ({ browser }) => {
-  for (const variant of [{ theme: 'dark', mobile: false }, { theme: 'light', mobile: true }]) {
-    const { ctx, page, errors } = await openAnalysis(browser, variant)
-    await chartsRendered(page)
-    const res = await new AxeBuilder({ page }).include('[data-block="chart"]').withTags(AXE_TAGS).analyze()
-    const bad = res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
-    expect(bad, variant.theme).toEqual([])
+// ---- every type ------------------------------------------------------------------------------------------------------------------------
+
+test('every non-map type is drawn by ECharts with a text alternative and no var() in the SVG (both themes)', async ({ browser }) => {
+  for (const theme of ['light', 'dark']) {
+    const blocks = TYPES.map((t, i) => v2(FIXTURES[t], i))
+    const { ctx, page, errors } = await openBlocks(browser, { theme, mobile: false }, blocks, `[data-chart-type="${TYPES.at(-1)}"] ${SURFACE}`)
+    for (const t of TYPES) {
+      const b = block(page, t)
+      await b.scrollIntoViewIfNeeded()
+      if (t === 'kpi') await expect(b.locator('[data-kpi-tile] [data-kpi-value]')).toHaveText('1,250,000')
+      else await expect(surface(b), `${t} ${theme}`).toBeVisible({ timeout: 20_000 })
+      await expect(b.locator('[role="img"]').first(), t).toHaveAttribute('aria-label', /.{20,}/)
+      const svg = await b.locator('svg').first().evaluate((e) => e.outerHTML)
+      expect(svg.includes('var('), `${t} ${theme}: var( in the SVG`).toBe(false)
+    }
     expect(errors).toEqual([])
     await ctx.close()
   }
 })
 
-// ---- W2-1: the block frame, the chart type switch (Q15-A), the artifact cards
-// and the elicitation chips.
+test('the tooltip shows the hovered category with our own formatter', async ({ browser }) => {
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(FIXTURES.bar)], SURFACE)
+  const b = block(page, 'bar')
+  const box = await surface(b).boundingBox()
+  await expect
+    .poll(async () => {
+      await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5)
+      await page.mouse.move(box.x + box.width * 0.31, box.y + box.height * 0.5)
+      return (await b.locator('[data-echart] > div').allInnerTexts()).join(' ')
+    }, { timeout: 10_000 })
+    .toMatch(/EMEA|North America|LATAM|APAC/)
+  await ctx.close()
+})
 
-const ONE_SERIES = (values) => [{ name: 'Receita', data: values.map((value, i) => ({ label: `L${i + 1}`, value })) }]
+test('hostile labels, series names, titles and notes render as text: the SVG, the tooltip and the page stay inert', async ({ browser }) => {
+  const { ctx, page, errors } = await openBlocks(browser, { theme: 'dark', mobile: false }, [v2(XSS_SPEC)], SURFACE)
+  const b = block(page, 'bar')
+  const box = await surface(b).boundingBox()
+  for (const fx of [0.25, 0.3, 0.6, 0.75]) {
+    await page.mouse.move(box.x + box.width * fx, box.y + box.height * 0.5)
+    await page.mouse.move(box.x + box.width * (fx + 0.01), box.y + box.height * 0.5)
+  }
+  await expect.poll(async () => (await b.locator('[data-echart] > div').allInnerTexts()).join(' '), { timeout: 10_000 }).toContain('<img')
+  await expect(page.locator('[data-block] img, [data-block] script, [data-echart] b:has(img)')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+  expect(await b.locator('svg').first().evaluate((e) => /<img|<script|onerror/i.test(e.outerHTML.replace(/&lt;[^]*?&gt;/g, '')))).toBe(false)
+  // the title and the note are text too
+  await expect(b.locator('[data-block-title]')).toContainText(HOSTILE)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('the legend toggles a series, and the state is readable', async ({ browser }) => {
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(FIXTURES.bar)], SURFACE)
+  const b = block(page, 'bar')
+  const host = b.locator('[data-echart]').first()
+  await b.locator('svg text', { hasText: /^Q3$/ }).first().click()
+  await expect(host).toHaveAttribute('data-hidden-series', '1')
+  await b.locator('svg text', { hasText: /^Q3$/ }).first().click()
+  await expect(host).toHaveAttribute('data-hidden-series', '0')
+  await ctx.close()
+})
+
+// "auto" above 60 points is pinned in compileECharts.test.ts: the validator caps a line at 30 points (CHART_LIMITS), so a chat block never reaches it yet.
+test('zoom: forced on or off by the format, none by default for 30 points, and reset', async ({ browser }) => {
+  const blocks = [v2(longLine(30, 'on')), v2({ ...longLine(5, 'on'), format: { title: 'Zoom on', interaction: { zoom: 'on' } } }, 1), v2({ ...longLine(30, 'off'), format: { title: 'Zoom off', interaction: { zoom: 'off' } } }, 2), v2(FIXTURES.pie, 3), v2({ ...longLine(30), format: { title: 'Zoom auto' } }, 4)]
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, blocks, SURFACE)
+  const named = (t) => page.locator('[data-block="chart"]', { hasText: t }).first()
+  const reset = (b) => b.getByRole('button', { name: 'Reset zoom' })
+  await expect(reset(named('A long series'))).toBeVisible()
+  await expect(reset(named('Zoom on'))).toBeVisible()
+  await expect(reset(named('Zoom off'))).toHaveCount(0)
+  await expect(reset(named('Zoom auto'))).toHaveCount(0)
+  await expect(reset(block(page, 'pie'))).toHaveCount(0)
+
+  const b = named('A long series')
+  const host = b.locator('[data-echart]').first()
+  await b.scrollIntoViewIfNeeded()
+  const box = await surface(b).boundingBox()
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.4)
+  await page.mouse.wheel(0, -300)
+  await expect(host).toHaveAttribute('data-zoom-range', /^\d+-\d+$/, { timeout: 10_000 })
+  await expect(host).not.toHaveAttribute('data-zoom-range', '0-100')
+  await reset(b).click()
+  await expect(host).toHaveAttribute('data-zoom-range', '0-100')
+  await ctx.close()
+})
+
+// ---- the shell: Chart / Table, PNG, CSV ----------------------------------------------------------------------------------------------
+
+test('the block offers the chart and its table only, with the same rows, and the keyboard moves between them', async ({ browser }) => {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto(`/#/chat/${ids.s1}`)
+  const chart = page.locator('[data-block="chart"]').first()
+  await chart.waitFor({ timeout: 15_000 })
+  await expect(surface(chart)).toBeVisible({ timeout: 15_000 })
+
+  // a v1 block of two series: no type alternates any more
+  const tabs = chart.getByRole('tablist', { name: 'Chart view' }).getByRole('tab')
+  await expect(tabs).toHaveText(['Chart', 'Table'])
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
+  await expect(chart.locator('[role="img"]').first()).toHaveAttribute('aria-label', /^Bar chart: Revenue by region/)
+  await expect(chart.locator('[data-block-subtitle]')).toHaveText('Source: main.sales.fct_revenue')
+
+  await tabs.nth(1).click()
+  await expect(chart.getByRole('cell', { name: 'North America' })).toBeVisible()
+  const rows = await chart.locator('tbody tr').evaluateAll((rs) => rs.map((r) => [...r.children].map((c) => c.textContent)))
+  expect(rows).toEqual([
+    ['North America', '41.2', '41.5'],
+    ['EMEA', '27.9', '30.6'],
+    ['LATAM', '12.4', '15'],
+    ['APAC', '18.1', '17'],
+  ])
+  await expect(chart.getByRole('columnheader', { name: 'Q3' })).toBeVisible()
+  // a table has no picture to export, but its data can be downloaded
+  await expect(chart.getByRole('button', { name: 'Export as image (PNG)' })).toHaveCount(0)
+  await expect(chart.getByRole('button', { name: 'Export data (CSV)' })).toBeVisible()
+
+  // arrows, Home and End move and select; one tab stop
+  const chartTab = chart.getByRole('tab', { name: 'Chart' })
+  const tableTab = chart.getByRole('tab', { name: 'Table' })
+  await chartTab.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(tableTab).toBeFocused()
+  await expect(tableTab).toHaveAttribute('aria-selected', 'true')
+  await expect(chart.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', await tableTab.getAttribute('id'))
+  await page.keyboard.press('Home')
+  await expect(chartTab).toBeFocused()
+  await expect(chartTab).toHaveAttribute('tabindex', '0')
+  await expect(tableTab).toHaveAttribute('tabindex', '-1')
+  await expect(surface(chart)).toBeVisible()
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('PNG and CSV downloads: the picture carries the title, the CSV the rows (formula cells defused)', async ({ browser }) => {
+  const spec = { v: 2, type: 'bar', data: { series: [series('Rev', [5, -3], ['=SUM(A1)', 'plain'])] }, format: { title: 'Export me' } }
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(spec)], SURFACE)
+  const b = block(page, 'bar')
+  const footer = b.locator('[data-block-footer]')
+  const [png] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), footer.getByRole('button', { name: 'Export as image (PNG)' }).click()])
+  expect(png.suggestedFilename()).toBe('Export_me.png')
+  const magic = readFileSync(await png.path()).subarray(0, 4)
+  expect([...magic]).toEqual([0x89, 0x50, 0x4e, 0x47])
+  const [csv] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), footer.getByRole('button', { name: 'Export data (CSV)' }).click()])
+  expect(csv.suggestedFilename()).toBe('Export_me.csv')
+  const text = readFileSync(await csv.path(), 'utf8').replace(/^﻿/, '')
+  expect(text).toBe("Category,Rev\r\n'=SUM(A1),5\r\nplain,-3")
+  await expect(footer).not.toContainText(/python|calculated|computed/i)
+  await ctx.close()
+})
+
+test('a v1 pivot opens as its table, the heatmap is its chart, and a v1 scatter and histogram are drawn', async ({ browser }) => {
+  const blocks = [
+    { type: 'chart', chartType: 'pivot', title: 'Receita por região e canal', rowLabel: 'Região', colLabel: 'Canal', valueLabel: 'Receita', series: PIVOT },
+    {
+      type: 'chart', chartType: 'scatter', title: 'Pedidos vs receita', xLabel: 'Receita', yLabel: 'Pedidos',
+      series: [{ name: 'Sul', data: [{ label: '', x: 10, y: 2 }, { label: '', x: 20, y: 5 }] }, { name: 'Norte', data: [{ label: '', x: 12, y: 1 }] }],
+    },
+    { type: 'chart', chartType: 'histogram', title: 'Distribuição de receita', series: [series('Receita', [3, 7, 4, 1], ['0–10', '10–20', '20–30', '30–40'])] },
+  ]
+  const { ctx, page, errors } = await openBlocks(browser, { theme: 'dark', mobile: false }, blocks, `[data-chart-type="histogram"] ${SURFACE}`)
+  const pivot = page.locator('[data-chart-type="pivot"]')
+  await expect(pivot.getByRole('tab', { name: 'Pivot table' })).toHaveAttribute('aria-selected', 'true')
+  await expect(pivot.getByRole('table')).toBeVisible()
+  await expect(pivot.getByRole('columnheader', { name: 'Online' })).toBeVisible()
+  await expect(pivot.getByRole('cell', { name: '1,000' })).toBeVisible()
+  await pivot.getByRole('tab', { name: 'Chart' }).click()
+  await expect(surface(pivot)).toBeVisible({ timeout: 15_000 })
+  await expect(pivot.locator('svg text', { hasText: /^Sudeste$/ }).first()).toBeVisible()
+  await pivot.getByRole('tab', { name: 'Pivot table' }).click()
+  await expect(pivot.getByRole('cell', { name: '1,000' })).toBeVisible()
+
+  const scatter = block(page, 'scatter')
+  await expect(scatter.locator('[role="img"]').first()).toHaveAttribute('aria-label', /Pedidos vs receita/)
+  await scatter.getByRole('tab', { name: 'Table' }).click()
+  await expect(scatter.getByRole('columnheader', { name: 'Receita' })).toBeVisible()
+  await expect(block(page, 'histogram').locator('[role="img"]').first()).toHaveAttribute('aria-label', /Histogram chart/)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('what cannot be drawn is the data in a table with a quiet footnote: a fatal spec, a map type, a malformed v1 series', async ({ browser }) => {
+  const blocks = [
+    v2({ v: 2, type: 'sunburst', data: { series: [series('A', [1, 2], ['x', 'y'])] }, format: { title: 'Unknown type' } }, 0),
+    v2({ v: 2, type: 'choropleth', data: { geo: [['SP', 1], ['RJ', 2]] }, format: { title: 'A map' } }, 1),
+    { type: 'chart', chartType: 'bar', title: 'Malformed series', series: [{ name: 'no data' }] },
+  ]
+  const { ctx, page, errors } = await openBlocks(browser, { theme: 'light', mobile: false }, blocks, '[data-chart-note]')
+  for (const title of ['Unknown type', 'A map', 'Malformed series']) {
+    const b = page.locator('[data-block="chart"]', { hasText: title })
+    await expect(b.locator('[data-chart-note]'), title).toHaveText(/could not be drawn/)
+    await expect(b.locator(SURFACE)).toHaveCount(0)
+    await expect(b.getByRole('tablist')).toHaveCount(0)
+  }
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+// ---- families: loaded on demand ---------------------------------------------------------------------------------------------------------
+
+test('a family loads behind the skeleton, and a failed import offers the table, a footnote and Try again', async ({ browser }) => {
+  let fail = true
+  const { ctx, page, errors } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(FIXTURES.treemap)], null, {
+    before: async (p) => {
+      await p.route('**/assets/treemap-*.js', async (route) => {
+        if (fail) return route.abort('failed')
+        await new Promise((r) => setTimeout(r, 600))
+        return route.continue()
+      })
+    },
+  })
+  const b = page.locator('[data-block="chart"]').first()
+  await expect(b.locator('[data-chart-note]')).toContainText(/could not be loaded/, { timeout: 20_000 })
+  await expect(b.getByRole('button', { name: 'Try again' })).toBeVisible()
+  await expect(b.getByRole('table')).toBeVisible()
+  await expect(b.locator(SURFACE)).toHaveCount(0)
+
+  fail = false
+  await b.getByRole('button', { name: 'Try again' }).click()
+  // the skeleton stays until the family is registered, then the chart is drawn: no empty chart in between
+  await expect(b.locator('[data-chart-skeleton]')).toBeVisible()
+  await expect(b.locator(SURFACE)).toBeVisible({ timeout: 20_000 })
+  await expect(b.locator('[data-chart-skeleton]')).toHaveCount(0)
+  await expect(b.locator('[data-chart-note]')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+// ---- the legacy engine -----------------------------------------------------------------------------------------------------------------
+
+test('CHART_ENGINE=legacy keeps today\'s Recharts path for v1 kinds and shows other types as a table', async ({ browser }) => {
+  const init = () => localStorage.setItem('prism.chartEngine', 'legacy')
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  await ctx.addInitScript(init)
+  const page = await ctx.newPage()
+  await page.goto(`/#/chat/${ids.s1}`)
+  const chart = page.locator('[data-block="chart"]').first()
+  await expect.poll(() => chart.evaluate((c) => c.querySelectorAll('.recharts-bar-rectangle').length), { timeout: 15_000 }).toBe(8)
+  await expect(chart.locator(SURFACE)).toHaveCount(0)
+  await ctx.close()
+
+  const r = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(FIXTURES.waterfall)], '[data-chart-note]', { init })
+  await expect(r.page.locator('[data-chart-note]')).toHaveText(/could not be drawn/)
+  await r.ctx.close()
+})
+
+// ---- accessibility ---------------------------------------------------------------------------------------------------------------------
+
+test('every type has no serious or critical axe violation (both themes), and reduced motion still draws', async ({ browser }) => {
+  for (const [theme, mobile, reduced] of [['dark', false, false], ['light', true, true]]) {
+    const blocks = TYPES.map((t, i) => v2(FIXTURES[t], i))
+    const { ctx, page, errors } = await openBlocks(browser, { theme, mobile }, blocks, `[data-chart-type="${TYPES.at(-1)}"] ${SURFACE}`, { reducedMotion: reduced })
+    for (const t of TYPES) {
+      const b = block(page, t)
+      await b.scrollIntoViewIfNeeded()
+      if (t !== 'kpi') await expect(surface(b), t).toBeVisible({ timeout: 20_000 })
+    }
+    const res = await new AxeBuilder({ page }).include('[data-block="chart"]').withTags(AXE_TAGS).analyze()
+    const bad = res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
+    expect(bad, `${theme} mobile=${mobile}`).toEqual([])
+    expect(errors).toEqual([])
+    await ctx.close()
+  }
+})
+
+// ---- the same messages: the chips, the artifact cards ----------------------------------------------------------------------------------
 
 // computes a button's colours against a probe set to the ink action tokens
 const inkColors = (button) => {
@@ -163,162 +350,6 @@ const inkColors = (button) => {
   probe.remove()
   return r
 }
-
-test('the chart type switch offers only kinds the data fits, switching back and forth loses nothing, and the Table tab shows the same rows', async ({ browser }) => {
-  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
-  const page = await ctx.newPage()
-  const errors = []
-  page.on('pageerror', (e) => errors.push(String(e)))
-  await page.goto(`/#/chat/${ids.s1}`)
-  const chart = page.locator('[data-block="chart"]').first()
-  await chart.waitFor({ timeout: 15_000 })
-
-  // two series of four regions: bar, line, area and the table; no pie (it would drop a series),
-  // no waterfall, no "more types", no "ask for data"
-  const tabs = chart.getByRole('tablist', { name: 'Chart view' }).getByRole('tab')
-  await expect(tabs).toHaveText(['Bar', 'Line', 'Area', 'Table'])
-  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
-  await expect(chart.getByText(/waterfall|more types|ask for data|cascata/i)).toHaveCount(0)
-
-  const bars = () => chart.evaluate((c) => c.querySelectorAll('.recharts-bar-rectangle').length)
-  await expect.poll(bars, { timeout: 10_000 }).toBe(8)
-  const tableCells = async () => {
-    await chart.getByRole('tab', { name: 'Table' }).click()
-    await expect(chart.getByRole('cell', { name: 'North America' })).toBeVisible()
-    return chart.locator('tbody tr').evaluateAll((rows) => rows.map((r) => [...r.children].map((c) => c.textContent)))
-  }
-
-  await chart.getByRole('tab', { name: 'Line' }).click()
-  await expect(chart.locator('[role="img"]')).toHaveAttribute('aria-label', /^Line chart: Revenue by region/)
-  await expect.poll(() => chart.evaluate((c) => c.querySelectorAll('.recharts-line-curve').length), { timeout: 10_000 }).toBe(2)
-  await chart.getByRole('tab', { name: 'Area' }).click()
-  await expect(chart.locator('[role="img"]')).toHaveAttribute('aria-label', /^Area chart: /)
-
-  // the Table tab holds exactly the block's rows, whichever kind it was reached from
-  const fromArea = await tableCells()
-  expect(fromArea).toEqual([
-    ['North America', '41.2', '41.5'],
-    ['EMEA', '27.9', '30.6'],
-    ['LATAM', '12.4', '15'],
-    ['APAC', '18.1', '17'],
-  ])
-  await expect(chart.getByRole('columnheader', { name: 'Q3' })).toBeVisible()
-  // a table has nothing to export as an image
-  await expect(chart.locator('[data-block-footer]')).toHaveCount(0)
-
-  // and back: the same data draws the same eight bars, in the same two colours
-  await chart.getByRole('tab', { name: 'Bar' }).click()
-  await expect.poll(bars, { timeout: 10_000 }).toBe(8)
-  // the rectangles mount before their <path> children (the bar animation draws them a frame later), so wait on the paints themselves
-  const fills = () => chart.evaluate((c) => [...new Set([...c.querySelectorAll('.recharts-bar-rectangle path')].map((e) => getComputedStyle(e).fill))].length)
-  await expect.poll(fills, { timeout: 10_000 }).toBe(2)
-  expect(await tableCells()).toEqual(fromArea)
-  expect(errors).toEqual([])
-  await ctx.close()
-})
-
-test('the chart switch is a tab list: arrows, Home and End move and select, one tab stop', async ({ browser }) => {
-  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
-  const page = await ctx.newPage()
-  await page.goto(`/#/chat/${ids.s1}`)
-  const chart = page.locator('[data-block="chart"]').first()
-  await chart.waitFor({ timeout: 15_000 })
-  const bar = chart.getByRole('tab', { name: 'Bar' })
-  const line = chart.getByRole('tab', { name: 'Line' })
-  const table = chart.getByRole('tab', { name: 'Table' })
-  await bar.focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(line).toBeFocused()
-  await expect(line).toHaveAttribute('aria-selected', 'true')
-  await expect(chart.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', await line.getAttribute('id'))
-  await page.keyboard.press('End')
-  await expect(table).toBeFocused()
-  await expect(table).toHaveAttribute('aria-selected', 'true')
-  await page.keyboard.press('ArrowRight')
-  await expect(bar).toBeFocused()
-  await page.keyboard.press('ArrowLeft')
-  await expect(table).toBeFocused()
-  // only the selected tab is in the tab order
-  await expect(bar).toHaveAttribute('tabindex', '-1')
-  await expect(table).toHaveAttribute('tabindex', '0')
-  await ctx.close()
-})
-
-test('a pie is offered for one non-negative series and only then; a pivot switches to a heatmap and back', async ({ browser }) => {
-  const blocks = [
-    { type: 'chart', chartType: 'bar', title: 'Shares', series: ONE_SERIES([30, 50, 20]) },
-    { type: 'chart', chartType: 'bar', title: 'Deltas', series: ONE_SERIES([30, -5, 20]) },
-    { type: 'chart', chartType: 'pivot', title: 'Matrix', rowLabel: 'Região', colLabel: 'Canal', valueLabel: 'Receita', series: PIVOT },
-  ]
-  const { ctx, page, errors } = await openAnalysis(browser, { theme: 'light', mobile: false }, blocks, '[data-chart-type="pivot"]')
-  const names = (title) => page.locator('[data-block="chart"]', { hasText: title }).getByRole('tab')
-  await expect(names('Shares')).toHaveText(['Bar', 'Line', 'Area', 'Pie', 'Table'])
-  await expect(names('Deltas')).toHaveText(['Bar', 'Line', 'Area', 'Table'])
-  await expect(names('Matrix')).toHaveText(['Heatmap', 'Pivot table'])
-
-  const shares = page.locator('[data-block="chart"]', { hasText: 'Shares' })
-  await shares.getByRole('tab', { name: 'Pie' }).click()
-  await expect.poll(() => shares.evaluate((c) => c.querySelectorAll('.recharts-pie-sector').length), { timeout: 10_000 }).toBe(3)
-
-  // the pivot keeps its own kind until the reader picks the heatmap; the data is the same matrix
-  const matrix = page.locator('[data-block="chart"]', { hasText: 'Matrix' })
-  await expect(matrix.getByRole('tab', { name: 'Pivot table' })).toHaveAttribute('aria-selected', 'true')
-  await expect(matrix.getByRole('cell', { name: '1,000' })).toBeVisible()
-  await matrix.getByRole('tab', { name: 'Heatmap' }).click()
-  await expect(matrix.locator('[data-heat-cell]')).toHaveCount(6)
-  await matrix.getByRole('tab', { name: 'Pivot table' }).click()
-  await expect(matrix.getByRole('cell', { name: '1,000' })).toBeVisible()
-  expect(errors).toEqual([])
-  await ctx.close()
-})
-
-test('the chart footer carries the PNG export and no provenance line the block cannot back', async ({ browser }) => {
-  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
-  await ctx.grantPermissions([])
-  const page = await ctx.newPage()
-  await page.goto(`/#/chat/${ids.s1}`)
-  const chart = page.locator('[data-block="chart"]').first()
-  await chart.waitFor({ timeout: 15_000 })
-  // the model's own caption is the subtitle
-  await expect(chart.locator('[data-block-subtitle]')).toHaveText('Source: main.sales.fct_revenue')
-  const footer = chart.locator('[data-block-footer]')
-  await expect(footer.getByRole('button', { name: 'Export as image (PNG)' })).toBeVisible()
-  // a chart block holds no link to the tool call behind it: nothing claims "calculated with Python"
-  await expect(footer).not.toContainText(/python|calculated|computed/i)
-  await expect(chart.getByRole('link')).toHaveCount(0)
-  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), footer.getByRole('button', { name: 'Export as image (PNG)' }).click()])
-  expect(download.suggestedFilename()).toMatch(/^Revenue_by_region.*\.png$/)
-  await ctx.close()
-})
-
-test('hostile cell, label and series text is shown as text in the table, pivot and chart table (never HTML)', async ({ browser }) => {
-  const HOSTILE = '<img src="x" onerror="window.__pwned=1"><script>window.__pwned=2</script>'
-  const blocks = [
-    { type: 'table', title: HOSTILE, columns: [HOSTILE, 'b'], rows: [[HOSTILE, '<b>bold</b>'], ['a', null]] },
-    {
-      type: 'chart',
-      chartType: 'pivot',
-      title: 'Hostile pivot',
-      rowLabel: HOSTILE,
-      colLabel: 'c',
-      series: [{ name: HOSTILE, data: [{ label: HOSTILE, value: 1 }, { label: '<b>x</b>', value: 2 }] }],
-    },
-    { type: 'chart', chartType: 'bar', title: 'Hostile bar', series: [{ name: HOSTILE, data: [{ label: HOSTILE, value: 1 }, { label: '<b>x</b>', value: 2 }] }] },
-  ]
-  const { ctx, page, errors } = await openAnalysis(browser, { theme: 'dark', mobile: false }, blocks, '[data-chart-type="bar"]')
-  const table = page.locator('[data-block="table"]')
-  await expect(table.getByRole('cell', { name: '<b>bold</b>' })).toBeVisible()
-  await expect(table.getByRole('columnheader', { name: HOSTILE })).toBeVisible()
-  await expect(page.locator('[data-block="chart"]', { hasText: 'Hostile pivot' }).getByRole('rowheader', { name: '<b>x</b>' })).toBeVisible()
-  const bar = page.locator('[data-block="chart"]', { hasText: 'Hostile bar' })
-  await bar.getByRole('tab', { name: 'Table' }).click()
-  await expect(bar.getByRole('cell', { name: HOSTILE })).toBeVisible()
-  // nothing was parsed: no element came out of the text, and no handler ran
-  await expect(page.locator('[data-block] img, [data-block] script, [data-block] b')).toHaveCount(0)
-  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
-  expect(errors).toEqual([])
-  await ctx.close()
-})
 
 test('the elicitation chips are keyboard-operable, the answers are persisted, and Continue is the ink action', async ({ browser }) => {
   for (const theme of ['light', 'dark']) {
@@ -409,15 +440,15 @@ test('blocks stay inside the column on a phone and have no serious or critical a
     await page.goto(`/#/chat/${ids.s1}`)
     await page.locator('[data-block="deck-questions"]').waitFor({ timeout: 15_000 })
     await page.locator('[data-artifact-card="deck"] iframe').first().waitFor({ timeout: 15_000 })
-    await expect.poll(() => page.locator('[data-block="chart"] .recharts-bar-rectangle').count(), { timeout: 10_000 }).toBe(8)
+    await expect(page.locator(`[data-block="chart"] ${SURFACE}`).first()).toBeVisible({ timeout: 15_000 })
     const overflow = await page.evaluate(() =>
       [...document.querySelectorAll('[data-block], [data-artifact-card]')]
         .filter((e) => e.scrollWidth > e.clientWidth + 1)
         .map((e) => e.getAttribute('data-block') || e.getAttribute('data-artifact-card'))
     )
     expect(overflow, JSON.stringify(variant)).toEqual([])
-    // axe on the chart in its table view as well as drawn
-    for (const tab of ['Bar', 'Table']) {
+    // axe on the chart drawn and in its table view
+    for (const tab of ['Chart', 'Table']) {
       await page.locator('[data-block="chart"]').first().getByRole('tab', { name: tab }).click()
       const res = await new AxeBuilder({ page }).include('[data-block]').include('[data-artifact-card]').withTags(AXE_TAGS).analyze()
       const bad = res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
@@ -438,5 +469,56 @@ test('the deck thumbnail iframe is decorative to assistive technology', async ({
     await expect(frame).toHaveAttribute('aria-hidden', 'true')
   } finally {
     await ctx.close()
+  }
+})
+
+// ---- evidence: a screenshot of every type, light and dark, plain / highlight / labels / annotations -------------------------------------
+// Only with CHART_EVIDENCE_DIR set (the screenshots are looked at by a person; nothing asserts pixels).
+const EVIDENCE = process.env.CHART_EVIDENCE_DIR
+const firstLabel = (spec) => {
+  const d = spec.data
+  if (d.series) return d.series[0].data[0].label
+  if (d.items) return d.items.find((i) => i.parent)?.label ?? d.items[0].label
+  if (d.nodes) return d.nodes[1].label
+  if (d.bullets) return d.bullets[0].label
+  if (d.points) return d.points.find((p) => p.label)?.label
+  if (d.distributions) return d.distributions[0].name
+  return undefined
+}
+function variantOf(type, kind) {
+  const spec = structuredClone(FIXTURES[type])
+  const f = (spec.format = { ...spec.format, title: `${type}: ${kind}` })
+  const lab = firstLabel(spec)
+  if (kind === 'highlight') {
+    const d = spec.data
+    if (d.series && d.series.length > 1 && !['heatmap', 'slope'].includes(type)) f.highlight = { series: [d.series.at(-1).name] }
+    else if (d.series && type === 'slope') f.highlight = { series: [d.series[0].name] }
+    else if (d.points && !d.points.some((p) => p.label)) f.highlight = { series: [d.points[0].group] }
+    else if (lab !== undefined) f.highlight = { points: [{ label: lab }] }
+  } else if (kind === 'labels') f.labels = { show: type === 'line' ? 'ends' : 'all' }
+  else if (kind === 'annotations') {
+    const cart = ['bar', 'line', 'area', 'combo', 'waterfall', 'histogram', 'scatter'].includes(type)
+    if (cart) f.annotations = [{ kind: 'line', axis: 'y', value: 'mean', label: 'Mean' }, ...(spec.data.series ? [{ kind: 'note', at: { label: lab }, text: 'Note here' }] : [])]
+  }
+  return spec
+}
+test('evidence screenshots (only with CHART_EVIDENCE_DIR)', async ({ browser }) => {
+  test.skip(!EVIDENCE, 'set CHART_EVIDENCE_DIR to write the screenshots')
+  test.setTimeout(600_000)
+  for (const theme of ['light', 'dark']) {
+    for (const kind of ['plain', 'highlight', 'labels', 'annotations']) {
+      const blocks = TYPES.map((t, i) => v2(kind === 'plain' ? { ...FIXTURES[t], format: { ...FIXTURES[t].format, title: `${t}: plain` } } : variantOf(t, kind), i))
+      const { ctx, page } = await openBlocks(browser, { theme, mobile: false }, blocks, `[data-chart-type="${TYPES.at(-1)}"] ${SURFACE}`)
+      const dir = path.join(EVIDENCE, theme, kind)
+      mkdirSync(dir, { recursive: true })
+      for (const t of TYPES) {
+        const b = block(page, t)
+        await b.scrollIntoViewIfNeeded()
+        if (t !== 'kpi') await expect(surface(b)).toBeVisible()
+        await page.waitForTimeout(450)
+        await b.screenshot({ path: path.join(dir, `${t}.png`), animations: 'disabled' })
+      }
+      await ctx.close()
+    }
   }
 })

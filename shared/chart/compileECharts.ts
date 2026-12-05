@@ -221,7 +221,7 @@ function categoryAxis(c: Cx, cats: string[], o: { horizontal: boolean; boundaryG
     ...(typeof title === 'string' && title ? { name: plain(title, 60), nameLocation: o.horizontal ? 'end' : 'middle', nameGap: o.horizontal ? 8 : 28, nameTextStyle: axisText(c) } : {}),
   }
 }
-function valueAxis(c: Cx, which: 'x' | 'y' | 'y2', o: { zeroDefault: boolean; percent?: boolean; position?: 'left' | 'right'; noGrid?: boolean }): Opt {
+function valueAxis(c: Cx, which: 'x' | 'y' | 'y2', o: { zeroDefault: boolean; percent?: boolean; position?: 'left' | 'right'; noGrid?: boolean; pad?: number }): Opt {
   const af = c.f.axes?.[which]
   const log = af?.scale === 'log'
   const zero = af?.zero ?? (o.percent ? true : o.zeroDefault)
@@ -233,6 +233,7 @@ function valueAxis(c: Cx, which: 'x' | 'y' | 'y2', o: { zeroDefault: boolean; pe
     ...(af?.min !== undefined ? { min: af.min } : o.percent ? { min: 0 } : {}),
     ...(af?.max !== undefined ? { max: af.max } : o.percent ? { max: 1 } : {}),
     ...(af?.ticks !== undefined ? { splitNumber: af.ticks } : {}),
+    ...(o.pad && !log && !zero ? { boundaryGap: [o.pad, o.pad] } : {}),
     inverse: !!af?.reverse,
     show: af?.hidden !== true,
     ...(o.position ? { position: o.position } : {}),
@@ -602,8 +603,9 @@ function scatter(c: Cx): EChartsCoreOption {
   for (const m of marks) if (built[m.target]) Object.assign(built[m.target] as Opt, m.marks)
   const leg = legendOpt(c, groups, groups.length, true)
   return finish(c, {
-    xAxis: valueAxis(c, 'x', { zeroDefault: false }),
-    yAxis: valueAxis(c, 'y', { zeroDefault: false }),
+    // padded, so a marker (a bubble) at the extreme of an axis is not cut off and its label does not meet the axis labels
+    xAxis: valueAxis(c, 'x', { zeroDefault: false, pad: bubble ? 0.12 : 0.06 }),
+    yAxis: valueAxis(c, 'y', { zeroDefault: false, pad: bubble ? 0.12 : 0.06 }),
     grid: gridFor(c, { legend: !!leg, xTitle: !!f.axes?.x?.title, yTitle: !!f.axes?.y?.title }),
     ...(leg ? { legend: leg } : {}),
     tooltip: tooltipBase(c, 'item', (p: any) => {
@@ -662,16 +664,19 @@ function box(c: Cx): EChartsCoreOption {
 function heatmap(c: Cx): EChartsCoreOption {
   const { f, th } = c
   const m = pivotMatrix((c.spec.data as { series: Series[] }).series)
-  const cells: Array<{ value: number[]; label: Opt }> = []
+  const cells: Array<{ value: number[]; itemStyle: Opt; label: Opt }> = []
   const lo = m.min ?? 0
   const hi = m.max ?? 1
   const span = hi > lo ? hi - lo : 1
   const fmt = valueFmt(c, undefined)
+  const hlLabels = new Set((f.highlight?.points ?? []).map((p) => plain(p.label, 400)))
+  const dimOn = hlLabels.size > 0 && (f.highlight?.others ?? 'muted') === 'muted'
   const showLabel = f.labels?.show === undefined ? m.rowLabels.length * m.colLabels.length <= 80 : f.labels.show !== 'none'
   m.cells.forEach((r, ri) => r.forEach((v, ci) => {
     if (v === null) return
     const fillc = heatColor(th.seqLow, th.seqHigh, (v - lo) / span)
-    cells.push({ value: [ci, ri, v], label: { show: showLabel, color: readableOn(fillc, [th.text, th.surface]), formatter: () => fmt(v), fontSize: 11 } })
+    const dim = dimOn && !hlLabels.has(at(m.rowLabels, ri)) && !hlLabels.has(at(m.colLabels, ci))
+    cells.push({ value: [ci, ri, v], itemStyle: { opacity: dim ? 0.25 : 1 }, label: { show: showLabel, color: readableOn(fillc, [th.text, th.surface]), formatter: () => fmt(v), fontSize: 11 } })
   }))
   const tip = tooltipBase(c, 'item', (p: any) => {
     const v: unknown[] = Array.isArray(p?.value) ? p.value : []
@@ -735,7 +740,7 @@ function funnel(c: Cx): EChartsCoreOption {
     const fillc = heatColor(th.accent, th.seqLow, n > 1 ? (k / (n - 1)) * 0.7 : 0)
     const isHit = hit(hl, 0, k)
     const dim = hl.points.length > 0 && hl.mute && !isHit
-    return { id: `d${k}`, name: plain(p.label, 60), value: p.value, itemStyle: { color: fillc, borderColor: th.surface, borderWidth: 2, opacity: dim ? 0.3 : 1 }, label: { show: show === 'all' || (show === 'highlighted' && isHit), color: readableOn(fillc, [th.text, th.surface]) } }
+    return { id: `d${k}`, name: plain(p.label, 60), value: p.value, itemStyle: { color: fillc, borderColor: th.surface, borderWidth: 2, opacity: dim ? 0.3 : 1 }, label: { show: show === 'all' || (show === 'highlighted' && isHit), color: readableOn(dim ? heatColor(fillc, th.surface, 0.7) : fillc, [th.text, th.surface]) } }
   })
   return finish(c, {
     tooltip: itemTooltip(c, fmt),
@@ -770,7 +775,9 @@ function treemap(c: Cx): EChartsCoreOption {
     const it = at(items, i)
     const sub = depth < 2 ? (kids.get(it.label) ?? []).filter((j) => !seen.has(j)) : []
     const dim = hl.points.length > 0 && hl.mute && !hlSet.has(i)
-    return { id: `t${i}`, name: plain(it.label, 60), ...(sub.length ? {} : { value: it.value }), itemStyle: { color, opacity: dim ? 0.3 : 1 }, ...(sub.length ? { children: sub.map((j) => node(j, color, depth + 1)) } : {}) }
+    // a treemap ignores itemStyle.opacity, so a dimmed tile is its colour blended into the surface; the label reads on the fill it really has
+    const fillc = dim ? heatColor(color, th.surface, 0.72) : color
+    return { id: `t${i}`, name: plain(it.label, 60), ...(sub.length ? {} : { value: it.value }), itemStyle: { color: fillc }, label: { color: readableOn(fillc, [th.text, th.surface]) }, upperLabel: { color: th.text }, ...(sub.length ? { children: sub.map((j) => node(j, color, depth + 1)) } : {}) }
   }
   const data: Opt[] = []
   roots.forEach((i, r) => {
@@ -793,8 +800,8 @@ function treemap(c: Cx): EChartsCoreOption {
     tooltip: itemTooltip(c, fmt, (p: any) => head(p?.name ?? '') + row(null, c.S.value, finiteNum(Number(p?.value)) ? fmt(Number(p.value)) : '—')),
     series: [{
       id: 's0', type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false }, left: 0, right: 0, top: 0, bottom: 0, data,
-      label: { show: true, color: '#ffffff', fontSize: 12, fontFamily: th.fontFamily, formatter: (p: any) => `${plain(p.name, 28)}\n${fmt(Number(p.value))}` },
-      upperLabel: { show: true, height: 22, color: '#ffffff', fontSize: 12, fontFamily: th.fontFamily },
+      label: { show: true, color: th.text, fontSize: 12, fontFamily: th.fontFamily, formatter: (p: any) => `${plain(p.name, 28)}\n${fmt(Number(p.value))}` },
+      upperLabel: { show: true, height: 22, color: th.text, fontSize: 12, fontFamily: th.fontFamily },
       itemStyle: { borderColor: th.surface, borderWidth: 2, gapWidth: 2 },
       levels: [{ itemStyle: { borderColor: th.surface, borderWidth: 0, gapWidth: 4 } }, { itemStyle: { borderColor: th.surface, borderWidth: 2, gapWidth: 2 } }],
     }],
@@ -882,7 +889,7 @@ function sankey(c: Cx): EChartsCoreOption {
     series: [{
       id: 's0', type: 'sankey', data, links, left: 8, right: 96, top: 12, bottom: 12, nodeWidth: 14, nodeGap: 12, draggable: false, emphasis: { focus: 'adjacency' },
       lineStyle: { color: 'gradient', opacity: 0.4, curveness: 0.5 },
-      label: { color: th.text, fontSize: 12, fontFamily: th.fontFamily, formatter: (p: any) => labelOf.get(p?.name) ?? '' },
+      label: { color: th.text, fontSize: 12, fontFamily: th.fontFamily, textBorderColor: th.surface, textBorderWidth: 3, formatter: (p: any) => labelOf.get(p?.name) ?? '' },
     }],
   })
 }
@@ -1046,7 +1053,7 @@ function dumbbell(c: Cx): EChartsCoreOption {
     },
   }
   const cat = categoryAxis(c, catsO, { horizontal, boundaryGap: true, which: horizontal ? 'y' : 'x' })
-  const val = valueAxis(c, horizontal ? 'x' : 'y', { zeroDefault: false })
+  const val = valueAxis(c, horizontal ? 'x' : 'y', { zeroDefault: false, pad: 0.08 })
   const leg = legendOpt(c, names, series.length, true)
   const marks = annotationMarks(c, { cats: catsO, names, vals: [A, B], horizontal, axisOf: () => 'y' })
   const built = [segment, dots(A, 0, B), dots(B, 1, A)]

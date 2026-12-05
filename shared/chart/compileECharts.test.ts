@@ -329,3 +329,25 @@ test('a label that is a prototype key is just a label', () => {
   assert.deepEqual(o.series[0].data.map(val), [1, 2, 3])
   assert.deepEqual(shown(o.series[0]), [0])
 })
+
+test('found by looking at the screenshots: padded value axes, a heatmap highlight, readable labels on dimmed tiles', () => {
+  // a marker at the extreme of a scatter, bubble or dumbbell axis is not cut off
+  for (const t of ['scatter', 'bubble'] as const) {
+    const o = compile(FIXTURES[t])
+    assert.deepEqual(o.xAxis.boundaryGap?.length, 2, t)
+    assert.deepEqual(o.yAxis.boundaryGap?.length, 2, t)
+  }
+  assert.equal(compile(FIXTURES.dumbbell).xAxis.boundaryGap?.length, 2)
+  assert.equal(compile(FIXTURES.bar).yAxis.boundaryGap, undefined, 'a bar axis keeps its zero baseline')
+  // a heatmap highlight keeps the named row or column and dims the rest
+  const hm = compile(withFormat(FIXTURES.heatmap, { highlight: { points: [{ label: 'Sudeste' }] } })).series[0].data
+  const dimmed = hm.filter((d: any) => d.itemStyle.opacity < 1).map((d: any) => d.value.slice(0, 2).join(','))
+  assert.deepEqual(dimmed.sort(), ['0,0', '0,1', '1,0'].sort(), 'only the Sul and Norte cells are dimmed')
+  // a dimmed treemap tile takes the text colour for its label; a funnel keeps a label colour that exists
+  const tm = compile(withFormat(FIXTURES.treemap, { highlight: { points: [{ label: 'Laptops' }] } })).series[0].data
+  const services = tm.find((n: any) => n.name === 'Services')
+  assert.notEqual(services.itemStyle.color, DEFAULT_CHART_THEME.series[1], 'a dimmed tile is blended into the surface')
+  assert.equal(services.label.color, DEFAULT_CHART_THEME.text)
+  assert.equal(tm.find((n: any) => n.name === 'Hardware').children.find((n: any) => n.name === 'Laptops').itemStyle.color, DEFAULT_CHART_THEME.series[0])
+  assert.ok(compile(withFormat(FIXTURES.funnel, { highlight: { points: [{ label: 'Visits' }] } })).series[0].data.every((d: any) => /^#[0-9a-f]{6}$/i.test(d.label.color)))
+})

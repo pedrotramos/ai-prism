@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { ChartBlockData } from './blockData.ts'
-import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews, readChartSpec, resolveChartEngine, chartViewOptions } from './blockData.ts'
+import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews, readChartSpec, resolveChartEngine, chartViewOptions, rawSpecTable, rawSpecTitle } from './blockData.ts'
 import { contrastRatio, parseColor } from '../../../../shared/chartValue.js'
 
 // --- document teaser (ux#20: first paragraph, never raw table syntax)
@@ -309,4 +309,15 @@ test('views: nothing offered ever includes a kind outside the sanitized set (no 
 
 test('views: a block without series offers only what it already is, plus nothing to switch to', () => {
   assert.deepEqual(chartViews({ chartType: 'bar', series: [] }), ['bar', 'table'])
+})
+
+// --- a v2 block that cannot be drawn still shows its data
+
+test('rawSpecTable: the raw series of an invalid v2 spec, as text and finite numbers only', () => {
+  const block = { type: 'chart', v: 2, spec: { v: 2, type: 'sunburst', data: { series: [{ name: 'A', data: [{ label: 'x', value: 1 }, { label: 7, value: 'NaN' }, 'junk'] }] }, format: { title: 'T' } } }
+  assert.deepEqual(rawSpecTable(block, 'Category'), { type: 'table', title: null, columns: ['Category', 'A'], rows: [['x', '1'], ['7', null]] })
+  assert.equal(rawSpecTable({ type: 'chart', v: 2, spec: { data: { points: [] } } }, 'C'), null)
+  assert.equal(rawSpecTable(null, 'C'), null)
+  assert.equal(rawSpecTitle(block), 'T')
+  assert.equal(rawSpecTitle({ spec: { format: { title: 5 } } }), undefined)
 })
