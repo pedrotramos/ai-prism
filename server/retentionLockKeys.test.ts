@@ -24,14 +24,14 @@ function sourceFiles(dir: string): string[] {
 }
 
 test('every *_LOCK_KEY constant in server/ has a distinct value', () => {
-  const re = /\bexport\s+const\s+([A-Z0-9_]*_LOCK_KEY)\s*=\s*(0x[0-9a-fA-F]+|\d+)/g
+  const re = /\b(?:export\s+)?const\s+([A-Z0-9_]*_LOCK_KEY)(?:\s*:\s*[^=]+)?\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)/g
   const seen = new Map<number, string>()
   let count = 0
   for (const file of sourceFiles(SERVER)) {
     const text = fs.readFileSync(file, 'utf8')
     for (const m of text.matchAll(re)) {
       count++
-      const value = Number(m[2])
+      const value = Number(m[2].replaceAll('_', ''))
       const where = `${m[1]} (${path.relative(SERVER, file)})`
       assert.ok(!seen.has(value), `lock key 0x${value.toString(16)} is shared by ${seen.get(value)} and ${where}`)
       seen.set(value, where)
