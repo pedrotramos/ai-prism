@@ -491,11 +491,11 @@ function cartesian(c: Cx): EChartsCoreOption {
     const color = serColor(i)
     const v = at(vals, i)
     const lab = (position: string, extra: Opt = {}): Opt => ({ show: true, position, color: th.text, fontSize: 11, fontFamily: th.fontFamily, formatter: (p: any) => fmt(lastNum(p.value) ?? NaN), ...extra })
-    // in a combo the bars' labels sit inside them, so they never meet the labels of a line drawn over them; a line label gets a halo to read on any fill
+    // in a combo the bars' labels sit inside them, so they never meet the labels of a line drawn over them; a line label sits on a small surface-coloured pill to read over any fill (an SVG text stroke would blur the glyphs)
     const barPos = pos === 'inside' || (pos === 'auto' && (stacked || mixed)) ? 'inside' : horizontal ? 'right' : 'top'
     const position = kind === 'bar' ? barPos : 'top'
     const labelColor = kind === 'bar' && position === 'inside' ? readableOn(color, [th.text, th.surface]) : th.text
-    const halo: Opt = kind === 'bar' ? {} : { textBorderColor: th.surface, textBorderWidth: 3 }
+    const pill: Opt = kind === 'bar' ? {} : { backgroundColor: th.surface, borderRadius: 3, padding: [1, 4] }
     const hlIdx = new Set<number>()
     cats.forEach((_, k) => (hit(hl, i, k) || (hl.series.has(i) && show === 'highlighted')) && hlIdx.add(k))
     const chosen = show === 'all' || show === 'none' ? null : pickIdx(show, v, hlIdx)
@@ -519,7 +519,7 @@ function cartesian(c: Cx): EChartsCoreOption {
       }
       if (chosen?.has(k)) {
         need = true
-        o.label = lab(position, { color: labelColor, ...halo })
+        o.label = lab(position, { color: labelColor, ...pill })
       } else if (directBar && k === lastIdx) {
         need = true
         o.label = lab(position, { formatter: () => plain(at(names, i), 40) })
@@ -531,7 +531,7 @@ function cartesian(c: Cx): EChartsCoreOption {
       name: plain(s.name, 60),
       data,
       emphasis: { focus: 'series' },
-      label: show === 'all' ? lab(position, { color: labelColor, ...halo }) : { show: false },
+      label: show === 'all' ? lab(position, { color: labelColor, ...pill }) : { show: false },
       ...(axisOf(i) === 'y2' ? { yAxisIndex: 1 } : {}),
     }
     if (kind === 'bar') {

@@ -378,11 +378,11 @@ test('a reference line on y rides the first series bound to y, not series 0 when
   assert.equal(o.series[1].markLine.data[0].yAxis, 100, 'the y line is on the y series')
 })
 
-test('a combo draws bar labels inside and gives line labels a halo, so Q2 values do not overlap', () => {
+test('a combo draws bar labels inside and gives line labels a pill, so Q2 values do not overlap', () => {
   const o = compile(withFormat(FIXTURES.combo, { labels: { show: 'all' } }))
   assert.equal(o.series[0].label.position, 'inside')
   assert.equal(o.series[1].label.position, 'top')
-  assert.equal(o.series[1].label.textBorderColor, DEFAULT_CHART_THEME.surface)
+  assert.equal(o.series[1].label.backgroundColor, DEFAULT_CHART_THEME.surface)
   // a plain bar chart keeps its labels outside
   assert.equal(compile(withFormat(FIXTURES.bar, { labels: { show: 'all' } })).series[0].label.position, 'top')
 })
