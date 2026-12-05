@@ -27,6 +27,7 @@ import { resolveDeckTheme, blend, contrastOn } from '../shared/deckTheme.js'
 import type { DeckTemplate } from '../shared/deckTheme.js'
 import { resolveFormula, colKey } from '../shared/sheetModel.js'
 import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
+import { withGeoKeys } from './sheetGeo.ts'
 
 // The spec is sanitized model output (sanitizeSpreadsheet in blocks.js): these
 // describe only the fields this module reads, loosely, like the sanitizer's shape.
@@ -860,8 +861,9 @@ async function injectCharts(buffer: Buffer, built: BuiltSheet[], chartColors: st
 
 // ---- public API ------------------------------------------------------------
 
-export async function renderXlsx(spec: XSpec, template?: DeckTemplate | null): Promise<Buffer> {
+export async function renderXlsx(input: XSpec, template?: DeckTemplate | null): Promise<Buffer> {
   const theme = resolveSheetTheme(template)
+  const spec = withGeoKeys(input) // choropleth: key column + attribution note (server/sheetGeo.ts)
   const { wb, built, meta } = buildWorkbook(spec, theme)
 
   // auto Instructions sheet — ALWAYS appended by us so the color legend + how-
@@ -880,14 +882,15 @@ export async function renderXlsx(spec: XSpec, template?: DeckTemplate | null): P
   // another" bug). A chart box is 8 cols × 15 rows with a 3-row gap.
   for (const sheet of built) {
     const all = (sheet.charts || []).map((ch) => resolveChart(sheet, ch)).filter((x): x is ResolvedChart => x !== null)
-    // a heatmap is a native 2-colour scale over the value cells, not a chart part
-    for (const hm of all.filter((rc) => rc.kind === 'heatmap')) {
+    // a heatmap or a choropleth is a native 2-colour scale over the value cells, not a chart part
+    const isScale = (rc: ResolvedChart) => rc.kind === 'heatmap' || rc.kind === 'choropleth'
+    for (const hm of all.filter(isScale)) {
       sheet.ws.addConditionalFormatting({
         ref: hm.cells,
         rules: [{ type: 'colorScale', priority: 1, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: theme.heatLow }, { argb: theme.heatHigh }] }],
       })
     }
-    const resolved = all.filter((rc) => rc.kind !== 'heatmap')
+    const resolved = all.filter((rc) => !isScale(rc))
     const anchorCol = (sheet.maxCols || 1) + 1
     resolved.forEach((rc, i) => {
       rc.anchor = { col: anchorCol, row: 1 + i * 18, w: 8, h: 15 }

@@ -87,6 +87,11 @@ test('pointmap: radius is a square-root scale from 3 to 18; a point outside the 
   assert.equal(l.legend.kind, 'size')
 })
 
+test('pointmap: a point outside the base layer box (Paris on the UF map) is dropped, not clamped', () => {
+  const l = layoutMap('pointmap', load('br-uf'), pts([[48.8, 2.3, 5, 'Paris'], [-23.55, -46.63, 5, 'SP']]), P, 'en')
+  assert.deepEqual(l.points.map((p) => p.label), ['SP'])
+})
+
 test('pointmap: colour by group up to 3 groups, one hue beyond', () => {
   const uf = load('br-uf')
   const g = (n: number) => Array.from({ length: n }, (_, i) => pts([[-10 - i, -50, 1 + i]], `g${i}`)[0]!)

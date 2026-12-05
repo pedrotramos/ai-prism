@@ -3,12 +3,21 @@
 // numbers trustworthy (the LLM only narrates/selects among real candidates).
 import * as XLSX from 'xlsx'
 import { histogramBins, toChartNumber } from '../shared/chartValue.js'
+import { matchGeo, type GeoKeyIndex } from '../shared/geo/match.ts'
+import { loadGeoKeyIndex } from './geoKeys.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
 
 const MAX_ROWS_SCANNED = 5000
 const MAX_CATEGORIES = 20
+// Geography (charts C4): the server only says the data is geographic and how it matches; the model picks the chart. A geo dimension may have
+// more regions than MAX_CATEGORIES (27 UFs, 177 countries): the bar series keeps the bar limit, geo.rows keeps up to the choropleth limit.
+const MAX_BAR_POINTS = 30
+const MAX_GEO_REGIONS = 250
+const MAX_GEO_POINTS = 500
+const LAT_RE = /^(lat|latitude)$/i
+const LNG_RE = /^(lng|lon|long|longitude)$/i
 
 function ext(name: Json) {
   const i = name.lastIndexOf('.')
@@ -96,6 +105,63 @@ function humanize(raw: Json) {
 // backstops it: if it looks like a time unit, prefer treating it as one.
 const TIME_LIKE_NAME_RE = /^(ano|year|m[eê]s|month|dia|day|data|date|trimestre|quarter|semana|week|semestre)/i
 
+// A text column whose distinct values read as regions (>= 80%): a geographic dimension even with one row per region.
+function geoDimensions(columns: Json, rows: Json, index: GeoKeyIndex | null): string[] {
+  if (!index) return []
+  const out: string[] = []
+  for (const c of columns) {
+    if (c.type !== 'categorical') continue
+    const distinct = [...new Set(rows.map((r: Json) => r[c.name]).filter((v: Json) => v != null && String(v).trim() !== '').map((v: Json) => String(v).trim()))] as string[]
+    if (distinct.length >= 2 && distinct.length <= MAX_GEO_REGIONS && matchGeo(index, distinct, { column: c.name })) out.push(c.name)
+  }
+  return out
+}
+
+// geo.rows: [key, value] summed per canonical key (two spellings of one UF add up); unmatched labels are not in it, only counted.
+function regionsDescriptor(index: GeoKeyIndex, column: string, agg: Array<{ label: string; value: number }>): Json {
+  const m = matchGeo(index, agg.map((a) => a.label), { column })
+  if (!m) return undefined
+  const sums = new Map<string, number>()
+  agg.forEach((a, i) => {
+    const k = m.keys[i]
+    if (k) sums.set(k, (sums.get(k) || 0) + a.value)
+  })
+  const rows = [...sums.entries()].sort((a, b) => b[1] - a[1] || (a[0] > b[0] ? 1 : -1)).map(([k, v]) => [k, round2(v)])
+  return { kind: 'regions', layer: m.layer, ...(m.scope ? { scope: m.scope } : {}), file: m.file, column, matched: m.matched, total: m.total, rows }
+}
+
+// lat/lng columns with valid ranges (>= 80% of the filled rows): the rows a point map would draw, [lat, lng, value, label?].
+function pointsCandidate(columns: Json, rows: Json): Json | null {
+  const latCol = columns.find((c: Json) => c.type === 'numeric' && LAT_RE.test(c.name))?.name
+  const lngCol = columns.find((c: Json) => c.type === 'numeric' && LNG_RE.test(c.name))?.name
+  if (!latCol || !lngCol) return null
+  const valueCol = columns.find((c: Json) => c.type === 'numeric' && c.name !== latCol && c.name !== lngCol)?.name
+  const labelCol = columns.find((c: Json) => c.type === 'categorical')?.name
+  const pts: Json[] = []
+  let filled = 0
+  for (const r of rows) {
+    const lat = toChartNumber(r[latCol])
+    const lng = toChartNumber(r[lngCol])
+    if (lat == null || lng == null) continue
+    filled++
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue
+    const v = valueCol ? toChartNumber(r[valueCol]) : 1
+    if (v == null) continue
+    const label = labelCol && r[labelCol] != null ? String(r[labelCol]).trim() : ''
+    pts.push(label ? [lat, lng, v, label.slice(0, 80)] : [lat, lng, v])
+  }
+  if (!pts.length || pts.length / filled < 0.8) return null
+  const kept = pts.slice(0, MAX_GEO_POINTS)
+  return {
+    chartType: 'scatter',
+    title: valueCol ? `${humanize(valueCol)} por coordenadas` : 'Pontos por coordenadas',
+    xLabel: lngCol,
+    yLabel: latCol,
+    series: [{ name: valueCol || 'pontos', data: kept.map((p) => ({ label: p[3] ?? '', x: p[1], y: p[0] })) }],
+    geo: { kind: 'points', latColumn: latCol, lngColumn: lngCol, total: filled, rows: kept },
+  }
+}
+
 // Builds up to a handful of real, aggregated chart candidates from a sheet's
 // (or a Genie query's) rows — an array of objects keyed by column name.
 // A "dimension" is anything usable as a chart's x-axis/category: text
@@ -114,11 +180,15 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
   const categoricalCols = columns
     .filter((c: Json) => !timeCols.includes(c.name) && (c.type === 'categorical' || (c.type === 'numeric' && isRepeatingDimension(c))))
     .map((c: Json) => c.name)
+  const geoIndex = loadGeoKeyIndex()
+  const geoCols = geoDimensions(columns, rows, geoIndex).filter((n) => !timeCols.includes(n))
+  const points = geoIndex ? pointsCandidate(columns, rows) : null
   const measureCols = columns
     .filter((c: Json) => c.type === 'numeric' && !timeCols.includes(c.name) && !categoricalCols.includes(c.name))
+    .filter((c: Json) => !points || (c.name !== points.yLabel && c.name !== points.xLabel))
     .map((c: Json) => c.name)
 
-  const aggregateBy = (keyCol: Json, valueCol: Json) => {
+  const aggregateBy = (keyCol: Json, valueCol: Json, max = MAX_CATEGORIES) => {
     const agg = new Map()
     for (const r of rows) {
       const key = String(r[keyCol] ?? '—').trim() || '—'
@@ -128,20 +198,25 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
     }
     return [...agg.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, MAX_CATEGORIES)
+      .slice(0, max)
       .map(([label, value]) => ({ label, value: Math.round(value * 100) / 100 }))
   }
 
-  for (const keyCol of categoricalCols.slice(0, 2)) {
+  const barKeys = [...categoricalCols.slice(0, 2), ...geoCols.filter((n: string) => !categoricalCols.slice(0, 2).includes(n)).slice(0, 1)]
+  for (const keyCol of barKeys) {
+    const isGeo = geoCols.includes(keyCol)
     for (const valueCol of measureCols.slice(0, 5)) {
-      const data = aggregateBy(keyCol, valueCol)
+      const full = aggregateBy(keyCol, valueCol, isGeo ? MAX_GEO_REGIONS : MAX_CATEGORIES)
+      const data = full.slice(0, isGeo ? MAX_BAR_POINTS : MAX_CATEGORIES)
       if (data.length < 2) continue
       const id: string = `c${candidates.length + 1}`
+      const geo = isGeo && geoIndex ? regionsDescriptor(geoIndex, keyCol, full) : undefined
       candidates.push({
         id,
         chartType: 'bar',
         title: `${humanize(valueCol)} por ${humanize(keyCol)}`,
         series: [{ name: valueCol, data }],
+        ...(geo ? { geo } : {}),
       })
       if (data.length <= 8) {
         candidates.push({
@@ -167,7 +242,7 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
     }
   }
 
-  const all = [...candidates.slice(0, 15), ...buildAnalysisCandidates(rows, { timeCols, categoricalCols, measureCols })]
+  const all = [...candidates.slice(0, 15), ...buildAnalysisCandidates(rows, { timeCols, categoricalCols, measureCols }), ...(points ? [points] : [])]
   all.forEach((c, i) => (c.id = `c${i + 1}`))
   return all
 }
@@ -340,7 +415,20 @@ export function describeCandidates(candidates: Json) {
   return candidates.map(describeCandidate).join('\n')
 }
 
+const GEO_LAYER_PT: Record<string, string> = { world: 'países', 'br-uf': 'estados (UF)', 'br-mun': 'municípios' }
+// The model learns the data is geographic (so it MAY choose a map) but never sees the rows or keys.
+function geoNote(c: Json): string {
+  const g = c.geo
+  if (g?.kind === 'regions') return ` — mapa possível: ${GEO_LAYER_PT[g.layer] ?? g.layer}, ${g.matched}/${g.total} reconhecidos`
+  if (g?.kind === 'points') return ` — mapa por coordenadas possível: ${g.rows.length} pontos`
+  return ''
+}
+
 function describeCandidate(c: Json) {
+  return describeCandidateBase(c) + geoNote(c)
+}
+
+function describeCandidateBase(c: Json) {
   const head = `- ${c.id} (${c.chartType}): "${c.title}" — `
   if (c.chartType === 'scatter') {
     const n = c.series.reduce((a: Json, s: Json) => a + s.data.length, 0)
