@@ -42,6 +42,12 @@ test('the shared scopes (SH6) are served: shared_with_me and shared_by_me parse 
   assert.deepEqual(bad({ scope: 'shared_with_everyone' }), { ok: false, status: 400, error: 'invalid_scope' })
 })
 
+test('scope=all ("Todos os acessíveis", V6) parses; the server default stays `mine`', () => {
+  assert.equal(ok({ scope: 'all' }).scope, 'all')
+  assert.equal(ok({}).scope, 'mine')
+  assert.deepEqual(bad({ scope: 'ALL' }), { ok: false, status: 400, error: 'invalid_scope' })
+})
+
 test('limit: an integer 1..50, above 50 is clamped, anything else is 400', () => {
   assert.equal(ok({ limit: '10' }).limit, 10)
   assert.equal(ok({ limit: '50' }).limit, 50)

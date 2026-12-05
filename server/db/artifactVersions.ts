@@ -19,7 +19,7 @@ const phaseOf = (r: Row): ArtifactPhase => (r.live === true ? (r.version_phase =
 async function readHead(c: DbClient, email: string, kind: VersionedKind, id: string) {
   const table = LEASE_TABLE[kind]
   const r = await c.query(
-    `SELECT d.id, d.title, d.user_email, d.created_at, d.updated_at, d.version_no, d.head_dirty, d.revision, d.version_phase, d.tweak_claim_until,
+    `SELECT d.id, d.title, d.user_email, d.created_at, d.updated_at, d.version_no, d.head_dirty, d.revision, d.version_phase, d.tweak_claim_until, d.superseded_by,
             (d.tweak_claim IS NOT NULL AND d.tweak_claim_until > now()) AS live, octet_length(ai_prism.aipv_body($3, to_jsonb(d))::text) AS body_bytes
        FROM ${table} d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', kind)}`,
     [id, email, kind]
@@ -44,7 +44,14 @@ export async function getArtifactState(c: DbClient, email: string, kind: Version
   const h = await readHead(c, email, kind, id)
   if (!h) return null
   const phase = phaseOf(h)
-  return { phase, phaseUntil: phase === 'idle' || !h.tweak_claim_until ? null : iso(h.tweak_claim_until), versionNo: Math.max(Number(h.version_no), 1), revision: Number(h.revision), draft: h.head_dirty === true }
+  const state: ArtifactState = { phase, phaseUntil: phase === 'idle' || !h.tweak_claim_until ? null : iso(h.tweak_claim_until), versionNo: Math.max(Number(h.version_no), 1), revision: Number(h.revision), draft: h.head_dirty === true }
+  // a legacy copy replaced by a newer artifact (migration 0036, set by the backfill): name the successor only to a caller who can READ it (design delta m), so an id
+  // the caller cannot reach is never confirmed to exist. The same read rule as every route; no successor row (deleted) reads as none.
+  if (h.superseded_by != null) {
+    const next = await c.query(`SELECT d.id FROM ${LEASE_TABLE[kind]} d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', kind)}`, [String(h.superseded_by), email])
+    if (next.rows.length) state.supersededBy = String(next.rows[0].id)
+  }
+  return state
 }
 
 /** One page of the SEALED versions, newest first (an open version is not listed until it is sealed). `cursor` is the last version number of the previous page. */
