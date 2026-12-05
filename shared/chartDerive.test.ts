@@ -80,6 +80,14 @@ test('percentStack: each label is split into shares of its own total, a zero tot
   assert.deepEqual(out.map((s) => s.name), ['A', 'B'])
 })
 
+test('sortSeries: a series pinned by index ranks by that series even when names repeat', () => {
+  const mk = (name: string, vals: number[]) => ({ name, data: ['a', 'b', 'c'].map((label, i) => ({ label, value: vals[i] ?? null })) })
+  const s = [mk('X', [3, 2, 1]), mk('X', [1, 2, 3])]
+  const first = (r: ReturnType<typeof sortSeries>) => r[0]!.data.map((p) => p.label)
+  assert.deepEqual(first(sortSeries(s, { by: 'value', series: 'X' }, 'en', 1)), ['c', 'b', 'a'], 'index 1 wins over the first same-named series')
+  assert.deepEqual(first(sortSeries(s, { by: 'value', series: 'X' }, 'en', 0)), ['a', 'b', 'c'])
+})
+
 test('sortSeries: by value (desc by default), by label (asc by default), given; Outros-style order is the model\'s business', () => {
   const s = [{ name: 'A', data: [{ label: 'b', value: 2 }, { label: 'a', value: 9 }, { label: 'c', value: 5 }] }, { name: 'B', data: [{ label: 'b', value: 1 }, { label: 'a', value: 1 }, { label: 'c', value: 1 }] }]
   const labels = (r: ReturnType<typeof sortSeries>) => r.map((x) => x.data.map((p) => p.label))
