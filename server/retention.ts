@@ -53,7 +53,8 @@ import { logger } from './log.ts'
 export const RETENTION_LOCK_KEY = 0x41505232 // "APR2"
 // the ephemeral rule's own lock: it runs hourly and independent of the daily stamp
 export const EPHEMERAL_LOCK_KEY = 0x41505233 // "APR3"
-export const SHARE_SWEEP_LOCK_KEY = 0x41505234 // "APR4"
+// own key: 0x41505234 ("APR4") belongs to the agent scheduler claim, and a shared key makes the two skip each other
+export const SHARE_SWEEP_LOCK_KEY = 0x41505235 // "APR5"
 export const SWEEP_MIN_INTERVAL_MS = 23 * 60 * 60 * 1000
 export const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000
 export const SCHEDULER_FIRST_DELAY_MS = 5 * 60 * 1000
