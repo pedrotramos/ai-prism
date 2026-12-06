@@ -26,9 +26,28 @@ import { countEphemeralChats } from '../db/ephemeral.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { backfillUserMessageEmbeddings } from '../lib/embeddings.ts'
 import { turnLock } from '../turnLock.ts'
+import { activeTurnForSession, recoverExpired, turnRunMeta } from '../db/turnRuns.ts'
+import { runnerEnabled } from '../turnRunner.ts'
 import { historyRewriteAccess } from '../db/projects.ts'
 import { logger } from '../log.ts'
 import { admit, sendRefusal, SHARE_READ_ONLY } from '../lib/liveAdmission.ts'
+
+/**
+ * `busy` from the database (runner-t2): a live run of the caller's on this chat in ANOTHER process (the in-process lock only knows this one).
+ * Expired leases are recovered first, so a crashed run never shows a chat busy. Never throws: the probe is best-effort.
+ */
+async function dbBusy(email: string, token: string, sessionId: unknown): Promise<{ since: string; by: string } | null> {
+  if (!runnerEnabled()) return null
+  try {
+    await recoverExpired(email, token, { sessionId: String(sessionId) })
+    const active = await activeTurnForSession(email, token, String(sessionId))
+    if (!active) return null
+    const meta = await turnRunMeta(email, token, active.runId)
+    return { since: meta?.startedAt ?? new Date().toISOString(), by: email }
+  } catch {
+    return null
+  }
+}
 
 export default function registerSessionRoutes(app: Express) {
   app.get('/api/sessions', auth, async (req, res) => {
@@ -101,7 +120,7 @@ export default function registerSessionRoutes(app: Express) {
       const session = await getSession(authed(req).email, authed(req).token, (req.params.id as string))
       if (!session) return res.status(404).json({ error: 'sessão não encontrada' })
       // `share` (SH7): { mode: 'live', myRole, owner } for a recipient, { mode: 'live', myRole: 'owner', recipients } for the creator, else null
-      res.json({ session, role: session.role, share: session.share, busy: turnLock.busy(session.id) })
+      res.json({ session, role: session.role, share: session.share, busy: turnLock.busy(session.id) ?? (await dbBusy(authed(req).email, authed(req).token, session.id)) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }

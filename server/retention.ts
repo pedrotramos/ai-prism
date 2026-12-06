@@ -48,18 +48,16 @@ import { deleteImageFile } from './imageStore.ts'
 import { turnLock } from './turnLock.ts'
 import { EPHEMERAL_IDLE_MS } from './db/ephemeral.ts'
 import { logger } from './log.ts'
-import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY } from './lockKeys.ts'
+import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY, MAINTENANCE_LOCK_KEY } from './lockKeys.ts'
 
-// The advisory-lock keys of the three sweeps live in server/lockKeys.ts (APR2, APR3, APR5), re-exported here.
-export { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY }
+// The advisory-lock keys of the sweeps live in server/lockKeys.ts (APR2, APR3, APR5, APR7), re-exported here.
+export { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY }
 export const SWEEP_MIN_INTERVAL_MS = 23 * 60 * 60 * 1000
-export const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000
-export const SCHEDULER_FIRST_DELAY_MS = 5 * 60 * 1000
 const FILE_DELETE_CONCURRENCY = 4
 
 // the transaction client withTx hands over (only `query` is used here); pg rows are untyped
 interface SweepClient {
-  query(sql: string, params?: unknown[]): Promise<{ rows: any[] }>
+  query(sql: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>
 }
 type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
 
@@ -315,55 +313,82 @@ export async function runShareSweep({
 }
 
 /**
- * Checks hourly (first check SCHEDULER_FIRST_DELAY_MS after boot) and runs the
- * sweep; the daily stamp and the advisory lock make N instances sweep once a
- * day in total. RETENTION_SWEEP=off disables it (kill switch). The timer is
- * unref'd: it never keeps the process alive. Returns stop(), or null when off.
+ * The turn-run rule (runner-t2, migration 0040): the lazy recovery and the retention of the detached turns' storage. In ONE transaction, as the
+ * maintenance identity (no user, app.maintenance on, the aitr_maint_* policies), under its own advisory lock:
+ *   1. every `running` run whose lease lapsed (the server clock) becomes `interrupted` / turn_interrupted, whoever owns it: a crashed process
+ *      leaves no run `running` for good, and its events stay readable for the next hour; a live run is never touched;
+ *   2. the events of a run that ended over 1 hour ago are deleted (a re-attach replays only recent runs; the committed answer lives in
+ *      chat_messages);
+ *   3. a run that ended over 30 days ago is deleted (metadata, with any event it still has).
+ * Batched so each statement stays inside the pool's query timeout. Resolves { status: 'done', recovered, events, runs } (counts only; nothing of
+ * the content is read or logged) or { status: 'skipped', reason: 'locked' }.
  */
-export function startRetentionScheduler({
-  env = process.env,
-  run = async () => {
-    // the ephemeral rule is independent of the retention setting: one failing
-    // must not stop the other
-    const settled = await Promise.allSettled([runRetentionSweep(), runEphemeralSweep(), runShareSweep()])
-    const failed = settled.find((x) => x.status === 'rejected')
-    if (failed) throw failed.reason
-    return (settled[0] as PromiseFulfilledResult<unknown>).value // no rejection survived the check above
-  },
-  setTimer = setTimeout as (fn: () => unknown, ms: number) => ReturnType<typeof setTimeout>,
-  clearTimer = clearTimeout as (h: ReturnType<typeof setTimeout>) => unknown,
-  intervalMs = SCHEDULER_INTERVAL_MS,
-  firstDelayMs = SCHEDULER_FIRST_DELAY_MS,
+export async function runTurnSweep({
   log = logger,
-}: {
-  env?: Record<string, string | undefined>
-  run?: () => Promise<unknown>
-  setTimer?: (fn: () => unknown, ms: number) => ReturnType<typeof setTimeout>
-  clearTimer?: (h: ReturnType<typeof setTimeout>) => unknown
-  intervalMs?: number
-  firstDelayMs?: number
-  log?: Logger
-} = {}) {
-  if (String(env.RETENTION_SWEEP || '').toLowerCase() === 'off') return null
-  let handle: ReturnType<typeof setTimeout> | null = null
-  let stopped = false
-  const schedule = (ms: number) => {
-    if (stopped) return
-    handle = setTimer(tick, ms)
-    handle?.unref?.()
-  }
-  async function tick() {
-    try {
-      await run()
-    } catch (e) {
-      log.warn('retention sweep failed', { err: e })
-    } finally {
-      schedule(intervalMs)
+  batchSize = SWEEP_BATCH_SIZE,
+  maxBatches = SWEEP_MAX_BATCHES,
+}: { log?: Logger; batchSize?: number; maxBatches?: number } = {}) {
+  const result = await withTx('', null, async (c: SweepClient) => {
+    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
+    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [TURN_SWEEP_LOCK_KEY])
+    if (!lock.rows[0].ok) return { status: 'skipped', reason: 'locked' }
+    const rec = await c.query(
+      `UPDATE turn_runs SET status = 'interrupted', error_code = 'turn_interrupted', finished_at = now()
+        WHERE status = 'running' AND lease_expires_at < now()`
+    )
+    let events = 0
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const r = await c.query(
+        `WITH gone AS (
+           DELETE FROM turn_events e USING (
+             SELECT x.run_id, x.seq_from FROM turn_events x JOIN turn_runs r ON r.id = x.run_id
+              WHERE r.status <> 'running' AND r.finished_at < now() - interval '1 hour' LIMIT $1
+           ) v WHERE e.run_id = v.run_id AND e.seq_from = v.seq_from RETURNING 1)
+         SELECT count(*)::int AS n FROM gone`,
+        [batchSize]
+      )
+      events += r.rows[0].n
+      if (r.rows[0].n < batchSize) break
     }
+    let runs = 0
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const r = await c.query(
+        `WITH gone AS (
+           DELETE FROM turn_runs WHERE id IN (SELECT id FROM turn_runs WHERE status <> 'running' AND finished_at < now() - interval '30 days' LIMIT $1) RETURNING 1)
+         SELECT count(*)::int AS n FROM gone`,
+        [batchSize]
+      )
+      runs += r.rows[0].n
+      if (r.rows[0].n < batchSize) break
+    }
+    return { status: 'done', recovered: rec.rowCount ?? 0, events, runs }
+  })
+  if (result.status === 'done' && (result.recovered || result.events || result.runs)) {
+    log.info(`turn sweep: done recovered=${result.recovered} events_batches=${result.events} runs=${result.runs}`, result)
   }
-  schedule(firstDelayMs)
-  return () => {
-    stopped = true
-    if (handle) clearTimer(handle)
-  }
+  return result
+}
+
+export const MAINTENANCE_STAMP_KEY = 'maintenance_last_sweep_at'
+
+/**
+ * The claim of the lazy hourly round (server/maintenance.ts runMaintenance), in one maintenance-identity transaction (this module is the only one
+ * that sets the maintenance flag): the try-variant advisory lock, then the stored stamp. 'claimed' = this replica moved the stamp and runs the
+ * sweeps; 'locked' = another replica is claiming right now; 'recent' = a round started less than `intervalMs` ago.
+ */
+export async function claimMaintenanceRound({ started, intervalMs }: { started: number; intervalMs: number }): Promise<'claimed' | 'locked' | 'recent'> {
+  return withTx('', null, async (c: SweepClient) => {
+    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
+    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [MAINTENANCE_LOCK_KEY])
+    if (!lock.rows[0].ok) return 'locked' as const
+    const stamp = await c.query(`SELECT value #>> '{}' AS at FROM app_settings WHERE key = $1`, [MAINTENANCE_STAMP_KEY])
+    const last = stamp.rows[0]?.at ? Date.parse(stamp.rows[0].at) : NaN
+    if (Number.isFinite(last) && started - last < intervalMs) return 'recent' as const
+    await c.query(
+      `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, to_jsonb($2::text), $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
+      [MAINTENANCE_STAMP_KEY, new Date(started).toISOString(), SYSTEM_ACTOR]
+    )
+    return 'claimed' as const
+  })
 }

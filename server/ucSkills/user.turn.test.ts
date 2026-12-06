@@ -5,6 +5,7 @@
 // No Postgres with pgvector -> skipped.
 //
 //   node --test server/ucSkills/user.turn.test.ts
+import { sseData } from '../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -65,7 +66,7 @@ const calls: { token: string; skill: string }[] = []
 const ids: Record<string, number> = {}
 
 const as = (email: string, init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': email } })
-const parseSse = (text: string) => text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+const parseSse = (text: string) => text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 async function readTurn(res: Loose) {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }

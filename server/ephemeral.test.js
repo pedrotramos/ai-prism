@@ -515,14 +515,14 @@ test('AC5: the sweep honours an injected clock, and the database floors the idle
   assert.equal(await exists(t), false)
 })
 
-test('AC5: the scheduler tick runs the ephemeral rule even with retention off (the safety net for a dead tab)', { skip: SKIP }, async () => {
+test('AC5: the lazy maintenance round runs the ephemeral rule even with retention off (the safety net for a dead tab)', { skip: SKIP }, async () => {
   await reset()
   const old = await seedAged(A, { ephemeral: true, hoursIdle: 26 })
   const keep = await seedAged(A, { ephemeral: false, hoursIdle: 26 })
-  const timers = []
-  const stop = retention.startRetentionScheduler({ env: {}, setTimer: (fn) => (timers.push(fn), { unref() {} }), clearTimer() {}, log: quiet })
-  await timers[0]() // the first tick, as the timer would call it
-  stop()
+  const { runMaintenance, MAINTENANCE_STAMP_KEY } = await import('./maintenance.ts')
+  await q(`DELETE FROM app_settings WHERE key = $1`, [MAINTENANCE_STAMP_KEY])
+  const out = await runMaintenance({ log: quiet }) // as the first request after an hour starts it: no timer
+  assert.equal(out.status, 'done')
   assert.equal(await exists(old), false)
   assert.equal(await exists(keep), true)
 })

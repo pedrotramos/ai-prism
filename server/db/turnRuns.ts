@@ -11,6 +11,7 @@
 // caller composes several steps atomically) and `foo(owner, token, ...)` opens that transaction with withTx.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
+import { turnAdmissionLockName } from '../lockKeys.ts'
 
 export type TurnRoute = 'chat' | 'continue' | 'regenerate' | 'schedule'
 export type TurnRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
@@ -108,6 +109,8 @@ export interface CreateTurnRunInput {
   instanceId: string
   leaseMs: number
   now?: Now
+  /** the owner's cap of live runs (every process): counted and inserted under a per-owner advisory lock, so concurrent starts cannot exceed it */
+  maxActive?: number
 }
 
 /**
@@ -115,10 +118,15 @@ export interface CreateTurnRunInput {
  * 'busy' = the partial unique index (one running run per chat) rejected the insert: a live run holds the chat (in this or another process).
  * The caller must be able to see the chat (the policy's WITH CHECK), otherwise the insert is refused by row-level security.
  */
-export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy'> {
+export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy' | 'limit'> {
   if (!TURN_ROUTES.includes(i.route)) throw new RangeError(`unknown route ${String(i.route)}`)
   const secs = leaseSecs(i.leaseMs)
   await recoverChatLeasesTx(c, i.sessionId, i.now) // the caller's own expired run and any other member's, in this transaction
+  if (i.maxActive !== undefined) {
+    // the cap and the insert are ONE step per owner: two starts on different chats (or replicas) cannot both read "room for one more"
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [turnAdmissionLockName(ownerEmail)])
+    if ((await countActiveTurnRunsTx(c, ownerEmail, i.now)) >= i.maxActive) return 'limit'
+  }
   const r = await c.query(
     `INSERT INTO turn_runs (owner_email, session_id, route, run_as, instance_id, started_at, lease_expires_at)
      VALUES ($1, $2::bigint, $3, $4, $5, COALESCE($6::timestamptz, now()), COALESCE($6::timestamptz, now()) + make_interval(secs => $7::double precision))
@@ -128,8 +136,8 @@ export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: Create
   )
   return r.rows.length ? { runId: r.rows[0].id as string } : 'busy'
 }
-export function createTurnRun(ownerEmail: Ident, token: Ident, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy'> {
-  return withTx(ownerEmail, token, (c) => createTurnRunTx(c, String(ownerEmail), i)) as Promise<{ runId: string } | 'busy'>
+export function createTurnRun(ownerEmail: Ident, token: Ident, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy' | 'limit'> {
+  return withTx(ownerEmail, token, (c) => createTurnRunTx(c, String(ownerEmail), i)) as Promise<{ runId: string } | 'busy' | 'limit'>
 }
 
 // ---- appendTurnEvents ------------------------------------------------------------------------------------------------
@@ -198,6 +206,27 @@ export async function appendTurnEventsTx(
 }
 export function appendTurnEvents(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, batch: TurnBatch, leaseMs: number, now?: Now) {
   return withTx(ownerEmail, token, (c) => appendTurnEventsTx(c, String(ownerEmail), runId, instanceId, batch, leaseMs, now)) as Promise<{ cancelRequested: boolean; leaseHeld: boolean }>
+}
+
+// ---- touchTurnRun ----------------------------------------------------------------------------------------------------
+
+/**
+ * Renews the lease of a run that has nothing to flush (a long tool call is silent) and reads the stop request, in one statement. The same answer as
+ * appendTurnEvents gives: `leaseHeld` false = this instance no longer holds a running run; `cancelRequested` = a stop was asked.
+ */
+export async function touchTurnRunTx(c: DbClient, ownerEmail: string, runId: string, instanceId: string, leaseMs: number, now?: Now): Promise<{ cancelRequested: boolean; leaseHeld: boolean }> {
+  const secs = leaseSecs(leaseMs)
+  if (!isUuid(runId)) return { cancelRequested: false, leaseHeld: false }
+  const r = await c.query(
+    `UPDATE turn_runs SET lease_expires_at = COALESCE($4::timestamptz, now()) + make_interval(secs => $5::double precision)
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'
+      RETURNING cancel_requested_at IS NOT NULL AS cancel_requested`,
+    [runId, ownerEmail, instanceId, nowParam(now), secs]
+  )
+  return r.rows.length ? { cancelRequested: r.rows[0].cancel_requested === true, leaseHeld: true } : { cancelRequested: false, leaseHeld: false }
+}
+export function touchTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, leaseMs: number, now?: Now) {
+  return withTx(ownerEmail, token, (c) => touchTurnRunTx(c, String(ownerEmail), runId, instanceId, leaseMs, now)) as Promise<{ cancelRequested: boolean; leaseHeld: boolean }>
 }
 
 // ---- finishTurnRun ---------------------------------------------------------------------------------------------------
@@ -310,4 +339,29 @@ export async function readTurnEventsTx(
 }
 export function readTurnEvents(ownerEmail: Ident, token: Ident, runId: string, afterSeq: number, limit: number = READ_EVENTS_DEFAULT_LIMIT) {
   return withTx(ownerEmail, token, (c) => readTurnEventsTx(c, String(ownerEmail), runId, afterSeq, limit)) as Promise<{ events: SeqEvent[]; status: TurnRunStatus; lastSeq: number } | null>
+}
+
+// ---- countActiveTurnRuns / turnRunMeta -------------------------------------------------------------------------------
+
+/** The owner's runs that are `running` with a live lease, in every process: what `turn_limit` counts. */
+export async function countActiveTurnRunsTx(c: DbClient, ownerEmail: string, now?: Now): Promise<number> {
+  const r = await c.query(
+    `SELECT count(*)::int AS n FROM turn_runs WHERE owner_email = $1 AND status = 'running' AND lease_expires_at >= COALESCE($2::timestamptz, now())`,
+    [ownerEmail, nowParam(now)]
+  )
+  return Number(r.rows[0]?.n ?? 0)
+}
+export function countActiveTurnRuns(ownerEmail: Ident, token: Ident, now?: Now) {
+  return withTx(ownerEmail, token, (c) => countActiveTurnRunsTx(c, String(ownerEmail), now)) as Promise<number>
+}
+
+/** What the active-turn probe adds to ActiveTurn: the route and the start of the run (null when it is not the owner's). */
+export async function turnRunMetaTx(c: DbClient, ownerEmail: string, runId: string): Promise<{ route: TurnRoute; startedAt: string } | null> {
+  if (!isUuid(runId)) return null
+  const r = await c.query(`SELECT route, started_at FROM turn_runs WHERE id = $1::uuid AND owner_email = $2`, [runId, ownerEmail])
+  const row = r.rows[0]
+  return row ? { route: row.route as TurnRoute, startedAt: new Date(row.started_at).toISOString() } : null
+}
+export function turnRunMeta(ownerEmail: Ident, token: Ident, runId: string) {
+  return withTx(ownerEmail, token, (c) => turnRunMetaTx(c, String(ownerEmail), runId)) as Promise<{ route: TurnRoute; startedAt: string } | null>
 }

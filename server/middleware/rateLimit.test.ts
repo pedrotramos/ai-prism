@@ -171,6 +171,29 @@ test('isTurnRequest: the routes that start a model call', () => {
   }
 })
 
+test('runner-t2 rate classes: GET /api/turns/:id/events is 60/min (turnAttach) and POST /api/turns/:id/cancel is 30/min (turnCancel), each its own bucket on top of the API one', () => {
+  const clock = fakeClock()
+  const mw = rateLimit({ env: { RATE_LIMIT_API_PER_MIN: '1000' }, now: clock.now })
+  for (let i = 0; i < 60; i++) assert.equal(run(mw, req('GET', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/events')), 'next', `attach ${i + 1}`)
+  const a = run(mw, req('GET', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/events'))
+  assert.notEqual(a, 'next')
+  assert.equal(a.statusCode, 429)
+  assert.equal(a.body!.code, 'rate_limited')
+  for (let i = 0; i < 30; i++) assert.equal(run(mw, req('POST', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/cancel')), 'next', `cancel ${i + 1}`)
+  assert.equal(run(mw, req('POST', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/cancel')).statusCode, 429)
+  // the buckets are independent: an exhausted attach bucket does not stop other routes or the cancel of another user
+  assert.equal(run(mw, req('GET', '/api/sessions')), 'next')
+})
+
+test('runner-t2 rate classes: RATE_LIMIT_TURN_ATTACH_PER_MIN / RATE_LIMIT_TURN_CANCEL_PER_MIN override, 0 turns them off', () => {
+  const mw = rateLimit({ env: { RATE_LIMIT_API_PER_MIN: '0', RATE_LIMIT_TURN_ATTACH_PER_MIN: '2', RATE_LIMIT_TURN_CANCEL_PER_MIN: '0' }, now: fakeClock().now })
+  const p = '/api/turns/8d0c0f0a-0000-4000-8000-000000000001'
+  assert.equal(run(mw, req('GET', `${p}/events`)), 'next')
+  assert.equal(run(mw, req('GET', `${p}/events`)), 'next')
+  assert.equal(run(mw, req('GET', `${p}/events`)).statusCode, 429)
+  for (let i = 0; i < 100; i++) assert.equal(run(mw, req('POST', `${p}/cancel`)), 'next')
+})
+
 test('tokenBucket: memory stays bounded under many distinct keys', () => {
   const clock = fakeClock()
   const b = tokenBucket({ perMinute: 10, now: clock.now, maxKeys: 100 })

@@ -941,25 +941,53 @@ test('the turn does not wait for extraction: `done` arrives while the extraction
   assert.equal((await q(`SELECT count(*)::int AS n FROM user_memories WHERE content = 'Uses Lakeview daily'`))[0].n, 1)
 })
 
-test('AC-M1: a cancelled turn extracts nothing (no call, no row, no memory ledger row)', { skip: SKIP }, async () => {
+test('AC-M1 (flipped by runner-t2): a client that goes away no longer cancels the turn: the gateway call is NOT aborted, the answer commits and the extraction runs', { skip: SKIP }, async () => {
   await clearMemories()
-  // let the previous tests' background extractions land first, then count from here
   await memory.drainMemoryExtractions()
-  const memoryLedger = async () => (await q(`SELECT count(*)::int AS n FROM usage_ledger WHERE user_email = $1 AND kind = 'memory'`, [A]))[0].n
-  const ledgerBefore = await memoryLedger()
-  const marker = `cancel-${stamp}`
+  const marker = `detached-${stamp}`
   const hold = gw.hold((r: Loose) => r.body?.stream && lastUser(r.body).includes(marker))
   const ac = new AbortController()
+  const before = gw.aborted.length
   try {
     const pending = chat(A, { prompt: `I live here ${marker} ${fakeMemory({ memories: [{ content: 'Lives in Porto', category: 'profile', sensitive: false }] })}` }, { signal: ac.signal }).catch((e) => e)
     await hold.entered
-    ac.abort()
+    ac.abort() // the tab closes mid-turn
     await pending
+  } finally {
+    hold.release()
+  }
+  // the run finishes on its own: the memory is extracted from the saved answer
+  const row = await waitFor(async () => {
+    await memory.drainMemoryExtractions()
+    return (await q(`SELECT content FROM user_memories WHERE content = 'Lives in Porto'`))[0]
+  }, { timeoutMs: 8000, stepMs: 100 })
+  assert.ok(row, 'the detached turn completed and extracted')
+  assert.equal(gw.aborted.slice(before).filter((x: Loose) => lastUser(x.body).includes(marker)).length, 0, 'the gateway never saw the turn abort')
+  assert.equal(extractionCallsWith(marker).length, 1)
+})
+
+test('AC-M1: a turn the user STOPS (POST /api/turns/:id/cancel) extracts nothing (no call, no row, no memory ledger row)', { skip: SKIP }, async () => {
+  await clearMemories()
+  await memory.drainMemoryExtractions()
+  const memoryLedger = async () => (await q(`SELECT count(*)::int AS n FROM usage_ledger WHERE user_email = $1 AND kind = 'memory'`, [A]))[0].n
+  const ledgerBefore = await memoryLedger()
+  const marker = `stopped-${stamp}`
+  const hold = gw.hold((r: Loose) => r.body?.stream && lastUser(r.body).includes(marker))
+  const res = await fetch(`${base}/api/chat`, as(A, { method: 'POST', body: (() => { const f = new FormData(); f.append('payload', JSON.stringify({ model: MODEL, enabledTools: [], prompt: `I live here ${marker} ${fakeMemory({ memories: [{ content: 'Lives in Porto', category: 'profile', sensitive: false }] })}` })); return f })() }))
+  try {
+    await hold.entered
+    const reader = res.body!.getReader()
+    let text = ''
+    const dec = new TextDecoder()
+    while (!/"runId":"/.test(text)) text += dec.decode((await reader.read()).value)
+    const runId = /"runId":"([0-9a-f-]{36})"/.exec(text)![1]
+    assert.equal((await call('POST', `/api/turns/${runId}/cancel`, A)).status, 202)
     // the server cancelled the held gateway call (observed while still held, not slept on)
     let timer
     const seen = await Promise.race([hold.aborted, new Promise((r) => (timer = setTimeout(() => r(null), 3000)))])
     clearTimeout(timer)
-    assert.ok(seen, 'the gateway saw the turn abort')
+    assert.ok(seen, 'the gateway saw the stop')
+    await res.body!.cancel().catch(() => {})
   } finally {
     hold.release()
   }
