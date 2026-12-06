@@ -12,19 +12,13 @@
 //   - runMaintenance() is the cross-replica claim: in one maintenance-identity transaction it takes the try-variant advisory lock
 //     (MAINTENANCE_LOCK_KEY) and compares the stored stamp (app_settings.maintenance_last_sweep_at); only the replica that moves the stamp runs
 //     the sweeps. The sweeps keep their own locks (and the retention its daily stamp), so a crash or a second trigger can never double work.
-import { withTx } from './db/pool.ts'
-import { runRetentionSweep, runEphemeralSweep, runShareSweep, runTurnSweep } from './retention.ts'
+import { runRetentionSweep, runEphemeralSweep, runShareSweep, runTurnSweep, claimMaintenanceRound } from './retention.ts'
 import { logger } from './log.ts'
-import { MAINTENANCE_LOCK_KEY } from './lockKeys.ts'
-import { SYSTEM_ACTOR } from './audit.ts'
+export { MAINTENANCE_STAMP_KEY } from './retention.ts'
 
 export const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000
-export const MAINTENANCE_STAMP_KEY = 'maintenance_last_sweep_at'
 
 type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
-interface SweepClient {
-  query(sql: string, params?: unknown[]): Promise<{ rows: any[] }>
-}
 
 /** The sweeps of one round, each independent: one failing never stops the others. */
 export const DEFAULT_SWEEPS: ReadonlyArray<() => Promise<unknown>> = Object.freeze([() => runRetentionSweep(), () => runEphemeralSweep(), () => runShareSweep(), () => runTurnSweep()])
@@ -42,20 +36,7 @@ export async function runMaintenance({
   log = logger,
 }: { now?: () => number; intervalMs?: number; sweeps?: ReadonlyArray<() => Promise<unknown>>; log?: Logger } = {}): Promise<MaintenanceResult> {
   const started = now()
-  const claim = await withTx('', null, async (c: SweepClient) => {
-    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
-    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [MAINTENANCE_LOCK_KEY])
-    if (!lock.rows[0].ok) return 'locked' as const
-    const stamp = await c.query(`SELECT value #>> '{}' AS at FROM app_settings WHERE key = $1`, [MAINTENANCE_STAMP_KEY])
-    const last = stamp.rows[0]?.at ? Date.parse(stamp.rows[0].at) : NaN
-    if (Number.isFinite(last) && started - last < intervalMs) return 'recent' as const
-    await c.query(
-      `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, to_jsonb($2::text), $3, NOW())
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
-      [MAINTENANCE_STAMP_KEY, new Date(started).toISOString(), SYSTEM_ACTOR]
-    )
-    return 'claimed' as const
-  })
+  const claim = await claimMaintenanceRound({ started, intervalMs })
   if (claim !== 'claimed') return { status: 'skipped', reason: claim }
   const settled = await Promise.allSettled(sweeps.map((s) => s()))
   let failed = 0

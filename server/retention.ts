@@ -48,7 +48,7 @@ import { deleteImageFile } from './imageStore.ts'
 import { turnLock } from './turnLock.ts'
 import { EPHEMERAL_IDLE_MS } from './db/ephemeral.ts'
 import { logger } from './log.ts'
-import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY } from './lockKeys.ts'
+import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY, MAINTENANCE_LOCK_KEY } from './lockKeys.ts'
 
 // The advisory-lock keys of the sweeps live in server/lockKeys.ts (APR2, APR3, APR5, APR7), re-exported here.
 export { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY }
@@ -367,4 +367,28 @@ export async function runTurnSweep({
     log.info(`turn sweep: done recovered=${result.recovered} events_batches=${result.events} runs=${result.runs}`, result)
   }
   return result
+}
+
+export const MAINTENANCE_STAMP_KEY = 'maintenance_last_sweep_at'
+
+/**
+ * The claim of the lazy hourly round (server/maintenance.ts runMaintenance), in one maintenance-identity transaction (this module is the only one
+ * that sets the maintenance flag): the try-variant advisory lock, then the stored stamp. 'claimed' = this replica moved the stamp and runs the
+ * sweeps; 'locked' = another replica is claiming right now; 'recent' = a round started less than `intervalMs` ago.
+ */
+export async function claimMaintenanceRound({ started, intervalMs }: { started: number; intervalMs: number }): Promise<'claimed' | 'locked' | 'recent'> {
+  return withTx('', null, async (c: SweepClient) => {
+    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
+    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [MAINTENANCE_LOCK_KEY])
+    if (!lock.rows[0].ok) return 'locked' as const
+    const stamp = await c.query(`SELECT value #>> '{}' AS at FROM app_settings WHERE key = $1`, [MAINTENANCE_STAMP_KEY])
+    const last = stamp.rows[0]?.at ? Date.parse(stamp.rows[0].at) : NaN
+    if (Number.isFinite(last) && started - last < intervalMs) return 'recent' as const
+    await c.query(
+      `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, to_jsonb($2::text), $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
+      [MAINTENANCE_STAMP_KEY, new Date(started).toISOString(), SYSTEM_ACTOR]
+    )
+    return 'claimed' as const
+  })
 }

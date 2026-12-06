@@ -47,14 +47,16 @@ class FakeRes extends EventEmitter {
     this.writableEnded = true
     return this
   }
-  /** the parsed `id:`/`data:` frames */
+  /** the parsed events with the id of the `id:` block that follows each one */
   frames() {
-    return this.chunks
-      .join('')
-      .split('\n\n')
-      .map((f) => ({ id: /^id: (\d+)$/m.exec(f)?.[1], data: /^data: (.*)$/m.exec(f)?.[1] }))
-      .filter((f) => f.data)
-      .map((f) => ({ id: f.id === undefined ? null : Number(f.id), event: JSON.parse(f.data as string) }))
+    const out: Array<{ id: number | null; event: Loose }> = []
+    for (const block of this.chunks.join('').split('\n\n')) {
+      const data = /^data: (.*)$/m.exec(block)?.[1]
+      const id = /^id: (\d+)$/m.exec(block)?.[1]
+      if (data) out.push({ id: null, event: JSON.parse(data) })
+      else if (id && out.length) out[out.length - 1]!.id = Number(id)
+    }
+    return out
   }
 }
 

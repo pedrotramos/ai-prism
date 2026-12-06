@@ -537,7 +537,10 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     assert.equal((await routeRows(sessionId)).length, 0)
   })
 
-  test('the model_route ledger row is dropped when the client cancels the turn', async () => {
+  test('the model_route ledger row is dropped when the client cancels the turn', async (t: Loose) => {
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    process.env.TURN_RUNNER = '0'
+    t.after(() => delete process.env.TURN_RUNNER)
     reset('on')
     const sessionId = await newSession()
     const marker = `cancel-${RUN}`

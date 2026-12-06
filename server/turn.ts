@@ -1384,7 +1384,12 @@ async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 're
     await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route }, { onOpen, skipLimit })
     return true
   } catch (e: Loose) {
-    if (!(e instanceof TurnRunError)) throw e
+    if (!(e instanceof TurnRunError)) {
+      // the run's storage is unreachable (database down, migration 0039 not applied yet): the turn still runs, untracked: streamed live without
+      // ids, not resumable, a disconnect does not cancel it. Never a failed turn because of the bookkeeping.
+      logger.warn('turn run could not be started: continuing untracked', { err: e })
+      return true
+    }
     if (e.code === 'turn_busy') res.status(409).json({ error: 'turn_in_flight', code: 'turn_busy' })
     else res.status(429).json({ error: 'turn_limit' })
     return false

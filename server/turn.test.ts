@@ -16,7 +16,7 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/turn.test.js
-import test, { before, after, describe } from 'node:test'
+import test, { before, after, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -168,6 +168,7 @@ function parseSse(text: Loose) {
     .map((f: Loose) => f.trim())
     .filter((f: Loose) => f.startsWith('data:'))
     .map((f: Loose) => JSON.parse(f.slice(5).trim()))
+    .filter((e: Loose) => e.type !== 'run') // the detached turn's first frame (runner-t2) is not part of the envelopes these tests compare
 }
 
 /** Reads a turn response: SSE events on 200, the JSON body otherwise. */
@@ -311,7 +312,16 @@ function shape(events: Loose) {
   return out
 }
 
+// The tests whose subject is "a client that goes away cancels the turn" are about the ATTACHED path, which TURN_RUNNER=0 keeps (the escape hatch).
+// With the runner on, a disconnect detaches instead (server/turnRunner.routes.test.ts covers that: the gateway is not aborted and the answer commits).
+const ATTACHED_ONLY = /disconnect|client that leaves|a cancel while finishTurn|a cancel after|a cancelled turn does not leak|a cancel after the answer COMMIT/i
 describe('turn routes', { skip: SKIP }, () => {
+  beforeEach((t: Loose) => {
+    if (ATTACHED_ONLY.test(String(t.name))) env.TURN_RUNNER = '0'
+  })
+  afterEach(() => {
+    delete env.TURN_RUNNER
+  })
   before(async () => {
     const { app } = await import('./index.js')
     await new Promise((resolve: Loose) => {

@@ -201,11 +201,15 @@ async function waitFor<T>(fn: () => T | Promise<T>, { timeoutMs = 3000, stepMs =
 
 type Frame = { id: number | null; event: Loose }
 function parseFrames(text: string): Frame[] {
-  return text
-    .split('\n\n')
-    .map((f) => ({ id: /^id: (\d+)$/m.exec(f)?.[1], data: /^data: (.*)$/m.exec(f)?.[1] }))
-    .filter((f) => f.data)
-    .map((f) => ({ id: f.id === undefined ? null : Number(f.id), event: JSON.parse(f.data as string) }))
+  // the data block, then the `id:` block that numbers it (server/sse.ts sendWithId)
+  const out: Frame[] = []
+  for (const block of text.split('\n\n')) {
+    const data = /^data: (.*)$/m.exec(block)?.[1]
+    const id = /^id: (\d+)$/m.exec(block)?.[1]
+    if (data) out.push({ id: null, event: JSON.parse(data) })
+    else if (id && out.length) out[out.length - 1]!.id = Number(id)
+  }
+  return out
 }
 /** Opens a stream and reads it incrementally; abort() is the browser going away. */
 async function openStream(url: string, init: Loose) {

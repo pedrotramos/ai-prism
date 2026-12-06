@@ -118,6 +118,7 @@ async function chat(email, payload) {
     .map((f) => f.trim())
     .filter((f) => f.startsWith('data:'))
     .map((f) => JSON.parse(f.slice(5).trim()))
+    .filter((e) => e.type !== 'run') // the detached turn's first frame (runner-t2)
 }
 
 const MODEL = 'databricks-claude-sonnet-5-5'

@@ -298,7 +298,10 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.ok(!offered.some((n: Loose) => n.startsWith('mcp_')), offered.join(','))
   })
 
-  test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async () => {
+  test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async (t: Loose) => {
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    process.env.TURN_RUNNER = '0'
+    t.after(() => delete process.env.TURN_RUNNER)
     env.WEB_SEARCH_MCP_SERVICE = EXT
     let open!: () => void
     const gate = new Promise<void>((r) => (open = r))

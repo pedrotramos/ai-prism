@@ -267,13 +267,13 @@ test('AC-S1 lint: app.maintenance is set only by server/retention.ts (and named 
       if (e.name === 'node_modules' || e.name.startsWith('.')) continue
       const p = path.join(dir, e.name)
       if (e.isDirectory()) walk(p)
-      else if (/\.(m?js|cjs|ts|sql)$/.test(e.name) && !/\.test\.m?js$/.test(e.name)) {
+      else if (/\.(m?js|cjs|ts|sql)$/.test(e.name) && !/\.test\.(m?js|ts)$/.test(e.name)) {
         if (fs.readFileSync(p, 'utf8').includes('app.maintenance')) offenders.push(path.relative(REPO, p).split(path.sep).join('/'))
       }
     }
   }
   for (const d of ['server', 'shared', 'scripts']) walk(path.join(REPO, d))
-  assert.deepEqual(offenders.sort(), ['server/migrations/0007_settings_audit.down.sql', 'server/migrations/0007_settings_audit.up.sql', 'server/retention.ts'])
+  assert.deepEqual(offenders.sort(), ['server/migrations/0007_settings_audit.down.sql', 'server/migrations/0007_settings_audit.up.sql', 'server/migrations/0040_turn_runs_maintenance.up.sql', 'server/retention.ts'])
   const src = fs.readFileSync(path.join(HERE, 'retention.ts'), 'utf8')
   // transaction-local only: set_config(..., true), never a session-level SET
   assert.match(src, /set_config\('app\.maintenance', 'on', true\)/)

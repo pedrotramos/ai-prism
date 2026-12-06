@@ -31,7 +31,7 @@ export function makeSend(res: SseRes) {
 
 // ---- resumable streams (v2-scope runner-t2) ----
 //
-// A detached turn numbers every event (`seq`, 1-based, monotonic per run) and sends it as the SSE `id:` field, so a client that lost the stream
+// A detached turn numbers every event (`seq`, 1-based, monotonic per run) and sends it as the SSE `id:` field (the block after its data), so a client that lost the stream
 // re-attaches with `Last-Event-ID` (or `?after=`) and gets the events after that cursor, with no gap and no repeat (WHATWG SSE).
 
 /** The ping comment of an idle stream (proxies and the Apps edge drop a silent connection). Comments are ignored by every SSE parser. */
@@ -39,9 +39,15 @@ export const SSE_PING_MS = 15_000
 /** The reconnect delay a browser's EventSource would use (ms). */
 export const SSE_RETRY_MS = 2000
 
-/** Writes one numbered event: `id: <seq>` then `data: <json>`. No-op once the response ended. */
+/**
+ * Writes one numbered event: the `data:` block, then its `id: <seq>` as the NEXT block. The id lands after the data on purpose: a client that
+ * saw `id: N` has seen event N whole (the cursor of Last-Event-ID never runs ahead of the data), and every reader of the app's stream so far
+ * (the client, the scripts, the test helpers) takes a block that starts with `data:` and JSON-parses it, so a block with an `id:` line inside would
+ * be dropped or unparseable. A block with no data only moves the last event id (WHATWG SSE: dispatch sets it, then returns on an empty buffer).
+ * No-op once the response ended.
+ */
 export function sendWithId(res: SseRes, seq: number, obj: unknown): void {
-  if (!res.writableEnded) res.write(`id: ${seq}\ndata: ${JSON.stringify(obj)}\n\n`)
+  if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\nid: ${seq}\n\n`)
 }
 
 /** `retry: 2000`, once per stream, before the first event. */
