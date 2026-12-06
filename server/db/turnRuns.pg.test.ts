@@ -13,6 +13,9 @@ import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
 import {
   activeTurnForSessionTx,
   appendTurnEventsTx,
+  countActiveTurnRunsTx,
+  touchTurnRunTx,
+  turnRunMetaTx,
   createTurnRunTx,
   finishTurnRunTx,
   readTurnEventsTx,
@@ -132,6 +135,7 @@ const start = (d: Dep, email: string, sessionId: string, extra: Record<string, u
   asApp(d, email, (c) => createTurnRunTx(c, email, { sessionId, route: 'chat', runAs: 'user', instanceId: 'inst-1', leaseMs: 60_000, now: T0, ...extra }))
 const ev = (n: number, from = 1) => ({ seqFrom: from, seqTo: from + n - 1, events: Array.from({ length: n }, (_, i) => ({ type: 'token', text: `t${from + i}` })) })
 
+// 0040 (runner-t2) adds the aitr_maint_* policies of the lazy sweep on top; they are left out of this 0039-only round trip (server/maintenance.pg.test.ts + rls.test.js cover them)
 test('0039 up twice changes nothing; the two owner policies in the InitPlan form (plus the two recover policies), ENABLE + FORCE on both tables; down round-trips', { skip: SKIP }, async () => {
   const d = await deployment()
   const sql = (n: string) => fs.readFileSync(new URL(`../migrations/${n}`, import.meta.url), 'utf8')
@@ -140,7 +144,7 @@ test('0039 up twice changes nothing; the two owner policies in the InitPlan form
       await c.query(
         `SELECT k.relname, k.relrowsecurity AS rls, k.relforcerowsecurity AS forced, p.polname, pg_get_expr(p.polqual, p.polrelid) AS q, pg_get_expr(p.polwithcheck, p.polrelid) AS w
            FROM pg_class k LEFT JOIN pg_policy p ON p.polrelid = k.oid
-          WHERE k.relnamespace = 'ai_prism'::regnamespace AND k.relname IN ('turn_runs', 'turn_events') ORDER BY k.relname, p.polname`
+          WHERE k.relnamespace = 'ai_prism'::regnamespace AND k.relname IN ('turn_runs', 'turn_events') AND coalesce(p.polname, '') NOT LIKE 'aitr\\_maint\\_%' ORDER BY k.relname, p.polname`
       )
     ).rows
   await as(d.db, SUPERUSER, async (c) => {
@@ -522,4 +526,38 @@ test('a same-range retry with other events is a typed turn_seq_conflict; the ide
   assert.deepEqual(await append(original, 20_000), { cancelRequested: false, leaseHeld: true }, 'the identical retry is acknowledged')
   assert.equal(await lease(), at(80_000).getTime(), 'and renews the lease')
   assert.deepEqual((await asApp(d, ANA, (c) => readTurnEventsTx(c, ANA, runId, 0)))?.events.map((e) => e.event), original.events, 'the stored events are the originals')
+})
+
+test('runner-t2: touchTurnRun renews the lease and reports a stop; countActiveTurnRuns counts the owner\'s live leases only; turnRunMeta is owner-scoped', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s1 = await session(d, ANA)
+  const s2 = await session(d, ANA)
+  const { runId } = (await start(d, ANA, s1)) as { runId: string }
+  await start(d, ANA, s2, { leaseMs: 1_000 })
+  assert.equal(await asApp(d, ANA, (c) => countActiveTurnRunsTx(c, ANA, at(500))), 2)
+  assert.equal(await asApp(d, ANA, (c) => countActiveTurnRunsTx(c, ANA, at(5_000))), 1, 'the lapsed lease is not live')
+  assert.equal(await asApp(d, BIA, (c) => countActiveTurnRunsTx(c, BIA, at(500))), 0)
+  assert.deepEqual(await asApp(d, ANA, (c) => touchTurnRunTx(c, ANA, runId, 'inst-1', 60_000, at(10))), { cancelRequested: false, leaseHeld: true })
+  assert.deepEqual(await asApp(d, ANA, (c) => touchTurnRunTx(c, ANA, runId, 'other-inst', 60_000, at(10))), { cancelRequested: false, leaseHeld: false }, 'only the holder renews')
+  assert.deepEqual(await asApp(d, BIA, (c) => touchTurnRunTx(c, BIA, runId, 'inst-1', 60_000, at(10))), { cancelRequested: false, leaseHeld: false }, 'not another owner')
+  await asApp(d, ANA, (c) => requestCancelTx(c, ANA, runId, at(20)))
+  assert.deepEqual(await asApp(d, ANA, (c) => touchTurnRunTx(c, ANA, runId, 'inst-1', 60_000, at(30))), { cancelRequested: true, leaseHeld: true })
+  const meta = await asApp(d, ANA, (c) => turnRunMetaTx(c, ANA, runId))
+  assert.equal(meta?.route, 'chat')
+  assert.equal(meta?.startedAt, T0.toISOString())
+  assert.equal(await asApp(d, BIA, (c) => turnRunMetaTx(c, BIA, runId)), null)
+})
+
+test('runner-t2 QA r1: concurrent starts on different chats cannot exceed maxActive (check + insert under the per-owner advisory lock); the cap counts live leases only', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const sids = await Promise.all([session(d, ANA), session(d, ANA), session(d, ANA), session(d, ANA)])
+  const results = await Promise.all(sids.map((s, i) => start(d, ANA, s, { instanceId: `inst-${i}`, maxActive: 2 })))
+  assert.equal(results.filter((r) => typeof r === 'object').length, 2, JSON.stringify(results))
+  assert.equal(results.filter((r) => r === 'limit').length, 2)
+  // another owner is not counted; a lapsed lease frees room
+  const other = await session(d, BIA)
+  assert.ok(typeof (await start(d, BIA, other, { maxActive: 2 })) === 'object')
+  const s5 = await session(d, ANA)
+  assert.equal(await start(d, ANA, s5, { maxActive: 2 }), 'limit')
+  assert.ok(typeof (await start(d, ANA, s5, { maxActive: 2, now: at(120_000) })) === 'object', 'both earlier leases (60 s) have lapsed by then')
 })

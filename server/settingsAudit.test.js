@@ -267,13 +267,13 @@ test('AC-S1 lint: app.maintenance is set only by server/retention.ts (and named 
       if (e.name === 'node_modules' || e.name.startsWith('.')) continue
       const p = path.join(dir, e.name)
       if (e.isDirectory()) walk(p)
-      else if (/\.(m?js|cjs|ts|sql)$/.test(e.name) && !/\.test\.m?js$/.test(e.name)) {
+      else if (/\.(m?js|cjs|ts|sql)$/.test(e.name) && !/\.test\.(m?js|ts)$/.test(e.name)) {
         if (fs.readFileSync(p, 'utf8').includes('app.maintenance')) offenders.push(path.relative(REPO, p).split(path.sep).join('/'))
       }
     }
   }
   for (const d of ['server', 'shared', 'scripts']) walk(path.join(REPO, d))
-  assert.deepEqual(offenders.sort(), ['server/migrations/0007_settings_audit.down.sql', 'server/migrations/0007_settings_audit.up.sql', 'server/retention.ts'])
+  assert.deepEqual(offenders.sort(), ['server/migrations/0007_settings_audit.down.sql', 'server/migrations/0007_settings_audit.up.sql', 'server/migrations/0040_turn_runs_maintenance.up.sql', 'server/retention.ts'])
   const src = fs.readFileSync(path.join(HERE, 'retention.ts'), 'utf8')
   // transaction-local only: set_config(..., true), never a session-level SET
   assert.match(src, /set_config\('app\.maintenance', 'on', true\)/)
@@ -399,32 +399,7 @@ test('turnLock.heldKeys lists the live holds only (the sweep spares those sessio
   assert.deepEqual(lock.heldKeys(), [], 'a stale hold is not live')
 })
 
-test('the sweep scheduler: off with RETENTION_SWEEP=off; otherwise an unref timer that runs the sweep', async () => {
-  assert.equal(retention.startRetentionScheduler({ env: { RETENTION_SWEEP: 'off' } }), null)
-  let runs = 0
-  const timers = []
-  const stop = retention.startRetentionScheduler({
-    env: {},
-    run: async () => {
-      runs++
-      return { status: 'done' }
-    },
-    setTimer: (fn, ms) => {
-      const h = { fn, ms, unref() { h.unrefed = true } }
-      timers.push(h)
-      return h
-    },
-    clearTimer: () => {},
-    log: quiet,
-  })
-  assert.equal(typeof stop, 'function')
-  assert.equal(timers.length, 1)
-  assert.equal(timers[0].unrefed, true, 'never holds the process open')
-  await timers[0].fn()
-  assert.equal(runs, 1)
-  assert.equal(timers.length, 2, 'reschedules itself')
-  stop()
-})
+// the hourly timer is gone (D52, runner-t2): the lazy trigger is tested in server/maintenance.test.ts and server/maintenance.pg.test.ts
 
 // ---- database: migration 0007 -------------------------------------------------
 

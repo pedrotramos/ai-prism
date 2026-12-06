@@ -7,6 +7,7 @@
 //   node --test server/turnSources.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -76,7 +77,7 @@ let base = ''
 
 const as = (email: string, init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': email } })
 const parseSse = (text: string) =>
-  text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+  text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string)).filter((e) => e.type !== 'run') // the detached turn's first frame (runner-t2)
 async function readTurn(res: Response): Promise<Loose> {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }

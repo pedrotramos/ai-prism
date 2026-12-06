@@ -5,7 +5,9 @@
 // rest of the workspace) in minutes. Two buckets per user:
 //   - API:   RATE_LIMIT_API_PER_MIN   (default 120) — every /api request;
 //   - turns: RATE_LIMIT_TURNS_PER_MIN (default 12)  — requests that start a model
-//            call: chat, continue, regenerate, compact, and the studio tweaks.
+//            call: chat, continue, regenerate, compact, and the studio tweaks;
+//   - turn attach: RATE_LIMIT_TURN_ATTACH_PER_MIN (default 60) — GET /api/turns/:id/events (re-attach to a detached turn);
+//   - turn cancel: RATE_LIMIT_TURN_CANCEL_PER_MIN (default 30) — POST /api/turns/:id/cancel.
 // `0` turns a bucket off; an unparseable value keeps the default.
 //
 // The key is the identity the Databricks Apps proxy forwards (x-forwarded-email,
@@ -26,13 +28,16 @@ interface Bucket {
   at: number
 }
 
-const DEFAULTS = { api: 120, turns: 12 }
+const DEFAULTS = { api: 120, turns: 12, turnAttach: 60, turnCancel: 30 }
 const MAX_KEYS = 50_000
 
 const API_PATH = /^\/api\//i
 const CSP_REPORT_PATH = /^\/api\/csp-report\/?$/i
 const TURN_PATH =
   /^\/api\/(?:chat|sessions\/[^/]+\/(?:continue|compact|messages\/[^/]+\/regenerate)|(?:decks|spreadsheets|documents)\/[^/]+\/tweak)\/?$/i
+
+const TURN_ATTACH_PATH = /^\/api\/turns\/[^/]+\/events\/?$/i
+const TURN_CANCEL_PATH = /^\/api\/turns\/[^/]+\/cancel\/?$/i
 
 /** Parses a per-minute limit: positive integer, 0 = off (Infinity), else the fallback. */
 export function limitFromEnv(value: unknown, fallback: number): number {
@@ -97,6 +102,8 @@ export function rateLimitKey(req: { headers?: Record<string, unknown>; ip?: stri
 export function rateLimit({ env = process.env, now = Date.now }: { env?: NodeJS.ProcessEnv; now?: () => number } = {}): (req: Request, res: Response, next: NextFunction) => unknown {
   const api = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_API_PER_MIN, DEFAULTS.api), now })
   const turns = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_TURNS_PER_MIN, DEFAULTS.turns), now })
+  const attach = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_TURN_ATTACH_PER_MIN, DEFAULTS.turnAttach), now })
+  const cancel = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_TURN_CANCEL_PER_MIN, DEFAULTS.turnCancel), now })
 
   function reject(res: Response, retryAfterSec: number) {
     res.setHeader('Retry-After', String(retryAfterSec))
@@ -111,6 +118,13 @@ export function rateLimit({ env = process.env, now = Date.now }: { env?: NodeJS.
     if (!a.ok) return reject(res, a.retryAfterSec)
     if (isTurnRequest(req)) {
       const t = turns.take(key)
+      if (!t.ok) return reject(res, t.retryAfterSec)
+    }
+    if (req.method === 'GET' && TURN_ATTACH_PATH.test(path)) {
+      const t = attach.take(key)
+      if (!t.ok) return reject(res, t.retryAfterSec)
+    } else if (req.method === 'POST' && TURN_CANCEL_PATH.test(path)) {
+      const t = cancel.take(key)
       if (!t.ok) return reject(res, t.retryAfterSec)
     }
     next()

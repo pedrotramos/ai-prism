@@ -10,6 +10,7 @@
 // skipped (CI runs with --fail-on-skip).
 //
 //   node --test tests/routes/projects.test.mjs
+import { sseData } from '../../shared/sse.ts'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -165,10 +166,11 @@ async function chat(email, payload) {
   const events = text
     .split('\n\n')
     .map((f) => f.trim())
-    .filter((f) => f.startsWith('data:'))
-    .map((f) => {
+    .map((f) => sseData(f))
+    .filter((d) => d !== null)
+    .map((d) => {
       try {
-        return JSON.parse(f.slice(5).trim())
+        return JSON.parse(d)
       } catch {
         return null
       }

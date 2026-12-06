@@ -83,6 +83,8 @@ import { stripAttach, updateSessionEmbedding, indexSessionMessages } from './lib
 import { isEphemeralSession } from './db/ephemeral.ts'
 import { openSse, makeSend } from './sse.ts'
 import { turnLock } from './turnLock.ts'
+import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
+import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
 import { trace, context, SpanStatusCode } from '@opentelemetry/api'
@@ -356,6 +358,10 @@ function responseLangDirective(lang: Loose) {
 // a specific language. Keep keys in sync across the three locales.
 const SERVER_MESSAGES: Loose = {
   pt: {
+    turnStorageUnavailable: 'Não foi possível iniciar a resposta agora (o armazenamento da execução está indisponível). Nada foi gerado; tente de novo em instantes.',
+    turnStopped: 'ℹ️ Você interrompeu esta resposta; o texto acima está parcial.',
+    turnTimeout: 'ℹ️ Esta resposta atingiu o tempo máximo de uma execução e foi encerrada; o texto acima está parcial.',
+    turnShutdown: 'ℹ️ O servidor foi reiniciado durante esta resposta; o texto acima está parcial.',
     truncation:
       '⚠️ A resposta atingiu o limite de tokens de saída do modelo e chegou incompleta. ' +
       'Tente gerar novamente ou peça um conteúdo mais curto (ex.: um deck com menos slides).',
@@ -381,6 +387,10 @@ const SERVER_MESSAGES: Loose = {
       'Peça a um administrador para reimplantar o app com esse escopo e faça login novamente.',
   },
   en: {
+    turnStorageUnavailable: 'The reply could not be started right now (run storage is unavailable). Nothing was generated; please try again in a moment.',
+    turnStopped: 'ℹ️ You stopped this reply; the text above is partial.',
+    turnTimeout: 'ℹ️ This reply reached the maximum run time and was ended; the text above is partial.',
+    turnShutdown: 'ℹ️ The server restarted during this reply; the text above is partial.',
     truncation:
       "⚠️ The reply hit the model's output token limit and came back incomplete. " +
       'Try again or ask for something shorter (e.g. a deck with fewer slides).',
@@ -406,6 +416,10 @@ const SERVER_MESSAGES: Loose = {
       'Ask an administrator to redeploy the app with that scope, then sign in again.',
   },
   es: {
+    turnStorageUnavailable: 'No se pudo iniciar la respuesta ahora (el almacenamiento de la ejecución no está disponible). No se generó nada; inténtalo de nuevo en unos instantes.',
+    turnStopped: 'ℹ️ Detuviste esta respuesta; el texto de arriba es parcial.',
+    turnTimeout: 'ℹ️ Esta respuesta alcanzó el tiempo máximo de ejecución y se cerró; el texto de arriba es parcial.',
+    turnShutdown: 'ℹ️ El servidor se reinició durante esta respuesta; el texto de arriba es parcial.',
     truncation:
       '⚠️ La respuesta alcanzó el límite de tokens de salida del modelo y llegó incompleta. ' +
       'Intenta de nuevo o pide algo más corto (p. ej. una presentación con menos diapositivas).',
@@ -701,6 +715,8 @@ async function runAssistantTurn({
   let toolStartedAt = null
   // the model/tool-loop failure, for the chat.turn span (the stream still ends normally)
   let turnError = null
+  // the text of the round in flight: when a STOP aborts it (a detached turn keeps its partial answer), what streamed so far is not lost
+  let liveContent = ''
   // artifacts the artifact tools made this turn: staged in memory, persisted by
   // the answer commit (server/artifactPersist.js, ADR-W2-2-c), never written here
   const artifacts = createArtifactStage()
@@ -719,6 +735,7 @@ async function runAssistantTurn({
 
   async function runRound(msgs: Loose, tools: Loose) {
     let content = ''
+    liveContent = ''
     let toolCalls = null
     for await (const chunk of streamChat(req.token, model, msgs, { temperature, tools, signal, reasoningEffort })) {
       if (chunk.reasoning) {
@@ -730,6 +747,7 @@ async function runAssistantTurn({
       }
       if (chunk.delta) {
         content += chunk.delta
+        liveContent = content
         send({ type: 'token', value: chunk.delta })
         slideScanner(content)
       }
@@ -796,6 +814,7 @@ async function runAssistantTurn({
       // the server is the only writer of {{block|toolcall|cite|unc:…}}: a model-written one is removed from the raw text
       // (not part of the CITATIONS flag: the defence stays on when citations are off)
       answer += stripForgedStructural(result.content)
+      liveContent = ''
       if (!result.toolCalls?.length || res.writableEnded || signal?.aborted) break
 
       // a model calling a tool with no parameters (e.g. the mcp-external
@@ -898,6 +917,9 @@ async function runAssistantTurn({
     if (!signal?.aborted) {
       send({ type: 'error', error: e.message })
       turnError = e
+    } else if (liveContent) {
+      answer += stripForgedStructural(liveContent) // a stopped turn keeps what it had streamed
+      liveContent = ''
     }
   }
 
@@ -1220,8 +1242,10 @@ export function createTurnCancel(res: Loose, getRelease: () => Loose = () => nul
     released = true
     release()
   }
-  const state = {
+  const state: Loose = {
     gone: false,
+    stopped: null as Loose,
+    keepOnAbort: false,
     signal: ac.signal,
     async commit(fn: Loose) {
       if (state.gone) return { committed: false }
@@ -1240,6 +1264,19 @@ export function createTurnCancel(res: Loose, getRelease: () => Loose = () => nul
     },
   }
   res.on('close', () => {
+    if (res.detached) {
+      // A DETACHED turn (server/turnRunner.ts): a client leaving never reaches here. This is a STOP (the user, the TURN_MAX_MS ceiling, a shutdown):
+      // abort the model and the tools, but KEEP the partial answer (finishTurn commits through the abort and appends the notice); the response
+      // stays writable so the rest of the stream (the notice, `done`) is delivered. Only a lost lease (the run is no longer ours) persists nothing.
+      state.stopped = res.stopped
+      if (res.stopped?.keep) state.keepOnAbort = true
+      else {
+        state.gone = true
+        releaseLock()
+      }
+      ac.abort()
+      return
+    }
     // the route already ended the response (writableEnded, 'finish' still to
     // come): the turn completed, a late close is not a cancel
     if (res.writableFinished || res.writableEnded) return
@@ -1292,7 +1329,7 @@ function capsAttr(caps: Loose) {
 
 function endTurnSpan(t: Loose, res: Loose) {
   try {
-    const status = t.cancel?.gone ? 'cancelled' : t.failed ? 'error' : res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'rejected' : 'ok'
+    const status = t.cancel?.gone || t.cancel?.stopped ? 'cancelled' : t.failed ? 'error' : res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'rejected' : 'ok'
     t.span.setAttribute('status', status)
     if (status === 'cancelled') t.span.setAttribute('saved', !!t.saved)
     if (status === 'error') t.span.setStatus({ code: SpanStatusCode.ERROR, message: t.failed?.name || 'Error' })
@@ -1305,11 +1342,92 @@ function endTurnSpan(t: Loose, res: Loose) {
 
 /** Wraps a turn route handler in its chat.turn span; handler(req, res, t). */
 function turnRoute(route: Loose, handler: Loose) {
-  return (req: Loose, res: Loose) => {
+  return (req: Loose, res0: Loose) => {
     const span = startSpan('chat.turn', { route, request_id: String(req.id || ''), 'session.id': '', model: '', caps: '' })
-    const t = { span, cancel: null, failed: null, saved: false }
-    return context.with(trace.setSpan(context.active(), span), () => handler(req, res, t)).finally(() => endTurnSpan(t, res))
+    const t: Loose = { span, cancel: null, failed: null, saved: false, messageId: null }
+    // TURN_RUNNER=0 keeps today's attached behaviour; otherwise the turn runs DETACHED from this request (server/turnRunner.ts)
+    const res: Loose = runnerEnabled() ? turnRunner.response(res0) : res0
+    return context
+      .with(trace.setSpan(context.active(), span), () => handler(req, res, t))
+      .finally(async () => {
+        endTurnSpan(t, res)
+        await settleRun(t, res)
+      })
   }
+}
+
+/**
+ * The code of a failed user turn. A 401 from the gateway on a turn that runs with the USER's forwarded token means that token expired (design Q4:
+ * Apps forward a short-lived access token and never a refresh token), not that the app's service principal was denied a model: `token_expired`.
+ */
+function turnRunErrorCode(e: Loose): string {
+  if (/\breturned 401\b/.test(String(e?.message || ''))) return 'token_expired'
+  return headlessErrorCode(e)
+}
+
+/** How a detached run ended, from what the route recorded: a code, never a message. */
+function runOutcome(t: Loose, res: RunnerResponse): { status: 'succeeded' | 'failed' | 'cancelled'; errorCode: string | null } {
+  const stopped = res.stopped
+  if (stopped?.reason === 'lease_lost') return { status: 'failed', errorCode: 'lease_lost' }
+  if (stopped?.reason === 'timeout') return { status: 'failed', errorCode: 'turn_timeout' }
+  if (stopped) return { status: 'cancelled', errorCode: null }
+  if (t.failed) return { status: 'failed', errorCode: turnRunErrorCode(t.failed) }
+  return { status: 'succeeded', errorCode: null }
+}
+
+/** Ends the run (if one began): flushes the rest of its events, stores the outcome, tells every subscriber. Never throws into the route. */
+async function settleRun(t: Loose, res: Loose) {
+  if (!res?.detached || !res.run) return
+  try {
+    await res.run.finish({ ...runOutcome(t, res), messageId: t.messageId ?? null })
+  } catch (e: Loose) {
+    logger.warn('turn run could not be finished', { err: e })
+  }
+}
+
+/**
+ * Starts the detached run for a route that already knows its chat: 409 `turn_in_flight` (+ code turn_busy) when another process holds the chat,
+ * 429 `turn_limit` past the owner's live runs. Answered BEFORE the stream opens. False = answered. A no-op with TURN_RUNNER=0.
+ * `onOpen`: the caller opens the stream right after (openSse); the run is announced then.
+ */
+async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 'regenerate', sessionId: Loose, { onOpen = true, skipLimit = false, lang = 'pt', preamble = [] }: { onOpen?: boolean; skipLimit?: boolean; lang?: string; preamble?: Loose[] } = {}) {
+  if (!res.detached) return true
+  try {
+    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route }, { onOpen, skipLimit })
+    return true
+  } catch (e: Loose) {
+    const refusal = e instanceof TurnRunError ? e.code : 'turn_storage_unavailable'
+    if (!(e instanceof TurnRunError)) {
+      // FAIL CLOSED: without durable run storage the answer could not be replayed or recovered after a disconnect, so the turn is refused BEFORE any
+      // model call (retriable), never run untracked. A code and a localized message, never the database error.
+      logger.warn('turn run could not be started: refusing the turn', { err: e })
+    }
+    const message = serverMsg(lang, 'turnStorageUnavailable')
+    if (res.headersSent) {
+      // a NEW chat begins after its stream opened (and its user message is saved): the preamble (meta) then an error event and the end;
+      // /continue answers the saved message once storage is back
+      for (const p of preamble) res.write(`data: ${JSON.stringify(p)}\n\n`)
+      res.write(`data: ${JSON.stringify({ type: 'error', error: refusal === 'turn_storage_unavailable' ? message : refusal === 'turn_busy' ? 'turn_in_flight' : 'turn_limit', code: refusal })}\n\n`)
+      res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`)
+      res.end()
+      return false
+    }
+    if (refusal === 'turn_busy') res.status(409).json({ error: 'turn_in_flight', code: 'turn_busy' })
+    else if (refusal === 'turn_limit') res.status(429).json({ error: 'turn_limit' })
+    else {
+      res.setHeader?.('Retry-After', '5')
+      res.status(503).json({ error: 'turn_storage_unavailable', message, retryable: true })
+    }
+    return false
+  }
+}
+
+/** The notice a stopped turn carries in its saved answer (a user stop, the run-time ceiling, a restart), in the turn's language. */
+function applyStoppedByRunnerNotice(stopped: Loose, content: Loose, lang = 'pt') {
+  if (!stopped?.keep) return content
+  const key = stopped.reason === 'timeout' ? 'turnTimeout' : stopped.reason === 'shutdown' ? 'turnShutdown' : 'turnStopped'
+  const notice = serverMsg(lang, key)
+  return content ? `${content}\n\n${notice}` : notice
 }
 
 // makeSend plus a heartbeat on the session's turn lock: every event a turn
@@ -1797,6 +1915,7 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   finalContent = applyStoppedEarlyNotice(stoppedEarly, finalContent, send, lang)
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
   finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
+  finalContent = applyStoppedByRunnerNotice(cancel.stopped, finalContent, lang)
   // a router that has answered by now is recorded with the answer (and its ledger row buffered with the turn); one still pending
   // (shadow only, an applied decision already waited) is never waited for: recordRouteLater writes it after the commit
   const routeSettled = routing ? (routing.settled ?? (routing.call ? null : await settleRouting(routing))) : null
@@ -2181,6 +2300,20 @@ export default function registerTurnRoutes(app: Loose) {
       // open SSE
       // the client left before the stream opened: nothing to answer, nothing written
       if (cancel.gone) return
+      // detached (runner): a chat that exists starts its run now (409 turn_busy / 429 turn_limit BEFORE the stream opens); a NEW chat has no id yet,
+      // so only its limit is checked here and its run begins right after the session is created
+      if (res.detached) {
+        if (sessionId) {
+          if (!(await beginRun(res, req, 'chat', sessionId, { lang: msgLang(opts.responseLang, opts.uiLang) }))) return
+        } else {
+          try {
+            await res.admit(req.email, req.token)
+          } catch (e: Loose) {
+            if (!(e instanceof TurnRunError)) throw e
+            return res.status(429).json({ error: 'turn_limit' })
+          }
+        }
+      }
       openSse(res)
 
       const fullContent = attachBlocks.length
@@ -2240,6 +2373,18 @@ export default function registerTurnRoutes(app: Loose) {
         })
       })
       if (!wrote.committed || cancel.gone) return
+      // a NEW chat's run begins now that its session exists (the stream is already open, so the run is announced at once)
+      if (
+        res.detached &&
+        !res.run &&
+        !(await beginRun(res, req, 'chat', sessionId, {
+          onOpen: false,
+          skipLimit: true,
+          lang: msgLang(opts.responseLang, opts.uiLang),
+          preamble: [{ type: 'meta', sessionId: String(sessionId), isNew, ...(isNew ? { title: provisionalTitle(prompt, attachNames) } : {}), request_id: String(req.id || '') }],
+        }))
+      )
+        return
 
       // request_id: the x-request-id of this response, to find the turn's logs and trace
       // title: a new chat's provisional one, so the client lists it before the first token
@@ -2282,6 +2427,7 @@ export default function registerTurnRoutes(app: Loose) {
         blocksEvent: { sessionId: String(sessionId) },
       })
       t.saved = !!finished.assistantMsg
+      t.messageId = finished.assistantMsg?.id ?? null
 
       // Post-answer work: the semantic-search embedding and (first exchange) the
       // title. Both are GATEWAY calls (embed + generateTitle) — the DB pool
@@ -2322,7 +2468,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       send({ type: 'done' })
       res.end()
-      if (finished.assistantMsg && !cancel.gone && !t.failed) runCompletionHooks({ req, sessionId: String(sessionId), route: '/api/chat', userText: prompt })
+      if (finished.assistantMsg && !cancel.gone && !cancel.stopped && !t.failed) runCompletionHooks({ req, sessionId: String(sessionId), route: '/api/chat', userText: prompt })
     } catch (e: Loose) {
       failTurn(res, send, e, t)
     } finally {
@@ -2375,6 +2521,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       // the client left before the stream opened: nothing to answer, nothing written
       if (cancel.gone) return
+      if (!(await beginRun(res, req, 'continue', sessionId, { lang: msgLang(opts.responseLang, opts.uiLang) }))) return
       openSse(res)
 
       const ctx = await prepareTurn({
@@ -2397,6 +2544,7 @@ export default function registerTurnRoutes(app: Loose) {
       if (result.error) t.failed = result.error
       const { assistantMsg } = await finishTurn(ctx, result, { cancel })
       t.saved = !!assistantMsg
+      t.messageId = assistantMsg?.id ?? null
       if (cancel.gone) return
       if (assistantMsg) send({ type: 'variant', messageId: assistantMsg.id })
 
@@ -2407,7 +2555,7 @@ export default function registerTurnRoutes(app: Loose) {
       if (cancel.gone) return
       send({ type: 'done' })
       res.end()
-      if (assistantMsg && !t.failed) {
+      if (assistantMsg && !t.failed && !cancel.stopped) {
         runCompletionHooks({ req, sessionId: String(sessionId), route: '/api/sessions/:id/continue', userText: history[history.length - 1]?.content || '' })
       }
     } catch (e: Loose) {
@@ -2460,6 +2608,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       // the client left before the stream opened: nothing to answer, nothing written
       if (cancel.gone) return
+      if (!(await beginRun(res, req, 'regenerate', sessionId, { lang: msgLang(opts.responseLang, opts.uiLang) }))) return
       openSse(res)
 
       const ctx = await prepareTurn({
@@ -2485,6 +2634,7 @@ export default function registerTurnRoutes(app: Loose) {
       if (result.error) t.failed = result.error
       const { assistantMsg } = await finishTurn(ctx, result, { cancel, message: { variantGroup } })
       t.saved = !!assistantMsg
+      t.messageId = assistantMsg?.id ?? null
       if (cancel.gone) return
       if (assistantMsg) send({ type: 'variant', messageId: assistantMsg.id, variantGroup })
 
@@ -2495,7 +2645,7 @@ export default function registerTurnRoutes(app: Loose) {
       if (cancel.gone) return
       send({ type: 'done' })
       res.end()
-      if (assistantMsg && !t.failed) {
+      if (assistantMsg && !t.failed && !cancel.stopped) {
         const userText = [...history].reverse().find((m) => m.role === 'user')?.content || ''
         runCompletionHooks({ req, sessionId: String(sessionId), route: '/api/sessions/:id/messages/:messageId/regenerate', userText })
       }
