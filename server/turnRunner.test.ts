@@ -429,3 +429,30 @@ test('a pre-stream refusal (400/403/409 before the run) goes straight to the rea
   assert.equal(store.runs.size, 0)
   assert.equal(res.headersSent, real.headersSent)
 })
+
+test('concurrent starts cannot exceed the per-user active-run cap', async () => {
+  const store = memStore()
+  let callers = 0
+  let release!: () => void
+  const barrier = new Promise<void>((resolve) => (release = resolve))
+  store.countActiveTurnRuns = async () => {
+    callers++
+    if (callers === 2) release()
+    await barrier
+    return 0 // both database reads observe no active runs before either insert
+  }
+  const runner = createTurnRunner({ store, instanceId: 'i1', maxActivePerUser: 1, log: quiet })
+  const results = await Promise.allSettled([
+    begin(runner, new FakeRes(), { sessionId: '101' }),
+    begin(runner, new FakeRes(), { sessionId: '102' }),
+  ])
+  const admitted = results.filter((r) => r.status === 'fulfilled')
+  const refused = results.filter((r) => r.status === 'rejected')
+  try {
+    assert.equal(admitted.length, 1, 'two simultaneous requests for different chats must still respect a limit of one')
+    assert.equal(refused.length, 1)
+    if (refused[0]?.status === 'rejected') assert.equal(refused[0].reason?.code, 'turn_limit')
+  } finally {
+    for (const r of admitted) if (r.status === 'fulfilled') await r.value.run.finish({ status: 'succeeded', errorCode: null, messageId: null })
+  }
+})

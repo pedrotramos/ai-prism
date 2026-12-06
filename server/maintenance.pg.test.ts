@@ -289,3 +289,14 @@ test('0040: up twice changes nothing; down removes the five aitr_maint_* policie
   await raw.query(sql('0040_turn_runs_maintenance.up.sql'))
   assert.deepEqual(await shape(), first)
 })
+
+test('runTurnSweep does not delete a live running row solely because finished_at is stale', { skip: SKIP }, async () => {
+  const s = await session(A)
+  const id = String((await q(
+    `INSERT INTO turn_runs (owner_email, session_id, route, run_as, status, instance_id, lease_expires_at, finished_at)
+     VALUES ($1, $2, 'chat', 'user', 'running', 'live-instance', now() + interval '1 minute', now() - interval '31 days') RETURNING id`,
+    [A, s]
+  ))[0].id)
+  await runTurnSweep({ log: quietLog })
+  assert.equal((await status(id))?.status, 'running', 'maintenance must not treat a live lease as an ended run')
+})

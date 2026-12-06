@@ -510,3 +510,47 @@ test('every authenticated request touches the lazy maintenance gate (only after 
     setMaintenanceForTest(prev)
   }
 })
+
+
+test('Q4: an expired OBO token is stored as token_expired, never as a generic model denial', { skip: SKIP }, async () => {
+  const marker = `q4-${stamp}`
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url === `${gw.url}/serving-endpoints/chat/completions`) {
+      return new Response('expired forwarded token', { status: 401, headers: { 'content-type': 'text/plain' } })
+    }
+    return originalFetch(input, init)
+  }) as typeof fetch
+  try {
+    const r = await chat(A, { prompt: marker })
+    assert.equal(r.status, 200)
+    const sessionId = String(r.events!.find((e) => e.type === 'meta')!.sessionId)
+    assert.ok(await waitFor(async () => (await runRow(sessionId))?.status === 'failed'))
+    assert.equal((await runRow(sessionId)).error_code, 'token_expired')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('run storage failure refuses an untracked detached answer instead of silently bypassing replay guarantees', { skip: SKIP }, async () => {
+  const email = `t2r-no-store-${stamp}@test.invalid`
+  const marker = `no-store-${stamp}`
+  const fn = `ai_prism.reject_runner_storage_${stamp}`
+  const trigger = `reject_runner_storage_${stamp}`
+  await raw.query(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF NEW.owner_email = '${email}' THEN RAISE EXCEPTION 'test run storage unavailable' USING ERRCODE = '58000'; END IF; RETURN NEW; END $fn$`)
+  await raw.query(`CREATE TRIGGER ${trigger} BEFORE INSERT ON turn_runs FOR EACH ROW EXECUTE FUNCTION ${fn}()`)
+  let stream: Awaited<ReturnType<typeof openStream>> | null = null
+  try {
+    stream = await openStream(`${base}/api/chat`, chatInit(email, { prompt: marker }))
+    await stream.until((frames) => frames.some((frame) => frame.event.type === 'done'))
+    const sessionId = String(stream.frames().find((frame) => frame.event.type === 'meta')!.event.sessionId)
+    assert.equal(gw.requests.some((request: Loose) => request.path === '/serving-endpoints/chat/completions' && request.body?.stream && lastUser(request.body).includes(marker)), false, 'without durable run storage the route must not invoke the model')
+    assert.equal((await assistantRows(sessionId)).length, 0, 'the server must not commit an answer that cannot be replayed')
+  } finally {
+    stream?.abort()
+    await stream?.finished()
+    await raw.query(`DROP TRIGGER IF EXISTS ${trigger} ON turn_runs`)
+    await raw.query(`DROP FUNCTION IF EXISTS ${fn}()`)
+  }
+})
