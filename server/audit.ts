@@ -213,6 +213,8 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/mcp-catalog/:name': 'mcp_catalog.upsert',
   'DELETE /api/admin/mcp-catalog/:name': 'mcp_catalog.delete',
   'POST /api/admin/mcp-catalog/inspect': null, // read-only probe of a service
+  'PUT /api/admin/oauth-connection': 'oauth_connection.update',
+  'POST /api/admin/oauth-connection/verify': null, // probe: one token-endpoint call with an invalid code; records only the endpoint's health, no setting
   'POST /api/admin/web-search/verify': null, // probe: one search against the named chain entry; writes a usage row only, no setting
   // Unity Catalog skills (SK1): each db function writes its row in the mutation's own transaction
   'PUT /api/admin/uc-skills/sources': 'uc_skills.sources',
