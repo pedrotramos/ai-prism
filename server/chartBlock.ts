@@ -13,6 +13,7 @@ import { isChartKind } from '../shared/chartValue.js'
 import { matchGeoRows } from '../shared/geo/match.ts'
 import { loadGeoKeyIndex } from './geoKeys.ts'
 import { candidateData } from './analysis.ts'
+import { fatalTableSeries } from '../shared/chartTable.ts'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -122,34 +123,7 @@ function candidatesFor(spec: Rec, cand: Rec | undefined): Map<string, ChartData>
   return data ? new Map([[spec.data.ref, data]]) : undefined
 }
 
-// ---- the table a fatal chart is stored as ---------------------------------------------------------------------------------------------------
-
-const TABLE_SERIES = 12
-const TABLE_POINTS = 60
-const text = (v: unknown): string => String(v ?? '').slice(0, 60)
-const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-
-/** The rows of whatever data shape the fatal spec had, as bounded label/value series (what the shell's table view reads). Null: nothing to show. */
-function tableSeries(data: unknown): Array<{ name: string; data: Array<{ label: string; value: number | null }> }> | null {
-  if (!isRec(data)) return null
-  const one = (name: string, rows: unknown[], label: (r: Rec) => unknown, value: (r: Rec) => unknown) => ({
-    name,
-    data: rows.filter(isRec).slice(0, TABLE_POINTS).map((r) => ({ label: text(label(r)), value: finite(value(r)) })),
-  })
-  let out: Array<{ name: string; data: Array<{ label: string; value: number | null }> }> = []
-  if (Array.isArray(data.series)) {
-    out = data.series.filter(isRec).slice(0, TABLE_SERIES).map((s, i) => one(text(s.name) || `Série ${i + 1}`, Array.isArray(s.data) ? s.data : [], (p) => p.label, (p) => p.value))
-  } else if (Array.isArray(data.items)) out = [one('valor', data.items, (r) => r.label, (r) => r.value)]
-  else if (Array.isArray(data.bullets)) out = [one('valor', data.bullets, (r) => r.label, (r) => r.value)]
-  else if (Array.isArray(data.points)) out = [one('y', data.points, (r) => r.label ?? r.x, (r) => r.y)]
-  else if (Array.isArray(data.links)) out = [one('valor', data.links, (r) => `${text(r.from)} → ${text(r.to)}`, (r) => r.value)]
-  else if (isRec(data.kpi)) out = [one('valor', [data.kpi], (r) => r.label, (r) => r.value)]
-  else if (Array.isArray(data.geo)) {
-    out = [{ name: 'valor', data: data.geo.filter(Array.isArray).slice(0, TABLE_POINTS).map((r) => (typeof r[0] === 'string' ? { label: text(r[0]), value: finite(r[1]) } : { label: `${text(r[0])}, ${text(r[1])}`, value: finite(r[2]) })) }]
-  }
-  out = out.filter((s) => s.data.length)
-  return out.length ? out : null
-}
+// ---- the table a fatal chart is stored as (the rows: shared/chartTable.ts) ----------------------------------------------------------------
 
 function featuresOf(format: unknown): string[] {
   if (!isRec(format)) return []
@@ -181,7 +155,7 @@ export function resolveChartBlock(raw: Rec, byId: Map<string, Rec>, normalize: N
 
   // fatal: the data the model chose to show, as a table; with none (an unknown ref never gets here) the fence is dropped
   const source = cand ? candidateData(cand) : isRec(rawSpec.data) ? (rawSpec.data as unknown) : null
-  const series = tableSeries(source)
+  const series = fatalTableSeries(source)
   if (!series) return null
   const title = isRec(rawSpec.format) && typeof rawSpec.format.title === 'string' ? rawSpec.format.title.slice(0, 120) : undefined
   // type 'table' is not a ChartType: the client's validator refuses it, reads the series as rows and shows the quiet footnote
