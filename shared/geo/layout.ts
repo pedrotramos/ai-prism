@@ -158,7 +158,9 @@ const LEGEND_ROW = 22
 const TITLE_BAND = 34
 
 /** One self-contained SVG: map, legend and attribution. Text is escaped; every colour is a resolved value. */
-export function mapToSvg(layout: MapLayout, o: { title?: string; attribution: string; ariaLabel: string }): string {
+export function mapToSvg(layout: MapLayout, o: { title?: string; attribution: string; ariaLabel: string; /** legend and attribution size multiplier (default 1): the chat draws the 1000-unit box at about 700 px, where 12 units are 8 px */ textScale?: number }): string {
+  const ts = o.textScale && o.textScale > 0 ? o.textScale : 1
+  const u = (n: number) => Math.round(n * ts * 100) / 100 // a scaled length, without float noise
   const [w, h] = layout.viewBox
   const pal = layout.palette
   const ink = pal.ink ?? FALLBACK.ink
@@ -168,23 +170,23 @@ export function mapToSvg(layout: MapLayout, o: { title?: string; attribution: st
   let x = 20
   let row = 0
   for (const s of layout.legend.stops) {
-    const need = 26 + s.label.length * 7 + 14
+    const need = u(26 + s.label.length * 7 + 14)
     if (x + need > 980 && x > 20) {
       x = 20
       row++
     }
-    const cy = row * LEGEND_ROW + 11
+    const cy = u(row * LEGEND_ROW + 11)
     items.push(
       s.r !== undefined
-        ? `<circle cx="${x + 9}" cy="${cy}" r="${Math.round(Math.min(s.r, 9) * 10) / 10}" fill="${esc(s.fill ?? pal.seqHigh)}" fill-opacity="0.75" stroke="${esc(pal.ring)}"/>`
-        : `<rect x="${x}" y="${cy - 7}" width="14" height="14" fill="${esc(s.fill ?? pal.base)}" stroke="${esc(pal.stroke)}"/>`,
-      `<text x="${x + 22}" y="${cy + 4}" font-size="12" ${FONT} fill="${esc(ink)}">${esc(s.label)}</text>`,
+        ? `<circle cx="${Math.round((x + u(9)) * 100) / 100}" cy="${cy}" r="${u(Math.min(s.r, 9))}" fill="${esc(s.fill ?? pal.seqHigh)}" fill-opacity="0.75" stroke="${esc(pal.ring)}"/>`
+        : `<rect x="${x}" y="${Math.round((cy - u(7)) * 100) / 100}" width="${u(14)}" height="${u(14)}" fill="${esc(s.fill ?? pal.base)}" stroke="${esc(pal.stroke)}"/>`,
+      `<text x="${Math.round((x + u(22)) * 100) / 100}" y="${Math.round((cy + u(4)) * 100) / 100}" font-size="${u(12)}" ${FONT} fill="${esc(ink)}">${esc(s.label)}</text>`,
     )
     x += need
   }
-  const legendH = layout.legend.stops.length ? (row + 1) * LEGEND_ROW + 6 : 0
-  const attrY = top + h + legendH + 16
-  const total = attrY + 10
+  const legendH = layout.legend.stops.length ? u((row + 1) * LEGEND_ROW) + 6 : 0
+  const attrY = Math.round((top + h + legendH + u(16)) * 100) / 100
+  const total = Math.round((attrY + u(10)) * 100) / 100
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${total}" width="${w}" height="${total}" role="img" aria-label="${esc(o.ariaLabel)}" data-chart-surface>`,
   ]
@@ -194,6 +196,6 @@ export function mapToSvg(layout: MapLayout, o: { title?: string; attribution: st
   for (const p of layout.points) parts.push(`<circle cx="${p.cx}" cy="${p.cy}" r="${Math.round(p.r * 100) / 100}" fill="${esc(p.fill)}" fill-opacity="0.75" stroke="${esc(pal.ring)}" stroke-width="1"/>`)
   parts.push('</g>')
   if (items.length) parts.push(`<g transform="translate(0 ${top + h + 4})">`, ...items, '</g>')
-  parts.push(`<text x="20" y="${attrY}" font-size="10" ${FONT} fill="${esc(ink)}" fill-opacity="0.7">${esc(o.attribution)}</text>`, '</svg>')
+  parts.push(`<text x="20" y="${attrY}" font-size="${u(10)}" ${FONT} fill="${esc(ink)}" fill-opacity="0.7">${esc(o.attribution)}</text>`, '</svg>')
   return parts.join('')
 }

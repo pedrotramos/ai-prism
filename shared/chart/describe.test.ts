@@ -51,3 +51,13 @@ test('chartToCsv covers every data shape', () => {
   assert.match(chartToCsv(FIXTURES.bullet), /^label,value,target/)
   for (const t of RENDERABLE_TYPES) assert.ok(chartToCsv(FIXTURES[t]).length > 5, t)
 })
+
+import { chartRows } from './describe.ts'
+test('a point map\'s table has lat, lng, value and label columns (not region/value)', () => {
+  const spec = { v: 2, type: 'pointmap', data: { geo: [[-23.5, -46.6, 10, 'SP'], [-22.9, -43.2, 5]] }, format: {} } as unknown as ChartSpec
+  const r = chartRows(spec)
+  assert.deepEqual(r.columns, ['lat', 'lng', 'value', 'label'])
+  assert.deepEqual(r.rows, [[-23.5, -46.6, 10, 'SP'], [-22.9, -43.2, 5, null]])
+  const c = { v: 2, type: 'choropleth', data: { geo: [['SP', 1]] }, format: {} } as unknown as ChartSpec
+  assert.deepEqual(chartRows(c).columns, ['region', 'value'])
+})

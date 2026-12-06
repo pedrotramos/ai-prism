@@ -18,11 +18,11 @@ import { useChartStrings } from './chartStrings.ts'
 import type { ChartViewHandle } from './ChartView.tsx'
 import ChartSkeleton from './ChartSkeleton.tsx'
 import { describeChart, chartRows } from '../../../../shared/chart/describe.ts'
-import { isEChartsType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
+import { isDrawableType, isMapType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
 import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
 import type { ChartSpec } from '../../../../shared/chartSpec.js'
 
-const loadChartView = () => lazy(() => import('./ChartView.tsx'))
+const loadChartView = () => lazy(() => import('./ChartRoute.tsx'))
 const LegacyChart = lazy(() => import('./LegacyChart.tsx'))
 
 // CHART_ENGINE: a build-time default (VITE_CHART_ENGINE) that a browser can override per profile (localStorage `prism.chartEngine`).
@@ -88,14 +88,14 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const spec = useMemo(() => readChartSpec(block, locale), [block, locale])
   const isV1 = !block.spec && block.v !== 2
 
-  // what the chosen engine can draw: ECharts any non-map type; the legacy engine the 8 v1 kinds
+  // what the chosen engine can draw: ECharts any non-map type; the legacy engine the 8 v1 kinds; a map is always MapBlock (maps never used Recharts)
   const legacy: ChartBlockData | null = useMemo(() => {
     if (engine !== 'legacy') return null
     if (isV1) return spec ? block : null
     const v1 = spec ? downgradeChartBlock(spec) : null
     return v1 as ChartBlockData | null
   }, [engine, isV1, spec, block])
-  const drawable = failure === null && !!spec && (engine === 'legacy' ? !!legacy : isEChartsType(spec.type))
+  const drawable = failure === null && !!spec && (engine === 'legacy' && !isMapType(spec.type) ? !!legacy : isDrawableType(spec.type))
   const matrix = !!spec && spec.type === 'heatmap'
   const options = chartViewOptions(matrix)
   const firstView: ChartViewId = drawable ? (spec?.format?.view === 'pivot' ? 'pivot' : 'chart') : 'table'

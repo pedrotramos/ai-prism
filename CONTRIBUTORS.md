@@ -16,6 +16,10 @@
 - en: UDF check-only: idea by jcsn13 ([PR #184](https://github.com/pedrotramos/ai-prism/pull/184))
 - es: Verificación de UDF solo lectura (check-only): idea de jcsn13 ([PR #184](https://github.com/pedrotramos/ai-prism/pull/184))
 
+- pt: Mapas coroplético e por coordenadas: ideia de jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181))
+- en: Choropleth and coordinate (point) maps: idea by jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181))
+- es: Mapas coroplético y por coordenadas: idea de jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181))
+
 <!--
 Placeholders: add one pt/en/es line each (with the original PR link) when these land.
 - item 4

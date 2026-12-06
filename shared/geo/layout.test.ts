@@ -155,3 +155,14 @@ test('choropleth: a key given twice colours its region from the first value, and
   assert.equal(l.regions[0]!.value, 1)
   assert.equal(l.legend.stops.filter((s) => s.fill !== P.noData).length, 2, 'two classes: 1 and 2 (the 100 never counted)')
 })
+
+test('mapToSvg textScale: the default is the unscaled output, a larger scale grows the legend and the attribution only', () => {
+  const l = layoutMap('choropleth', tiny, vals([['BR-AA', 1], ['BR-BB', 2]]), P, 'en')
+  const o = { attribution: 'A', ariaLabel: 'x' }
+  assert.equal(mapToSvg(l, { ...o, textScale: 1 }), mapToSvg(l, o))
+  const big = mapToSvg(l, { ...o, textScale: 1.6 })
+  assert.match(big, /font-size="19\.2"/)
+  assert.match(big, /font-size="16"/)
+  assert.ok(Number(/height="([\d.]+)"/.exec(big)![1]) > Number(/height="([\d.]+)"/.exec(mapToSvg(l, o))![1]))
+  assert.ok(!big.includes('var('))
+})
