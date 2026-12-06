@@ -595,3 +595,54 @@ test('turnos destacados (turn_runs): a outra usuária não lê, cancela, encerra
   // and A can still cancel her own
   assert.equal(await tr.requestCancel(A, 'token-a', runId), 'cancelling')
 })
+
+test('agendamentos (schedules): a outra usuária não lê, edita, pausa, apaga nem enxerga o conteúdo, as execuções ou a execução em espera da Ana; o admin vê só metadados; por SQL cru, 0 linhas', { skip }, async () => {
+  const sc = await import('./db/schedules.ts')
+  const secret = `segredo-${stamp}`
+  const mine = await sc.createSchedule(A, 'token-a', { name: `ag-${stamp}`, prompt: secret, language: 'pt', cadence: { freq: 'daily', minute: 0, hour: 8, tz: 'UTC' }, model: null, tools: ['web_search'] })
+  assert.ok(mine?.id, 'a Ana cria o agendamento')
+  const id = mine.id
+  await q(`INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, fallback_reason) VALUES ($1, $2, 'schedule', now(), 'awaiting_user', 'app_sp', 'unsupported')`, [id, A])
+  // the owner reads it back (otherwise the negative checks below prove nothing)
+  assert.equal((await sc.getSchedule(A, 'token-a', id))?.prompt, secret)
+  assert.equal((await sc.listScheduleRuns(A, 'token-a', id)).length, 1)
+  // B: nothing by any door
+  assert.equal(await sc.getSchedule(B, 'token-b', id), null)
+  assert.deepEqual(await sc.listScheduleRuns(B, 'token-b', id), [])
+  assert.ok(!JSON.stringify(await sc.listSchedules(B, 'token-b')).includes(secret))
+  assert.equal(await sc.pauseSchedule(B, 'token-b', id), null)
+  assert.equal(await sc.deleteSchedule(B, 'token-b', id), false)
+  assert.equal(await sc.updateSchedule(B, 'token-b', id, { name: 'x' }), null)
+  // the admin (a third principal) sees metadata and never the contents
+  const admin = `admin-${stamp}@test.invalid`
+  const rows = await sc.listSchedulesForAdmin(admin, 'token-admin')
+  const seen = rows.find((r) => String(r.id) === String(id))
+  assert.ok(seen, 'the admin lists the schedule')
+  assert.ok(!JSON.stringify(rows).includes(secret) && !JSON.stringify(rows).includes(`ag-${stamp}`), 'no name or prompt in the admin view')
+  // as the app role, raw: B sees no row of A's, with the admin flag on or off
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      const r = await app.query(
+        `SELECT (SELECT count(*)::int FROM schedule_contents WHERE schedule_id = $1) AS contents, (SELECT count(*)::int FROM schedule_runs WHERE schedule_id = $1) AS runs,
+                (SELECT count(*)::int FROM schedules WHERE id = $1) AS schedules`,
+        [id]
+      )
+      await app.query('COMMIT')
+      // an admin B may see the metadata rows (D48), never the contents
+      assert.equal(r.rows[0].contents, 0, `B (admin ${flag}): 0 linhas de conteúdo`)
+      if (flag === 'off') assert.deepEqual(r.rows[0], { contents: 0, runs: 0, schedules: 0 })
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // nothing of A's changed
+  assert.deepEqual((await q(`SELECT status, paused_by FROM schedules WHERE id = $1`, [id]))[0], { status: 'active', paused_by: null })
+  assert.equal((await q(`SELECT status FROM schedule_runs WHERE schedule_id = $1`, [id]))[0].status, 'awaiting_user')
+  // and A can still pause her own
+  assert.equal((await sc.pauseSchedule(A, 'token-a', id))?.status, 'paused')
+})

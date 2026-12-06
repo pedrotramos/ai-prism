@@ -236,7 +236,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0034_TABLES], ['user_tour'])
   assert.deepEqual([...rls.RLS_0036_TABLES], ['artifact_versions', 'share_versions'])
   assert.deepEqual([...rls.RLS_0039_TABLES], ['turn_runs', 'turn_events'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES]
+  assert.deepEqual([...rls.RLS_0041_TABLES], ['schedules', 'schedule_contents', 'schedule_runs'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0041_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -295,6 +296,11 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
     assert.ok(up39.includes(`ai_prism.${t}`), `0039 up creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up39), `0039 up forces RLS on ${t}`)
   }
+  const up41 = fs.readFileSync(path.join(MIGRATIONS, '0041_schedules.up.sql'), 'utf8')
+  for (const t of rls.RLS_0041_TABLES) {
+    assert.ok(up41.includes(`ai_prism.${t}`), `0041 up creates ${t}`)
+    assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up41), `0041 up forces RLS on ${t}`)
+  }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
     assert.ok(down.includes(`'${t}'`), `0003 down names ${t}`)
@@ -323,6 +329,33 @@ test('0039 turn_runs / turn_events: one owner policy each, in the InitPlan form 
     ])
     for (const x of r.rows.filter((y) => y.polname.endsWith('_owner'))) assert.match(x.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'/, `${x.polname}: the identity is read once per statement (InitPlan)`)
     for (const t of ['turn_runs', 'turn_events']) assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, `${t}: no identity, no rows`)
+  })
+})
+
+test('0041 schedules: 5 + 1 + 7 aisc_ policies on the three tables (+ aisc_sched_audit); schedule_contents is OWNER-ONLY (no admin, no scheduler policy), FORCE RLS; the app role sees no row without an identity', { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  await as(db, sp, async (c) => {
+    const r = await c.query(
+      `SELECT k.relname, k.relforcerowsecurity AS forced, p.polname, p.polcmd
+         FROM pg_class k JOIN pg_policy p ON p.polrelid = k.oid
+        WHERE k.relnamespace = 'ai_prism'::regnamespace AND k.relname IN ('schedules', 'schedule_contents', 'schedule_runs') ORDER BY k.relname, p.polname`
+    )
+    assert.deepEqual(r.rows.map((x) => [x.relname, x.polname, x.polcmd, x.forced]), [
+      ['schedule_contents', 'aisc_contents_owner', '*', true],
+      ['schedule_runs', 'aisc_runs_admin_read', 'r', true],
+      ['schedule_runs', 'aisc_runs_owner_insert', 'a', true],
+      ['schedule_runs', 'aisc_runs_owner_select', 'r', true],
+      ['schedule_runs', 'aisc_runs_owner_update', 'w', true],
+      ['schedule_runs', 'aisc_runs_sched_insert', 'a', true],
+      ['schedule_runs', 'aisc_runs_sched_select', 'r', true],
+      ['schedule_runs', 'aisc_runs_sched_update', 'w', true],
+      ['schedules', 'aisc_admin_pause', 'w', true],
+      ['schedules', 'aisc_admin_read', 'r', true],
+      ['schedules', 'aisc_owner', '*', true],
+      ['schedules', 'aisc_sched_read', 'r', true],
+      ['schedules', 'aisc_sched_update', 'w', true],
+    ])
+    for (const t of ['schedules', 'schedule_contents', 'schedule_runs']) assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, `${t}: no identity, no rows`)
   })
 })
 
@@ -453,11 +486,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0034 (w1-tour): user_tour owner policy = 1 (the term before the last, after 0036's).
     // 0039 (runner-t1): aitr_runs_owner on turn_runs + aitr_events_owner on turn_events = 2, plus aitr_runs_recover_read / aitr_runs_recover on turn_runs
     // (the expired run of a chat the caller sees, so a dead member run cannot hold a shared chat busy) = 4.
-    // 0040 (runner-t2): the five aitr_maint_* policies of the lazy turn sweep = 5 (the last term; the two stamp policies are replaced in place).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5, 'exactly 193 policies')
+    // 0040 (runner-t2): the five aitr_maint_* policies of the lazy turn sweep = 5 (the term before the last; the two stamp policies are replaced in place).
+    // 0041 (runner-t4): schedules 5 + schedule_runs 7 + schedule_contents 1 + aisc_sched_audit on admin_audit 1 = 14 (the last term).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 14, 'exactly 207 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      193,
+      207,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
