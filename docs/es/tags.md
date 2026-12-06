@@ -101,6 +101,47 @@ Observaciones:
 - Etiquetar funciones requiere Databricks Runtime 18.1 o más reciente. En runtimes que no
   soportan la operación, el auto-config **advierte y continúa** (no interrumpe el despliegue).
 
+### Etiqueta de costo por instalación (`AI_PRISM_COST_TAG`)
+
+El valor de `ai_prism_app` es, por defecto, el nombre de la app; una app de preview y la de
+producción ya difieren si tienen nombres distintos. Para fijar un valor que no dependa del nombre,
+define la variable de entorno `AI_PRISM_COST_TAG` (mismas reglas de caracteres que cualquier valor
+de etiqueta; un valor inválido se ignora). El mismo valor marca el `usage_context` del AI Gateway,
+filtra la página Costos (`/#/costs`) y es el valor por defecto del parámetro `app_tag` del dashboard
+`ai-costs` (cambia el parámetro en el dashboard si usas otro valor). El pie de la página muestra la
+etiqueta de costo y el build en ejecución (versión y commit, de `AI_PRISM_COMMIT`).
+
+### Atribución de Lakebase
+
+`system.billing.usage` abarca toda la cuenta, así que cada fila de infraestructura se restringe
+primero a este workspace (`workspace_id` = `DATABRICKS_WORKSPACE_ID` de la app). **Sin un id de
+workspace válido la consulta de infraestructura no se ejecuta**: la página muestra solo el costo de
+los modelos de IA e indica que la infraestructura no se muestra (falla cerrada; Databricks Apps
+siempre provee la variable). Dentro del workspace, una fila cuenta si lleva la etiqueta de costo, es
+la propia app o es uso de Lakebase que la página puede identificar:
+
+- **Proyectos Autoscaling** (`projects/<nombre>/branches/<branch>/...`): las filas de facturación
+  traen el **UID** del proyecto en `usage_metadata.project_id` y el **UID** de la branch en
+  `usage_metadata.branch_id` (`database_instance_id` viene vacío y las filas suelen no tener
+  etiqueta). Preview y producción suelen compartir un proyecto, cada uno en su branch, así que la
+  página compara **ambos** UIDs: cuenta la branch de la propia app, nunca el proyecto completo. Cada
+  UID sale de `AI_PRISM_LAKEBASE_PROJECT_ID` / `AI_PRISM_LAKEBASE_BRANCH_ID` (escríbelos en el
+  despliegue; el UID de la branch se parece a `br-...`) o, en runtime, de
+  `GET /api/2.0/postgres/projects/<nombre>` y `.../branches/<branch>` (`uid`) con el service
+  principal de la app, donde los nombres salen del `PG_ENDPOINT` que inyecta el recurso `lakebase`;
+  los resultados quedan en caché. Si la branch no se puede resolver, el Lakebase **no se cuenta**
+  (nunca vuelve al proyecto completo) y el aviso de abajo sigue visible.
+- **Instancias Provisioned**: define `AI_PRISM_LAKEBASE_INSTANCE_ID` con el id de la instancia
+  (`usage_metadata.database_instance_id`).
+- O etiqueta el proyecto y las branches con `ai_prism_app=<etiqueta de costo>` (cambio de
+  infraestructura que hace el operador).
+
+Si nada de esto identifica el Lakebase, el Lakebase sin etiqueta queda **excluido** y la página lo
+indica; el aviso solo desaparece cuando los UIDs de proyecto y branch, o el id de la instancia,
+están realmente en uso. La parte de IA es siempre una **estimación a precio de lista** (la parte de
+la app en los tokens de cada endpoint ese día × el costo de lista del endpoint; los descuentos de la
+factura no se aplican).
+
 ## Leer el costo desde las system tables
 
 Los ejemplos suponen que las etiquetas se pasaron como `cost_center` y `area`. Para ver los

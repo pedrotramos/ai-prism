@@ -7,9 +7,11 @@
 // AC3 instructions + counter · AC4 files + context · AC5 sidebar groups, new chat
 // in project, temporary chats · AC6 author on messages + "<name> is answering…" ·
 // AC7 keyboard path + axe (1440 and 390, light and dark) + en/pt/es strings.
+// W1-8 (ui-revamp): breadcrumb, two-column page (chats | instructions, files, members), colour dot, member avatars,
+//   "New chat in this project" bar, Share project → members, ink primary buttons.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, VARIANTS, newVariantContext, variantName } from './lib.mjs'
+import { AXE_TAGS, VARIANTS, newVariantContext, variantName, sendPrompt } from './lib.mjs'
 
 const ME = 'e2e-user@example.com'
 const NOW = () => new Date().toISOString()
@@ -38,6 +40,8 @@ function makeServer() {
     // session id -> { busy, role, owner_email }; busy follows what a poll should say
     live: {},
     forced: [],
+    // GET /api/shares/preview per session id (D84): chats that hold data fetched with the caller's own token need an acknowledgment
+    previews: {},
     calls: [],
     payloads: [],
     deletedProjects: [],
@@ -98,6 +102,12 @@ async function install(page, server) {
     const live = server.live[id] || {}
     if (live.fail) return route.fulfill({ status: 500, json: { error: 'boom' } })
     return route.fulfill({ json: { session: { ...s, owner_email: ownerOf(server, s) }, role: live.role ?? null, busy: live.busy ?? null } })
+  })
+
+  await page.route('**/api/shares/preview*', (route) => {
+    const sid = new URL(route.request().url()).searchParams.get('sessionId')
+    server.calls.push(`GET /api/shares/preview ${sid}`)
+    return route.fulfill({ json: server.previews[sid] || { dataSources: [], requiresAcknowledgment: false, sharedToolPayloads: 'author_only' } })
   })
 
   await page.route(/\/api\/projects(\/[^?]*)?(\?.*)?$/, async (route) => {
@@ -192,10 +202,12 @@ async function install(page, server) {
     if (sub === 'sessions') {
       if (method === 'GET') return json({ sessions: server.sessions.filter((s) => s.project_id === p.id).map((s) => ({ id: s.id, title: s.title, model: s.model, owner_email: ownerOf(server, s), created_at: s.created_at, updated_at: s.updated_at })) })
       if (method === 'POST') {
-        const sid = JSON.parse(req.postData()).sessionId
+        const { sessionId: sid, acknowledge } = JSON.parse(req.postData())
         const s = server.sessions.find((x) => x.id === sid)
         if (!s) return fail(404, 'session_not_found')
         if (s.ephemeral) return fail(400, 'ephemeral_in_project')
+        const held = server.previews[sid]
+        if (held?.requiresAcknowledgment && acknowledge !== true) return json({ error: 'acknowledgment_required', dataSources: held.dataSources }, 409)
         s.project_id = p.id
         return json({ ok: true })
       }
@@ -252,10 +264,10 @@ async function expectAxeClean(page, label) {
 }
 
 // presses Tab until `locator` has focus (a keyboard-only user has no other way in)
-async function tabTo(page, locator, max = 80) {
+async function tabTo(page, locator, max = 80, key = 'Tab') {
   for (let i = 0; i < max; i++) {
     if (await locator.evaluate((el) => el === document.activeElement).catch(() => false)) return
-    await page.keyboard.press('Tab')
+    await page.keyboard.press(key)
   }
   throw new Error(`Tab never reached ${locator}`)
 }
@@ -370,9 +382,55 @@ test('AC2: add a person and a group, change a role, remove; duplicates and last 
   await expect(members.getByRole('alert')).toContainText('Check the spelling')
 
   // the only owner leaving: refused, with the next step
-  await members.getByRole('button', { name: 'Leave project' }).click()
-  await expect(members.getByRole('alert')).toContainText('A project needs at least one owner.')
-  await expect(members.getByRole('alert')).toContainText('Make someone else an owner first.')
+  await expect(members.getByRole('button', { name: 'Leave project' })).toHaveAttribute('aria-disabled', 'true')
+  await ctx.close()
+})
+
+// P8: the Members card at the real widths (side panel, desktop, phone): the e-mail input keeps a usable
+// width, every control stays inside the card, and nothing scrolls sideways. P8_SHOTS=<dir> saves screenshots.
+for (const vp of [
+  { name: 'panel-1024', width: 1024, height: 800 },
+  { name: 'desktop-1440', width: 1440, height: 900 },
+  { name: 'mobile-390', width: 390, height: 844 },
+]) {
+  test(`P8: members card lays out cleanly at ${vp.name}`, async ({ browser, baseURL }) => {
+    const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => s.addProject({ name: 'Team' }))
+    await page.setViewportSize({ width: vp.width, height: vp.height })
+    await go(page, baseURL, `/projects/${server.projects[0].id}`)
+    const members = page.getByRole('region', { name: 'Members' })
+    await members.scrollIntoViewIfNeeded()
+    if (process.env.P8_SHOTS) await members.screenshot({ path: `${process.env.P8_SHOTS}/${vp.name}.png` })
+    const input = members.getByLabel('E-mail address')
+    const card = (await members.boundingBox())
+    const inBox = async (loc, what) => {
+      const b = await loc.boundingBox()
+      expect(b, what).not.toBeNull()
+      expect(b.x, `${what} left`).toBeGreaterThanOrEqual(card.x - 0.5)
+      expect(b.x + b.width, `${what} right`).toBeLessThanOrEqual(card.x + card.width + 0.5)
+    }
+    expect((await input.boundingBox()).width, 'input width').toBeGreaterThan(160)
+    await inBox(input, 'input')
+    await inBox(members.getByLabel('Kind of member'), 'kind select')
+    await inBox(members.getByLabel('Role for the new member'), 'role select')
+    await inBox(members.getByRole('button', { name: 'Add', exact: true }), 'Add button')
+    await inBox(members.getByLabel('Role of e2e-user@example.com'), 'row role select')
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(over, 'horizontal overflow').toBeLessThanOrEqual(0)
+    await expectAxeClean(page, `members ${vp.name}`)
+    await ctx.close()
+  })
+}
+
+test('P8: the only owner cannot leave (disabled with the reason); another owner can', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => s.addProject({ name: 'Solo' }))
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  const members = page.getByRole('region', { name: 'Members' })
+  const leave = members.getByRole('button', { name: 'Leave project' })
+  await expect(leave).toHaveAttribute('aria-disabled', 'true')
+  await expect(leave).toHaveAttribute('title', /at least one owner/i)
+  server.projects[0].members.push({ kind: 'user', principal: 'co@example.com', role: 'owner', added_by: ME, added_at: NOW() })
+  await page.reload()
+  await expect(members.getByRole('button', { name: 'Leave project' })).not.toHaveAttribute('aria-disabled', 'true')
   await ctx.close()
 })
 
@@ -666,8 +724,7 @@ test('AC5: project chats sit under their project; new chat in a project sends it
 
   // a new chat inside the project: the first message carries the project id
   await group.getByRole('button', { name: 'New chat in Alpha' }).click()
-  await page.locator('textarea').first().fill('hello project')
-  await page.locator('button[title="Send"]').click()
+  await sendPrompt(page, 'hello project')
   await page.waitForFunction(() => !!window.__sse)
   expect(await page.evaluate(() => window.__payloads)).toMatchObject([{ projectId: alpha.id, sessionId: null }])
   await page.evaluate(() => {
@@ -678,10 +735,75 @@ test('AC5: project chats sit under their project; new chat in a project sends it
   // a temporary chat never carries a project id
   await page.getByRole('button', { name: 'Add files and more' }).click()
   await page.getByRole('menuitem', { name: /Temporary chat/ }).click()
-  await page.locator('textarea').first().fill('secret')
-  await page.locator('button[title="Send"]').click()
+  await sendPrompt(page, 'secret')
   await expect.poll(() => page.evaluate(() => window.__payloads.length)).toBe(2)
   expect((await page.evaluate(() => window.__payloads))[1]).not.toHaveProperty('projectId')
+  await ctx.close()
+})
+
+test('SH1 (D84): moving a chat that holds governed data asks for an acknowledgment first; one without data moves at once', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    const p = s.addProject({ name: 'Alpha' })
+    const withData = s.session({ title: 'Sales analysis' })
+    s.session({ title: 'Plain chat' })
+    s.previews[withData.id] = {
+      requiresAcknowledgment: true,
+      sharedToolPayloads: 'author_only',
+      dataSources: [
+        { kind: 'uc-table', label: 'main.sales.orders', obo: true, count: 3 },
+        { kind: 'web', label: 'example.com', obo: false, count: 1 },
+      ],
+    }
+    return p
+  })
+  const alpha = server.projects[0]
+  await go(page, baseURL, '/chat')
+  const nav = page.getByRole('navigation', { name: 'Conversations' })
+
+  // a chat without governed data: one click, no review step
+  await nav.locator('li', { hasText: 'Plain chat' }).hover()
+  await nav.getByRole('button', { name: 'Move “Plain chat” to a project' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Alpha' }).click()
+  await expect.poll(() => server.sessions.find((s) => s.title === 'Plain chat').project_id).toBe(alpha.id)
+
+  // a chat with governed data: the review names the data, the move waits for the checkbox
+  const sales = server.sessions.find((s) => s.title === 'Sales analysis')
+  await nav.locator('li', { hasText: 'Sales analysis' }).hover()
+  await nav.getByRole('button', { name: 'Move “Sales analysis” to a project' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Alpha' }).click()
+  const review = dialog.locator('[data-move-review]')
+  await expect(review).toBeVisible()
+  await expect(review.getByText('main.sales.orders')).toBeVisible()
+  await expect(review.getByText('Table', { exact: true })).toBeVisible()
+  await expect(review.getByText('The raw results behind each answer stay visible only to the person who ran it.')).toBeVisible()
+  const confirm = review.getByRole('button', { name: 'Move chat' })
+  await expect(confirm).toBeDisabled()
+  expect(sales.project_id).toBeNull()
+  // the review step is part of the keyboard path and passes axe (the checkbox is named, the dialog stays modal)
+  const axe = await new AxeBuilder({ page }).include('[role=dialog]').withTags(AXE_TAGS).analyze()
+  expect(axe.violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => `${v.id}: ${v.nodes[0].html}`)).toEqual([])
+  await review.getByRole('checkbox', { name: /everyone in the project will see this data/ }).check()
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
+  await expect.poll(() => server.sessions.find((s) => s.title === 'Sales analysis').project_id).toBe(alpha.id)
+  expect(server.calls).toContain(`GET /api/shares/preview ${sales.id}`)
+  await ctx.close()
+})
+
+test('SH1 (D84): sharing turned off by the admin is said in words, with the next step', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    s.addProject({ name: 'Alpha' })
+    s.session({ title: 'Personal note' })
+  })
+  server.refuse((m, p) => m === 'POST' && p.endsWith('/sessions'), 403, 'sharing_disabled')
+  await go(page, baseURL, '/chat')
+  const nav = page.getByRole('navigation', { name: 'Conversations' })
+  await nav.locator('li', { hasText: 'Personal note' }).hover()
+  await nav.getByRole('button', { name: 'Move “Personal note” to a project' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Alpha' }).click()
+  await expect(page.getByRole('alert')).toContainText('Sharing in projects is turned off by your administrator.')
+  await expect(page.getByRole('alert')).toContainText('Ask an administrator to turn it on.')
   await ctx.close()
 })
 
@@ -749,8 +871,9 @@ test('AC7: keyboard only: create a project, add a member, open a chat, send', as
   await expect(page.getByRole('region', { name: 'Members' }).getByRole('listitem').filter({ hasText: 'kim@example.com' })).toBeVisible()
   expect(server.projects[0].members.map((m) => m.principal)).toContain('kim@example.com')
 
-  const newChat = page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: 'New chat' })
-  await tabTo(page, newChat)
+  // the chat bar sits above the side column in reading order: walk back to it
+  const newChat = page.getByRole('button', { name: 'New chat in this project' })
+  await tabTo(page, newChat, 80, 'Shift+Tab')
   await page.keyboard.press('Enter')
   const box = page.locator('textarea').first()
   await tabTo(page, box)
@@ -807,3 +930,76 @@ test('AC7: the strings exist in pt-BR and es', async ({ browser, baseURL }) => {
     await ctx.close()
   }
 })
+
+// ---- ui-revamp W1-8 ----------------------------------------------------------------------------------------------
+test('W1-8: the project page has a breadcrumb, a colour dot, member avatars and the chat bar', async ({ browser, baseURL }) => {
+  const seed = (s) => {
+    const p = s.addProject({ name: 'Alpha', description: 'The Q4 committee.' })
+    p.members.push({ kind: 'user', principal: 'bo@example.com', role: 'view', added_by: ME, added_at: NOW() })
+    s.session({ title: 'Shared plan', project_id: p.id })
+  }
+  const { ctx, page, server } = await open(browser, baseURL, undefined, seed)
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  await expect(page.getByRole('heading', { name: 'Alpha', level: 1 })).toBeVisible()
+  const crumb = page.getByRole('navigation', { name: 'Projects' })
+  await expect(crumb.getByRole('button', { name: 'Projects' })).toBeVisible()
+  await expect(crumb.locator('[aria-current="page"]')).toHaveText('Alpha')
+  await expect(page.getByText('The Q4 committee.')).toBeVisible()
+  // the dot takes its colour from the project token of its id (lib/projectColor.ts: id % 8), never a literal
+  const dot = page.locator('[data-project-dot]').first()
+  const token = await page.evaluate((id) => {
+    const probe = document.createElement('i')
+    document.body.append(probe)
+    probe.style.color = `var(--project-${Number(id) % 8})`
+    const out = getComputedStyle(probe).color
+    probe.remove()
+    return out
+  }, server.projects[0].id)
+  expect(await dot.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(token)
+  // real members only: the owner row of the mock plus bo@
+  await expect(page.getByRole('list', { name: /^Members: .*bo@example\.com/ })).toBeVisible()
+  // the side column holds the settings, the main column the chats
+  const side = page.getByRole('group', { name: 'Project settings' })
+  for (const name of ['Instructions', 'Files', 'Members']) await expect(side.getByRole('region', { name })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: /^Shared plan/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New chat in this project' })).toBeVisible()
+  await ctx.close()
+})
+
+test('W1-8: "Share project" takes the cursor to the members form, and only a manager sees it', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    s.addProject({ name: 'Mine' })
+    s.addProject({ name: 'Theirs', role: 'view' })
+  })
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  await page.getByRole('button', { name: 'Share project' }).click()
+  await expect(page.getByRole('region', { name: 'Members' }).getByLabel('E-mail address')).toBeFocused()
+  await go(page, baseURL, `/projects/${server.projects[1].id}`)
+  await expect(page.getByRole('heading', { name: 'Theirs', level: 1 })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Share project' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'New chat in this project' })).toBeVisible()
+  await ctx.close()
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`W1-8: primary buttons on the Projects screens are ink (--action / --on-action), ${theme}`, async ({ browser, baseURL }) => {
+    const { ctx, page, server } = await open(browser, baseURL, { theme, mobile: false }, (s) => s.addProject({ name: 'Alpha', instructions: 'x' }))
+    await go(page, baseURL, '/projects')
+    const resolved = () =>
+      page.evaluate(() => {
+        const probe = document.createElement('i')
+        document.body.append(probe)
+        const read = (v) => ((probe.style.color = `var(${v})`), getComputedStyle(probe).color)
+        const out = { action: read('--action'), onAction: read('--on-action') }
+        probe.remove()
+        return out
+      })
+    const cta = (loc) => loc.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color }))
+    const want = await resolved()
+    expect(await cta(page.getByRole('button', { name: 'Create project' }))).toEqual({ bg: want.action, fg: want.onAction })
+    await go(page, baseURL, `/projects/${server.projects[0].id}`)
+    await page.getByLabel('Project instructions').fill('changed')
+    expect(await cta(page.getByRole('button', { name: 'Save', exact: true }))).toEqual({ bg: want.action, fg: want.onAction })
+    await ctx.close()
+  })
+}

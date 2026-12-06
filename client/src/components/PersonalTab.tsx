@@ -5,8 +5,11 @@ import { useT } from '../lib/i18n.tsx'
 import { putJSON } from '../api.ts'
 import { parseThemeTokens } from '../lib/themePreview.ts'
 import tokensCss from '../styles/tokens.css?raw'
-import { Switch, Disclosure } from './SettingsControls.tsx'
+import { Switch } from './SettingsControls.tsx'
+import { ProviderMark } from './ProviderMark.tsx'
 import MemorySection from './MemorySection.tsx'
+import { setShowConfidence, useShowConfidence } from '../lib/preferences.ts'
+import { useTour } from './tour/TourProvider.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -60,6 +63,8 @@ interface SelectOption {
 
 interface SelectFieldProps {
   icon?: ComponentType<{ size?: number; className?: string }>
+  /** the provider mark of the selected option, drawn at the select's leading edge */
+  mark?: ReactNode
   label: string
   hint?: string
   value: string
@@ -67,7 +72,7 @@ interface SelectFieldProps {
   options: SelectOption[]
 }
 
-function SelectField({ icon: IconCmp, label, hint, value, onChange, options }: SelectFieldProps) {
+function SelectField({ icon: IconCmp, mark, label, hint, value, onChange, options }: SelectFieldProps) {
   const id = useId()
   return (
     <div className="py-3">
@@ -80,19 +85,22 @@ function SelectField({ icon: IconCmp, label, hint, value, onChange, options }: S
           {hint}
         </p>
       )}
-      <select
-        id={id}
-        value={value}
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        onChange={(e) => onChange(e.target.value)}
-        className="mt-2 w-full sm:w-72 min-h-10 rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-3 text-body focus:border-[var(--accent)]"
-      >
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <div className="relative mt-2 w-full sm:w-72">
+        {mark && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]">{mark}</span>}
+        <select
+          id={id}
+          value={value}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          className={`w-full min-h-10 max-md:min-h-11 rounded-control border border-[var(--border)] bg-[var(--surface-2)] pr-3 text-body focus:border-[var(--accent)] ${mark ? 'pl-9' : 'pl-3'}`}
+        >
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   )
 }
@@ -100,6 +108,7 @@ function SelectField({ icon: IconCmp, label, hint, value, onChange, options }: S
 interface ImageModel {
   id: string
   label: string
+  provider?: string | null
 }
 
 interface PersonalTabProps {
@@ -135,6 +144,8 @@ export default function PersonalTab({
 }: PersonalTabProps) {
   const t = useT() as Translate
   const notifyId = useId()
+  const confidenceId = useId()
+  const showConfidence = useShowConfidence()
   const appearanceId = useId()
   const [notifHint, setNotifHint] = useState('')
 
@@ -153,10 +164,13 @@ export default function PersonalTab({
   }))
   const selectedImageModel = imageModel || imageModelDefaultId || ''
 
+  const tour = useTour()
+  const tourId = useId()
+
   const THEMES = [
+    { id: 'system', label: t('personal.theme.system') },
     { id: 'light', label: t('personal.theme.light') },
     { id: 'dark', label: t('personal.theme.dark') },
-    { id: 'system', label: t('personal.theme.system') },
   ]
 
   const UI_LANGS = [
@@ -210,7 +224,7 @@ export default function PersonalTab({
         <h3 className="text-title font-semibold flex items-center gap-2">
           <Icon.User size={16} /> {t('personal.title')}
         </h3>
-        <p className="text-label text-[var(--muted)] mt-0.5">{t('personal.subtitle')}</p>
+        <p className="text-label text-[var(--muted)] mt-0.5">{t('personal.intro')}</p>
       </div>
 
       {/* Appearance */}
@@ -273,6 +287,56 @@ export default function PersonalTab({
           </div>
           <Switch checked={notify} onChange={toggleNotify} labelledBy={notifyId} describedBy={`${notifyId}-hint`} />
         </div>
+        <div className="py-3 flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div id={confidenceId} className="flex items-center gap-2 text-body font-medium">
+              <Icon.Gauge size={16} className="text-[var(--muted)] shrink-0" />
+              {t('personal.confidenceRow.title')}
+            </div>
+            <p id={`${confidenceId}-hint`} className="text-label text-[var(--muted)] mt-0.5">
+              {t('personal.confidenceRow.hint')}
+            </p>
+          </div>
+          <Switch checked={showConfidence} onChange={() => void setShowConfidence(!showConfidence)} labelledBy={confidenceId} describedBy={`${confidenceId}-hint`} />
+        </div>
+      </div>
+
+      {/* the first-visit tour: redo it now, or skip it (and change your mind later) */}
+      <div className="border-t border-[var(--border)] pt-6" data-testid="tour-settings">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="min-w-0">
+            <div id={tourId} className="flex items-center gap-2 text-body font-medium">
+              <Icon.Play size={16} className="text-[var(--muted)] shrink-0" />
+              {t('tour.settings.title')}
+            </div>
+            <p id={`${tourId}-hint`} className="text-label text-[var(--muted)] mt-0.5">
+              {t('tour.settings.hint')}
+            </p>
+            <p role="status" data-testid="tour-status" className="text-label text-[var(--muted)] mt-1">
+              {tour.status ? t(`tour.settings.status.${tour.status}`) : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={tour.skip}
+              disabled={tour.status !== 'not_started'}
+              aria-describedby={`${tourId}-hint`}
+              className="min-h-10 max-md:min-h-11 px-3 rounded-control border border-[var(--border)] text-label font-medium hover:bg-[var(--surface-3)] disabled:opacity-50 disabled:hover:bg-transparent transition-colors duration-fast"
+            >
+              {t('tour.skip')}
+            </button>
+            <button
+              type="button"
+              onClick={tour.start}
+              disabled={tour.status === null}
+              aria-describedby={`${tourId}-hint`}
+              className="min-h-10 max-md:min-h-11 px-3 rounded-control bg-action text-on-action text-label font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              {t('tour.settings.redo')}
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="border-t border-[var(--border)] pt-6">
@@ -282,16 +346,17 @@ export default function PersonalTab({
       {children && <div className="border-t border-[var(--border)] pt-6">{children}</div>}
 
       {imageModels.length > 0 && (
-        <Disclosure title={t('settings.advanced')} hint={t('settings.advancedHint')}>
+        <div className="border-t border-[var(--border)] pt-6">
           <SelectField
             icon={Icon.Image}
+            mark={<ProviderMark model={imageModels.find((m) => m.id === selectedImageModel) ?? { id: selectedImageModel }} size={16} />}
             label={t('personal.imageModelRow.title')}
             hint={t('personal.imageModelRow.hint')}
             value={selectedImageModel}
             onChange={onChangeImageModel}
             options={IMAGE_MODEL_OPTIONS}
           />
-        </Disclosure>
+        </div>
       )}
     </div>
   )

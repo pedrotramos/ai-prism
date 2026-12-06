@@ -15,7 +15,7 @@
 // app em cada tabela por usuário: 0 linhas alheias.
 //
 // Requisitos: Postgres com pgvector e um host local. Padrão: o banco do
-// `npm run local:up` (127.0.0.1:55432, ai_prism), cujo usuário é superusuário
+// `npm run local:up` (the local dev database, ai_prism), cujo usuário é superusuário
 // (aplica as migrações, as grants e, se faltar, o papel do app). Sem banco, ou
 // sem a extensão vector, a suíte inteira é pulada (skip), não falha. Para apontar
 // outro host defina ISOLATION_TEST_ANY_HOST=1: o teste grava e apaga linhas de
@@ -32,7 +32,8 @@ import pg from 'pg'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -230,6 +231,42 @@ test('tool calls: não entram numa mensagem alheia', { skip }, async () => {
   assert.equal(n, 1)
 })
 
+test('full export (result_refs): the owner and the members of a project chat read the refs with their OWN identity; a stranger never does', { skip }, async () => {
+  const { getExportableToolCall } = await import('./db/genieExport.ts')
+  const refs = { deepLink: null, items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'i1', sql: 'SELECT 1 AS x', columns: [{ name: 'x', type: 'INT' }], inlineRows: 1, truncated: true, genieState: 'SUCCEEDED' }] }
+  const msg = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'com refs', model: 'm1' })
+  await db.addToolCalls(A, 'token-a', msg.id, [{ id: 'gx1', name: 'genie-one', args: {}, status: 'ok', result: 'r', resultRefs: refs }])
+
+  // the owner reads her own refs, SQL included (the server needs it; the client never gets it)
+  const own = await getExportableToolCall(A, 'token-a', fx.sA, msg.id, 'gx1')
+  assert.equal(own?.refs.items[0].sql, 'SELECT 1 AS x')
+  // B, with A's real ids: nothing, and no way to tell a missing call from a forbidden one
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'nope'), null)
+  // a message id of A with the session id of B's own chat does not cross over either
+  const bS = await db.createSession(B, 'token-b', 'Sessão do Bruno (export)', 'm1', null, [])
+  assert.equal(await getExportableToolCall(B, 'token-b', bS, msg.id, 'gx1'), null)
+  // nothing of A's row changed
+  const [{ n }] = await q(`SELECT COUNT(*)::int AS n FROM chat_tool_calls WHERE message_id = $1 AND result_refs IS NOT NULL`, [msg.id])
+  assert.equal(n, 1)
+
+  // D24: in a project chat every member may export, each with her own identity; a non-member still gets nothing
+  const projects = await import('./db/projects.ts')
+  const proj = await projects.createProject(A, 'token-a', { name: `export-${stamp}` })
+  const added = await projects.addMember(A, 'token-a', proj.id, { kind: 'user', principal: B, role: 'view' })
+  assert.ok(!added?.error, JSON.stringify(added))
+  const attached = await projects.attachSession(A, 'token-a', proj.id, fx.sA, { acknowledge: true })
+  assert.ok(!attached?.error, JSON.stringify(attached))
+  const asMember = await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1')
+  assert.equal(asMember?.refs.items[0].itemId, 'i1', 'a project member can export')
+  const C = `isolation-c-${stamp}@test.invalid`
+  assert.equal(await getExportableToolCall(C, 'token-c', fx.sA, msg.id, 'gx1'), null, 'a non-member never can')
+  // leaving the project takes the access with it (the role is the CURRENT one)
+  await projects.removeMember(A, 'token-a', proj.id, { kind: 'user', principal: B })
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
+  await projects.detachSession(A, 'token-a', proj.id, fx.sA)
+})
+
 test('memória: embeddings alheios não são sobrescritos nem retornados pela busca', { skip }, async () => {
   const before = await q(`SELECT embedding::text AS e FROM chat_message_embeddings WHERE message_id = $1`, [fx.mA])
   await db.setMessageEmbedding(B, 'token-b', fx.sA, fx.mA, VEC.map((x) => -x))
@@ -324,6 +361,55 @@ test('modelos de deck: o modelo próprio da outra usuária não aparece, nem com
   assert.equal(await db.setDeckTemplateScope(B, 'token-b', fx.tplA, 'global', { admin: true }), false)
   const [row] = await q(`SELECT name, scope, user_email FROM deck_templates WHERE id = $1`, [fx.tplA])
   assert.deepEqual(row, { name: 'Modelo da Ana', scope: 'user', user_email: A })
+})
+
+test('logos do DS: marcar e desmarcar persiste, aceita várias variantes e só quem pode editar o DS muda as marcas', { skip }, async () => {
+  const D = (n) => `data:image/png;base64,${n}`
+  const own = await db.createDeckTemplate(A, 'token-a', {
+    name: `Logos ${stamp}`,
+    logoDataUrl: D('GUESS'),
+    iconAssets: [
+      { id: 'a1', kind: 'icon', label: 'cor', dataUrl: D('COLOR') },
+      { id: 'a2', kind: 'image', label: 'branco', dataUrl: D('WHITE') },
+      { id: 'a3', kind: 'lockup', label: 'preto', dataUrl: D('BLACK') },
+    ],
+  })
+  // never curated: the column is NULL and the template reads as "no marks" (legacy fallback on the client)
+  assert.equal((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks, null)
+  // several variants at once; the data URL is resolved on the server from the stored asset, never taken from the client
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [
+    { assetId: 'a1', variant: 'color', label: 'Principal' },
+    { assetId: 'a2', variant: 'light', label: '' },
+    { assetId: 'a3', variant: 'dark', label: '' },
+  ]), true)
+  let got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.assetId, m.variant, m.dataUrl]), [['a1', 'color', D('COLOR')], ['a2', 'light', D('WHITE')], ['a3', 'dark', D('BLACK')]])
+  // the old columns follow, so every legacy reader keeps working
+  assert.equal(got.logoDataUrl, D('WHITE'))
+  assert.equal(got.logoLightDataUrl, D('COLOR'))
+  // a guessed logo (legacy id) saved as a mark keeps the id of the uploaded asset with the same bytes
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'logo', variant: 'light', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.id, m.assetId]), [['logo:a2', 'a2']]) // the stored white logo is the bytes of a2
+  // unmark one; an unknown asset id is refused (false) and changes nothing
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'a1', variant: 'color', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => m.assetId), ['a1'])
+  await assert.rejects(db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'nope', variant: 'color', label: '' }]))
+  assert.deepEqual((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks.map((m) => m.assetId), ['a1'])
+  // unmark all: an explicit empty list (no logo), not NULL
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, []), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks, [])
+  assert.equal(got.logoDataUrl, '')
+  // authz: another user, even flagged admin, cannot touch a personal DS
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], true), false)
+  assert.deepEqual((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks, [])
+  // a global DS: a non-admin owner-less caller cannot, an admin can
+  await q(`UPDATE deck_templates SET scope = 'global' WHERE id = $1`, [own.id])
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], false), false)
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], true), true)
+  await q(`UPDATE deck_templates SET scope = 'user' WHERE id = $1`, [own.id])
 })
 
 test('seleção de modelo: não seleciona o modelo próprio alheio nem mexe na seleção da outra', { skip }, async () => {
@@ -432,4 +518,80 @@ test('SQL cru como o papel do app: 0 linhas alheias em toda tabela por usuário;
   } finally {
     await app.end().catch(() => {})
   }
+})
+
+test('model_route: o registro de roteamento da Ana volta só para ela; a outra usuária não o lê por lista nem por SQL como o papel do app', { skip }, async () => {
+  const rec = { v: 1, mode: 'on', questions: 'r1', route: 'chat', applied: true, decision: { tier: 'complex', model: 'm1', segredo: `roteado-${stamp}` }, router: { endpoint: 'ep', status: 'ok', ms: 120 }, usage: { prompt_tokens: 900, completion_tokens: 0 } }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'resposta roteada da Ana', model: 'm1', modelRoute: rec })
+  // the owner reads it back through listMessages (otherwise the negative checks below prove nothing)
+  const mine = (await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id))
+  assert.deepEqual(mine.model_route, rec)
+  // the other user: not through her list of A's chat, and not on the row itself
+  assert.deepEqual(await db.listMessages(B, 'token-b', fx.sA), [])
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [B])
+    const rawRows = await app.query(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id])
+    await app.query('COMMIT')
+    assert.equal(rawRows.rows.length, 0, 'B nao enxerga a linha de A, com a coluna model_route')
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // B's own chat never carries A's record
+  const bS = await db.createSession(B, 'token-b', 'Sessao do B', 'm1', null, [])
+  await db.addMessage(B, 'token-b', { sessionId: bS, role: 'assistant', content: 'resposta do B', model: 'm1' })
+  assert.ok(!JSON.stringify(await db.listMessages(B, 'token-b', bS)).includes(`roteado-${stamp}`))
+})
+
+test('model_route (gravacao tardia): so a dona grava o registro de uma mensagem dela, uma vez; a outra usuaria nao grava nem sobrescreve', { skip }, async () => {
+  const rec = { v: 1, mode: 'shadow', applied: false, tag: `tardio-${stamp}` }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'sem registro', model: 'm1' })
+  assert.equal(await db.setMessageModelRoute(B, 'token-b', m.id, rec), 0, 'B nao grava na mensagem de A')
+  assert.equal((await q(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id]))[0].model_route, null)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, rec), 1, 'A grava na propria')
+  assert.deepEqual((await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id)).model_route, rec)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, { ...rec, tag: 'outro' }), 0, 'uma vez so: nao sobrescreve')
+  assert.equal((await q(`SELECT model_route->>'tag' AS t FROM chat_messages WHERE id = $1`, [m.id]))[0].t, rec.tag)
+})
+
+test('turnos destacados (turn_runs): a outra usuária não lê, cancela, encerra nem anexa eventos ao turno da Ana, nem abre um na sessão dela; por SQL cru, 0 linhas', { skip }, async () => {
+  const tr = await import('./db/turnRuns.ts')
+  const mine = await tr.createTurnRun(A, 'token-a', { sessionId: fx.sA, route: 'chat', runAs: 'user', instanceId: `iso-${stamp}`, leaseMs: 60_000 })
+  assert.ok(typeof mine === 'object' && mine.runId, 'a Ana abre o turno')
+  const { runId } = mine
+  assert.deepEqual(await tr.appendTurnEvents(A, 'token-a', runId, `iso-${stamp}`, { seqFrom: 1, seqTo: 2, events: [{ type: 'token', text: `segredo-${stamp}` }, { type: 'token', text: 'b' }] }, 60_000), { cancelRequested: false, leaseHeld: true })
+  // the owner reads it back (otherwise the negative checks below prove nothing)
+  assert.equal((await tr.readTurnEvents(A, 'token-a', runId, 0))?.events.length, 2)
+  assert.equal((await tr.activeTurnForSession(A, 'token-a', fx.sA))?.runId, runId)
+  // B: nothing by any door
+  assert.equal(await tr.readTurnEvents(B, 'token-b', runId, 0), null)
+  assert.equal(await tr.activeTurnForSession(B, 'token-b', fx.sA), null)
+  assert.equal(await tr.requestCancel(B, 'token-b', runId), 'not_found')
+  assert.equal(await tr.finishTurnRun(B, 'token-b', runId, `iso-${stamp}`, { status: 'cancelled', errorCode: null, messageId: null }), false)
+  assert.deepEqual(await tr.appendTurnEvents(B, 'token-b', runId, `iso-${stamp}`, { seqFrom: 3, seqTo: 3, events: [{ type: 'token', text: 'x' }] }, 60_000), { cancelRequested: false, leaseHeld: false })
+  assert.equal(await tr.recoverExpired(B, 'token-b', { runId, now: new Date(Date.now() + 3_600_000) }), 0)
+  await assert.rejects(tr.createTurnRun(B, 'token-b', { sessionId: fx.sA, route: 'chat', runAs: 'user', instanceId: 'b', leaseMs: 60_000 }), /row-level security/i, 'B não abre um turno na sessão da Ana')
+  // as the app role, raw: B sees no row of A's, even with the admin flag on
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      const r = await app.query(`SELECT (SELECT count(*)::int FROM turn_runs WHERE id = $1) AS runs, (SELECT count(*)::int FROM turn_events WHERE run_id = $1) AS events`, [runId])
+      await app.query('COMMIT')
+      assert.deepEqual(r.rows[0], { runs: 0, events: 0 }, `B (admin ${flag}): 0 linhas`)
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // nothing of A's changed
+  const row = (await q(`SELECT status, cancel_requested_at, last_seq FROM turn_runs WHERE id = $1`, [runId]))[0]
+  assert.deepEqual(row, { status: 'running', cancel_requested_at: null, last_seq: 2 })
+  // and A can still cancel her own
+  assert.equal(await tr.requestCancel(A, 'token-a', runId), 'cancelling')
 })

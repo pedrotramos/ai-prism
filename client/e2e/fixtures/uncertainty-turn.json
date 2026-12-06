@@ -1,0 +1,226 @@
+{
+  "note": "Recorded from the real server by server/turnUncertainty.test.ts (UPDATE_UNCERTAINTY_TURN=1 rewrites it).",
+  "events": [
+    {
+      "type": "tool_call",
+      "id": "call_fake_1",
+      "name": "genie__fake-space",
+      "label": "Genie · fake · Fake space",
+      "args": {
+        "question": "fake"
+      }
+    },
+    {
+      "type": "tool_result",
+      "id": "call_fake_1",
+      "status": "ok",
+      "result": "A margem do Sul caiu 3,3 p.p.[[S1]] O resíduo foi de [[?u1|0,2 p.p.]] e o frete pesou.[[S2]]\n\n```prism-block\n{\"type\":\"uncertainty\",\"items\":[{\"id\":\"u1\",\"label\":\"0,2 p.p. ainda sem explicação\",\"reason\":\"É o resíduo da decomposição; as devoluções de setembro ainda não fecharam.\",\"confidence\":\"medium\",\"reviewBy\":\"2026-1\\u0031-30\",\"sources\":[\"S1\",\"S9\"]}]}\n```\n\nFim.",
+      "durationMs": 1
+    },
+    {
+      "type": "source",
+      "toolCallId": "call_fake_1",
+      "sources": [
+        {
+          "kind": "uc-table",
+          "title": "fato_margem_regional",
+          "via": "Genie Agent Fake space",
+          "fullName": "varejo_prd.vendas.fato_margem_regional",
+          "rows": 4,
+          "id": "S1",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "uc-table",
+          "title": "custo_pedido_mensal",
+          "via": "Genie Agent Fake space",
+          "fullName": "logistica_prd.frete.custo_pedido_mensal",
+          "rows": 4,
+          "id": "S2",
+          "n": null,
+          "toolCallId": "call_fake_1"
+        }
+      ]
+    },
+    {
+      "type": "token",
+      "value": "The tool returned: A mar"
+    },
+    {
+      "type": "token",
+      "value": "gem do Sul caiu 3,3 p.p."
+    },
+    {
+      "type": "token",
+      "value": "[[S1]] O resíduo foi de "
+    },
+    {
+      "type": "token",
+      "value": "[[?u1|0,2 p.p.]] e o fre"
+    },
+    {
+      "type": "token",
+      "value": "te pesou.[[S2]]\n\n```pris"
+    },
+    {
+      "type": "token",
+      "value": "m-block\n{\"type\":\"uncerta"
+    },
+    {
+      "type": "token",
+      "value": "inty\",\"items\":[{\"id\":\"u1"
+    },
+    {
+      "type": "token",
+      "value": "\",\"label\":\"0,2 p.p. aind"
+    },
+    {
+      "type": "token",
+      "value": "a sem explicação\",\"reaso"
+    },
+    {
+      "type": "token",
+      "value": "n\":\"É o resíduo da decom"
+    },
+    {
+      "type": "token",
+      "value": "posição; as devoluções d"
+    },
+    {
+      "type": "token",
+      "value": "e setembro ainda não fec"
+    },
+    {
+      "type": "token",
+      "value": "haram.\",\"confidence\":\"me"
+    },
+    {
+      "type": "token",
+      "value": "dium\",\"reviewBy\":\"2026-1"
+    },
+    {
+      "type": "token",
+      "value": "\\u0031-30\",\"sources\":[\"S"
+    },
+    {
+      "type": "token",
+      "value": "1\",\"S9\"]}]}\n```\n\nFim.\n\n["
+    },
+    {
+      "type": "token",
+      "value": "Fontes deste resultado: "
+    },
+    {
+      "type": "token",
+      "value": "S1 = tabela varejo_prd.v"
+    },
+    {
+      "type": "token",
+      "value": "endas.fato_margem_region"
+    },
+    {
+      "type": "token",
+      "value": "al; S2 = tabela logistic"
+    },
+    {
+      "type": "token",
+      "value": "a_prd.frete.custo_pedido"
+    },
+    {
+      "type": "token",
+      "value": "_mensal]"
+    },
+    {
+      "type": "blocks",
+      "sessionId": "177",
+      "blocks": [
+        {
+          "type": "uncertainty",
+          "items": [
+            {
+              "id": "u1",
+              "label": "0,2 p.p. ainda sem explicação",
+              "reason": "É o resíduo da decomposição; as devoluções de setembro ainda não fecharam.",
+              "confidence": "medium",
+              "reviewBy": "2026-11-30",
+              "sources": [
+                1
+              ]
+            }
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "kind": "uc-table",
+          "title": "fato_margem_regional",
+          "via": "Genie Agent Fake space",
+          "fullName": "varejo_prd.vendas.fato_margem_regional",
+          "rows": 4,
+          "id": "S1",
+          "n": 1,
+          "toolCallId": "call_fake_1"
+        },
+        {
+          "kind": "uc-table",
+          "title": "custo_pedido_mensal",
+          "via": "Genie Agent Fake space",
+          "fullName": "logistica_prd.frete.custo_pedido_mensal",
+          "rows": 4,
+          "id": "S2",
+          "n": 2,
+          "toolCallId": "call_fake_1"
+        }
+      ],
+      "content": "{{toolcall:call_fake_1}}\n\nThe tool returned: A margem do Sul caiu 3,3 p.p.{{cite:1}} O resíduo foi de {{unc:u1|0,2 p.p.}} e o frete pesou.{{cite:2}}\n\n{{block:0}}\n\nFim.\n\n[Fontes deste resultado: S1 = tabela varejo_prd.vendas.fato_margem_regional; S2 = tabela logistica_prd.frete.custo_pedido_mensal]"
+    },
+    {
+      "type": "done"
+    }
+  ],
+  "tokenText": "The tool returned: A margem do Sul caiu 3,3 p.p.[[S1]] O resíduo foi de [[?u1|0,2 p.p.]] e o frete pesou.[[S2]]\n\n```prism-block\n{\"type\":\"uncertainty\",\"items\":[{\"id\":\"u1\",\"label\":\"0,2 p.p. ainda sem explicação\",\"reason\":\"É o resíduo da decomposição; as devoluções de setembro ainda não fecharam.\",\"confidence\":\"medium\",\"reviewBy\":\"2026-1\\u0031-30\",\"sources\":[\"S1\",\"S9\"]}]}\n```\n\nFim.\n\n[Fontes deste resultado: S1 = tabela varejo_prd.vendas.fato_margem_regional; S2 = tabela logistica_prd.frete.custo_pedido_mensal]",
+  "reloaded": {
+    "role": "assistant",
+    "content": "{{toolcall:call_fake_1}}\n\nThe tool returned: A margem do Sul caiu 3,3 p.p.{{cite:1}} O resíduo foi de {{unc:u1|0,2 p.p.}} e o frete pesou.{{cite:2}}\n\n{{block:0}}\n\nFim.\n\n[Fontes deste resultado: S1 = tabela varejo_prd.vendas.fato_margem_regional; S2 = tabela logistica_prd.frete.custo_pedido_mensal]",
+    "sources": [
+      {
+        "n": 1,
+        "id": "S1",
+        "via": "Genie Agent Fake space",
+        "kind": "uc-table",
+        "rows": 4,
+        "title": "fato_margem_regional",
+        "fullName": "varejo_prd.vendas.fato_margem_regional",
+        "toolCallId": "call_fake_1"
+      },
+      {
+        "n": 2,
+        "id": "S2",
+        "via": "Genie Agent Fake space",
+        "kind": "uc-table",
+        "rows": 4,
+        "title": "custo_pedido_mensal",
+        "fullName": "logistica_prd.frete.custo_pedido_mensal",
+        "toolCallId": "call_fake_1"
+      }
+    ],
+    "blocks": [
+      {
+        "type": "uncertainty",
+        "items": [
+          {
+            "id": "u1",
+            "label": "0,2 p.p. ainda sem explicação",
+            "reason": "É o resíduo da decomposição; as devoluções de setembro ainda não fecharam.",
+            "sources": [
+              1
+            ],
+            "reviewBy": "2026-11-30",
+            "confidence": "medium"
+          }
+        ]
+      }
+    ]
+  }
+}

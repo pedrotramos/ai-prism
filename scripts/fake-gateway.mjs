@@ -14,6 +14,10 @@
 //     stream:false → { choices[0].message.content, usage } (titles, intent
 //                    classifier, studio tweaks).
 //   POST /serving-endpoints/embeddings → { data[].embedding (1024 floats), usage }
+//   POST /ai-gateway/typesafe/v1/systemone → System One (OpenJev): { model, answers: { <question>: { noul } }, usage }
+//                    deck/document/spreadsheet answer 0.97 when the message matches the same
+//                    keywords as the Haiku intent router above, every other question 0.02;
+//                    "[fake:openjev:error]" in the message → HTTP 422
 //   GET  /api/2.0/serving-endpoints     → chat endpoints (model discovery)
 //   GET  /api/2.0/preview/scim/v2/Me    → a user without groups
 //   anything else                       → 404 { error_code: "ENDPOINT_NOT_FOUND" }
@@ -26,10 +30,13 @@
 //   - "[fake:tool]" with `tools` in the request and no tool result yet
 //       → a tool call to the first tool, arguments {"question":"fake"}
 //   - "[fake:tool:<name>]" with a tool of that name in the request and no tool
-//       result yet → a call to THAT tool; its arguments are "[fake:args:<base64url
+//       result yet → a call to THAT tool (several markers chain: the Nth tool round
+//       makes the Nth call, each with the "[fake:args:...]" that follows it); its arguments are "[fake:args:<base64url
 //       JSON>]" when the prompt carries one, else a canned set per artifact tool
 //       (create_deck / create_spreadsheet / create_document), else {}. A tool the
 //       request does not offer → the text "fake: tool <name> not offered"
+//   - "[fake:fence:<base64url JSON>]" → the answer carries that JSON as a ```prism-block``` fence: right away, or (with a tool call in the same prompt)
+//       after the tool result, which is what a model does when a tool refused and it writes the artifact inline anyway
 //   - "[fake:error]" → HTTP 503 with a gateway-style error body
 //   - the memory extractor (server/memory.js, non-streaming) answers the JSON
 //       of "[fake:memory:<base64url JSON>]" when the message carries one, else
@@ -43,7 +50,7 @@
 // Tests can also HOLD a request: gw.hold(match) parks every request for which
 // match({ method, path, body }) is true (a streaming chat request after its
 // first chunks, so it is in flight mid-stream; anything else before answering)
-// until release(). A caller that gives up meanwhile is recorded in gw.aborted
+// until release() (`hold(match, { head: 4 })` parks a stream after 4 chunks instead of 2). A caller that gives up meanwhile is recorded in gw.aborted
 // ({ method, path, body, at }), which is how the abort tests observe that the
 // app cancelled its gateway call.
 //
@@ -60,6 +67,7 @@ export const EMBEDDING_DIM = 1024 // chat_messages.embedding is vector(1024)
 
 export const FAKE_ENDPOINTS = [
   'databricks-claude-sonnet-5-5',
+  'databricks-claude-haiku-5-5',
   'databricks-claude-haiku-4-5',
   'databricks-gpt-6-luna',
   'databricks-gemini-3-8-flash',
@@ -79,6 +87,8 @@ function lastUserText(messages = []) {
 const DOC_RE = /\b(documento|document|relat[óo]rio|report)\b/i
 const DECK_RE = /\b(apresenta[çc][ãa]o|deck|slides?)\b/i
 const SHEET_RE = /\b(planilha|spreadsheet|excel|xlsx)\b/i
+// the intent classifier answers image:true only for an explicit marker, so no existing prompt turns the image tool on
+const IMAGE_RE = /\[fake:image\]/
 // the user turn of a per-slide materialization call (server/deckHtmlGenerate.js)
 const SLIDE_RE = /<section> do slide (\d+):\s*$/
 const roughTokens = (s) => Math.max(1, Math.ceil(String(s).length / 4))
@@ -132,15 +142,32 @@ export const FAKE_TOOL_ARGS = {
   create_document: { title: 'Fake tool document', markdown: '# Fake tool document\n\nOne sentence from the fake gateway.' },
 }
 
-function namedToolCall(prompt, body) {
-  const m = /\[fake:tool:([A-Za-z0-9_-]+)\]/.exec(prompt)
-  if (!m) return null
-  const name = m[1]
-  const offered = Array.isArray(body?.tools) && body.tools.some((t) => t?.function?.name === name)
-  if (!offered) return { text: `fake: tool ${name} not offered` }
-  const enc = /\[fake:args:([A-Za-z0-9_-]+={0,2})\]/.exec(prompt)
-  const args = enc ? Buffer.from(enc[1], 'base64url').toString('utf8') : JSON.stringify(FAKE_TOOL_ARGS[name] || {})
-  return { toolCall: { name, arguments: args } }
+// Every "[fake:tool:<name>]" of the prompt, in order, each with the first "[fake:args:...]" between it and the next one (the canned arguments when none).
+// The Nth tool round of a turn makes the Nth call, so a prompt can chain several (an update that is refused, then a create); with one marker it is the
+// single call it always was.
+function namedToolCalls(prompt) {
+  const marks = [...prompt.matchAll(/\[fake:tool:([A-Za-z0-9_-]+)\]/g)]
+  return marks.map((m, i) => {
+    const from = m.index + m[0].length
+    const to = i + 1 < marks.length ? marks[i + 1].index : prompt.length
+    const enc = /\[fake:args:([A-Za-z0-9_-]+={0,2})\]/.exec(prompt.slice(from, to))
+    return { name: m[1], args: enc ? Buffer.from(enc[1], 'base64url').toString('utf8') : null }
+  })
+}
+
+function namedToolCall(prompt, body, nth = 0) {
+  const call = namedToolCalls(prompt)[nth]
+  if (!call) return null
+  const offered = Array.isArray(body?.tools) && body.tools.some((t) => t?.function?.name === call.name)
+  if (!offered) return { text: `fake: tool ${call.name} not offered` }
+  return { toolCall: { name: call.name, arguments: call.args ?? JSON.stringify(FAKE_TOOL_ARGS[call.name] || {}) } }
+}
+
+const FENCE_RE = /\[fake:fence:([A-Za-z0-9_-]+={0,2})\]/
+
+function fenceAnswer(enc) {
+  const json = Buffer.from(enc, 'base64url').toString('utf8')
+  return `Here it is.\n\n\`\`\`prism-block\n${json}\n\`\`\`\n`
 }
 
 /** What the "model" does for a chat request: { text } or { toolCall }. */
@@ -148,11 +175,16 @@ export function planReply(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : []
   const prompt = lastUserText(messages)
   const lastUserIdx = messages.map((m) => m?.role).lastIndexOf('user')
-  const toolResult = messages.slice(lastUserIdx + 1).filter((m) => m?.role === 'tool').at(-1)
+  const toolResults = messages.slice(lastUserIdx + 1).filter((m) => m?.role === 'tool')
+  const toolResult = toolResults.at(-1)
   if (/\[fake:error\]/.test(prompt)) return { error: true }
-  if (toolResult) return { text: `The tool returned: ${textOf(toolResult.content)}` }
+  const fence = FENCE_RE.exec(prompt)
+  // a named call still waiting for its round (the Nth tool result asks for the (N+1)th call)
+  if (toolResult && toolResults.length < namedToolCalls(prompt).length) return namedToolCall(prompt, body, toolResults.length)
+  if (toolResult) return { text: fence ? fenceAnswer(fence[1]) : `The tool returned: ${textOf(toolResult.content)}` }
   const named = namedToolCall(prompt, body)
   if (named) return named
+  if (fence) return { text: fenceAnswer(fence[1]) }
   const tool = Array.isArray(body?.tools) ? body.tools[0]?.function?.name : null
   if (/\[fake:tool\]/.test(prompt) && tool) return { toolCall: { name: tool, arguments: '{"question":"fake"}' } }
   const slide = SLIDE_RE.exec(prompt)
@@ -170,8 +202,9 @@ function nonStreamingText(body) {
     const doc = DOC_RE.test(prompt)
     const deck = DECK_RE.test(prompt)
     const sheet = SHEET_RE.test(prompt)
+    const image = IMAGE_RE.test(prompt)
     // the client sends stop:["}"], which the real gateway strips from the output
-    return `{"deck":${deck},"spreadsheet":${sheet},"image":false,"document":${doc},"data":false`
+    return `{"deck":${deck},"spreadsheet":${sheet},"image":${image},"document":${doc},"data":false`
   }
   if (/title chat conversations/i.test(system)) return '🧪 Fake conversation'
   if (/memory extractor/i.test(system)) {
@@ -246,10 +279,10 @@ async function readBody(req) {
 
 /**
  * Starts the fake on 127.0.0.1. Returns { url, port, requests, lastStreamChunks, close }.
- * `requests` records { method, path, body } for every call (newest last).
+ * `requests` records { method, path, body, authorization } for every call (newest last).
  */
 export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = false } = {}) {
-  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [] }
+  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [], failures: [] }
 
   // Parks the request while a matching hold is closed. Resolves true when the
   // hold opens, false when the caller went away first (recorded in `aborted`).
@@ -276,7 +309,8 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://fake')
     const body = req.method === 'POST' ? await readBody(req) : null
-    const rec = { method: req.method, path: url.pathname, body }
+    // `authorization` is what the caller sent (never printed): the token-spy tests assert WHOSE token reached the gateway
+    const rec = { method: req.method, path: url.pathname, body, authorization: req.headers.authorization || null }
     state.requests.push(rec)
     if (log) process.stdout.write(`${req.method} ${url.pathname}\n`)
 
@@ -285,14 +319,14 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
     if (!streaming && !(await parkIfHeld(rec, res))) return
 
     if (req.method === 'POST' && url.pathname === '/serving-endpoints/chat/completions') {
-      const plan = planReply(body)
+      const plan = state.failures.some((match) => match(rec)) ? { error: true } : planReply(body)
       if (plan.error) return sendJson(res, 503, { error_code: 'TEMPORARILY_UNAVAILABLE', message: 'fake gateway: upstream model temporarily unavailable' })
       if (body?.stream) {
         const chunks = streamChunks(body, plan)
         state.lastStreamChunks = chunks
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
-        // the role and first reasoning chunk go out before a hold parks the stream
-        const head = 2
+        // the role and first reasoning chunk go out before a hold parks the stream (hold(match, { head }) sends more: e.g. 4 = the first text too)
+        const head = state.holds.find((x) => !x.opened && x.match(rec))?.head ?? 2
         for (const c of chunks.slice(0, head)) res.write(`data: ${JSON.stringify(c)}\n\n`)
         if (!(await parkIfHeld(rec, res))) return
         for (const c of chunks.slice(head)) res.write(`data: ${JSON.stringify(c)}\n\n`)
@@ -319,6 +353,13 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
         data: inputs.map((s, index) => ({ object: 'embedding', index, embedding: fakeEmbedding(s) })),
         usage: { prompt_tokens: tokens, total_tokens: tokens },
       })
+    }
+    if (req.method === 'POST' && url.pathname === '/ai-gateway/typesafe/v1/systemone') {
+      const message = String(body?.state?.message || '')
+      if (/\[fake:openjev:error\]/.test(message)) return sendJson(res, 422, { error_code: 'INVALID_PARAMETER_VALUE', message: 'fake gateway: invalid questions' })
+      const hit = { deck: DECK_RE.test(message), document: DOC_RE.test(message), spreadsheet: SHEET_RE.test(message) }
+      const answers = Object.fromEntries(Object.keys(body?.questions || {}).map((k) => [k, { noul: hit[k] ? 0.97 : 0.02 }]))
+      return sendJson(res, 200, { model: 'databricks-openjev-qwen35-4b', answers, usage: { input_tokens: roughTokens(JSON.stringify(body)), output_tokens: 0 } })
     }
     if (req.method === 'GET' && url.pathname === '/api/2.0/serving-endpoints') {
       return sendJson(res, 200, { endpoints: FAKE_ENDPOINTS.map((name) => ({ name, task: 'llm/v1/chat', state: { ready: 'READY' } })) })
@@ -351,11 +392,17 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
      * release } — `entered` resolves with the first held request, `aborted`
      * with the first held request whose caller went away ({ ...request, at }).
      */
-    hold(match) {
+    /** Answers every request for which match(request) is true with the gateway 503; returns { stop() }. */
+    failWhen(match) {
+      state.failures.push(match)
+      return { stop: () => void state.failures.splice(state.failures.indexOf(match), 1) }
+    },
+    hold(match, { head } = {}) {
       let enter
       let abort
       const h = {
         match,
+        head,
         opened: false,
         waiters: [],
         entered: new Promise((r) => (enter = r)),

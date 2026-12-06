@@ -8,6 +8,8 @@ import { embed } from '../llm.ts'
 import { rebindUsageScope } from '../usage.ts'
 import { SYSTEM_SKILLS } from '../blocks.ts'
 import { invalidateSkills } from '../skills.ts'
+import { listUcSkillsForUser } from '../ucSkills/user.ts'
+import { logger } from '../log.ts'
 import { auth } from '../middleware/auth.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { skillUpload, fixFilename } from '../middleware/index.ts'
@@ -141,7 +143,14 @@ export default function registerSkillRoutes(app: Express) {
         enabled: true,
         readOnly: true,
       }))
-      res.json({ skills: [...system, ...authored], isAdmin: await isAdmin(authed(req).email, authed(req).token) })
+      // the released Unity Catalog skills this user may see, with the access state of each (the Files API with THEIR token) and
+      // the modes; `?sessionId=` adds that chat's override. A failure here never hides the rest of the list.
+      const sessionId = typeof req.query.sessionId === 'string' && /^\d{1,18}$/.test(req.query.sessionId) ? req.query.sessionId : null
+      const uc = await listUcSkillsForUser({ email: authed(req).email, token: authed(req).token }, { sessionId }).catch((e) => {
+        logger.warn('uc skills list failed', { err: e })
+        return []
+      })
+      res.json({ skills: [...system, ...authored], uc, isAdmin: await isAdmin(authed(req).email, authed(req).token) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }

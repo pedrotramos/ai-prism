@@ -12,7 +12,10 @@
 import { withTx, setTxGroupsResolver } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { decide, roleOfRank, canAssignRole, projectGroups } from '../access.ts'
-import { memberOfProjectSql } from '../ownerScopedWrites.ts'
+import { memberOfProjectSql, sessionAccessSql, liveSessionIdsSql } from '../ownerScopedWrites.ts'
+import { principalTarget, recordAdminAction } from '../audit.ts'
+import { readSharingPolicy } from '../sharingPolicy.ts'
+import { sessionDataSources } from './sharePreview.ts'
 
 setTxGroupsResolver(projectGroups)
 
@@ -20,7 +23,8 @@ type Id = unknown
 type Role = string | null
 // any: a row of an ad-hoc query; each shaper below reads its named columns
 type Row = Record<string, any>
-type Refusal = { status: number; error: string }
+// `extra`: more fields for the body of the refusal (the data sources of acknowledgment_required)
+type Refusal = { status: number; error: string; extra?: Record<string, unknown> }
 type Member = { kind: string; principal: string; role: string }
 /** The budget machinery of server/projectContext.ts (projectContextDeps()); typed there, structural here. */
 type ContextDeps = {
@@ -34,7 +38,18 @@ type ContextDeps = {
   statementTimeoutMs?: number
 }
 
-const refuse = (status: number, error: string): Refusal => ({ status, error })
+const refuse = (status: number, error: string, extra?: Record<string, unknown>): Refusal => (extra ? { status, error, extra } : { status, error })
+
+/**
+ * One admin_audit row for a project mutation (D84), written in the mutation's own transaction: target `project:<id>`, the actor
+ * hashed, the person as principalTarget (a hash for a user, the name for a group): never an e-mail, never content.
+ */
+async function auditProject(c: DbClient, actor: Ident, action: string, projectId: Id, details: Record<string, unknown> = {}) {
+  await recordAdminAction(c, actor, { action, target: `project:${String(projectId)}`, details })
+}
+
+/** The admin kill switch: with sharing.projects = 'off' nobody is added to a project and no chat is moved in (members already there stay). */
+const sharingOff = async (c: DbClient) => (await readSharingPolicy(c)).projects === 'off'
 
 const PROJECT_COLS = `p.id, p.name, p.description, p.instructions, p.created_by, p.created_at, p.updated_at`
 
@@ -171,13 +186,16 @@ export async function listMembers(userEmail: Ident, userToken: Ident, projectId:
 export async function addMember(userEmail: Ident, userToken: Ident, projectId: Id, { kind, principal, role }: Member) {
   return withRole(userEmail, userToken, projectId, 'manageMembers', async (c, actor) => {
     if (!canAssignRole(actor, role)) return refuse(403, 'cannot_grant_role')
+    if (await sharingOff(c)) return refuse(403, 'sharing_disabled')
     const r = await c.query(
       `INSERT INTO project_members (project_id, kind, principal, role, added_by) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (project_id, kind, principal) DO NOTHING
        RETURNING kind, principal, role, added_by, added_at`,
       [projectId, kind, principal, role, String(userEmail).trim().toLowerCase()]
     )
-    return r.rows.length ? { member: shapeMember(r.rows[0]) } : refuse(409, 'already_a_member')
+    if (!r.rows.length) return refuse(409, 'already_a_member')
+    await auditProject(c, userEmail, 'project.member_add', projectId, { kind, role, principal: principalTarget(principal, kind) })
+    return { member: shapeMember(r.rows[0]) }
   })
 }
 
@@ -217,7 +235,9 @@ export async function updateMemberRole(userEmail: Ident, userToken: Ident, proje
        RETURNING kind, principal, role, added_by, added_at`,
       [projectId, kind, principal, role]
     )
-    return r.rows.length ? { member: shapeMember(r.rows[0]) } : refuse(403, 'cannot_grant_role')
+    if (!r.rows.length) return refuse(403, 'cannot_grant_role')
+    await auditProject(c, userEmail, 'project.member_role', projectId, { kind, role, from: current.role, principal: principalTarget(principal, kind) })
+    return { member: shapeMember(r.rows[0]) }
   })
 }
 
@@ -235,8 +255,12 @@ export async function removeMember(userEmail: Ident, userToken: Ident, projectId
     if (current.role === 'owner' && kind === 'user' && (await wouldLoseLastOwner(c, projectId, kind, principal))) {
       return refuse(409, 'last_owner')
     }
+    // the audit row first, while the caller is still a member (its policy asks for current membership: a member who leaves could not
+    // write it afterwards); a delete that then removes nothing rolls the whole transaction back
+    await auditProject(c, userEmail, 'project.member_remove', projectId, { kind, role: current.role, self, principal: principalTarget(principal, kind) })
     const r = await c.query(`DELETE FROM project_members WHERE project_id = $1 AND kind = $2 AND principal = $3`, [projectId, kind, principal])
-    return r.rowCount ? { ok: true } : refuse(403, 'forbidden')
+    if (!r.rowCount) throw Object.assign(new Error('member removal matched no row'), { code: 'MEMBER_REMOVE_RACE', status: 403 })
+    return { ok: true }
   })
 }
 
@@ -353,17 +377,20 @@ export async function deleteFile(userEmail: Ident, userToken: Ident, projectId: 
  * reads and posts new turns). The SQL of each write re-checks the same rule
  * (historyWriteSql, server/ownerScopedWrites.js).
  */
-export async function historyRewriteAccess(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<{ personal: true; allowed: true } | { personal: false; allowed: boolean; role: Role } | null> {
+export async function historyRewriteAccess(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<{ personal: true; allowed: boolean; live: boolean } | { personal: false; allowed: boolean; role: Role } | null> {
   return withTx(userEmail, userToken, async (c) => {
+    // SH7: a personal chat is also reachable through a LIVE share; rewriting its history needs manage there (rank 3), the creator always may
     const r = await c.query(
-      `SELECT s.project_id, s.user_email, ai_prism.aip_project_rank(s.project_id) AS rank FROM chat_sessions s
-        WHERE s.id = $1
-          AND ((s.project_id IS NULL AND s.user_email = $2) OR (s.project_id IS NOT NULL AND ${memberOfProjectSql('s.project_id')}))`,
+      `SELECT s.project_id, s.user_email, ai_prism.aip_project_rank(s.project_id) AS rank,
+              (s.project_id IS NULL AND s.user_email <> $2) AS via_live,
+              (s.id = ANY (${liveSessionIdsSql(3)})) AS live_manage
+         FROM chat_sessions s
+        WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}`,
       [sessionId, userEmail]
     )
     if (!r.rows.length) return null
     const x = r.rows[0]
-    if (x.project_id == null) return { personal: true, allowed: true }
+    if (x.project_id == null) return { personal: true, allowed: x.via_live !== true || x.live_manage === true, live: x.via_live === true }
     return { personal: false, allowed: Number(x.rank) >= 2, role: roleOfRank(x.rank) }
   })
 }
@@ -389,18 +416,38 @@ export async function listProjectSessions(userEmail: Ident, userToken: Ident, pr
   })
 }
 
-/** Moves the caller's own personal chat into the project (view+). */
-export async function attachSession(userEmail: Ident, userToken: Ident, projectId: Id, sessionId: Id) {
+/**
+ * Moves the caller's own personal chat into the project (view+). Two D84 protections come first, in this order:
+ *   - sharing.projects = 'off': 403 sharing_disabled;
+ *   - the move exposes the whole past history of the chat, tool payloads of the caller's own turns included (members read them
+ *     under the author-only rule, but the answers' prose and tables are built from that data), so when the chat holds data
+ *     fetched with the caller's own token (an OBO source) the caller must say he knows: `acknowledge: true`, else 409
+ *     acknowledgment_required with the sources (the same list as GET /api/shares/preview).
+ */
+export async function attachSession(userEmail: Ident, userToken: Ident, projectId: Id, sessionId: Id, { acknowledge = false }: { acknowledge?: boolean } = {}) {
   return withRole(userEmail, userToken, projectId, 'attachSession', async (c) => {
+    if (await sharingOff(c)) return refuse(403, 'sharing_disabled')
     // a temporary chat (W3-6) never joins a project: 400, before the trigger would refuse
     const eph = await c.query(`SELECT ephemeral FROM chat_sessions WHERE id = $1 AND user_email = $2`, [sessionId, userEmail])
     if (eph.rows[0]?.ephemeral === true) return refuse(400, 'ephemeral_in_project')
+    // only a personal chat of the caller's is moved (anything else is 404 below, and its sources are never listed)
+    // FOR UPDATE: the same lock a live share takes on this row (migration 0030), so the live-share check below cannot race a share being created
+    const personal = await c.query(`SELECT 1 FROM chat_sessions WHERE id = $1 AND user_email = $2 AND project_id IS NULL FOR UPDATE`, [sessionId, userEmail])
+    if (!personal.rows.length) return refuse(404, 'session_not_found')
+    // F2 (SH7): a chat with a valid live share stays out of projects: moving it would cut its recipients off. Revoke the share first.
+    const liveShared = await c.query(`SELECT 1 FROM shares WHERE session_id = $1 AND mode = 'live' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) LIMIT 1`, [sessionId])
+    if (liveShared.rows.length) return refuse(409, 'live_shared')
+    const sources = (await sessionDataSources(c, userEmail, sessionId)) || []
+    const obo = sources.filter((d) => d.obo)
+    if (obo.length && acknowledge !== true) return refuse(409, 'acknowledgment_required', { dataSources: sources })
     const r = await c.query(
       `UPDATE chat_sessions SET project_id = $1, updated_at = NOW()
         WHERE id = $2 AND user_email = $3 AND project_id IS NULL`,
       [projectId, sessionId, userEmail]
     )
-    return r.rowCount ? { ok: true } : refuse(404, 'session_not_found')
+    if (!r.rowCount) return refuse(404, 'session_not_found')
+    await auditProject(c, userEmail, 'project.session_attach', projectId, { oboSources: obo.length, acknowledged: obo.length > 0 })
+    return { ok: true }
   })
 }
 
@@ -419,7 +466,9 @@ export async function detachSession(userEmail: Ident, userToken: Ident, projectI
       projectId,
       userEmail,
     ])
-    return r.rowCount ? { ok: true } : refuse(404, 'session_not_found')
+    if (!r.rowCount) return refuse(404, 'session_not_found')
+    await auditProject(c, userEmail, 'project.session_detach', projectId)
+    return { ok: true }
   })
 }
 

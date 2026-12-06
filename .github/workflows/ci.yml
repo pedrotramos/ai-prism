@@ -94,8 +94,10 @@ jobs:
         # --fail-on-skip: the suites that need Postgres
         # (isolation, rls, routes) must run here, against the service above.
         # --expect: the two-user isolation suite (as the non-owner app role, under
-        # FORCE ROW LEVEL SECURITY) must pass all 19 cases, the RLS suite all 16.
-        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16
+        # FORCE ROW LEVEL SECURITY) must pass all 24 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 20.
+        env:
+          PGPORT: '55432' # the service container's published port; tests never default it
+        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=24 --expect server/rls.test.js=20 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3 --expect server/isolation.charts.test.js=4
 
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
@@ -270,10 +272,23 @@ jobs:
       - name: Instala a Databricks CLI
         if: steps.creds.outputs.available == 'true'
         uses: databricks/setup-cli@main
+        with:
+          # Pinned to a version this bundle was validated and planned on. Bump it
+          # deliberately (re-run validate + plan), do not float with the action's default.
+          version: 1.28.0
 
       - name: databricks bundle validate
         if: steps.creds.outputs.available == 'true'
         run: databricks bundle validate -t "$BUNDLE_TARGET"
+
+      # `validate` does not resolve output-only references such as
+      # ${resources.dashboards.<k>.url}; `plan` does (read-only, no deploy). Direct
+      # engine only: Terraform was removed in CLI 1.20.0 and errors on the pinned CLI.
+      - name: databricks bundle plan (direct engine)
+        if: steps.creds.outputs.available == 'true'
+        env:
+          DATABRICKS_BUNDLE_ENGINE: direct
+        run: databricks bundle plan -t "$BUNDLE_TARGET"
 
   e2e:
     name: E2E + accessibility (G-e2e)
@@ -284,7 +299,10 @@ jobs:
     # any serious/critical axe node; it is meant to be turned on once the UX
     # waves have cleared the baseline.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The suite is one job on purpose: the baseline counts are aggregated across
+    # the whole run. It took 23-24 min at ~777 tests and every wave adds specs, so
+    # keep headroom instead of letting a timeout cancel a green run.
+    timeout-minutes: 45
     env:
       E2E_STRICT: ${{ vars.E2E_STRICT || '0' }}
     steps:
@@ -310,6 +328,9 @@ jobs:
 
       - name: Upload report
         if: always()
+        # A cancelled or timed-out run leaves half-written traces (ENOENT while
+        # zipping); that must not mask the timeout with an artifact error.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: e2e-report

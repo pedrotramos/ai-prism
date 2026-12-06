@@ -21,6 +21,7 @@
 // grants revoke those privileges too. Only admins read it (GET /api/admin/audit).
 import { createHmac } from 'node:crypto'
 import { logger, redact, userHash } from './log.ts'
+import { BOOTSTRAP_AUDIT_LOCK_KEY } from './lockKeys.ts'
 
 export const SYSTEM_ACTOR = 'system'
 // app_admins.added_by of the deployer seeded by bundle/auto_config.py, and the
@@ -134,7 +135,6 @@ export async function recordAdminAction(
 // later deploy is a new grant, so a new row. Before 0007 exists: nothing (the
 // next boot writes it). The advisory lock keeps two booting instances from
 // writing the same row twice. Returns the number of rows written.
-const BOOTSTRAP_AUDIT_LOCK = 0x41495052_0817 // 'AIPR' + W2-17
 
 function workspaceHost(env: Record<string, string | undefined> = process.env): string | null {
   const raw = String(env.DATABRICKS_HOST || '').trim()
@@ -152,7 +152,7 @@ export async function recordBootstrapAdminSeeds(
 ): Promise<number> {
   const t = await c.query(`SELECT to_regclass('admin_audit') AS t`)
   if (!t.rows[0]?.t) return 0
-  await c.query('SELECT pg_advisory_xact_lock($1)', [BOOTSTRAP_AUDIT_LOCK])
+  await c.query('SELECT pg_advisory_xact_lock($1)', [BOOTSTRAP_AUDIT_LOCK_KEY])
   const seeds = await c.query(
     `SELECT principal, kind, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS granted_at
        FROM app_admins WHERE added_by = $1 ORDER BY created_at, principal`,
@@ -214,12 +214,21 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'DELETE /api/admin/mcp-catalog/:name': 'mcp_catalog.delete',
   'POST /api/admin/mcp-catalog/inspect': null, // read-only probe of a service
   'POST /api/admin/web-search/verify': null, // probe: one search against the named chain entry; writes a usage row only, no setting
+  // Unity Catalog skills (SK1): each db function writes its row in the mutation's own transaction
+  'PUT /api/admin/uc-skills/sources': 'uc_skills.sources',
+  'POST /api/admin/uc-skills/release': ['uc_skill.release', 'uc_skill.rerelease'],
+  'DELETE /api/admin/uc-skills/:id': 'uc_skill.unrelease',
+  'POST /api/admin/uc-skills/resync': 'uc_skill.changed',
   'PUT /api/admin/tool-policy/:key': 'tool_policy.set',
   'POST /api/deck-templates/:id/scope': 'template.scope',
+  'PUT /api/deck-templates/default': 'template.default',
   'PATCH /api/deck-templates/:id': ['template.update'], // only when the row is global
+  'PATCH /api/deck-templates/:id/logos': ['template.update'], // only when the row is global
   'DELETE /api/deck-templates/:id': ['template.delete'], // only when the row is global
   'PUT /api/admin/model-endpoints/:endpointId': 'model_endpoints.upsert',
   'PUT /api/admin/model-endpoints-order': 'model_endpoints.reorder',
+  'DELETE /api/admin/model-endpoints/:endpointId': 'model_endpoints.remove',
+  'POST /api/admin/model-endpoints/:endpointId/restore': 'model_endpoints.restore',
   // a GET that writes: the first-open seed and the one-time stale-price cleanup
   'GET /api/admin/model-endpoints': ['model_endpoints.seed', 'model_endpoints.clear_prices'],
   'POST /api/skills': ['skill.upsert'], // only for scope 'global'
@@ -235,4 +244,12 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/agents/settings': 'agents.settings',
   // MCP Apps (W4-5): writeMcpAppsSetting writes the value and its audit row in one transaction
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
+  // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction
+  'PUT /api/admin/egress/settings': 'egress.settings',
+  // v2-scope routing T2: writeRoutingPolicyTx writes the policy and its audit row in one transaction
+  'PUT /api/admin/model-routing': 'model_routing.update',
+  // P6: writeWebSearchEngine writes the engine and its audit row in one transaction
+  'PUT /api/admin/web-search/engine': 'web_search.engine',
+  // SH6: aip_admin_revoke_share + its audit row (share.revoke { by: 'admin' }) in one transaction (server/db/adminShares.ts)
+  'DELETE /api/admin/shares/:id': 'share.revoke',
 })

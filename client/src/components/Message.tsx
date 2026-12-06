@@ -1,24 +1,34 @@
-import { memo, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import Logo from './Logo.tsx'
 import BlockRenderer from './blocks/BlockRenderer.tsx'
 import { BlockErrorBoundary } from '../app/ErrorBoundary.tsx'
 import LoadingChip from './blocks/LoadingChip.tsx'
 import Markdown from './message/Markdown.tsx'
-import ToolCallChip from './message/ToolCallChip.tsx'
 import McpAppFrame from './McpAppFrame.tsx'
-import ReasoningTrace from './message/ReasoningTrace.tsx'
+import ReasoningCard, { KIND_LABEL } from './message/ReasoningCard.tsx'
+import type { StepToolCall } from './message/ReasoningCard.tsx'
+import { ProviderMark } from './ProviderMark.tsx'
+import SourceStrip from './message/SourceStrip.tsx'
+import UncertaintyCard from './blocks/UncertaintyCard.tsx'
+import { useShowConfidence } from '../lib/preferences.ts'
+import { CitationsContext, liveNumbers, uncItemsFromBlocks } from './message/citationMarks.ts'
+import type { CitationCtx, ClientSource } from './message/citationMarks.ts'
+import { codeRanges, stripMarks } from '../../../shared/citations.ts'
 import ThinkingIndicator from './message/ThinkingIndicator.tsx'
 import NoticeCard from './message/NoticeCard.tsx'
 import ActionButton from './message/ActionButton.tsx'
 import CopyButton from './message/CopyButton.tsx'
-import { coerceAttachments, splitTrailingNotice, showThinkingRow, showActionToolbar } from './message/logic.ts'
+import { coerceAttachments, splitTrailingNotice, showThinkingRow, showActionToolbar, groupSegments, toolKindCounts } from './message/logic.ts'
 import './message/message.css'
 import { exportMessageToPdf } from '../pdfExport.ts'
 import { useT, useI18n } from '../lib/i18n.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
 import { shortMessageDate } from '../lib/date.ts'
+import RefusalNotices from './message/RefusalNotice.tsx'
+import type { EditRefusal } from './studio/versionsLogic.ts'
 import CostBadge, { fmtCost, estimateCost } from './CostBadge.tsx'
+import { routeChipOf } from '../lib/modelRouting.ts'
 
 // message/NoticeCard types its callbacks as optional (undefined); the row passes null when there is none (a runtime no-op).
 type VoidFn = () => void
@@ -37,6 +47,7 @@ interface MessageToolCall {
   hasUi?: boolean
   uiServiceName?: string
   uiToolCallId?: string
+  payloadHidden?: boolean
   uiCsp?: { connectDomains?: string[]; resourceDomains?: string[]; frameDomains?: string[] }
 }
 
@@ -59,6 +70,8 @@ interface ActiveSkill {
   description?: string
   scope?: string
   system?: boolean
+  /** a released Unity Catalog skill (SK2) */
+  uc?: boolean
 }
 
 interface MessageUsage {
@@ -76,22 +89,33 @@ interface MessageData {
   toolCalls?: MessageToolCall[]
   tool_calls?: MessageToolCall[]
   blocks?: MessageBlock[]
+  // the turn's source registry: live over SSE (`source`), persisted on the row after the turn
+  sources?: ClientSource[]
   activeSkills?: ActiveSkill[]
   attachments?: unknown
   variants?: { id: number }[]
   model?: string
   prompt_tokens?: number
   completion_tokens?: number
+  // what the server's ledger priced this answer at (cache discount included); absent on older messages
+  cost_usd?: number | null
   created_at?: string
   error?: string | { message?: string; prompt?: string } | null
   reasoning?: string
   media_processing?: { model?: string; files?: string[]; usage?: MessageUsage }
   intent_classify?: { model?: string; usage?: MessageUsage }
+  // smart routing: the router's record, present for the owner only (see lib/modelRouting.ts routeChipOf)
+  model_route?: unknown
+  // versioning-v4: chat edits the server refused this turn, shown live until the stored answer replaces them
+  refusals?: EditRefusal[]
+  // the Unity Catalog skills this answer applied: the PINNED version (sha256 of the approved SKILL.md), persisted with the answer (SK2)
+  uc_skills?: { id: number; name: string; title: string; sha256: string }[] | null
 }
 
 interface MessageModel {
   id: string
   label?: string
+  provider?: string
   in?: number
   out?: number
 }
@@ -120,6 +144,30 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string
 const MARKER = '\n\n--- ANEXOS ---'
 const FENCE_START = '```prism-block'
 const PLACEHOLDER_RE = /\{\{(block:\d+|toolcall:[^}]+)\}\}/g
+
+// {{block:N}} / {{toolcall:ID}} placeholders OUTSIDE code: inside a code span or fence they are the literal
+// text the reader asked to see, never a structural reference.
+function placeholderMatches(text: string): RegExpExecArray[] {
+  if (!text.includes('{{')) return []
+  const code = codeRanges(text)
+  const out: RegExpExecArray[] = []
+  const re = new RegExp(PLACEHOLDER_RE.source, 'g')
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const end = m.index + m[0].length
+    if (!code.some(([a, b]) => m!.index < b && end > a)) out.push(m)
+  }
+  return out
+}
+
+function stripPlaceholders(text: string): string {
+  let out = ''
+  let at = 0
+  for (const m of placeholderMatches(text)) {
+    out += text.slice(at, m.index)
+    at = m.index + m[0].length
+  }
+  return out + text.slice(at)
+}
 
 function stripAttachments(content: unknown): string {
   const s = typeof content === 'string' ? content : ''
@@ -174,8 +222,15 @@ function pushProse(segments: Segment[], s: string, streaming?: boolean): void {
     return
   }
   let i = 0
+  const code = codeRanges(s)
   while (true) {
-    const start = s.indexOf(FENCE_START, i)
+    let start = s.indexOf(FENCE_START, i)
+    // a ```prism-block typed inside a longer outer fence is code, not a block in the making
+    const nested = (at: number) => {
+      const line = s.lastIndexOf('\n', at - 1) + 1
+      return code.some(([a, b]) => a < line && at < b)
+    }
+    while (start !== -1 && nested(start)) start = s.indexOf(FENCE_START, start + 1)
     if (start === -1) {
       const tail = s.slice(i)
       if (tail.trim()) segments.push({ kind: 'md', text: tail })
@@ -216,9 +271,7 @@ function pushProse(segments: Segment[], s: string, streaming?: boolean): void {
 function splitSegments(text: string, blocks: MessageBlock[] | undefined, toolCalls: MessageToolCall[] | undefined, streaming?: boolean): Segment[] {
   const segments: Segment[] = []
   let last = 0
-  let m: RegExpExecArray | null
-  PLACEHOLDER_RE.lastIndex = 0
-  while ((m = PLACEHOLDER_RE.exec(text))) {
+  for (const m of placeholderMatches(text)) {
     pushProse(segments, text.slice(last, m.index), streaming)
     const [kind, ref] = m[1]!.split(':')
     if (kind === 'block') {
@@ -228,7 +281,7 @@ function splitSegments(text: string, blocks: MessageBlock[] | undefined, toolCal
       const tc = toolCalls?.find((t) => String(t.id) === ref)
       if (tc) segments.push({ kind: 'toolcall', tc })
     }
-    last = PLACEHOLDER_RE.lastIndex
+    last = m.index + m[0].length
   }
   pushProse(segments, text.slice(last), streaming)
   return segments
@@ -277,6 +330,14 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const { body, notice } = isUser ? { body: text, notice: null } : splitTrailingNotice(text)
   const toolCalls = msg.toolCalls || msg.tool_calls
   const segments = isUser ? [] : splitSegments(body, msg.blocks, toolCalls, streaming)
+  // what the chips, the strip and the uncertainty marks read: only sources this message really has
+  const sources = useMemo(() => (Array.isArray(msg.sources) ? msg.sources.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string') : []), [msg.sources])
+  const showConfidence = useShowConfidence()
+  const citeCtx = useMemo<CitationCtx>(
+    // the viewer's own preference: OFF drops the dotted highlight (a mark with no item renders as plain text)
+    () => ({ sources, numbers: liveNumbers(isUser ? '' : body, sources), unc: showConfidence ? uncItemsFromBlocks(msg.blocks) : new Map() }),
+    [sources, body, isUser, msg.blocks, showConfidence]
+  )
   // which heavy artifact (if any) this turn is generating — turns a silent
   // "Thinking…" into a purposeful "Designing your deck…" during long generations
   const buildingKey = buildingKeyFrom(msg.activeSkills)
@@ -293,10 +354,8 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const unreferencedToolCalls = (toolCalls || []).filter((tc) => !referencedToolCallIds.has(tc.id))
   // for copy/speak: plain prose only, placeholders (and any dangling live
   // fence) stripped since they're not meant to be read/copied literally
-  const plainText = body
-    .replace(PLACEHOLDER_RE, '')
-    .replace(/```prism-block[\s\S]*?(```|$)/g, '')
-    .trim()
+  // (cite marks go, a provisional value keeps its text: stripMarks)
+  const plainText = stripMarks(stripPlaceholders(body).replace(/```prism-block[\s\S]*?(```|$)/g, '')).trim()
   const attachments = coerceAttachments(msg.attachments)
 
   const variants = msg.variants
@@ -304,11 +363,16 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const hasVariants = variants && variants.length > 1 && variantIndex !== -1
 
   const meta = models.find((m) => m.id === msg.model)
+  // an answer the router picked (Auto): "Auto → model · level"; no record (live-share viewer, shadow, older answer) = the plain chip
+  const routeChip = routeChipOf(msg)
+  const routedMeta = routeChip ? models.find((m) => m.id === routeChip.model) : undefined
   const pt = msg.prompt_tokens
   const ct = msg.completion_tokens
   // only estimate when the model actually has list prices — an uncurated,
   // unpriced endpoint has meta.in/out undefined, which would render "$NaN".
-  const cost = estimateCost({ prompt_tokens: pt, completion_tokens: ct }, meta)
+  // the ledger's own figure when the server stored one (same source as the sidebar and /cost); the list-price
+  // estimate only for older messages
+  const cost = typeof msg.cost_usd === 'number' ? msg.cost_usd : estimateCost({ prompt_tokens: pt, completion_tokens: ct }, meta)
 
   if (isUser) {
     const commitEdit = () => {
@@ -339,7 +403,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                 }
               }}
               rows={Math.min(10, Math.max(2, draft.split('\n').length))}
-              className="w-full rounded-card rounded-tr-badge bg-bubble-user px-4 py-2.5 text-body leading-relaxed border border-accent resize-none"
+              className="w-full rounded-modal rounded-br-badge bg-bubble-user px-4 py-2.5 text-reading leading-[1.55] border border-accent resize-none"
             />
             <div className="flex justify-end gap-2 mt-1.5">
               <button
@@ -355,7 +419,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
               <button
                 type="button"
                 onClick={commitEdit}
-                className="tap-target text-label px-3 rounded-control bg-accent-strong text-on-accent font-semibold hover:brightness-110 transition duration-fast"
+                className="tap-target text-label px-3 rounded-control bg-action text-on-action font-semibold hover:opacity-90 transition duration-fast"
               >
                 {t('message.saveAndRegenerate')}
               </button>
@@ -369,7 +433,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
 
     return (
       <div data-msg-role="user" data-actions-open={actionsOpen} className="msg-row flex justify-end animate-fade-in">
-        <div className="max-w-[85%] md:max-w-[75%]">
+        <div className="max-w-[85%]">
           {/* shared (project) chat: who sent it (sent_by); a legacy row has none */}
           {author && (
             <p data-msg-author className="mb-1 text-right text-caption font-medium text-muted truncate" title={author}>
@@ -391,7 +455,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
             onPointerUp={(e) => {
               if (e.pointerType !== 'mouse') setActionsOpen((o) => !o)
             }}
-            className="rounded-card rounded-tr-badge bg-bubble-user px-4 py-2.5 text-body leading-relaxed whitespace-pre-wrap"
+            className="rounded-modal rounded-br-badge bg-bubble-user border border-border-soft px-4 py-2.5 text-reading leading-[1.55] whitespace-pre-wrap"
           >
             {text}
           </div>
@@ -434,12 +498,84 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const footer = !streaming && !emptyRow && Boolean(toolbar || meta || pt || ct)
   const last = segments[segments.length - 1]
 
+  // the AI line under the mark: which tool families this turn used ("with 2 Genie Agents and Python")
+  const kinds = toolKindCounts(toolCalls || [])
+  const kindNames = kinds.map((k) => (k.kind === 'genie' && k.count > 1 ? t('message.kind.genie.many', { count: k.count }) : t(KIND_LABEL[k.kind])))
+  let withLine: string | null = null
+  if (kindNames.length > 0) {
+    let list: string
+    try {
+      list = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(kindNames)
+    } catch {
+      list = kindNames.join(', ')
+    }
+    withLine = t('message.with', { list })
+  }
+  // each run of tool calls is one reasoning card where it happened; the model's
+  // own reasoning (and calls an older row stored without a position) lead the first
+  const items = groupSegments(segments, { leading: unreferencedToolCalls, hasReasoning: Boolean(msg.reasoning) })
+  // the source strip sits between the reasoning card and the final answer; while streaming it waits for the
+  // server to number the cited sources (the turn's last frame), so cards never appear and then renumber
+  const showStrip = sources.length > 0 && (!streaming || sources.some((x) => x.n != null))
+  let lastSteps = -1
+  items.forEach((it, i) => {
+    if (it.type === 'steps') lastSteps = i
+  })
+  const stripAt = lastSteps + 1
+
+  // one piece of the answer, in the order the text had them
+  const renderItem = (item: (typeof items)[number], i: number) => {
+    if (item.type === 'steps') {
+      const calls = item.calls as MessageToolCall[]
+      return (
+        <div key={`steps-${i}`}>
+          <ReasoningCard reasoning={item.lead ? msg.reasoning : null} calls={calls as StepToolCall[]} active={Boolean(streaming) && item.tail} />
+          {calls.filter((tc) => tc.hasUi).map((tc, j) => (
+            <McpAppFrame key={tc.id ?? j} tc={tc} />
+          ))}
+        </div>
+      )
+    }
+    const seg = segments[item.index]!
+    if (seg.kind === 'md') return <Markdown key={i} text={seg.text} streaming={!!streaming} />
+    if (seg.kind === 'block' && seg.block?.type === 'uncertainty')
+      return !showConfidence ? null : (
+        <BlockErrorBoundary key={i} blockType="uncertainty" resetKey={seg.block}>
+          <UncertaintyCard block={seg.block} />
+        </BlockErrorBoundary>
+      )
+    if (seg.kind === 'block')
+      // one malformed block becomes an inline block card; the prose
+      // and the other blocks of this message keep rendering. A new
+      // block object (regenerate, reload) gets a fresh attempt.
+      return (
+        <BlockErrorBoundary key={i} blockType={seg.block?.type} resetKey={seg.block}>
+          <BlockRenderer
+            blocks={[seg.block]}
+            msgId={msg.id}
+            models={models}
+            onOpenDeck={onOpenDeck}
+            onOpenSpreadsheet={onOpenSpreadsheet}
+            onOpenDocument={onOpenDocument}
+            isLatest={isLatest}
+            onSubmitAnswers={onSubmitAnswers}
+          />
+        </BlockErrorBoundary>
+      )
+    if (seg.kind === 'loading') return <LoadingChip key={i} blockType={seg.blockType as string | undefined} />
+    return null
+  }
+
   return (
-    <div data-msg-role="assistant" className="flex gap-3 animate-fade-in">
-      <div className="shrink-0 mt-0.5 w-8 h-8 rounded-control bg-surface-2 border border-border grid place-items-center text-fg" aria-hidden>
-        <Logo size={18} />
+    <div data-msg-role="assistant" className="animate-fade-in">
+      <div className="flex items-center gap-2 mb-3 text-label">
+        <div className="ai-mark" aria-hidden>
+          <Logo size={16} />
+        </div>
+        <span className="font-semibold text-fg">{t('message.aiName')}</span>
+        {withLine && <span className="text-muted min-w-0 truncate">{withLine}</span>}
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
         {/* ephemeral skill badge: which authored skill(s) the router activated
             for this turn. Only while streaming — not persisted. */}
         {streaming && msg.activeSkills && msg.activeSkills.length > 0 && (
@@ -452,57 +588,23 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
               >
                 <Icon.SkillGlyph size={13} className="shrink-0" />
                 {localizedSkill(t, sk).title}
+                {sk.uc === true && <span className="font-normal opacity-80">· {t('ucskills.badge')}</span>}
               </span>
             ))}
           </div>
         )}
         {/* the answer region: announced politely, and only once complete
             (aria-busy while tokens stream) */}
+        <CitationsContext.Provider value={citeCtx}>
         <div ref={exportRef} aria-live="polite" aria-busy={streaming ? 'true' : 'false'}>
-          {unreferencedToolCalls.length > 0 && (
-            <div>
-              {unreferencedToolCalls.map((tc, i) => (
-                <div key={tc.id || i}>
-                  <ToolCallChip tc={tc} />
-                  {tc.hasUi && <McpAppFrame tc={tc} />}
-                </div>
-              ))}
-            </div>
-          )}
-          {msg.reasoning && <ReasoningTrace text={msg.reasoning} hasAnswer={segments.some((s) => s.kind === 'md')} />}
-          <div className="prose-chat">
-            {segments.map((seg, i) => {
-              if (seg.kind === 'md') return <Markdown key={i} text={seg.text} streaming={!!streaming} />
-              if (seg.kind === 'block')
-                // one malformed block becomes an inline block card; the prose
-                // and the other blocks of this message keep rendering. A new
-                // block object (regenerate, reload) gets a fresh attempt.
-                return (
-                  <BlockErrorBoundary key={i} blockType={seg.block?.type} resetKey={seg.block}>
-                    <BlockRenderer
-                      blocks={[seg.block]}
-                      msgId={msg.id}
-                      models={models}
-                      onOpenDeck={onOpenDeck}
-                      onOpenSpreadsheet={onOpenSpreadsheet}
-                      onOpenDocument={onOpenDocument}
-                      isLatest={isLatest}
-                      onSubmitAnswers={onSubmitAnswers}
-                    />
-                  </BlockErrorBoundary>
-                )
-              if (seg.kind === 'toolcall')
-                return seg.tc.hasUi ? (
-                  <div key={i}>
-                    <ToolCallChip tc={seg.tc} />
-                    <McpAppFrame tc={seg.tc} />
-                  </div>
-                ) : (
-                  <ToolCallChip key={i} tc={seg.tc} />
-                )
-              if (seg.kind === 'loading') return <LoadingChip key={i} blockType={seg.blockType as string | undefined} />
-              return null
-            })}
+          <div className="prose-chat msg-prose">
+            {items.map((item, i) => (
+              <Fragment key={i}>
+                {showStrip && i === stripAt && <SourceStrip sources={sources} />}
+                {renderItem(item, i)}
+              </Fragment>
+            ))}
+            {showStrip && stripAt >= items.length && <SourceStrip sources={sources} />}
             {/* one progress signal at a time (showThinkingRow): the cursor while
                 prose streams, the chip while a tool runs or a block is typed,
                 the Thinking row only when nothing else shows the turn is alive */}
@@ -520,7 +622,9 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
           ) : emptyRow ? (
             <NoticeCard kind="error" text={t('message.emptyAnswer')} onRetry={retry as VoidFn | undefined} />
           ) : null}
+          <RefusalNotices refusals={msg.refusals} />
         </div>
+        </CitationsContext.Provider>
 
         {footer && (
           // two cohesive groups that wrap: when the chat column narrows (studio
@@ -529,8 +633,21 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
           <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-2 text-caption text-faint">
             {toolbar && (
               <span data-msg-actions role="toolbar" aria-label={t('message.actions')} className="inline-flex items-center gap-0.5">
+                <CopyButton text={plainText} />
+                {canRegenerate && (
+                  <ActionButton label={t('message.regenerate')} onClick={() => onRegenerate(msg.id)}>
+                    <Icon.Regenerate size={15} />
+                  </ActionButton>
+                )}
+                <ActionButton label={t('message.listenResponse')} onClick={() => onSpeak(plainText)}>
+                  <Icon.Speaker size={15} />
+                </ActionButton>
+                <ActionButton label={t('message.exportPdf')} onClick={() => exportMessageToPdf(exportRef.current, t('message.pdfTitle'))}>
+                  <Icon.FileText size={15} />
+                </ActionButton>
                 {hasVariants && (
-                  <span className="inline-flex items-center gap-0.5 mr-0.5">
+                  <span className="inline-flex items-center gap-0.5 ml-0.5">
+                    <span className="mr-1 w-px h-3 bg-border" aria-hidden />
                     <ActionButton
                       label={t('message.previousVersion')}
                       disabled={variantIndex === 0}
@@ -538,9 +655,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                     >
                       <Icon.ChevronLeft size={14} />
                     </ActionButton>
-                    <span className="tabular-nums px-0.5">
-                      {variantIndex + 1}/{variants.length}
-                    </span>
+                    <span className="tabular-nums px-0.5">{t('message.versionOf', { index: variantIndex + 1, total: variants.length })}</span>
                     <ActionButton
                       label={t('message.nextVersion')}
                       disabled={variantIndex === variants.length - 1}
@@ -548,25 +663,23 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                     >
                       <Icon.ChevronRight size={14} />
                     </ActionButton>
-                    <span className="mx-1 w-px h-3 bg-border" aria-hidden />
                   </span>
-                )}
-                <CopyButton text={plainText} />
-                <ActionButton label={t('message.listenResponse')} onClick={() => onSpeak(plainText)}>
-                  <Icon.Speaker size={15} />
-                </ActionButton>
-                <ActionButton label={t('message.exportPdf')} onClick={() => exportMessageToPdf(exportRef.current, t('message.pdfTitle'))}>
-                  <Icon.FileText size={15} />
-                </ActionButton>
-                {canRegenerate && (
-                  <ActionButton label={t('message.regenerate')} onClick={() => onRegenerate(msg.id)}>
-                    <Icon.Regenerate size={15} />
-                  </ActionButton>
                 )}
               </span>
             )}
-            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              {meta && <span className="font-medium text-muted">{meta.label}</span>}
+            <span className="inline-flex items-center gap-1 whitespace-nowrap ml-auto">
+              {routeChip && (
+                <span className="inline-flex items-center gap-1 font-medium text-muted" data-testid="route-chip" title={t('message.routeChipTitle', { tier: t(`models.routing.tier.${routeChip.tier}`) })}>
+                  <Icon.Sparkle size={14} className="shrink-0 text-accent-text" />
+                  {t('message.routeChip', { model: routedMeta?.label || routeChip.model, level: t(`modelPicker.effort.${routeChip.effort || 'default'}`) })}
+                </span>
+              )}
+              {!routeChip && meta && (
+                <span className="inline-flex items-center gap-1 font-medium text-muted" data-testid="model-chip">
+                  <ProviderMark model={{ provider: meta.provider, id: meta.id }} size={14} title={meta.label || meta.id} className="shrink-0" />
+                  {meta.label}
+                </span>
+              )}
               {(pt || ct) && (
                 <span title={t('message.tokensInOut')}>
                   · {pt ?? '–'}↑ {ct ?? '–'}↓
@@ -595,8 +708,32 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                 )}
               </span>
             )}
+            {/* Unity Catalog skill disclosure: which released skill steered this answer, and the approved version it ran. */}
+            {msg.uc_skills && msg.uc_skills.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1"
+                data-uc-applied
+                title={msg.uc_skills.map((s) => t('ucskills.appliedTitle', { title: s.title, sha: String(s.sha256).slice(0, 8) })).join('\n')}
+              >
+                <Icon.SkillGlyph size={12} className="shrink-0 opacity-70" />
+                {t('ucskills.applied', { names: msg.uc_skills.map((s) => s.title).join(', ') })}
+              </span>
+            )}
             {/* Intent-classifier disclosure: a cheap/fast model read the
                 request's intent before the answer; its spend is shown. */}
+            {/* Smart-routing disclosure: OpenJev picked the model and the level before the answer; its spend is shown. */}
+            {routeChip?.usage && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap" data-testid="route-cost" title={t('message.routeCostTitle')}>
+                {t('message.routeCostBy')}
+                {/* the router endpoint is usually not a catalog model (no list price): then only the disclosure shows */}
+                {models.some((m) => m.id === routeChip.endpoint) && (
+                  <>
+                    {' · '}
+                    <CostBadge usage={routeChip.usage} model={routeChip.endpoint || undefined} models={models} />
+                  </>
+                )}
+              </span>
+            )}
             {msg.intent_classify?.usage && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap" title={t('message.intentClassifyTitle')}>
                 <Icon.Sparkle size={12} className="shrink-0 opacity-70" />

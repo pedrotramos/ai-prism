@@ -7,14 +7,17 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { actorHash, decodeCursor, encodeCursor, recordAdminAction } from '../audit.ts'
+import { SHARING_KEY, mergeSharing, normalizeSharing, validateSharingPatch } from '../sharingPolicy.ts'
+import type { SharingPolicy } from '../sharingPolicy.ts'
 
 export const RETENTION_DAYS_MAX = 3650
 export const ORG_INSTRUCTIONS_MAX_CHARS = 8000
 export const AUDIT_PAGE_DEFAULT = 50
 export const AUDIT_PAGE_MAX = 200
 
-type SettingsPatch = { retentionDays?: number; orgInstructions?: string }
-export type AppSettings = { retentionDays: number; orgInstructions: string; retentionLastSweepAt: string | null }
+// sharing: a PARTIAL policy (the keys sent change, the others keep their value); see server/sharingPolicy.ts
+type SettingsPatch = { retentionDays?: number; orgInstructions?: string; sharing?: Partial<SharingPolicy> }
+export type AppSettings = { retentionDays: number; orgInstructions: string; retentionLastSweepAt: string | null; sharing: SharingPolicy }
 const KEYS = { retentionDays: 'retention_days', orgInstructions: 'org_instructions' }
 const LAST_SWEEP_KEY = 'retention_last_sweep_at'
 
@@ -25,7 +28,7 @@ const LAST_SWEEP_KEY = 'retention_last_sweep_at'
 export function validateSettingsPatch(body: unknown): { patch: SettingsPatch; error?: undefined } | { error: string; patch?: undefined } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'body must be an object' }
   const input = body as Record<string, unknown>
-  const unknown = Object.keys(input).filter((k) => !(k in KEYS))
+  const unknown = Object.keys(input).filter((k) => !(k in KEYS) && k !== 'sharing')
   if (unknown.length) return { error: `unknown setting(s): ${unknown.join(', ')}` }
   const patch: SettingsPatch = {}
   if ('retentionDays' in input) {
@@ -41,6 +44,11 @@ export function validateSettingsPatch(body: unknown): { patch: SettingsPatch; er
     if (text.length > ORG_INSTRUCTIONS_MAX_CHARS) return { error: `orgInstructions must be at most ${ORG_INSTRUCTIONS_MAX_CHARS} characters` }
     patch.orgInstructions = text
   }
+  if ('sharing' in input) {
+    const s = validateSharingPatch(input.sharing)
+    if (s.error !== undefined) return { error: s.error }
+    patch.sharing = s.patch
+  }
   if (!Object.keys(patch).length) return { error: 'nothing to update' }
   return { patch }
 }
@@ -52,12 +60,13 @@ function shapeSettings(rows: { key: string; value: unknown }[]): AppSettings {
     retentionDays: typeof days === 'number' && Number.isInteger(days) && days >= 0 && days <= RETENTION_DAYS_MAX ? days : 0,
     orgInstructions: typeof by[KEYS.orgInstructions] === 'string' ? (by[KEYS.orgInstructions] as string) : '',
     retentionLastSweepAt: typeof by[LAST_SWEEP_KEY] === 'string' ? (by[LAST_SWEEP_KEY] as string) : null,
+    sharing: normalizeSharing(by[SHARING_KEY]),
   }
 }
 
 /** Reads the settings on an open transaction (any identity may read them). */
 export async function readAppSettings(c: { query(sql: string, params?: unknown[]): Promise<{ rows: any[] }> }): Promise<AppSettings> { // any: pg rows are untyped
-  const r = await c.query(`SELECT key, value FROM app_settings WHERE key = ANY($1::text[])`, [[...Object.values(KEYS), LAST_SWEEP_KEY]])
+  const r = await c.query(`SELECT key, value FROM app_settings WHERE key = ANY($1::text[])`, [[...Object.values(KEYS), LAST_SWEEP_KEY, SHARING_KEY]])
   return shapeSettings(r.rows)
 }
 
@@ -79,7 +88,17 @@ export async function updateAppSettings(userEmail: Ident, userToken: Ident, patc
           [key, JSON.stringify(patch[field as keyof SettingsPatch]), actorHash(userEmail)]
         )
       }
+      if (patch.sharing) {
+        // a partial patch over the stored policy: the row always holds a complete, normalized object
+        const stored = (await c.query(`SELECT value FROM app_settings WHERE key = $1`, [SHARING_KEY])).rows[0]?.value
+        await c.query(
+          `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, $2::jsonb, $3, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
+          [SHARING_KEY, JSON.stringify(mergeSharing(stored, patch.sharing)), actorHash(userEmail)]
+        )
+      }
       const details: Record<string, unknown> = {}
+      if (patch.sharing) details.sharing = patch.sharing
       if ('retentionDays' in patch) details.retentionDays = patch.retentionDays
       if ('orgInstructions' in patch) details.orgInstructionsChars = (patch.orgInstructions as string).length
       await recordAdminAction(c, userEmail, { action: 'settings.update', target: 'app_settings', details })

@@ -7,6 +7,8 @@
 // no base (a tab opened before this shipped) is accepted and logged, so a deploy does not
 // break open tabs; it still bumps the revision.
 import { logger } from '../log.ts'
+import { busyBody } from './artifactBusy.ts'
+import type { BusyInfo } from './artifactBusy.ts'
 
 // the slices of an Express request/response these helpers use
 interface ReqLike {
@@ -46,6 +48,19 @@ export function warnMissingBase(route: string): void {
   logger.warn(`deck_revision_missing: ${route} had no base revision (a client from before the revision check)`)
 }
 
+export const REVISION_REQUIRED = 'revision_required'
+
+/**
+ * SH7: once an artifact is shared LIVE (several people save it), a write that names no base revision is refused with 428 revision_required:
+ * "accepted and logged" was for tabs opened before SH4 shipped, and with live edit on a silent last-writer-wins would lose someone's work.
+ * An artifact nobody shares keeps the old tolerance. Returns true so a route can `if (refuseMissingBase(res, rev, current)) return`.
+ */
+export function refuseMissingBase(res: ResLike, parsed: BaseRevision, artifact: { live_shared?: unknown } | null | undefined): boolean {
+  if (parsed.invalid || parsed.base != null || artifact?.live_shared !== true) return false
+  res.status(428).json({ error: REVISION_REQUIRED, code: REVISION_REQUIRED, message: 'este artefato é compartilhado ao vivo: envie a revisão em que a edição se baseia' })
+  return true
+}
+
 /** Sends 409 deck_conflict with the current deck (already owner/member-scoped by getDeck). */
 export function sendDeckConflict(res: ResLike, current: { revision?: unknown }): void {
   res.status(409).json({
@@ -58,13 +73,9 @@ export function sendDeckConflict(res: ResLike, current: { revision?: unknown }):
 }
 
 /**
- * Sends 409 deck_busy: another AI edit holds the deck (it is running, or its process died and
- * the lease has not lapsed yet). Sent BEFORE any model call, so nothing is spent. No deck content.
+ * Sends 409 deck_busy {phase, retryAfterMs}: another edit holds the deck (an AI edit, the chat's own turn, the visual review: the lease lives
+ * until it lapses). Sent BEFORE any model call, so nothing is spent. No deck content.
  */
-export function sendDeckBusy(res: ResLike): void {
-  res.status(409).json({
-    error: DECK_BUSY,
-    code: DECK_BUSY,
-    message: 'outra edição com IA está em andamento neste deck; tente de novo em instantes',
-  })
+export function sendDeckBusy(res: ResLike, info?: Partial<BusyInfo> | null): void {
+  res.status(409).json(busyBody('deck', info))
 }
