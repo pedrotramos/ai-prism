@@ -201,6 +201,7 @@ export async function commitTurnAnswer(
     if (toolTrace.length) await insertOwnedToolCalls(c, userEmail, row.id, toolTrace)
     // the last check before COMMIT: a cancel observed up to here rolls it all back
     signal?.throwIfAborted()
-    return { id: row.id, created_at: row.created_at, blocks: stored, versions, refused, content }
+    // chart blocks come back with their chartId (stamped on the row insertOwnedMessage wrote): the stream announces what the row stores
+    return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content }
   })
 }

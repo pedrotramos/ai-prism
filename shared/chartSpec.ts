@@ -99,12 +99,12 @@ export interface ChartFormat {
   view?: 'pivot'
 }
 
-// ---- limits (the v1 per-kind limits stay as they are; the rest are the v2 types') -------------------------------------------------------
+// ---- limits (the v1 per-kind limits stay as they are; the rest are the v2 types'; line, area and combo hold 120 points, see chartLimits.test.ts) -------------------------------------------------------
 export const CHART_LIMITS: Record<ChartType, { series: number; points: number }> = {
   bar: { series: 6, points: 30 },
-  line: { series: 6, points: 30 },
-  area: { series: 6, points: 30 },
-  combo: { series: 6, points: 30 },
+  line: { series: 6, points: 120 }, // time-flowing types hold 120 (a daily series is not cut after a month); `interaction.zoom: 'auto'` slides above 60
+  area: { series: 6, points: 120 },
+  combo: { series: 6, points: 120 },
   scatter: { series: 6, points: 500 }, // points = total across groups
   bubble: { series: 6, points: 500 },
   histogram: { series: 1, points: 40 }, // points = pre-binned points; raw values per distribution: MAX_RAW_VALUES

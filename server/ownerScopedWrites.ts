@@ -11,6 +11,7 @@
 // recebem um `client` com `query()` (pg Client/PoolClient ou um fake nos testes)
 // e não importam db.js, então não há ciclo.
 import { fitRefsToBudget } from './resultRefsBudget.ts'
+import { stampChartIds } from './chartIds.ts'
 
 // W2-3 (projetos, design D4): uma conversa pode estar num projeto. Aí quem a
 // usa (lê e posta) são os membros do projeto, pelo papel ATUAL; o criador não
@@ -397,7 +398,7 @@ export async function insertOwnedMessage(
     // the smart-routing record of the turn (0037): what the router saw and decided; null for every message without one
     modelRoute?: unknown
   }
-): Promise<{ id: string; created_at: unknown }> {
+): Promise<{ id: string; created_at: unknown; blocks?: readonly unknown[] }> {
   // chat_messages has no user_email of its own — ownership is inherited from the
   // parent session. The INSERT ... SELECT materializes a row only when the target
   // session belongs to the caller, so a client can never inject a message into
@@ -439,7 +440,11 @@ export async function insertOwnedMessage(
   // the same transaction (the retention sweep, server/retention.js, deletes by
   // it; the sidebar orders by it). Before W2-5 nothing on the message path did.
   await client.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionPostSql('chat_sessions', '$2')}`, [msg.sessionId, userEmail])
-  return { id: String(id), created_at: r.rows[0].created_at }
+  // a chart block is addressed as c:<messageId>:<n> (update_chart, design-charts §R.5): the id only exists now, so it is stamped on the row this call
+  // just inserted (by id, as the variant_group above) and on the blocks handed back
+  const stamped = Array.isArray(msg.blocks) ? stampChartIds(msg.blocks, id) : null
+  if (stamped && stamped !== msg.blocks) await client.query(`UPDATE chat_messages SET blocks = $2 WHERE id = $1`, [id, JSON.stringify(stamped)])
+  return { id: String(id), created_at: r.rows[0].created_at, ...(stamped ? { blocks: stamped } : {}) }
 }
 
 export async function insertOwnedDeck(client: Queryable, userEmail: unknown, sessionId: unknown, title: unknown, slides: unknown, meta?: unknown): Promise<string> {
