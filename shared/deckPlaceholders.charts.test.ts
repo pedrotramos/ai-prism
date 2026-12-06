@@ -100,3 +100,18 @@ test('the injected markup is inert: a hostile label stays text', () => {
   const out = resolveDeckCharts(slide(figure(evil)), DEFAULT_CHART_THEME, opts)
   assert.ok(!/<script|<img|onerror=/i.test(out.replace(/data-prism-chart='[^']*'/, '')))
 })
+
+test('state colours stay legible on the template\'s own surface: a dark design system does not get the light-app green', () => {
+  const dark = chartThemeFromTemplate({ backgroundColor: '#14213d' })
+  const light = chartThemeFromTemplate({ backgroundColor: '#ffffff' })
+  const cr = (a: string, b: string) => {
+    const lum = (h: string) => {
+      const [r, g, bl] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!
+    }
+    const [x, y] = [lum(a), lum(b)]
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+  }
+  for (const th of [dark, light]) for (const k of ['positive', 'negative'] as const) assert.ok(cr(th[k], th.surface) >= 3, `${k} on ${th.surface}`)
+  assert.equal(light.positive, DEFAULT_CHART_THEME.positive, 'a light template keeps the app default')
+})

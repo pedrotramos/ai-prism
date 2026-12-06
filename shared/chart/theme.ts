@@ -107,6 +107,16 @@ const TEXT_TOKEN = /^--(?:text|foreground|ink|fg|body|on-?(?:bg|background|surfa
 const NEG_TOKEN = /neg|danger|error|destructive|loss|decrease/i
 const POS_TOKEN = /pos|success|gain|increase/i
 
+// a state colour (up / down) is read against the template's own surface: when it is too faint there (a dark green on a navy slide), it is pulled toward the ink
+// until it reads, so the same defaults work on a light and on a dark design system
+const legible = (color: string, surface: string, ink: string): string => {
+  for (let t = 0; t <= 0.8; t += 0.1) {
+    const c = t === 0 ? color : heatColor(color, ink, t)
+    if (contrastRatio(c, surface) >= 3) return c
+  }
+  return color
+}
+
 /**
  * The theme of a design-system template: its chart colours (`chartColorsOf`: tokens named chart/series, then the brand colours), its background as the
  * surface, an ink that contrasts with it, and its body font. Everything is found by the ROLE a token plays (its name or its contrast), never by a
@@ -130,8 +140,8 @@ export function chartThemeFromTemplate(template: ChartTemplate | null | undefine
   const family = (template.bodyFont || template.headingFont || template.fontAssets?.find((f) => f?.family)?.family || '').replace(/['"\\;{}<>]/g, '').trim()
   const theme = build({
     s1: five[0] as string, s2: five[1] as string, s3: five[2] as string, s4: five[3] as string, s5: five[4] as string,
-    negative: tokenOf(NEG_TOKEN, true) || LIGHT.negative,
-    positive: tokenOf(POS_TOKEN, true) || LIGHT.positive,
+    negative: legible(tokenOf(NEG_TOKEN, true) || LIGHT.negative, surface, text),
+    positive: legible(tokenOf(POS_TOKEN, true) || LIGHT.positive, surface, text),
     text,
     textMuted: heatColor(text, surface, 0.25),
     faint: heatColor(text, surface, 0.4),
