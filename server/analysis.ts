@@ -1,10 +1,17 @@
 // Deterministic parsing of spreadsheets/CSVs into chart-ready structures.
 // Chart *data* always comes from here, never from the model — this keeps
 // numbers trustworthy (the LLM only narrates/selects among real candidates).
+//
+// A candidate is a type-NEUTRAL dataset (design-charts §R.5, D39): `data` (ChartData: series, or points) plus `descriptors` (facts: the shape of
+// the data, the row count, what kind of labels, the signs of the values) and the dimension names. It carries no chart form: the model reads the
+// descriptors and chooses the type, and the server never picks or swaps it. (A candidate stored by an older turn still has chartType + series;
+// candidateData/candidateTypeHint read both.)
 import * as XLSX from 'xlsx'
 import { histogramBins, toChartNumber } from '../shared/chartValue.js'
 import { matchGeo, type GeoKeyIndex } from '../shared/geo/match.ts'
 import { loadGeoKeyIndex } from './geoKeys.ts'
+import { classifyLabels } from '../shared/chartProfile.ts'
+import type { ChartData, ScatterPoint } from '../shared/chartSpec.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -154,14 +161,60 @@ function pointsCandidate(columns: Json, rows: Json): Json | null {
   }
   if (!pts.length || pts.length / filled < 0.8) return null
   const kept = pts.slice(0, MAX_GEO_POINTS)
+  const group = valueCol || 'pontos'
+  const points: ScatterPoint[] = kept.map((p) => ({ x: p[1], y: p[0], group, ...(p[3] ? { label: p[3] } : {}) }))
   return {
-    chartType: 'scatter',
     title: valueCol ? `${humanize(valueCol)} por coordenadas` : 'Pontos por coordenadas',
     xLabel: lngCol,
     yLabel: latCol,
-    series: [{ name: valueCol || 'pontos', data: kept.map((p) => ({ label: p[3] ?? '', x: p[1], y: p[0] })) }],
+    data: { points },
+    descriptors: { shape: 'points', rows: points.length, groups: 1 },
     geo: { kind: 'points', latColumn: latCol, lngColumn: lngCol, total: filled, rows: kept },
   }
+}
+
+// ---- descriptors: facts about a dataset, never a verdict about its chart form ----------------------------------------------------------------------
+
+type Signs = 'positive' | 'negative' | 'mixed'
+function signsOf(values: number[]): Signs {
+  if (values.every((v) => v >= 0)) return 'positive'
+  if (values.every((v) => v <= 0)) return 'negative'
+  return 'mixed'
+}
+/** shape, how many rows (categories, periods, bins), how many series, what the labels are and the signs of the values. Pure and deterministic. */
+function seriesDescriptors(shape: 'series' | 'matrix' | 'bins', series: Array<{ name: string; data: Array<{ label: string; value: number | null }> }>): Json {
+  const rows = series[0]?.data.length ?? 0
+  const values = series.flatMap((s) => s.data.map((d) => d.value).filter((v): v is number => typeof v === 'number'))
+  return {
+    shape,
+    rows,
+    series: series.length,
+    ...(shape === 'bins' ? {} : { labels: classifyLabels((series[0]?.data ?? []).map((d) => d.label)).kind }),
+    signs: signsOf(values),
+  }
+}
+
+/**
+ * The ChartData behind a candidate, for Mode 1 refs. A current candidate carries it in `data`; one an older turn stored (chartType + series) is
+ * read as series, a scatter as points.
+ */
+export function candidateData(c: Json): ChartData | null {
+  if (c?.data && typeof c.data === 'object' && (Array.isArray(c.data.series) || Array.isArray(c.data.points))) return c.data as ChartData
+  if (Array.isArray(c?.series)) {
+    if (c.chartType === 'scatter') {
+      const points: ScatterPoint[] = c.series.flatMap((s: Json) => (Array.isArray(s?.data) ? s.data : []).map((p: Json) => ({ x: p.x, y: p.y, group: s.name, ...(p.label ? { label: p.label } : {}) })))
+      return { points }
+    }
+    return { series: c.series }
+  }
+  return null
+}
+
+/** The chart type an old candidate named (chartType), as a v2 type, for a ref that gives none; current candidates name none. */
+export function candidateTypeHint(c: Json): string | undefined {
+  const t = c?.chartType
+  if (t === 'pivot') return 'heatmap'
+  return typeof t === 'string' && ['bar', 'line', 'area', 'pie', 'heatmap', 'scatter', 'histogram'].includes(t) ? t : undefined
 }
 
 // Builds up to a handful of real, aggregated chart candidates from a sheet's
@@ -215,19 +268,11 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
       const geo = isGeo && geoIndex ? regionsDescriptor(geoIndex, keyCol, aggregateBy(keyCol, valueCol, MAX_GEO_REGIONS, true)) : undefined
       candidates.push({
         id,
-        chartType: 'bar',
         title: `${humanize(valueCol)} por ${humanize(keyCol)}`,
-        series: [{ name: valueCol, data }],
+        data: { series: [{ name: valueCol, data }] },
+        descriptors: seriesDescriptors('series', [{ name: valueCol, data }]),
         ...(geo ? { geo } : {}),
       })
-      if (data.length <= 8) {
-        candidates.push({
-          id: `c${candidates.length + 1}`,
-          chartType: 'pie',
-          title: `Distribuição de ${humanize(valueCol)} por ${humanize(keyCol)}`,
-          series: [{ name: valueCol, data }],
-        })
-      }
     }
   }
 
@@ -237,9 +282,9 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
       if (data.length < 2) continue
       candidates.push({
         id: `c${candidates.length + 1}`,
-        chartType: 'line',
         title: `${humanize(valueCol)} ao longo do tempo`,
-        series: [{ name: valueCol, data }],
+        data: { series: [{ name: valueCol, data }] },
+        descriptors: seriesDescriptors('series', [{ name: valueCol, data }]),
       })
     }
   }
@@ -252,10 +297,11 @@ function buildChartCandidates(sheetName: Json, headers: Json, rows: Json, column
 // Richer analysis kinds (W2-9), appended AFTER the original bar/pie/line
 // candidates so their ids never shift. Same data-honesty rule: every number is
 // computed here from the real rows, the model only picks and narrates.
-//   pivot + heatmap  two dimensions x the first measure (sum), one series per
+//   matrix           two dimensions x the first measure (sum), one series per
 //                    column key, rows aligned; a missing combination is null
-//   histogram        distribution of a measure (shared Sturges binning)
-//   scatter          two measures as x/y, grouped by the first dimension
+//                    (one dataset: whether it reads as a pivot or a heatmap is the model's call)
+//   bins             distribution of a measure (shared Sturges binning)
+//   points           two measures as x/y, grouped by the first dimension
 const MAX_PIVOT_ROWS = 20
 const MAX_PIVOT_COLS = 12
 const MAX_SCATTER_POINTS = 500
@@ -329,9 +375,8 @@ function buildAnalysisCandidates(rows: Json, { timeCols, categoricalCols, measur
       const [rowDim, colDim] = a.time ? [b, a] : [a, b]
       const series = pivotSeries(rows, rowDim.name, colDim.name, valueCol, colDim.time)
       if (series.length < 2 || (series[0]?.data.length ?? 0) < 2) continue
-      const meta = { rowLabel: rowDim.name, colLabel: colDim.name, valueLabel: valueCol, series }
-      push({ chartType: 'pivot', title: `${humanize(valueCol)} por ${humanize(rowDim.name)} e ${humanize(colDim.name)}`, ...meta })
-      push({ chartType: 'heatmap', title: `Mapa de calor: ${humanize(valueCol)} por ${humanize(rowDim.name)} e ${humanize(colDim.name)}`, ...meta })
+      const meta = { rowLabel: rowDim.name, colLabel: colDim.name, valueLabel: valueCol, data: { series }, descriptors: seriesDescriptors('matrix', series) }
+      push({ title: `${humanize(valueCol)} por ${humanize(rowDim.name)} e ${humanize(colDim.name)}`, ...meta })
     }
   }
 
@@ -339,7 +384,7 @@ function buildAnalysisCandidates(rows: Json, { timeCols, categoricalCols, measur
     const nums = rows.map((r: Json) => toChartNumber(r[col])).filter((n: Json) => n != null)
     if (nums.length < MIN_HISTOGRAM_VALUES || new Set(nums).size < 5) continue
     const data = histogramBins(nums).map(({ label, value }) => ({ label, value }))
-    push({ chartType: 'histogram', title: `Distribuição de ${humanize(col)}`, valueLabel: col, series: [{ name: col, data }] })
+    push({ title: `Distribuição de ${humanize(col)}`, valueLabel: col, data: { series: [{ name: col, data }] }, descriptors: seriesDescriptors('bins', [{ name: col, data }]) })
   }
 
   const groupCol = categoricalCols.find((c: Json) => {
@@ -353,7 +398,8 @@ function buildAnalysisCandidates(rows: Json, { timeCols, categoricalCols, measur
     const series = scatterSeries(rows, xCol, yCol, groupCol)
     const count = series.reduce((a, s) => a + s.data.length, 0)
     if (count < 5) continue
-    push({ chartType: 'scatter', title: `${humanize(yCol)} vs ${humanize(xCol)}`, xLabel: xCol, yLabel: yCol, series })
+    const pts: ScatterPoint[] = series.flatMap((g) => g.data.map((p: Json) => ({ x: p.x, y: p.y, group: g.name })))
+    push({ title: `${humanize(yCol)} vs ${humanize(xCol)}`, xLabel: xCol, yLabel: yCol, data: { points: pts }, descriptors: { shape: 'points', rows: pts.length, groups: series.length } })
   }
 
   return out.slice(0, MAX_ANALYSIS_CANDIDATES)
@@ -430,22 +476,34 @@ function describeCandidate(c: Json) {
   return describeCandidateBase(c) + geoNote(c)
 }
 
+const LABELS_PT: Record<string, [string, string]> = { temporal: ['pontos no tempo', 'sequência temporal'], ordinal: ['níveis ordenados', 'escala com ordem própria'], categorical: ['categorias', 'rótulos sem ordem'] }
+const SIGNS_PT: Record<string, string> = { positive: 'valores positivos', negative: 'valores negativos', mixed: 'valores positivos e negativos' }
+
+// Descriptors only: the shape of the data and facts about it. Never a chart type, never the points (the first categories are named so the model can narrate).
 function describeCandidateBase(c: Json) {
-  const head = `- ${c.id} (${c.chartType}): "${c.title}" — `
-  if (c.chartType === 'scatter') {
-    const n = c.series.reduce((a: Json, s: Json) => a + s.data.length, 0)
-    return head + `${n} pontos (x=${c.xLabel}, y=${c.yLabel}), grupos: ${c.series.map((s: Json) => s.name).join(', ')}`
+  const head = `- ${c.id}: "${c.title}" — `
+  const d = c.descriptors ?? legacyDescriptors(c)
+  const signs = SIGNS_PT[d.signs] ?? ''
+  const series = c.data?.series ?? c.series ?? []
+  if (d.shape === 'points') {
+    const groups = [...new Set((c.data?.points ?? []).map((p: Json) => p.group).filter(Boolean))]
+    return head + `${d.rows} pontos (x=${c.xLabel}, y=${c.yLabel})` + (groups.length ? `, grupos: ${groups.join(', ')}` : '')
   }
-  if (c.chartType === 'pivot' || c.chartType === 'heatmap') {
-    const rows = c.series[0]?.data.length ?? 0
-    return head + `${rows} linhas × ${c.series.length} colunas (${c.rowLabel} × ${c.colLabel}, soma de ${c.valueLabel})`
+  if (d.shape === 'matrix') {
+    return head + `${d.rows} linhas × ${d.series} colunas (${c.rowLabel} × ${c.colLabel}, soma de ${c.valueLabel}), ${signs}`
   }
-  if (c.chartType === 'histogram') {
-    return head + `${c.series[0]?.data.length ?? 0} faixas de ${c.valueLabel}`
+  if (d.shape === 'bins') {
+    return head + `${d.rows} faixas de ${c.valueLabel} (distribuição de uma medida)`
   }
-  return (
-    head +
-    `${c.series[0]?.data.length ?? 0} categorias, ` +
-    `top: ${c.series[0]?.data.slice(0, 3).map((d: Json) => `${d.label}=${d.value}`).join(', ')}`
-  )
+  const [noun, kind] = LABELS_PT[d.labels] ?? LABELS_PT.categorical!
+  return head + `${d.rows} ${noun} (${kind}), ${signs}, primeiros: ${series[0]?.data.slice(0, 3).map((p: Json) => `${p.label}=${p.value}`).join(', ')}`
+}
+
+// A candidate an older turn stored has no descriptors: derive them from its series.
+function legacyDescriptors(c: Json): Json {
+  const t = c?.chartType
+  if (t === 'scatter') return { shape: 'points', rows: (c.series ?? []).reduce((a: number, s: Json) => a + (s.data?.length ?? 0), 0) }
+  if (t === 'pivot' || t === 'heatmap') return { ...seriesDescriptors('matrix', c.series ?? []) }
+  if (t === 'histogram') return { ...seriesDescriptors('bins', c.series ?? []) }
+  return seriesDescriptors('series', c.series ?? [])
 }

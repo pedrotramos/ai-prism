@@ -148,7 +148,7 @@ test('Mode 2 (v1): a histogram given raw values keeps them for the server to bin
 })
 
 test('Mode 2 (v1): drift shapes the old normalizer repaired still resolve (labels + values arrays)', () => {
-  const [b] = one({ type: 'chart', chartType: 'bar', series: [{ name: 'x', values: [1, 2], labels: ['a', 'b'] }] })
+  const [b] = one({ type: 'chart', chartType: 'bar', labels: ['a', 'b'], series: [{ name: 'x', values: [1, 2] }] })
   assert.deepEqual(b.spec.data.series, [{ name: 'x', data: [{ label: 'a', value: 1 }, { label: 'b', value: 2 }] }])
 })
 
@@ -205,9 +205,9 @@ test('a repaired part is removed and the rest renders; the report carries codes 
   const r = run(v2({ type: 'bar', data: { series: [{ name: 'x', data: [{ label: secret, value: 1 }, { label: 'b', value: 2 }] }] }, format: { highlight: { points: [{ label: 'inexistente-xyz' }] } } }))
   const [b] = r.blocks as Json[]
   assert.equal(b.spec.type, 'bar')
-  assert.equal(b.spec.format.highlight, undefined, 'the reference to an unknown label is removed')
+  assert.equal(b.spec.format?.highlight, undefined, 'the reference to an unknown label is removed')
   assert.equal(r.chartReport.length, 1)
-  const rep = r.chartReport[0]
+  const rep = r.chartReport[0]!
   assert.equal(rep.type, 'bar')
   assert.equal(rep.mode, 2)
   assert.equal(rep.fatal, false)
@@ -218,8 +218,8 @@ test('a repaired part is removed and the rest renders; the report carries codes 
 
 test('the report says mode 1 for a ref and lists the format features the model used', () => {
   const r = run(v2({ type: 'line', data: { ref: 'candidate_1' }, format: { annotations: [{ kind: 'line', axis: 'y', value: 'mean' }], labels: { show: 'last' } } }), CANDS)
-  assert.equal(r.chartReport[0].mode, 1)
-  assert.deepEqual([...r.chartReport[0].features].sort(), ['annotations', 'labels'])
+  assert.equal(r.chartReport[0]!.mode, 1)
+  assert.deepEqual([...r.chartReport[0]!.features].sort(), ['annotations', 'labels'])
 })
 
 // ---- dedupe ----------------------------------------------------------------------------------------------------------------------------------

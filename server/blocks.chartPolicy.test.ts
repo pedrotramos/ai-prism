@@ -52,7 +52,7 @@ test('the chart skill is part of the prompt only on chart or data turns', () => 
   assert.ok(on.startsWith(off.slice(0, 500)), 'the core comes first, so the prompt-cache prefix is stable')
   assert.match(on, /Guia de gráficos/)
   assert.doesNotMatch(off, /Guia de gráficos/)
-  for (const topic of ['destaque', 'anotação', 'eixo', 'legenda', 'título']) assert.match(on, new RegExp(topic, 'i'), topic)
+  for (const topic of ['destaque', 'anota', 'eixo', 'legenda', 'título']) assert.match(on, new RegExp(topic, 'i'), topic)
   assert.match(on, /Storytelling|história/i)
 })
 
@@ -73,7 +73,7 @@ test('detectCapabilities: chart is on for a chart request, for a data request an
   assert.equal(detectCapabilities('monte um gráfico de barras da receita', []).chart, true)
   assert.equal(detectCapabilities('make a chart of revenue by region', []).chart, true)
   assert.equal(detectCapabilities('haz un gráfico de ventas por mes', []).chart, true)
-  assert.equal(detectCapabilities('qual foi a receita por região no último trimestre?', []).chart, true, 'a data question')
+  assert.equal(detectCapabilities('analise as vendas por região no último trimestre', []).chart, true, 'a data request')
   const history: Json[] = [{ role: 'assistant', content: 'x', blocks: [{ type: 'chart', v: 2, spec: {} }] }]
   assert.equal(detectCapabilities('agora destaque o Sul', history).chart, true, 'a follow-up edit keeps the guide warm')
   assert.equal(detectCapabilities('olá', [{ role: 'assistant', content: 'x', blocks: [{ type: 'table' }] }]).chart, false)

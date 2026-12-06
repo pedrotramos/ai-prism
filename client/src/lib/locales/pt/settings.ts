@@ -85,7 +85,7 @@ const catalog: Record<keyof typeof en, string> = {
   'skills.system.spreadsheet-generation.title': 'Geração de planilhas',
   'skills.system.spreadsheet-generation.description': 'Monta planilhas (.xlsx) com abas, tabelas, fórmulas e gráficos a partir de um pedido ou de dados da conversa.',
   'skills.system.chart-generation.title': 'Gráficos e destaques',
-  'skills.system.chart-generation.description': 'Insere gráficos e cartões de destaque na resposta a partir de dados reais da conversa.',
+  'skills.system.chart-generation.description': 'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações) para contar a história dos dados reais da conversa.',
   'skills.system.pptx-adjust.title': 'Ajuste de apresentação',
   'skills.system.pptx-adjust.description': 'Reestrutura um .pptx anexado no design system selecionado, preservando o conteúdo e a intenção de cada slide.',
   'skills.system.image-generation.title': 'Geração de imagens',

@@ -2,10 +2,12 @@ import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
 import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
-import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
 import { stripMarks } from '../shared/citations.ts'
 import { canonicalRowId } from './lib/rowId.ts'
 import { matchSheetCategory } from './sheetGeo.ts'
+import { describeCandidates } from './analysis.ts'
+import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
+import { logger } from './log.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -530,7 +532,7 @@ const SPREADSHEET_POLICY =
 // questions ("monte um gráfico sobre X") never carry chart candidates either,
 // but that's not a signal the user wants source code — only an explicit ask
 // for code/script/implementation is.
-const CHART_POLICY =
+const CHART_POLICY_V1 =
   '\n\nPolítica de gráficos e visualizações: esta interface de chat NÃO executa código. Quando ' +
   'o usuário pedir uma análise, um gráfico ou uma visualização de dados — venha o pedido de um ' +
   'anexo (planilha, PDF, DOCX, PPTX) ou de uma pergunta genérica sem anexo — NUNCA responda com ' +
@@ -568,6 +570,82 @@ const CHART_POLICY =
   '(resultado de tool, anexo, números citados). NUNCA fabrique uma série. Se você não tem os ' +
   'números de verdade, não desenhe o gráfico — explique em uma frase e peça a fonte (planilha/CSV) ' +
   'ou rode a tool que traz os dados.\n'
+
+
+const CHART_POLICY =
+  '\n\nPolítica de gráficos e visualizações: esta interface de chat NÃO executa código. Quando o usuário pedir uma análise, um gráfico ou uma ' +
+  'visualização de dados — venha o pedido de um anexo (planilha, PDF, DOCX, PPTX) ou de uma pergunta sem anexo — NUNCA responda com blocos de ' +
+  'código HTML, JavaScript, React, Plotly, matplotlib, Chart.js ou similares: não são renderizados, aparecem como texto bruto e confundem o ' +
+  'usuário. A única forma de exibir um gráfico de verdade aqui é o bloco ```prism-block abaixo.\n' +
+  'Exceção: se o usuário pedir explicitamente ajuda de programação ("me dá o código Python/React", "como eu implemento", "quero o script"), ' +
+  'responda com o bloco de código normalmente.\n\n' +
+  'VOCÊ escolhe o gráfico: leia os dados e o pedido e escolha o tipo que melhor responde à pergunta (o guia de gráficos, quando presente, ' +
+  'ensina como). O servidor nunca troca o tipo, não reordena os dados e não acrescenta marcas: só remove o que não consegue desenhar, e um ' +
+  'gráfico que não pode ser desenhado vira uma tabela.\n' +
+  'Formato (sempre dentro de ```prism-block```): {"type":"chart","v":2,"spec":{"type":"<tipo>","data":{...},"format":{...}}}\n' +
+  'MODO 1 — REFERÊNCIA a um candidato pré-calculado (PREFERIDO sempre que existir um candidate_N): "data":{"ref":"candidate_1"}. Os números ' +
+  'já vêm validados; os candidatos são só dados, o tipo é sua escolha.\n' +
+  'MODO 2 — DADOS EM LINHA: quando você JÁ TEM os números nesta conversa (tool, anexo, valores citados) mas não existe candidate_N:\n' +
+  '```prism-block\n{"type":"chart","v":2,"spec":{"type":"line","data":{"series":[{"name":"Receita (R$)","data":[{"label":"2016-09","value":252.24},' +
+  '{"label":"2016-10","value":59090.48}]}]},"format":{"title":"A receita disparou em outubro"}}}\n```\n' +
+  'Tipos e o "data" de cada um:\n' +
+  '- "bar" "line" "area" "combo" "waterfall" "funnel" "pie" "donut" "heatmap" "slope" "dumbbell": {"series":[{"name","data":[{"label","value"}]}]}. ' +
+  'pie/donut/waterfall/funnel: 1 série; heatmap: 1 série por coluna, value null = célula vazia; slope: 2 rótulos; dumbbell: 2 séries; combo: ' +
+  'a marca de cada série em format.series.\n' +
+  '- "scatter" "bubble": {"points":[{"x","y","size"?,"label"?,"group"?}]}\n' +
+  '- "histogram" "box": {"distributions":[{"name","values":[números brutos]}]} (o app calcula faixas e quartis)\n' +
+  '- "treemap": {"items":[{"label","value","parent"?}]}; "sankey": {"nodes":[{"id"}],"links":[{"from","to","value"}]}; ' +
+  '"kpi": {"kpi":{"value","label","previous"?,"target"?}}; "bullet": {"bullets":[{"label","value","target"?}]}\n' +
+  '"format" é opcional e seu: título com a conclusão, eixos, rótulos de dados, destaque, anotações, legenda, ordem e formatos numéricos. ' +
+  'Não há mapa geográfico. NUNCA invente um formato próprio ("chartRef", "data":{"labels":[...]}) nem aponte "ref" para um candidato que não ' +
+  'existe: o bloco é descartado e o JSON vaza como texto cru.\n' +
+  'HONESTIDADE: os pontos só podem ser dados REAIS já presentes nesta conversa (resultado de tool, anexo, números citados). NUNCA fabrique uma ' +
+  'série nem uma fonte. Sem os números de verdade, não desenhe: explique em uma frase e peça a fonte ou rode a tool que traz os dados.\n'
+
+// The full reference, loaded only on chart or data turns (detectCapabilities `chart`, or when the turn has candidates): when each type fits, every
+// format control, the storytelling method and worked examples. Advice, never enforced at runtime; map types join in C5.
+const CHART_SKILL =
+  '\n\nGuia de gráficos (referência completa; a política acima é o contrato, aqui está o ofício).\n' +
+  'Storytelling com dados — o método:\n' +
+  '- Uma pergunta, um gráfico. O título é a conclusão ("O Sul respondeu por 40% da receita"), não o assunto ("Receita por região"). Subtítulo para ' +
+  'o recorte; "source" só quando você conhece a fonte, nunca inventada.\n' +
+  '- Comece simples e só acrescente uma marca quando ela serve à resposta: destaque o que o texto discute (uma série ou até 3 pontos), no máximo ' +
+  'umas 3 anotações, e linha de referência só para meta ou média reais ("mean"/"median" o app calcula).\n' +
+  '- Escolha da forma: comparar categorias = "bar" (horizontal com rótulos longos, ordenada por valor, a menos que tenham ordem natural); tendência = ' +
+  '"line" ("area" para acumulado); composição de poucas partes = "pie"/"donut" (até ~5 fatias; senão "bar" ordenada ou "treemap"); composição ao ' +
+  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram", ' +
+  'comparar distribuições = "box"; matriz = "heatmap"; ponte entre dois totais = "waterfall"; etapas = "funnel"; antes/depois em muitas ' +
+  'categorias = "slope"; diferença entre dois valores por categoria = "dumbbell"; fluxo = "sankey"; um número que importa = "kpi"; realizado vs ' +
+  'meta = "bullet"; duas unidades = "combo" com y2.\n' +
+  '- Barras começam no zero; escala "log" só para faixas multiplicativas. Legenda direta (legend.position "direct") em vez de caixa de legenda ' +
+  'até 4 séries. Segundo eixo só para duas unidades que importam, com os dois eixos titulados.\n' +
+  'Controles do "format" (todos opcionais):\n' +
+  '- title, subtitle, source, caption; orientation "vertical"|"horizontal"; stack "none"|"stacked"|"percent"; curve "linear"|"step"; markers.\n' +
+  '- axes.{x,y,y2}: title, scale "linear"|"log", min, max, zero, ticks, format, reverse, hidden, grid. format de número: {style:"number"|"percent"|' +
+  '"currency"|"compact", currency:"BRL", decimals, unit}; percent usa frações (0.12 → 12%).\n' +
+  '- labels: {show:"none"|"all"|"last"|"ends"|"max"|"min"|"extremes"|"highlighted", format, position}. legend: {position:"auto"|"none"|"top"|"bottom"|' +
+  '"right"|"direct"}. sort: {by:"value"|"label"|"given", order:"asc"|"desc", series?}.\n' +
+  '- highlight: {series?:[nomes], points?:[{series?,label}], others:"muted"|"normal"}. series: [{name, mark:"bar"|"line"|"area", axis:"y"|"y2", ' +
+  'role:"actual"|"forecast"|"target"|"benchmark", dashed}]. annotations (≤ 8): {kind:"line",axis,value|"mean"|"median",label?,tone?}, ' +
+  '{kind:"band",axis,from,to,label?}, {kind:"note",at:{series?,label},text}. totals (waterfall: rótulos que são totais), bins (histogram, 5..40), ' +
+  'interaction.zoom "auto"|"on"|"off", color {scheme, bySign}. Nomes e rótulos em highlight/annotations/totals são EXATAMENTE os dos dados.\n' +
+  'Exemplos (só o "spec"):\n' +
+  '1. barras básicas ordenadas: {"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"Sudeste lidera a receita","orientation":"horizontal",' +
+  '"sort":{"by":"value","order":"desc"},"labels":{"show":"all"}}}\n' +
+  '2. linha com uma nota: {"type":"line","data":{"ref":"candidate_2"},"format":{"title":"Queda após a mudança de preço","annotations":[{"kind":"note",' +
+  '"at":{"label":"2024-03"},"text":"novo preço"}]}}\n' +
+  '3. um destaque: {"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"Só o Norte cresceu","highlight":{"points":[{"label":"Norte"}],' +
+  '"others":"muted"},"labels":{"show":"highlighted"}}}\n' +
+  '4. combo com y2: {"type":"combo","data":{"series":[{"name":"Receita","data":[…]},{"name":"Margem %","data":[…]}]},"format":{"series":[{"name":"Receita",' +
+  '"mark":"bar"},{"name":"Margem %","mark":"line","axis":"y2"}],"axes":{"y":{"title":"R$"},"y2":{"title":"%"}}}}\n' +
+  '5. cascata: {"type":"waterfall","data":{"series":[{"name":"Δ","data":[{"label":"Início","value":100},{"label":"Vendas","value":30},{"label":"Custos",' +
+  '"value":-20},{"label":"Fim","value":110}]}]},"format":{"totals":["Início","Fim"]}}\n' +
+  '6. KPI: {"type":"kpi","data":{"kpi":{"value":1250000,"label":"Receita","previous":1100000}},"format":{"numbers":{"style":"compact"}}}\n'
+
+/** CHART_SPEC=v1 restores the old policy text and stores v1 blocks (the client renders them forever); anything else is v2. Read per call. */
+export function chartSpecMode(): 'v1' | 'v2' {
+  return String(process.env.CHART_SPEC ?? '').trim().toLowerCase() === 'v1' ? 'v1' : 'v2'
+}
 
 const NO_CANDIDATES_INSTRUCTION =
   '\nNo momento não há dados tabulares pré-calculados disponíveis nesta mensagem (nenhuma ' +
@@ -1027,6 +1105,9 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
 // fallback when the classifier wasn't run or failed. Deterministic signals that
 // aren't narrative-ambiguous (deck-questions answer, .pptx attachment, image
 // attachment) are always honored on top of whichever source we use.
+// A chart word in pt, en or es: the guide is worth its tokens even when the data sits in an attachment the sentence does not name.
+const CHART_INTENT_RE =
+  /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {
   const text = String(userText || '')
   const cls = opts.classifier?.intents || null
@@ -1081,7 +1162,10 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
   const dataIntent = cls ? cls.data : hasDataIntent(text)
   const artifactOnly = (deck || spreadsheet || image || document) && !dataIntent
   const suppressDataTools = artifactOnly
-  return { deck, spreadsheet, pptxAdjust, image, document, suppressDataTools }
+  // The chart guide (CHART_SKILL) is for turns that are about a chart or about data: a chart word (always honored, whoever read the sentence), a
+  // data request, or a thread that already has a chart (a follow-up like "destaque o Sul" carries no chart word). A plain chat turn never loads it.
+  const chart = CHART_INTENT_RE.test(text) || !!dataIntent || historyHasBlock(history, ['chart'])
+  return { deck, spreadsheet, pptxAdjust, image, document, chart, suppressDataTools }
 }
 
 // The product's built-in capabilities, surfaced as read-only "system skills":
@@ -1090,8 +1174,8 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
 // router turns a capability on. These are NOT stored in the DB — their bodies
 // live in code (DECK_POLICY/SPREADSHEET_POLICY/CHART_POLICY above); this is
 // just their catalog metadata. The text here is pt-BR and is the FALLBACK: the
-// client localizes it from its catalogs by `name` (skills.system.<name>.*). `chart` is always-on (CHART_POLICY is always
-// injected), so it isn't badged per-turn — only deck/spreadsheet are gated.
+// client localizes it from its catalogs by `name` (skills.system.<name>.*). `chart` is not badged per-turn (CHART_POLICY, the
+// core, is always injected; the guide loads on the `chart` capability): it is not an artifact, only deck/spreadsheet and the like are badged.
 export const SYSTEM_SKILLS = [
   {
     name: 'deck-generation',
@@ -1111,9 +1195,9 @@ export const SYSTEM_SKILLS = [
     name: 'chart-generation',
     title: 'Gráficos e destaques',
     description:
-      'Insere gráficos e cartões de destaque na resposta a partir de dados reais da conversa.',
+      'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações) para contar a história dos dados reais da conversa.',
     cap: 'chart',
-    alwaysOn: true,
+    alwaysOn: true, // never badged: the capability gates the guide, not an artifact
   },
   {
     name: 'pptx-adjust',
@@ -1156,22 +1240,26 @@ export function activeSystemSkills(caps: Json) {
 export function buildBlocksInstruction(candidates: Json, template: Json, caps: Json, { hasWebSearch = false } = {}) {
   // default to all-on so any caller that doesn't pass caps keeps the original
   // (always-include-everything) behavior — the gating is strictly opt-in.
-  const c = caps || { deck: true, spreadsheet: true }
+  const c = caps || { deck: true, spreadsheet: true, chart: true }
+  const v1 = chartSpecMode() === 'v1'
 
   let out
   if (!candidates?.length) {
-    out = CHART_POLICY + NO_CANDIDATES_INSTRUCTION
+    out = (v1 ? CHART_POLICY_V1 : CHART_POLICY) + NO_CANDIDATES_INSTRUCTION
   } else {
     out =
-      CHART_POLICY +
+      (v1 ? CHART_POLICY_V1 : CHART_POLICY) +
       '\nVocê tem acesso a dados reais pré-calculados para visualização. Quando algum deles ' +
       'ilustrar bem um trecho da sua resposta, insira o bloco logo APÓS o parágrafo relacionado ' +
       '(não junte todos no final da mensagem — cada um deve ficar próximo do trecho que comenta), ' +
       'em sua própria linha, neste formato:\n' +
-      '```prism-block\n{"type":"chart","ref":"candidate_1","caption":"legenda curta"}\n```\n' +
+      (v1
+        ? '```prism-block\n{"type":"chart","ref":"candidate_1","caption":"legenda curta"}\n```\n'
+        : '```prism-block\n{"type":"chart","v":2,"spec":{"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"a conclusão em uma frase"}}}\n```\n') +
       'Se você tiver dados reais desta conversa que NÃO estão na lista de candidatos abaixo (ex.: ' +
-      'resultado de uma tool), use o modo de dados em linha descrito acima (chartType + series→data→' +
-      '{label,value}) — nunca invente um "ref" para um candidato inexistente.\n' +
+      'resultado de uma tool), use o modo de dados em linha descrito acima' +
+      (v1 ? ' (chartType + series→data→{label,value})' : '') +
+      ' — nunca invente um "ref" para um candidato inexistente.\n' +
       'Para destacar um achado importante (sem gráfico), use:\n' +
       '```prism-block\n{"type":"insight","title":"...","body":"..."}\n```\n' +
       'Regras: "ref" apenas com os IDs abaixo (nunca invente dados de gráfico); no máximo 12 blocos ' +
@@ -1181,6 +1269,9 @@ export function buildBlocksInstruction(candidates: Json, template: Json, caps: J
       '\n\nCandidatos disponíveis:\n' +
       candidatesText(candidates)
   }
+
+  // the full chart reference: only on a chart or data turn (the capability), or when the turn has chartable candidates; never under CHART_SPEC=v1
+  if (!v1 && (c.chart || candidates?.length)) out += CHART_SKILL
 
   // heavy, capability-specific policies — included only when the turn is
   // plausibly about that capability. Order preserved from the original
@@ -1246,8 +1337,9 @@ export function groundingDirective(hasWebSearch = false) {
   )
 }
 
+// Descriptors, not chart forms: what the data is (server/analysis.ts describeCandidates). The model reads them and picks the type.
 function candidatesText(candidates: Json) {
-  return candidates.map((c: Json) => `- ${c.id} (${c.chartType}): "${c.title}"`).join('\n')
+  return describeCandidates(candidates)
 }
 
 // Appended to a tool result's model-facing content (never the chip shown to
@@ -1297,28 +1389,6 @@ function normalizeChartSeries(raw: Json, container: Json) {
     return { name: typeof s?.name === 'string' ? s.name : `Série ${si + 1}`, data }
   })
 }
-
-// Validates an already-resolved chart series (either freshly baked from a
-// trusted candidate, or round-tripped through a Studio edit) for its kind —
-// same shapes as the candidates in server/analysis.js (shared/chartValue.ts).
-// Label/value kinds first get the drift normalization above; a scatter (x/y
-// points) and a histogram given raw `values` (binned server-side) skip it.
-function sanitizeChartSeries(kind: Json, raw: Json, container: Json) {
-  const rawValuesHistogram = kind === 'histogram' && Array.isArray(raw) && raw.some((s) => Array.isArray(s?.values) && !Array.isArray(s?.data))
-  const input = kind === 'scatter' || rawValuesHistogram ? raw : normalizeChartSeries(raw, container)
-  return sanitizeKindSeries(kind, input)
-}
-
-// Axis/dimension names a scatter or pivot/heatmap carries for its labels.
-const CHART_META_KEYS = ['xLabel', 'yLabel', 'rowLabel', 'colLabel', 'valueLabel']
-function chartMeta(src: Json) {
-  const out: Json = {}
-  for (const k of CHART_META_KEYS) if (typeof src?.[k] === 'string' && src[k].trim()) out[k] = src[k].trim().slice(0, 60)
-  return out
-}
-
-
-
 
 // --- element-canvas validation (freeform slides) -----------------------------
 
@@ -1772,42 +1842,8 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
     if (!ss) return null
     return { type: 'spreadsheet', ...ss }
   }
-  if (raw.type === 'chart') {
-    // Mode 1: a reference to a deterministic, pre-computed candidate (numbers
-    // already validated upstream in analysis.js). Preferred whenever one exists.
-    // `chartRef` is accepted as an alias — models drift to it and it should
-    // resolve, not silently drop.
-    const ref = typeof raw.ref === 'string' ? raw.ref : typeof raw.chartRef === 'string' ? raw.chartRef : undefined
-    const cand = ref ? byId.get(ref) : undefined
-    if (cand) {
-      return {
-        type: 'chart',
-        chartType: cand.chartType,
-        title: cand.title,
-        series: cand.series,
-        ...chartMeta(cand),
-        caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
-      }
-    }
-    // Mode 2: inline series the model supplies itself — the only path when the
-    // data came from a tool (Genie One, Python) or figures already in the
-    // conversation, for which no candidate_N exists. Without this, a model
-    // asked to plot real tool data had no valid block to emit and would leak an
-    // invented JSON shape as a raw code block (the exact bug this fixes). Data
-    // honesty is a prompt rule (CHART_POLICY); here we only validate the shape.
-    const series = isChartKind(raw.chartType) ? sanitizeChartSeries(raw.chartType, raw.series, raw) : null
-    if (series) {
-      return {
-        type: 'chart',
-        chartType: raw.chartType,
-        title: typeof raw.title === 'string' ? raw.title.slice(0, 120) : undefined,
-        series,
-        ...chartMeta(raw),
-        caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
-      }
-    }
-    return null
-  }
+  // a chart fence is resolved by resolveChartBlock (server/chartBlock.ts), in extractPrismBlocks: it needs the whole answer (the dedupe)
+  if (raw.type === 'chart') return null
   if (raw.type === 'insight') {
     if (!raw.title || !raw.body) return null
     return {
@@ -1861,6 +1897,13 @@ export function extractPrismBlocks(
   }
   const blocks = []
   let droppedBlocks = 0
+  // charts: the same chart again (type + data; the format does not count) is dropped; the same data in another type is kept and counted
+  const chartReport: ChartReport[] = []
+  const seenCharts = new Set<string>()
+  const seenChartData = new Set<string>()
+  let droppedDuplicateCharts = 0
+  let chartSameDataForms = 0
+  const v1 = chartSpecMode() === 'v1'
 
   // Walk the text, replacing each prism-block fence with a {{block:N}} marker.
   // For each opener we scan the JSON by brace balance (``` -agnostic), then skip
@@ -1900,8 +1943,14 @@ export function extractPrismBlocks(
     } catch {
       continue // malformed JSON — degrade to plain text, no block
     }
-    const resolved = resolveOne(parsed, byId, template, imageById, uncState)
+    const chart = parsed?.type === 'chart' ? resolveChartBlock(parsed, byId, normalizeChartSeries, { v1 }) : null
+    const resolved = parsed?.type === 'chart' ? (chart?.block ?? null) : resolveOne(parsed, byId, template, imageById, uncState)
+    if (chart) chartReport.push(chart.report)
     if (!resolved) continue
+    if (chart && seenCharts.has(chart.sig)) {
+      droppedDuplicateCharts++
+      continue
+    }
     // a deck / spreadsheet / document that names `of` revises THAT artifact (same id, vN+1: design-versioning.md §4.1); anything else is a new artifact.
     // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
     const of = ofOf(resolved, parsed)
@@ -1919,6 +1968,11 @@ export function extractPrismBlocks(
       droppedBlocks++
       continue
     }
+    if (chart) {
+      if (chart.dataSig && seenChartData.has(chart.dataSig)) chartSameDataForms++
+      seenCharts.add(chart.sig)
+      if (chart.dataSig) seenChartData.add(chart.dataSig)
+    }
     blocks.push(resolved)
     out += `\n\n{{block:${blocks.length - 1}}}\n\n`
   }
@@ -1926,7 +1980,21 @@ export function extractPrismBlocks(
 
   const content = out.replace(/\n{3,}/g, '\n\n').trim()
 
-  return { content, blocks, droppedBlocks }
+  logChartReport(chartReport, droppedDuplicateCharts, chartSameDataForms)
+  return { content, blocks, droppedBlocks, droppedDuplicateCharts, chartSameDataForms, chartReport }
+}
+
+// Observability (design-charts §R.5): one line per chart, and the dedupe counters. Codes, names from closed lists and numbers only: no label, no value.
+function logChartReport(reports: ChartReport[], duplicates: number, sameData: number) {
+  try {
+    for (const r of reports) {
+      logger.info(`chart_spec type=${r.type} mode=${r.mode} fatal=${r.fatal} issues=${r.issues.map((i) => i.code).join(',') || 'none'} features=${r.features.join(',') || 'none'}`)
+    }
+    if (duplicates) logger.info(`chart_duplicate_dropped count=${duplicates}`)
+    if (sameData) logger.info(`chart_same_data_forms count=${sameData}`)
+  } catch {
+    // never let telemetry fail the turn
+  }
 }
 
 // Strips placeholders from a stored assistant message before it's replayed

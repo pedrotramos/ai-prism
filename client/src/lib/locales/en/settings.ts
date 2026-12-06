@@ -82,7 +82,7 @@ export default {
   'skills.system.spreadsheet-generation.title': 'Spreadsheet generation',
   'skills.system.spreadsheet-generation.description': 'Builds spreadsheets (.xlsx) with sheets, tables, formulas and charts from a request or from data in the conversation.',
   'skills.system.chart-generation.title': 'Charts and highlights',
-  'skills.system.chart-generation.description': 'Adds charts and highlight cards to the reply from real data in the conversation.',
+  'skills.system.chart-generation.description': 'Picks the chart that best answers the question and tunes it (axes, labels, highlights, annotations) to tell the story of the real data in the conversation.',
   'skills.system.pptx-adjust.title': 'Presentation adjustment',
   'skills.system.pptx-adjust.description': 'Restructures an attached .pptx in the selected design system, keeping the content and the intent of each slide.',
   'skills.system.image-generation.title': 'Image generation',
