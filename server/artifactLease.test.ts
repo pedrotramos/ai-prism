@@ -12,7 +12,7 @@
 // Scratch database migrated as the owner, db.ts connected as the app role (scripts/ci/pg-roles.sql). No Postgres with pgvector → skipped.
 //
 //   node --test server/artifactLease.test.ts
-import test, { after } from 'node:test'
+import test, { after, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -377,19 +377,42 @@ test('the V1 opt-out is gone from server/: no non-migration source file, test in
 })
 
 test('keepLease renews the lease on its interval and stops (a stopped keeper never renews again)', { skip: SKIP }, async () => {
+  // Deterministic: the interval is a mocked clock (tick() fires exactly one renewal) and every renewal is counted and awaited, so no
+  // wall-clock sleep races a slow CI box (the old 400 ms sleep missed the first DB round trip under load, and a renewal still in
+  // flight at stop() could land after the test reset the claim).
   const id = await seed('deck')
   const got = await lease.claimArtifact(A, 'tok', 'deck', id, { phase: 'generating', seconds: 3 })
   assert.ok(got && 'lease' in got)
   const until = async () => new Date((await row('deck', id)).tweak_claim_until).getTime()
   const t0 = await until()
-  const stop = lease.keepLease(got.lease, { everyMs: 50, seconds: 120 })
-  await new Promise((r) => setTimeout(r, 400))
-  assert.ok((await until()) > t0 + 60_000, 'renewed to a fresh 120 s')
-  stop()
-  await q(`UPDATE chat_decks SET tweak_claim_until = now() + interval '5 seconds' WHERE id = $1`, [id])
-  const t1 = await until()
-  await new Promise((r) => setTimeout(r, 300))
-  assert.equal(await until(), t1, 'stopped: no more renewals')
+  let started = 0
+  const inflight = new Set<Promise<boolean>>()
+  const renew = (l: Parameters<typeof lease.renewArtifactLease>[0]) => {
+    started++
+    const p = lease.renewArtifactLease(l, 120)
+    inflight.add(p)
+    p.finally(() => inflight.delete(p)).catch(() => {})
+    return p
+  }
+  const settle = async () => { while (inflight.size) await Promise.allSettled([...inflight]) }
+  mock.timers.enable({ apis: ['setInterval'] })
+  try {
+    const stop = lease.keepLease(got.lease, { everyMs: 50, seconds: 120, renew })
+    assert.equal(started, 0, 'nothing renews before the first tick')
+    mock.timers.tick(50)
+    assert.equal(started, 1, 'one tick, one renewal')
+    await settle()
+    assert.ok((await until()) > t0 + 60_000, 'renewed to a fresh 120 s')
+    stop()
+    await q(`UPDATE chat_decks SET tweak_claim_until = now() + interval '5 seconds' WHERE id = $1`, [id])
+    const t1 = await until()
+    mock.timers.tick(50 * 10)
+    await settle()
+    assert.equal(started, 1, 'stopped: ten more ticks started no renewal')
+    assert.equal(await until(), t1, 'stopped: no more renewals')
+  } finally {
+    mock.timers.reset()
+  }
   await lease.releaseArtifact(got.lease)
 })
 
@@ -403,9 +426,19 @@ test('R8: keepLease stops ONLY when a renewal answers a definitive false (lost);
     if (o === 'throw') throw new Error('terminating connection due to administrator command')
     return o as boolean
   }
-  const stop = lease.keepLease(held, { everyMs: 30, renew, onError: (e: unknown) => errors.push(e) })
-  await new Promise((r) => setTimeout(r, 500))
-  stop()
+  mock.timers.enable({ apis: ['setInterval'] })
+  let stop: () => void
+  try {
+    stop = lease.keepLease(held, { everyMs: 30, renew, onError: (e: unknown) => errors.push(e) })
+    // one tick at a time, its (instant, in-memory) renewal flushed before the next: a count, not a wall-clock wait
+    for (let i = 0; i < 8; i++) {
+      mock.timers.tick(30)
+      await new Promise((r) => setImmediate(r))
+    }
+    stop()
+  } finally {
+    mock.timers.reset()
+  }
   assert.equal(calls, 4, 'two throws and a success were retried; the false stopped it for good (the fifth outcome was never asked)')
   assert.equal(errors.length, 2, 'every thrown renewal is reported, none is swallowed in silence')
 })
