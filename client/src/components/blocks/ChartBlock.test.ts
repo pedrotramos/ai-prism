@@ -66,9 +66,13 @@ test('a series without data is a chart that cannot be drawn: the table and a qui
   assert.match(html, /could not be drawn|couldn.t be drawn|cannot be drawn/i)
 })
 
-test('a map type waits for its own renderer: it shows the data as a table', () => {
-  const spec = { v: 2, type: 'choropleth', data: { geo: [['SP', 1]] }, format: { title: 'Map' } }
-  assert.match(render({ type: 'chart', v: 2, spec }), /could not be drawn|couldn.t be drawn|cannot be drawn/i)
+test('a map type is drawn by the map block: the frame, the text alternative and a skeleton until the geometry arrives', () => {
+  const spec = { v: 2, type: 'choropleth', data: { geo: [['SP', 1], ['RJ', 2]] }, format: { title: 'Map' } }
+  const html = render({ type: 'chart', v: 2, spec })
+  assert.match(html, /data-chart-type="choropleth"/)
+  assert.match(html, /role="img"[^>]*aria-label="Map chart: Map\./)
+  assert.doesNotMatch(html, /could not be drawn/i)
+  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>(?:<[^>]+>)*([^<]+)/g)].map((m: RegExpMatchArray) => m[1]), ['Chart', 'Table'])
 })
 
 test('the type alternates are gone: only the chart and its table are offered', () => {
