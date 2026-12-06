@@ -441,7 +441,22 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                   reply (server crashed / token expired mid-generation). There's
                   no assistant bubble to regenerate, so offer to produce the
                   missing answer instead of leaving the user stuck. */}
-              {!streaming && last?.role === 'user' && (
+              {/* the run was cut off by the server (restart, crash): what was written is kept, and Continue picks the turn up from there */}
+              {!streaming && turn.interrupted && (
+                <div data-turn-interrupted className="flex flex-col items-center gap-2 py-2 text-center animate-fade-in">
+                  <p className="text-body text-[var(--muted)]">{t('turn.interrupted')}</p>
+                  {last?.role === 'user' && (
+                    <button
+                      type="button"
+                      onClick={turn.continueMessage}
+                      className="inline-flex items-center gap-2 min-h-11 px-4 rounded-control bg-action text-on-action text-body font-semibold hover:brightness-110 transition duration-fast"
+                    >
+                      <Icon.Play size={15} /> {t('message.continue')}
+                    </button>
+                  )}
+                </div>
+              )}
+              {!streaming && !turn.interrupted && last?.role === 'user' && (
                 <div className="flex flex-col items-center gap-2 py-2 text-center animate-fade-in">
                   <p className="text-body text-[var(--muted)]">{t('chat.unanswered')}</p>
                   <button
