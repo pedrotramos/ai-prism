@@ -377,12 +377,12 @@ test('a flush that fails because the token expired logs the code token_expired (
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
   try {
     const store = memStore()
-    const realAppend = store.appendTurnEvents
+    const realAppend = store.appendTurnEvents.bind(store) as (...a: Loose[]) => Promise<Loose>
     let fail = true
-    store.appendTurnEvents = async (...a: Parameters<typeof realAppend>) => {
+    store.appendTurnEvents = (async (...a: Loose[]) => {
       if (fail) throw Object.assign(new Error('invalid access token: expired'), { code: '28P01' })
       return realAppend(...a)
-    }
+    }) as Loose
     const warned: Array<[string, Loose]> = []
     const runner = createTurnRunner({ store, instanceId: 'i1', log: { ...quiet, warn: (m: string, f: Loose) => warned.push([m, f]) } })
     const real = new FakeRes()

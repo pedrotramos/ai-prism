@@ -27,6 +27,8 @@ import registerImageRoutes from './routes/images.js'
 import registerSpreadsheetRoutes from './routes/spreadsheets.js'
 import registerDocumentRoutes from './routes/documents.js'
 import registerTurnRoutes from './turn.ts'
+import registerTurnRunRoutes from './routes/turns.ts'
+import { drainTurns } from './turnRunner.ts'
 import registerMessageRoutes from './routes/messages.js'
 import registerStaticRoutes from './routes/static.js'
 import registerHealthRoutes from './routes/health.js'
@@ -47,7 +49,6 @@ import registerArtifactRoutes from './routes/artifacts.ts'
 import registerArtifactVersionRoutes from './routes/artifactVersions.ts'
 import registerAdminShareRoutes from './routes/adminShares.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
-import { startRetentionScheduler } from './retention.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
@@ -95,6 +96,7 @@ const routes = [
   registerSpreadsheetRoutes,
   registerDocumentRoutes,
   registerTurnRoutes,
+  registerTurnRunRoutes,
   registerMessageRoutes,
   registerHealthRoutes,
   registerCostRoutes,
@@ -124,13 +126,22 @@ registerStaticRoutes(app, DIST)
 // last: anything no route caught answers a generic JSON error (detail in the log)
 app.use(finalErrorHandler())
 
-// the daily retention sweep (server/retention.js; RETENTION_SWEEP=off disables
-// it). Not under node --test: suites that import the app drive the sweep directly.
-if (!process.env.NODE_TEST_CONTEXT) startRetentionScheduler()
+// No retention timer (D52): the retention, ephemeral, share and turn sweeps run lazily, started by the first authenticated request after an hour
+// (server/maintenance.ts, touched by the auth middleware; RETENTION_SWEEP=off disables them), so an idle app never wakes its database.
 // scheduled agents (server/scheduler/index.ts; off unless AGENTS_ENABLED=1, which also needs the admin's setting).
 // No stop() on SIGTERM: this boot has no shutdown hook; a run cut off by a redeploy is failed as lease_expired by the
 // next tick of any instance and never re-run (ADR-0018).
 if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
+
+// SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
+// (server/turnRunner.ts drain). Under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, so the drain is best-effort inside its
+// shutdown budget; on the plain boot Node would not exit once a listener exists, so this one exits when the drain is done.
+if (!process.env.NODE_TEST_CONTEXT) {
+  process.once('SIGTERM', () => {
+    const drained = drainTurns(8000).catch(() => {})
+    if (process.env.APPKIT_BOOT !== '1') drained.finally(() => process.exit(0))
+  })
+}
 
 // APPKIT_BOOT=1: server/appkit.js (AppKit `createApp`) mounts this app inside
 // AppKit's server plugin instead of listening here. Default boot path unchanged.

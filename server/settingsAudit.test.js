@@ -399,32 +399,7 @@ test('turnLock.heldKeys lists the live holds only (the sweep spares those sessio
   assert.deepEqual(lock.heldKeys(), [], 'a stale hold is not live')
 })
 
-test('the sweep scheduler: off with RETENTION_SWEEP=off; otherwise an unref timer that runs the sweep', async () => {
-  assert.equal(retention.startRetentionScheduler({ env: { RETENTION_SWEEP: 'off' } }), null)
-  let runs = 0
-  const timers = []
-  const stop = retention.startRetentionScheduler({
-    env: {},
-    run: async () => {
-      runs++
-      return { status: 'done' }
-    },
-    setTimer: (fn, ms) => {
-      const h = { fn, ms, unref() { h.unrefed = true } }
-      timers.push(h)
-      return h
-    },
-    clearTimer: () => {},
-    log: quiet,
-  })
-  assert.equal(typeof stop, 'function')
-  assert.equal(timers.length, 1)
-  assert.equal(timers[0].unrefed, true, 'never holds the process open')
-  await timers[0].fn()
-  assert.equal(runs, 1)
-  assert.equal(timers.length, 2, 'reschedules itself')
-  stop()
-})
+// the hourly timer is gone (D52, runner-t2): the lazy trigger is tested in server/maintenance.test.ts and server/maintenance.pg.test.ts
 
 // ---- database: migration 0007 -------------------------------------------------
 

@@ -143,7 +143,7 @@ async function run(sessionId: string, status: string, o: { lease?: string; finis
   return r
 }
 const status = async (id: string) => (await q(`SELECT status, error_code, finished_at FROM turn_runs WHERE id = $1`, [id]))[0]
-const eventCount = async (id: string) => (await q(`SELECT count(*)::int AS n FROM turn_events WHERE run_id = $1`, [id]))[0].n
+const eventCount = async (id: string) => (await q(`SELECT coalesce(sum(jsonb_array_length(events)), 0)::int AS n FROM turn_events WHERE run_id = $1`, [id]))[0].n
 
 test('runTurnSweep: an expired running run becomes interrupted (every owner), a live one is never touched', { skip: SKIP }, async () => {
   const sa = await session(A)
@@ -269,4 +269,23 @@ test('a lazy cleanup is safe: an EXPIRED share is already unreadable at read tim
   assert.equal((await q(`SELECT count(*)::int AS n FROM shares WHERE token = $1`, [token]))[0].n, 1, 'the row is there: nothing swept it')
   assert.equal(await shares.readShare(A, 'tok', token), null, 'expired: unreadable now, however late the sweep is')
   assert.ok(await shares.readShare(A, 'tok', 'y'.repeat(22)), 'the control: a live share reads')
+})
+
+test('0040: up twice changes nothing; down removes the five aitr_maint_* policies and restores the retention-only stamp policies; up again recreates them', { skip: SKIP }, async () => {
+  const sql = (n: string) => fs.readFileSync(path.join(MIGRATIONS, n), 'utf8')
+  const shape = async () =>
+    (await q(`SELECT polrelid::regclass::text AS t, polname, pg_get_expr(polqual, polrelid) AS u, pg_get_expr(polwithcheck, polrelid) AS w FROM pg_policy
+               WHERE polname LIKE 'aitr\\_maint\\_%' OR polname LIKE 'aipr\\_maint\\_stamp\\_%' ORDER BY polrelid::regclass::text, polname`))
+  const first = await shape()
+  assert.equal(first.filter((r) => r.polname.startsWith('aitr_maint_')).length, 5)
+  assert.ok(first.filter((r) => r.polname.startsWith('aipr_maint_stamp_')).every((r) => /maintenance_last_sweep_at/.test(`${r.u} ${r.w}`)))
+  await raw.query(sql('0040_turn_runs_maintenance.up.sql'))
+  assert.deepEqual(await shape(), first)
+  await raw.query(sql('0040_turn_runs_maintenance.down.sql'))
+  const down = await shape()
+  assert.equal(down.filter((r) => r.polname.startsWith('aitr_maint_')).length, 0)
+  assert.ok(down.filter((r) => r.polname.startsWith('aipr_maint_stamp_')).every((r) => !/maintenance_last_sweep_at/.test(`${r.u} ${r.w}`)))
+  await raw.query(sql('0040_turn_runs_maintenance.down.sql')) // idempotent
+  await raw.query(sql('0040_turn_runs_maintenance.up.sql'))
+  assert.deepEqual(await shape(), first)
 })

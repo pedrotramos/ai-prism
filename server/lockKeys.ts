@@ -21,6 +21,10 @@ export const EPHEMERAL_LOCK_KEY = 0x41505233
 export const AGENT_SCHEDULER_LOCK_KEY = 0x41505234
 /** The ended-share sweep, transaction level (server/retention.ts). "APR5"; it used to share APR4 with the scheduler. */
 export const SHARE_SWEEP_LOCK_KEY = 0x41505235
+/** The lazy maintenance claim: the hourly stamp is read and moved under it, so N replicas start one round (server/maintenance.ts). "APR6". */
+export const MAINTENANCE_LOCK_KEY = 0x41505236
+/** The turn-run sweep: recovers expired runs, deletes ended runs' events after 1 h and the runs after 30 days (server/retention.ts). "APR7". */
+export const TURN_SWEEP_LOCK_KEY = 0x41505237
 /** The deploy's first-admin audit seed, transaction level (server/audit.ts recordBootstrapAdminSeeds). 'AIPR' + W2-17. */
 export const BOOTSTRAP_AUDIT_LOCK_KEY = 0x41495052_0817
 
@@ -31,6 +35,8 @@ export const LOCK_KEYS = {
   EPHEMERAL_LOCK_KEY,
   AGENT_SCHEDULER_LOCK_KEY,
   SHARE_SWEEP_LOCK_KEY,
+  MAINTENANCE_LOCK_KEY,
+  TURN_SWEEP_LOCK_KEY,
   BOOTSTRAP_AUDIT_LOCK_KEY,
 } as const
 

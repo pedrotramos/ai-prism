@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=a5bbdafc7b10ad25c7e69d82fb4ad3188c2944be status=current -->
+<!-- i18n: source=docs/operations.md source-hash=e7173b4550ee046d023fe571df1f1f4ef28c016a status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -744,8 +744,12 @@ Admins definem duas configurações da organização com `PUT /api/admin/setting
   sistema. Um valor vazio remove a mensagem. As outras instâncias do app veem a mudança em
   até um minuto.
 
-**A varredura** (`server/retention.ts`) verifica a cada hora, começando 5 minutos depois do
-boot, e roda no máximo uma vez por dia somando todas as instâncias. Ela roda dentro de um
+**A varredura** (`server/retention.ts`) não tem timer, então um app ocioso nunca acorda o banco:
+a primeira requisição autenticada depois de uma hora inicia a rodada de manutenção em segundo
+plano (`server/maintenance.ts`; as varreduras de retenção, de chats temporários, de
+compartilhamentos e de turnos), nunca no caminho dessa requisição, e um carimbo gravado mais um
+advisory lock fazem N instâncias iniciarem uma só rodada. A varredura de retenção em si roda no
+máximo uma vez por dia somando todas as instâncias. `RETENTION_SWEEP=off` desliga a rodada. Ela roda dentro de um
 `pg_try_advisory_xact_lock`: se uma segunda instância tentar enquanto uma roda, ela pula e
 registra `retention sweep: skipped (locked)`. Cada execução registra uma linha com as
 contagens, por exemplo `retention sweep: done sessions=12 users=3 images=4 files_deleted=4
