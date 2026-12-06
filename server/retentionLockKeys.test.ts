@@ -87,31 +87,43 @@ test('hash-derived locks: documented names, distinct namespaces, same strings as
 
 type Src = { where: string; text: string }
 
-// Whole-line comments (a line that starts with a double slash, or a block comment that opens a line) are not code. A trailing comment is still scanned.
-function code(text: string): string {
-  let inBlock = false
-  return text
-    .split('\n')
-    .map((line) => {
-      const t = line.trim()
-      if (inBlock) {
-        if (t.includes('*/')) inBlock = false
-        return ''
-      }
-      if (t.startsWith('//')) return ''
-      if (t.startsWith('/*')) {
-        if (!t.includes('*/')) inBlock = true
-        return ''
-      }
-      return line
-    })
-    .join('\n')
+// Comments are not code: every comment is blanked (newlines kept, so offsets and lines hold), and the code before and
+// after it on the same line is still scanned. A small scanner, not a regex: a comment opener inside a string
+// ('a/*b', "x--y") is not a comment. Strings are kept as they are, since the SQL of a lock call lives in one.
+// `sql` files use `--` line comments; the rest use `//`. ' and " end at a newline; a backtick string may span lines.
+function code(text: string, sql = false): string {
+  let out = ''
+  let i = 0
+  let quote = ''
+  while (i < text.length) {
+    const ch = text[i]!
+    const two = text.slice(i, i + 2)
+    if (quote) {
+      out += ch
+      if (ch === '\\' && !sql && i + 1 < text.length) out += text[++i]!
+      else if (ch === quote) quote = ''
+      else if (ch === '\n' && quote !== '`') quote = ''
+      i++
+    } else if (two === '/*') {
+      const end = text.indexOf('*/', i + 2)
+      const stop = end < 0 ? text.length : end + 2
+      out += text.slice(i, stop).replace(/[^\n]/g, ' ')
+      i = stop
+    } else if (two === (sql ? '--' : '//')) {
+      while (i < text.length && text[i] !== '\n') (out += ' '), i++
+    } else {
+      if (ch === "'" || ch === '"' || (ch === '`' && !sql)) quote = ch
+      out += ch
+      i++
+    }
+  }
+  return out
 }
 
-const ANY_LOCK_CALL = /pg_(?:try_)?advisory_(?:xact_)?(?:un)?lock\w*/g
+const ANY_LOCK_CALL = /pg_(?:try_)?advisory_(?:xact_)?(?:un)?lock\w*/gi
 // the one allowed shape: the call takes $1 (or the hash of $1), and the query's parameter is `[IDENT]` / `[IDENT(...)]`
 const ALLOWED_CALL =
-  /pg_(?:try_)?advisory_(?:xact_)?(?:un)?lock\(\s*(?:\$1|hashtextextended\(\s*\$1\s*,\s*0\s*\))\s*\)[^`'"]*[`'"]\s*,\s*\[\s*([A-Za-z_$][\w$]*)\s*(?:\([^\]]*\))?\s*\]/g
+  /pg_(?:try_)?advisory_(?:xact_)?(?:un)?lock\(\s*(?:\$1|hashtextextended\(\s*\$1\s*,\s*0\s*\))\s*\)[^`'"]*[`'"]\s*,\s*\[\s*([A-Za-z_$][\w$]*)\s*(?:\([^\]]*\))?\s*\]/gi
 const LOCKKEYS_IMPORT = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"](?:\.\.?\/)+(?:[\w.-]+\/)*lockKeys(?:\.ts|\.js)?['"]/g
 
 function importedFromLockKeys(text: string): Set<string> {
@@ -129,7 +141,7 @@ function lockCallViolations(files: Src[]): string[] {
   const out: string[] = []
   for (const f of files) {
     if (path.basename(f.where) === 'lockKeys.ts') continue
-    const text = code(f.text)
+    const text = code(f.text, f.where.endsWith('.sql'))
     const imported = importedFromLockKeys(text)
     const ok = new Set<number>()
     for (const m of text.matchAll(ALLOWED_CALL)) if (imported.has(m[1]!)) ok.add(m.index!)
@@ -146,7 +158,7 @@ function sourceFiles(dir: string): Src[] {
     if (e.name === 'node_modules') continue
     const p = path.join(dir, e.name)
     if (e.isDirectory()) out.push(...sourceFiles(p))
-    else if (/\.(ts|js|mjs|mts)$/.test(e.name) && !/\.test\./.test(e.name)) {
+    else if (/\.(ts|js|mjs|mts|cjs|sql)$/.test(e.name) && !/\.test\./.test(e.name)) {
       out.push({ where: path.relative(SERVER, p), text: fs.readFileSync(p, 'utf8') })
     }
   }
@@ -155,7 +167,7 @@ function sourceFiles(dir: string): Src[] {
 
 test('no file in server/ takes an advisory lock with a key that is not imported from lockKeys.ts', () => {
   const files = sourceFiles(SERVER)
-  const callers = files.filter((f) => [...code(f.text).matchAll(ANY_LOCK_CALL)].length > 0)
+  const callers = files.filter((f) => [...code(f.text, f.where.endsWith('.sql')).matchAll(ANY_LOCK_CALL)].length > 0)
   assert.ok(callers.length >= 4, `the guard saw only ${callers.length} files that take a lock; the pattern drifted`)
   assert.deepEqual(lockCallViolations(files), [])
 })
@@ -214,4 +226,10 @@ test('the guard fails a literal, a local const, arithmetic, an interpolation, a 
   assert.equal(bad(q('OK_LOCK_KEY'), "import { OK_LOCK_KEY } from './other.ts'\n").length, 1) // imported from elsewhere
   assert.equal(bad("await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['agents:' + email])").length, 1) // hash of a local string
   assert.equal(bad("await c.query('SELECT pg_advisory_xact_lock_shared($1)', [OK_LOCK_KEY])").length, 1) // variants are not allowed shapes
+})
+
+test('the comment scanner: a comment opener inside a string is not a comment; sql uses -- comments', () => {
+  assert.equal(bad("const g = 'a/*b'; await c.query('SELECT pg_advisory_xact_lock(1)') /* x */").length, 1)
+  assert.equal(lockCallViolations([{ where: 'm.sql', text: '-- pg_advisory_lock(1) in a comment\nSELECT 1;\n' }]).length, 0)
+  assert.equal(lockCallViolations([{ where: 'm.sql', text: 'SELECT 1; -- ok\nSELECT pg_advisory_lock(1);\n' }]).length, 1)
 })
