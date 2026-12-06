@@ -12,9 +12,10 @@ import type { GridSettings } from './deck/SlideDesignPanel.tsx'
 import HtmlEditToolbar from './deck/HtmlEditToolbar.tsx'
 import HtmlEditContextMenu from './deck/HtmlEditContextMenu.tsx'
 import { extractOpsFromSlides } from '../lib/domToSlideOps.ts'
+import { makeDeckChartResolver } from '../lib/deckCharts.ts'
 import { buildDeckAssetMap } from '../lib/deckAssets.ts'
 import { getJSON } from '../api.ts'
-import { useT } from '../lib/i18n.tsx'
+import { useT, useI18n } from '../lib/i18n.tsx'
 import { notifyUsageChanged } from './CostMeter.tsx'
 import { usePromptImages } from '../hooks/usePromptImages.ts'
 import { tweakImagePayload } from '../lib/promptImages.ts'
@@ -413,6 +414,7 @@ interface DeckStudioProps {
 
 export default function DeckStudio({ notify, open, deckId, streamingDeck, onClose, pushToast, focus = false, onToggleFocus, onEditModeChange, onDeckSession, onShare, sharePending = false, closeHandleRef, models, model }: DeckStudioProps) {
   const t = useT() as TFn
+  const i18n = useI18n() // the language of the chart text the export draws
   // the head deck: what the studio edits and saves. The deck on screen (`deck`, below) is this, or an older version opened read-only (versioning-v4)
   const [headDeck, setDeck] = useState<Deck | null>(null)
   const [template, setTemplate] = useState<DsTemplate | null>(null)
@@ -1289,10 +1291,13 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       // Render every slide full-size off-screen, extract paint-ops off the DOM,
       // and POST them; the server assembles the .pptx with pptxgenjs.
       const slidesHtml = (deck!.slides || []).map((s) => (typeof s === 'string' ? s : s?.html)) as string[] // a slide without html is passed through as before
+      // the chart figures are drawn with the template's theme before the frame is measured: the export carries the same chart the preview shows
+      const chartResolver = await makeDeckChartResolver(template, t, i18n.locale)
       const buildOps = () =>
         extractOpsFromSlides(slidesHtml, () => buildDeckTokenStyle(template), {
           fontMode,
           assetMap: buildDeckAssetMap(template),
+          chartResolver,
         })
       if (viewedVersion) {
         // an older version: the ops come off ITS slides (`deck` is the version on screen), and go to the version's own route
