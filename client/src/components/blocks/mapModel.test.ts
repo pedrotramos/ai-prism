@@ -87,3 +87,15 @@ test('light and dark are separate palettes: every colour is resolved, and dark f
   assert.ok(contrastRatio(dark.seqHigh, '#14161a') >= 3)
   assert.ok(contrastRatio(dark.seqLow, dark.seqHigh) >= 1.5)
 })
+
+test('no-data and the lowest class have 3:1 contrast in the light palette', () => {
+  const light = mapPalette(DEFAULT_CHART_THEME, false)
+  const ratio = contrastRatio(light.noData, light.seqLow)
+  assert.ok(ratio >= 3, `no-data vs low class must be at least 3:1, got ${ratio.toFixed(2)}:1`)
+})
+
+test('no-data and the lowest class have 3:1 contrast in the dark palette', () => {
+  const dark = mapPalette({ ...DEFAULT_CHART_THEME, surface: '#14161a', text: '#e8eaee', seqLow: '#262a31', grid: '#2b3038', axis: '#434a55' }, true)
+  const ratio = contrastRatio(dark.noData, dark.seqLow)
+  assert.ok(ratio >= 3, `no-data vs low class must be at least 3:1, got ${ratio.toFixed(2)}:1`)
+})

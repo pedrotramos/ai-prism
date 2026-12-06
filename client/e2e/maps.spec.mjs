@@ -41,6 +41,7 @@ const WORLD_POINTS = { v: 2, type: 'pointmap', data: { geo: [[-23.55, -46.63, 12
 
 async function openBlocks(browser, variant, blocks, extra = {}) {
   const ctx = await newVariantContext(browser, variant)
+  if (extra.init) await ctx.addInitScript(extra.init)
   const page = await ctx.newPage()
   const errors = []
   const requests = []
@@ -140,6 +141,14 @@ test('the table view is the keyboard path: the regions as rows; PNG export downl
   await expect(b.getByRole('columnheader', { name: /region/i })).toBeVisible()
   await expect(b.getByRole('cell', { name: 'AM', exact: true })).toBeVisible()
   await expect(b.locator(SURFACE)).toHaveCount(0)
+  await ctx.close()
+})
+
+test('a choropleth still uses MapBlock when the legacy chart engine is selected', async ({ browser }) => {
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(BR_UF)], {
+    init: () => localStorage.setItem('prism.chartEngine', 'legacy'),
+  })
+  await expect(block(page, BR_UF.format.title).locator(SURFACE)).toBeVisible({ timeout: 3_000 })
   await ctx.close()
 })
 
