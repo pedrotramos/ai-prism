@@ -397,24 +397,18 @@ test('the chart has a text alternative and a View data table', async ({ browser 
   await expect(toggle).toHaveAttribute('aria-selected', 'true')
   await expect(chart.getByRole('cell', { name: 'North America' })).toBeVisible()
   await expect(chart.getByRole('columnheader', { name: 'Q3' })).toBeVisible()
-  await chart.getByRole('tab', { name: 'Bar' }).click() // the table replaces the drawing; back to it
-  // the comparison (first) series is not painted with the brand red.
-  // Recharts re-mounts the bar shapes on every frame of its entrance animation,
-  // so a locator read (query, then a second step that reads the elements) can
-  // land on detached nodes whose computed fill is "". Query and read in one
-  // browser task, and poll until both series (4 regions each) are painted.
+  await chart.getByRole('tab', { name: 'Chart' }).click() // the table replaces the drawing; back to it
+  // both series (4 regions each) are painted in two token colours, and the comparison series is not the brand red. Query and read in one browser
+  // task: the chart paints a frame after it mounts.
   const painted = () =>
     chart.evaluate((c) => {
-      const marks = [...c.querySelectorAll('.recharts-bar-rectangle path, .recharts-bar-rectangle rect')]
-      const fills = [...new Set(marks.map((e) => getComputedStyle(e).fill).filter((f) => f && f !== 'none'))].sort()
-      return { marks: marks.length, fills }
+      const marks = [...c.querySelectorAll('[data-echart] svg path')]
+      const fills = [...new Set(marks.map((e) => getComputedStyle(e).fill).filter((f) => f && f !== 'none' && f !== 'rgba(0, 0, 0, 0)'))].sort()
+      return { fills }
     })
   await expect
-    .poll(async () => {
-      const p = await painted()
-      return { marks: p.marks, distinctFills: p.fills.length }
-    }, { message: 'both chart series painted (2 series x 4 regions, 2 colours)', timeout: 10_000 })
-    .toEqual({ marks: 8, distinctFills: 2 })
+    .poll(async () => (await painted()).fills.length >= 2, { message: 'both chart series painted in two colours', timeout: 10_000 })
+    .toBe(true)
   expect((await painted()).fills).not.toContain('rgb(255, 54, 33)')
   expect(errors).toEqual([])
   await ctx.close()

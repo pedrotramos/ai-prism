@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { ChartBlockData } from './blockData.ts'
-import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews } from './blockData.ts'
+import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews, readChartSpec, resolveChartEngine, chartViewOptions, rawSpecTable, rawSpecTitle } from './blockData.ts'
 import { contrastRatio, parseColor } from '../../../../shared/chartValue.js'
 
 // --- document teaser (ux#20: first paragraph, never raw table syntax)
@@ -206,6 +206,52 @@ for (const theme of ['dark', 'light']) {
   })
 }
 
+// --- spec v2 read (design-charts.md §R.5): a v2 block carries its spec, a v1 block is upgraded, and there are no type alternates any more
+
+test('readChartSpec: a v2 block gives its spec as stored', () => {
+  const spec = { v: 2, type: 'waterfall', data: { series: [{ name: 'A', data: [{ label: 'x', value: 1 }] }] }, format: { title: 'T' } }
+  assert.deepEqual(readChartSpec({ type: 'chart', v: 2, chartId: 'c:1:0', spec }), spec)
+})
+
+test('readChartSpec: a v1 block is upgraded, keeping its kind, title and caption', () => {
+  const s = readChartSpec(CHART)!
+  assert.equal(s.v, 2)
+  assert.equal(s.type, 'bar')
+  assert.equal(s.format?.title, 'Revenue by region, $M (Q2 vs Q3)')
+  // the validator drops a point whose value is not a finite number (the EMEA gap of Q3); the rest is kept as given
+  assert.deepEqual((s.data as { series: unknown[] }).series, [CHART.series![0], { name: 'Q3', data: [{ label: 'North America', value: 41.5 }] }])
+})
+
+test('readChartSpec: a v1 pivot keeps its pivot view, a v1 scatter becomes points', () => {
+  const pv = readChartSpec({ type: 'chart', chartType: 'pivot', series: [{ name: 'A', data: [{ label: 'x', value: 1 }] }] })!
+  assert.equal(pv.type, 'heatmap')
+  assert.equal(pv.format?.view, 'pivot')
+  const sc = readChartSpec({ type: 'chart', chartType: 'scatter', series: [{ name: 'A', data: [{ label: '', x: 1, y: 2 }] }] })!
+  assert.equal(sc.type, 'scatter')
+  assert.ok('points' in sc.data)
+})
+
+test('readChartSpec: nothing renderable gives null (the shell then shows the data as a table)', () => {
+  assert.equal(readChartSpec(null), null)
+  assert.equal(readChartSpec({ type: 'chart' }), null)
+  assert.equal(readChartSpec({ type: 'chart', v: 2, spec: { v: 2, type: 'bar' } }), null)
+  assert.equal(readChartSpec({ type: 'chart', v: 2, spec: 'x' }), null)
+})
+
+test('chart view options: the chart and its table, nothing else; a matrix reads its table as the pivot', () => {
+  assert.deepEqual(chartViewOptions(false), ['chart', 'table'])
+  assert.deepEqual(chartViewOptions(true), ['chart', 'pivot'])
+})
+
+test('CHART_ENGINE: echarts unless the value says legacy', () => {
+  assert.equal(resolveChartEngine(undefined), 'echarts')
+  assert.equal(resolveChartEngine(null), 'echarts')
+  assert.equal(resolveChartEngine('echarts'), 'echarts')
+  assert.equal(resolveChartEngine('legacy'), 'legacy')
+  assert.equal(resolveChartEngine(' LEGACY '), 'legacy')
+  assert.equal(resolveChartEngine('nonsense'), 'echarts')
+})
+
 // --- the chart type switch (Q15-A): only kinds the data already fits
 
 const pts = (...v: number[]) => v.map((value, i) => ({ label: `c${i + 1}`, value }))
@@ -263,4 +309,15 @@ test('views: nothing offered ever includes a kind outside the sanitized set (no 
 
 test('views: a block without series offers only what it already is, plus nothing to switch to', () => {
   assert.deepEqual(chartViews({ chartType: 'bar', series: [] }), ['bar', 'table'])
+})
+
+// --- a v2 block that cannot be drawn still shows its data
+
+test('rawSpecTable: the raw series of an invalid v2 spec, as text and finite numbers only', () => {
+  const block = { type: 'chart', v: 2, spec: { v: 2, type: 'sunburst', data: { series: [{ name: 'A', data: [{ label: 'x', value: 1 }, { label: 7, value: 'NaN' }, 'junk'] }] }, format: { title: 'T' } } }
+  assert.deepEqual(rawSpecTable(block, 'Category'), { type: 'table', title: null, columns: ['Category', 'A'], rows: [['x', '1'], ['7', null]] })
+  assert.equal(rawSpecTable({ type: 'chart', v: 2, spec: { data: { points: [] } } }, 'C'), null)
+  assert.equal(rawSpecTable(null, 'C'), null)
+  assert.equal(rawSpecTitle(block), 'T')
+  assert.equal(rawSpecTitle({ spec: { format: { title: 5 } } }), undefined)
 })

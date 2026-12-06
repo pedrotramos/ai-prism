@@ -136,9 +136,9 @@ function collatorFor(locale: string): Intl.Collator {
 /**
  * The order a format asks for, applied to every series so they stay aligned. `by: 'value'` ranks labels by the chosen series (else the sum of
  * all of them), descending unless `order: 'asc'`; `by: 'label'` is a natural-order collation, ascending unless `order: 'desc'`; `'given'` or no
- * sort keeps the data order. Ties keep the given order.
+ * sort keeps the data order. Ties keep the given order. `seriesIndex` pins the ranking series by position (names may repeat).
  */
-export function sortSeries(series: readonly Series[], sort: ChartFormat['sort'] | undefined, locale: string): Series[] {
+export function sortSeries(series: readonly Series[], sort: ChartFormat['sort'] | undefined, locale: string, seriesIndex?: number): Series[] {
   if (!sort || sort.by === 'given' || !series.length) return series.map((s) => s)
   const labels: string[] = []
   for (const s of series) for (const p of s.data) if (!labels.includes(p.label)) labels.push(p.label)
@@ -146,7 +146,9 @@ export function sortSeries(series: readonly Series[], sort: ChartFormat['sort'] 
   const given = new Map(labels.map((l, i) => [l, i] as const))
   const sign = (sort.order ?? (sort.by === 'value' ? 'desc' : 'asc')) === 'desc' ? -1 : 1
   if (sort.by === 'value') {
-    const only = sort.series ? series.find((s) => s.name === sort.series) : undefined
+    // Resolved to an index once (an explicit index wins; else the first series of that name), then used by position, never by name again.
+    const ix = seriesIndex !== undefined ? seriesIndex : sort.series ? series.findIndex((s) => s.name === sort.series) : -1
+    const only = ix >= 0 && ix < series.length ? series[ix] : undefined
     const key = new Map<string, number>()
     for (const s of only ? [only] : series) for (const p of s.data) key.set(p.label, (key.get(p.label) ?? 0) + (typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0))
     labels.slice().sort((a, b) => sign * ((key.get(a) ?? 0) - (key.get(b) ?? 0)) || (given.get(a) as number) - (given.get(b) as number)).forEach((l, i) => rank.set(l, i))
