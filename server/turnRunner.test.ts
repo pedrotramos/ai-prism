@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events'
 
 import { createTurnRunner, runnerEnabled, TURN_FLUSH_MS, TURN_MAX_MS_DEFAULT, type RunStore } from './turnRunner.ts'
 import { SSE_PING_MS } from './sse.ts'
+import { parseSseEvents } from '../shared/sse.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- fakes and parsed frames are untyped JSON probed field by field
 const quiet = { info() {}, warn() {}, error() {}, debug() {} }
@@ -47,16 +48,9 @@ class FakeRes extends EventEmitter {
     this.writableEnded = true
     return this
   }
-  /** the parsed events with the id of the `id:` block that follows each one */
+  /** the parsed events with the `id:` of their own block */
   frames() {
-    const out: Array<{ id: number | null; event: Loose }> = []
-    for (const block of this.chunks.join('').split('\n\n')) {
-      const data = /^data: (.*)$/m.exec(block)?.[1]
-      const id = /^id: (\d+)$/m.exec(block)?.[1]
-      if (data) out.push({ id: null, event: JSON.parse(data) })
-      else if (id && out.length) out[out.length - 1]!.id = Number(id)
-    }
-    return out
+    return parseSseEvents(this.chunks.join(''))
   }
 }
 

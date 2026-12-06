@@ -547,3 +547,17 @@ test('runner-t2: touchTurnRun renews the lease and reports a stop; countActiveTu
   assert.equal(meta?.startedAt, T0.toISOString())
   assert.equal(await asApp(d, BIA, (c) => turnRunMetaTx(c, BIA, runId)), null)
 })
+
+test('runner-t2 QA r1: concurrent starts on different chats cannot exceed maxActive (check + insert under the per-owner advisory lock); the cap counts live leases only', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const sids = await Promise.all([session(d, ANA), session(d, ANA), session(d, ANA), session(d, ANA)])
+  const results = await Promise.all(sids.map((s, i) => start(d, ANA, s, { instanceId: `inst-${i}`, maxActive: 2 })))
+  assert.equal(results.filter((r) => typeof r === 'object').length, 2, JSON.stringify(results))
+  assert.equal(results.filter((r) => r === 'limit').length, 2)
+  // another owner is not counted; a lapsed lease frees room
+  const other = await session(d, BIA)
+  assert.ok(typeof (await start(d, BIA, other, { maxActive: 2 })) === 'object')
+  const s5 = await session(d, ANA)
+  assert.equal(await start(d, ANA, s5, { maxActive: 2 }), 'limit')
+  assert.ok(typeof (await start(d, ANA, s5, { maxActive: 2, now: at(120_000) })) === 'object', 'both earlier leases (60 s) have lapsed by then')
+})

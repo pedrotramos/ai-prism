@@ -11,6 +11,7 @@
 // caller composes several steps atomically) and `foo(owner, token, ...)` opens that transaction with withTx.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
+import { turnAdmissionLockName } from '../lockKeys.ts'
 
 export type TurnRoute = 'chat' | 'continue' | 'regenerate' | 'schedule'
 export type TurnRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
@@ -108,6 +109,8 @@ export interface CreateTurnRunInput {
   instanceId: string
   leaseMs: number
   now?: Now
+  /** the owner's cap of live runs (every process): counted and inserted under a per-owner advisory lock, so concurrent starts cannot exceed it */
+  maxActive?: number
 }
 
 /**
@@ -115,10 +118,15 @@ export interface CreateTurnRunInput {
  * 'busy' = the partial unique index (one running run per chat) rejected the insert: a live run holds the chat (in this or another process).
  * The caller must be able to see the chat (the policy's WITH CHECK), otherwise the insert is refused by row-level security.
  */
-export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy'> {
+export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy' | 'limit'> {
   if (!TURN_ROUTES.includes(i.route)) throw new RangeError(`unknown route ${String(i.route)}`)
   const secs = leaseSecs(i.leaseMs)
   await recoverChatLeasesTx(c, i.sessionId, i.now) // the caller's own expired run and any other member's, in this transaction
+  if (i.maxActive !== undefined) {
+    // the cap and the insert are ONE step per owner: two starts on different chats (or replicas) cannot both read "room for one more"
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [turnAdmissionLockName(ownerEmail)])
+    if ((await countActiveTurnRunsTx(c, ownerEmail, i.now)) >= i.maxActive) return 'limit'
+  }
   const r = await c.query(
     `INSERT INTO turn_runs (owner_email, session_id, route, run_as, instance_id, started_at, lease_expires_at)
      VALUES ($1, $2::bigint, $3, $4, $5, COALESCE($6::timestamptz, now()), COALESCE($6::timestamptz, now()) + make_interval(secs => $7::double precision))
@@ -128,8 +136,8 @@ export async function createTurnRunTx(c: DbClient, ownerEmail: string, i: Create
   )
   return r.rows.length ? { runId: r.rows[0].id as string } : 'busy'
 }
-export function createTurnRun(ownerEmail: Ident, token: Ident, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy'> {
-  return withTx(ownerEmail, token, (c) => createTurnRunTx(c, String(ownerEmail), i)) as Promise<{ runId: string } | 'busy'>
+export function createTurnRun(ownerEmail: Ident, token: Ident, i: CreateTurnRunInput): Promise<{ runId: string } | 'busy' | 'limit'> {
+  return withTx(ownerEmail, token, (c) => createTurnRunTx(c, String(ownerEmail), i)) as Promise<{ runId: string } | 'busy' | 'limit'>
 }
 
 // ---- appendTurnEvents ------------------------------------------------------------------------------------------------

@@ -12,6 +12,7 @@
 //     base revision (428), the attach route (409 live_shared, F2).
 //
 //   node --test tests/routes/live.test.mjs
+import { sseData } from '../../shared/sse.ts'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -166,9 +167,7 @@ const chatForm = (payload) => {
 const sse = (text) =>
   text
     .split('\n\n')
-    .map((f) => f.trim())
-    .filter((f) => f.startsWith('data:'))
-    .map((f) => JSON.parse(f.slice(5).trim()))
+    .map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d))
 
 /**
  * A chat of OWNER (personal, with a live share: view / edit / manage), its messages (the last one an unanswered question), a tool call,

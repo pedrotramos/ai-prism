@@ -4,6 +4,7 @@
 //   node --test server/turnHeadless.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -171,7 +172,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
     form.append('payload', JSON.stringify({ prompt: DOC_PROMPT, model: MODEL, enabledTools: [] }))
     const res = await fetch(`${base}/api/chat`, as(OWNER, { method: 'POST', body: form }))
     assert.equal(res.status, 200)
-    const meta = (await res.text()).split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5))).find((e) => e.type === 'meta')
+    const meta = (await res.text()).split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string)).find((e) => e.type === 'meta')
     const viaChat = shape(await messagesVia(String(meta.sessionId)))
     const viaHeadless = shape(await messagesVia(sessionId))
     assert.deepEqual(viaHeadless, viaChat)

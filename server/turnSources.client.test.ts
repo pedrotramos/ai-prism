@@ -6,6 +6,7 @@
 //
 //   node --test server/turnSources.client.test.ts                       # check
 //   UPDATE_REAL_TURN=1 node --test server/turnSources.client.test.ts    # rewrite the fixture
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -69,7 +70,7 @@ const SEEDS = [
 
 let server: Loose
 let base = ''
-const sse = (text: string) => text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+const sse = (text: string) => text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 const as = (init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': USER } })
 
 async function query(sql: string, params?: unknown[]) {

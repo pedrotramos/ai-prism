@@ -11,6 +11,7 @@
 // *.test.invalid users and deleted at the end.
 //
 //   node --test tests/routes.test.mjs
+import { sseData } from '../shared/sse.ts'
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -115,9 +116,7 @@ async function chat(email, payload) {
   const text = await res.text()
   return text
     .split('\n\n')
-    .map((f) => f.trim())
-    .filter((f) => f.startsWith('data:'))
-    .map((f) => JSON.parse(f.slice(5).trim()))
+    .map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d))
     .filter((e) => e.type !== 'run') // the detached turn's first frame (runner-t2)
 }
 

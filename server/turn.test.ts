@@ -16,6 +16,7 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/turn.test.js
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -165,9 +166,7 @@ function as(email: Loose, init: Loose = {}) {
 function parseSse(text: Loose) {
   return text
     .split('\n\n')
-    .map((f: Loose) => f.trim())
-    .filter((f: Loose) => f.startsWith('data:'))
-    .map((f: Loose) => JSON.parse(f.slice(5).trim()))
+    .map((b: Loose) => sseData(b)).filter((d: Loose) => d !== null).map((d: Loose) => JSON.parse(d))
     .filter((e: Loose) => e.type !== 'run') // the detached turn's first frame (runner-t2) is not part of the envelopes these tests compare
 }
 

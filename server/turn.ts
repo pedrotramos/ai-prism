@@ -358,6 +358,7 @@ function responseLangDirective(lang: Loose) {
 // a specific language. Keep keys in sync across the three locales.
 const SERVER_MESSAGES: Loose = {
   pt: {
+    turnStorageUnavailable: 'Não foi possível iniciar a resposta agora (o armazenamento da execução está indisponível). Nada foi gerado; tente de novo em instantes.',
     turnStopped: 'ℹ️ Você interrompeu esta resposta; o texto acima está parcial.',
     turnTimeout: 'ℹ️ Esta resposta atingiu o tempo máximo de uma execução e foi encerrada; o texto acima está parcial.',
     turnShutdown: 'ℹ️ O servidor foi reiniciado durante esta resposta; o texto acima está parcial.',
@@ -386,6 +387,7 @@ const SERVER_MESSAGES: Loose = {
       'Peça a um administrador para reimplantar o app com esse escopo e faça login novamente.',
   },
   en: {
+    turnStorageUnavailable: 'The reply could not be started right now (run storage is unavailable). Nothing was generated; please try again in a moment.',
     turnStopped: 'ℹ️ You stopped this reply; the text above is partial.',
     turnTimeout: 'ℹ️ This reply reached the maximum run time and was ended; the text above is partial.',
     turnShutdown: 'ℹ️ The server restarted during this reply; the text above is partial.',
@@ -414,6 +416,7 @@ const SERVER_MESSAGES: Loose = {
       'Ask an administrator to redeploy the app with that scope, then sign in again.',
   },
   es: {
+    turnStorageUnavailable: 'No se pudo iniciar la respuesta ahora (el almacenamiento de la ejecución no está disponible). No se generó nada; inténtalo de nuevo en unos instantes.',
     turnStopped: 'ℹ️ Detuviste esta respuesta; el texto de arriba es parcial.',
     turnTimeout: 'ℹ️ Esta respuesta alcanzó el tiempo máximo de ejecución y se cerró; el texto de arriba es parcial.',
     turnShutdown: 'ℹ️ El servidor se reinició durante esta respuesta; el texto de arriba es parcial.',
@@ -1353,13 +1356,22 @@ function turnRoute(route: Loose, handler: Loose) {
   }
 }
 
+/**
+ * The code of a failed user turn. A 401 from the gateway on a turn that runs with the USER's forwarded token means that token expired (design Q4:
+ * Apps forward a short-lived access token and never a refresh token), not that the app's service principal was denied a model: `token_expired`.
+ */
+function turnRunErrorCode(e: Loose): string {
+  if (/\breturned 401\b/.test(String(e?.message || ''))) return 'token_expired'
+  return headlessErrorCode(e)
+}
+
 /** How a detached run ended, from what the route recorded: a code, never a message. */
 function runOutcome(t: Loose, res: RunnerResponse): { status: 'succeeded' | 'failed' | 'cancelled'; errorCode: string | null } {
   const stopped = res.stopped
   if (stopped?.reason === 'lease_lost') return { status: 'failed', errorCode: 'lease_lost' }
   if (stopped?.reason === 'timeout') return { status: 'failed', errorCode: 'turn_timeout' }
   if (stopped) return { status: 'cancelled', errorCode: null }
-  if (t.failed) return { status: 'failed', errorCode: headlessErrorCode(t.failed) }
+  if (t.failed) return { status: 'failed', errorCode: turnRunErrorCode(t.failed) }
   return { status: 'succeeded', errorCode: null }
 }
 
@@ -1378,20 +1390,34 @@ async function settleRun(t: Loose, res: Loose) {
  * 429 `turn_limit` past the owner's live runs. Answered BEFORE the stream opens. False = answered. A no-op with TURN_RUNNER=0.
  * `onOpen`: the caller opens the stream right after (openSse); the run is announced then.
  */
-async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 'regenerate', sessionId: Loose, { onOpen = true, skipLimit = false } = {}) {
+async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 'regenerate', sessionId: Loose, { onOpen = true, skipLimit = false, lang = 'pt', preamble = [] }: { onOpen?: boolean; skipLimit?: boolean; lang?: string; preamble?: Loose[] } = {}) {
   if (!res.detached) return true
   try {
     await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route }, { onOpen, skipLimit })
     return true
   } catch (e: Loose) {
+    const refusal = e instanceof TurnRunError ? e.code : 'turn_storage_unavailable'
     if (!(e instanceof TurnRunError)) {
-      // the run's storage is unreachable (database down, migration 0039 not applied yet): the turn still runs, untracked: streamed live without
-      // ids, not resumable, a disconnect does not cancel it. Never a failed turn because of the bookkeeping.
-      logger.warn('turn run could not be started: continuing untracked', { err: e })
-      return true
+      // FAIL CLOSED: without durable run storage the answer could not be replayed or recovered after a disconnect, so the turn is refused BEFORE any
+      // model call (retriable), never run untracked. A code and a localized message, never the database error.
+      logger.warn('turn run could not be started: refusing the turn', { err: e })
     }
-    if (e.code === 'turn_busy') res.status(409).json({ error: 'turn_in_flight', code: 'turn_busy' })
-    else res.status(429).json({ error: 'turn_limit' })
+    const message = serverMsg(lang, 'turnStorageUnavailable')
+    if (res.headersSent) {
+      // a NEW chat begins after its stream opened (and its user message is saved): the preamble (meta) then an error event and the end;
+      // /continue answers the saved message once storage is back
+      for (const p of preamble) res.write(`data: ${JSON.stringify(p)}\n\n`)
+      res.write(`data: ${JSON.stringify({ type: 'error', error: refusal === 'turn_storage_unavailable' ? message : refusal === 'turn_busy' ? 'turn_in_flight' : 'turn_limit', code: refusal })}\n\n`)
+      res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`)
+      res.end()
+      return false
+    }
+    if (refusal === 'turn_busy') res.status(409).json({ error: 'turn_in_flight', code: 'turn_busy' })
+    else if (refusal === 'turn_limit') res.status(429).json({ error: 'turn_limit' })
+    else {
+      res.setHeader?.('Retry-After', '5')
+      res.status(503).json({ error: 'turn_storage_unavailable', message, retryable: true })
+    }
     return false
   }
 }
@@ -2278,7 +2304,7 @@ export default function registerTurnRoutes(app: Loose) {
       // so only its limit is checked here and its run begins right after the session is created
       if (res.detached) {
         if (sessionId) {
-          if (!(await beginRun(res, req, 'chat', sessionId))) return
+          if (!(await beginRun(res, req, 'chat', sessionId, { lang: msgLang(opts.responseLang, opts.uiLang) }))) return
         } else {
           try {
             await res.admit(req.email, req.token)
@@ -2348,7 +2374,17 @@ export default function registerTurnRoutes(app: Loose) {
       })
       if (!wrote.committed || cancel.gone) return
       // a NEW chat's run begins now that its session exists (the stream is already open, so the run is announced at once)
-      if (res.detached && !res.run) await beginRun(res, req, 'chat', sessionId, { onOpen: false, skipLimit: true })
+      if (
+        res.detached &&
+        !res.run &&
+        !(await beginRun(res, req, 'chat', sessionId, {
+          onOpen: false,
+          skipLimit: true,
+          lang: msgLang(opts.responseLang, opts.uiLang),
+          preamble: [{ type: 'meta', sessionId: String(sessionId), isNew, ...(isNew ? { title: provisionalTitle(prompt, attachNames) } : {}), request_id: String(req.id || '') }],
+        }))
+      )
+        return
 
       // request_id: the x-request-id of this response, to find the turn's logs and trace
       // title: a new chat's provisional one, so the client lists it before the first token
@@ -2485,7 +2521,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       // the client left before the stream opened: nothing to answer, nothing written
       if (cancel.gone) return
-      if (!(await beginRun(res, req, 'continue', sessionId))) return
+      if (!(await beginRun(res, req, 'continue', sessionId, { lang: msgLang(opts.responseLang, opts.uiLang) }))) return
       openSse(res)
 
       const ctx = await prepareTurn({
@@ -2572,7 +2608,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       // the client left before the stream opened: nothing to answer, nothing written
       if (cancel.gone) return
-      if (!(await beginRun(res, req, 'regenerate', sessionId))) return
+      if (!(await beginRun(res, req, 'regenerate', sessionId, { lang: msgLang(opts.responseLang, opts.uiLang) }))) return
       openSse(res)
 
       const ctx = await prepareTurn({

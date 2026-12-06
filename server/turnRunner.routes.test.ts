@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { parseSseEvents } from '../shared/sse.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any // the fakes and the HTTP/SSE replies here are untyped JSON that the assertions probe field by field
@@ -200,17 +201,7 @@ async function waitFor<T>(fn: () => T | Promise<T>, { timeoutMs = 3000, stepMs =
 // ---- helpers: an incremental SSE reader ------------------------------------------------------------------------
 
 type Frame = { id: number | null; event: Loose }
-function parseFrames(text: string): Frame[] {
-  // the data block, then the `id:` block that numbers it (server/sse.ts sendWithId)
-  const out: Frame[] = []
-  for (const block of text.split('\n\n')) {
-    const data = /^data: (.*)$/m.exec(block)?.[1]
-    const id = /^id: (\d+)$/m.exec(block)?.[1]
-    if (data) out.push({ id: null, event: JSON.parse(data) })
-    else if (id && out.length) out[out.length - 1]!.id = Number(id)
-  }
-  return out
-}
+const parseFrames = (text: string): Frame[] => parseSseEvents(text)
 /** Opens a stream and reads it incrementally; abort() is the browser going away. */
 async function openStream(url: string, init: Loose) {
   const ac = new AbortController()

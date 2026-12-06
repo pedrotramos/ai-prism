@@ -7,6 +7,7 @@
 //   UPDATE_UNCERTAINTY_TURN=1 node --test server/turnUncertainty.test.ts   # rewrite the fixture
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -77,7 +78,7 @@ const WITH_DATE = 'as devoluções fecham em 30 de novembro'
 let server: Loose
 let base = ''
 const as = (init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': USER } })
-const parseSse = (text: string) => text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+const parseSse = (text: string) => text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 async function readTurn(res: Response): Promise<Loose> {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }

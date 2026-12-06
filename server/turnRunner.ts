@@ -50,7 +50,7 @@ type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- th
 
 /** The storage the runner needs (server/db/turnRuns.ts); a test passes an in-memory one. */
 export interface RunStore {
-  createTurnRun(owner: string, token: string, i: { sessionId: string | number; route: TurnRoute; runAs: 'user' | 'app_sp'; instanceId: string; leaseMs: number }): Promise<{ runId: string } | 'busy'>
+  createTurnRun(owner: string, token: string, i: { sessionId: string | number; route: TurnRoute; runAs: 'user' | 'app_sp'; instanceId: string; leaseMs: number; maxActive?: number }): Promise<{ runId: string } | 'busy' | 'limit'>
   appendTurnEvents(owner: string, token: string, runId: string, instanceId: string, batch: TurnBatch, leaseMs: number): Promise<{ cancelRequested: boolean; leaseHeld: boolean }>
   touchTurnRun(owner: string, token: string, runId: string, instanceId: string, leaseMs: number): Promise<{ cancelRequested: boolean; leaseHeld: boolean }>
   finishTurnRun(owner: string, token: string, runId: string, instanceId: string, f: { status: TurnFinalStatus; errorCode: string | null; messageId: string | number | null }): Promise<boolean>
@@ -95,7 +95,7 @@ export interface BeginInput {
 export interface BeginOptions {
   /** the route opens the SSE stream itself right after begin (openSse): announce the run then, not now */
   onOpen?: boolean
-  /** admit() already checked the owner's limit (a new chat checks before its stream opens, begins after its session exists) */
+  /** admit() already refused early (a new chat checks before its stream opens, begins after its session exists): skip the in-process pre-check; the database cap still applies */
   skipLimit?: boolean
 }
 
@@ -349,12 +349,13 @@ export class RunnerResponse {
     if (this.writableEnded) return this
     this.writableEnded = true
     this.writableFinished = true
+    if (!this.run && !this.real.writableEnded) this.real.end?.() // no run: nothing else will end the real response
     return this
   }
 
   // ---- the runner surface ----
 
-  /** The owner's live-run limit, checked BEFORE a stream opens (a new chat has no session yet, so it cannot begin). Throws turn_limit. */
+  /** A fast refusal of the owner's live-run limit BEFORE a stream opens (a new chat has no session yet, so it cannot begin). Not the guard: begin() is atomic. Throws turn_limit. */
   async admit(ownerEmail: string, token: string): Promise<void> {
     await this.runner.checkLimit(ownerEmail, token)
   }
@@ -362,18 +363,28 @@ export class RunnerResponse {
   /** Creates the run (one per chat, across processes) and starts numbering. Throws TurnRunError turn_busy / turn_limit. */
   async begin(input: BeginInput, o: BeginOptions = {}): Promise<TurnRun> {
     if (this.run) return this.run
-    if (!o.skipLimit) await this.runner.checkLimit(input.ownerEmail, input.token)
-    const created = await this.runner.store.createTurnRun(input.ownerEmail, input.token, {
-      sessionId: input.sessionId,
-      route: input.route,
-      runAs: input.runAs ?? 'user',
-      instanceId: this.runner.instanceId,
-      leaseMs: TURN_LEASE_MS,
-    })
-    if (created === 'busy') throw new TurnRunError('turn_busy')
-    const run = new TurnRun(this.runner, this, { runId: created.runId, ownerEmail: input.ownerEmail, token: input.token, sessionId: String(input.sessionId), route: input.route })
-    this.run = run
-    this.runner.register(run, this)
+    // check + create + register are ONE step per owner in this process (a mutex), and the database repeats the cap under a per-owner advisory
+    // lock inside the insert's transaction (createTurnRun maxActive), so concurrent starts cannot exceed the cap on one replica or across several
+    const release = await this.runner.lockOwner(input.ownerEmail)
+    try {
+      if (!o.skipLimit) this.runner.checkLocalLimit(input.ownerEmail)
+      const created = await this.runner.store.createTurnRun(input.ownerEmail, input.token, {
+        sessionId: input.sessionId,
+        route: input.route,
+        runAs: input.runAs ?? 'user',
+        instanceId: this.runner.instanceId,
+        leaseMs: TURN_LEASE_MS,
+        maxActive: this.runner.maxActivePerUser, // the database counts every process, under the per-owner lock
+      })
+      if (created === 'busy') throw new TurnRunError('turn_busy')
+      if (created === 'limit') throw new TurnRunError('turn_limit')
+      const run = new TurnRun(this.runner, this, { runId: created.runId, ownerEmail: input.ownerEmail, token: input.token, sessionId: String(input.sessionId), route: input.route })
+      this.run = run
+      this.runner.register(run, this)
+    } finally {
+      release()
+    }
+    const run = this.run as TurnRun
     if (o.onOpen && !this.opened && !this.real.headersSent) this.announceOnOpen = true
     else this.announce()
     return run
@@ -461,6 +472,27 @@ export class TurnRunner {
     let n = 0
     for (const { run } of this.runs.values()) if (run.ownerEmail === ownerEmail) n++
     return n
+  }
+
+  private readonly ownerLocks = new Map<string, Promise<void>>()
+
+  /** A per-owner mutex (this process): resolves with the release function once every earlier holder released. */
+  async lockOwner(ownerEmail: string): Promise<() => void> {
+    const prev = this.ownerLocks.get(ownerEmail) ?? Promise.resolve()
+    let release!: () => void
+    const mine = new Promise<void>((r) => (release = r))
+    const chain = prev.then(() => mine)
+    this.ownerLocks.set(ownerEmail, chain)
+    await prev
+    return () => {
+      release()
+      if (this.ownerLocks.get(ownerEmail) === chain) this.ownerLocks.delete(ownerEmail)
+    }
+  }
+
+  /** Throws turn_limit when this process already holds the owner's cap (no I/O). */
+  checkLocalLimit(ownerEmail: string): void {
+    if (this.activeCount(ownerEmail) >= this.maxActivePerUser) throw new TurnRunError('turn_limit')
   }
 
   /** Throws turn_limit when the owner already has TURN_MAX_ACTIVE_PER_USER live runs (this process first, then every process via the database). */

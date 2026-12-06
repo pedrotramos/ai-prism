@@ -47,6 +47,11 @@ export const LOCK_KEYS = {
 /** Serialises removing a model override: the "an org keeps a chat model" guard runs under it (server/db.ts guardLastModel). */
 export const MODEL_CATALOG_REMOVE_LOCK_NAME = 'ai_prism.model_catalog_overrides.remove'
 
+/** Per-owner lock of starting a turn run: the live-run cap is counted and the run inserted as one step per owner (server/db/turnRuns.ts createTurnRunTx). */
+export function turnAdmissionLockName(ownerEmail: string): string {
+  return `turn_runs:${ownerEmail}`
+}
+
 /** Per-owner lock of creating an agent: the limit count and the insert are one step per owner (server/db/agents.ts createAgent). */
 export function agentsLockName(ownerEmail: string): string {
   return `agents:${ownerEmail}`

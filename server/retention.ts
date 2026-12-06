@@ -342,7 +342,7 @@ export async function runTurnSweep({
         `WITH gone AS (
            DELETE FROM turn_events e USING (
              SELECT x.run_id, x.seq_from FROM turn_events x JOIN turn_runs r ON r.id = x.run_id
-              WHERE r.finished_at < now() - interval '1 hour' LIMIT $1
+              WHERE r.status <> 'running' AND r.finished_at < now() - interval '1 hour' LIMIT $1
            ) v WHERE e.run_id = v.run_id AND e.seq_from = v.seq_from RETURNING 1)
          SELECT count(*)::int AS n FROM gone`,
         [batchSize]
@@ -354,7 +354,7 @@ export async function runTurnSweep({
     for (let batch = 0; batch < maxBatches; batch++) {
       const r = await c.query(
         `WITH gone AS (
-           DELETE FROM turn_runs WHERE id IN (SELECT id FROM turn_runs WHERE finished_at < now() - interval '30 days' LIMIT $1) RETURNING 1)
+           DELETE FROM turn_runs WHERE id IN (SELECT id FROM turn_runs WHERE status <> 'running' AND finished_at < now() - interval '30 days' LIMIT $1) RETURNING 1)
          SELECT count(*)::int AS n FROM gone`,
         [batchSize]
       )
