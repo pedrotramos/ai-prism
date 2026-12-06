@@ -34,7 +34,7 @@ export const hasDeckCharts = (html: unknown): html is string => typeof html === 
 /** `html` with its chart figures drawn (the placeholders as they are until the renderer has loaded). Same string when there is none. */
 export function useResolvedDeckCharts(html: string | null | undefined, template: ChartTemplate | null | undefined): string {
   const needs = hasDeckCharts(html)
-  const [render, setRender] = useState<Render | null>(loaded)
+  const [render, setRender] = useState<Render | null>(() => loaded) // a function as state: always the lazy form, or React would CALL it
   useEffect(() => {
     if (!needs || render) return
     let live = true
