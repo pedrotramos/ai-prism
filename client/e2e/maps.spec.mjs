@@ -152,6 +152,19 @@ test('a choropleth still uses MapBlock when the legacy chart engine is selected'
   await ctx.close()
 })
 
+test('a map with no-data regions keeps its hatch pattern in the SVG that the PNG export serializes, and exports a PNG', async ({ browser }) => {
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(UNMATCHED), v2(BR_UF, 1)])
+  const b = block(page, UNMATCHED.format.title)
+  await expect(b.locator(SURFACE)).toBeVisible({ timeout: 20_000 })
+  const ids = await page.locator(`${SURFACE} pattern`).evaluateAll((ps) => ps.map((p) => p.id))
+  expect(ids.length).toBe(1)
+  expect(ids[0]).toMatch(/^nodata-/)
+  await expect(b.locator(`${SURFACE} path[fill="url(#${ids[0].replace(/:/g, '\\:')})"]`).first()).toBeAttached()
+  const [download] = await Promise.all([page.waitForEvent('download'), b.getByRole('button', { name: 'Export as image (PNG)' }).click()])
+  expect(readFileSync(await download.path()).subarray(1, 4).toString()).toBe('PNG')
+  await ctx.close()
+})
+
 test('a spec whose regions do not resolve is the data in a table with the quiet footnote; a failed geometry fetch offers Try again', async ({ browser }) => {
   const nope = { v: 2, type: 'choropleth', data: { geo: [['Foo', 1], ['Bar', 2], ['Baz', 3]] }, format: { title: 'Nothing resolves' } }
   let fail = true
