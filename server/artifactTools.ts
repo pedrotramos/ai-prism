@@ -32,7 +32,7 @@ import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from '.
 import { canonicalRowId } from './lib/rowId.ts'
 import type { TurnLeases } from './turnLeases.ts'
 import { refusalToolText } from './artifactRefusal.ts'
-import { knownCharts, updateChart, readChatChart, isChatChartId } from './chartTools.ts'
+import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, parseDeckChartId, applyDeckChartEdit, ChartNotFound } from './chartTools.ts'
 import type { KnownChart } from './chartTools.ts'
 import { CHART_TYPES } from '../shared/chartSpec.ts'
 import type { RefusedEdit } from './artifactRefusal.ts'
@@ -213,7 +213,8 @@ const DEFS = {
       'Restyles a chart you already made in this chat WITHOUT sending its data again: only the type and the format change, the data stays exactly as it was. ' +
       '`format` is a JSON merge patch over the chart\'s format: a key you send is set, null removes it, an array replaces the whole array, a key you omit is kept ' +
       '(axes, labels, legend, sort, highlight, annotations, numbers, color, title...). `type` changes the chart type when the data fits the new one. ' +
-      'A `data` key is refused. The result is a NEW chart block shown after the original, which stays in the conversation; do NOT write a ```prism-block``` for it. ' +
+      'A `data` key is refused. A chat chart (id c:…) gives a NEW chart block shown after the original, which stays in the conversation; a chart on a deck slide ' +
+      '(id d:…) is changed in place and the deck becomes its next version. Do NOT write a ```prism-block``` for it. ' +
       'Afterwards tell the user in one sentence what changed.',
     parameters: {
       type: 'object',
@@ -449,6 +450,42 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
   return { block: { type: 'deck-html', ...deck, of: id }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
 }
 
+/**
+ * update_chart on a deck figure (`d:<deckId>:<slide>:<n>`, design-charts CH5): the figure's attribute is rewritten and the deck is staged as vN+1 through the
+ * same machinery as update_deck (the turn's lease first: a deck being generated or reviewed is a 409 before anything is read). Everything that is not "this
+ * deck, this chat, this figure" (another chat's, another user's, gone, not a chart) is the one not-found of every chart id: the lease is given back and
+ * nothing is staged. Two restyles in one answer read the earlier staged version, so both land.
+ */
+async function updateDeckChart(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
+  const at = parseDeckChartId(args.chart_id)
+  if (!at || !ctx.email || ctx.sessionId == null) throw new ChartNotFound()
+  const id = at.deckId
+  const got = ctx.leases ? await ctx.leases.acquire('deck', id) : undefined
+  if (got && 'busy' in got) throw refuseEdit(ctx, { kind: 'deck', id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases!.classify('deck', id)).title })
+  const stagedDeck = ctx.artifacts?.entries().reverse().find((e) => e.block.type === 'deck-html' && String(e.block.of ?? '') === id)
+  const giveBack = async (): Promise<never> => {
+    if (!stagedDeck) await ctx.leases?.release('deck', id)
+    throw new ChartNotFound()
+  }
+  if (ctx.leases && !got) throw new ChartNotFound()
+  const source = await deps.getDeck(ctx.email, token, id)
+  if (!source || String(source.sessionId ?? '') !== String(ctx.sessionId)) return giveBack()
+  const base: string[] = stagedDeck && Array.isArray(stagedDeck.block.slides) ? (stagedDeck.block.slides as unknown[]).map(slideHtml) : (source.slides || []).map(slideHtml)
+  if (!base.length || base.some((h) => !h)) return giveBack()
+  const { chart_id: _id, ...edit } = args
+  const r = applyDeckChartEdit(base, String(args.chart_id), edit)
+  if (!r.ok) {
+    if (r.notFound) return giveBack()
+    throw new Error(JSON.stringify({ ok: false, issues: r.issues, ...(r.compatible_types ? { compatible_types: r.compatible_types } : {}) }))
+  }
+  const deck = sanitizeHtmlDeck({ title: source.title, audience: source.audience, author: source.author, slides: r.slides })
+  if (!deck) return giveBack()
+  return {
+    block: { type: 'deck-html', ...deck, of: id },
+    summary: JSON.stringify({ ok: true, chart_id: args.chart_id, ...(r.issues.length ? { issues: r.issues } : {}) }) + ` Deck "${deck.title}"`,
+  }
+}
+
 function checkWorkbook(spec: Parameters<typeof materializeWorkbook>[0]): void {
   try {
     materializeWorkbook(spec)
@@ -521,7 +558,11 @@ const ID_ARG: Record<string, string> = { deck: 'deck_id', spreadsheet: 'spreadsh
 
 // What makes two calls "the same artifact" within one answer
 function sameArtifactKey(resolver: Resolver, args: ToolArgs): string | null {
-  if (resolver.artifact === 'chart') return isChatChartId(args.chart_id) ? `chart:update:${args.chart_id}` : null
+  if (resolver.artifact === 'chart') {
+    // a deck figure is the next version of its DECK: it shares the key of update_deck, so two edits in one answer are one staged deck
+    const at = parseDeckChartId(args.chart_id)
+    return at ? `deck:update:${at.deckId}` : isChatChartId(args.chart_id) ? `chart:update:${args.chart_id}` : null
+  }
   if (resolver.action === 'update') {
     const id = canonicalRowId(args[ID_ARG[resolver.artifact as string] as string]) // an unknown artifact reads args['undefined'], as before
     return id != null ? `${resolver.artifact}:update:${id}` : null
@@ -537,7 +578,8 @@ const RUN: Record<string, (token: string | null | undefined, args: ToolArgs, ctx
   'spreadsheet:update': updateSpreadsheet,
   'document:create': (token, args) => createDocument(args),
   'document:update': updateDocument,
-  'chart:update': (token, args, ctx, deps) => updateChart(args, { email: ctx.email, token, sessionId: ctx.sessionId, readChart: deps.readChart }),
+  'chart:update': (token, args, ctx, deps) =>
+    isDeckChartId(args.chart_id) ? updateDeckChart(token, args, ctx, deps) : updateChart(args, { email: ctx.email, token, sessionId: ctx.sessionId, readChart: deps.readChart }),
 }
 
 /**
@@ -580,7 +622,7 @@ export async function invokeArtifactTool(
   // a cancel that landed while the engine finished: nothing is staged
   ctx.signal?.throwIfAborted()
   const { ref, replaced } = stage.stage(ctx.toolCallId, made.block, key, { sameAs })
-  const verb = res.artifact === 'chart' ? (replaced ? 'replaces the earlier restyle in this answer' : 'staged as a new chart derived from the original') : replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
+  const verb = res.artifact === 'chart' && isDeckChartId(a.chart_id) ? (replaced ? 'replaces the earlier version of this deck in this answer' : 'staged as the next version of the same artifact') : res.artifact === 'chart' ? (replaced ? 'replaces the earlier restyle in this answer' : 'staged as a new chart derived from the original') : replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
   const out: { resultText: string; chartCandidates: never[]; usage?: Usage } = { resultText: `${made.summary} ${verb} (${ref}). ${ATTACHED}`, chartCandidates: [] }
   if (made.usage) out.usage = made.usage
   return out

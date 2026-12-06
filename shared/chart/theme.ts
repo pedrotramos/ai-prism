@@ -1,7 +1,8 @@
 // The chart colours as RESOLVED values (never var()): an SVG drawn to a canvas or placed in a .pptx has no CSS custom properties. The app theme is
 // read from tokens.css (--chart-1..5, --chart-neg, text, surface); a design system's own palette is `chartThemeFromTemplate` (CH5). Nothing here is
 // tuned to a particular design system: a missing or unresolvable token falls back to the app's own light values.
-import { heatColor, parseColor } from '../chartValue.ts'
+import { contrastRatio, heatColor, parseColor, readableOn } from '../chartValue.ts'
+import { chartColorsOf } from '../dsChartColors.ts'
 
 export interface ChartTheme {
   series: string[]
@@ -88,4 +89,58 @@ export function chartThemeFromApp(read: (token: string) => string | null): Chart
     seqLow: c(LIGHT.seqLow, '--chart-heat-low', '--surface-3'),
     fontFamily: font && !/var\(|url\(/i.test(font) ? font : LIGHT.fontFamily,
   })
+}
+
+/** The slice of a design-system template the chart theme reads (the same fields the deck frame builds its token CSS from). */
+export interface ChartTemplate {
+  palette?: Array<{ varName?: string; name?: string; value?: unknown }> | null
+  primaryColor?: string | null
+  secondaryColor?: string | null
+  accentColor?: string | null
+  backgroundColor?: string | null
+  headingFont?: string | null
+  bodyFont?: string | null
+  fontAssets?: Array<{ family?: string }> | null
+}
+
+const TEXT_TOKEN = /^--(?:text|foreground|ink|fg|body|on-?(?:bg|background|surface))(?:$|-)/i
+const NEG_TOKEN = /neg|danger|error|destructive|loss|decrease/i
+const POS_TOKEN = /pos|success|gain|increase/i
+
+/**
+ * The theme of a design-system template: its chart colours (`chartColorsOf`: tokens named chart/series, then the brand colours), its background as the
+ * surface, an ink that contrasts with it, and its body font. Everything is found by the ROLE a token plays (its name or its contrast), never by a
+ * value or a name of one particular design system; what a template does not give is derived from what it does, or comes from the app's defaults.
+ */
+export function chartThemeFromTemplate(template: ChartTemplate | null | undefined): ChartTheme {
+  if (!template) return DEFAULT_CHART_THEME
+  const surface = hex(template.backgroundColor, LIGHT.surface)
+  const tokenOf = (re: RegExp, byName = false): string | null => {
+    for (const p of template.palette || []) {
+      const key = byName ? `${p?.varName || ''} ${p?.name || ''}` : String(p?.varName || '')
+      if (typeof p?.value === 'string' && re.test(key) && parseColor(p.value) && !/var\(|url\(/i.test(p.value)) return hex(p.value, '')
+    }
+    return null
+  }
+  const text = tokenOf(TEXT_TOKEN) || readableOn(surface, [LIGHT.text, '#ffffff'])
+  // a series colour must stand apart from the surface it is drawn on
+  const own = chartColorsOf(template as Parameters<typeof chartColorsOf>[0]).filter((c) => contrastRatio(c, surface) >= 1.5)
+  const defaults = [LIGHT.s1, LIGHT.s2, LIGHT.s3, LIGHT.s4, LIGHT.s5]
+  const five = [...own, ...defaults.filter((d) => !own.includes(d))].slice(0, 5)
+  const family = (template.bodyFont || template.headingFont || template.fontAssets?.find((f) => f?.family)?.family || '').replace(/['"\\;{}<>]/g, '').trim()
+  const theme = build({
+    s1: five[0] as string, s2: five[1] as string, s3: five[2] as string, s4: five[3] as string, s5: five[4] as string,
+    negative: tokenOf(NEG_TOKEN, true) || LIGHT.negative,
+    positive: tokenOf(POS_TOKEN, true) || LIGHT.positive,
+    text,
+    textMuted: heatColor(text, surface, 0.25),
+    faint: heatColor(text, surface, 0.4),
+    grid: heatColor(surface, text, 0.12),
+    axis: heatColor(surface, text, 0.3),
+    surface,
+    seqLow: heatColor(surface, five[0] as string, 0.1),
+    fontFamily: family ? `'${family}', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif` : LIGHT.fontFamily,
+  })
+  // a template with more than five chart colours gives them all
+  return own.length > 5 ? { ...theme, series: own.slice(0, 8) } : theme
 }

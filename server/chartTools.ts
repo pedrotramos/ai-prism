@@ -7,13 +7,15 @@
 //   asks for is validated (renderable and safe, as at creation) and applied as written, or refused with the issue codes and, for a type, the types that fit.
 //
 //   Addressing: `c:<messageId>:<n>` (chat; server/chartIds.ts). The read is scoped by the session access predicate AND by the turn's own chat: another
-//   user's message, another session of the same user, a deleted message, a chart that cannot be drawn and a malformed id are the SAME not-found. Deck figures
-//   (`d:`) and sheet charts (`s:`) are CH5 / CH7: today they are not found like any other id.
+//   user's message, another session of the same user, a deleted message, a chart that cannot be drawn and a malformed id are the SAME not-found.
+//   Deck figures (`d:<deckId>:<slide>:<n>`, CH5): only that figure's `data-prism-chart` attribute is rewritten (applyDeckChartEdit); artifactTools stages the deck
+//   as vN+1 through the update_deck machinery (the lease: 409 while the deck is being generated or reviewed). Sheet charts (`s:`) are CH7.
 //
 // Pure apart from the read, which is injected (the isolation suite runs the real SQL as the app role).
 import { CHART_TYPES, type ChartFormat, type ChartSpec, type ChartType } from '../shared/chartSpec.ts'
 import { chartDataSignature, compatibleTypes, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
 import { upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
+import { findChartFigures, withChartAttr } from '../shared/deckPlaceholders.ts'
 import { sessionAccessSql } from './ownerScopedWrites.ts'
 import { withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
@@ -49,6 +51,28 @@ function editableSpec(block: unknown): ChartSpec | null {
   return spec
 }
 
+const DECK_CHART_ID = /^d:(\d{1,19}):(\d{1,6}):(\d{1,3})$/
+export const isDeckChartId = (v: unknown): v is string => {
+  const m = typeof v === 'string' ? DECK_CHART_ID.exec(v) : null
+  return !!m && inBigint(m[1] as string)
+}
+/** `d:<deckId>:<slide>:<n>` taken apart (slide and n are 0-based; n counts the chart figures of that slide). */
+export function parseDeckChartId(id: unknown): { deckId: string; slide: number; n: number } | null {
+  const m = isDeckChartId(id) ? DECK_CHART_ID.exec(id) : null
+  return m ? { deckId: m[1] as string, slide: Number(m[2]), n: Number(m[3]) } : null
+}
+
+/** The stored spec of a deck figure (its attribute text) when it can be edited: a v2 object with a known type and data. */
+function figureSpec(text: string | null): ChartSpec | null {
+  if (!text) return null
+  try {
+    const spec = JSON.parse(text)
+    return isRec(spec) && (CHART_TYPES as readonly string[]).includes(spec.type as string) && isRec(spec.data) && !('ref' in spec.data) ? (spec as unknown as ChartSpec) : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * The charts of the history the tool can edit, newest first, at most 8: a hint for the tool description only (update_chart re-reads the row through the
  * owner-scoped read). A block with no `chartId` (not yet persisted) is not addressable and is left out.
@@ -56,18 +80,36 @@ function editableSpec(block: unknown): ChartSpec | null {
 export function knownCharts(history: Array<{ blocks?: unknown }> = []): KnownChart[] {
   const out: KnownChart[] = []
   const seen = new Set<string>()
+  const decks = new Set<string>() // a deck is listed once, from its newest block
+  const titleOf = (spec: ChartSpec): string => {
+    const title = isRec(spec.format) && typeof spec.format.title === 'string' ? spec.format.title : ''
+    return title.replace(/\s+/g, ' ').trim().slice(0, 80)
+  }
   for (let i = (history || []).length - 1; i >= 0 && out.length < MAX_KNOWN_CHARTS; i--) {
     const blocks = history[i]?.blocks
     if (!Array.isArray(blocks)) continue
     for (let j = blocks.length - 1; j >= 0 && out.length < MAX_KNOWN_CHARTS; j--) {
       const b = blocks[j]
+      if (isRec(b) && b.type === 'deck-html' && b.deckId != null && Array.isArray(b.slides)) {
+        const deckId = String(b.deckId)
+        if (!/^\d{1,19}$/.test(deckId) || !inBigint(deckId) || decks.has(deckId)) continue
+        decks.add(deckId)
+        for (const [si, slide] of b.slides.entries()) {
+          const html = typeof slide === 'string' ? slide : isRec(slide) && typeof slide.html === 'string' ? slide.html : ''
+          for (const [n, f] of findChartFigures(html).entries()) {
+            if (out.length >= MAX_KNOWN_CHARTS) break
+            const spec = figureSpec(f.spec)
+            if (spec) out.push({ id: `d:${deckId}:${si}:${n}`, title: titleOf(spec), type: spec.type })
+          }
+        }
+        continue
+      }
       const id = isRec(b) ? b.chartId : undefined
       if (!isChatChartId(id) || seen.has(id)) continue
       const spec = editableSpec(b)
       if (!spec) continue
       seen.add(id)
-      const title = isRec(spec.format) && typeof spec.format.title === 'string' ? spec.format.title : ''
-      out.push({ id, title: title.replace(/\s+/g, ' ').trim().slice(0, 80), type: spec.type })
+      out.push({ id, title: titleOf(spec), type: spec.type })
     }
   }
   return out
@@ -168,6 +210,26 @@ export function applyChartEdit(stored: ChartSpec, edit: Rec): ChartEdit {
   } catch {
     return refuse([{ code: 'shape_mismatch', path: '' }])
   }
+}
+
+export type DeckChartEdit = { ok: true; slides: string[]; spec: ChartSpec; issues: ChartIssue[] } | { ok: false; notFound?: true; issues: ChartIssue[]; compatible_types?: ChartType[] }
+
+/**
+ * `slides` with the figure `id` names restyled: only that figure's attribute is rewritten, nothing else in the deck changes (no slide is re-materialized).
+ * The edit is judged exactly like a chat chart's (applyChartEdit). A slide or figure that is not there, or whose attribute is not an editable spec, is
+ * `notFound` (the caller gives the one not-found).
+ */
+export function applyDeckChartEdit(slides: string[], id: string, edit: Rec): DeckChartEdit {
+  const at = parseDeckChartId(id)
+  const html = at ? slides[at.slide] : undefined
+  if (!at || typeof html !== 'string') return { ok: false, notFound: true, issues: [] }
+  const f = findChartFigures(html)[at.n]
+  const stored = f ? figureSpec(f.spec) : null
+  if (!f || !stored) return { ok: false, notFound: true, issues: [] }
+  const r = applyChartEdit(stored, edit)
+  if (!r.ok) return r
+  const edited = html.slice(0, f.start) + withChartAttr(html.slice(f.start, f.openEnd), r.spec) + html.slice(f.openEnd)
+  return { ok: true, slides: slides.map((s, i) => (i === at.slide ? edited : s)), spec: r.spec, issues: r.issues }
 }
 
 // ---------------------------------------------------------------- the tool

@@ -4,6 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sanitizeHtmlDeck } from './blocks.ts'
+import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { findChartFigures } from '../shared/deckPlaceholders.ts'
 import { SLIDE_MATERIALIZE_POLICY } from './deckHtmlPolicy.ts'
 
@@ -62,15 +63,17 @@ test('the model\'s format is kept as written; a partial spec is repaired, not re
 })
 
 test('an oversized attribute is a table, not a truncated tag', () => {
-  const rows = Array.from({ length: 4000 }, (_, i) => ({ label: `L${i}`, value: i }))
+  const rows = Array.from({ length: 12000 }, (_, i) => ({ label: `L${i}`, value: i }))
   const out = save(fig({ v: 2, type: 'bar', data: { series: [{ name: 'S', data: rows }] } }))
   assert.equal(findChartFigures(out).length, 0)
-  assert.ok(!/data-prism-chart/.test(out))
+  assert.ok(!/data-prism-chart=/.test(out))
+  assert.match(out, /<table/)
 })
 
 test('hand-drawn SVG slides are stored exactly as before', () => {
   const html = '<section class="slide"><svg viewBox="0 0 10 10"><rect width="5" height="5" fill="#123456"/></svg></section>'
-  assert.equal(save(html), html)
+  assert.equal(save(html), sanitizeDeckSlideHtml(html), 'the same bytes the sanitizer alone produces (no chart pass touches it)')
+  assert.match(save(html), /<rect[^>]*fill="#123456"/)
 })
 
 test('the materialize policy tells the model to write the placeholder, not to draw chart SVG', () => {

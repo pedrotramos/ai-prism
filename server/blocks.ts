@@ -8,6 +8,7 @@ import { matchSheetCategory } from './sheetGeo.ts'
 import { describeCandidates } from './analysis.ts'
 import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
 import { isChatChartId } from './chartTools.ts'
+import { canonicalizeDeckCharts } from './deckCharts.ts'
 import { logger } from './log.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
@@ -79,10 +80,14 @@ export function sanitizeHtmlDeck(raw: Json) {
     .map((s: Json) => {
       let html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : ''
       if (!html.trim()) return null
+      // chart placeholders first (design-charts CH5): a valid spec shrinks to its canonical attribute before the cap can cut a tag in half
+      html = canonicalizeDeckCharts(html)
       // cap first (bounds the work), then neutralize: handlers, script URLs, meta/base/link/frames/forms,
       // ping and every remote src/srcset/poster/url()/@import (md-exfil T5). A cut tag is closed by the parser.
       if (html.length > MAX_HTML_SLIDE_CHARS) html = html.slice(0, MAX_HTML_SLIDE_CHARS)
       html = sanitizeDeckSlideHtml(html)
+      // the sanitizer re-serializes every attribute (double quotes, &quot;): the figure goes back to its canonical form, and a cap that cut a figure is a table or nothing
+      html = canonicalizeDeckCharts(html)
       return html.trim() ? html : null
     })
     .filter(Boolean)
