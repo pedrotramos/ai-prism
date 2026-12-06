@@ -72,7 +72,7 @@ async function serve(over: { env?: Record<string, string | undefined>; supported
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const call = async (method: string, path: string, body?: unknown, who: { email?: string; admin?: boolean } = { email: 'ana@example.com', admin: true }) => {
-    const headers: Record<string, string> = { 'content-type': 'application/json', host: 'app.example.com' }
+    const headers: Record<string, string> = { 'content-type': 'application/json', 'x-forwarded-host': 'app.example.com' }
     if (who.email) headers['x-test-email'] = who.email
     if (who.admin) headers['x-test-admin'] = '1'
     const r = await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })

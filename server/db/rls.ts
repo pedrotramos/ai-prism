@@ -80,7 +80,7 @@ export const RLS_0007_TABLES = Object.freeze([...RLS_SETTINGS_TABLES, ...RLS_AUD
 export const RLS_PROJECT_TABLES = Object.freeze(['projects', 'project_members', 'project_files'])
 export const RLS_0005_TABLES = RLS_PROJECT_TABLES
 // RLS on (ENABLE) but not FORCE: see 'project' above
-export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members', 'shares', 'share_recipients'])
+export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members', 'shares', 'share_recipients', 'oauth_connection_health'])
 // created with their policies by 0006_user_memories (direct family: own rows only)
 export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_state'])
 
@@ -111,6 +111,11 @@ export const RLS_0036_TABLES = Object.freeze(['artifact_versions', 'share_versio
 // Owner-only (aitr_* policies, InitPlan form, no admin read: events are transient content), ENABLE + FORCE.
 export const RLS_0039_TABLES = Object.freeze(['turn_runs', 'turn_events'])
 
+// created with its policy and its SECURITY DEFINER writer by 0042_oauth_connection (v2-scope runner-t7, D60): the one health row of the optional OAuth
+// connection. ENABLE without FORCE: the definer function oauth_connection_report() writes it as the table owner; the app role only reads it (one
+// SELECT policy, no write policy), see RLS_NOT_FORCED_TABLES.
+export const RLS_0042_TABLES = Object.freeze(['oauth_connection_health'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -126,4 +131,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0036_TABLES,
   ...RLS_0034_TABLES,
   ...RLS_0039_TABLES,
+  ...RLS_0042_TABLES,
 ])

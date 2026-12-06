@@ -110,8 +110,6 @@ async function asApp<T>(d: { db: string; sp: string }, who: { email: string; adm
     }
   })
 }
-const WRITE_SQL = `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, $2::jsonb, 'h', NOW())
-  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`
 
 const ON = { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }
 const WRITE_SQL = `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, $2::jsonb, 'h', NOW())
