@@ -16,7 +16,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `README.md` | `44fc7b9` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
-| `docs/README.md` | `b6a400b` | [current](pt-BR/README.md) | [machine](es/README.md) |  |
+| `docs/README.md` | `cd727a5` | [current](pt-BR/README.md) | [current](es/README.md) |  |
 | `docs/agents.md` | `f4cdf97` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
 | `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
 | `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
@@ -25,6 +25,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-apps.md` | `5187fdd` | [current](pt-BR/mcp-apps.md) | [machine](es/mcp-apps.md) |  |
 | `docs/mcp-connections.md` | `5a5beb9` | [current](pt-BR/mcp-connections.md) | [machine](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
+| `docs/oauth-connection.md` | `c22285e` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `aca7d9a` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
 | `docs/operations.md` | `e7173b4` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |

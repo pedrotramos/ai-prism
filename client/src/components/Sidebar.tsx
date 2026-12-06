@@ -139,6 +139,8 @@ interface SidebarProps {
   onNewChatInProject?: (id: number) => void
   onProjectsChanged?: () => void | Promise<void>
   onOpenSettings?: () => void
+  /** admins only (Shell passes it just for them): opens the admin tab, where the OAuth connection card lives */
+  onOpenOauthAdmin?: () => void
   /** the account menu: the chosen theme ('system' | 'light' | 'dark') and the interface language, with their setters */
   theme?: string
   onSetTheme?: (theme: string) => void
@@ -193,6 +195,7 @@ export default function Sidebar({
   onNewChatInProject,
   onProjectsChanged,
   onOpenSettings,
+  onOpenOauthAdmin,
   theme = 'system',
   onSetTheme,
   uiLang = 'auto',
@@ -837,6 +840,7 @@ export default function Sidebar({
             uiLang={uiLang}
             onSetUiLang={(v) => onSetUiLang?.(v)}
             onOpenSettings={onOpenSettings}
+            onOpenOauthAdmin={onOpenOauthAdmin}
             open={userMenuOpen}
             onOpenChange={setUserMenuOpen}
           >
