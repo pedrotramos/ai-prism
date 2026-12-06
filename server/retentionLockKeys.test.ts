@@ -171,6 +171,33 @@ test('the guard accepts imported keys and imported hash helpers, and ignores com
   assert.deepEqual(bad('// pg_advisory_lock(1) is mentioned here\n/* and pg_try_advisory_lock(2)\n here */\nconst x = 1'), [])
 })
 
+test('the guard rejects case-folded PostgreSQL function names', () => {
+  assert.equal(bad("await c.query('SELECT PG_ADVISORY_XACT_LOCK(123)')").length, 1)
+})
+
+test('the guard scans executable code after a same-line block comment', () => {
+  assert.equal(bad("/* comment */ await c.query('SELECT pg_advisory_xact_lock(123)')").length, 1)
+})
+
+function assertSourceExtensionIsGuarded(extension: string): void {
+  const name = `__qa_lock_guard_${process.pid}.${extension}`
+  const target = path.join(SERVER, name)
+  fs.writeFileSync(target, "const q = 'SELECT pg_advisory_xact_lock(123)'\n")
+  try {
+    assert.ok(lockCallViolations(sourceFiles(SERVER)).some((v) => v.startsWith(name)), `${extension} was skipped`)
+  } finally {
+    fs.rmSync(target, { force: true })
+  }
+}
+
+test('the source guard scans CommonJS server files', () => {
+  assertSourceExtensionIsGuarded('cjs')
+})
+
+test('the source guard scans SQL server files', () => {
+  assertSourceExtensionIsGuarded('sql')
+})
+
 test('the guard fails a literal, a local const, arithmetic, an interpolation, a foreign import, and the QA r2 value forms', () => {
   const q = (arg: string) => `await c.query('SELECT pg_try_advisory_lock($1)', [${arg}])`
   assert.equal(bad(q('0x41505235')).length, 1) // literal parameter
