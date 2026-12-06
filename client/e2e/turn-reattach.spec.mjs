@@ -7,6 +7,7 @@ import { test, expect } from './isolated.mjs'
 import { newVariantContext } from './lib.mjs'
 
 const SESSION = '27'
+const RUN_ID = '00000000-0000-4000-8000-000000000027'
 const COMMITTED = [
   { id: '65', role: 'user', content: 'Draft a friendly onboarding email for new workspace users.' },
   { id: '66', role: 'assistant', content: 'Hello world', model: 'databricks-claude-sonnet-5-5' },
@@ -102,5 +103,49 @@ test('an interrupted run shows the banner with Continue, and Continue runs the c
   // the fetch shim of newVariantContext answers the continue route with a stream the test owns: it exists only once the route was called
   await page.waitForFunction(() => !!window.__sse)
   await expect(banner).toHaveCount(0) // a turn is streaming now
+  await ctx.close()
+})
+
+test('stop before the first run frame still cancels the accepted server turn', async ({ browser, baseURL }) => {
+  await fx(baseURL, '/reset', { sessionId: SESSION, status: 'finished' })
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  await page.route('**/api/sessions/27/messages', (route) => route.fulfill({ json: { messages: COMMITTED.slice(0, 1) } }))
+  const noRunProbe = page.waitForResponse((r) => r.url().endsWith(`/api/sessions/${SESSION}/turn`) && r.status() === 204)
+  await page.goto(`${baseURL}/#/chat/${SESSION}`)
+  await noRunProbe
+
+  // The server has accepted a detached run, but its run frame has not reached this client yet.
+  const send = page.locator('button[title="Send"]')
+  await page.locator('textarea').first().fill('Another question')
+  await expect(send).toBeEnabled()
+  await fx(baseURL, '/reset', { sessionId: SESSION, status: 'running' })
+  await send.click()
+  await page.waitForFunction(() => !!window.__sse)
+  const stop = page.locator('button[title="Stop"]')
+  await expect(stop).toBeVisible()
+  await stop.click()
+  await expect.poll(async () => (await fx(baseURL, '/state')).cancels).toBe(1)
+  await expect.poll(async () => (await fx(baseURL, '/state')).status).toBe('cancelled')
+  await ctx.close()
+})
+
+test('failed /cancel keeps the active run visible instead of dropping its only client connection', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, baseURL, 'running')
+  let attempts = 0
+  await page.route('**/api/turns/*/cancel', async (route) => {
+    attempts++
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'temporarily unavailable' }) })
+  })
+  const stop = page.locator('button[title="Stop"]')
+  await expect(stop).toBeVisible()
+  const response = page.waitForResponse((r) => r.url().endsWith(`/api/turns/${RUN_ID}/cancel`))
+  await stop.click()
+  await expect.poll(() => attempts).toBe(1)
+  await response
+  // Flush the paint after the failed response so the assertion observes the post-catch UI.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())))
+  await expect.poll(async () => (await fx(baseURL, '/state')).status).toBe('running')
+  await expect(page.locator('button[title="Stop"]')).toBeVisible()
   await ctx.close()
 })

@@ -168,3 +168,23 @@ test('the input listeners are removed by the stop function', () => {
   stop()
   assert.equal(doc.listenerCount(), 0)
 })
+
+test('input at the idle threshold resumes immediately even when the previous ping is still inside the interval', async () => {
+  const { doc, win } = fakeEnv()
+  let clock = 0
+  let pings = 0
+  startDbKeepAlive({ doc, win, now: () => clock, ping: async () => pings++, idleMs: IDLE_MS })
+
+  clock += KEEPALIVE_INTERVAL_MS
+  win.tick()
+  await flush()
+  clock += KEEPALIVE_INTERVAL_MS
+  win.tick()
+  await flush()
+  assert.equal(pings, 2)
+
+  clock += 2 * 60 * 1000 // exactly 10 minutes since the last input; only 2 minutes since the last ping
+  doc.fire('pointerdown')
+  await flush()
+  assert.equal(pings, 3, 'the first input after idle resumes the keep-alive immediately')
+})
