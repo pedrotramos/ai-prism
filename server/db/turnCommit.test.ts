@@ -237,6 +237,23 @@ test('pure on its inputs: the same input twice yields two independent complete a
   assert.deepEqual(await persisted(sessionId), { prompts: 1, answers: 2, tool_calls: 2, decks: 2, sheets: 2, docs: 2, charted: true })
 })
 
+test('CH3: every chart block of the stored message carries chartId c:<messageId>:<n> (n = its index among the message\'s charts); the row and the returned blocks agree', { skip: SKIP }, async () => {
+  const { sessionId } = await sessionWithPrompt('chartid')
+  const spec = (t: string) => ({ v: 2, type: t, data: { series: [{ name: 's', data: [{ label: 'a', value: 1 }] }] } })
+  const input = {
+    sessionId,
+    blocks: [{ type: 'insight', title: 'x', body: 'y' }, { type: 'chart', v: 2, spec: spec('bar') }, { type: 'table', columns: ['a'], rows: [] }, { type: 'chart', v: 2, spec: spec('line') }] as Array<Record<string, unknown>>,
+    message: { content: 'answer {{block:1}} {{block:3}}', model: 'm1' },
+  }
+  const done = await commitTurnAnswer(A, TOKEN, input)
+  const charts = done.blocks.filter((b) => b.type === 'chart')
+  assert.deepEqual(charts.map((b) => b.chartId), [`c:${done.id}:0`, `c:${done.id}:1`])
+  const [row] = await q(`SELECT blocks FROM chat_messages WHERE id = $1`, [done.id])
+  assert.deepEqual(row.blocks, done.blocks, 'what the row stores is what the stream announces')
+  assert.equal(input.blocks[1]!.chartId, undefined, 'the caller\'s blocks are untouched')
+  assert.equal(row.blocks[0].chartId, undefined, 'other kinds carry no chartId')
+})
+
 test('another user\'s session: 404 and nothing written (the ownership predicate of every helper)', { skip: SKIP }, async () => {
   const { sessionId } = await sessionWithPrompt('foreign')
   await assert.rejects(commitTurnAnswer(B, 'token-b', answerInput(sessionId, 'foreign')), (e: unknown) => (e as { status?: number }).status === 404)

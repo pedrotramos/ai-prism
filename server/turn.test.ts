@@ -869,6 +869,30 @@ describe('turn routes', { skip: SKIP }, () => {
     }
   })
 
+  test('CH3 3-route parity: a v2 chart fence yields the same chart block (type, format, data, chartId of its own message) on /chat, /continue and /regenerate', async () => {
+    const fence = { type: 'chart', v: 2, spec: { type: 'line', data: { series: [{ name: 'receita', data: [{ label: 'Jan', value: 10 }, { label: 'Fev', value: 14 }, { label: 'Mar', value: 9 }] }] }, format: { title: 'Fevereiro foi o pico', highlight: { points: [{ label: 'Fev' }] }, annotations: [{ kind: 'line', axis: 'y', value: 'mean' }] } } }
+    const fenceTag = `[fake:fence:${Buffer.from(JSON.stringify(fence)).toString('base64url')}]`
+    const { viaChat, viaRegen, viaCont } = await threeRoutes(`Mostre a receita [fake-chart] ${fenceTag} (${RUN})`)
+    const chartOf = (r: Loose) => {
+      const charts = blocksOf(r, 'chart')
+      assert.equal(charts.length, 1, 'exactly one chart block')
+      return charts[0]
+    }
+    const [a, b, c] = [viaChat, viaRegen, viaCont].map(chartOf)
+    for (const x of [a, b, c]) {
+      assert.equal(x.v, 2)
+      assert.equal(x.spec.type, 'line', 'the model\'s type reaches the client unchanged')
+      assert.equal(x.spec.format.title, 'Fevereiro foi o pico')
+      assert.deepEqual(x.spec.format.highlight, { points: [{ label: 'Fev' }] })
+      assert.deepEqual(x.spec.data.series[0].data.map((p: Loose) => p.value), [10, 14, 9])
+      assert.match(x.chartId, /^c:\d+:0$/, 'stamped at commit with its own message id and index')
+    }
+    assert.deepEqual(b.spec, a.spec)
+    assert.deepEqual(c.spec, a.spec)
+    const ids = [a, b, c].map((x) => x.chartId.split(':')[1])
+    assert.equal(new Set(ids).size, 3, 'each variant is its own message')
+  })
+
   // ------------------------------------------------------------ W2-12: artifact tools
 
   const fakeArgs = (obj: Loose) => `[fake:args:${Buffer.from(JSON.stringify(obj)).toString('base64url')}]`
