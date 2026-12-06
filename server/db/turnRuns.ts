@@ -37,10 +37,10 @@ export const TURN_FINAL_STATUSES: readonly TurnFinalStatus[] = Object.freeze(['s
 /** The code a run gets when its lease lapses (recoverExpired). */
 export const TURN_INTERRUPTED_CODE = 'turn_interrupted'
 
-/** A batch the run cannot take: `turn_seq_invalid` (range and event count disagree) or `turn_seq_gap` (it does not start at last_seq + 1). Never stored. */
+/** A batch the run cannot take: `turn_seq_invalid` (range and event count disagree), `turn_seq_gap` (it does not start at last_seq + 1) or `turn_seq_conflict` (the range was stored with other events). Never stored, never renews the lease. */
 export class TurnSeqError extends Error {
-  readonly code: 'turn_seq_invalid' | 'turn_seq_gap'
-  constructor(code: 'turn_seq_invalid' | 'turn_seq_gap', message: string) {
+  readonly code: 'turn_seq_invalid' | 'turn_seq_gap' | 'turn_seq_conflict'
+  constructor(code: 'turn_seq_invalid' | 'turn_seq_gap' | 'turn_seq_conflict', message: string) {
     super(message)
     this.name = 'TurnSeqError'
     this.code = code
@@ -86,21 +86,16 @@ export function recoverExpired(ownerEmail: Ident, token: Ident, scope: { session
  * Recovery for the next creator of a run in a chat: moves EVERY expired `running` run of the chat to `interrupted`, whoever owns it. A project member's
  * run on a shared chat is invisible to the chat owner (turn_runs_owner), so the owner-scoped recoverExpired cannot clear it and the unique index would
  * answer `busy` for good. Row-level security decides which rows this can touch (migration 0039, aitr_runs_recover: an expired running run of a chat the
- * caller sees); no events are read. The expiry clock is the database's, or the transaction-local app.turn_now when a test injects `now`.
+ * caller sees), and ITS expiry clock is the server's now(): nothing here can move it, so `now` below only narrows this statement. A run of another
+ * member is therefore recoverable only after its lease really lapsed on the database clock. No events are read.
  */
 async function recoverChatLeasesTx(c: DbClient, sessionId: SessionId, now: Now): Promise<number> {
-  const at = nowParam(now)
-  if (at) await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at])
-  try {
-    const r = await c.query(
-      `UPDATE turn_runs SET status = 'interrupted', error_code = '${TURN_INTERRUPTED_CODE}', finished_at = COALESCE($2::timestamptz, now())
-        WHERE session_id = $1::bigint AND status = 'running' AND lease_expires_at < COALESCE($2::timestamptz, now())`,
-      [sessionId, at]
-    )
-    return r.rowCount ?? 0
-  } finally {
-    if (at) await c.query(`SELECT set_config('app.turn_now', '', true)`)
-  }
+  const r = await c.query(
+    `UPDATE turn_runs SET status = 'interrupted', error_code = '${TURN_INTERRUPTED_CODE}', finished_at = COALESCE($2::timestamptz, now())
+      WHERE session_id = $1::bigint AND status = 'running' AND lease_expires_at < COALESCE($2::timestamptz, now())`,
+    [sessionId, nowParam(now)]
+  )
+  return r.rowCount ?? 0
 }
 
 // ---- createTurnRun ---------------------------------------------------------------------------------------------------
@@ -144,8 +139,8 @@ export function createTurnRun(ownerEmail: Ident, token: Ident, i: CreateTurnRunI
  * `leaseHeld` false = this instance no longer holds a running run (recovered, cancelled elsewhere, the chat was deleted): nothing was stored and
  * the runner must stop without committing; `cancelRequested` = a stop was asked (requestCancel) and the runner should abort.
  * The stream has no holes: the batch must hold exactly seqTo - seqFrom + 1 events and start at last_seq + 1, otherwise a TurnSeqError is thrown and
- * nothing changes (a replay cursor can then never skip an event). A RETRY of the batch just stored (same seqFrom and seqTo, e.g. the ack was lost)
- * stores nothing again and only renews the lease.
+ * nothing changes (a replay cursor can then never skip an event). A RETRY of the batch just stored (same seqFrom, seqTo AND events, e.g. the ack was lost)
+ * stores nothing again and only renews the lease; the same range with other events is a `turn_seq_conflict` and renews nothing.
  */
 export async function appendTurnEventsTx(
   c: DbClient,
@@ -176,13 +171,16 @@ export async function appendTurnEventsTx(
     // not the contiguous next batch: no longer ours (leaseHeld false), a retry of the batch just stored, or a gap / overlap (refused)
     const held = await c.query(
       `SELECT r.last_seq, cancel_requested_at IS NOT NULL AS cancel_requested,
-              (SELECT e.seq_to FROM turn_events e WHERE e.run_id = r.id AND e.seq_from = $4::int) AS stored_to
+              (SELECT e.seq_to FROM turn_events e WHERE e.run_id = r.id AND e.seq_from = $4::int) AS stored_to,
+              (SELECT e.events = $5::jsonb FROM turn_events e WHERE e.run_id = r.id AND e.seq_from = $4::int) AS same_events
          FROM turn_runs r WHERE r.id = $1::uuid AND r.owner_email = $2 AND r.instance_id = $3 AND r.status = 'running'`,
-      [runId, ownerEmail, instanceId, batch.seqFrom]
+      [runId, ownerEmail, instanceId, batch.seqFrom, JSON.stringify(batch.events)]
     )
     const row = held.rows[0]
     if (!row) return { cancelRequested: false, leaseHeld: false }
     if (row.stored_to !== null && Number(row.stored_to) === batch.seqTo) {
+      // the same range again: only the SAME events are an idempotent retry; others are refused, and the lease is not renewed
+      if (row.same_events !== true) throw new TurnSeqError('turn_seq_conflict', `batch ${batch.seqFrom}..${batch.seqTo} was already stored with different events`)
       await c.query(
         `UPDATE turn_runs SET lease_expires_at = COALESCE($4::timestamptz, now()) + make_interval(secs => $5::double precision)
           WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'`,

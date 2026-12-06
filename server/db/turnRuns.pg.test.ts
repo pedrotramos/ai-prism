@@ -122,6 +122,10 @@ const ANA = 'ana@test.invalid'
 const BIA = 'bia@test.invalid'
 const T0 = new Date('2030-01-01T00:00:00.000Z')
 const at = (ms: number) => new Date(T0.getTime() + ms)
+// The recovery policies of a SHARED chat read the SERVER clock (nothing a caller can set), so a test cannot make another member's lease lapse by passing
+// `now`: it moves that lease into the past, as the superuser, the way a dead process's lease would have aged.
+const expireOnServerClock = (d: Dep, runId: string) =>
+  as(d.db, SUPERUSER, (c) => c.query(`UPDATE ai_prism.turn_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [runId]))
 const session = (d: Dep, email: string) =>
   asApp(d, email, async (c) => (await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [email])).rows[0].id as string)
 const start = (d: Dep, email: string, sessionId: string, extra: Record<string, unknown> = {}) =>
@@ -323,6 +327,7 @@ test("a project owner can start after another member's run lease expires", { ski
   assert.equal((await asApp(d, BIA, (c) => readTurnEventsTx(c, BIA, runId, 0)))?.status, 'running')
   assert.equal(await asApp(d, ANA, (c) => readTurnEventsTx(c, ANA, runId, 0)), null, "the chat owner cannot attach to another member's live run")
   assert.equal(await asApp(d, ANA, (c) => recoverExpiredTx(c, ANA, { sessionId: s, now: at(61_000) })), 0)
+  await expireOnServerClock(d, runId)
   const ownerRun = await start(d, ANA, s, { now: at(61_000), instanceId: 'owner-after-expiry' })
   assert.ok(typeof ownerRun === 'object', 'an expired run in the chat must not leave every other project member stuck busy')
 })
@@ -352,6 +357,7 @@ test('shared chat: the recovery of a member run exposes no events and never touc
   // the events are never visible to the chat owner, live or expired
   assert.deepEqual(await raw(ANA, `SELECT 1 FROM turn_events WHERE run_id = $1`, [runId]), [])
   // lapsed: the next creator recovers it (same transaction) and the member's events stay invisible
+  await expireOnServerClock(d, runId)
   const mine = await asApp(d, ANA, (c) => start2(c, ANA, s, at(62_000)))
   assert.ok(typeof mine === 'object', 'the chat owner can start once the member lease lapsed')
   const after = await as(d.db, SUPERUSER, (c) => c.query(`SELECT status, error_code, finished_at IS NOT NULL AS fin FROM ai_prism.turn_runs WHERE id = $1`, [runId]))
@@ -361,9 +367,9 @@ test('shared chat: the recovery of a member run exposes no events and never touc
   // the recover policy cannot hand a lapsed run to another owner, nor edit anything but the end of it
   assert.equal(await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, (mine as { runId: string }).runId, 'inst-x', { status: 'cancelled', errorCode: null, messageId: null, now: at(62_500) })), true)
   const r2 = ((await asApp(d, BIA, (c) => start2(c, BIA, s, at(63_000)))) as { runId: string }).runId
+  await expireOnServerClock(d, r2)
   await assert.rejects(
     asApp(d, ANA, async (c) => {
-      await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at(200_000).toISOString()])
       await c.query(`UPDATE turn_runs SET owner_email = $2, status = 'interrupted', error_code = 'turn_interrupted', finished_at = now() WHERE id = $1`, [r2, ANA])
     }),
     /immutable|row-level security/i,
@@ -460,11 +466,18 @@ test('recovery clock cannot expose or update runs in chats the member cannot see
     return { visible: visible.rowCount, changed: changed.rowCount }
   })
   assert.deepEqual(otherChat, { visible: 0, changed: 0 })
-  await assert.rejects(
-    asApp(d, BIA, async (c) => {
+  // while the run is live the member cannot touch the row at all (0 rows), forged clock or not
+  assert.equal(
+    (await asApp(d, BIA, async (c) => {
       await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at(600_000).toISOString()])
-      await c.query(`UPDATE turn_runs SET session_id = $2 WHERE id = $1`, [sharedRun, privateSession])
-    }),
+      return c.query(`UPDATE turn_runs SET session_id = $2 WHERE id = $1`, [sharedRun, privateSession])
+    })).rowCount,
+    0
+  )
+  // once its lease really lapsed (server clock) the row is reachable, and the trigger still freezes the identity columns
+  await expireOnServerClock(d, sharedRun)
+  await assert.rejects(
+    asApp(d, BIA, (c) => c.query(`UPDATE turn_runs SET session_id = $2 WHERE id = $1`, [sharedRun, privateSession])),
     /identity columns are immutable/i
   )
   assert.equal((await asApp(d, BIA, (c) => c.query(`SELECT count(*)::int AS n FROM turn_events WHERE run_id = $1`, [sharedRun]))).rows[0].n, 0)
@@ -493,4 +506,20 @@ test('a same-range retry with different event payload is rejected and cannot ren
     { rejected: true, result: undefined, leaseUnchanged: true, events: original.events.map((event, i) => ({ seq: i + 1, event })) },
     'only a retry with the same payload can be acknowledged as idempotent'
   )
+})
+
+test('a same-range retry with other events is a typed turn_seq_conflict; the identical retry stays idempotent and renews the lease', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const { runId } = (await start(d, ANA, s)) as { runId: string }
+  const original = { seqFrom: 1, seqTo: 2, events: [{ type: 'token', text: 'a' }, { type: 'token', text: 'b' }] }
+  const append = (batch: typeof original, ms: number) => asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', batch, 60_000, at(ms)))
+  const lease = async () => new Date((await as(d.db, SUPERUSER, (c) => c.query(`SELECT lease_expires_at FROM ai_prism.turn_runs WHERE id = $1`, [runId]))).rows[0].lease_expires_at).getTime()
+  await append(original, 1_000)
+  assert.equal(await lease(), at(61_000).getTime())
+  await assert.rejects(append({ ...original, events: [{ type: 'token', text: 'x' }, { type: 'token', text: 'b' }] }, 50_000), (e: unknown) => e instanceof TurnSeqError && e.code === 'turn_seq_conflict')
+  assert.equal(await lease(), at(61_000).getTime(), 'a conflicting retry renews nothing')
+  assert.deepEqual(await append(original, 20_000), { cancelRequested: false, leaseHeld: true }, 'the identical retry is acknowledged')
+  assert.equal(await lease(), at(80_000).getTime(), 'and renews the lease')
+  assert.deepEqual((await asApp(d, ANA, (c) => readTurnEventsTx(c, ANA, runId, 0)))?.events.map((e) => e.event), original.events, 'the stored events are the originals')
 })

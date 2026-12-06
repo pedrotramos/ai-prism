@@ -22,8 +22,7 @@
 --                                       UPDATE against the SELECT policies, so the result of the recovery has to be readable by it
 --   aitr_runs_recover       FOR UPDATE  an expired `running` run of such a chat; the new row must be `interrupted` / turn_interrupted with finished_at set
 -- Only run METADATA of a dead run (id, owner, route, times, status) becomes visible to the people who see the chat. turn_events keeps the owner-only policy, so the member's events stay
--- invisible to the chat owner, and a live run is never visible or touchable. "Expired" is the database clock, or the transaction-local app.turn_now
--- (set by the db module only when a test injects time). A guard trigger refuses any change of id, owner_email, session_id, instance_id, route, run_as and
+-- invisible to the chat owner, and a live run is never visible or touchable. "Expired" is the SERVER clock (now()) and nothing a caller can set: a custom setting such as app.* is writable by the app role itself, so a clock read from one would let a project member forge expiry and interrupt another member's live run (QA r2). A guard trigger refuses any change of id, owner_email, session_id, instance_id, route, run_as and
 -- started_at, so the recover policy cannot hand a run to another owner. createTurnRun calls it in its own transaction, before the insert.
 --
 -- DDL only (after 0003 a migration never touches rows), idempotent (IF NOT EXISTS, drop + create policy). Down: 0039_turn_runs.down.sql.
@@ -79,7 +78,7 @@ DROP POLICY IF EXISTS aitr_runs_recover_read ON ai_prism.turn_runs;
 CREATE POLICY aitr_runs_recover_read ON ai_prism.turn_runs FOR SELECT
   USING (
     (
-      (status = 'running' AND lease_expires_at < COALESCE(NULLIF(current_setting('app.turn_now', true), '')::timestamptz, now()))
+      (status = 'running' AND lease_expires_at < now())
       OR (status = 'interrupted' AND error_code = 'turn_interrupted')
     )
     AND EXISTS (SELECT 1 FROM ai_prism.chat_sessions s WHERE s.id = turn_runs.session_id)
@@ -89,7 +88,7 @@ DROP POLICY IF EXISTS aitr_runs_recover ON ai_prism.turn_runs;
 CREATE POLICY aitr_runs_recover ON ai_prism.turn_runs FOR UPDATE
   USING (
     status = 'running'
-    AND lease_expires_at < COALESCE(NULLIF(current_setting('app.turn_now', true), '')::timestamptz, now())
+    AND lease_expires_at < now()
     AND EXISTS (SELECT 1 FROM ai_prism.chat_sessions s WHERE s.id = turn_runs.session_id)
   )
   WITH CHECK (status = 'interrupted' AND error_code = 'turn_interrupted' AND finished_at IS NOT NULL);
