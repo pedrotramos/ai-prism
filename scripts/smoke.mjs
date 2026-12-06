@@ -29,6 +29,9 @@
 // database is down (by design, identity never takes the shell down). That is why the
 // persistence step (reading the messages back) is what proves Lakebase responds.
 
+// the one reader of an SSE block (the stream's `id:` and `data:` share a block)
+import { sseData } from '../shared/sse.ts'
+
 const USAGE = `Usage: node scripts/smoke.mjs [--url <APP_URL>] [--model <id>] [--help]
 
 Checks, in this order: the SPA responds (and the login redirect), identity (/api/me),
@@ -158,10 +161,11 @@ async function postChatTurn(payload, files = []) {
     while ((idx = buffer.indexOf('\n\n')) >= 0) {
       const raw = buffer.slice(0, idx).trim()
       buffer = buffer.slice(idx + 2)
-      if (!raw.startsWith('data:')) continue
+      const data = sseData(raw)
+      if (data === null) continue
       let ev
       try {
-        ev = JSON.parse(raw.slice(5).trim())
+        ev = JSON.parse(data)
       } catch {
         continue
       }
