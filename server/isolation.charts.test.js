@@ -127,6 +127,9 @@ async function seed() {
   fx.goneMsg = await message(fx.aChat1, [])
   await q(`UPDATE chat_messages SET blocks = $2 WHERE id = $1`, [fx.goneMsg, JSON.stringify(stamped(fx.goneMsg))])
   await q(`DELETE FROM chat_messages WHERE id = $1`, [fx.goneMsg])
+  // a chart stored as the table fallback (it could not be drawn) is not editable
+  fx.fatalMsg = await message(fx.aChat1, [])
+  await q(`UPDATE chat_messages SET blocks = $2 WHERE id = $1`, [fx.fatalMsg, JSON.stringify([{ type: 'chart', v: 2, fatal: true, chartId: `c:${fx.fatalMsg}:0`, spec: { v: 2, type: 'table', data: SPEC.data } }])])
 }
 
 /** fn(app) inside a transaction carrying this identity (rolled back). */
@@ -156,9 +159,9 @@ test("another session of the same user is null: the chart must belong to the tur
   assert.equal(await read(ALICE, fx.aChat2, `c:${fx.aMsg}:0`), null)
 })
 
-test('a deleted message, a wrong index and a malformed id are null, and nothing was written', { skip: SKIP }, async () => {
+test('a deleted message, a table fallback, a wrong index and a malformed id are null, and nothing was written', { skip: SKIP }, async () => {
   const before = (await q(`SELECT count(*)::int AS n FROM chat_messages`))[0].n
-  for (const id of [`c:${fx.goneMsg}:0`, `c:${fx.aMsg}:5`, `c:${fx.aMsg}`, `c:${fx.aMsg}:0; DROP TABLE chat_messages`, 'c:abc:0', '', `d:${fx.aMsg}:0:0`, null, 7]) {
+  for (const id of [`c:${fx.goneMsg}:0`, `c:${fx.fatalMsg}:0`, `c:${fx.aMsg}:5`, `c:${fx.aMsg}`, `c:${fx.aMsg}:0; DROP TABLE chat_messages`, 'c:abc:0', '', `d:${fx.aMsg}:0:0`, null, 7]) {
     assert.equal(await read(ALICE, fx.aChat1, id), null, String(id))
   }
   assert.equal((await q(`SELECT count(*)::int AS n FROM chat_messages`))[0].n, before)

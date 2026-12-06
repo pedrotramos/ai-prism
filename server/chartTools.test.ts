@@ -144,7 +144,7 @@ test('update_chart exists only when the chat has a chart, needs no artifact capa
   assert.deepEqual(params.required, ['chart_id'])
 })
 
-function harness(stored: Loose = { spec: SPEC }) {
+function harness(stored: Loose = SPEC) {
   const reads: unknown[][] = []
   const deps = {
     readChart: async (email: string, token: unknown, sessionId: unknown, id: string) => {
@@ -229,7 +229,7 @@ test('a missing, foreign, other-chat, deleted or malformed id is the SAME not-fo
   assert.equal(h.stage.size, 0)
 })
 
-test('a chart that cannot be drawn (a stored table fallback) is not editable: the same not-found', async () => {
-  const h = harness({ spec: { v: 2, type: 'table', data: { series: [] } } })
+test('a chart the read does not return (a stored table fallback is never returned) is the same not-found', async () => {
+  const h = harness(null)
   await assert.rejects(invokeArtifactTool('tok', h.resolver, { chart_id: 'c:41:0', format: { title: 'x' } }, h.ctx, h.deps), (e: Loose) => e.message === UPDATE_CHART_NOT_FOUND)
 })
