@@ -18,14 +18,10 @@ async function open(browser, baseURL, scenario) {
   await fx(baseURL, '/reset', { sessionId: SESSION, status: scenario })
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
   const page = await ctx.newPage()
-  const state = { committed: false, continues: 0 }
+  const state = { committed: false }
   await page.route('**/api/sessions/27/messages', (route) =>
     route.fulfill({ json: { messages: state.committed ? COMMITTED : COMMITTED.slice(0, 1) } })
   )
-  await page.route('**/api/sessions/27/continue', (route) => {
-    state.continues++
-    return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"done"}\n\n' })
-  })
   await page.goto(`${baseURL}/#/chat/${SESSION}`)
   return { ctx, page, state }
 }
@@ -98,11 +94,13 @@ test('the stop button posts /cancel and the run ends with the partial', async ({
 })
 
 test('an interrupted run shows the banner with Continue, and Continue runs the continue route', async ({ browser, baseURL }) => {
-  const { ctx, page, state } = await open(browser, baseURL, 'interrupted')
+  const { ctx, page } = await open(browser, baseURL, 'interrupted')
   const banner = page.locator('[data-turn-interrupted]')
   await expect(banner).toBeVisible()
   await expect(banner).toContainText(/interrupted/i)
   await banner.getByRole('button', { name: 'Continue' }).click()
-  await expect.poll(() => state.continues).toBe(1)
+  // the fetch shim of newVariantContext answers the continue route with a stream the test owns: it exists only once the route was called
+  await page.waitForFunction(() => !!window.__sse)
+  await expect(banner).toHaveCount(0) // a turn is streaming now
   await ctx.close()
 })

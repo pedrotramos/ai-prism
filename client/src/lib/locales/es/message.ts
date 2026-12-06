@@ -47,6 +47,8 @@ const catalog: Record<keyof typeof en, string> = {
   'message.actions': 'Acciones del mensaje',
   'message.emptyAnswer': 'No se recibió ninguna respuesta para este mensaje.',
   'message.continue': 'Continuar',
+  'turn.interrupted': 'Esta respuesta se interrumpió: el servidor se detuvo antes de terminar. Lo que ya se escribió se conserva.',
+  'turn.unreachable': 'Se perdió la conexión con esta respuesta. Sigue ejecutándose en el servidor: recarga la página para verla.',
   'message.retry': 'Reintentar',
   'message.tool.failed': 'Falló',
   'message.tool.done': 'Completada',

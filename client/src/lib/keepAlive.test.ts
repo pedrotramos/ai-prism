@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { startDbKeepAlive, KEEPALIVE_INTERVAL_MS } from './keepAlive.ts'
+import { startDbKeepAlive, KEEPALIVE_INTERVAL_MS, KEEPALIVE_INPUT_EVENTS } from './keepAlive.ts'
 
 const IDLE_MS = 10 * 60 * 1000
 
@@ -103,7 +103,7 @@ test('a failed ping is retried on the next opportunity', async () => {
 test('stop clears the timer and the listener', () => {
   const { doc, win } = fakeEnv()
   const stop = startDbKeepAlive({ doc, win, now: () => 0, ping: async () => {} })
-  assert.equal(doc.listenerCount(), 1)
+  assert.equal(doc.listenerCount(), 1 + KEEPALIVE_INPUT_EVENTS.length) // visibilitychange + the input events
   stop()
   assert.equal(doc.listenerCount(), 0)
   assert.equal(win.timers[0], null)
