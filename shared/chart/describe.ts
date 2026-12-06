@@ -156,7 +156,12 @@ export function chartRows(spec: ChartSpec, category = 'Category'): ChartRows {
   if ('items' in d) return { columns: ['label', 'value', 'parent'], rows: d.items.map((i) => [i.label, i.value, i.parent ?? null]) }
   if ('kpi' in d) return { columns: ['label', 'value', 'previous', 'target'], rows: [[d.kpi.label, d.kpi.value, d.kpi.previous ?? null, d.kpi.target ?? null]] }
   if ('bullets' in d) return { columns: ['label', 'value', 'target', 'ranges'], rows: d.bullets.map((b) => [b.label, b.value, b.target ?? null, b.ranges ? b.ranges.join(' ') : null]) }
-  if ('geo' in d) return { columns: ['region', 'value'], rows: (d.geo as Array<Array<string | number | undefined>>).map((r) => r.map((c) => c ?? null)) }
+  if ('geo' in d) {
+    const rows = d.geo as Array<Array<string | number | undefined>>
+    // a point map's rows are [lat, lng, value, label?]; a choropleth's are [region, value]
+    if (spec.type === 'pointmap') return { columns: ['lat', 'lng', 'value', 'label'], rows: rows.map((r) => [0, 1, 2, 3].map((i) => r[i] ?? null)) }
+    return { columns: ['region', 'value'], rows: rows.map((r) => r.map((c) => c ?? null)) }
+  }
   return { columns: [], rows: [] }
 }
 

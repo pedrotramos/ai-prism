@@ -9,6 +9,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { loadFixtures, newVariantContext, AXE_TAGS } from './lib.mjs'
+import { routeGeo } from './geoRoutes.mjs'
 import { FIXTURES, XSS_SPEC, HOSTILE } from '../../shared/chart/testFixtures.ts'
 
 const fx = loadFixtures()
@@ -254,13 +255,13 @@ test('a v1 pivot opens as its table, the heatmap is its chart, and a v1 scatter 
   await ctx.close()
 })
 
-test('what cannot be drawn is the data in a table with a quiet footnote: a fatal spec, a map type, a malformed v1 series', async ({ browser }) => {
+test('what cannot be drawn is the data in a table with a quiet footnote: a fatal spec, a map that matches no region, a malformed v1 series', async ({ browser }) => {
   const blocks = [
     v2({ v: 2, type: 'sunburst', data: { series: [series('A', [1, 2], ['x', 'y'])] }, format: { title: 'Unknown type' } }, 0),
-    v2({ v: 2, type: 'choropleth', data: { geo: [['SP', 1], ['RJ', 2]] }, format: { title: 'A map' } }, 1),
+    v2({ v: 2, type: 'choropleth', data: { geo: [['Foo', 1], ['Bar', 2]] }, format: { title: 'A map' } }, 1),
     { type: 'chart', chartType: 'bar', title: 'Malformed series', series: [{ name: 'no data' }] },
   ]
-  const { ctx, page, errors } = await openBlocks(browser, { theme: 'light', mobile: false }, blocks, '[data-chart-note]')
+  const { ctx, page, errors } = await openBlocks(browser, { theme: 'light', mobile: false }, blocks, '[data-chart-note]', { before: (p) => routeGeo(p) })
   for (const title of ['Unknown type', 'A map', 'Malformed series']) {
     const b = page.locator('[data-block="chart"]', { hasText: title })
     await expect(b.locator('[data-chart-note]'), title).toHaveText(/could not be drawn/)

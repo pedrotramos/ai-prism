@@ -18,11 +18,12 @@ import { useChartStrings } from './chartStrings.ts'
 import type { ChartViewHandle } from './ChartView.tsx'
 import ChartSkeleton from './ChartSkeleton.tsx'
 import { describeChart, chartRows } from '../../../../shared/chart/describe.ts'
-import { isEChartsType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
+import { MAP_TYPES, isEChartsType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
 import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
 import type { ChartSpec } from '../../../../shared/chartSpec.js'
 
 const loadChartView = () => lazy(() => import('./ChartView.tsx'))
+const loadMapBlock = () => lazy(() => import('./MapBlock.tsx'))
 const LegacyChart = lazy(() => import('./LegacyChart.tsx'))
 
 // CHART_ENGINE: a build-time default (VITE_CHART_ENGINE) that a browser can override per profile (localStorage `prism.chartEngine`).
@@ -82,6 +83,8 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const [failure, setFailure] = useState<null | 'draw' | 'load'>(null)
   const [attempt, setAttempt] = useState(0)
   const ChartView = useMemo(loadChartView, [attempt])
+  const MapBlock = useMemo(loadMapBlock, [attempt])
+  const [mapLabel, setMapLabel] = useState<string | null>(null)
   const loadFailed = failure === 'load'
   const onViewError = useCallback((k: 'draw' | 'load') => setFailure(k), [])
   const engine = useMemo(readEngine, [])
@@ -95,7 +98,8 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
     const v1 = spec ? downgradeChartBlock(spec) : null
     return v1 as ChartBlockData | null
   }, [engine, isV1, spec, block])
-  const drawable = failure === null && !!spec && (engine === 'legacy' ? !!legacy : isEChartsType(spec.type))
+  const isMap = !!spec && (MAP_TYPES as readonly string[]).includes(spec.type)
+  const drawable = failure === null && !!spec && (engine === 'legacy' ? !!legacy : isEChartsType(spec.type) || isMap)
   const matrix = !!spec && spec.type === 'heatmap'
   const options = chartViewOptions(matrix)
   const firstView: ChartViewId = drawable ? (spec?.format?.view === 'pivot' ? 'pivot' : 'chart') : 'table'
@@ -105,7 +109,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const f = spec?.format
   const title = f?.title ?? block.title ?? (spec ? undefined : rawSpecTitle(block))
   const subtitle = [f?.subtitle, f?.caption ?? block.caption, f?.source ? t('chart.source', { source: f.source }) : null].filter(Boolean).join(' · ')
-  const ariaLabel = spec ? describeChart(spec, locale, strings) : `${title || t('chart.untitled')}`
+  const ariaLabel = spec ? (isMap && mapLabel) || describeChart(spec, locale, strings) : `${title || t('chart.untitled')}`
   const typeAttr = spec ? (spec.format?.view === 'pivot' ? 'pivot' : spec.type) : String(block.chartType ?? 'bar')
   const height = spec ? suggestHeight(spec, 640) : 288
   const canZoom = drawable && view === 'chart' && engine === 'echarts' && !!spec && zoomable(spec)
@@ -171,7 +175,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
           <div role="img" aria-label={ariaLabel} className="w-full">
             <Boundary onError={() => setFailure('load')}>
               <Suspense fallback={fallback}>
-                {engine === 'legacy' && legacy ? <LegacyChart block={legacy} ariaLabel={ariaLabel} /> : <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={onViewError} />}
+                {engine === 'legacy' && legacy ? <LegacyChart block={legacy} ariaLabel={ariaLabel} /> : isMap ? <MapBlock spec={spec as ChartSpec} frameRef={frameRef} onError={onViewError} onSummary={setMapLabel} /> : <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={onViewError} />}
               </Suspense>
             </Boundary>
           </div>

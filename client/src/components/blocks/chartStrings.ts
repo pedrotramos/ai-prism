@@ -5,7 +5,7 @@ import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import type { ChartStrings } from '../../../../shared/chart/describe.ts'
 
-const TYPES = ['bar', 'line', 'area', 'combo', 'scatter', 'bubble', 'histogram', 'box', 'heatmap', 'treemap', 'waterfall', 'funnel', 'sankey', 'pie', 'donut', 'kpi', 'bullet', 'slope', 'dumbbell'] as const
+const TYPES = ['bar', 'line', 'area', 'combo', 'scatter', 'bubble', 'histogram', 'box', 'heatmap', 'treemap', 'waterfall', 'funnel', 'sankey', 'pie', 'donut', 'kpi', 'bullet', 'slope', 'dumbbell', 'choropleth', 'pointmap'] as const
 
 export function chartStringsFrom(t: TFn): ChartStrings {
   const typeNames: Record<string, string> = {}
