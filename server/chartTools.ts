@@ -25,9 +25,15 @@ const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.i
 export const UPDATE_CHART_NOT_FOUND = 'chart not found'
 export const MAX_KNOWN_CHARTS = 8
 
-const CHAT_CHART_ID = /^c:(\d{1,18}):(\d{1,6})$/
-const SESSION_ID = /^\d{1,18}$/
-export const isChatChartId = (v: unknown): v is string => typeof v === 'string' && CHAT_CHART_ID.test(v)
+const CHAT_CHART_ID = /^c:(\d{1,19}):(\d{1,6})$/
+const SESSION_ID = /^\d{1,19}$/
+// row ids are BIGSERIAL: up to 9223372036854775807 (19 digits), and no further
+const BIGINT_MAX = 9223372036854775807n
+const inBigint = (digits: string): boolean => BigInt(digits) <= BIGINT_MAX
+export const isChatChartId = (v: unknown): v is string => {
+  const m = typeof v === 'string' ? CHAT_CHART_ID.exec(v) : null
+  return !!m && inBigint(m[1] as string)
+}
 
 export interface KnownChart {
   id: string
@@ -74,9 +80,9 @@ export function knownCharts(history: Array<{ blocks?: unknown }> = []): KnownCha
  * everything else, without telling the cases apart. Never writes.
  */
 export async function readChatChartTx(c: DbClient, email: Ident, sessionId: unknown, chartId: unknown): Promise<ChartSpec | null> {
-  const m = typeof chartId === 'string' ? CHAT_CHART_ID.exec(chartId) : null
+  const m = isChatChartId(chartId) ? CHAT_CHART_ID.exec(chartId) : null
   const sid = typeof sessionId === 'string' || typeof sessionId === 'number' ? String(sessionId) : ''
-  if (!email || !m || !SESSION_ID.test(sid)) return null
+  if (!email || !m || !SESSION_ID.test(sid) || !inBigint(sid)) return null
   const r = await c.query(
     `SELECT m.blocks FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$3')}
@@ -99,8 +105,11 @@ export type ChartEdit = { ok: true; spec: ChartSpec; issues: ChartIssue[] } | { 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
 const SAFE_NAME = /^[A-Za-z_]{1,24}$/
 
-/** RFC 7396. A forbidden key is not applied; its path is pushed to `bad`. */
-function mergePatch(target: unknown, patch: unknown, path: string, bad: string[]): unknown {
+/**
+ * RFC 7396. A forbidden key is not applied; its path is pushed to `bad`. With `keepNulls` a null-valued key stays as a key with an undefined value: that is the
+ * PROBE the validator reads for key names only (a deletion must not hide a key it would refuse: `data: null` is still a `data` key).
+ */
+function mergePatch(target: unknown, patch: unknown, path: string, bad: string[], keepNulls = false): unknown {
   if (!isRec(patch)) return patch
   const out: Rec = isRec(target) ? { ...target } : {}
   for (const k of Object.keys(patch)) {
@@ -109,8 +118,12 @@ function mergePatch(target: unknown, patch: unknown, path: string, bad: string[]
       continue
     }
     const v = patch[k]
-    if (v === null) delete out[k]
-    else out[k] = mergePatch(out[k], v, `${path}.${k}`, bad)
+    if (v === null) {
+      if (keepNulls) {
+        out[k] = undefined
+        bad.push(`${path}.${k}`) // the probe's `bad` is the paths of the kept nulls
+      } else delete out[k]
+    } else out[k] = mergePatch(out[k], v, `${path}.${k}`, bad, keepNulls)
   }
   return out
 }
@@ -134,6 +147,12 @@ export function applyChartEdit(stored: ChartSpec, edit: Rec): ChartEdit {
       const bad: string[] = []
       format = mergePatch(stored.format ?? {}, edit.format, 'format', bad)
       if (bad.length) return refuse(bad.map(() => ({ code: 'unknown_key', path: 'format' })))
+      // the keys of the patch are judged BEFORE its deletions apply: the same merge with the nulls kept as keys, read for unknown_key only
+      // (an undefined VALUE on a real key is reported at that key's own path, which is ignored: a key NAME the validator refuses is reported at its parent)
+      const nulled: string[] = []
+      const probe = mergePatch(stored.format ?? {}, edit.format, 'format', nulled, true)
+      const keys = validateChartSpec({ v: 2, type: stored.type, data: stored.data, format: probe }, { locale: 'pt' }).issues.filter((i) => i.code === 'unknown_key' && !nulled.includes(i.path))
+      if (keys.length) return refuse(keys)
     }
     const type = hasType ? edit.type : stored.type
     const v = validateChartSpec({ v: 2, type, data: stored.data, ...(isRec(format) && Object.keys(format).length ? { format } : {}) }, { locale: 'pt' })

@@ -3,7 +3,7 @@
 //   node --test server/chartTools.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyChartEdit, knownCharts, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
+import { applyChartEdit, isChatChartId, knownCharts, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
 import { artifactToolDefs, invokeArtifactTool, knownArtifacts } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { extractPrismBlocks } from './blocks.ts'
@@ -232,4 +232,29 @@ test('a missing, foreign, other-chat, deleted or malformed id is the SAME not-fo
 test('a chart the read does not return (a stored table fallback is never returned) is the same not-found', async () => {
   const h = harness(null)
   await assert.rejects(invokeArtifactTool('tok', h.resolver, { chart_id: 'c:41:0', format: { title: 'x' } }, h.ctx, h.deps), (e: Loose) => e.message === UPDATE_CHART_NOT_FOUND)
+})
+
+test('nulling EVERY known format key is a plain deletion (the key probe never refuses a real key)', () => {
+  const keys = ['title', 'subtitle', 'source', 'caption', 'orientation', 'stack', 'curve', 'markers', 'axes', 'series', 'labels', 'legend', 'sort', 'highlight', 'annotations', 'numbers', 'locale', 'color', 'interaction', 'totals', 'bins', 'valueLabel', 'view']
+  const patch = Object.fromEntries(keys.map((k) => [k, null]))
+  const r = applyChartEdit(SPEC, { format: patch }) as Loose
+  assert.equal(r.ok, true, JSON.stringify(r))
+  assert.ok(!r.spec.format || Object.keys(r.spec.format).length === 0)
+  const axes = applyChartEdit({ ...SPEC, format: { axes: { y: { title: 'R$' } } } }, { format: { axes: { y: { title: null, scale: null, min: null, max: null, zero: null, ticks: null, format: null, reverse: null, hidden: null, grid: null } } } }) as Loose
+  assert.equal(axes.ok, true, JSON.stringify(axes))
+})
+
+test('ids up to the BIGINT maximum are addressable; one past it, or malformed, is not', () => {
+  assert.equal(isChatChartId('c:9223372036854775807:0'), true)
+  assert.equal(isChatChartId('c:9223372036854775808:0'), false)
+  assert.equal(isChatChartId('c:9999999999999999999:0'), false)
+  assert.equal(isChatChartId(`c:${'9'.repeat(20)}:0`), false)
+})
+
+test('an unknown key is refused even when its value is null, at any depth (the deletion never hides a key)', () => {
+  for (const format of [{ colour: null }, { labels: { colour: null } }, { axes: { y: { colour: null } } }, { title: 'x', data: null }]) {
+    const r = applyChartEdit(SPEC, { format } as Loose) as Loose
+    assert.equal(r.ok, false, JSON.stringify(format))
+    assert.ok(r.issues.some((i: Loose) => i.code === 'unknown_key'), JSON.stringify(format))
+  }
 })
