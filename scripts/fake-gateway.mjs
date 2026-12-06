@@ -50,7 +50,7 @@
 // Tests can also HOLD a request: gw.hold(match) parks every request for which
 // match({ method, path, body }) is true (a streaming chat request after its
 // first chunks, so it is in flight mid-stream; anything else before answering)
-// until release(). A caller that gives up meanwhile is recorded in gw.aborted
+// until release() (`hold(match, { head: 4 })` parks a stream after 4 chunks instead of 2). A caller that gives up meanwhile is recorded in gw.aborted
 // ({ method, path, body, at }), which is how the abort tests observe that the
 // app cancelled its gateway call.
 //
@@ -325,8 +325,8 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
         const chunks = streamChunks(body, plan)
         state.lastStreamChunks = chunks
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
-        // the role and first reasoning chunk go out before a hold parks the stream
-        const head = 2
+        // the role and first reasoning chunk go out before a hold parks the stream (hold(match, { head }) sends more: e.g. 4 = the first text too)
+        const head = state.holds.find((x) => !x.opened && x.match(rec))?.head ?? 2
         for (const c of chunks.slice(0, head)) res.write(`data: ${JSON.stringify(c)}\n\n`)
         if (!(await parkIfHeld(rec, res))) return
         for (const c of chunks.slice(head)) res.write(`data: ${JSON.stringify(c)}\n\n`)
@@ -397,11 +397,12 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
       state.failures.push(match)
       return { stop: () => void state.failures.splice(state.failures.indexOf(match), 1) }
     },
-    hold(match) {
+    hold(match, { head } = {}) {
       let enter
       let abort
       const h = {
         match,
+        head,
         opened: false,
         waiters: [],
         entered: new Promise((r) => (enter = r)),

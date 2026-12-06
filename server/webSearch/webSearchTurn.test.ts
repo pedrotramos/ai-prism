@@ -5,6 +5,7 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/webSearch/webSearchTurn.test.ts
+import { sseData } from '../../shared/sse.ts'
 import test, { before, after, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -78,7 +79,7 @@ let server: Server | undefined
 let base: string
 
 const as = (email: string, init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': email } })
-const parseSse = (text: string): Loose[] => text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+const parseSse = (text: string): Loose[] => text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 async function readTurn(res: Response): Promise<Loose> {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }
@@ -298,7 +299,10 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.ok(!offered.some((n: Loose) => n.startsWith('mcp_')), offered.join(','))
   })
 
-  test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async () => {
+  test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async (t: Loose) => {
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    process.env.TURN_RUNNER = '0'
+    t.after(() => delete process.env.TURN_RUNNER)
     env.WEB_SEARCH_MCP_SERVICE = EXT
     let open!: () => void
     const gate = new Promise<void>((r) => (open = r))

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=a5bbdafc7b10ad25c7e69d82fb4ad3188c2944be status=current -->
+<!-- i18n: source=docs/operations.md source-hash=e7173b4550ee046d023fe571df1f1f4ef28c016a status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -753,8 +753,12 @@ Los admins definen dos ajustes de la organización con `PUT /api/admin/settings`
   Un valor vacío lo elimina. Las demás instancias de la app ven el cambio en menos de un
   minuto.
 
-**El barrido** (`server/retention.ts`) comprueba cada hora, empezando 5 minutos después del
-arranque, y se ejecuta como máximo una vez al día entre todas las instancias. Se ejecuta
+**El barrido** (`server/retention.ts`) no tiene temporizador, así que una app inactiva nunca despierta
+su base de datos: la primera solicitud autenticada después de una hora inicia la ronda de
+mantenimiento en segundo plano (`server/maintenance.ts`; los barridos de retención, de chats
+temporales, de recursos compartidos y de turnos), nunca en el camino de esa solicitud, y un sello
+guardado más un advisory lock hacen que N instancias inicien una sola ronda. El barrido de retención
+en sí se ejecuta como máximo una vez al día entre todas las instancias. `RETENTION_SWEEP=off` apaga la ronda. Se ejecuta
 dentro de un `pg_try_advisory_xact_lock`: si una segunda instancia lo intenta mientras otra
 lo ejecuta, lo omite y registra `retention sweep: skipped (locked)`. Cada ejecución registra
 una línea con sus conteos, por ejemplo `retention sweep: done sessions=12 users=3 images=4

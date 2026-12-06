@@ -8,6 +8,7 @@
 // a telemetry event with no prompt or answer text. Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/turnModelRouting.test.ts
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -163,9 +164,7 @@ const as = (email: string, init: Loose = {}) => ({ ...init, headers: { ...(init.
 const parseSse = (text: string) =>
   text
     .split('\n\n')
-    .map((f) => f.trim())
-    .filter((f) => f.startsWith('data:'))
-    .map((f) => JSON.parse(f.slice(5).trim()))
+    .map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 async function readTurn(res: Response): Promise<Loose> {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }
@@ -537,7 +536,10 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     assert.equal((await routeRows(sessionId)).length, 0)
   })
 
-  test('the model_route ledger row is dropped when the client cancels the turn', async () => {
+  test('the model_route ledger row is dropped when the client cancels the turn', async (t: Loose) => {
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    process.env.TURN_RUNNER = '0'
+    t.after(() => delete process.env.TURN_RUNNER)
     reset('on')
     const sessionId = await newSession()
     const marker = `cancel-${RUN}`

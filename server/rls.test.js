@@ -311,6 +311,12 @@ test('0039 turn_runs / turn_events: one owner policy each, in the InitPlan form 
     )
     assert.deepEqual(r.rows.map((x) => [x.relname, x.polname, x.polcmd, x.forced]), [
       ['turn_events', 'aitr_events_owner', '*', true],
+      // 0040 (runner-t2): the maintenance identity's policies of the lazy turn sweep
+      ['turn_events', 'aitr_maint_events_delete', 'd', true],
+      ['turn_events', 'aitr_maint_events_read', 'r', true],
+      ['turn_runs', 'aitr_maint_runs_delete', 'd', true],
+      ['turn_runs', 'aitr_maint_runs_read', 'r', true],
+      ['turn_runs', 'aitr_maint_runs_recover', 'w', true],
       ['turn_runs', 'aitr_runs_owner', '*', true],
       ['turn_runs', 'aitr_runs_recover', 'w', true],
       ['turn_runs', 'aitr_runs_recover_read', 'r', true],
@@ -446,11 +452,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // aipv_trigger_insert / _update / _delete) + share_versions 2 (aipsv_read, aipsv_insert) = 9.
     // 0034 (w1-tour): user_tour owner policy = 1 (the term before the last, after 0036's).
     // 0039 (runner-t1): aitr_runs_owner on turn_runs + aitr_events_owner on turn_events = 2, plus aitr_runs_recover_read / aitr_runs_recover on turn_runs
-    // (the expired run of a chat the caller sees, so a dead member run cannot hold a shared chat busy) = 4 (the last term of the sum).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4, 'exactly 188 policies')
+    // (the expired run of a chat the caller sees, so a dead member run cannot hold a shared chat busy) = 4.
+    // 0040 (runner-t2): the five aitr_maint_* policies of the lazy turn sweep = 5 (the last term; the two stamp policies are replaced in place).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5, 'exactly 193 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      188,
+      193,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

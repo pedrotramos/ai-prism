@@ -1,3 +1,5 @@
+import { sseData } from '../../shared/sse.ts'
+
 /** One `data: {...}` frame of an SSE stream (the server always sets `type`). */
 interface SseEvent {
   type?: string
@@ -81,9 +83,8 @@ async function consumeSSE(res: Response, onEvent: (event: SseEvent) => void): Pr
     while ((idx = buffer.indexOf('\n\n')) >= 0) {
       const raw = buffer.slice(0, idx)
       buffer = buffer.slice(idx + 2)
-      const line = raw.trim()
-      if (!line.startsWith('data:')) continue
-      const data = line.slice(5).trim()
+      const data = sseData(raw)
+      if (data === null) continue
       try {
         onEvent(JSON.parse(data))
       } catch {}

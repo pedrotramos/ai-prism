@@ -736,8 +736,12 @@ migration 0007):
 - `orgInstructions`: up to 8,000 characters, added to every turn as one system message.
   An empty value removes it. Other app instances pick up a change within a minute.
 
-**The sweep** (`server/retention.ts`) checks every hour, starting 5 minutes after boot, and
-runs at most once a day across every instance. It runs inside a `pg_try_advisory_xact_lock`:
+**The sweep** (`server/retention.ts`) has no timer, so an idle app never wakes its database:
+the first signed-in request after an hour starts the maintenance round in the background
+(`server/maintenance.ts`; the retention, temporary-chat, share and turn sweeps), never in that
+request's path, and one stored stamp plus an advisory lock make N instances start one round. The
+retention sweep itself runs at most once a day across every instance. `RETENTION_SWEEP=off` turns
+the round off. It runs inside a `pg_try_advisory_xact_lock`:
 if a second instance tries while one runs, it skips and logs `retention sweep: skipped
 (locked)`. Each run logs one line with its counts, for example
 `retention sweep: done sessions=12 users=3 images=4 files_deleted=4 files_failed=0

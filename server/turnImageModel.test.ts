@@ -7,6 +7,7 @@
 //   - no image model is enabled            -> generate_image is NOT offered, no notice
 //
 //   node --test server/turnImageModel.test.ts          (SKIPPED with the reason when there is no Postgres)
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -63,7 +64,7 @@ let server: Loose
 let base = ''
 let enabledNow: Record<string, Loose> = {}
 const as = (init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': USER } })
-const parseSse = (text: string) => text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+const parseSse = (text: string) => text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 async function readTurn(res: Response): Promise<Loose> {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }
