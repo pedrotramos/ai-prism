@@ -393,3 +393,104 @@ test('appendTurnEvents refuses a batch that does not start at last_seq + 1 (type
   assert.equal(r?.lastSeq, 3, 'nothing advanced the cursor past the events that exist')
   assert.deepEqual(await append(ev(2, 4)), { cancelRequested: false, leaseHeld: true }, 'the next contiguous batch is accepted')
 })
+
+test('a caller-set app.turn_now cannot expose or recover a live run in a shared chat', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const projectId = (await admin(
+    `INSERT INTO ai_prism.projects (name, created_by) VALUES ('turn-run-clock-${stamp}', '${ANA}') RETURNING id`,
+    d.db
+  )).rows[0].id as string
+  await admin(
+    `INSERT INTO ai_prism.project_members (project_id, kind, principal, role, added_by) VALUES (${projectId}, 'user', '${BIA}', 'view', '${ANA}')`,
+    d.db
+  )
+  const s = (await asApp(d, ANA, (c) => c.query(
+    `INSERT INTO chat_sessions (user_email, title, model, project_id) VALUES ($1, 'shared clock', 'm', $2) RETURNING id`,
+    [ANA, projectId]
+  ))).rows[0].id as string
+  const { runId } = (await start(d, ANA, s)) as { runId: string }
+  await asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', ev(1), 60_000, at(1)))
+
+  // `app.turn_now` is a custom PostgreSQL setting; an ordinary app-role caller can set it in its own txn.
+  const attempt = await asApp(d, BIA, async (c) => {
+    await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at(600_000).toISOString()])
+    const visible = await c.query(`SELECT id FROM turn_runs WHERE id = $1`, [runId])
+    const recovered = await c.query(
+      `UPDATE turn_runs SET status = 'interrupted', error_code = 'turn_interrupted', finished_at = now() WHERE id = $1 RETURNING id`,
+      [runId]
+    )
+    return { visibleCount: visible.rowCount, recoveredCount: recovered.rowCount }
+  })
+  const takeover = await start(d, BIA, s, { now: undefined, instanceId: 'member-takeover' })
+  const state = await as(d.db, SUPERUSER, (c) => c.query(`SELECT status, owner_email FROM turn_runs WHERE id = $1`, [runId]))
+  const memberEvents = await asApp(d, BIA, (c) => c.query(`SELECT count(*)::int AS n FROM turn_events WHERE run_id = $1`, [runId]))
+  assert.deepEqual(
+    { ...attempt, takeover: typeof takeover === 'object' ? 'created' : takeover, oldStatus: state.rows[0]?.status, oldOwner: state.rows[0]?.owner_email, memberEventCount: memberEvents.rows[0].n },
+    { visibleCount: 0, recoveredCount: 0, takeover: 'busy', oldStatus: 'running', oldOwner: ANA, memberEventCount: 0 },
+    'a caller-controlled clock must not make a live run visible, recoverable, or replaceable'
+  )
+})
+
+test('recovery clock cannot expose or update runs in chats the member cannot see; trigger freezes a live shared run identity', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const projectId = (await admin(
+    `INSERT INTO ai_prism.projects (name, created_by) VALUES ('turn-run-boundary-${stamp}', '${ANA}') RETURNING id`,
+    d.db
+  )).rows[0].id as string
+  await admin(
+    `INSERT INTO ai_prism.project_members (project_id, kind, principal, role, added_by) VALUES (${projectId}, 'user', '${BIA}', 'view', '${ANA}')`,
+    d.db
+  )
+  const shared = (await asApp(d, ANA, (c) => c.query(
+    `INSERT INTO chat_sessions (user_email, title, model, project_id) VALUES ($1, 'shared', 'm', $2) RETURNING id`,
+    [ANA, projectId]
+  ))).rows[0].id as string
+  const privateSession = await session(d, ANA)
+  const { runId: sharedRun } = (await start(d, ANA, shared)) as { runId: string }
+  const { runId: privateRun } = (await start(d, ANA, privateSession)) as { runId: string }
+  await asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, sharedRun, 'inst-1', ev(1), 60_000, at(1)))
+
+  const otherChat = await asApp(d, BIA, async (c) => {
+    await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at(600_000).toISOString()])
+    const visible = await c.query(`SELECT id FROM turn_runs WHERE id = $1`, [privateRun])
+    const changed = await c.query(
+      `UPDATE turn_runs SET status = 'interrupted', error_code = 'turn_interrupted', finished_at = now() WHERE id = $1 RETURNING id`,
+      [privateRun]
+    )
+    return { visible: visible.rowCount, changed: changed.rowCount }
+  })
+  assert.deepEqual(otherChat, { visible: 0, changed: 0 })
+  await assert.rejects(
+    asApp(d, BIA, async (c) => {
+      await c.query(`SELECT set_config('app.turn_now', $1, true)`, [at(600_000).toISOString()])
+      await c.query(`UPDATE turn_runs SET session_id = $2 WHERE id = $1`, [sharedRun, privateSession])
+    }),
+    /identity columns are immutable/i
+  )
+  assert.equal((await asApp(d, BIA, (c) => c.query(`SELECT count(*)::int AS n FROM turn_events WHERE run_id = $1`, [sharedRun]))).rows[0].n, 0)
+  assert.equal((await as(d.db, SUPERUSER, (c) => c.query(`SELECT status, session_id FROM turn_runs WHERE id = $1`, [sharedRun]))).rows[0].status, 'running')
+})
+
+test('a same-range retry with different event payload is rejected and cannot renew the lease', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const { runId } = (await start(d, ANA, s)) as { runId: string }
+  const original = { seqFrom: 1, seqTo: 2, events: [{ type: 'token', text: 'original-a' }, { type: 'token', text: 'original-b' }] }
+  await asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', original, 60_000, at(1_000)))
+  const before = (await as(d.db, SUPERUSER, (c) => c.query(`SELECT lease_expires_at FROM turn_runs WHERE id = $1`, [runId]))).rows[0].lease_expires_at
+  const changedRetry = { ...original, events: [{ type: 'token', text: 'different-a' }, { type: 'token', text: 'different-b' }] }
+  let rejected = false
+  let result: unknown
+  try {
+    result = await asApp(d, ANA, (c) => appendTurnEventsTx(c, ANA, runId, 'inst-1', changedRetry, 60_000, at(50_000)))
+  } catch {
+    rejected = true
+  }
+  const after = (await as(d.db, SUPERUSER, (c) => c.query(`SELECT lease_expires_at FROM turn_runs WHERE id = $1`, [runId]))).rows[0].lease_expires_at
+  const events = await asApp(d, ANA, (c) => readTurnEventsTx(c, ANA, runId, 0))
+  assert.deepEqual(
+    { rejected, result, leaseUnchanged: new Date(after).getTime() === new Date(before).getTime(), events: events?.events },
+    { rejected: true, result: undefined, leaseUnchanged: true, events: original.events.map((event, i) => ({ seq: i + 1, event })) },
+    'only a retry with the same payload can be acknowledged as idempotent'
+  )
+})
