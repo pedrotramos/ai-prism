@@ -91,6 +91,16 @@ export function isDarkTheme(theme: ChartTheme): boolean {
   return contrastRatio(theme.surface, '#ffffff') > contrastRatio(theme.surface, '#000000')
 }
 
+/** Missing data is a neutral grey that reads at 3:1 against the lowest class (the one it is most easily mistaken for): the surface-to-text mix, stepped until it does. */
+function noDataFill(theme: ChartTheme, low: string): string {
+  let grey = theme.textMuted
+  for (let t = 0.2; t <= 0.9; t += 0.02) {
+    grey = heatColor(theme.surface, theme.text, t)
+    if (contrastRatio(grey, low) >= 3.1) break
+  }
+  return grey
+}
+
 /**
  * The palette of a map: RESOLVED colours from the chart theme (never var(), an SVG var() turns black). Light and dark are two palettes, not one
  * flipped: light climbs from a faint tint of the accent to the accent; dark starts from a deep tint on the surface and climbs to a brightened accent,
@@ -98,13 +108,14 @@ export function isDarkTheme(theme: ChartTheme): boolean {
  */
 export function mapPalette(theme: ChartTheme, dark: boolean): MapPalette {
   const { surface, text, textMuted, accent } = theme
+  const seqLow = dark ? heatColor(surface, heatColor(accent, text, 0.4), 0.36) : heatColor(surface, accent, 0.14)
   const high = dark ? heatColor(accent, text, 0.4) : accent
   return {
-    seqLow: dark ? heatColor(surface, high, 0.36) : heatColor(surface, accent, 0.14),
+    seqLow,
     seqHigh: high,
     neg: dark ? heatColor(theme.negative, text, 0.25) : theme.negative,
     neutral: heatColor(surface, text, dark ? 0.12 : 0.07),
-    noData: heatColor(surface, textMuted, dark ? 0.3 : 0.22),
+    noData: noDataFill(theme, seqLow),
     base: heatColor(surface, text, dark ? 0.1 : 0.07),
     stroke: surface,
     ring: dark ? surface : '#ffffff',

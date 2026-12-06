@@ -91,7 +91,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const spec = useMemo(() => readChartSpec(block, locale), [block, locale])
   const isV1 = !block.spec && block.v !== 2
 
-  // what the chosen engine can draw: ECharts any non-map type; the legacy engine the 8 v1 kinds
+  // what the chosen engine can draw: ECharts any non-map type; the legacy engine the 8 v1 kinds; a map is always MapBlock (maps never used Recharts)
   const legacy: ChartBlockData | null = useMemo(() => {
     if (engine !== 'legacy') return null
     if (isV1) return spec ? block : null
@@ -99,7 +99,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
     return v1 as ChartBlockData | null
   }, [engine, isV1, spec, block])
   const isMap = !!spec && (MAP_TYPES as readonly string[]).includes(spec.type)
-  const drawable = failure === null && !!spec && (engine === 'legacy' ? !!legacy : isEChartsType(spec.type) || isMap)
+  const drawable = failure === null && !!spec && (isMap || (engine === 'legacy' ? !!legacy : isEChartsType(spec.type)))
   const matrix = !!spec && spec.type === 'heatmap'
   const options = chartViewOptions(matrix)
   const firstView: ChartViewId = drawable ? (spec?.format?.view === 'pivot' ? 'pivot' : 'chart') : 'table'

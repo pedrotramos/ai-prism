@@ -37,4 +37,3 @@ export function useMedia(query: string): boolean {
   }, [query])
   return on
 }
-

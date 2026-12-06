@@ -14,9 +14,10 @@ import { fill } from '../../../../shared/chart/describe.ts'
 import type { ChartSpec } from '../../../../shared/chartSpec.ts'
 import { resolveMap } from '../../lib/geoClient.ts'
 import type { ResolvedMap } from '../../lib/geoClient.ts'
-import { useI18n, useT } from '../../lib/i18n.tsx'
+import { useI18n } from '../../lib/i18n.tsx'
 import { useChartStrings } from './chartStrings.ts'
 import { useChartTheme } from './chartHooks.ts'
+import { mapStrings } from './mapStrings.ts'
 import { isDarkTheme, mapPalette, mapSummary, mapUnmatched } from './mapModel.ts'
 import ChartSkeleton from './ChartSkeleton.tsx'
 import { sizeRef } from './sizeRef.ts'
@@ -42,8 +43,8 @@ interface Tip {
 }
 
 export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) {
-  const t = useT()
   const { locale } = useI18n()
+  const ms = useMemo(() => mapStrings(locale), [locale])
   const strings = useChartStrings()
   const theme = useChartTheme(frameRef)
   const [map, setMap] = useState<ResolvedMap | null>(null)
@@ -85,9 +86,9 @@ export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) 
   const summary = useMemo(
     () =>
       layout && map
-        ? mapSummary(layout, { kind: map.plan.kind, title: spec.format?.title ?? '', locale, strings, regionsOne: t('chart.s.regionsOne'), regionsMany: t('chart.s.regionsMany') })
+        ? mapSummary(layout, { kind: map.plan.kind, title: spec.format?.title ?? '', locale, strings: { ...strings, typeNames: { ...strings.typeNames, choropleth: ms.typeChoropleth, pointmap: ms.typePointmap } }, regionsOne: ms.regionsOne, regionsMany: ms.regionsMany })
         : null,
-    [layout, map, spec, locale, strings, t],
+    [layout, map, spec, locale, strings, ms],
   )
   useEffect(() => {
     if (summary) onSummary?.(summary)
@@ -105,7 +106,7 @@ export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) 
       const svgEl = host.current?.querySelector('svg')
       const g = svgEl?.querySelector(':scope > g')
       if (!svgEl || !g || !layout || !map) return
-      const noValue = t('chart.map.noValue')
+      const noValue = ms.noValue
       let hit: { name: string; value: number | null } | null = null
       if (map.plan.kind === 'choropleth') {
         const i = e.target instanceof Element && e.target.parentElement === g ? Array.prototype.indexOf.call(g.querySelectorAll(':scope > path'), e.target) : -1
@@ -128,7 +129,7 @@ export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) 
       const host0 = host.current!.getBoundingClientRect()
       setTip({ x: e.clientX - host0.left + 12, y: e.clientY - host0.top + 12, name: hit.name, value: hit.value === null ? noValue : formatChartValue(hit.value, locale) })
     },
-    [layout, map, locale, t],
+    [layout, map, locale, ms],
   )
 
   if (!layout) return <ChartSkeleton height={HEIGHT} />
@@ -145,16 +146,15 @@ export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) 
             data-map-tip
             className="pointer-events-none absolute z-10 max-w-[16rem] rounded-control border border-border bg-raised px-2 py-1 text-label text-fg shadow-sm"
           >
-            {fill(t('chart.map.tip'), { name: tip.name, value: tip.value })}
+            {fill(ms.tip, { name: tip.name, value: tip.value })}
           </div>
         )}
       </div>
       {unmatched > 0 && (
         <p data-map-unmatched className="px-2 pt-1 text-label text-muted">
-          {unmatched === 1 ? t(point ? 'chart.map.unmatchedPointOne' : 'chart.map.unmatchedOne') : fill(t(point ? 'chart.map.unmatchedPointMany' : 'chart.map.unmatchedMany'), { n: unmatched })}
+          {unmatched === 1 ? (point ? ms.unmatchedPointOne : ms.unmatchedOne) : fill(point ? ms.unmatchedPointMany : ms.unmatchedMany, { n: unmatched })}
         </p>
       )}
     </div>
   )
 }
-

@@ -8,7 +8,7 @@ test('pt, en and es carry the same keys, every one non-empty', () => {
   const keys = Object.keys(MAP_STRINGS.en).sort()
   assert.ok(keys.length >= 8)
   for (const l of ['pt', 'es'] as const) assert.deepEqual(Object.keys(MAP_STRINGS[l]).sort(), keys, l)
-  for (const l of ['pt', 'en', 'es'] as const) for (const k of keys) assert.ok((MAP_STRINGS[l] as Record<string, string>)[k]!.length > 2, `${l}.${k}`)
+  for (const l of ['pt', 'en', 'es'] as const) for (const k of keys) assert.ok((MAP_STRINGS[l] as unknown as Record<string, string>)[k]!.length > 2, `${l}.${k}`)
 })
 
 test('the locale picks its language by prefix and unknown locales get English', () => {

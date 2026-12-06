@@ -1199,7 +1199,7 @@ export const SYSTEM_SKILLS = [
     name: 'chart-generation',
     title: 'Gráficos e destaques',
     description:
-      'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações) para contar a história dos dados reais da conversa.',
+      'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações, mapas) para contar a história dos dados reais da conversa.',
     cap: 'chart',
     alwaysOn: true, // never badged: the capability gates the guide, not an artifact
   },

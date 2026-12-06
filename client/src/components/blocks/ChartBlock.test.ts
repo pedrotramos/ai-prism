@@ -70,7 +70,7 @@ test('a map type is drawn by the map block: the frame, the text alternative and 
   const spec = { v: 2, type: 'choropleth', data: { geo: [['SP', 1], ['RJ', 2]] }, format: { title: 'Map' } }
   const html = render({ type: 'chart', v: 2, spec })
   assert.match(html, /data-chart-type="choropleth"/)
-  assert.match(html, /role="img"[^>]*aria-label="Map chart: Map\./)
+  assert.match(html, /role="img"[^>]*aria-label="[^"]*chart: Map\./)
   assert.doesNotMatch(html, /could not be drawn/i)
   assert.deepEqual([...html.matchAll(/role="tab"[^>]*>(?:<[^>]+>)*([^<]+)/g)].map((m: RegExpMatchArray) => m[1]), ['Chart', 'Table'])
 })
