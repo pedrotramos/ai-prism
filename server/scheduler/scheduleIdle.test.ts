@@ -48,12 +48,12 @@ function harness(opts: { earliest?: Date | null; refreshMs?: number } = {}) {
     env: ON,
     log: quiet,
     now: () => clock,
-    setTimer: (fn, ms) => {
+    setTimer: (fn: () => unknown, ms: number) => {
       const t = { id: ++ids, at: clock + ms, fn, live: true }
       timers.push(t)
       return t
     },
-    clearTimer: (h) => void ((h as { live: boolean }).live = false),
+    clearTimer: (h: unknown) => void ((h as { live: boolean }).live = false),
     executeSchedule: async (r: ClaimedScheduleRun) => (ran.push(r.runId), OUT as never),
     refreshMs: opts.refreshMs ?? 5 * 60_000,
     db,
@@ -123,12 +123,12 @@ test('another replica\'s schedule: a request (touchMaintenance) refreshes the du
   try {
     await h.advance(T0 + 2 * HOUR)
     assert.equal(h.queries.total, 0, 'no requests, no queries')
-    h.setEarliest(new Date(h.now() + 20 * 60_000)) // created on another replica
+    h.setEarliest(new Date(h.now() + 10 * 60_000)) // created on another replica
     touchMaintenance()
     touchMaintenance()
     await new Promise((r) => setImmediate(r))
     assert.equal(h.queries.byName.earliest, 1, 'two touches in one window: one read')
-    assert.equal(h.live()[0]!.at, h.now() + 20 * 60_000)
+    assert.equal(h.live()[0]!.at, h.now() + 10 * 60_000)
     await h.advance(h.now() + 60_000)
     touchMaintenance()
     await new Promise((r) => setImmediate(r))

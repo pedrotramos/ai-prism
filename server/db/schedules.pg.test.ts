@@ -111,6 +111,7 @@ async function seedSchedule(o: { owner?: string; dueInMs?: number; tools?: strin
   await raw.query(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt, language) VALUES ($1, $2, $3, $4, 'pt')`, [r.rows[0].id, email, o.name ?? `sched-${seq}`, o.prompt ?? 'resuma as noticias'])
   return { id: r.rows[0].id, owner: email }
 }
+const asNobody = () => q(`SELECT set_config('app.is_admin', 'off', false)`) // the agent fixtures raise the admin flag on this session
 const cleanSchedules = async () => {
   await q(`DELETE FROM schedules`)
   await q(`DELETE FROM agents`)
@@ -259,9 +260,10 @@ test('agents and schedules share the global cap', { skip }, async () => {
       [email, `agent-${i}`, JSON.stringify(def), approvalHash(def as never)]
     )
   }
+  await asNobody()
   for (let i = 0; i < 3; i++) await seedSchedule({ dueInMs: -MIN })
   const r = await claim({ limit: 10, globalCap: 4 })
-  assert.equal(r.claimed.length + r.scheduleRuns.length, 4, 'agents + schedules never exceed the cap of 4')
+  assert.equal(r.claimed.length + (r.scheduleRuns?.length ?? 0), 4, 'agents + schedules never exceed the cap of 4')
   assert.equal((await claim({ limit: 10, globalCap: 4, instanceId: 'inst-B' })).scheduleRuns.length, 0, 'the cap counts both tables across instances')
   assert.equal((await q(`SELECT (SELECT count(*) FROM agent_runs WHERE status = 'running')::int + (SELECT count(*) FROM schedule_runs WHERE status = 'running')::int AS n`))[0].n, 4)
 })
@@ -280,6 +282,7 @@ test('earliestNextRunAt covers both tables: the timer arms for the earlier', { s
      VALUES ($1, 'a', $2::jsonb, 'approved', $3, $2::jsonb, 'h2:admin', now(), now() + interval '30 days', true, now() + interval '10 minutes')`,
     [email, JSON.stringify(def), approvalHash(def as never)]
   )
+  await asNobody()
   const both = await sched.earliestNextRunAt()
   assert.ok(both!.getTime() < at!.getTime(), 'the agent due in 10 min is earlier than the schedule due in 30')
   await q(`UPDATE schedules SET status = 'paused', paused_by = 'owner', paused_at = now() WHERE id = $1`, [s.id])
@@ -337,7 +340,7 @@ test('a resolver stub that says "offline" reaches the guard, which always reject
   const r2 = await claim({ resolveRunMode: async (s: unknown) => (seen2.push(s), { mode: 'offline' as const }) })
   assert.equal(seen2.length, 0)
   assert.equal(r2.scheduleRuns.length, 1)
-  assert.equal(r2.scheduleRuns[0].scheduleId, n.id)
+  assert.equal(r2.scheduleRuns[0]?.scheduleId, n.id)
 })
 
 test('S4/S5 + user_offline: the scheduler cannot run a data schedule or set user_obo; B cannot move A\'s awaiting run; user_offline is rejected for everyone', { skip }, async () => {
@@ -395,7 +398,7 @@ test('finishScheduleRun: permanent codes disable at once, 3 transient failures d
   // a stale holder writes nothing
   const stale = await seedSchedule({ dueInMs: -MIN })
   await q(`UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = $1`, [stale.id])
-  const [mineRun] = (await claim()).scheduleRuns.filter((x: { scheduleId: string }) => x.scheduleId === stale.id)
+  const mineRun = (await claim()).scheduleRuns.find((x: { scheduleId: string }) => x.scheduleId === stale.id)!
   assert.equal(await sched.finishScheduleRun(stale.owner, mineRun.runId, 'inst-OTHER', OUT, { bookkeeping: { scheduleId: stale.id, disable: false, failureThreshold: 3 } }), false)
 })
 

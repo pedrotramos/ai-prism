@@ -165,7 +165,7 @@ test('AC2 two claimers over 50 slots: one run per slot, none twice, work counted
   assert.deepEqual(new Set(rows.map((r) => r.lease_owner)), new Set(['inst-A', 'inst-B'].filter((i) => mine[i.slice(-1) as 'A' | 'B'].length)))
   // an idle claim costs one read pass and writes nothing
   const before = (await q(`SELECT count(*)::int n FROM agent_runs`))[0].n
-  assert.deepEqual(await claim(), { claimed: [], skipped: 0, locked: false })
+  assert.deepEqual(await claim(), { claimed: [], scheduleRuns: [], awaiting: 0, skipped: 0, locked: false })
   assert.equal((await q(`SELECT count(*)::int n FROM agent_runs`))[0].n, before)
   // 50 runs at 7 per claim: no more than 8 claims took any (the empty and the locked ones, which depend on timing, do nothing)
   assert.ok(productive <= Math.ceil(50 / 7), `claims that took runs are bounded by the work (${productive} productive, ${locked} locked)`)
@@ -317,7 +317,7 @@ test('AC4 missed by more than the grace: exactly one skipped/missed, next_run_at
   assert.deepEqual(rows.map((x) => [x.status, x.error_code, x.trigger]), [['skipped', 'missed', 'schedule']])
   const next = (await agentRow(late.id)).next_run_at as Date
   assert.ok(next > new Date() && next <= new Date(Date.now() + HOUR + MIN), 'the next hourly slot after now')
-  assert.deepEqual(await claim(), { claimed: [], skipped: 0, locked: false }, 'nothing more')
+  assert.deepEqual(await claim(), { claimed: [], scheduleRuns: [], awaiting: 0, skipped: 0, locked: false }, 'nothing more')
   assert.equal((await runsOf(late.id)).length, 1)
 
   await clean()

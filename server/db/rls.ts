@@ -111,6 +111,11 @@ export const RLS_0036_TABLES = Object.freeze(['artifact_versions', 'share_versio
 // Owner-only (aitr_* policies, InitPlan form, no admin read: events are transient content), ENABLE + FORCE.
 export const RLS_0039_TABLES = Object.freeze(['turn_runs', 'turn_events'])
 
+// created with their policies and guard triggers by 0041_schedules (v2-scope runner-t4): user schedules inside the admin envelope. schedules holds the METADATA
+// (owner + admin read, admin pause, scheduler bookkeeping); schedule_contents (name, prompt, language) is OWNER-ONLY: no admin, no scheduler policy (D48);
+// schedule_runs is the per-slot history (owner, admin read, scheduler claim). Also aisc_sched_audit on admin_audit. ENABLE + FORCE.
+export const RLS_0041_TABLES = Object.freeze(['schedules', 'schedule_contents', 'schedule_runs'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -126,4 +131,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0036_TABLES,
   ...RLS_0034_TABLES,
   ...RLS_0039_TABLES,
+  ...RLS_0041_TABLES,
 ])

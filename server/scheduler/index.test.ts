@@ -29,11 +29,23 @@ const failed = (code: string): RunOutcome => ({ ...OK, status: 'failed', errorCo
 function fakeDb(over: Partial<SchedulerDb> = {}) {
   const calls = { claim: [] as any[], settings: 0, earliest: 0, renew: [] as any[], finish: [] as any[], record: [] as any[] }
   let earliest: Date | null = null
+  let once: Date | null = null // D52: the boot read answers "something is due" once, so a test's first firing is a real tick
   // the claim is swappable after start (the scheduler copies the db object at start)
   const impl = { claim: (async () => ({ claimed: [], skipped: 0, locked: false })) as (o: any) => Promise<{ claimed: ClaimedRun[]; skipped: number; locked: boolean }> }
   const db: SchedulerDb = {
     readSettings: async () => (calls.settings++, { enabled: true, maxRunCostUsd: 1, approvalDays: 90 }),
-    earliestNextRunAt: async () => (calls.earliest++, earliest),
+    readScheduleSettings: async () => ({ enabled: false, maxRunCostUsd: 1 }),
+    earliestNextRunAt: async () => {
+      calls.earliest++
+      if (once) {
+        const v = once
+        once = null
+        return v
+      }
+      return earliest
+    },
+    renewScheduleLease: async () => true,
+    finishScheduleRun: async () => true,
     renewLease: async (...a) => (calls.renew.push(a), true),
     finishRun: async (...a) => (calls.finish.push(a), true),
     recordRunOutcome: async (...a) => void calls.record.push(a),
@@ -41,7 +53,7 @@ function fakeDb(over: Partial<SchedulerDb> = {}) {
     claimRuns: async (o) => (calls.claim.push(o), impl.claim(o)),
   }
   if (over.claimRuns) impl.claim = over.claimRuns as typeof impl.claim
-  return { db, calls, impl, setEarliest: (d: Date | null) => (earliest = d), total: () => calls.claim.length + calls.settings + calls.earliest + calls.renew.length + calls.finish.length + calls.record.length }
+  return { db, calls, impl, dueOnce: () => (once = new Date(NOW - 1000)), setEarliest: (d: Date | null) => (earliest = d), total: () => calls.claim.length + calls.settings + calls.earliest + calls.renew.length + calls.finish.length + calls.record.length }
 }
 
 // a timer the test fires by hand
@@ -60,6 +72,14 @@ function fakeTimers() {
     live: () => armed.filter((t) => !t.cleared),
     last: () => armed[armed.length - 1] as Timer,
   }
+}
+// D52: the first timer only reads the earliest due time; when something is due the timer it arms claims. boot() fires both, so the test sees one tick.
+async function boot(t: ReturnType<typeof fakeTimers>, f: ReturnType<typeof fakeDb>) {
+  f.dueOnce()
+  await t.at(0).fn()
+  await settle()
+  await t.last().fn()
+  await settle()
 }
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
@@ -96,7 +116,7 @@ test('timers are unref\'d and the defaults are the brief\'s', async () => {
   const t = fakeTimers()
   const s = start(f, t)!
   assert.equal(t.at(0).unrefs, 1, 'the first timer is unref\'d')
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   const o = f.calls.claim[0]
   assert.equal(o.instanceId, 'inst-1')
@@ -119,7 +139,7 @@ test('the env overrides the concurrency, the run timeout and the max sleep', asy
     execute: async (_run: ClaimedRun, o: any) => (seen.push(o), OK),
   })!
   f.impl.claim = async () => ({ claimed: [RUN(1)], skipped: 0, locked: false })
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(f.calls.claim[0].limit, 3)
   assert.equal(seen[0].timeoutMs, 90_000)
@@ -132,7 +152,7 @@ test('a claim failure is logged, never thrown, and the timer is re-armed', async
   const t = fakeTimers()
   const warnings: string[] = []
   const s = start(f, t, { log: { ...quiet, warn: (m: string) => warnings.push(m) } })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(warnings.length, 1)
   assert.equal(t.live().length, 1, 'one live timer')
@@ -161,7 +181,7 @@ test('AC5 what the scheduler records: permanent disables at once, the rest does 
     const f = fakeDb({ claimRuns: async () => ({ claimed: [RUN(1)], skipped: 0, locked: false }) })
     const t = fakeTimers()
     const s = start(f, t, { execute: async () => outcome })!
-    await t.at(0).fn()
+    await boot(t, f)
     await settle()
     assert.equal(f.calls.finish.length, 1, `${outcome.errorCode}: finished once`)
     assert.deepEqual(f.calls.finish[0].slice(0, 3), ['o1@test.invalid', '1', 'inst-1'])
@@ -182,7 +202,7 @@ test('AC5 a stale holder (finishRun false) does not touch the agent: the recover
   const f = fakeDb({ claimRuns: async () => ({ claimed: [RUN(1)], skipped: 0, locked: false }), finishRun: async () => (finishCalls++, false) })
   const t = fakeTimers()
   const s = start(f, t, { execute: async () => OK })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(f.calls.record.length, 0)
   assert.equal(finishCalls, 1, 'finishRun false is the whole story: it wrote nothing, so there is nothing to retry')
@@ -193,7 +213,7 @@ test('a run that throws out of execute still ends as a coded failure, never an u
   const f = fakeDb({ claimRuns: async () => ({ claimed: [RUN(1)], skipped: 0, locked: false }) })
   const t = fakeTimers()
   const s = start(f, t, { execute: async () => { throw new Error('SECRET text from a tool') } })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(f.calls.finish.length, 1)
   const out = f.calls.finish[0][3] as RunOutcome
@@ -209,7 +229,8 @@ test('concurrency: the claim asks only for the free slots', async () => {
   const f = fakeDb({ claimRuns: async (o) => ({ claimed: o.limit > 0 ? [RUN(++n)] : [], skipped: 0, locked: false }) })
   const t = fakeTimers()
   const s = start(f, t, { concurrency: 2, execute: () => new Promise<RunOutcome>((res) => release.push(() => res(OK))) })!
-  await t.at(0).fn()
+  f.setEarliest(new Date(NOW - 1000)) // something stays due, so every wake-up claims (D52: a wake-up with nothing due makes no query)
+  await boot(t, f)
   await settle()
   await t.last().fn()
   await settle()
@@ -226,7 +247,7 @@ test('AC6 kick() after notifyAgentsChanged re-arms to the new earliest next_run_
   const t = fakeTimers()
   f.setEarliest(new Date(NOW + 10 * 60_000))
   const s = start(f, t)!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(f.calls.claim.length, 1)
   assert.equal(t.last().ms, 10 * 60_000, 're-armed at the earliest next_run_at')
@@ -261,11 +282,14 @@ test('AC6 never sleeps past the max sleep, and a notification during a tick does
   const t = fakeTimers()
   f.setEarliest(new Date(NOW + 6 * 3600_000))
   const s = start(f, t)!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(t.last().ms, 15 * 60_000, 'capped at 15 min')
   let release!: () => void
   f.impl.claim = async () => (await new Promise<void>((r) => (release = r)), { claimed: [], skipped: 0, locked: false })
+  f.setEarliest(new Date(NOW - 1000)) // now something is due: the kick reads it and arms the near-zero timer
+  s.kick()
+  await settle()
   const p = t.last().fn()
   await settle()
   notifyAgentsChanged()
@@ -293,7 +317,7 @@ test('AC7 stop(): no new claims, in-flight runs end as cancelled/shutdown, the t
         })
       ),
   })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   const started = Date.now()
   await s.stop()
@@ -319,7 +343,7 @@ test('AC7 stop() is bounded when a run ignores the abort', async () => {
   const f = fakeDb({ claimRuns: async () => ({ claimed: [RUN(1)], skipped: 0, locked: false }) })
   const t = fakeTimers()
   const s = start(f, t, { stopTimeoutMs: 40, execute: () => new Promise<RunOutcome>(() => {}) })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   const started = Date.now()
   await s.stop()
@@ -333,7 +357,10 @@ test('a claim already in flight when stop() lands never starts its runs', async 
   const t = fakeTimers()
   let executed = 0
   const s = start(f, t, { execute: async (_r: ClaimedRun, o: { signal: AbortSignal }) => (executed++, o.signal.aborted ? { ...OK, status: 'cancelled' as const, errorCode: 'shutdown' } : OK) })!
-  const tick = t.at(0).fn()
+  f.dueOnce()
+  await t.at(0).fn()
+  await settle()
+  const tick = t.last().fn()
   await settle()
   const stopping = s.stop()
   release()
@@ -360,7 +387,7 @@ test('AC10 the scheduler hands executeAgentRun a renewLease that reaches the dat
       return OK
     },
   })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.ok(seen)
   assert.deepEqual(f.calls.renew, [['o7@test.invalid', '7', 'inst-1', 90_000]])
@@ -377,7 +404,7 @@ test('the per-run cost cap is the admin setting read at the tick', async () => {
   const t = fakeTimers()
   let cap = 0
   const s = start(f, t, { execute: async (_r: ClaimedRun, o: { maxRunCostUsd: number }) => ((cap = o.maxRunCostUsd), OK) })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(cap, 2.5)
   await s.stop()
@@ -387,7 +414,7 @@ test('the global cap stays 4 when per-process concurrency is 5 (and the process 
   const f = fakeDb()
   const t = fakeTimers()
   const s = start(f, t, { env: { ...ON, AGENTS_MAX_CONCURRENT_RUNS: '5' } })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   assert.equal(f.calls.claim[0].globalCap, 4)
   assert.equal(f.calls.claim[0].limit, 4, 'concurrency is clamped to the cap')
@@ -407,7 +434,7 @@ test('a permanent outcome and its bookkeeping are written together, and a failed
   })
   const t = fakeTimers()
   const s = start(f, t, { execute: async () => failed('approval_expired') })!
-  await t.at(0).fn()
+  await boot(t, f)
   await settle()
   await new Promise((r) => setTimeout(r, 150))
   assert.equal(attempts, 2, 'retried once and succeeded')
