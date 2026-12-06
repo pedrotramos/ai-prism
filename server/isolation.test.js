@@ -556,3 +556,42 @@ test('model_route (gravacao tardia): so a dona grava o registro de uma mensagem 
   assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, { ...rec, tag: 'outro' }), 0, 'uma vez so: nao sobrescreve')
   assert.equal((await q(`SELECT model_route->>'tag' AS t FROM chat_messages WHERE id = $1`, [m.id]))[0].t, rec.tag)
 })
+
+test('turnos destacados (turn_runs): a outra usuária não lê, cancela, encerra nem anexa eventos ao turno da Ana, nem abre um na sessão dela; por SQL cru, 0 linhas', { skip }, async () => {
+  const tr = await import('./db/turnRuns.ts')
+  const mine = await tr.createTurnRun(A, 'token-a', { sessionId: fx.sA, route: 'chat', runAs: 'user', instanceId: `iso-${stamp}`, leaseMs: 60_000 })
+  assert.ok(typeof mine === 'object' && mine.runId, 'a Ana abre o turno')
+  const { runId } = mine
+  assert.deepEqual(await tr.appendTurnEvents(A, 'token-a', runId, `iso-${stamp}`, { seqFrom: 1, seqTo: 2, events: [{ type: 'token', text: `segredo-${stamp}` }, { type: 'token', text: 'b' }] }, 60_000), { cancelRequested: false, leaseHeld: true })
+  // the owner reads it back (otherwise the negative checks below prove nothing)
+  assert.equal((await tr.readTurnEvents(A, 'token-a', runId, 0))?.events.length, 2)
+  assert.equal((await tr.activeTurnForSession(A, 'token-a', fx.sA))?.runId, runId)
+  // B: nothing by any door
+  assert.equal(await tr.readTurnEvents(B, 'token-b', runId, 0), null)
+  assert.equal(await tr.activeTurnForSession(B, 'token-b', fx.sA), null)
+  assert.equal(await tr.requestCancel(B, 'token-b', runId), 'not_found')
+  assert.equal(await tr.finishTurnRun(B, 'token-b', runId, `iso-${stamp}`, { status: 'cancelled', errorCode: null, messageId: null }), false)
+  assert.deepEqual(await tr.appendTurnEvents(B, 'token-b', runId, `iso-${stamp}`, { seqFrom: 3, seqTo: 3, events: [{ type: 'token', text: 'x' }] }, 60_000), { cancelRequested: false, leaseHeld: false })
+  assert.equal(await tr.recoverExpired(B, 'token-b', { runId, now: new Date(Date.now() + 3_600_000) }), 0)
+  await assert.rejects(tr.createTurnRun(B, 'token-b', { sessionId: fx.sA, route: 'chat', runAs: 'user', instanceId: 'b', leaseMs: 60_000 }), /row-level security/i, 'B não abre um turno na sessão da Ana')
+  // as the app role, raw: B sees no row of A's, even with the admin flag on
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      const r = await app.query(`SELECT (SELECT count(*)::int FROM turn_runs WHERE id = $1) AS runs, (SELECT count(*)::int FROM turn_events WHERE run_id = $1) AS events`, [runId])
+      await app.query('COMMIT')
+      assert.deepEqual(r.rows[0], { runs: 0, events: 0 }, `B (admin ${flag}): 0 linhas`)
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // nothing of A's changed
+  const row = (await q(`SELECT status, cancel_requested_at, last_seq FROM turn_runs WHERE id = $1`, [runId]))[0]
+  assert.deepEqual(row, { status: 'running', cancel_requested_at: null, last_seq: 2 })
+  // and A can still cancel her own
+  assert.equal(await tr.requestCancel(A, 'token-a', runId), 'cancelling')
+})

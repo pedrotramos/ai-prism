@@ -107,6 +107,10 @@ export const RLS_0034_TABLES = Object.freeze(['user_tour'])
 // editable artifact kinds, written only by triggers on the head tables, and the versions a `versions` share lists. Both ENABLE + FORCE.
 export const RLS_0036_TABLES = Object.freeze(['artifact_versions', 'share_versions'])
 
+// created with their policies by 0039_turn_runs (v2-scope runner-t1): a detached turn (one running run per chat) and its replayable event batches.
+// Owner-only (aitr_* policies, InitPlan form, no admin read: events are transient content), ENABLE + FORCE.
+export const RLS_0039_TABLES = Object.freeze(['turn_runs', 'turn_events'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -121,4 +125,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0033_TABLES,
   ...RLS_0036_TABLES,
   ...RLS_0034_TABLES,
+  ...RLS_0039_TABLES,
 ])

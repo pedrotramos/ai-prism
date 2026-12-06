@@ -94,10 +94,10 @@ jobs:
         # --fail-on-skip: the suites that need Postgres
         # (isolation, rls, routes) must run here, against the service above.
         # --expect: the two-user isolation suite (as the non-owner app role, under
-        # FORCE ROW LEVEL SECURITY) must pass all 23 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 19.
+        # FORCE ROW LEVEL SECURITY) must pass all 24 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 20.
         env:
           PGPORT: '55432' # the service container's published port; tests never default it
-        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=23 --expect server/rls.test.js=19 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3
+        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=24 --expect server/rls.test.js=20 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3
 
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
