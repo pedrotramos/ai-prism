@@ -13,6 +13,7 @@ import { recordAdminAction, actorHash } from '../audit.ts'
 import { AGENT_LIMITS, approvalHash } from '../agents/definition.ts'
 import type { AgentDefinition } from '../agents/definition.ts'
 import { withTx } from './pool.ts'
+import { agentsLockName } from '../lockKeys.ts'
 import type { DbClient, Ident } from './pool.ts'
 
 export type AgentStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'revoked'
@@ -138,7 +139,7 @@ export async function getAgent(email: string, token: string | null, id: string):
 /** A new draft. AgentsError('agents_limit') past AGENT_LIMITS.agentsPerOwner (counted under a per-owner lock). */
 export async function createAgent(email: string, token: string | null, a: AgentInput): Promise<AgentRow> {
   return withTx(email, token, async (c: DbClient) => {
-    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('agents:' || $1, 0))`, [email])
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [agentsLockName(email)])
     const n = (await c.query(`SELECT count(*)::int AS n FROM agents WHERE owner_email = $1`, [email])).rows[0].n
     if (n >= AGENT_LIMITS.agentsPerOwner) throw new AgentsError('agents_limit')
     const r = await c.query(`INSERT INTO agents (owner_email, name, description, definition) VALUES ($1, $2, $3, $4::jsonb) RETURNING *`, [
