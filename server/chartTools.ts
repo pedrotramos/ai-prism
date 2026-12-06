@@ -1,0 +1,205 @@
+// `update_chart` (design-charts §R.5, ADR-C12, CH4): the model restyles a chart it already made WITHOUT re-sending the data.
+//
+//   The input is a JSON Merge Patch (RFC 7396) over the stored spec's `format` (null deletes a key, an array replaces whole) and, optionally, a new `type`.
+//   There is no data channel: a `data` key is refused (`unknown_key`) and the data of the result is the stored data, checked by its canonical signature.
+//   The result is a NEW chart block with `derivedFrom` (the id it was made from), staged like every tool-made artifact (server/artifactPersist.ts), so the
+//   three turn routes persist it through the one path they share. The old block stays in history. Nothing here chooses a type or a format: what the model
+//   asks for is validated (renderable and safe, as at creation) and applied as written, or refused with the issue codes and, for a type, the types that fit.
+//
+//   Addressing: `c:<messageId>:<n>` (chat; server/chartIds.ts). The read is scoped by the session access predicate AND by the turn's own chat: another
+//   user's message, another session of the same user, a deleted message, a chart that cannot be drawn and a malformed id are the SAME not-found. Deck figures
+//   (`d:`) and sheet charts (`s:`) are CH5 / CH7: today they are not found like any other id.
+//
+// Pure apart from the read, which is injected (the isolation suite runs the real SQL as the app role).
+import { CHART_TYPES, type ChartFormat, type ChartSpec, type ChartType } from '../shared/chartSpec.ts'
+import { chartDataSignature, compatibleTypes, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
+import { upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
+import { sessionAccessSql } from './ownerScopedWrites.ts'
+import { withTx } from './db/pool.ts'
+import type { DbClient, Ident } from './db/pool.ts'
+
+type Rec = Record<string, unknown>
+const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** The one refusal for every id that is not an editable chart of this chat (missing, foreign, other chat, deleted, malformed, not drawable). */
+export const UPDATE_CHART_NOT_FOUND = 'chart not found'
+export const MAX_KNOWN_CHARTS = 8
+
+const CHAT_CHART_ID = /^c:(\d{1,19}):(\d{1,6})$/
+const SESSION_ID = /^\d{1,19}$/
+// row ids are BIGSERIAL: up to 9223372036854775807 (19 digits), and no further
+const BIGINT_MAX = 9223372036854775807n
+const inBigint = (digits: string): boolean => BigInt(digits) <= BIGINT_MAX
+export const isChatChartId = (v: unknown): v is string => {
+  const m = typeof v === 'string' ? CHAT_CHART_ID.exec(v) : null
+  return !!m && inBigint(m[1] as string)
+}
+
+export interface KnownChart {
+  id: string
+  title: string
+  type: ChartType
+}
+
+/** The spec of a stored chart block when it can be drawn and edited: a v2 spec, or a v1 block upgraded; never a stored table fallback. */
+function editableSpec(block: unknown): ChartSpec | null {
+  if (!isRec(block) || block.type !== 'chart' || block.fatal === true) return null
+  const spec = isRec(block.spec) ? (block.spec as unknown as ChartSpec) : upgradeChartBlock(block)
+  if (!spec || !isRec(spec) || !(CHART_TYPES as readonly string[]).includes(spec.type) || !isRec(spec.data)) return null
+  return spec
+}
+
+/**
+ * The charts of the history the tool can edit, newest first, at most 8: a hint for the tool description only (update_chart re-reads the row through the
+ * owner-scoped read). A block with no `chartId` (not yet persisted) is not addressable and is left out.
+ */
+export function knownCharts(history: Array<{ blocks?: unknown }> = []): KnownChart[] {
+  const out: KnownChart[] = []
+  const seen = new Set<string>()
+  for (let i = (history || []).length - 1; i >= 0 && out.length < MAX_KNOWN_CHARTS; i--) {
+    const blocks = history[i]?.blocks
+    if (!Array.isArray(blocks)) continue
+    for (let j = blocks.length - 1; j >= 0 && out.length < MAX_KNOWN_CHARTS; j--) {
+      const b = blocks[j]
+      const id = isRec(b) ? b.chartId : undefined
+      if (!isChatChartId(id) || seen.has(id)) continue
+      const spec = editableSpec(b)
+      if (!spec) continue
+      seen.add(id)
+      const title = isRec(spec.format) && typeof spec.format.title === 'string' ? spec.format.title : ''
+      out.push({ id, title: title.replace(/\s+/g, ' ').trim().slice(0, 80), type: spec.type })
+    }
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- the read
+
+/**
+ * The stored spec of chart `chartId` when it belongs to chat `sessionId` and the caller may read that chat, on an open transaction of the caller. Null for
+ * everything else, without telling the cases apart. Never writes.
+ */
+export async function readChatChartTx(c: DbClient, email: Ident, sessionId: unknown, chartId: unknown): Promise<ChartSpec | null> {
+  const m = isChatChartId(chartId) ? CHAT_CHART_ID.exec(chartId) : null
+  const sid = typeof sessionId === 'string' || typeof sessionId === 'number' ? String(sessionId) : ''
+  if (!email || !m || !SESSION_ID.test(sid) || !inBigint(sid)) return null
+  const r = await c.query(
+    `SELECT m.blocks FROM chat_messages m
+     JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$3')}
+     WHERE m.id = $1 AND m.session_id = $2`,
+    [m[1], sid, email]
+  )
+  const blocks = r.rows[0]?.blocks
+  if (!Array.isArray(blocks)) return null
+  return editableSpec(blocks.find((b: unknown) => isRec(b) && b.type === 'chart' && b.chartId === chartId))
+}
+
+export function readChatChart(email: Ident, token: Ident, sessionId: unknown, chartId: unknown): Promise<ChartSpec | null> {
+  return withTx(email, token, (c) => readChatChartTx(c, email, sessionId, chartId))
+}
+
+// ---------------------------------------------------------------- the patch
+
+export type ChartEdit = { ok: true; spec: ChartSpec; issues: ChartIssue[] } | { ok: false; issues: ChartIssue[]; compatible_types?: ChartType[] }
+
+const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
+const SAFE_NAME = /^[A-Za-z_]{1,24}$/
+
+/**
+ * RFC 7396. A forbidden key is not applied; its path is pushed to `bad`. With `keepNulls` a null-valued key stays as a key with an undefined value: that is the
+ * PROBE the validator reads for key names only (a deletion must not hide a key it would refuse: `data: null` is still a `data` key).
+ */
+function mergePatch(target: unknown, patch: unknown, path: string, bad: string[], keepNulls = false): unknown {
+  if (!isRec(patch)) return patch
+  const out: Rec = isRec(target) ? { ...target } : {}
+  for (const k of Object.keys(patch)) {
+    if (FORBIDDEN.has(k)) {
+      bad.push(path)
+      continue
+    }
+    const v = patch[k]
+    if (v === null) {
+      if (keepNulls) {
+        out[k] = undefined
+        bad.push(`${path}.${k}`) // the probe's `bad` is the paths of the kept nulls
+      } else delete out[k]
+    } else out[k] = mergePatch(out[k], v, `${path}.${k}`, bad, keepNulls)
+  }
+  return out
+}
+
+const refuse = (issues: ChartIssue[], extra: { compatible_types?: ChartType[] } = {}): ChartEdit => ({ ok: false, issues, ...extra })
+
+/**
+ * `stored` with the edit applied, or the refusal. `edit` is what the model sent minus `chart_id`: `type?`, `format?` (a merge patch). Anything else, `data`
+ * above all, is `unknown_key`. An issue carries a code and a structural path, never a label or a value.
+ */
+export function applyChartEdit(stored: ChartSpec, edit: Rec): ChartEdit {
+  try {
+    const extra = Object.keys(edit).filter((k) => k !== 'type' && k !== 'format' && k !== 'chart_id')
+    if (extra.length) return refuse(extra.map((k) => ({ code: 'unknown_key', path: SAFE_NAME.test(k) ? k : 'args' })))
+    const hasType = edit.type !== undefined
+    const hasFormat = edit.format !== undefined
+    if (!hasType && !hasFormat) return refuse([{ code: 'shape_mismatch', path: 'format' }])
+    if (hasFormat && !isRec(edit.format)) return refuse([{ code: 'shape_mismatch', path: 'format' }])
+    let format: unknown = stored.format
+    if (hasFormat) {
+      const bad: string[] = []
+      format = mergePatch(stored.format ?? {}, edit.format, 'format', bad)
+      if (bad.length) return refuse(bad.map(() => ({ code: 'unknown_key', path: 'format' })))
+      // the keys of the patch are judged BEFORE its deletions apply: the same merge with the nulls kept as keys, read for unknown_key only
+      // (an undefined VALUE on a real key is reported at that key's own path, which is ignored: a key NAME the validator refuses is reported at its parent)
+      const nulled: string[] = []
+      const probe = mergePatch(stored.format ?? {}, edit.format, 'format', nulled, true)
+      const keys = validateChartSpec({ v: 2, type: stored.type, data: stored.data, format: probe }, { locale: 'pt' }).issues.filter((i) => i.code === 'unknown_key' && !nulled.includes(i.path))
+      if (keys.length) return refuse(keys)
+    }
+    const type = hasType ? edit.type : stored.type
+    const v = validateChartSpec({ v: 2, type, data: stored.data, ...(isRec(format) && Object.keys(format).length ? { format } : {}) }, { locale: 'pt' })
+    const typeFits = !hasType || (typeof type === 'string' && (CHART_TYPES as readonly string[]).includes(type))
+    const unknownKey = v.issues.some((i) => i.code === 'unknown_key')
+    if (v.fatal || !v.spec || unknownKey) {
+      const misfit = hasType && typeFits && (v.fatal || v.issues.some((i) => i.code === 'shape_mismatch'))
+      return refuse(v.issues, misfit ? { compatible_types: compatibleTypes(stored.data) } : {})
+    }
+    // the data is the stored data: the same canonical signature, whatever the type (a type is not part of the data)
+    if (chartDataSignature({ ...v.spec, type: stored.type }) !== chartDataSignature(stored)) return refuse([{ code: 'shape_mismatch', path: 'data' }])
+    return { ok: true, spec: v.spec, issues: v.issues }
+  } catch {
+    return refuse([{ code: 'shape_mismatch', path: '' }])
+  }
+}
+
+// ---------------------------------------------------------------- the tool
+
+export class ChartNotFound extends Error {
+  declare status: number
+  constructor() {
+    super(UPDATE_CHART_NOT_FOUND)
+    this.status = 404
+  }
+}
+
+export interface UpdateChartCtx {
+  email?: string
+  token: Ident
+  sessionId?: unknown
+  readChart: (email: string, token: Ident, sessionId: unknown, chartId: string) => Promise<ChartSpec | null>
+}
+
+/** The block this call stages, and the text the model reads. A refusal throws (the turn loop records it as a tool error the model can read). */
+export async function updateChart(args: Rec, ctx: UpdateChartCtx): Promise<{ block: Rec; summary: string }> {
+  const id = args.chart_id
+  if (!isChatChartId(id) || !ctx.email || ctx.sessionId == null) throw new ChartNotFound()
+  const stored = await ctx.readChart(ctx.email, ctx.token, ctx.sessionId, id)
+  if (!stored) throw new ChartNotFound()
+  const { chart_id: _id, ...edit } = args
+  const r = applyChartEdit(stored, edit)
+  if (!r.ok) throw new Error(JSON.stringify({ ok: false, issues: r.issues, ...(r.compatible_types ? { compatible_types: r.compatible_types } : {}) }))
+  return {
+    block: { type: 'chart', v: 2, spec: r.spec, derivedFrom: id },
+    summary: JSON.stringify({ ok: true, chart_id: id, ...(r.issues.length ? { issues: r.issues } : {}) }),
+  }
+}
+
+export type { ChartFormat }

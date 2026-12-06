@@ -21,6 +21,9 @@
 // Variáveis: APP_URL (ou --url), DATABRICKS_TOKEN ou APP_COOKIE (mesmas do smoke),
 // SMOKE_MODEL (ou --model) para o modo --chat.
 
+// the one reader of an SSE block (the stream's `id:` and `data:` share a block)
+import { sseData } from '../shared/sse.ts'
+
 const USAGE = `Uso: node scripts/load-test.mjs [opções]
 
   --url <URL>            Base do app (padrão: APP_URL)
@@ -165,10 +168,11 @@ async function readChatStream(res, t0 = performance.now()) {
     while ((idx = buffer.indexOf('\n\n')) >= 0) {
       const raw = buffer.slice(0, idx).trim()
       buffer = buffer.slice(idx + 2)
-      if (!raw.startsWith('data:')) continue
+      const data = sseData(raw)
+      if (data === null) continue
       let ev
       try {
-        ev = JSON.parse(raw.slice(5).trim())
+        ev = JSON.parse(data)
       } catch {
         continue
       }

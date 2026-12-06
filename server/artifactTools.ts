@@ -32,6 +32,9 @@ import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from '.
 import { canonicalRowId } from './lib/rowId.ts'
 import type { TurnLeases } from './turnLeases.ts'
 import { refusalToolText } from './artifactRefusal.ts'
+import { knownCharts, updateChart, readChatChart, isChatChartId } from './chartTools.ts'
+import type { KnownChart } from './chartTools.ts'
+import { CHART_TYPES } from '../shared/chartSpec.ts'
 import type { RefusedEdit } from './artifactRefusal.ts'
 
 export const ARTIFACT_TOOL_KIND = 'artifact'
@@ -81,7 +84,7 @@ interface Resolver {
   artifact?: string
 }
 
-const defaultDeps = { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate, generateDeckFromOutline }
+const defaultDeps = { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate, generateDeckFromOutline, readChart: readChatChart }
 
 // ---------------------------------------------------------------- definitions
 
@@ -202,6 +205,26 @@ const DEFS = {
       required: ['title', 'markdown'],
     },
   },
+  update_chart: {
+    artifact: 'chart',
+    action: 'update',
+    label: 'Update chart',
+    description:
+      'Restyles a chart you already made in this chat WITHOUT sending its data again: only the type and the format change, the data stays exactly as it was. ' +
+      '`format` is a JSON merge patch over the chart\'s format: a key you send is set, null removes it, an array replaces the whole array, a key you omit is kept ' +
+      '(axes, labels, legend, sort, highlight, annotations, numbers, color, title...). `type` changes the chart type when the data fits the new one. ' +
+      'A `data` key is refused. The result is a NEW chart block shown after the original, which stays in the conversation; do NOT write a ```prism-block``` for it. ' +
+      'Afterwards tell the user in one sentence what changed.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chart_id: { type: 'string', description: 'The id of the chart to restyle, from the list below.' },
+        type: { type: 'string', enum: [...CHART_TYPES], description: 'A new chart type (optional); refused with the types that fit when the data does not.' },
+        format: { type: 'object', description: 'A merge patch over the chart format (optional).' },
+      },
+      required: ['chart_id'],
+    },
+  },
   update_document: {
     artifact: 'document',
     action: 'update',
@@ -232,8 +255,8 @@ export const MAX_KNOWN_ARTIFACTS = 8
  * strips block ids, so the update tools list them in their description). The
  * list is a hint only: update_* re-reads the row through the owner-scoped getter.
  */
-export function knownArtifacts(history: { blocks?: unknown }[] = []): Record<ArtifactKind, KnownArtifact[]> {
-  const out: Record<ArtifactKind, KnownArtifact[]> = { deck: [], spreadsheet: [], document: [] }
+export function knownArtifacts(history: { blocks?: unknown }[] = []): Record<ArtifactKind, KnownArtifact[]> & { chart: KnownChart[] } {
+  const out: Record<ArtifactKind, KnownArtifact[]> & { chart: KnownChart[] } = { deck: [], spreadsheet: [], document: [], chart: knownCharts(history) }
   const seen = new Set()
   for (let i = (history || []).length - 1; i >= 0; i--) {
     const blocks = history[i]?.blocks
@@ -251,8 +274,8 @@ export function knownArtifacts(history: { blocks?: unknown }[] = []): Record<Art
   return out
 }
 
-function withKnown(description: string, list: KnownArtifact[], artifact: string): string {
-  const lines = list.map((a) => `- ${artifact} id ${a.id}: ${JSON.stringify(a.title)}`).join('\n')
+function withKnown(description: string, list: Array<KnownArtifact & { type?: string }>, artifact: string): string {
+  const lines = list.map((a) => `- ${artifact} id ${a.id}: ${JSON.stringify(a.title)}${a.type ? ` (${a.type})` : ''}`).join('\n')
   return `${description}\nThe ${artifact}s of this chat, newest first:\n${lines}`
 }
 
@@ -262,10 +285,11 @@ function withKnown(description: string, list: KnownArtifact[], artifact: string)
  * only when the chat already has an X (caps.known, see knownArtifacts), whose
  * ids its description lists. Returns [{ def, resolver }] in a stable order.
  */
-export function artifactToolDefs(caps: { known?: Record<string, KnownArtifact[] | undefined>; [cap: string]: unknown } = {}) {
+export function artifactToolDefs(caps: { known?: Record<string, Array<KnownArtifact & { type?: string }> | undefined>; [cap: string]: unknown } = {}) {
   const out = []
   for (const [name, d] of Object.entries(DEFS)) {
-    if (!caps?.[d.artifact]) continue
+    // update_chart has no capability of its own: a chat that has a chart (caps.known.chart) can restyle it, on any turn
+    if (d.artifact !== 'chart' && !caps?.[d.artifact]) continue
     const known = caps.known?.[d.artifact] || []
     if (d.action === 'update' && !known.length) continue
     const description = d.action === 'update' ? withKnown(d.description, known, d.artifact) : d.description
@@ -497,6 +521,7 @@ const ID_ARG: Record<string, string> = { deck: 'deck_id', spreadsheet: 'spreadsh
 
 // What makes two calls "the same artifact" within one answer
 function sameArtifactKey(resolver: Resolver, args: ToolArgs): string | null {
+  if (resolver.artifact === 'chart') return isChatChartId(args.chart_id) ? `chart:update:${args.chart_id}` : null
   if (resolver.action === 'update') {
     const id = canonicalRowId(args[ID_ARG[resolver.artifact as string] as string]) // an unknown artifact reads args['undefined'], as before
     return id != null ? `${resolver.artifact}:update:${id}` : null
@@ -512,6 +537,7 @@ const RUN: Record<string, (token: string | null | undefined, args: ToolArgs, ctx
   'spreadsheet:update': updateSpreadsheet,
   'document:create': (token, args) => createDocument(args),
   'document:update': updateDocument,
+  'chart:update': (token, args, ctx, deps) => updateChart(args, { email: ctx.email, token, sessionId: ctx.sessionId, readChart: deps.readChart }),
 }
 
 /**
@@ -554,7 +580,7 @@ export async function invokeArtifactTool(
   // a cancel that landed while the engine finished: nothing is staged
   ctx.signal?.throwIfAborted()
   const { ref, replaced } = stage.stage(ctx.toolCallId, made.block, key, { sameAs })
-  const verb = replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
+  const verb = res.artifact === 'chart' ? (replaced ? 'replaces the earlier restyle in this answer' : 'staged as a new chart derived from the original') : replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
   const out: { resultText: string; chartCandidates: never[]; usage?: Usage } = { resultText: `${made.summary} ${verb} (${ref}). ${ATTACHED}`, chartCandidates: [] }
   if (made.usage) out.usage = made.usage
   return out
