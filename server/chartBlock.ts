@@ -12,7 +12,7 @@ import { downgradeChartBlock, upgradeChartBlock } from '../shared/chartSpecUpgra
 import { isChartKind } from '../shared/chartValue.js'
 import { matchGeoRows } from '../shared/geo/match.ts'
 import { loadGeoKeyIndex } from './geoKeys.ts'
-import { candidateData, candidateTypeHint } from './analysis.ts'
+import { candidateData } from './analysis.ts'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -46,42 +46,6 @@ const metaOf = (src: unknown): Rec => {
   return out
 }
 
-function setAxisTitle(f: Rec, axis: 'x' | 'y', title: unknown): void {
-  if (typeof title !== 'string' || !title) return
-  const axes: Rec = isRec(f.axes) ? { ...f.axes } : f.axes === undefined ? {} : (f.axes as Rec)
-  if (!isRec(axes)) return
-  const cur = axes[axis]
-  if (cur === undefined) axes[axis] = { title }
-  else if (isRec(cur) && cur.title === undefined) axes[axis] = { ...cur, title }
-  f.axes = axes
-}
-
-/** The title and the dimension names of the candidate fill what the model left out; nothing the model wrote is overridden. */
-function fillFromCandidate(spec: Rec, cand: Rec, meta: Rec): void {
-  const f: Rec | null = isRec(spec.format) ? { ...spec.format } : spec.format === undefined ? {} : null
-  if (!f) return
-  if (f.title === undefined && typeof cand.title === 'string') f.title = cand.title.slice(0, 120)
-  const t = spec.type
-  if (t === 'heatmap') {
-    setAxisTitle(f, 'x', meta.colLabel)
-    setAxisTitle(f, 'y', meta.rowLabel)
-    if (f.valueLabel === undefined && typeof meta.valueLabel === 'string') f.valueLabel = meta.valueLabel
-  } else if (t === 'scatter' || t === 'bubble') {
-    setAxisTitle(f, 'x', meta.xLabel)
-    setAxisTitle(f, 'y', meta.yLabel)
-  }
-  spec.format = f
-}
-
-function defaultTypeFor(cand: Rec): string {
-  const d = candidateData(cand)
-  const shape = isRec(cand.descriptors) ? cand.descriptors.shape : undefined
-  if (d && 'points' in d) return 'scatter'
-  if (shape === 'matrix') return 'heatmap'
-  if (shape === 'bins') return 'histogram'
-  return 'bar'
-}
-
 type Normalize = (rawSeries: unknown, container: unknown) => unknown
 
 interface SpecInput {
@@ -105,25 +69,23 @@ function specInput(raw: Rec, byId: Map<string, Rec>, normalize: Normalize): Spec
     const hasRef = isRec(data) && own(data, 'ref')
     const cand = hasRef && typeof (data as Rec).ref === 'string' ? byId.get((data as Rec).ref as string) : undefined
     if (hasRef && !cand) return null // a ref that names no candidate: dropped, never a table of nothing
-    if (cand) fillFromCandidate(spec, cand, metaOf(cand))
     return { rawSpec: spec, cand, mode: hasRef ? 1 : 2 }
   }
 
-  // ---- v1: Mode 1, a ref (the model names no type, or names one next to the ref) ---------------------------------------------------------
+  // ---- v1: Mode 1, a ref. The type is the model's: a chartType it wrote next to the ref (pivot = a heatmap read as a table). A ref with no type
+  // gets none from the server (no inheritance from the candidate, no default by data shape): the type is invalid, the spec is fatal (table + footnote)
+  // and `chart_spec` logs unknown_type, so the rate of omissions is measurable (CH9). Format is exactly what the model wrote.
   const ref = typeof raw.ref === 'string' ? raw.ref : typeof raw.chartRef === 'string' ? raw.chartRef : undefined
   const cand = ref ? byId.get(ref) : undefined
   if (cand) {
     const named = typeof raw.chartType === 'string' ? raw.chartType : undefined
-    const legacy = typeof cand.chartType === 'string' ? cand.chartType : undefined
-    const pivot = named === 'pivot' || (named === undefined && legacy === 'pivot')
-    const type = pivot ? 'heatmap' : named && (CHART_TYPES as readonly string[]).includes(named) ? named : (candidateTypeHint(cand) ?? defaultTypeFor(cand))
+    const pivot = named === 'pivot'
+    const type = pivot ? 'heatmap' : named
     const format: Rec = {}
     if (typeof raw.title === 'string') format.title = raw.title
     if (typeof raw.caption === 'string') format.caption = raw.caption
     if (pivot) format.view = 'pivot'
-    const rawSpec: Rec = { v: 2, type, data: { ref }, format }
-    fillFromCandidate(rawSpec, cand, { ...metaOf(cand), ...metaOf(raw) })
-    return { rawSpec, cand, mode: 1 }
+    return { rawSpec: { v: 2, type, data: { ref }, ...(Object.keys(format).length ? { format } : {}) }, cand, mode: 1 }
   }
 
   // ---- v1: Mode 2, inline series ----------------------------------------------------------------------------------------------------------

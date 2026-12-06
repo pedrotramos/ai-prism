@@ -112,7 +112,7 @@ test('no new shape from data that cannot support it; one dimension and one measu
   assert.deepEqual(c.map((x) => x.descriptors.shape), ['series'])
 })
 
-test('describeCandidates prints descriptors and never a chart form or the raw points', () => {
+test('describeCandidates prints descriptors only: no chart form, no label, no value, no group name', () => {
   const { chartCandidates: c } = analyzeSpreadsheet('vendas.csv', CSV)
   const text = describeCandidates(c)
   const lines = text.split('\n')
@@ -124,6 +124,7 @@ test('describeCandidates prints descriptors and never a chart form or the raw po
   assert.match(lines[0]!, /^- candidate_1: "Receita por Região" — /)
   assert.match(lines[0]!, /4 categorias/)
   assert.match(lines[0]!, /valores positivos/)
+  assert.ok(!/Sudeste|Sul|Nordeste|Online|234071|Loja/.test(text), 'no category label or value')
   assert.ok(text.length < 6000)
 })
 

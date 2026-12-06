@@ -50,24 +50,29 @@ test('Mode 1 (v2): a "poor" form is rendered as chosen (D39: no runtime override
   assert.deepEqual(sc.spec.data.points.map((p: Json) => p.group), ['Sul', 'Norte'])
 })
 
-test('Mode 1 (v1 shape): a bare ref has no type, so the data shape names the least surprising default; the candidate title and axis names carry over', () => {
-  const [bar] = one({ type: 'chart', ref: 'candidate_1', caption: 'ok' }, CANDS)
-  assert.equal(bar.v, 2)
-  assert.equal(bar.spec.type, 'bar')
-  assert.equal(bar.spec.format.title, 'Receita por região')
-  assert.equal(bar.spec.format.caption, 'ok')
-  const [m] = one({ type: 'chart', ref: 'candidate_2' }, CANDS)
-  assert.equal(m.spec.type, 'heatmap')
-  assert.equal(m.spec.format.valueLabel, 'receita')
-  assert.equal(m.spec.format.axes.x.title, 'canal')
-  assert.equal(m.spec.format.axes.y.title, 'regiao')
-  const [s] = one({ type: 'chart', ref: 'candidate_3' }, CANDS)
-  assert.equal(s.spec.type, 'scatter')
-  assert.equal(s.spec.format.axes.x.title, 'receita')
-  assert.equal(s.spec.format.axes.y.title, 'pedidos')
+test('Mode 1 (v1 shape): a ref with no type gets none from the server: fatal (table + footnote), logged as unknown_type, the format stays the model\'s', () => {
+  for (const id of ['candidate_1', 'candidate_2', 'candidate_3']) {
+    const r = run({ type: 'chart', ref: id, caption: 'ok' }, CANDS)
+    const [b] = r.blocks as Json[]
+    assert.equal(b.fatal, true, id)
+    assert.equal(b.spec.type, 'table')
+    assert.ok(b.spec.data.series.length > 0, 'the candidate data is the table')
+    assert.equal(b.spec.format, undefined, 'no title or axis names from the candidate')
+    assert.deepEqual(r.chartReport[0]!.issues.map((i: Json) => i.code), ['unknown_type'])
+  }
 })
 
-test('Mode 1 (v1 shape) honors a chartType the model wrote next to the ref, and the chartRef alias still resolves', () => {
+test('Mode 1 (v2): the candidate adds nothing to the format: no title, no axis names, no value label', () => {
+  const [m] = one(v2({ type: 'heatmap', data: { ref: 'candidate_2' } }), CANDS)
+  const [s] = one(v2({ type: 'scatter', data: { ref: 'candidate_3' } }), CANDS)
+  const [bar] = one(v2({ type: 'bar', data: { ref: 'candidate_1' } }), CANDS)
+  for (const b of [m, s, bar]) assert.equal(Object.hasOwn(b.spec, 'format'), false)
+})
+
+test('Mode 1 (v1 shape) honors a chartType the model wrote next to the ref (pivot = a heatmap as a table), and the chartRef alias still resolves', () => {
+  const [p] = one({ type: 'chart', ref: 'candidate_2', chartType: 'pivot' }, CANDS)
+  assert.equal(p.spec.type, 'heatmap')
+  assert.equal(p.spec.format.view, 'pivot')
   const [b] = one({ type: 'chart', chartRef: 'candidate_1', chartType: 'line', title: 'Minha' }, CANDS)
   assert.equal(b.spec.type, 'line')
   assert.equal(b.spec.format.title, 'Minha')
@@ -80,9 +85,10 @@ test('Mode 1: a ref that names no candidate is dropped, never a table of nothing
 
 test('Mode 1: a candidate stored by an older turn (chartType + series, no `data`) still resolves', () => {
   const legacy = [{ id: 'candidate_1', chartType: 'line', title: 'Antigo', series: [SALES] }, { id: 'candidate_2', chartType: 'scatter', title: 'Dispersão', xLabel: 'x', yLabel: 'y', series: [{ name: 'Sul', data: [{ label: '', x: 1, y: 2 }] }] }]
-  const [a] = one({ type: 'chart', ref: 'candidate_1' }, legacy)
-  assert.equal(a.spec.type, 'line', 'the old chartType is the hint for a bare ref')
+  const [a] = one({ type: 'chart', ref: 'candidate_1', chartType: 'line' }, legacy)
+  assert.equal(a.spec.type, 'line')
   assert.deepEqual(a.spec.data.series, [SALES])
+  assert.equal(one({ type: 'chart', ref: 'candidate_1' }, legacy)[0].fatal, true, 'an old candidate\'s chartType is not inherited either')
   const [b] = one(v2({ type: 'scatter', data: { ref: 'candidate_2' } }), legacy)
   assert.deepEqual(b.spec.data.points, [{ x: 1, y: 2, group: 'Sul' }])
 })

@@ -5,7 +5,7 @@
 // A candidate is a type-NEUTRAL dataset (design-charts §R.5, D39): `data` (ChartData: series, or points) plus `descriptors` (facts: the shape of
 // the data, the row count, what kind of labels, the signs of the values) and the dimension names. It carries no chart form: the model reads the
 // descriptors and chooses the type, and the server never picks or swaps it. (A candidate stored by an older turn still has chartType + series;
-// candidateData/candidateTypeHint read both.)
+// candidateData reads both.)
 import * as XLSX from 'xlsx'
 import { histogramBins, toChartNumber } from '../shared/chartValue.js'
 import { matchGeo, type GeoKeyIndex } from '../shared/geo/match.ts'
@@ -208,13 +208,6 @@ export function candidateData(c: Json): ChartData | null {
     return { series: c.series }
   }
   return null
-}
-
-/** The chart type an old candidate named (chartType), as a v2 type, for a ref that gives none; current candidates name none. */
-export function candidateTypeHint(c: Json): string | undefined {
-  const t = c?.chartType
-  if (t === 'pivot') return 'heatmap'
-  return typeof t === 'string' && ['bar', 'line', 'area', 'pie', 'heatmap', 'scatter', 'histogram'].includes(t) ? t : undefined
 }
 
 // Builds up to a handful of real, aggregated chart candidates from a sheet's
@@ -479,15 +472,13 @@ function describeCandidate(c: Json) {
 const LABELS_PT: Record<string, [string, string]> = { temporal: ['pontos no tempo', 'sequência temporal'], ordinal: ['níveis ordenados', 'escala com ordem própria'], categorical: ['categorias', 'rótulos sem ordem'] }
 const SIGNS_PT: Record<string, string> = { positive: 'valores positivos', negative: 'valores negativos', mixed: 'valores positivos e negativos' }
 
-// Descriptors only: the shape of the data and facts about it. Never a chart type, never the points (the first categories are named so the model can narrate).
+// Descriptors only: the shape of the data and facts about it. Never a chart type, never a label, a value or a group name (the model has the tool's data).
 function describeCandidateBase(c: Json) {
   const head = `- ${c.id}: "${c.title}" — `
   const d = c.descriptors ?? legacyDescriptors(c)
   const signs = SIGNS_PT[d.signs] ?? ''
-  const series = c.data?.series ?? c.series ?? []
   if (d.shape === 'points') {
-    const groups = [...new Set((c.data?.points ?? []).map((p: Json) => p.group).filter(Boolean))]
-    return head + `${d.rows} pontos (x=${c.xLabel}, y=${c.yLabel})` + (groups.length ? `, grupos: ${groups.join(', ')}` : '')
+    return head + `${d.rows} pontos (x=${c.xLabel}, y=${c.yLabel})` + (d.groups ? `, ${d.groups} grupos` : '')
   }
   if (d.shape === 'matrix') {
     return head + `${d.rows} linhas × ${d.series} colunas (${c.rowLabel} × ${c.colLabel}, soma de ${c.valueLabel}), ${signs}`
@@ -496,7 +487,7 @@ function describeCandidateBase(c: Json) {
     return head + `${d.rows} faixas de ${c.valueLabel} (distribuição de uma medida)`
   }
   const [noun, kind] = LABELS_PT[d.labels] ?? LABELS_PT.categorical!
-  return head + `${d.rows} ${noun} (${kind}), ${signs}, primeiros: ${series[0]?.data.slice(0, 3).map((p: Json) => `${p.label}=${p.value}`).join(', ')}`
+  return head + `${d.rows} ${noun} (${kind}), ${signs}`
 }
 
 // A candidate an older turn stored has no descriptors: derive them from its series.

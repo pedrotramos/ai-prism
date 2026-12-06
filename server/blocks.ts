@@ -581,7 +581,7 @@ const CHART_POLICY =
   'responda com o bloco de código normalmente.\n\n' +
   'VOCÊ escolhe o gráfico: leia os dados e o pedido e escolha o tipo que melhor responde à pergunta (o guia de gráficos, quando presente, ' +
   'ensina como). O servidor nunca troca o tipo, não reordena os dados e não acrescenta marcas: só remove o que não consegue desenhar, e um ' +
-  'gráfico que não pode ser desenhado vira uma tabela.\n' +
+  'gráfico que não pode ser desenhado vira uma tabela. O "type" é sempre seu: sem ele (ou inválido) o bloco vira tabela.\n' +
   'Formato (sempre dentro de ```prism-block```): {"type":"chart","v":2,"spec":{"type":"<tipo>","data":{...},"format":{...}}}\n' +
   'MODO 1 — REFERÊNCIA a um candidato pré-calculado (PREFERIDO sempre que existir um candidate_N): "data":{"ref":"candidate_1"}. Os números ' +
   'já vêm validados; os candidatos são só dados, o tipo é sua escolha.\n' +
