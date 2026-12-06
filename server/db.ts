@@ -43,6 +43,7 @@ type Row = Record<string, any>
 import { migrateUp } from './db/migrate.ts'
 import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
+import { MODEL_CATALOG_REMOVE_LOCK_NAME } from './lockKeys.ts'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
 import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
@@ -1629,7 +1630,7 @@ async function guardLastModel(
   change: (after: Record<string, any>) => void,
   remainsOffered: (catalog: Record<string, any>) => boolean
 ) {
-  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('ai_prism.model_catalog_overrides.remove', 0))`)
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [MODEL_CATALOG_REMOVE_LOCK_NAME])
   const before = await readModelOverrides(c)
   const after = { ...before }
   change(after)

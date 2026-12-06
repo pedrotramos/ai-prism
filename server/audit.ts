@@ -21,6 +21,7 @@
 // grants revoke those privileges too. Only admins read it (GET /api/admin/audit).
 import { createHmac } from 'node:crypto'
 import { logger, redact, userHash } from './log.ts'
+import { BOOTSTRAP_AUDIT_LOCK_KEY } from './lockKeys.ts'
 
 export const SYSTEM_ACTOR = 'system'
 // app_admins.added_by of the deployer seeded by bundle/auto_config.py, and the
@@ -134,7 +135,6 @@ export async function recordAdminAction(
 // later deploy is a new grant, so a new row. Before 0007 exists: nothing (the
 // next boot writes it). The advisory lock keeps two booting instances from
 // writing the same row twice. Returns the number of rows written.
-const BOOTSTRAP_AUDIT_LOCK = 0x41495052_0817 // 'AIPR' + W2-17
 
 function workspaceHost(env: Record<string, string | undefined> = process.env): string | null {
   const raw = String(env.DATABRICKS_HOST || '').trim()
@@ -152,7 +152,7 @@ export async function recordBootstrapAdminSeeds(
 ): Promise<number> {
   const t = await c.query(`SELECT to_regclass('admin_audit') AS t`)
   if (!t.rows[0]?.t) return 0
-  await c.query('SELECT pg_advisory_xact_lock($1)', [BOOTSTRAP_AUDIT_LOCK])
+  await c.query('SELECT pg_advisory_xact_lock($1)', [BOOTSTRAP_AUDIT_LOCK_KEY])
   const seeds = await c.query(
     `SELECT principal, kind, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS granted_at
        FROM app_admins WHERE added_by = $1 ORDER BY created_at, principal`,
