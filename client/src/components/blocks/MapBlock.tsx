@@ -31,8 +31,6 @@ interface Props {
   spec: ChartSpec
   frameRef: RefObject<HTMLElement | null>
   onError: (kind: 'draw' | 'load') => void
-  /** the text alternative once the layout exists (the shell shows a generic one until then) */
-  onSummary?: (label: string) => void
 }
 
 interface Tip {
@@ -42,7 +40,7 @@ interface Tip {
   value: string
 }
 
-export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) {
+export default function MapBlock({ spec, frameRef, onError }: Props) {
   const { locale } = useI18n()
   const ms = useMemo(() => mapStrings(locale), [locale])
   const strings = useChartStrings()
@@ -90,9 +88,10 @@ export default function MapBlock({ spec, frameRef, onError, onSummary }: Props) 
         : null,
     [layout, map, spec, locale, strings, ms],
   )
+  // the shell owns the one role="img" (and a generic label until now): this block puts the richer text alternative on it
   useEffect(() => {
-    if (summary) onSummary?.(summary)
-  }, [summary, onSummary])
+    if (summary) host.current?.closest('[role="img"]')?.setAttribute('aria-label', summary)
+  }, [summary])
 
   // one SVG string; the shell's wrapper is the text alternative, so the SVG itself is hidden from assistive tech
   const svg = useMemo(() => {

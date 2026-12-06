@@ -37,12 +37,11 @@ interface ChartBlock {
   series: ChartBlockSeries[]
   xLabel?: string
   yLabel?: string
-  /** a choropleth previews as the chat's v2 map block: the table rows are the regions (the geographic match happens in the shell, like in chat) */
   v?: 2
-  spec?: { v: 2; type: 'choropleth'; data: { geo: Array<[string, number]> }; format: { title?: string } }
+  spec?: unknown // a choropleth previews as the chat's v2 map block
 }
 
-const KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap'])
+const KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap', 'choropleth'])
 
 const raw = (cell: unknown): unknown => (cell && typeof cell === 'object' && !Array.isArray(cell) ? (cell as { v?: unknown }).v : cell)
 const isFormulaValue = (v: unknown): v is string => typeof v === 'string' && v.trim().startsWith('=')
@@ -72,7 +71,6 @@ export function sheetChartToBlock(sheet: { blocks?: SheetBlock[] } | null | unde
   const cat = chart.categoryColumn as number
   const valueCols = (chart.valueColumns || []).filter((c) => Number.isInteger(c) && c !== cat && c >= 0)
   if (!Number.isInteger(cat) || !valueCols.length) return null
-  const isMap = chart.kind === 'choropleth'
   const chartType = KINDS.has(chart.kind as string) ? (chart.kind as string) : 'bar'
   const header = (c: number): string => cols[c]?.header || `#${c + 1}`
   const rows = table.rows.filter(Array.isArray) as unknown[][]
@@ -83,16 +81,6 @@ export function sheetChartToBlock(sheet: { blocks?: SheetBlock[] } | null | unde
     return typeof computedAt === 'function' ? computedAt(chart.tableBlock as number, table.rows!.indexOf(r), c) : null
   }
   const num = (r: unknown[], c: number) => toNum(valueAt(r, c))
-  if (isMap) {
-    // the first value column; a row with no region or no number is not on the map (the table keeps it)
-    const geo = rows.flatMap((r): Array<[string, number]> => {
-      const label = String(valueAt(r, cat) ?? '').trim()
-      const v = num(r, valueCols[0] as number)
-      return label && v !== null ? [[label, v]] : []
-    })
-    if (!geo.length) return null
-    return { type: 'chart', chartType: 'choropleth', title: chart.title || '', series: [], v: 2, spec: { v: 2, type: 'choropleth', data: { geo }, format: chart.title ? { title: chart.title } : {} } }
-  }
   let series: ChartBlockSeries[]
   if (chartType === 'scatter') {
     series = valueCols.map((c) => ({
@@ -100,7 +88,7 @@ export function sheetChartToBlock(sheet: { blocks?: SheetBlock[] } | null | unde
       data: rows.map((r) => ({ x: num(r, cat), y: num(r, c) })).filter((p) => p.x != null && p.y != null) as unknown as ChartPoint[], // scatter points carry x/y only
     }))
   } else {
-    const cols2 = chartType === 'pie' || chartType === 'histogram' ? valueCols.slice(0, 1) : valueCols
+    const cols2 = chartType === 'pie' || chartType === 'histogram' || chartType === 'choropleth' ? valueCols.slice(0, 1) : valueCols
     series = cols2.map((c) => ({
       name: header(c),
       data: rows.map((r) => ({ label: String(valueAt(r, cat) ?? ''), value: num(r, c) })),
@@ -108,6 +96,10 @@ export function sheetChartToBlock(sheet: { blocks?: SheetBlock[] } | null | unde
   }
   if (!series.some((s) => s.data.some((d) => (chartType === 'scatter' ? true : d.value != null)))) return null
   const block: ChartBlock = { type: 'chart', chartType, title: chart.title || '', series }
+  if (chart.kind === 'choropleth') {
+    const geo = series[0]!.data.filter((d) => d.label.trim() && d.value != null).map((d) => [d.label.trim(), d.value])
+    return geo.length ? { ...block, chartType, v: 2, spec: { v: 2, type: chartType, data: { geo }, format: { title: chart.title } } } : null
+  }
   if (chartType === 'scatter') {
     block.xLabel = header(cat)
     if (valueCols.length === 1) block.yLabel = header(valueCols[0]!)

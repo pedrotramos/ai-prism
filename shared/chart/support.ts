@@ -3,9 +3,12 @@ import type { ChartSpec, ChartType } from '../chartSpec.ts'
 import { CHART_TYPES } from '../chartSpec.ts'
 
 export const MAP_TYPES: readonly ChartType[] = ['choropleth', 'pointmap']
-/** Every type ECharts draws: all of them except the maps (C5 adds those). */
+/** Every type ECharts draws: all of them except the maps (MapBlock draws those). */
 export const ECHARTS_TYPES: readonly ChartType[] = CHART_TYPES.filter((t) => !MAP_TYPES.includes(t))
 export const isEChartsType = (t: unknown): t is ChartType => typeof t === 'string' && (ECHARTS_TYPES as readonly string[]).includes(t)
+/** What the chat's lazy chart route draws: the ECharts types and the two maps. */
+export const isMapType = (t: unknown): boolean => MAP_TYPES.includes(t as ChartType)
+export const isDrawableType = (t: unknown): boolean => isEChartsType(t) || isMapType(t)
 
 export const ZOOM_AUTO_POINTS = 60
 const ZOOM_TYPES: readonly ChartType[] = ['bar', 'line', 'area', 'combo', 'histogram', 'waterfall']
