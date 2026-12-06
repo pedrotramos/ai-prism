@@ -129,3 +129,16 @@ test('the staged deck goes through the same sanitizer as every deck write', asyn
   const [b] = staged(ctx)
   assert.deepEqual(sanitizeHtmlDeck({ title: b.title, slides: b.slides })!.slides, b.slides, 'already canonical')
 })
+
+test('update_deck then update_chart in one answer: both edits land (the chart edit builds on the staged deck)', async () => {
+  const ctx = ctxFor()
+  const generate = async () => ({ slides: ['<section class="slide"><h2>Nova capa</h2></section>'] })
+  await invokeArtifactTool('tok', artifactToolDefs({ deck: true, known: KNOWN }).find((d) => d.def.function.name === 'update_deck')!.resolver, { deck_id: '9', title: 'Novo título', slides: [{ index: 0, headline: 'Nova capa' }] }, ctx, deps({ generateDeckFromOutline: generate }))
+  ctx.toolCallId = 'c2'
+  await invokeArtifactTool('tok', resolver(), { chart_id: 'd:9:1:0', format: { title: 'Depois' } }, ctx, deps())
+  assert.equal(ctx.artifacts.size, 1)
+  const [b] = extractPrismBlocks(applyStagedArtifacts('{{toolcall:c1}}{{toolcall:c2}}', ctx.artifacts)).blocks as Loose[]
+  assert.match(b.slides[0], /Nova capa/)
+  assert.equal(attrOf(b.slides[1], 0).format.title, 'Depois')
+  assert.equal(b.title, 'Novo título', 'the staged title is kept too')
+})

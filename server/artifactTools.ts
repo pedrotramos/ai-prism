@@ -405,15 +405,29 @@ async function createDeck(token: string | null | undefined, args: ToolArgs, ctx:
   return { block: { type: 'deck-html', ...deck }, usage: addUsage(null, built.usage), summary: `Deck "${deck.title}" (${deck.slides.length} slides)` }
 }
 
+/**
+ * The deck this ANSWER has already staged for artifact `id` (an earlier update_deck or update_chart of the same turn), or null. A later edit of the same deck
+ * must build on it: the stage keeps ONE version per deck (they share a key), so an edit that started from the persisted slides would replace the staged deck
+ * and drop the earlier edit. update_deck and update_chart (deck figure) both read their base through here, in either order.
+ */
+function stagedDeckOf(ctx: ToolCtx, id: string): { title?: string; slides: string[] } | null {
+  const hit = ctx.artifacts?.entries().reverse().find((e) => e.block.type === 'deck-html' && String(e.block.of ?? '') === id)
+  if (!hit || !Array.isArray(hit.block.slides)) return null
+  const slides = (hit.block.slides as unknown[]).map(slideHtml)
+  return slides.length && slides.every(Boolean) ? { title: typeof hit.block.title === 'string' ? hit.block.title : undefined, slides } : null
+}
+
 async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.deck_id, 'deck')
   await holdForRevision(ctx, 'deck', id)
   const source = await deps.getDeck(ctx.email, token, id)
   if (!source) throw gone(ctx, 'deck', id)
   await requireSameChat(ctx, 'deck', id, source)
-  const base: string[] = (source.slides || []).map(slideHtml)
+  const staged = stagedDeckOf(ctx, id) // an earlier edit of this deck in this answer: build on it, never on the persisted slides
+  const base: string[] = staged ? staged.slides : (source.slides || []).map(slideHtml)
   if (!base.length || base.some((h) => !h)) throw new Error(`deck ${id} is in an old format that cannot be revised; create a new deck`)
-  const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : source.title
+  const keptTitle = staged?.title ?? source.title
+  const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : keptTitle
   const briefs: unknown[] = []
   const targets: number[] = []
   let appendAt = base.length
@@ -430,7 +444,7 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
     briefs.push(one.slides[0])
     targets.push(idx)
   }
-  if (!briefs.length && title === source.title) throw new Error('update_deck needs slides to rewrite or a new title')
+  if (!briefs.length && title === keptTitle) throw new Error('update_deck needs slides to rewrite or a new title')
   const slides = [...base]
   let usage: ReturnType<typeof addUsage> = null
   // the live build shows the whole revised deck: the kept slides first, then each rewritten one
@@ -462,7 +476,7 @@ async function updateDeckChart(token: string | null | undefined, args: ToolArgs,
   const id = at.deckId
   const got = ctx.leases ? await ctx.leases.acquire('deck', id) : undefined
   if (got && 'busy' in got) throw refuseEdit(ctx, { kind: 'deck', id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases!.classify('deck', id)).title })
-  const stagedDeck = ctx.artifacts?.entries().reverse().find((e) => e.block.type === 'deck-html' && String(e.block.of ?? '') === id)
+  const stagedDeck = stagedDeckOf(ctx, id)
   const giveBack = async (): Promise<never> => {
     if (!stagedDeck) await ctx.leases?.release('deck', id)
     throw new ChartNotFound()
@@ -470,7 +484,7 @@ async function updateDeckChart(token: string | null | undefined, args: ToolArgs,
   if (ctx.leases && !got) throw new ChartNotFound()
   const source = await deps.getDeck(ctx.email, token, id)
   if (!source || String(source.sessionId ?? '') !== String(ctx.sessionId)) return giveBack()
-  const base: string[] = stagedDeck && Array.isArray(stagedDeck.block.slides) ? (stagedDeck.block.slides as unknown[]).map(slideHtml) : (source.slides || []).map(slideHtml)
+  const base: string[] = stagedDeck ? stagedDeck.slides : (source.slides || []).map(slideHtml)
   if (!base.length || base.some((h) => !h)) return giveBack()
   const { chart_id: _id, ...edit } = args
   const r = applyDeckChartEdit(base, String(args.chart_id), edit)
@@ -478,7 +492,7 @@ async function updateDeckChart(token: string | null | undefined, args: ToolArgs,
     if (r.notFound) return giveBack()
     throw new Error(JSON.stringify({ ok: false, issues: r.issues, ...(r.compatible_types ? { compatible_types: r.compatible_types } : {}) }))
   }
-  const deck = sanitizeHtmlDeck({ title: source.title, audience: source.audience, author: source.author, slides: r.slides })
+  const deck = sanitizeHtmlDeck({ title: stagedDeck?.title ?? source.title, audience: source.audience, author: source.author, slides: r.slides })
   if (!deck) return giveBack()
   return {
     block: { type: 'deck-html', ...deck, of: id },
