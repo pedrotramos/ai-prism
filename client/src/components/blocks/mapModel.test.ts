@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { planMap, mapUnmatched, mapSummary, mapPalette } from './mapModel.ts'
-import { layoutMap } from '../../../../shared/geo/layout.ts'
+import { layoutMap, mapToSvg } from '../../../../shared/geo/layout.ts'
 import { loadGeoKeyIndex } from '../../../../server/geoKeys.ts'
 import { DEFAULT_CHART_STRINGS } from '../../../../shared/chart/describe.ts'
 import { DEFAULT_CHART_THEME } from '../../../../shared/chart/theme.ts'
@@ -88,14 +88,36 @@ test('light and dark are separate palettes: every colour is resolved, and dark f
   assert.ok(contrastRatio(dark.seqLow, dark.seqHigh) >= 1.5)
 })
 
-test('no-data and the lowest class have 3:1 contrast in the light palette', () => {
-  const light = mapPalette(DEFAULT_CHART_THEME, false)
-  const ratio = contrastRatio(light.noData, light.seqLow)
-  assert.ok(ratio >= 3, `no-data vs low class must be at least 3:1, got ${ratio.toFixed(2)}:1`)
-})
+// D59: missing data is told apart by a hatch and an outline, never by colour alone, and it is quieter than every class.
+const DARK = { ...DEFAULT_CHART_THEME, surface: '#14161a', text: '#e8eaee', seqLow: '#262a31', grid: '#2b3038', axis: '#434a55' }
+for (const [name, theme, dark] of [['light', DEFAULT_CHART_THEME, false], ['dark', DARK, true]] as const) {
+  test(`no-data is painted with the hatch pattern, every class fill differs from it, and it is quieter than every class (${name})`, () => {
+    const p = planMap(choro([['AC', 1], ['AL', 2], ['AM', 3], ['AP', 4], ['BA', 5]]), index)!
+    const pal = mapPalette(theme, dark)
+    const layout = layoutMap('choropleth', file(p.file), p.series as never, pal, 'en')
+    const missing = layout.regions.filter((r) => r.value === null)
+    assert.ok(missing.length > 20)
+    assert.ok(missing.every((r) => r.pattern === true), 'every no-data region uses the pattern')
+    assert.ok(layout.regions.filter((r) => r.value !== null).every((r) => !r.pattern), 'no class region does')
+    const classes = layout.legend.stops.filter((s) => !s.pattern)
+    assert.equal(classes.length, 5)
+    const nd = layout.legend.stops.find((s) => s.pattern)!
+    assert.ok(nd, 'the legend swatch is the same hatch')
+    for (const c of classes) assert.notEqual(c.fill, pal.noData)
+    const svg = mapToSvg(layout, { attribution: 'A', ariaLabel: 'x', patternId: 'p1' })
+    assert.equal((svg.match(/<pattern /g) ?? []).length, 1, 'defined once')
+    assert.ok(svg.includes('fill="url(#p1)"') && svg.includes('id="p1"'))
+    assert.ok(!svg.includes('var('))
+    // quieter than any class: the ground is closer to the surface than the lowest class is, and the hatch lines stay below the highest class
+    const surface = theme.surface
+    assert.ok(contrastRatio(pal.noData, surface) < contrastRatio(pal.seqLow, surface), 'ground is quieter than the lowest class')
+    assert.ok(contrastRatio(pal.noData, surface) < 1.3)
+  })
+}
 
-test('no-data and the lowest class have 3:1 contrast in the dark palette', () => {
-  const dark = mapPalette({ ...DEFAULT_CHART_THEME, surface: '#14161a', text: '#e8eaee', seqLow: '#262a31', grid: '#2b3038', axis: '#434a55' }, true)
-  const ratio = contrastRatio(dark.noData, dark.seqLow)
-  assert.ok(ratio >= 3, `no-data vs low class must be at least 3:1, got ${ratio.toFixed(2)}:1`)
+test('two maps on a page get their own pattern ids', () => {
+  const a = mapToSvg(layoutMap('choropleth', file(planMap(choro([['SP', 1], ['RJ', 2]]), index)!.file), [{ name: '', data: [{ label: 'BR-SP', value: 1 }] }], mapPalette(DEFAULT_CHART_THEME, false), 'en'), { attribution: 'A', ariaLabel: '', patternId: 'nodata-a' })
+  const b = mapToSvg(layoutMap('choropleth', file(planMap(choro([['SP', 1], ['RJ', 2]]), index)!.file), [{ name: '', data: [{ label: 'BR-SP', value: 1 }] }], mapPalette(DEFAULT_CHART_THEME, false), 'en'), { attribution: 'A', ariaLabel: '', patternId: 'nodata-b' })
+  assert.ok(a.includes('id="nodata-a"') && !a.includes('nodata-b'))
+  assert.ok(b.includes('id="nodata-b"') && !b.includes('nodata-a'))
 })

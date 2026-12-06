@@ -16,7 +16,7 @@ const load = (layer: string): GeoLayerFile => {
   return JSON.parse(fs.readFileSync(path.join(DATA, f.name), 'utf8'))
 }
 
-const P: MapPalette = { seqLow: '#e0ecf8', seqHigh: '#1f4e8c', neg: '#b3261e', neutral: '#f5f5f5', noData: '#d9d9d9', base: '#eeeeee', stroke: '#ffffff', ring: '#fafafa', categorical: ['#1f77b4', '#d62728', '#2ca02c'] }
+const P: MapPalette = { seqLow: '#e0ecf8', seqHigh: '#1f4e8c', neg: '#b3261e', neutral: '#f5f5f5', noData: '#d9d9d9', hatch: '#888888', base: '#eeeeee', stroke: '#ffffff', ring: '#fafafa', categorical: ['#1f77b4', '#d62728', '#2ca02c'] }
 
 const tiny: GeoLayerFile = {
   v: 1, layer: 'br-uf', viewBox: [1000, 500],
@@ -118,7 +118,7 @@ test('mapToSvg: no var(), no external reference, escaped text, well formed', () 
   const l = layoutMap('choropleth', tiny, vals([['BR-AA', 1], ['BR-BB', 2], ['BR-CC', 3]]), P, 'en')
   const svg = mapToSvg(l, { title: 'Receita <b> & "x"', attribution: 'Natural Earth · IBGE', ariaLabel: 'Mapa: maior Cc' })
   assert.ok(!svg.includes('var('))
-  assert.ok(!/url\(|<image|<script|<style|href=|@import|on[a-z]+=/i.test(svg))
+  assert.ok(!/url\((?!#)|<image|<script|<style|href=|@import|on[a-z]+=/i.test(svg))
   assert.ok(!svg.replace('xmlns="http://www.w3.org/2000/svg"', '').includes('http'))
   assert.match(svg, /^<svg [^>]*viewBox="0 0 1000 /)
   assert.match(svg, /role="img"/)

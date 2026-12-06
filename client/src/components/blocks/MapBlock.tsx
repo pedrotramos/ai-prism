@@ -4,7 +4,7 @@
 //
 // Accessibility: the wrapper the shell owns is the one role="img"; its label is the summary this block reports (highest and lowest region by name).
 // The regions are not tab stops (5,570 of them would be hostile): the table view is the keyboard and screen-reader path.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject, PointerEvent, RefObject } from 'react'
 import { layoutMap, mapToSvg } from '../../../../shared/geo/layout.ts'
 import type { GeoPoint, MapLayout } from '../../../../shared/geo/layout.ts'
@@ -48,6 +48,7 @@ export default function MapBlock({ spec, frameRef, onError }: Props) {
   const [map, setMap] = useState<ResolvedMap | null>(null)
   const [tip, setTip] = useState<Tip | null>(null)
   const host = useRef<HTMLDivElement | null>(null)
+  const uid = useId() // the hatch pattern is referenced by id: two maps on a page must not share it
 
   useEffect(() => {
     let live = true
@@ -96,9 +97,9 @@ export default function MapBlock({ spec, frameRef, onError }: Props) {
   // one SVG string; the shell's wrapper is the text alternative, so the SVG itself is hidden from assistive tech
   const svg = useMemo(() => {
     if (!layout) return ''
-    const s = mapToSvg(layout, { attribution: MAP_ATTRIBUTION, ariaLabel: '', textScale: LEGEND_SCALE })
+    const s = mapToSvg(layout, { attribution: MAP_ATTRIBUTION, ariaLabel: '', textScale: LEGEND_SCALE, patternId: `nodata-${uid}` })
     return s.replace(/ role="img" aria-label="[^"]*"/, ' aria-hidden="true"')
-  }, [layout])
+  }, [layout, uid])
 
   const onMove = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
