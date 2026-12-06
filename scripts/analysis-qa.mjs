@@ -131,11 +131,8 @@ function blocks(cands) {
     const inline = c.data.points ? { points: c.data.points } : { series: c.data.series }
     const [byInline] = extractPrismBlocks(fence({ type: 'chart', v: 2, spec: { type, data: inline } }), []).blocks
     if (!byInline || byInline.spec?.type !== type || !same(byInline.spec.data.series ?? byInline.spec.data.points, c.data.series ?? c.data.points)) fail(`${c.id} (${type}): Modo 2 não faz round-trip`)
-    // the dimension names of the candidate become the axis names of its ref (when the model gave none)
-    const xTitle = byRef?.spec?.format?.axes?.x?.title
-    const yTitle = byRef?.spec?.format?.axes?.y?.title
-    if (type === 'scatter' && (xTitle !== c.xLabel || yTitle !== c.yLabel)) fail(`${c.id}: nomes de eixo perdidos`)
-    if (type === 'heatmap' && (xTitle !== c.colLabel || yTitle !== c.rowLabel || byRef?.spec?.format?.valueLabel !== c.valueLabel)) fail(`${c.id}: nomes de dimensão perdidos`)
+    // the candidate adds nothing to the format the model wrote (none here)
+    if (byRef?.spec && Object.hasOwn(byRef.spec, 'format')) fail(`${c.id}: o candidato sintetizou format`)
   }
   ok('Modo 1 (ref) e Modo 2 (em linha) resolvem para todos os formatos de dados, com o tipo dado pelo modelo')
 
