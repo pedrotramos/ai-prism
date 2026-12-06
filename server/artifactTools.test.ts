@@ -105,7 +105,7 @@ test('knownArtifacts reads the stored block ids from the history, newest first, 
   assert.deepEqual(k.spreadsheet, [])
   const many = Array.from({ length: 20 }, (_, i) => ({ blocks: [{ type: 'document', documentId: i, title: `d${i}` }] }))
   assert.equal(knownArtifacts(many).document.length, 8)
-  assert.deepEqual(knownArtifacts(undefined), { deck: [], spreadsheet: [], document: [] })
+  assert.deepEqual(knownArtifacts(undefined), { deck: [], spreadsheet: [], document: [], chart: [] })
 })
 
 test('buildToolDefs registers the artifact tools AFTER the other tools, only when asked', async () => {

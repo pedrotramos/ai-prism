@@ -7,6 +7,7 @@ import { canonicalRowId } from './lib/rowId.ts'
 import { matchSheetCategory } from './sheetGeo.ts'
 import { describeCandidates } from './analysis.ts'
 import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
+import { isChatChartId } from './chartTools.ts'
 import { logger } from './log.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
@@ -1947,10 +1948,18 @@ export function extractPrismBlocks(
     const resolved = parsed?.type === 'chart' ? (chart?.block ?? null) : resolveOne(parsed, byId, template, imageById, uncState)
     if (chart) chartReport.push(chart.report)
     if (!resolved) continue
-    if (chart && seenCharts.has(chart.sig)) {
+    // a chart the SERVER staged (update_chart) is spent from the same record as a staged artifact; it is a restyle of a chart that may sit in this very answer,
+    // so it is never the "same chart again". Only it keeps `derivedFrom`: the id of the chart it was made from (a model-written one never survives).
+    let chartStaged = false
+    if (chart && (unspent.get(scanned.json) ?? 0) > 0) {
+      unspent.set(scanned.json, (unspent.get(scanned.json) as number) - 1)
+      chartStaged = true
+    }
+    if (chart && !chartStaged && seenCharts.has(chart.sig)) {
       droppedDuplicateCharts++
       continue
     }
+    if (chartStaged && isChatChartId(parsed.derivedFrom)) resolved.derivedFrom = parsed.derivedFrom
     // a deck / spreadsheet / document that names `of` revises THAT artifact (same id, vN+1: design-versioning.md §4.1); anything else is a new artifact.
     // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
     const of = ofOf(resolved, parsed)
