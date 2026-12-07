@@ -339,3 +339,14 @@ test('sheetChartSpec reads the data from the table cells: formulas are unknown, 
   const sc = sheetChartSpec({ columns: [{ header: 'x' }, { header: 'y' }], rows: [[1, 2], [3, 4], ['a', 5]] }, { kind: 'scatter', categoryColumn: 0, valueColumns: [1] })!
   assert.deepEqual((sc.data as Loose).points, [{ x: 1, y: 2, group: 'y' }, { x: 3, y: 4, group: 'y' }], 'a row whose x is not a number is not a point')
 })
+
+test('chartSpaceXml: a percent stack defaults its value axis to 0%; an explicit axis or numbers format wins', () => {
+  const two = { series: [series('A', [1, 2, 3, 4]), series('B', [4, 3, 2, 1])] }
+  const r = refsFor(['A', 'B'], [[1, 2, 3, 4], [4, 3, 2, 1]])
+  const axisCode = (x: string) => /<c:valAx>[\s\S]*?<c:numFmt formatCode="([^"]*)"/.exec(x)![1]
+  assert.equal(axisCode(xml(spec('bar', { stack: 'percent' }, two), r)), '0%')
+  assert.equal(axisCode(xml(spec('area', { stack: 'percent' }, two), r)), '0%')
+  assert.equal(axisCode(xml(spec('bar', { stack: 'stacked' }, two), r)), 'General')
+  assert.equal(axisCode(xml(spec('bar', { stack: 'percent', numbers: { style: 'number', decimals: 0 } }, two), r)), '#,##0')
+  assert.equal(axisCode(xml(spec('bar', { stack: 'percent', axes: { y: { format: { style: 'percent', decimals: 1 } } } }, two), r)), '0.0%')
+})

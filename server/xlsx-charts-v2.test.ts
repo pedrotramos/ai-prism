@@ -64,9 +64,28 @@ test('sanitizeSpreadsheet: a format that is not an object, or is too large, is n
   assert.equal(big.sheets[0].charts[0].kind, 'bar')
 })
 
-test('sanitizeSpreadsheet: an unknown kind still falls back to bar (v1 behaviour); the binding rules are unchanged', () => {
-  assert.equal(sanitizeSpreadsheet(book([chart('radar')]))!.sheets[0].charts[0].kind, 'bar')
+// CH3's rule, for sheets too: the server never substitutes the model's type. A genuine v1 kind is untouched; anything else is kept as written, reported as
+// `unknown_type`, and exported as the table plus a note (no chart part). The old fallback to bar (pinned here before QA r1 on #277) changed the story silently.
+test('sanitizeSpreadsheet: an unknown kind is kept, never replaced by a bar; the binding rules are unchanged', () => {
+  assert.equal(sanitizeSpreadsheet(book([chart('radar')]))!.sheets[0].charts[0].kind, 'radar')
+  assert.equal(sanitizeSpreadsheet(book([chart('bar')]))!.sheets[0].charts[0].kind, 'bar', 'a genuine kind is untouched')
   assert.equal(sanitizeSpreadsheet(book([{ ...chart('bar'), categoryColumn: 9 }]))!.sheets[0].charts, undefined)
+})
+
+test('an unknown or missing kind exports the table plus a note naming it, and no chart part', async () => {
+  for (const c of [chart('radar'), (({ kind: _k, ...rest }) => rest)(chart('bar')), chart(7 as Loose), chart('x'.repeat(500))]) {
+    const s = sanitizeSpreadsheet(book([c]))!
+    const kind = s.sheets[0].charts[0].kind
+    assert.ok(kind === undefined || (typeof kind === 'string' && kind.length <= 40), `kind kept as a short string or absent: ${String(kind).slice(0, 10)}`)
+    assert.notEqual(kind, 'bar')
+    const { buf, zip } = await render(book([c]))
+    assert.equal(chartParts(zip).length, 0)
+    const ws = (await reopen(buf)).getWorksheet('Vendas')!
+    assert.equal(ws.getCell(3, 2).value, 10, 'the table is intact')
+    let note = ''
+    ws.eachRow((row) => row.eachCell((cell) => typeof cell.value === 'string' && /gráfico/i.test(cell.value) && (note = cell.value)))
+    assert.ok(note, 'a note is written')
+  }
 })
 
 // ---- v2: native charts ------------------------------------------------------------------------------------------------------------------
@@ -120,6 +139,9 @@ test('a combo with y2: a bar plot, a line plot and a second value axis; each ser
 test('a percent stack and a log axis', async () => {
   const stack = await chartXml((await render(book([chart('bar', { valueColumns: [1, 2], format: { stack: 'percent' } })]))).zip)
   assert.match(stack, /<c:grouping val="percentStacked"\/>/)
+  assert.match(/<c:valAx>[\s\S]*<\/c:valAx>/.exec(stack)![0], /<c:numFmt formatCode="0%" sourceLinked="0"\/>/, 'a 100% stack reads 0%-100%, not 0-1')
+  const own = await chartXml((await render(book([chart('bar', { valueColumns: [1, 2], format: { stack: 'percent', axes: { y: { format: { style: 'percent', decimals: 1 } } } } })]))).zip)
+  assert.match(own, /<c:valAx>[\s\S]*formatCode="0.0%"/, 'the model\'s own axis format wins')
   wellFormed(stack)
   const log = await chartXml((await render(book([chart('bar', { format: { axes: { y: { scale: 'log' } } } })]))).zip)
   assert.match(log, /<c:logBase val="10"\/>/)
