@@ -21,7 +21,7 @@ import { fetchUiResource, isModelVisible, toolUiMeta, uiHostsFromEnv, MCP_APPS_L
 import { mcpAppsOn } from './mcpAppsSetting.ts'
 import { logger } from './log.ts'
 import { externalMcpUrl, mcpAdmissionForTurn } from './externalMcp.ts'
-import { assertUserCredentialsAllowed, currentRunAs } from './runIdentity.ts'
+import { assertCompanyDataAllowed, assertUserCredentialsAllowed, currentRunAs } from './runIdentity.ts'
 import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch.ts'
 import { genieSqlTables, type SourceSeed } from './citations.ts'
 import { pythonUdfDDL } from '../shared/pythonUdf.js'
@@ -806,6 +806,12 @@ export async function buildToolDefs(
  * Genie conversation across turns in this chat session.
  */
 export function invokeTool(token: string, resolver: ToolResolver, args: Json, ctx: ToolCtx = {}) {
+  // a user's scheduled run as the app never reaches company data: refused here, below admission, before any network call (server/scheduler/toolClass.ts)
+  try {
+    assertCompanyDataAllowed(resolver?.kind)
+  } catch (e) {
+    return Promise.reject(e)
+  }
   // tool.call span: name, kind, duration, status; never the arguments
   return withToolSpan(resolver, () => abortable(ctx.signal, () => invokeToolRaw(token, resolver, args, ctx)))
 }

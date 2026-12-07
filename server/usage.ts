@@ -53,7 +53,8 @@ export interface UsageScopeInit {
   token: string
   kind: 'scheduled'
   sessionId?: string | null
-  tags?: { agent_id: string; agent_run_id: string }
+  /** an agent run's ids, or a user schedule's (v2-scope runner-t4): a different tag family, so the two never share an id space */
+  tags?: { agent_id: string; agent_run_id: string } | { schedule_id: string; schedule_run_id: string }
   /** called per recorded row (as it is priced, before it is written): the run's cost cap. `tokens` = prompt + output of
    *  the row, so a run on an unpriced model can still be capped by tokens */
   onCost?: (costUsd: number | null, tokens: number) => void
@@ -179,7 +180,11 @@ export async function runWithUsageScope<T>(init: UsageScopeInit, fn: () => Promi
     turnRows: null,
     dropTurn: false,
     tags: init.tags
-      ? Object.freeze({ ai_prism_run_kind: init.kind, ai_prism_agent_id: init.tags.agent_id, ai_prism_agent_run_id: init.tags.agent_run_id })
+      ? Object.freeze<Record<string, string>>(
+          'schedule_id' in init.tags
+            ? { ai_prism_run_kind: init.kind, ai_prism_schedule_id: init.tags.schedule_id, ai_prism_schedule_run_id: init.tags.schedule_run_id }
+            : { ai_prism_run_kind: init.kind, ai_prism_agent_id: init.tags.agent_id, ai_prism_agent_run_id: init.tags.agent_run_id }
+        )
       : null,
     onCost: init.onCost ?? null,
     writes: new Set(),

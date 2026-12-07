@@ -64,8 +64,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([...PERMANENT_RUN_ERRORS, ...TR
 
 /** a model with no price is capped by tokens instead (§1.9) */
 export const UNPRICED_TOKEN_CAP = 200_000
-const DEFAULT_HEARTBEAT_MS = 30_000
-const LEASE_MISSES_TO_ABORT = 2
+export const DEFAULT_HEARTBEAT_MS = 30_000
+export const LEASE_MISSES_TO_ABORT = 2
 
 export interface AgentReadiness {
   status: string
@@ -130,7 +130,7 @@ class RunError extends Error {
 }
 
 /** A failure's stable code. Anything not in the §1.8 vocabulary (a tool's or a driver's own text) becomes a generic one. */
-function codeOf(e: unknown): string {
+export function codeOf(e: unknown): string {
   const code = typeof (e as { code?: unknown })?.code === 'string' ? (e as { code: string }).code : ''
   if (KNOWN_CODES.has(code)) return code
   if (/^[0-9A-Z]{5}$/.test(code)) return 'db_error' // a Postgres SQLSTATE
@@ -157,8 +157,8 @@ export function runSessionTitle(name: string, slotAt: string, tz: string | undef
   return `${name} · ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${zone})`
 }
 
-type AbortReason = 'timeout' | 'cost_cap' | 'shutdown' | 'lease_lost'
-const reasonOf = (signal: AbortSignal): AbortReason => {
+export type AbortReason = 'timeout' | 'cost_cap' | 'shutdown' | 'lease_lost'
+export const reasonOf = (signal: AbortSignal): AbortReason => {
   const r = signal.reason
   const text = typeof r === 'string' ? r : r instanceof Error ? r.message : ''
   return text === 'lease_lost' ? 'lease_lost' : 'shutdown' // an external abort with no reason is the shutdown
@@ -295,7 +295,7 @@ export async function executeAgentRun(
 }
 
 /** The outcome of a run that was stopped from outside the turn. */
-function finish(out: RunOutcome, why: AbortReason): RunOutcome {
+export function finish(out: RunOutcome, why: AbortReason): RunOutcome {
   if (why === 'shutdown') return { ...out, status: 'cancelled', errorCode: 'shutdown' }
   return { ...out, status: 'failed', errorCode: why }
 }

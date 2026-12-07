@@ -162,10 +162,12 @@ test('0039 up twice changes nothing; the two owner policies in the InitPlan form
     }
     await c.query(sql('0039_turn_runs.up.sql')) // a second apply changes nothing
     assert.deepEqual(await state(c), first)
+    await c.query(sql('0041_schedules.down.sql')) // 0041's schedule_runs.turn_run_id references turn_runs: a rollback goes in reverse order
     await c.query(sql('0039_turn_runs.down.sql'))
     assert.deepEqual(await state(c), [], 'down drops both tables (and their policies)')
     await c.query(sql('0039_turn_runs.down.sql')) // down is idempotent
     await c.query(sql('0039_turn_runs.up.sql'))
+    await c.query(sql('0041_schedules.up.sql'))
     assert.deepEqual(await state(c), first, 'up again recreates the same shape')
   })
 })

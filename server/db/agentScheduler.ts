@@ -17,6 +17,13 @@
 // (tests) or the database's own clock. This module never reads the process clock; the process clock only arms timers
 // (server/scheduler/index.ts). JS arithmetic here is between two values that both came from the database.
 //
+// Schedules (v2-scope runner-t4, migration 0041). The SAME transaction, advisory lock and global cap also claim the due rows of `schedules` (user schedules inside
+// the admin envelope): `claimRuns({ sources: { schedules: true } })`. D61: NO schedule run uses the app service principal, for anything (model, data, web search):
+// every due slot becomes ONE `awaiting_user` run (the previous one becomes skipped/not_opened) whose `fallback_reason` comes from the injected
+// `resolveRunMode` (T4's default always says on_visit/unsupported). Nothing executes at the slot, so no gateway call and no turn_runs row; the owner starts the
+// run with her own token when she opens the app (server/db/schedules.ts startAwaitingRun). The guard trigger of 0041 backs it for every writer.
+// The schedules' own bookkeeping is written here too, because `app.scheduler` is set in this file and nowhere else.
+//
 // Codes only: an agent_runs.error_code, a disabled_reason and an audit row carry codes and ids, never a message.
 import { withTx } from './pool.ts'
 import { AGENT_SCHEDULER_LOCK_KEY } from '../lockKeys.ts'
@@ -25,6 +32,8 @@ import { recordAdminAction, SYSTEM_ACTOR } from '../audit.ts'
 import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
 import { NEUTRAL_RUN_ERRORS } from '../scheduler/run.ts'
 import type { ClaimedRun, RunOutcome } from '../scheduler/run.ts'
+import type { ClaimedScheduleRun, ScheduleRunOutcome } from '../scheduler/scheduleRun.ts'
+import { scheduleJitterMs } from '../scheduler/jitter.ts'
 
 // The advisory-lock key of the claim lives in server/lockKeys.ts (0x41505234, "APR4"), re-exported here.
 export { AGENT_SCHEDULER_LOCK_KEY }
@@ -47,6 +56,20 @@ async function asScheduler(c: DbClient): Promise<void> {
   await c.query(`SELECT set_config('app.scheduler', 'on', true)`)
 }
 
+/** Why a data schedule did not run on time (the FeatureReason values of D60.1 that can apply to a schedule, plus tool_not_offline). */
+export type FallbackReason = 'unsupported' | 'disabled' | 'feature_off' | 'not_configured' | 'unreachable' | 'not_consented' | 'refused' | 'scope_missing' | 'tool_not_offline'
+/** What the claim does with a due schedule that needs the user: wait for her (on_visit, with the reason) or run offline on a stored grant. */
+export type RunMode = { mode: 'offline' } | { mode: 'on_visit'; reason: FallbackReason }
+export interface ScheduleForMode {
+  id: string
+  ownerEmail: string
+  tools: string[]
+  needsUserIdentity: boolean
+}
+export type ResolveRunMode = (schedule: ScheduleForMode, now: Date) => Promise<RunMode>
+/** T4's default: there is no stored grant yet, so a data schedule always waits for its owner. T9 injects the real one. */
+export const defaultResolveRunMode: ResolveRunMode = async () => ({ mode: 'on_visit', reason: 'unsupported' })
+
 export interface ClaimOptions {
   instanceId: string
   /** this instance's free slots (runs it may start now) */
@@ -61,6 +84,21 @@ export interface ClaimOptions {
   next: (s: AgentSchedule, after: Date) => Date
   /** consecutive transient failures that disable an agent whose lease expired (default 3) */
   failureThreshold?: number
+  /** which tables to claim from (default: agents only, as before). The running count and the global cap always span both. */
+  sources?: { agents?: boolean; schedules?: boolean }
+  /** first slot of a schedule strictly after `after`: the occurrence plus the schedule's own jitter (default) */
+  nextSchedule?: (s: AgentSchedule, after: Date, scheduleId: string) => Date
+  resolveRunMode?: ResolveRunMode
+}
+
+export interface ClaimResult {
+  claimed: ClaimedRun[]
+  /** the schedule runs to execute (their rows are already `running` with this instance's lease); always set by claimRuns, optional for fakes */
+  scheduleRuns?: ClaimedScheduleRun[]
+  /** data-schedule slots written as awaiting_user in this tick */
+  awaiting?: number
+  skipped: number
+  locked: boolean
 }
 
 /** Fails the runs whose lease has run out and counts each as a transient failure of its agent. Inside a scheduler tx. */
@@ -120,23 +158,28 @@ async function applyOutcome(
  * `running` with this instance's lease), how many occurrences were written as skipped, and `locked` when another
  * claimer held the lock (nothing was done; the caller just tries again at its next wake-up).
  */
-export async function claimRuns(o: ClaimOptions): Promise<{ claimed: ClaimedRun[]; skipped: number; locked: boolean }> {
+export async function claimRuns(o: ClaimOptions): Promise<ClaimResult & { scheduleRuns: ClaimedScheduleRun[]; awaiting: number }> {
   const now = nowParam(o)
   const threshold = o.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD
+  const srcAgents = o.sources?.agents ?? true
+  const srcSchedules = o.sources?.schedules ?? false
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
     const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [AGENT_SCHEDULER_LOCK_KEY])
-    if (!lock.rows[0].ok) return { claimed: [], skipped: 0, locked: true }
+    if (!lock.rows[0].ok) return { claimed: [], scheduleRuns: [], awaiting: 0, skipped: 0, locked: true }
 
-    await recoverIn(c, now, threshold)
+    if (srcAgents) await recoverIn(c, now, threshold)
+    if (srcSchedules) await recoverSchedulesIn(c, now, threshold)
     // the database's "now", read once: the same instant for every slot decision of this tick
     const at = (await c.query(`SELECT ${NOW(1)} AS now`, [now])).rows[0].now as Date
     const claimed: ClaimedRun[] = []
+    const scheduleRuns: ClaimedScheduleRun[] = []
+    let awaiting = 0
     let skipped = 0
 
     // a queued manual run whose agent is no longer approved under the same hash can never start: close it, so it
     // does not hold the agent's one active slot
-    const dead = await c.query(
+    const dead = !srcAgents ? { rows: [] as Raw[] } : await c.query(
       `UPDATE agent_runs r SET status = 'skipped', error_code = 'approval_changed', finished_at = ${NOW(1)}
         WHERE r.status = 'queued' AND r.trigger = 'manual'
           AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = r.agent_id AND a.status = 'approved' AND a.approval_hash = r.approval_hash)
@@ -148,12 +191,13 @@ export async function claimRuns(o: ClaimOptions): Promise<{ claimed: ClaimedRun[
       await recordAdminAction(c, SYSTEM_ACTOR, { action: 'agent.run.skip', target: `agent:${row.agent_id}`, details: { runId: row.id, trigger: 'manual', reason: 'approval_changed' } })
     }
 
-    const running = (await c.query(`SELECT count(*)::int AS n FROM agent_runs WHERE status = 'running'`)).rows[0].n as number
+    // the global cap spans both tables, whichever sources this tick claims from
+    const running = (await c.query(`SELECT (SELECT count(*) FROM agent_runs WHERE status = 'running')::int + (SELECT count(*) FROM schedule_runs WHERE status = 'running')::int AS n`)).rows[0].n as number
     let room = Math.max(0, Math.min(Math.floor(o.limit), Math.floor(o.globalCap) - running))
 
     const lease = `${NOW(1)} + make_interval(secs => $2::double precision / 1000)`
     // ---- queued manual runs ("run now"): the oldest first ----
-    if (room > 0) {
+    if (srcAgents && room > 0) {
       const taken = await c.query(
         `WITH picked AS (
            SELECT r.id FROM agent_runs r WHERE r.status = 'queued' AND r.trigger = 'manual'
@@ -172,7 +216,7 @@ export async function claimRuns(o: ClaimOptions): Promise<{ claimed: ClaimedRun[
     }
 
     // ---- due agents ----
-    for (let round = 0; room > 0 && round < MAX_CLAIM_ROUNDS; round++) {
+    for (let round = 0; srcAgents && room > 0 && round < MAX_CLAIM_ROUNDS; round++) {
       const due = await c.query(
         `SELECT a.id::text AS id, a.owner_email, a.name, a.approval_hash, a.approved_snapshot, a.next_run_at
            FROM agents a
@@ -241,7 +285,13 @@ export async function claimRuns(o: ClaimOptions): Promise<{ claimed: ClaimedRun[
         await c.query(`UPDATE agents SET next_run_at = $2::timestamptz WHERE id = $1::bigint`, [a.id, nextAt])
       }
     }
-    return { claimed, skipped, locked: false }
+    if (srcSchedules) {
+      const r = await claimSchedulesIn(c, { now, at, room, o })
+      scheduleRuns.push(...r.runs)
+      awaiting += r.awaiting
+      skipped += r.skipped
+    }
+    return { claimed, scheduleRuns, awaiting, skipped, locked: false }
   })
 }
 
@@ -283,7 +333,7 @@ export async function recoverExpiredLeases(o: Now & { failureThreshold?: number 
 }
 
 /**
- * When the scheduler next has something to do: the earliest next_run_at of an enabled agent, "now" while a manual run
+ * When the scheduler next has something to do: the earliest next_run_at of an enabled agent or an active schedule (both tables), "now" while a manual run
  * is queued, and the earliest live lease (so an expired holder is recovered one tick after expiry, not one max-sleep
  * later). null = nothing to wait for.
  */
@@ -295,7 +345,10 @@ export async function earliestNextRunAt(o: Now = {}): Promise<Date | null> {
       `SELECT LEAST(
          (SELECT min(next_run_at) FROM agents WHERE enabled AND status = 'approved'),
          (SELECT ${NOW(1)} WHERE EXISTS (SELECT 1 FROM agent_runs WHERE status = 'queued' AND trigger = 'manual')),
-         (SELECT min(lease_expires_at) FROM agent_runs WHERE status = 'running')
+         (SELECT min(lease_expires_at) FROM agent_runs WHERE status = 'running'),
+         (SELECT min(next_run_at) FROM schedules WHERE status = 'active'),
+         (SELECT ${NOW(1)} WHERE EXISTS (SELECT 1 FROM schedule_runs WHERE status = 'queued' AND trigger = 'manual')),
+         (SELECT min(lease_expires_at) FROM schedule_runs WHERE status = 'running')
        ) AS at`,
       [now]
     )
@@ -378,5 +431,235 @@ export async function recordRunOutcome(
   await withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
     await applyOutcome(c, agentId, out, o, now)
+  })
+}
+
+
+// ============================================================================================================
+// User schedules (migration 0041, D61). Everything below runs on the scheduler identity, in the claim's transaction or its own.
+// ============================================================================================================
+
+/** The schedule's counters and the run's audit row, for one finished run. Same rules as applyOutcome (agents); false when the scheduler cannot see the schedule. */
+async function applyScheduleOutcome(
+  c: DbClient,
+  scheduleId: string,
+  out: Pick<ScheduleRunOutcome, 'status' | 'errorCode'> & { sessionId?: string | null; costUsd?: number | null },
+  o: { disable: boolean; failureThreshold: number; runId?: string; trigger?: string },
+  now: string | null
+): Promise<boolean> {
+  const success = out.status === 'succeeded'
+  const neutral = out.status === 'cancelled' || (out.errorCode != null && NEUTRAL_RUN_ERRORS.has(out.errorCode))
+  const counts = !success && !neutral
+  const off = `($4::boolean OR ($3::boolean AND consecutive_failures + 1 >= $5::int))`
+  const r = await c.query(
+    `UPDATE schedules SET
+        last_run_at = ${NOW(10)}, last_run_status = $7::text, last_run_session_id = COALESCE($8::bigint, last_run_session_id),
+        run_count = run_count + 1,
+        total_cost_usd = total_cost_usd + COALESCE($9::numeric, 0), priced_runs = priced_runs + CASE WHEN $9::numeric IS NULL THEN 0 ELSE 1 END,
+        consecutive_failures = CASE WHEN $2::boolean THEN 0 WHEN $3::boolean THEN consecutive_failures + 1 ELSE consecutive_failures END,
+        disabled_reason = CASE WHEN status <> 'disabled' AND ${off} THEN $6::text ELSE disabled_reason END,
+        next_run_at = CASE WHEN ${off} THEN NULL ELSE next_run_at END,
+        status = CASE WHEN ${off} THEN 'disabled' ELSE status END
+      WHERE id = $1::bigint
+      RETURNING status`,
+    [scheduleId, success, counts, o.disable, o.failureThreshold, out.errorCode, out.status, out.sessionId ?? null, out.costUsd ?? null, now]
+  )
+  if (!r.rows[0]) return false
+  await recordAdminAction(c, SYSTEM_ACTOR, {
+    action: 'schedule.run.finish',
+    target: `schedule:${scheduleId}`,
+    details: { runId: o.runId ?? null, trigger: o.trigger ?? null, status: out.status, errorCode: out.errorCode, disabled: r.rows[0].status === 'disabled' },
+  })
+  return true
+}
+
+/** Fails the schedule runs whose lease has run out and counts each as a transient failure. Never re-run. */
+async function recoverSchedulesIn(c: DbClient, now: string | null, failureThreshold: number): Promise<number> {
+  const r = await c.query(
+    `UPDATE schedule_runs SET status = 'failed', error_code = 'lease_expired', finished_at = ${NOW(1)}, lease_expires_at = NULL
+      WHERE status = 'running' AND lease_expires_at <= ${NOW(1)}
+      RETURNING id::text, schedule_id::text, trigger`,
+    [now]
+  )
+  for (const row of r.rows) {
+    await applyScheduleOutcome(c, row.schedule_id, { status: 'failed', errorCode: 'lease_expired' }, { disable: false, failureThreshold, runId: row.id, trigger: row.trigger }, now)
+  }
+  return r.rows.length
+}
+
+type ScheduleRow = { id: string; owner_email: string; cadence: AgentSchedule; tools: string[]; model: string | null; needs_user_identity: boolean; next_run_at: Date }
+const defaultNextSchedule = (next: ClaimOptions['next']) => (s: AgentSchedule, after: Date, id: string) => new Date(next(s, after).getTime() + scheduleJitterMs(id))
+
+/**
+ * Claims the due schedules inside the claim's transaction. D61: NO schedule run uses the app service principal, so this function never starts a run: every due
+ * slot becomes ONE `awaiting_user` row (the previous one, never opened, becomes skipped/not_opened) with the fallback reason the injected resolver gives, and no
+ * gateway call, no turn_runs row and no cap is consumed. The owner starts it by opening the app (a catch-up, with her own token, server/db/schedules.ts
+ * startAwaitingRun). `resolveRunMode` may say "offline" (T9); the guard of 0041 rejects every user_offline run until then, so that attempt (under a savepoint)
+ * falls back to awaiting_user/refused. The rules of the agents' claim apply: more than `graceMs` late is one skipped/missed, an active run makes the slot
+ * skipped/overlap, and the next slot counts from now (missed occurrences collapse).
+ */
+async function claimSchedulesIn(
+  c: DbClient,
+  a: { now: string | null; at: Date; room: number; o: ClaimOptions }
+): Promise<{ runs: ClaimedScheduleRun[]; awaiting: number; skipped: number }> {
+  const { now, at, o } = a
+  const runs: ClaimedScheduleRun[] = [] // only ever filled by a T9 offline run
+  let awaiting = 0
+  let skipped = 0
+  const nextFor = o.nextSchedule ?? defaultNextSchedule(o.next)
+  const resolve = o.resolveRunMode ?? defaultResolveRunMode
+
+  // one `awaiting_user` row for a slot; `existingRunId` is a queued manual run being converted
+  const wait = async (s: ScheduleRow, slot: Date, trigger: 'schedule' | 'manual', existingRunId?: string): Promise<void> => {
+    for (const old of (
+      await c.query(
+        `UPDATE schedule_runs SET status = 'skipped', error_code = 'not_opened', finished_at = ${NOW(1)}
+          WHERE schedule_id = $2::bigint AND status = 'awaiting_user' ${existingRunId ? 'AND id <> $3::bigint' : 'AND $3::text IS NULL'} RETURNING id::text`,
+        [now, s.id, existingRunId ?? null]
+      )
+    ).rows) {
+      skipped++
+      await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.skip', target: `schedule:${s.id}`, details: { runId: old.id, reason: 'not_opened' } })
+    }
+    const mode = await resolve({ id: s.id, ownerEmail: s.owner_email, tools: s.tools, needsUserIdentity: true }, at)
+    let reason: FallbackReason = mode.mode === 'on_visit' ? mode.reason : 'refused'
+    if (mode.mode === 'offline') {
+      // the guard rejects user_offline (T4): the attempt exists so T9 only replaces the guard, and it can never leave a half-written row
+      await c.query('SAVEPOINT offline_try')
+      try {
+        const r = existingRunId
+          ? await c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_offline', lease_owner = $2, started_at = now() WHERE id = $1::bigint RETURNING id::text`, [existingRunId, o.instanceId])
+          : await c.query(
+              `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, lease_owner, lease_expires_at, started_at)
+               VALUES ($1::bigint, $2, $3, $4::timestamptz, 'running', 'user_offline', $5, COALESCE($6::timestamptz, now()) + make_interval(secs => $7::double precision / 1000), COALESCE($6::timestamptz, now()))
+               ON CONFLICT DO NOTHING RETURNING id::text`,
+              [s.id, s.owner_email, trigger, slot, o.instanceId, now, o.leaseMs]
+            )
+        await c.query('RELEASE SAVEPOINT offline_try')
+        if (r.rows[0]) {
+          runs.push({ runId: r.rows[0].id, scheduleId: s.id, ownerEmail: s.owner_email, trigger, slotAt: iso(slot), cadence: s.cadence, tools: s.tools ?? [], model: s.model ?? null, needsUserIdentity: true, instanceId: o.instanceId, runAs: 'user_offline' })
+          await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.start', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger, slotAt: iso(slot), runAs: 'user_offline' } })
+          return
+        }
+        return
+      } catch {
+        await c.query('ROLLBACK TO SAVEPOINT offline_try')
+        await c.query('RELEASE SAVEPOINT offline_try')
+        reason = 'refused'
+      }
+    }
+    const r = existingRunId
+      ? await c.query(`UPDATE schedule_runs SET status = 'awaiting_user', fallback_reason = $2 WHERE id = $1::bigint RETURNING id::text`, [existingRunId, reason])
+      : await c.query(
+          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, fallback_reason)
+           VALUES ($1::bigint, $2, $3, $4::timestamptz, 'awaiting_user', $5) ON CONFLICT DO NOTHING RETURNING id::text`,
+          [s.id, s.owner_email, trigger, slot, reason]
+        )
+    if (!r.rows[0]) return
+    awaiting++
+    await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.await', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger, slotAt: iso(slot), fallbackReason: reason } })
+  }
+
+  // ---- queued manual runs ("run now") also wait for their owner ----
+  const queued = await c.query(
+    `SELECT r.id::text AS run_id, r.slot_at, s.id::text AS id, s.owner_email, s.cadence, s.tools, s.model, s.needs_user_identity
+       FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id
+      WHERE r.status = 'queued' AND r.trigger = 'manual' ORDER BY r.id FOR UPDATE OF r SKIP LOCKED LIMIT 100`
+  )
+  for (const q of queued.rows) await wait(q as unknown as ScheduleRow, q.slot_at, 'manual', q.run_id)
+
+  // ---- due schedules ----
+  for (let round = 0; round < MAX_CLAIM_ROUNDS; round++) {
+    const due = await c.query(
+      `SELECT s.id::text AS id, s.owner_email, s.cadence, s.tools, s.model, s.needs_user_identity, s.next_run_at
+         FROM schedules s WHERE s.status = 'active' AND s.next_run_at <= ${NOW(1)}
+        ORDER BY s.next_run_at, s.id FOR UPDATE OF s SKIP LOCKED LIMIT 50`,
+      [now]
+    )
+    if (!due.rows.length) break
+    for (const s of due.rows as ScheduleRow[]) {
+      const slot = s.next_run_at
+      let nextAt: Date
+      try {
+        nextAt = nextFor(s.cadence, at, s.id)
+        if (!(nextAt instanceof Date) || !Number.isFinite(nextAt.getTime())) throw new Error('no next occurrence')
+      } catch {
+        // a cadence the code cannot compute never comes due: stop it, with a code the owner sees
+        await c.query(`UPDATE schedules SET status = 'disabled', next_run_at = NULL, disabled_reason = 'invalid_schedule' WHERE id = $1::bigint`, [s.id])
+        await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.skip', target: `schedule:${s.id}`, details: { trigger: 'schedule', reason: 'invalid_schedule' } })
+        skipped++
+        continue
+      }
+      const skip = async (reason: 'missed' | 'overlap') => {
+        const r = await c.query(
+          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, error_code, started_at, finished_at)
+           VALUES ($1::bigint, $2, 'schedule', $3::timestamptz, 'skipped', $4, ${NOW(5)}, ${NOW(5)}) ON CONFLICT DO NOTHING RETURNING id::text`,
+          [s.id, s.owner_email, slot, reason, now]
+        )
+        if (r.rows[0]) {
+          skipped++
+          await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.skip', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger: 'schedule', reason, slotAt: iso(slot) } })
+        }
+      }
+      if (at.getTime() - slot.getTime() > o.graceMs) await skip('missed')
+      else if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ('queued', 'running') LIMIT 1`, [s.id])).rows.length) await skip('overlap')
+      else await wait(s, slot, 'schedule')
+      // N missed occurrences collapse into this one: the next slot counts from now, never from the old slot
+      await c.query(`UPDATE schedules SET next_run_at = $2::timestamptz WHERE id = $1::bigint`, [s.id, nextAt])
+    }
+  }
+  return { runs, awaiting, skipped }
+}
+
+/** The lease heartbeat of a schedule run, as the run's owner. False when the run is no longer this holder's. */
+export async function renewScheduleLease(ownerEmail: string, runId: string, instanceId: string, leaseMs: number, o: Now = {}): Promise<boolean> {
+  if (!isId(runId)) return false
+  const now = nowParam(o)
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE schedule_runs SET lease_expires_at = ${NOW(5)} + make_interval(secs => $4::double precision / 1000)
+        WHERE id = $1::bigint AND owner_email = $2 AND lease_owner = $3 AND status = 'running'`,
+      [runId, ownerEmail, instanceId, leaseMs, now]
+    )
+    return (r.rowCount ?? 0) > 0
+  })
+}
+
+/** What finishScheduleRun applies to the schedule in the same transaction as the run's terminal row. */
+export interface ScheduleBookkeeping {
+  scheduleId: string
+  disable: boolean
+  failureThreshold: number
+  trigger?: string
+}
+
+/**
+ * Writes a schedule run's outcome as the owner, only while this instance still holds the run (a recovered holder gets false and writes NOTHING), then the
+ * schedule's counters, cost and auto-disable under the scheduler identity, in the SAME transaction. Codes and ids only.
+ */
+export async function finishScheduleRun(
+  ownerEmail: string,
+  runId: string,
+  instanceId: string,
+  out: ScheduleRunOutcome,
+  o: Now & { bookkeeping?: ScheduleBookkeeping } = {}
+): Promise<boolean> {
+  if (!isId(runId)) return false
+  const now = nowParam(o)
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE schedule_runs SET status = $4, error_code = $5, finished_at = ${NOW(12)}, lease_expires_at = NULL,
+              session_id = $6::bigint, message_id = $7::bigint, cost_usd = $8::numeric, unpriced = $9, tool_names = $10::text[], turn_run_id = $11::uuid
+        WHERE id = $1::bigint AND owner_email = $2 AND lease_owner = $3 AND status = 'running'`,
+      [runId, ownerEmail, instanceId, out.status, out.errorCode, out.sessionId, out.messageId, out.costUsd, out.unpriced === true, out.toolNames ?? [], out.turnRunId ?? null, now]
+    )
+    if ((r.rowCount ?? 0) === 0) return false
+    const b = o.bookkeeping
+    if (b && isId(b.scheduleId)) {
+      await c.query(`SELECT set_config('app.user_email', '', true)`)
+      await asScheduler(c)
+      await applyScheduleOutcome(c, b.scheduleId, out, { disable: b.disable, failureThreshold: b.failureThreshold, runId, trigger: b.trigger }, now)
+    }
+    return true
   })
 }

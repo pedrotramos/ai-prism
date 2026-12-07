@@ -85,9 +85,26 @@ export function createLazyMaintenance({
 let current: { touch(): void } = process.env.NODE_TEST_CONTEXT ? { touch() {} } : createLazyMaintenance()
 const killed = () => String(process.env.RETENTION_SWEEP || '').toLowerCase() === 'off'
 
+// Other lazy work that wants "a request just happened" and nothing else (the scheduler's refresh of its due time, v2-scope runner-t4 / D52). Each hook must be
+// synchronous, cheap and gate itself; the kill switch below is the sweeps' and does not stop them.
+const touchHooks = new Set<() => void>()
+
+/** Subscribes `fn` to every accepted request; returns the unsubscribe. A hook that throws never costs the request or the other hooks. */
+export function onMaintenanceTouch(fn: () => void): () => void {
+  touchHooks.add(fn)
+  return () => void touchHooks.delete(fn)
+}
+
 /** Called by the auth middleware once an identity was accepted. RETENTION_SWEEP=off (the kill switch) never starts a round. */
 export function touchMaintenance(): void {
   if (!killed()) current.touch()
+  for (const hook of [...touchHooks]) {
+    try {
+      hook()
+    } catch {
+      // a hook's failure is its own
+    }
+  }
 }
 
 /** Tests: replaces the process-wide gate (returns the previous one). */
