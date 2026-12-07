@@ -857,6 +857,35 @@ describe('turn routes', { skip: SKIP }, () => {
     }
   })
 
+  test('A30-2 3-route parity: a Genie One answer stores the same typed sources (tables from every query item, knowledge count) on /chat, /continue and /regenerate', async () => {
+    const { startGenieOneFixture } = await import('../tests/helpers/genieOneFixture.mjs')
+    const fixture = await startGenieOneFixture({
+      text: 'Resposta.\n[Knowledge snippet](#snippet-11111111-1111-4111-8111-111111111111) [Knowledge snippet](#snippet-22222222-2222-4222-8222-222222222222)',
+      state: { conversation_id: 'c'.repeat(32), response_id: 'r1', query_items: [{ item_id: 'q1', sql: 'SELECT * FROM cat.sch.um' }, { item_id: 'q2', sql: 'SELECT * FROM cat.sch.dois' }] },
+    })
+    const prev = env.GENIE_ONE_MCP_URL
+    env.GENIE_ONE_MCP_URL = fixture.url
+    try {
+      const sessionId = await newSession()
+      const body = { enabledTools: [{ kind: 'genie-one' }] }
+      const prompt = `[fake:tool] consulte (${RUN})`
+      await chat(USER, { prompt, sessionId, ...body })
+      await regen(USER, sessionId, await lastAssistantId(sessionId), undefined, body)
+      await appendUserMessage(sessionId, prompt)
+      await cont(USER, sessionId, undefined, body)
+      const assistants = (await messages(sessionId)).filter((m: Loose) => m.role === 'assistant' && Array.isArray(m.sources) && m.sources.length)
+      assert.ok(assistants.length >= 2, `sources stored on the tool turns (${assistants.length})`)
+      const shape = (m: Loose) => m.sources.map((x: Loose) => [x.kind, x.fullName ?? null, x.count ?? null])
+      for (const m of assistants) {
+        assert.deepEqual(shape(m), [['uc-table', 'cat.sch.um', null], ['uc-table', 'cat.sch.dois', null], ['knowledge', null, 2], ['genie', null, null]])
+      }
+    } finally {
+      if (prev === undefined) delete env.GENIE_ONE_MCP_URL
+      else env.GENIE_ONE_MCP_URL = prev
+      await fixture.close()
+    }
+  })
+
   test('3-route parity: a deck outline is expanded slide by slide and persisted on all three routes', async () => {
     const { viaChat, viaRegen, viaCont, core } = await threeRoutes(`Crie uma apresentação curta sobre vendas [fake:deck] (${RUN})`)
     assert.ok(core.includes('deck_stream_start') && core.includes('deck_slide') && core.includes('blocks'), core.join(','))
