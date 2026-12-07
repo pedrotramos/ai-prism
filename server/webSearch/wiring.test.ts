@@ -38,14 +38,14 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
 // ------------------------------------------------------------ AC4: directive
 
-// sha256 of buildBlocksInstruction([], null, caps): pinned on main@dcf4e68 (before W2-11a), re-pinned by CH3, which rewrote CHART_POLICY on purpose
+// sha256 of buildBlocksInstruction([], null, caps): pinned on main@dcf4e68 (before W2-11a), re-pinned by CH3, which rewrote CHART_POLICY on purpose, and by C5, which added the two map types
 // (the v2 chart contract, see server/blocks.chartPolicy.test.ts); what this test guards is that the web-search option adds nothing when it is off
 const MAIN_HASHES = [
-  [{ document: true }, '4bae5bd27e2298020eb82a36ba5d72aec3062b316c5ecacc822a64dc4deb49bc'],
-  [{ deck: true }, '1c21e99e45d308e6dce88a34619fd5f221da810491386dee1befd5cfe973fbcc'],
-  [{ deck: true, document: true }, '143d46d3bf23a9ae4b1140c58b283793beda2b20fa7253987edfcece03f36db9'],
-  [{}, '9b7a85ced76ce7c6346f903ce218c58703a46a00ae3b389e30510ea3b7a6908b'],
-  [undefined, '261faed9842883d9808d4c2ed776cc31941486d54fe27ec0f4dc978b7c4910fd'],
+  [{ document: true }, 'd7c6fdcb6d2b629437c665af5ebb64e1389756b35c1daeb376de56ecd0daa29a'],
+  [{ deck: true }, 'fb16ae8a8b8e8091c108b57fd72af8fe668849c248e1cf120ff12560e92a4672'],
+  [{ deck: true, document: true }, 'f6abd524998f06ed951fb7987fa0f3b065d9d03eb966d48d9f7b2397ee18defd'],
+  [{}, 'cbee968f707c2eb69f53073107fb11f78994ed74394cb1c214b1b76363014a40'],
+  [undefined, '774e2f57f4a47d9f0cefc962329ee120a766a7ee579fc27a397a9bc45570378b'],
 ]
 
 for (const [caps, hash] of MAIN_HASHES) {

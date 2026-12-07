@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=44fc7b9cd7526ff1de71c9e584465a82438273b5 status=current -->
+<!-- i18n: source=README.md source-hash=b92f547e2210d8476f013b8ae6fe503fd399c2f9 status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -505,6 +505,8 @@ privada — veja a [política de segurança](docs/pt-BR/SECURITY.md). O históri
 ## Créditos
 
 Agradecimentos a [jcsn13](https://github.com/jcsn13) pelas ideias de melhoria contribuídas ao AI Prism. Veja **[CONTRIBUTORS.md](CONTRIBUTORS.md)** para a lista completa.
+
+Mapas coroplético e por coordenadas: ideia de jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181)).
 
 ## Licença
 

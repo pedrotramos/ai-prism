@@ -495,6 +495,8 @@ vulnerabilities privately. See the [security policy](SECURITY.md). The change hi
 
 Thanks to [jcsn13](https://github.com/jcsn13) for the improvement ideas contributed to AI Prism. See **[CONTRIBUTORS.md](CONTRIBUTORS.md)** for the full list.
 
+Choropleth and coordinate maps: idea by jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181)).
+
 ## License
 
 Distributed under the **[Apache 2.0](LICENSE)** license.

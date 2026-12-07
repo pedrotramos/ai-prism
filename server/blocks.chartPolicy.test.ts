@@ -24,15 +24,17 @@ function withEnv(name: string, value: string | undefined, fn: () => void) {
   }
 }
 
-test('the policy core is at most 1,200 tokens (chars / 4), with and without candidates, and names every type but the maps', () => {
+test('the policy core is at most 1,200 tokens (chars / 4), with and without candidates, and names every type, the maps included', () => {
   const text = buildBlocksInstruction([], null, NONE)
   const core = text.slice(0, text.indexOf('\nNo momento não há dados tabulares'))
   const tokens = approxTokens(core)
   console.log(`CHART_POLICY core: ${core.length} chars ≈ ${tokens} tokens (chars/4)`)
   assert.ok(tokens <= 1200, `${tokens} tokens`)
   assert.ok(tokens >= 300, 'and it is a real policy, not a stub')
-  for (const t of CHART_TYPES.filter((x) => x !== 'choropleth' && x !== 'pointmap')) assert.ok(core.includes(`"${t}"`) || core.includes(t), `the core names ${t}`)
-  assert.ok(!/choropleth|pointmap/.test(core), 'map types enter the policy in C5, not here')
+  for (const t of CHART_TYPES) assert.ok(core.includes(`"${t}"`) || core.includes(t), `the core names ${t}`)
+  assert.match(core, /"choropleth"/)
+  assert.match(core, /"pointmap"/)
+  assert.doesNotMatch(core, /Não há mapa geográfico/, 'the old no-map line is gone')
   assert.match(core, /NUNCA responda com blocos de código/, 'the no-code rule stays')
   assert.match(core, /"v":2/)
   assert.match(core, /candidate_N|"ref":"candidate_1"/)
@@ -116,3 +118,14 @@ test('CHART_SPEC=v1 also stores v1 blocks (the client renders them forever)', as
 })
 
 void without
+
+test('the map types are in the policy with their data shape, and in the skill with when each fits (the model chooses; the server never substitutes)', () => {
+  const core = buildBlocksInstruction([], null, NONE)
+  assert.match(core, /"geo":\[\["SP",\d+\]/, 'choropleth rows: [region, value]')
+  assert.match(core, /\[lat,lng,value/, 'pointmap rows: [lat, lng, value, label?]')
+  const on = buildBlocksInstruction([], null, { ...NONE, chart: true })
+  const skill = on.slice(on.indexOf('Guia de gráficos'))
+  assert.match(skill, /choropleth/)
+  assert.match(skill, /pointmap/)
+  assert.match(skill, /80%/, 'the skill says a map needs the regions to resolve, else it becomes a table')
+})
