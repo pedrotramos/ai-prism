@@ -11,6 +11,7 @@ import {
   extractSql,
   stripSqlFence,
   stepKind,
+  artifactType,
   groupSegments,
   stepsSummary,
   toolKindCounts,
@@ -197,8 +198,38 @@ test('stepKind: names the family of a tool call from its name', () => {
   assert.equal(stepKind('mcpext__x'), 'mcp')
   assert.equal(stepKind('web_search'), 'web')
   assert.equal(stepKind('generate_image'), 'image')
-  assert.equal(stepKind('uc_query'), 'uc')
-  assert.equal(stepKind(undefined), 'uc')
+  assert.equal(stepKind('uc__main__sales__orders'), 'uc')
+  assert.equal(stepKind('web_fetch'), 'web')
+})
+
+test('stepKind (A30-1): artifact tools are artifacts; unknown or missing names are a neutral tool, never Unity Catalog', () => {
+  for (const n of ['create_deck', 'update_deck', 'create_document', 'update_document', 'create_spreadsheet', 'update_spreadsheet']) {
+    assert.equal(stepKind(n), 'artifact', n)
+  }
+  for (const n of ['update_chart', 'uc_query', 'uc', 'something_new', 'create_deck_x', 'xcreate_deck', '']) {
+    assert.equal(stepKind(n), 'tool', n)
+  }
+  assert.equal(stepKind(undefined), 'tool')
+  assert.equal(stepKind(null), 'tool')
+})
+
+test('artifactType (A30-1): deck, document or spreadsheet for the create/update tools, else null', () => {
+  assert.equal(artifactType('create_deck'), 'deck')
+  assert.equal(artifactType('update_deck'), 'deck')
+  assert.equal(artifactType('create_document'), 'document')
+  assert.equal(artifactType('update_document'), 'document')
+  assert.equal(artifactType('create_spreadsheet'), 'spreadsheet')
+  assert.equal(artifactType('update_spreadsheet'), 'spreadsheet')
+  assert.equal(artifactType('update_chart'), null)
+  assert.equal(artifactType('ask_genie_one'), null)
+  assert.equal(artifactType(undefined), null)
+})
+
+test('toolKindCounts (A30-1): artifact and tool steps add no chip; a create_deck-only turn has none', () => {
+  assert.deepEqual(toolKindCounts([{ name: 'create_deck' }]), [])
+  assert.deepEqual(toolKindCounts([{ name: 'mystery' }, { name: undefined }]), [])
+  assert.deepEqual(toolKindCounts([{ name: 'ask_genie_one' }, { name: 'create_deck' }, { name: 'mystery' }]), [{ kind: 'genieOne', count: 1 }])
+  assert.ok(!toolKindCounts([{ name: 'create_deck' }]).some((k) => k.kind === 'uc'))
 })
 
 test('groupSegments: consecutive tool calls fold into one steps group at their position', () => {

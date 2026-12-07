@@ -6,7 +6,7 @@ import { seedChip } from '../share/shareLogic.ts'
 import { getSnapshot, subscribe } from '../../lib/secondClock.ts'
 import Markdown from './Markdown.tsx'
 import ToolResultView from './ToolResultView.tsx'
-import { extractSql, formatSeconds, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
+import { artifactType, extractSql, formatSeconds, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
 import type { StepKind, ToolCallState } from './logic.ts'
 
 export interface StepToolCall extends ToolCallState {
@@ -29,9 +29,29 @@ export const KIND_LABEL: Record<StepKind, string> = {
   web: 'message.kind.web',
   image: 'message.kind.image',
   uc: 'message.kind.uc',
+  // artifact and tool steps add no header chip; the label is the icon's accessible name
+  artifact: 'message.kind.artifact.document',
+  tool: 'message.kind.tool',
 }
 
-function StepIcon({ kind }: { kind: StepKind }) {
+const ARTIFACT_ICON = { deck: Icon.Presentation, document: Icon.FileText, spreadsheet: Icon.SpreadsheetFile }
+
+function StepIcon({ kind, name, t }: { kind: StepKind; name?: string; t: Translate }) {
+  if (kind === 'artifact') {
+    const type = artifactType(name) ?? 'document'
+    const A = ARTIFACT_ICON[type]
+    return (
+      <span role="img" aria-label={t(`message.kind.artifact.${type}`)} data-tool-icon={type} className="inline-flex shrink-0">
+        <A size={15} />
+      </span>
+    )
+  }
+  if (kind === 'tool')
+    return (
+      <span role="img" aria-label={t('message.kind.tool')} data-tool-icon="tool" className="inline-flex shrink-0">
+        <Icon.Wrench size={15} />
+      </span>
+    )
   if (kind === 'python') return <Icon.Terminal size={14} className="shrink-0" />
   if (kind === 'web')
     return (
@@ -87,7 +107,7 @@ function Step({ tc }: { tc: StepToolCall }) {
       <span className="step-dot" aria-hidden />
       <div className="min-w-0">
         <div className="flex items-center gap-1.5 text-label font-medium text-fg flex-wrap">
-          <StepIcon kind={kind} />
+          <StepIcon kind={kind} name={tc.name} t={t} />
           <span className="break-words min-w-0">{tc.label || tc.name}</span>
           <span className="sr-only">{t(STATE_KEY[view.state])}</span>
         </div>
