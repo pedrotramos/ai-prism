@@ -25,3 +25,7 @@ scratch-decks/
 
 # kilobrain workspace
 .kilobrain/
+
+
+# local orchestration notes
+.kilobrain/
