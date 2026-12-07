@@ -34,6 +34,16 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"models\":[{\"id\":\"databricks-gemini-3-1-flash-image\",\"label\":\"Nano Banana 2\",\"provider\":\"Google\",\"blurb\":\"Gemini 3.1 Flash — geração de imagem rápida\",\"in\":0.5,\"out\":60,\"modality\":\"image\",\"vision\":true,\"noTemperature\":true,\"tools\":false,\"maxOut\":8192}],\"selected\":null,\"defaultId\":\"databricks-gemini-3-1-flash-image\"}"
   },
+  "GET /api/oauth-connection": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"org\":\"disabled\",\"user\":\"not_consented\",\"features\":{\"offline_schedules\":{\"available\":false,\"reason\":\"unsupported\"},\"budget_usage\":{\"available\":false,\"reason\":\"unsupported\"}}}"
+  },
+  "GET /api/admin/oauth-connection": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"org\":\"disabled\",\"user\":\"not_consented\",\"features\":{\"offline_schedules\":{\"available\":false,\"reason\":\"unsupported\"},\"budget_usage\":{\"available\":false,\"reason\":\"unsupported\"}},\"config\":{\"clientId\":false,\"clientSecret\":false,\"tokenKeys\":false},\"settings\":{\"enabled\":false,\"features\":{\"offlineSchedules\":false,\"budgetUsage\":false}},\"supported\":{\"offlineSchedules\":false,\"budgetUsage\":false},\"redirectUrl\":\"https://app.example.com/api/oauth-connection/callback\",\"requestedScopes\":[\"openid\",\"email\",\"offline_access\"],\"health\":{\"lastOkAt\":null,\"lastErrorAt\":null,\"lastErrorCode\":null},\"counts\":{\"consented\":0,\"refused\":0}}"
+  },
   "GET /api/preferences": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

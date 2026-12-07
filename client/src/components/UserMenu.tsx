@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import * as Icon from './Icons.tsx'
 import { useI18n } from '../lib/i18n.tsx'
+import { del } from '../api.ts'
+import { adminLine, budgetNotice, connectionRow, useOauthConnection } from '../lib/useOauthConnection.ts'
+import type { CapabilityView } from '../../../shared/oauthConnection.ts'
 
 // The account menu: a popover that opens ABOVE the name/e-mail row at the bottom of
 // the sidebar (the avatar button on the collapsed rail opens the same menu). It
@@ -18,12 +21,72 @@ export interface UserMenuBudget {
   usedPct: number
 }
 
+const NOTICE_ACTION = 'inline-flex min-h-8 items-center rounded-control px-2 text-caption font-medium text-[var(--accent)] hover:bg-[var(--surface-3)] focus-visible:bg-[var(--surface-3)] transition-colors duration-fast'
+
 /**
- * Reserved slot for the share of the Unity Gateway budgets already used. Renders
- * nothing for now and calls no API: a later task fills it once the data source is designed.
+ * The budget slot. It always renders something once the connection's status is known: the rows of the budgets already used (another
+ * task's data source) or a one-line muted notice that says why the budget is not shown, with its action. It never shows an estimate. No
+ * banner and no dot for a permanent state (unsupported, disabled); the dot is the account row's, for a refused authorization only.
  */
-export function UserMenuBudgetSlot(_props: { budgets: UserMenuBudget[] }): ReactNode {
-  return null
+export function UserMenuBudgetSlot({ view }: { budgets: UserMenuBudget[]; view?: CapabilityView | null }): ReactNode {
+  const { t } = useI18n() as { t: Translate }
+  if (!view) return null
+  const n = budgetNotice(view.features.budget_usage.reason)
+  if (!n) return null
+  return (
+    <div data-testid="oauth-budget-notice" data-reason={view.features.budget_usage.reason} className="px-3 py-2 border-t border-[var(--border-soft)] mt-1.5">
+      <p className="text-caption text-[var(--muted)] leading-snug">{t(n.key)}</p>
+      {n.action && (
+        <a role="menuitem" tabIndex={-1} href="/api/oauth-connection/authorize" className={`${NOTICE_ACTION} mt-1 -ml-2`}>
+          {t(`oauthConnection.action.${n.action}`)}
+        </a>
+      )}
+    </div>
+  )
+}
+
+/** The account row of the connection (ready org, a feature on) and, for an admin, the line that says the connection is not working. */
+function OauthConnectionRows({ view, isAdmin, onOpenAdmin, reload }: { view: CapabilityView; isAdmin: boolean; onOpenAdmin?: () => void; reload: () => void }): ReactNode {
+  const { t } = useI18n() as { t: Translate }
+  const row = connectionRow(view)
+  const showAdmin = adminLine(view, isAdmin)
+  if (!row && !showAdmin) return null
+  return (
+    <>
+      {row && (
+        <div data-testid="oauth-connection-row" className="px-3 py-2 border-t border-[var(--border-soft)] mt-1.5 flex items-center gap-2">
+          <p className="flex-1 min-w-0 text-caption text-[var(--muted)] leading-snug">{t(row.key, row.days != null ? { days: row.days } : undefined)}</p>
+          {row.action === 'revoke' ? (
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className={NOTICE_ACTION}
+              onClick={() => {
+                del('/api/oauth-connection/grant').then(reload, reload)
+              }}
+            >
+              {t('oauthConnection.action.revoke')}
+            </button>
+          ) : (
+            <a role="menuitem" tabIndex={-1} href="/api/oauth-connection/authorize" className={NOTICE_ACTION}>
+              {t(`oauthConnection.action.${row.action}`)}
+            </a>
+          )}
+        </div>
+      )}
+      {showAdmin && (
+        <div data-testid="oauth-admin-line" className="px-3 py-2 border-t border-[var(--border-soft)] mt-1.5">
+          <p className="text-caption text-[var(--warning)] leading-snug">{t('oauthConnection.menu.adminLine')}</p>
+          {onOpenAdmin && (
+            <button type="button" role="menuitem" tabIndex={-1} onClick={onOpenAdmin} className={`${NOTICE_ACTION} mt-1 -ml-2`}>
+              {t('oauthConnection.menu.adminLink')}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
 }
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -37,6 +100,8 @@ export interface UserMenuProps {
   uiLang: string
   onSetUiLang: (lang: string) => void
   onOpenSettings?: () => void
+  /** admins only: opens the admin panel (the OAuth connection card); the admin line of the menu shows only when this is given */
+  onOpenOauthAdmin?: () => void
   open: boolean
   onOpenChange: (open: boolean) => void
   /** budgets already used; empty (the default) leaves the slot empty */
@@ -77,6 +142,7 @@ export default function UserMenu({
   uiLang,
   onSetUiLang,
   onOpenSettings,
+  onOpenOauthAdmin,
   open,
   onOpenChange,
   budgets = [],
@@ -91,6 +157,8 @@ export default function UserMenu({
   const wasOpen = useRef(false)
   const [sub, setSub] = useState<SubKey | null>(null)
   const osDark = useOsDark()
+  // read when the menu opens, never at boot and never on a timer
+  const oauth = useOauthConnection(open)
   // distance from the wrapper's bottom edge, so the submenu's bottom lines up with its parent row
   const [subBottom, setSubBottom] = useState(0)
 
@@ -266,7 +334,22 @@ export default function UserMenu({
           )}
           {subRow('appearance', t('personal.appearance'), themeValue)}
           {subRow('language', t('personal.uiLangRow.title'), labelOf(langs, uiLang))}
-          <UserMenuBudgetSlot budgets={budgets} />
+          <UserMenuBudgetSlot budgets={budgets} view={oauth.view} />
+          {oauth.view && (
+            <OauthConnectionRows
+              view={oauth.view}
+              isAdmin={!!onOpenOauthAdmin}
+              reload={oauth.reload}
+              onOpenAdmin={
+                onOpenOauthAdmin
+                  ? () => {
+                      onOpenChange(false)
+                      onOpenOauthAdmin()
+                    }
+                  : undefined
+              }
+            />
+          )}
         </div>
       )}
       {open && sub && (
