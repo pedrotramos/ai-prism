@@ -106,3 +106,20 @@ test('no workspace host: nothing is fetched and nothing is visible; a redirect i
   await verifyAssets('t', { tables: ['a.b.c'], agents: [] }, opts(fetchImpl))
   assert.equal(calls, 1)
 })
+
+test('QA r1: at the parser caps (3 agents + 8 tables) at most 10 GETs are sent; agents first, the surplus table is not visible', async () => {
+  const host = 'example.cloud.databricks.com'
+  const calls: string[] = []
+  const fetchImpl = (async (u: string) => {
+    calls.push(String(u))
+    return json(200, { title: 'Agente', table_type: 'MANAGED' })
+  }) as unknown as typeof fetch
+  const agents = ['1', '2', '3'].map((n) => ({ spaceId: n.repeat(32), linkText: 'a' }))
+  const tables = Array.from({ length: 8 }, (_, i) => `c.s.t${i}`)
+  const r = await verifyAssets('user-token', { agents, tables }, { host, fetchImpl })
+  assert.equal(calls.length, 10)
+  assert.equal(r.agents.filter((a) => a.visible).length, 3)
+  assert.equal(r.tables.filter((t) => t.visible).length, 7)
+  assert.equal(r.tables[7]!.visible, false)
+  assert.equal(r.tables.length, 8, 'every named asset is still returned')
+})

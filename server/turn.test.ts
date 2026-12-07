@@ -869,16 +869,24 @@ describe('turn routes', { skip: SKIP }, () => {
       const sessionId = await newSession()
       const body = { enabledTools: [{ kind: 'genie-one' }] }
       const prompt = `[fake:tool] consulte (${RUN})`
-      await chat(USER, { prompt, sessionId, ...body })
-      await regen(USER, sessionId, await lastAssistantId(sessionId), undefined, body)
+      const expected = [['uc-table', 'cat.sch.um', null], ['uc-table', 'cat.sch.dois', null], ['knowledge', null, 2], ['genie', null, null]]
+      const shape = (m: Loose) => (m.sources ?? []).map((x: Loose) => [x.kind, x.fullName ?? null, x.count ?? null])
+      // read the newest assistant row right after EACH route, so a route that stores no sources cannot hide behind the others
+      const newest = async () => [...(await messages(sessionId))].reverse().find((m: Loose) => m.role === 'assistant')
+      const viaChat = await chat(USER, { prompt, sessionId, ...body })
+      assert.equal(viaChat.status, 200)
+      const afterChat = await newest()
+      const viaRegen = await regen(USER, sessionId, afterChat.id, undefined, body)
+      assert.equal(viaRegen.status, 200)
+      const afterRegen = await newest()
       await appendUserMessage(sessionId, prompt)
-      await cont(USER, sessionId, undefined, body)
-      const assistants = (await messages(sessionId)).filter((m: Loose) => m.role === 'assistant' && Array.isArray(m.sources) && m.sources.length)
-      assert.ok(assistants.length >= 2, `sources stored on the tool turns (${assistants.length})`)
-      const shape = (m: Loose) => m.sources.map((x: Loose) => [x.kind, x.fullName ?? null, x.count ?? null])
-      for (const m of assistants) {
-        assert.deepEqual(shape(m), [['uc-table', 'cat.sch.um', null], ['uc-table', 'cat.sch.dois', null], ['knowledge', null, 2], ['genie', null, null]])
-      }
+      const viaCont = await cont(USER, sessionId, undefined, body)
+      assert.equal(viaCont.status, 200)
+      const afterCont = await newest()
+      assert.deepEqual(shape(afterChat), expected, '/chat')
+      assert.deepEqual(shape(afterRegen), expected, '/regenerate')
+      assert.deepEqual(shape(afterCont), expected, '/continue')
+      assert.notEqual(afterCont.id, afterChat.id, '/continue stored its own row')
     } finally {
       if (prev === undefined) delete env.GENIE_ONE_MCP_URL
       else env.GENIE_ONE_MCP_URL = prev
