@@ -2,6 +2,10 @@
 
 **English** · [Português (Brasil)](pt-BR/oauth-connection.md) · [Español](es/oauth-connection.md)
 
+> **Planned for a future version.** AI Prism 2.0.0 does not ship the OAuth app connection: the admin card, the account-menu
+> row and the budget notice are hidden, and the app makes no request to `/api/oauth-connection`. This page describes the
+> planned feature and does not apply to 2.0.0.
+
 AI Prism works fully without this connection. It exists for two optional features that need a user's own Databricks
 token while the user is not in the app:
 

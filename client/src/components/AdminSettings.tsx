@@ -6,6 +6,7 @@ import { getJSON, postJSON, del } from '../api.ts'
 import { SaveStatus } from './SettingsControls.tsx'
 import ExternalAssetOriginsAdminCard from './ExternalAssetOriginsAdminCard.tsx'
 import OauthConnectionAdminCard from './OauthConnectionAdminCard.tsx'
+import { oauthConnectionUiEnabled } from '../lib/oauthConnectionUi.ts'
 
 // Where the policies this page points to are configured. Plain documentation links: the client does not know
 // the workspace host, so there is no deep link into a workspace page.
@@ -334,7 +335,7 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
 
       <ExternalAssetOriginsAdminCard />
 
-      <OauthConnectionAdminCard />
+      {oauthConnectionUiEnabled() && <OauthConnectionAdminCard />}
     </div>
   )
 }

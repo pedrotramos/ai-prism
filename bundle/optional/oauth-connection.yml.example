@@ -1,3 +1,4 @@
+# PLANNED FOR A FUTURE VERSION: AI Prism 2.0.0 hides the OAuth connection UI and does not use this file.
 # OPTIONAL: the OAuth app connection (offline schedules, budget usage) — docs/oauth-connection.md.
 #
 # The app runs fully without it. To offer it, an account admin first creates a confidential custom OAuth app integration
