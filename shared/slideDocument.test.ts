@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSlideDocument, slideDocVersionOf, SLIDE_STAGE_W, SLIDE_STAGE_H } from './slideDocument.ts'
-import { DECK_ASSET_FALLBACK_CSS } from './deckPlaceholders.ts'
+import { buildSlideDocument, buildDeckTokenStyle, slideDocVersionOf, SLIDE_STAGE_W, SLIDE_STAGE_H } from './slideDocument.ts'
+import { DECK_ASSET_FALLBACK_CSS, buildDeckAssetMap, resolveDeckAssets } from './deckPlaceholders.ts'
 
 // Frozen copies of the three builders as they were before T1 (HtmlSlideFrame
 // buildSrcDoc, HtmlSlideEditor buildEditableSrcDoc, domToSlideOps exportSrcDoc).
@@ -43,7 +43,26 @@ ${DECK_ASSET_FALLBACK_CSS}</style>
 </head><body>${sectionHtml || ''}</body></html>`
 }
 
-const TOKENS = ':root{--primary:#0a5;--font-body:\'Inter\',system-ui;}'
+const TEMPLATE = {
+  primaryColor: '#0a5',
+  secondaryColor: '#123456',
+  backgroundColor: '#f4f1ea',
+  headingFont: "Fira 'Sans'",
+  palette: [{ varName: '--brand-ink', value: '#101820' }, { varName: '--ignored', value: 7 }],
+  fontAssets: [{ family: 'Fira Sans', dataUrl: 'data:font/woff2;base64,AAAA', weight: 600 }, { family: 'NoData' }],
+  iconAssets: [{ id: 'logo', dataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }],
+}
+// frozen: what buildDeckTokenStyle (HtmlSlideFrame) produced for this template before T1
+const TOKENS =
+  "@font-face{font-family:'Fira Sans';font-weight:600;font-style:normal;font-display:swap;src:url(data:font/woff2;base64,AAAA);}" +
+  ":root{--brand-ink:#101820;--primary:#0a5;--secondary:#123456;--background:#f4f1ea;" +
+  "--font-sans:'Fira Sans',system-ui,-apple-system,sans-serif;--font-heading:'Fira Sans',system-ui,-apple-system,sans-serif;" +
+  "--font-body:'Fira Sans',system-ui,-apple-system,sans-serif;" +
+  "--shadow-sm:0 1px 2px rgba(27,49,57,.06),0 1px 3px rgba(27,49,57,.08);" +
+  "--shadow-md:0 2px 6px rgba(27,49,57,.08),0 8px 20px rgba(27,49,57,.08);" +
+  "--shadow-lg:0 8px 24px rgba(27,49,57,.10),0 24px 48px rgba(27,49,57,.10);}"
+const MAP = buildDeckAssetMap(TEMPLATE)
+const R = (s: string, keepMarker = false) => resolveDeckAssets(s, MAP, { keepMarker })
 const SAMPLES: string[] = [
   '',
   '<section class="slide"><h1>Título</h1></section>',
@@ -57,6 +76,11 @@ const SAMPLES: string[] = [
   '<section class="slide"><svg viewBox="0 0 10 10"><rect width="10" height="10" fill="var(--primary)"/></svg></section>',
 ]
 
+test('buildDeckTokenStyle is unchanged by the move into shared', () => {
+  assert.equal(buildDeckTokenStyle(TEMPLATE), TOKENS)
+  assert.equal(buildDeckTokenStyle(null), '')
+})
+
 test('stage constants are the 1280x720 stage', () => {
   assert.equal(SLIDE_STAGE_W, 1280)
   assert.equal(SLIDE_STAGE_H, 720)
@@ -65,39 +89,55 @@ test('stage constants are the 1280x720 stage', () => {
 test('v1 view is byte-identical to the legacy buildSrcDoc for 10 sample slides', () => {
   assert.equal(SAMPLES.length, 10)
   for (const s of SAMPLES) {
-    assert.equal(buildSlideDocument(s, TOKENS, { version: 1, mode: 'view' }), legacyView(s, TOKENS))
+    assert.equal(buildSlideDocument(s, TEMPLATE, { version: 1, mode: 'view' }), legacyView(R(s), TOKENS))
   }
-  assert.equal(buildSlideDocument(null, '', { version: 1, mode: 'view' }), legacyView('', ''))
+  assert.equal(buildSlideDocument(null, null, { version: 1, mode: 'view' }), legacyView('', ''))
 })
 
 test('v1 edit is byte-identical to the legacy buildEditableSrcDoc (runtime at the end of body)', () => {
   for (const s of SAMPLES) {
-    assert.equal(buildSlideDocument(s, TOKENS, { version: 1, mode: 'edit', bodyEnd: RUNTIME }), legacyEdit(s, TOKENS))
+    assert.equal(buildSlideDocument(s, TEMPLATE, { version: 1, mode: 'edit', bodyEnd: RUNTIME }), legacyEdit(R(s, true), TOKENS))
   }
 })
 
 test('v1 export is byte-identical to the legacy exportSrcDoc', () => {
   for (const s of SAMPLES) {
-    assert.equal(buildSlideDocument(s, TOKENS, { version: 1, mode: 'export' }), legacyExport(s, TOKENS))
+    assert.equal(buildSlideDocument(s, TEMPLATE, { version: 1, mode: 'export' }), legacyExport(R(s), TOKENS))
   }
 })
 
 test('every mode keeps the stage rules and the asset fallback, tokens first in head', () => {
   for (const mode of ['view', 'edit', 'export', 'live', 'check'] as const) {
-    const d = buildSlideDocument(SAMPLES[1], TOKENS, { version: 1, mode })
+    const d = buildSlideDocument(SAMPLES[1], TEMPLATE, { version: 1, mode })
     assert.ok(d.includes(`width:${W}px;height:${H}px;overflow:hidden`), mode)
     assert.ok(d.includes(DECK_ASSET_FALLBACK_CSS), mode)
     assert.ok(d.includes('<style data-ds-tokens>' + TOKENS), mode)
   }
 })
 
+test('assets resolve inside the builder: edit keeps the symbolic marker, the other modes drop it', () => {
+  const html = '<section><img data-ds-asset-id="logo" alt=""><img data-ds-asset-id="nope" alt=""></section>'
+  const view = buildSlideDocument(html, TEMPLATE, { version: 1, mode: 'view' })
+  assert.ok(view.includes('src="data:image/svg+xml;base64,PHN2Zy8+"'))
+  assert.ok(!view.includes('data-ds-asset-id="logo"'))
+  assert.ok(view.includes('data-ds-missing'))
+  const edit = buildSlideDocument(html, TEMPLATE, { version: 1, mode: 'edit' })
+  assert.ok(edit.includes('data-ds-asset-id="logo"'))
+  assert.ok(edit.includes('src="data:image/svg+xml;base64,PHN2Zy8+"'))
+})
+
+test('a null template renders tokenless, like a deck with no design system', () => {
+  const d = buildSlideDocument(SAMPLES[1], null, { version: 1, mode: 'view' })
+  assert.ok(d.includes('<style data-ds-tokens></style>'))
+})
+
 test('check mode adds the CSP meta before the tokens; other modes never do', () => {
   const csp = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'"
-  const check = buildSlideDocument(SAMPLES[1], TOKENS, { version: 1, mode: 'check' })
+  const check = buildSlideDocument(SAMPLES[1], TEMPLATE, { version: 1, mode: 'check' })
   assert.ok(check.includes(`<meta http-equiv="Content-Security-Policy" content="${csp}">`))
   assert.ok(check.indexOf('Content-Security-Policy') < check.indexOf('data-ds-tokens'))
   for (const mode of ['view', 'edit', 'export', 'live'] as const) {
-    assert.ok(!buildSlideDocument(SAMPLES[1], TOKENS, { version: 1, mode }).includes('Content-Security-Policy'), mode)
+    assert.ok(!buildSlideDocument(SAMPLES[1], TEMPLATE, { version: 1, mode }).includes('Content-Security-Policy'), mode)
   }
 })
 
