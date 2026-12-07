@@ -10,6 +10,7 @@
 // (`ArchiveError`); hidden/ignored/secret-like files, symlinks, nested archives,
 // unsupported types, mismatches, oversize and over-budget members are skipped and listed.
 import * as yauzl from 'yauzl'
+import zlib from 'node:zlib'
 import { ARCHIVE_LIMITS, MiB, OOXML_LIMITS } from './limits.ts'
 import type { ArchiveLimits, OoxmlLimits } from './limits.ts'
 import { DOCUMENT_EXTENSIONS, classifyPath, looksBinary, magicMatches, normalizePath, extOf } from './memberPolicy.ts'
@@ -98,7 +99,64 @@ const S_IFLNK = 0o120000
  * applies the archive-wide refusals, and streams the entries `visit` asks for through a
  * byte counter (real bytes, never the declared sizes).
  */
-function scan(buf: Buffer, lim: ScanLimits, visit: Visit, signal?: AbortSignal, onSkip?: (info: EntryInfo, reason: SkipReason) => void): Promise<{ entries: number; inflatedBytes: number }> {
+/**
+ * Pass 1, before any byte is inflated: the local-file extents the central directory declares
+ * (offset .. offset + 30 + name + declared compressed size, a lower bound that ignores the local
+ * extra field) must not overlap each other nor run into the central directory. A forged compressed
+ * size is how one entry borrows another's bytes (or padding) to hide its real ratio; honest
+ * archives never trip this.
+ */
+function preflight(buf: Buffer, lim: ScanLimits, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let done = false
+    const finish = (e?: unknown) => {
+      if (done) return
+      done = true
+      signal?.removeEventListener('abort', onAbort)
+      try { zf?.close() } catch { /* already closed */ }
+      if (e) reject(mapError(e))
+      else resolve()
+    }
+    const onAbort = () => finish(new ArchiveError('zip_aborted'))
+    let zf: yauzl.ZipFile | null = null
+    if (signal?.aborted) return finish(new ArchiveError('zip_aborted'))
+    signal?.addEventListener('abort', onAbort, { once: true })
+    yauzl.fromBuffer(buf, { lazyEntries: true, decodeStrings: true, validateEntrySizes: true, strictFileNames: false }, (err, z) => {
+      if (err || !z) return finish(err ?? new Error('zip_invalid'))
+      zf = z
+      if (z.entryCount > lim.maxEntries) return finish(new ArchiveError('zip_too_many_entries', `${z.entryCount} entries`))
+      const cdOffset = (z as unknown as { readEntryCursor: number }).readEntryCursor
+      const extents: Array<{ start: number; end: number }> = []
+      z.on('error', finish)
+      z.on('entry', (e: yauzl.Entry) => {
+        extents.push({ start: e.relativeOffsetOfLocalHeader, end: e.relativeOffsetOfLocalHeader + 30 + e.fileNameLength + e.compressedSize })
+        z.readEntry()
+      })
+      z.on('end', () => {
+        extents.sort((a, b) => a.start - b.start || a.end - b.end)
+        for (let i = 0; i < extents.length; i++) {
+          const x = extents[i]!
+          const nextStart = i + 1 < extents.length ? extents[i + 1]!.start : cdOffset
+          if (x.end > nextStart) return finish(new ArchiveError('zip_bomb', 'overlapping or out-of-bounds entry data'))
+        }
+        finish()
+      })
+      z.readEntry()
+    })
+  })
+}
+
+async function scan(buf: Buffer, lim: ScanLimits, visit: Visit, signal?: AbortSignal, onSkip?: (info: EntryInfo, reason: SkipReason) => void): Promise<{ entries: number; inflatedBytes: number }> {
+  await preflight(buf, lim, signal)
+  return scanEntries(buf, lim, visit, signal, onSkip)
+}
+
+/**
+ * `onSkip` set: a symlink or special entry is skipped and reported (the extractor never parses it).
+ * `onSkip` unset: it is REFUSED (zip_unsafe_path), because the caller hands the buffer to a parser
+ * (mammoth, SheetJS, JSZip) that ignores the unix mode and would inflate that part uncounted.
+ */
+function scanEntries(buf: Buffer, lim: ScanLimits, visit: Visit, signal?: AbortSignal, onSkip?: (info: EntryInfo, reason: SkipReason) => void): Promise<{ entries: number; inflatedBytes: number }> {
   return new Promise((resolve, reject) => {
     let finished = false
     let zipfile: yauzl.ZipFile | null = null
@@ -149,27 +207,46 @@ function scan(buf: Buffer, lim: ScanLimits, visit: Visit, signal?: AbortSignal, 
         const type = mode & S_IFMT
         const info: EntryInfo = { fileName: entry.fileName, path, compressedSize: entry.compressedSize, declaredSize: entry.uncompressedSize }
         let reader: Reader | null | undefined
-        if (unix && type === S_IFLNK) onSkip?.(info, 'symlink')
-        else if (unix && type !== 0 && type !== S_IFREG && type !== S_IFDIR) onSkip?.(info, 'not_regular')
+        const special = unix && (type === S_IFLNK || (type !== 0 && type !== S_IFREG && type !== S_IFDIR))
+        if (special && !onSkip) throw new ArchiveError('zip_unsafe_path', 'symlink or special entry')
+        if (special) onSkip!(info, type === S_IFLNK ? 'symlink' : 'not_regular')
         else reader = visit(info)
         if (!reader) return next()
         if (entry.uncompressedSize > lim.maxEntryBytes) throw new ArchiveError('zip_bomb', 'an entry declares more than the per-entry cap')
         await new Promise<void>((res, rej) => {
-          zf.openReadStream(entry, (e, s) => {
-            if (e || !s) return rej(e ?? new Error('zip_invalid'))
-            stream = s
+          // Compressed entries are read RAW and inflated here, so the ratio uses the bytes the
+          // inflater really consumed, never the (forgeable) compressed size in the headers.
+          const deflated = entry.compressionMethod === 8
+          zf.openReadStream(entry, deflated ? { decompress: false } : {}, (e, raw) => {
+            if (e || !raw) return rej(e ?? new Error('zip_invalid'))
+            const inflater = deflated ? zlib.createInflateRaw() : null
+            const s: NodeJS.ReadableStream & { destroy(): void } = inflater ?? raw
+            const stop = () => { raw.destroy(); inflater?.destroy() }
+            stream = { destroy: stop } as unknown as NodeJS.ReadableStream
+            if (inflater) {
+              raw.on('error', rej)
+              raw.pipe(inflater)
+            }
             let n = 0
             s.on('data', (c: Buffer) => {
               n += c.length
               total += c.length
+              // early exit on the declared size (honest archives), the final check below uses real bytes
               if (n > lim.maxEntryBytes || total > lim.maxTotalBytes || (n > MiB && n > entry.compressedSize * lim.maxRatio)) {
-                s.destroy()
+                stop()
                 return rej(new ArchiveError('zip_bomb', 'inflated size, total or ratio over the cap'))
               }
               reader!.chunk(c)
             })
             s.on('error', rej)
-            s.on('end', () => Promise.resolve(reader!.done(n)).then(() => res(), rej))
+            s.on('end', () => {
+              if (inflater) {
+                const consumed = Math.max(inflater.bytesWritten, 1)
+                if (n !== entry.uncompressedSize) return rej(new ArchiveError(n > entry.uncompressedSize ? 'zip_bomb' : 'zip_invalid', 'entry size differs from its header'))
+                if (n > MiB && n > consumed * lim.maxRatio) return rej(new ArchiveError('zip_bomb', 'compression ratio over the cap'))
+              }
+              Promise.resolve(reader!.done(n)).then(() => res(), rej)
+            })
           })
         })
         stream = null
