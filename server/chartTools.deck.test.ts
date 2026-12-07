@@ -8,7 +8,7 @@ import { isDeckChartId, knownCharts, applyDeckChartEdit, UPDATE_CHART_NOT_FOUND 
 import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { extractPrismBlocks, sanitizeHtmlDeck } from './blocks.ts'
-import { findChartFigures } from '../shared/deckPlaceholders.ts'
+import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any

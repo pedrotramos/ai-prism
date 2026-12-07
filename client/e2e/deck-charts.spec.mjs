@@ -77,3 +77,31 @@ test('the editor shows the chart and Save stores only the attribute', async ({ b
     await ctx.close()
   }
 })
+
+test('the export frame draws the chart: the posted ops carry it as one resolved SVG image (no var(), the title and the labels are in it)', async ({ browser, baseURL }) => {
+  const { ctx, page, studio, errors } = await openStudio(browser, baseURL)
+  try {
+    const exported = { body: null }
+    await page.route(`**/api/decks/${ids.deck}/export-html`, (r) => {
+      exported.body = r.request().postData() || ''
+      return r.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from('PK') })
+    })
+    await expect(slideFrame(studio).locator('figure[data-prism-chart] svg[data-prism-chart-svg]')).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: 'Export', exact: true }).click()
+    await page.getByRole('menuitem', { name: /Universal fonts/ }).click()
+    await expect.poll(() => exported.body, { timeout: 30_000 }).not.toBeNull()
+    const posted = JSON.parse(exported.body)
+    const slides = Array.isArray(posted) ? posted : posted.slides || posted.ops || []
+    const images = slides.flatMap((s) => (s.ops || []).filter((o) => o.type === 'image' && /^data:image\/svg\+xml;base64,/.test(o.dataUrl || '')))
+    const svgs = images.map((o) => Buffer.from(o.dataUrl.split(',')[1], 'base64').toString('utf8'))
+    const chart = svgs.find((x) => x.includes('O Sul lidera'))
+    expect(chart, 'the chart is one SVG image op with its title').toBeTruthy()
+    expect(chart).toContain('Leste')
+    expect(chart).not.toContain('var(')
+    expect(svgs.filter((x) => x.includes('O Sul lidera'))).toHaveLength(1) // one figure, one image (the resolver is idempotent: not drawn twice)
+    // the sandboxed export frame always logs that it may not run scripts (the base does too): anything else is a failure
+    expect(errors.filter((e) => !/Blocked script execution/.test(e))).toEqual([])
+  } finally {
+    await ctx.close()
+  }
+})

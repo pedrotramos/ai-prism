@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { ClipboardEvent as ReactClipboardEvent, ComponentProps, ComponentType, ForwardRefExoticComponent, ReactNode, Ref, RefAttributes } from 'react'
 import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import * as Icon from './Icons.tsx'
 import HtmlSlideFrame, { buildDeckTokenStyle } from './deck/HtmlSlideFrame.tsx'
-import HtmlSlideEditorJs from './deck/HtmlSlideEditor.tsx'
 import HtmlSlideInspectorJs from './deck/HtmlSlideInspector.tsx'
 import SlideGridOverlay from './deck/SlideGridOverlay.tsx'
 import { dsBackgroundSwatches } from './deck/slideDesign.ts'
@@ -100,7 +99,9 @@ interface HtmlSlideInspectorProps {
 }
 const StudioIconButton = StudioIconButtonJs as unknown as ComponentType<StudioIconButtonProps> // untyped JS component, see above
 const StudioAIPanel = StudioAIPanelJs as unknown as ComponentType<StudioAIPanelProps> // untyped JS component, see above
-const HtmlSlideEditor = HtmlSlideEditorJs as unknown as ForwardRefExoticComponent<HtmlSlideEditorProps & RefAttributes<HtmlEditorHandle>> // untyped JS forwardRef component, see above
+// the editor (its runtime script, the inspector wiring) is only needed once the user edits by hand: a lazy chunk keeps it out of the first bundle, which the chart wiring of the
+// deck export and the preview would otherwise grow (design-charts CH5: the entry must not grow from the base)
+const HtmlSlideEditor = lazy(() => import('./deck/HtmlSlideEditor.tsx')) as unknown as ForwardRefExoticComponent<HtmlSlideEditorProps & RefAttributes<HtmlEditorHandle>> // untyped JS forwardRef component, see above
 const HtmlSlideInspector = HtmlSlideInspectorJs as unknown as ComponentType<HtmlSlideInspectorProps> // untyped JS component, see above
 
 // Shapes this module passes around (module-private). A slide is a bare HTML
@@ -1695,6 +1696,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                 {slide ? (
                   htmlEditMode ? (
 <div {...inertAttr(ro)} className="relative">
+                    <Suspense fallback={<HtmlSlideSkeleton label={t('deckStudio.building')} />}>
                     <HtmlSlideEditor
                       ref={htmlEditorRef}
                       html={slideHtml(slide)}
@@ -1710,6 +1712,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                       onToolDone={() => setHtmlTool('select')}
                       onEscape={() => hotkeysRef.current.escape?.()}
                     />
+                    </Suspense>
 <SlideGridOverlay html={slideHtml(slide)} grid={htmlGrid} />
 </div>
                   ) : (

@@ -2,7 +2,7 @@
 // the one chart pipeline (resolveChartBlock, the same as a chat fence) and rewritten to its canonical form. The model's type and format are kept as written; a part
 // that cannot be drawn is removed; a spec that cannot be drawn at all becomes a `<table>` of its data (a figure with nothing to show is removed). What a renderer
 // injected into the figure is taken out: the stored slide carries the attribute and nothing else. Pure; never throws on model markup.
-import { findChartFigures, withChartAttr, withoutChartSvg, CHART_ATTR } from '../shared/deckPlaceholders.ts'
+import { findChartFigures, withChartAttr, withoutChartSvg, CHART_ATTR } from '../shared/deckChartPlaceholders.ts'
 import { fatalTableHtml } from '../shared/chartTable.ts'
 import { resolveChartBlock } from './chartBlock.ts'
 

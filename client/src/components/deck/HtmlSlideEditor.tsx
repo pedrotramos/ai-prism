@@ -197,7 +197,6 @@ const RUNTIME = `
     clone.querySelectorAll('img[data-ds-asset-id],img[data-ds-logo]').forEach(function(n){
       n.removeAttribute('src'); n.removeAttribute('data-ds-missing');
     });
-    // chart figures render a resolved SVG for WYSIWYG; the STORED slide keeps only the data-prism-chart attribute (the drawing is re-made at paint time)
     clone.querySelectorAll('svg[data-prism-chart-svg]').forEach(function(n){ n.remove(); });
     send({ kind:'html', html: clone.outerHTML });
   }

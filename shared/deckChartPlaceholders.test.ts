@@ -1,9 +1,9 @@
 // resolveDeckCharts (design-charts §R.5 / R.8 CH5): the `data-prism-chart` placeholder of a deck slide becomes the chart drawn with the TEMPLATE's theme.
 // Pure: the renderer is injected (the client loads ECharts lazily), so these run the real one in Node. The stored HTML never carries the drawing.
-//   node --test shared/deckPlaceholders.charts.test.ts
+//   node --test shared/deckChartPlaceholders.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveDeckCharts, findChartFigures, stripResolvedDeckCharts, DECK_CHART_SIZES, encodeChartAttr } from './deckPlaceholders.ts'
+import { resolveDeckCharts, findChartFigures, stripResolvedDeckCharts, DECK_CHART_SIZES, encodeChartAttr } from './deckChartPlaceholders.ts'
 import { renderChartSvg } from './chart/svg.ts'
 import { chartThemeFromTemplate, DEFAULT_CHART_THEME } from './chart/theme.ts'
 import { DEFAULT_CHART_STRINGS } from './chart/describe.ts'

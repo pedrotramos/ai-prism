@@ -15,7 +15,7 @@
 import { CHART_TYPES, type ChartFormat, type ChartSpec, type ChartType } from '../shared/chartSpec.ts'
 import { chartDataSignature, compatibleTypes, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
 import { upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
-import { findChartFigures, withChartAttr } from '../shared/deckPlaceholders.ts'
+import { findChartFigures, withChartAttr } from '../shared/deckChartPlaceholders.ts'
 import { sessionAccessSql } from './ownerScopedWrites.ts'
 import { withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'

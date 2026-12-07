@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sanitizeHtmlDeck } from './blocks.ts'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
-import { findChartFigures } from '../shared/deckPlaceholders.ts'
+import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 import { SLIDE_MATERIALIZE_POLICY } from './deckHtmlPolicy.ts'
 
 const SPEC = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }] }] }, format: { title: 'Sul lidera' } }

@@ -1,59 +1,29 @@
-// The deck's chart placeholders at paint time (design-charts §R.8 CH5): the browser half of `resolveDeckCharts`. ECharts is NOT in the first bundle: it loads here,
-// on the first slide that carries a `data-prism-chart` figure (slides without one never load it, and old hand-drawn SVG decks are untouched). The theme is the
-// selected design system's (chartThemeFromTemplate), never the app's.
-import { useEffect, useMemo, useState } from 'react'
-import { resolveDeckCharts, CHART_ATTR } from '../../../shared/deckPlaceholders.ts'
-import { chartThemeFromTemplate } from '../../../shared/chart/theme.ts'
+// The deck's chart placeholders at paint time (design-charts §R.8 CH5): the browser half of `resolveDeckCharts`. This file is the ONLY chart code in the first
+// bundle, and it is a thin shell: the resolver, the theme and the SVG renderer load together (deckChartsRuntime.ts) on the first slide that carries a
+// `data-prism-chart` figure, so slides without one and old hand-drawn SVG decks never pay for them. The theme is the selected design system's, never the app's.
+// The entry bundle must not grow (the CH5 contract, measured from the Vite manifest): keep this shell minimal and every static import a type.
+import { useEffect, useState } from 'react'
 import type { ChartTemplate } from '../../../shared/chart/theme.ts'
-import type { ChartStrings } from '../../../shared/chart/describe.ts'
-import type { ChartSpec } from '../../../shared/chartSpec.ts'
-import type { CompileContext } from '../../../shared/chart/compileECharts.ts'
-import { chartStringsFrom, useChartStrings } from '../components/blocks/chartStrings.ts'
 import { useI18n } from './i18n.tsx'
 import type { TFn } from './tFn.ts'
 
-type Render = (spec: ChartSpec, ctx: CompileContext) => string
-let runtime: Promise<Render | null> | null = null
-let loaded: Render | null = null
+const load = () => import('./deckChartsRuntime.ts')
 
-/** The SVG renderer (ECharts and every family), loaded once. Null when the chunk does not load (the figures stay empty; the next call tries again). */
-export function loadDeckChartRuntime(): Promise<Render | null> {
-  runtime ||= import('../../../shared/chart/svg.ts').then(
-    (m) => (loaded = m.renderChartSvg),
-    () => {
-      runtime = null
-      return null
-    }
-  )
-  return runtime
-}
-
-/** Whether a slide has a chart figure (the cheap test every caller does before loading anything). */
-export const hasDeckCharts = (html: unknown): html is string => typeof html === 'string' && html.includes(`${CHART_ATTR}=`)
-
-/** `html` with its chart figures drawn (the placeholders as they are until the renderer has loaded). Same string when there is none. */
+/** `html` with its chart figures drawn (the placeholders as they are until the runtime has loaded). Same string when there is none. */
 export function useResolvedDeckCharts(html: string | null | undefined, template: ChartTemplate | null | undefined): string {
-  const needs = hasDeckCharts(html)
-  const [render, setRender] = useState<Render | null>(() => loaded) // a function as state: always the lazy form, or React would CALL it
+  const { t, locale } = useI18n()
+  const [drawn, setDrawn] = useState<[string, string] | null>(null)
+  const has = !!html && html.includes('data-prism-chart=')
   useEffect(() => {
-    if (!needs || render) return
+    if (!has) return
     let live = true
-    loadDeckChartRuntime().then((r) => live && r && setRender(() => r))
+    load().then((m) => live && setDrawn([html, m.makeResolver(template, t as TFn, locale)(html)]), () => {}) // a chunk that did not load leaves the placeholders
     return () => {
       live = false
     }
-  }, [needs, render])
-  const theme = useMemo(() => chartThemeFromTemplate(template), [template])
-  const strings = useChartStrings()
-  const { locale } = useI18n()
-  return useMemo(() => (needs && render ? resolveDeckCharts(html, theme, { render, strings, locale }) : html || ''), [needs, render, html, theme, strings, locale])
+  }, [has, html, template, t, locale])
+  return has && drawn?.[0] === html ? drawn[1] : html || ''
 }
 
-/** For the export: waits for the renderer and returns the resolver of a slide's HTML (identity when the renderer cannot load: the figures then export empty). */
-export async function makeDeckChartResolver(template: ChartTemplate | null | undefined, t: TFn, locale: string): Promise<(html: string) => string> {
-  const render = await loadDeckChartRuntime()
-  if (!render) return (html) => html
-  const theme = chartThemeFromTemplate(template)
-  const strings: ChartStrings = chartStringsFrom(t)
-  return (html) => (hasDeckCharts(html) ? resolveDeckCharts(html, theme, { render, strings, locale }) : html)
-}
+/** For the export: the resolver of a slide's HTML for this template (waits for the runtime; a load failure rejects and the export reports it). */
+export const makeDeckChartResolver = async (template: ChartTemplate | null | undefined, t: TFn, locale: string) => (await load()).makeResolver(template, t, locale)
