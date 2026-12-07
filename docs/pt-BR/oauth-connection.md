@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/oauth-connection.md source-hash=8abd20f41c6f63f730af9d0eb4ec3d085142f2b4 status=current -->
+<!-- i18n: source=docs/oauth-connection.md source-hash=a3994e76fad75886209e6d969eb84625a3eb9ddd status=current -->
 # Conexão OAuth do app (opcional)
 
 [English](../oauth-connection.md) · **Português (Brasil)** · [Español](../es/oauth-connection.md)

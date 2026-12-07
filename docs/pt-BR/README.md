@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/README.md source-hash=cd727a5c5d7e19fbb723911ad721d4237f020baf status=current -->
+<!-- i18n: source=docs/README.md source-hash=48663cbdd550d0025bc9a19fc639fb68c35ce21a status=current -->
 # Documentação
 
 [English](../README.md) · **Português (Brasil)** · [Español](../es/README.md)
