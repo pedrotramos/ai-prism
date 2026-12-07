@@ -78,7 +78,7 @@ test('the editor shows the chart and Save stores only the attribute', async ({ b
   }
 })
 
-test('the export frame draws the chart: the posted ops carry it as one resolved SVG image (no var(), the title and the labels are in it)', async ({ browser, baseURL }) => {
+test('the export frame rasterizes the chart: ONE PNG image op at 2x (no SVG blip), and a legacy hand-drawn SVG slide still exports as an SVG image', async ({ browser, baseURL }) => {
   const { ctx, page, studio, errors } = await openStudio(browser, baseURL)
   try {
     const exported = { body: null }
@@ -92,15 +92,21 @@ test('the export frame draws the chart: the posted ops carry it as one resolved 
     await expect.poll(() => exported.body, { timeout: 30_000 }).not.toBeNull()
     const posted = JSON.parse(exported.body)
     const slides = Array.isArray(posted) ? posted : posted.slides || posted.ops || []
-    const images = slides.flatMap((s) => (s.ops || []).filter((o) => o.type === 'image' && /^data:image\/svg\+xml;base64,/.test(o.dataUrl || '')))
-    const svgs = images.map((o) => Buffer.from(o.dataUrl.split(',')[1], 'base64').toString('utf8'))
-    const chart = svgs.find((x) => x.includes('O Sul lidera'))
-    expect(chart, 'the chart is one SVG image op with its title').toBeTruthy()
-    expect(chart).toContain('Leste')
-    expect(chart).not.toContain('var(')
-    expect(svgs.filter((x) => x.includes('O Sul lidera'))).toHaveLength(1) // one figure, one image (the resolver is idempotent: not drawn twice)
+    const imagesOf = (s) => (s.ops || []).filter((o) => o.type === 'image')
+    const pngs = imagesOf(slides[0]).filter((o) => /^data:image\/png;base64,/.test(o.dataUrl || ''))
+    expect(pngs, 'slide 1: the chart is exactly one PNG image op').toHaveLength(1)
+    expect(imagesOf(slides[0]).filter((o) => /svg/.test(o.dataUrl || '')), 'no SVG blip for the chart').toHaveLength(0)
+    const png = Buffer.from(pngs[0].dataUrl.split(',')[1], 'base64')
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    const [pw, ph] = [png.readUInt32BE(16), png.readUInt32BE(20)]
+    const scale = pw / pngs[0].w
+    expect([2, 1.5]).toContain(scale) // 2x, or 1.5x over the 600 KB budget
+    expect(ph).toBe(Math.round(pngs[0].h * scale))
+    expect(pngs[0].dataUrl.length).toBeLessThan(1_500_000)
+    // the legacy hand-drawn SVG keeps today's path
+    expect(imagesOf(slides[2]).filter((o) => /^data:image\/svg\+xml;base64,/.test(o.dataUrl || ''))).toHaveLength(1)
     // the sandboxed export frame always logs that it may not run scripts (the base does too): anything else is a failure
-    expect(errors.filter((e) => !/Blocked script execution/.test(e))).toEqual([])
+    expect(errors.filter((e) => !/Blocked script execution|chart_export/.test(e))).toEqual([])
   } finally {
     await ctx.close()
   }

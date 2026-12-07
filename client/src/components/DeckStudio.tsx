@@ -10,7 +10,6 @@ import type { Swatch } from './deck/slideDesign.ts'
 import type { GridSettings } from './deck/SlideDesignPanel.tsx'
 import HtmlEditToolbar from './deck/HtmlEditToolbar.tsx'
 import HtmlEditContextMenu from './deck/HtmlEditContextMenu.tsx'
-import { extractOpsFromSlides } from '../lib/domToSlideOps.ts'
 import { makeDeckChartResolver } from '../lib/deckCharts.ts'
 import { buildDeckAssetMap } from '../lib/deckAssets.ts'
 import { getJSON } from '../api.ts'
@@ -1294,6 +1293,8 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       const slidesHtml = (deck!.slides || []).map((s) => (typeof s === 'string' ? s : s?.html)) as string[] // a slide without html is passed through as before
       // the chart figures are drawn with the template's theme before the frame is measured: the export carries the same chart the preview shows
       const chartResolver = await makeDeckChartResolver(template, t, i18n.locale)
+      // the extractor is export-only: it loads when Export is clicked, not with the studio
+      const { extractOpsFromSlides } = await import('../lib/domToSlideOps.ts')
       const buildOps = () =>
         extractOpsFromSlides(slidesHtml, () => buildDeckTokenStyle(template), {
           fontMode,
