@@ -34,9 +34,11 @@ test('Stop does not treat a 404 chat lookup as confirmation that an accepted run
   const stop = page.locator('button[title="Stop"]')
   await stop.click()
 
-  for (let i = 1; i <= 15; i++) {
-    await expect.poll(() => lookups).toBe(i)
+  await expect.poll(() => lookups).toBe(1)
+  await expect(page.getByText(/You no longer have access to this chat/)).toBeVisible()
+  for (let i = 0; i < 15; i++) {
     await page.clock.fastForward(1000)
+    await expect.poll(() => lookups).toBe(1)
   }
   expect(await fx(baseURL, '/state')).toMatchObject({ cancels: 0, status: 'running' })
   await expect(stop).toBeVisible()
