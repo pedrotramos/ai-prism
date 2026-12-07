@@ -19,6 +19,7 @@ import registerMcpCatalogRoutes from './routes/mcpCatalog.js'
 import registerUcSkillsRoutes from './routes/ucSkills.ts'
 import registerUcSkillsUserRoutes from './routes/ucSkillsUser.ts'
 import registerPreferencesRoutes from './routes/preferences.ts'
+import registerOauthConnectionRoutes from './routes/oauthConnection.ts'
 import registerTourRoutes from './routes/tour.ts'
 import registerSkillRoutes from './routes/skills.js'
 import registerDeckTemplateRoutes from './routes/deckTemplates.js'
@@ -117,6 +118,7 @@ const routes = [
   registerAdminShareRoutes,
   registerGenieExportRoutes,
   registerPreferencesRoutes,
+  registerOauthConnectionRoutes,
 ]
 for (const register of routes) register(app)
 

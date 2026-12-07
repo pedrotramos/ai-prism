@@ -157,6 +157,18 @@ env:
   # - name: WEB_SEARCH_PRICE_PER_1K_USD # price for every provider (beats the Brave/Tavily seeds; an admin override beats it)
   #   value: ''
 
+  # OAuth app connection (optional; docs/oauth-connection.md). Only needed for offline schedules and budget usage, which this build does not
+  # offer yet; the app runs fully without it, in the no-connection mode. An account admin creates a confidential custom OAuth app
+  # integration (redirect https://<app-url>/api/oauth-connection/callback); an admin then enables it in Settings -> Administrators. The three
+  # values come from secret resources (bundle/optional/oauth-connection.yml.example), never as literals here. AI_PRISM_TOKEN_KEYS is
+  # `k1:<base64 of 32 random bytes>[,k0:<...>]`: the first key encrypts, all decrypt.
+  # - name: OAUTH_CONNECTION_CLIENT_ID
+  #   valueFrom: 'oauth-connection-client-id'
+  # - name: OAUTH_CONNECTION_CLIENT_SECRET
+  #   valueFrom: 'oauth-connection-client-secret'
+  # - name: AI_PRISM_TOKEN_KEYS
+  #   valueFrom: 'oauth-connection-token-keys'
+
   # Scheduled agents (ADR-0018). OFF unless AGENTS_ENABLED is '1'; an admin must also turn the feature on in Settings.
   # Without the env var the scheduler does not start: no timer, no database read.
   # - name: AGENTS_ENABLED

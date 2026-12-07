@@ -595,3 +595,31 @@ test('turnos destacados (turn_runs): a outra usuária não lê, cancela, encerra
   // and A can still cancel her own
   assert.equal(await tr.requestCancel(A, 'token-a', runId), 'cancelling')
 })
+
+test('conexão OAuth opcional (D60): o estado de saúde é da organização e não carrega ninguém; a usuária reporta saúde só pela função; por SQL cru ninguém grava nem lê dado de outra pessoa', { skip }, async () => {
+  const oc = await import('./db/oauthConnection.ts')
+  const { withTx } = await import('./db/pool.ts')
+  // the health row has no per-person column at all (a user's view of it cannot carry another user's data)
+  const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'oauth_connection_health' ORDER BY column_name`)).map((r) => r.column_name)
+  assert.deepEqual(cols, ['id', 'last_error_at', 'last_error_code', 'last_ok_at'])
+  // A reports a failure through the function; B reads exactly that organization-wide fact, and B's own SQL cannot change it
+  await withTx(A, 'token-a', (c) => oc.reportOauthHealth(c, false, 'timeout'))
+  const seenByB = await withTx(B, 'token-b', (c) => oc.readOauthHealth(c))
+  assert.equal(seenByB.lastErrorCode, 'timeout')
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      const upd = await app.query(`UPDATE oauth_connection_health SET last_error_code = 'forjado'`)
+      const del = await app.query(`DELETE FROM oauth_connection_health`)
+      await app.query('COMMIT')
+      assert.equal(upd.rowCount + del.rowCount, 0, `B (admin ${flag}): nenhuma linha de saúde muda por SQL cru`)
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  assert.equal((await q(`SELECT last_error_code FROM oauth_connection_health WHERE id = 1`))[0].last_error_code, 'timeout')
+})

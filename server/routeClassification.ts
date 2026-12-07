@@ -126,6 +126,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^PUT \/api\/image-models\/selected$/,
   /^GET \/api\/geo\/:file$/, // public reference geometry (Natural Earth, IBGE): no chat, no artifact, no identity (charts C3)
   /^(GET|PUT) \/api\/preferences$/, // the caller's own display preferences
+  /^GET \/api\/oauth-connection$/, // the caller's own view of the optional OAuth connection (org state and her own grant)
   /^(GET|PUT) \/api\/tour$/, // the caller's own first-visit tour state (user_tour, owner-only)
   /^GET \/api\/tools\//, // the tool catalogs and their search
   /^(GET|POST|PATCH|DELETE|PUT) \/api\/projects(\/:id)?(\/(files|members)(\/.*)?)?$/, // projects, their files and members (membership routes of SH1)
