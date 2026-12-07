@@ -226,7 +226,7 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_GLOBAL_ADMIN_TABLES].sort(), ['app_admins', 'app_mcp_catalog', 'app_tool_policy', 'model_catalog_overrides'])
   assert.deepEqual([...rls.RLS_0007_TABLES].sort(), ['admin_audit', 'app_settings'])
   assert.deepEqual([...rls.RLS_0005_TABLES].sort(), ['project_files', 'project_members', 'projects'])
-  assert.deepEqual([...rls.RLS_NOT_FORCED_TABLES], ['project_members', 'shares', 'share_recipients'])
+  assert.deepEqual([...rls.RLS_NOT_FORCED_TABLES], ['project_members', 'shares', 'share_recipients', 'oauth_connection_health'])
   assert.deepEqual([...rls.RLS_0006_TABLES], ['user_memories', 'user_memory_state'])
   assert.deepEqual([...rls.RLS_0015_TABLES], ['agents', 'agent_runs'])
   assert.deepEqual([...rls.RLS_0025_TABLES], ['uc_skill_releases'])
@@ -236,7 +236,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0034_TABLES], ['user_tour'])
   assert.deepEqual([...rls.RLS_0036_TABLES], ['artifact_versions', 'share_versions'])
   assert.deepEqual([...rls.RLS_0039_TABLES], ['turn_runs', 'turn_events'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES]
+  assert.deepEqual([...rls.RLS_0042_TABLES], ['oauth_connection_health'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -294,6 +295,12 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   for (const t of rls.RLS_0039_TABLES) {
     assert.ok(up39.includes(`ai_prism.${t}`), `0039 up creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up39), `0039 up forces RLS on ${t}`)
+  }
+  const up42 = fs.readFileSync(path.join(MIGRATIONS, '0042_oauth_connection.up.sql'), 'utf8')
+  for (const t of rls.RLS_0042_TABLES) {
+    assert.ok(up42.includes(`ai_prism.${t}`), `0042 up creates ${t}`)
+    assert.ok(new RegExp(`ALTER TABLE ai_prism.${t} ENABLE ROW LEVEL SECURITY`).test(up42), `0042 up enables RLS on ${t}`)
+    assert.equal(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up42), false, `0042 up leaves ${t} not forced (the definer function writes it)`)
   }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
@@ -454,10 +461,11 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0039 (runner-t1): aitr_runs_owner on turn_runs + aitr_events_owner on turn_events = 2, plus aitr_runs_recover_read / aitr_runs_recover on turn_runs
     // (the expired run of a chat the caller sees, so a dead member run cannot hold a shared chat busy) = 4.
     // 0040 (runner-t2): the five aitr_maint_* policies of the lazy turn sweep = 5 (the last term; the two stamp policies are replaced in place).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5, 'exactly 193 policies')
+    // 0042 (runner-t7): aipoc_health_read on oauth_connection_health = 1 (the last term).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1, 'exactly 194 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      193,
+      194,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

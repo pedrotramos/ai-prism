@@ -7,7 +7,8 @@
 //   - turns: RATE_LIMIT_TURNS_PER_MIN (default 12)  — requests that start a model
 //            call: chat, continue, regenerate, compact, and the studio tweaks;
 //   - turn attach: RATE_LIMIT_TURN_ATTACH_PER_MIN (default 60) — GET /api/turns/:id/events (re-attach to a detached turn);
-//   - turn cancel: RATE_LIMIT_TURN_CANCEL_PER_MIN (default 30) — POST /api/turns/:id/cancel.
+//   - turn cancel: RATE_LIMIT_TURN_CANCEL_PER_MIN (default 30) — POST /api/turns/:id/cancel;
+//   - oauth connection verify: RATE_LIMIT_OAUTH_VERIFY_PER_MIN (default 6) — POST /api/admin/oauth-connection/verify (one real token-endpoint call).
 // `0` turns a bucket off; an unparseable value keeps the default.
 //
 // The key is the identity the Databricks Apps proxy forwards (x-forwarded-email,
@@ -28,7 +29,7 @@ interface Bucket {
   at: number
 }
 
-const DEFAULTS = { api: 120, turns: 12, turnAttach: 60, turnCancel: 30 }
+const DEFAULTS = { api: 120, turns: 12, turnAttach: 60, turnCancel: 30, oauthVerify: 6 }
 const MAX_KEYS = 50_000
 
 const API_PATH = /^\/api\//i
@@ -38,6 +39,7 @@ const TURN_PATH =
 
 const TURN_ATTACH_PATH = /^\/api\/turns\/[^/]+\/events\/?$/i
 const TURN_CANCEL_PATH = /^\/api\/turns\/[^/]+\/cancel\/?$/i
+const OAUTH_VERIFY_PATH = /^\/api\/admin\/oauth-connection\/verify\/?$/i
 
 /** Parses a per-minute limit: positive integer, 0 = off (Infinity), else the fallback. */
 export function limitFromEnv(value: unknown, fallback: number): number {
@@ -104,6 +106,7 @@ export function rateLimit({ env = process.env, now = Date.now }: { env?: NodeJS.
   const turns = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_TURNS_PER_MIN, DEFAULTS.turns), now })
   const attach = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_TURN_ATTACH_PER_MIN, DEFAULTS.turnAttach), now })
   const cancel = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_TURN_CANCEL_PER_MIN, DEFAULTS.turnCancel), now })
+  const oauthVerify = tokenBucket({ perMinute: limitFromEnv(env.RATE_LIMIT_OAUTH_VERIFY_PER_MIN, DEFAULTS.oauthVerify), now })
 
   function reject(res: Response, retryAfterSec: number) {
     res.setHeader('Retry-After', String(retryAfterSec))
@@ -125,6 +128,9 @@ export function rateLimit({ env = process.env, now = Date.now }: { env?: NodeJS.
       if (!t.ok) return reject(res, t.retryAfterSec)
     } else if (req.method === 'POST' && TURN_CANCEL_PATH.test(path)) {
       const t = cancel.take(key)
+      if (!t.ok) return reject(res, t.retryAfterSec)
+    } else if (req.method === 'POST' && OAUTH_VERIFY_PATH.test(path)) {
+      const t = oauthVerify.take(key)
       if (!t.ok) return reject(res, t.retryAfterSec)
     }
     next()
