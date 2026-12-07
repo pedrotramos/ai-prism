@@ -290,3 +290,17 @@ test('AC policies: the set form only (no per-row definer call), no app.scheduler
   await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
   assert.notEqual((await as(d.db, d.sp, (c) => c.query(`SELECT to_regclass('ai_prism.studio_agents') AS t`))).rows[0].t, null)
 })
+
+// QA red-only regression: runner output must never be duplicated into persisted step metadata.
+test('RED: run steps do not persist arbitrary payload properties', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const a = await seed(d)
+  await asApp(d, ANA, (c) => publishVersion(c, a.id, ANA.email))
+  const r = await asApp(d, USR, (c) => startRun(c, { agentId: a.id, version: 1, runnerEmail: USR.email, trigger: 'chat' }))
+  await asApp(d, USR, (c) => finishRun(c, r.id, {
+    status: 'succeeded',
+    steps: [{ node: 'n1', status: 'ok', ms: 3, payload: { text: 'private prompt and tool output' } }],
+  }))
+  const stored = (await asApp(d, USR, (c) => c.query(`SELECT steps FROM studio_agent_runs WHERE id = $1`, [r.id]))).rows[0].steps
+  assert.equal(stored[0].payload, undefined, 'steps contain only node/status/timing/error metadata')
+})

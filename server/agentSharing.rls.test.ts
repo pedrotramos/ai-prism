@@ -7,6 +7,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
+import { actorHash } from './audit.ts'
 
 import { migrateUp, migrateDown } from './db/migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
@@ -310,4 +311,23 @@ test('AC structure: RLS flags (neither table is FORCE: the definer functions wri
   // 0043's rank functions are back to the member-only form: no broad approval is consulted
   await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
   assert.notEqual((await admin(`SELECT to_regclass('ai_prism.agent_share_requests') AS t`, d.db)).rows[0].t, null)
+})
+
+// QA red-only regression: the audit trail must be coupled to the actual state transition.
+test('RED: audit rows cannot be appended without a request transition', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const a = await asApp(d, ANA, (c) => createStudioAgent(c, ANA.email, { name: 'Audit forgery', description: '' }))
+  await assert.rejects(
+    asApp(d, ANA, (c) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('forged', 'agent.share.request', $1, '{}'::jsonb)`, [`agent:${a.id}`])),
+    /row-level security/i,
+  )
+})
+
+test('RED: share decisions cannot accept caller-selected reviewer attribution', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { a, v } = await published(d)
+  const req = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: v.version, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
+  await asApp(d, ADM, (c) => decideShare(c, { id: req.id, decision: 'approve', expectedHash: v.graphHash, reviewerHash: 'forged-actor' }))
+  const audit = (await audits(d, 'agent.share.approve'))[0]
+  assert.equal(audit.actor_hash, actorHash(ADM.email), 'the actor must come from the authenticated admin identity')
 })
