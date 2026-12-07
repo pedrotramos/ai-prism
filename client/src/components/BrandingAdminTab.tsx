@@ -8,6 +8,8 @@ import { Disclosure, Switch } from './SettingsControls.tsx'
 import {
   BRAND_PRESETS,
   CURATED_BRAND_FONTS,
+  brandSidebarLabel,
+  localizeAiWord,
   DEFAULT_BRANDING,
   deriveThemeVars,
   fontStackCss,
@@ -87,7 +89,7 @@ function MiniBrandPreview({
 
   const sidebarLogo = pickBrandLogo(effective, 'sidebar', mode)
   const heroLogo = pickBrandLogo(effective, 'hero', mode)
-  const brandLabel = draft.sidebarTitle || draft.appName || 'AI Prism'
+  const brandLabel = brandSidebarLabel({ ...draft, enabled: true }, Boolean(sidebarLogo), t('branding.aiWord')) || 'AI Prism'
   const showSidebarLabel = !draft.hideSidebarTitle || !sidebarLogo
   const welcomeTitle = draft.welcomeTitle || t('branding.preview.defaultGreeting')
   const welcomeSubtitle = draft.welcomeSubtitle || t('branding.preview.defaultSubtitle')
@@ -824,9 +826,10 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
               type="text"
               value={draft.sidebarTitle}
               onChange={(e) => patch({ enabled: true, sidebarTitle: e.target.value })}
-              placeholder={draft.appName || 'AI Prism'}
+              placeholder={brandSidebarLabel({ ...draft, enabled: true, sidebarTitle: '' }, Boolean(draft.logoLight || draft.logoDark || draft.iconMark), t('branding.aiWord')) || 'AI Prism'}
               className="w-full min-h-9 rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-3 text-body focus:border-[var(--accent)]"
             />
+            <span className="block text-caption text-[var(--faint)]">{t('branding.field.sidebarTitleHint', { word: t('branding.aiWord') })}</span>
           </label>
           <label className="block space-y-1">
             <span className="text-label font-medium text-[var(--muted)]">{t('branding.field.browserTitle')}</span>
@@ -834,7 +837,7 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
               type="text"
               value={draft.browserTitle}
               onChange={(e) => patch({ enabled: true, browserTitle: e.target.value })}
-              placeholder={draft.appName || 'AI Prism'}
+              placeholder={localizeAiWord(draft.appName, t('branding.aiWord')) || 'AI Prism'}
               className="w-full min-h-9 rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-3 text-body focus:border-[var(--accent)]"
             />
           </label>

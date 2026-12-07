@@ -8,7 +8,7 @@ import { fmtCost } from './CostBadge.tsx'
 import type { MonthSpend } from './CostMeter.tsx'
 import { projectDotClass } from '../lib/projectColor.ts'
 import { useBranding } from '../lib/branding.tsx'
-import { pickBrandLogo } from '../../../shared/branding.ts'
+import { brandSidebarLabel, pickBrandLogo } from '../../../shared/branding.ts'
 import TemporaryBadge from './TemporaryBadge.tsx'
 import { useThemeTransition } from './welcome/themeTransition.ts'
 import { groupSessionsByProject } from './projects/projectsLogic.ts'
@@ -215,7 +215,8 @@ export default function Sidebar({
   const { t, locale } = useI18n() as { t: Translate; locale: string }
   const { branding, resolvedTheme } = useBranding()
   const hasSidebarLogo = Boolean(pickBrandLogo(branding, 'sidebar', resolvedTheme))
-  const brandLabel = branding.sidebarTitle || branding.appName
+  // empty label (the default): the localized AI word next to a brand logo, else the app name
+  const brandLabel = brandSidebarLabel(branding, hasSidebarLogo, t('branding.aiWord'))
   const showCustomBrandText = branding.enabled && (!branding.hideSidebarTitle || !hasSidebarLogo) && Boolean(brandLabel)
   const showDefaultPrismText = !branding.enabled || (!brandLabel && !hasSidebarLogo)
   const [editingId, setEditingId] = useState<number | null>(null)

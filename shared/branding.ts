@@ -696,6 +696,38 @@ export const BRAND_MANAGED_CSS_VARS = [
   '--bubble-user',
 ] as const
 
+// ---- the "AI" word follows each user's interface language ----
+// An admin types (or the agent writes) "IA" / "AI", or a name ending in it ("Natura IA"); every user sees the word in
+// her own UI language (`aiWord`: "AI" in en, "IA" in pt and es, from the `branding.aiWord` catalog key).
+const AI_WORD_RE = /^(?:AI|IA)$/i
+const TRAILING_AI_WORD_RE = /^(.*\S)\s+(?:AI|IA)$/
+
+/** "IA" → aiWord; "Natura IA" → "Natura " + aiWord; anything else unchanged. */
+export function localizeAiWord(text: string, aiWord: string): string {
+  const s = (text || '').trim()
+  if (!s || !aiWord) return s
+  if (AI_WORD_RE.test(s)) return aiWord
+  const m = TRAILING_AI_WORD_RE.exec(s)
+  return m ? `${m[1]} ${aiWord}` : s
+}
+
+/** True when the label is only the AI word, i.e. the default the sidebar already shows next to a brand logo. */
+export function isAiWord(text: string): boolean {
+  return AI_WORD_RE.test((text || '').trim())
+}
+
+/**
+ * The text next to the sidebar logo. An empty label (the default) shows the localized AI word beside a brand logo
+ * ("natura" + "IA"), or the app name when there is no logo.
+ */
+export function brandSidebarLabel(branding: UiBranding, hasLogo: boolean, aiWord: string): string {
+  if (!branding.enabled) return ''
+  const raw = branding.sidebarTitle.trim()
+  if (raw) return localizeAiWord(raw, aiWord)
+  if (hasLogo) return aiWord
+  return localizeAiWord(branding.appName, aiWord)
+}
+
 /** Picks the right logo data URL for a UI slot and color scheme. */
 export function pickBrandLogo(
   branding: UiBranding,

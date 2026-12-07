@@ -1,10 +1,12 @@
 import { useBranding } from '../lib/branding.tsx'
-import { pickBrandLogo } from '../../../shared/branding.ts'
+import { localizeAiWord, pickBrandLogo } from '../../../shared/branding.ts'
+import { useT } from '../lib/i18n.tsx'
 
 export type LogoVariant = 'sidebar' | 'hero' | 'mark'
 
 export default function Logo({ size = 28, variant = 'sidebar' }: { size?: number; variant?: LogoVariant }) {
   const { branding, resolvedTheme } = useBranding()
+  const t = useT() as (key: string) => string
   const customLogo = pickBrandLogo(branding, variant, resolvedTheme)
 
   if (customLogo) {
@@ -17,7 +19,7 @@ export default function Logo({ size = 28, variant = 'sidebar' }: { size?: number
     return (
       <img
         src={customLogo}
-        alt={branding.appName || 'Brand logo'}
+        alt={localizeAiWord(branding.appName, t('branding.aiWord')) || 'Brand logo'}
         width={variant === 'mark' ? size : undefined}
         height={variant === 'mark' ? size : undefined}
         /* data */ style={variant === 'mark' ? { width: size, height: size } : undefined}

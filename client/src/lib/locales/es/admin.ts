@@ -537,6 +537,8 @@ const catalog: Record<keyof typeof en, string> = {
   'branding.section.identity': 'Identidad y textos',
   'branding.field.appName': 'Nombre de la aplicación',
   'branding.field.sidebarTitle': 'Texto en la barra lateral',
+  'branding.aiWord': 'IA',
+  'branding.field.sidebarTitleHint': 'Vacío muestra “{word}” junto al logo; “IA”/“AI” sigue el idioma de cada usuario.',
   'branding.field.browserTitle': 'Título de la pestaña del navegador',
   'branding.field.poweredBy': 'Texto del pie',
   'branding.field.hideSidebarTitle': 'Ocultar texto cuando haya logo lateral',

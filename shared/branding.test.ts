@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   DEFAULT_BRANDING,
   brandFontsHref,
+  brandSidebarLabel,
   buildGoogleFontsUrl,
+  localizeAiWord,
   deriveThemeVars,
   matchCuratedFont,
   normalizeBranding,
@@ -126,4 +128,22 @@ test('pickBrandLogo falls back cleanly across light/dark and slot variants', () 
   assert.equal(pickBrandLogo(b, 'hero', 'light'), 'data:image/png;base64,CCCC')
   assert.equal(pickBrandLogo(b, 'hero', 'dark'), 'data:image/png;base64,BBBB')
   assert.equal(pickBrandLogo(b, 'favicon', 'light'), 'data:image/png;base64,AAAA')
+})
+
+test('the AI word follows the user language; an empty sidebar label shows it next to a brand logo', () => {
+  assert.equal(localizeAiWord('IA', 'AI'), 'AI')
+  assert.equal(localizeAiWord('ai', 'IA'), 'IA')
+  assert.equal(localizeAiWord('Natura IA', 'AI'), 'Natura AI')
+  assert.equal(localizeAiWord('Fast Shop AI', 'IA'), 'Fast Shop IA')
+  assert.equal(localizeAiWord('Via Varejo', 'AI'), 'Via Varejo', 'only a whole trailing word')
+  assert.equal(localizeAiWord('Assistente Natura', 'AI'), 'Assistente Natura')
+  assert.equal(localizeAiWord('', 'AI'), '')
+
+  const b = normalizeBranding({ enabled: true, appName: 'Natura IA', sidebarTitle: '' })
+  assert.equal(brandSidebarLabel(b, true, 'AI'), 'AI', 'empty label + logo: the AI word')
+  assert.equal(brandSidebarLabel(b, true, 'IA'), 'IA')
+  assert.equal(brandSidebarLabel(b, false, 'AI'), 'Natura AI', 'empty label, no logo: the app name')
+  assert.equal(brandSidebarLabel({ ...b, sidebarTitle: 'IA' }, true, 'AI'), 'AI', 'a saved "IA" is translated too')
+  assert.equal(brandSidebarLabel({ ...b, sidebarTitle: 'Beleza' }, true, 'AI'), 'Beleza')
+  assert.equal(brandSidebarLabel({ ...b, enabled: false }, true, 'AI'), '')
 })

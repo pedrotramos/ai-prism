@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getJSON } from '../api.ts'
+import { useT } from './i18n.tsx'
 import {
   BRAND_MANAGED_CSS_VARS,
   DEFAULT_BRANDING,
   brandFontsHref,
   deriveThemeVars,
+  localizeAiWord,
   normalizeBranding,
   pickBrandLogo,
 } from '../../../shared/branding.ts'
@@ -40,7 +42,7 @@ function currentDomTheme(): 'light' | 'dark' {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'
 }
 
-function applyBrandingToDom(branding: UiBranding, mode: 'light' | 'dark'): void {
+function applyBrandingToDom(branding: UiBranding, mode: 'light' | 'dark', aiWord: string): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
 
@@ -74,7 +76,7 @@ function applyBrandingToDom(branding: UiBranding, mode: 'light' | 'dark'): void 
 
   // 3. Browser tab title
   document.title = branding.enabled
-    ? branding.browserTitle || branding.appName || DEFAULT_TITLE
+    ? localizeAiWord(branding.browserTitle || branding.appName, aiWord) || DEFAULT_TITLE
     : DEFAULT_TITLE
 
   // 4. Favicon
@@ -138,10 +140,13 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     return () => obs.disconnect()
   }, [])
 
+  // the "AI" word of the brand name follows the user's interface language (IA in pt/es, AI in en)
+  const aiWord = (useT() as (key: string) => string)('branding.aiWord')
+
   // Apply branding CSS vars, fonts, title, and favicon immediately
   useEffect(() => {
-    applyBrandingToDom(branding, resolvedTheme)
-  }, [branding, resolvedTheme])
+    applyBrandingToDom(branding, resolvedTheme, aiWord)
+  }, [branding, resolvedTheme, aiWord])
 
   const applySavedBranding = useCallback((raw: UiBranding) => {
     const next = normalizeBranding(raw)

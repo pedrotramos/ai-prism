@@ -26,6 +26,9 @@
   demais fontes curadas passam por um proxy same-origin (`GET /api/branding/fonts.css` e
   `/api/branding/fonts/...`, `server/brandingFonts.ts`) que só aceita famílias do catálogo e
   arquivos `.woff2` do `fonts.gstatic.com`, então a CSP de egress continua só com `'self'`.
+- O texto da barra lateral fica vazio por padrão: ao lado do logo da marca aparece a palavra
+  "IA" no idioma de cada usuário (IA em português e espanhol, AI em inglês). "IA"/"AI" digitado
+  pelo admin, ou no fim do nome do app ("Natura IA"), também segue o idioma de quem vê.
 - A cor da marca também assume `--action`/`--on-action` (botões primários, enviar, toasts) e as
   superfícies personalizadas incluem `--raised`, seguindo os tokens do redesign.
 - Rotas `GET /api/branding`, `PUT`/`DELETE /api/admin/branding`,

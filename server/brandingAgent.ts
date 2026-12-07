@@ -18,6 +18,7 @@ import {
   BRAND_LOGO_MAX_CHARS,
   CURATED_BRAND_FONTS,
   DEFAULT_BRANDING,
+  isAiWord,
   matchCuratedFont,
   normalizeBranding,
   normalizeHex,
@@ -875,6 +876,13 @@ function addMonochromeLogoVariants(candidates: LogoCandidate[]): LogoCandidate[]
 
 // ---- Deterministic synthesis & LLM prompt ----------------------------------
 
+/** The model's sidebar label, kept empty (the default) when it is only the AI word or repeats the app name. */
+function agentSidebarTitle(raw: unknown, appName: string): string {
+  const s = typeof raw === 'string' ? raw.trim().slice(0, 60) : ''
+  if (!s || isAiWord(s) || s.toLowerCase() === appName.trim().toLowerCase()) return ''
+  return s
+}
+
 function defaultAppName(siteName: string, language?: string): string {
   const clean = siteName.trim()
   if (!clean) return ''
@@ -928,7 +936,7 @@ function buildDeterministicBranding(
   const branding = normalizeBranding({
     enabled: true,
     appName,
-    sidebarTitle: appName,
+    sidebarTitle: '', // empty = the localized AI word next to the logo (or the app name without one)
     hideSidebarTitle: false,
     browserTitle: appName,
     welcomeTitle: '',
@@ -1038,7 +1046,7 @@ async function synthesizeWithLlm(
     'JSON schema:',
     '{',
     '  "appName": "Short brand assistant name, e.g. \'Fast Shop IA\', \'Natura IA\', \'Acme AI\'",',
-    '  "sidebarTitle": "Short label shown next to the sidebar logo (often same as appName or \'IA\')",',
+    '  "sidebarTitle": "Leave \"\" (the default: the UI shows the AI word, translated to each user\'s language, next to the logo). Only set it when the brand uses a specific short label other than the app name or just IA/AI",',
     '  "hideSidebarTitle": false,',
     '  "welcomeTitle": "Short inviting welcome headline OR empty string to keep the time-based greeting",',
     '  "welcomeTitleItalic": false,',
@@ -1143,7 +1151,7 @@ async function synthesizeWithLlm(
       ...base,
       enabled: true,
       appName: typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.appName,
-      sidebarTitle: typeof parsed.sidebarTitle === 'string' ? parsed.sidebarTitle : (typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.sidebarTitle),
+      sidebarTitle: agentSidebarTitle(parsed.sidebarTitle, typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.appName),
       hideSidebarTitle: typeof parsed.hideSidebarTitle === 'boolean' ? parsed.hideSidebarTitle : base.hideSidebarTitle,
       browserTitle: typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.browserTitle,
       welcomeTitle: typeof parsed.welcomeTitle === 'string' ? parsed.welcomeTitle : base.welcomeTitle,

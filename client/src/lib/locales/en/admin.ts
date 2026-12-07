@@ -534,6 +534,8 @@ export default {
   'branding.section.identity': 'Identity & copy',
   'branding.field.appName': 'App name',
   'branding.field.sidebarTitle': 'Sidebar label',
+  'branding.aiWord': 'AI',
+  'branding.field.sidebarTitleHint': 'Empty shows “{word}” next to the logo; “AI”/“IA” follows each user’s language.',
   'branding.field.browserTitle': 'Browser tab title',
   'branding.field.poweredBy': 'Footer text',
   'branding.field.hideSidebarTitle': 'Hide text when sidebar logo is set',
