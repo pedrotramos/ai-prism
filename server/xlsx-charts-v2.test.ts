@@ -88,6 +88,17 @@ test('an unknown or missing kind exports the table plus a note naming it, and no
   }
 })
 
+test('unknown kind with XML 1.0 noncharacters remains XML-safe and reopens', async () => {
+  const { buf, zip } = await render(book([chart(`radar\uFFFE\uFFFF`)]))
+  for (const path of Object.keys(zip.files).filter((file) => file.endsWith('.xml'))) {
+    const xml = await zip.file(path)!.async('string')
+    assert.equal(/[\uFFFE\uFFFF]/u.test(xml), false, `${path} contains an XML 1.0 forbidden character`)
+  }
+  assert.equal(chartParts(zip).length, 0)
+  const ws = (await reopen(buf)).getWorksheet('Vendas')!
+  assert.equal(ws.getCell(3, 2).value, 10)
+})
+
 // ---- v2: native charts ------------------------------------------------------------------------------------------------------------------
 test('a sorted bar with a highlight: native chart, plotted from the hidden _prism_charts range, the highlighted point set apart', async () => {
   const { buf, zip } = await render(book([chart('bar', { format: { title: 'Norte lidera', sort: { by: 'value', order: 'desc' }, highlight: { points: [{ label: 'Norte' }] }, labels: { show: 'max' }, numbers: { style: 'number', decimals: 0 } } })]))
