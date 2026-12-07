@@ -854,7 +854,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
     // Nothing has arrived yet: the run may already exist on the server. Keep the stream attached (Stop stays on screen) and look for the run:
     // the `run` frame sends the cancel itself the moment it arrives, and the lookup does the same when the chat reports a running run. Only the
-    // server's own word that there is NO run (404, or the chat has no running turn for a while) lets go of the connection; a lookup that keeps
+    // server's own word that there is NO run (204, the chat is accessible and has no running turn, for a while) lets go; a 404 (no access) ends the lookup but keeps the stream of the connection; a lookup that keeps
     // failing never does, because an accepted run that nobody watches keeps spending.
     if (stopPendingRef.current) return // already looking
     stopPendingRef.current = true
@@ -862,7 +862,6 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
     void (async () => {
       let confirmedNone = 0
-      let noAccessShown = false
       while (live()) {
         // A NEW chat has no id yet. The server announces the run (`run` frame, which sends the cancel from onFrame) BEFORE `meta` (the chat id), so
         // nothing here may let go of the stream: wait for either frame, and read the id fresh every round (`meta` sets it). The stream ending with
@@ -873,15 +872,12 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
             const found = await lookupActiveTurn(id)
             if (!live()) return
             if (found === 'no_access') {
-              // 404: the chat is gone or no longer accessible to us. That says nothing about the accepted run (it may still be live), so it never
-              // counts toward the cutoff: tell the user once, and keep the stream and the lookup going like for any unavailable answer.
-              confirmedNone = 0
-              if (!noAccessShown) {
-                noAccessShown = true
-                pushToast(t('turn.stopNoAccess'))
-              }
-              await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
-              continue
+              // 404: the chat is gone or no longer accessible to us. That says nothing about the accepted run (it may still be live), so it is never
+              // evidence of "no run": no cutoff, no hardStop, no cancel. Tell the user once and END the chase (no endless polling for a chat we
+              // cannot read). The stream stays attached and the run state unknown; stopPending stays set so a `run` frame arriving later still
+              // delivers the user's Stop, and the stream's own end (finishTurn) clears it.
+              pushToast(t('turn.stopNoAccess'))
+              return
             }
             const active = found === 'none' ? null : found
             if (active?.status === 'running') {
