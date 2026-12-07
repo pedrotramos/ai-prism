@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { buildDeckTokenStyle } from './HtmlSlideFrame.tsx'
-import { buildDeckAssetMap, resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from '../../lib/deckAssets.ts'
+import { buildDeckAssetMap, resolveDeckAssets } from '../../lib/deckAssets.ts'
+import { buildSlideDocument } from '../../../../shared/slideDocument.ts'
 import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 
 // Editable variant of HtmlSlideFrame (manual HTML editing, Claude Design "Pro"
@@ -688,20 +689,9 @@ const RUNTIME = `
   send({ kind:'ready' });
 })();
 <\/script>`
-
-function buildEditableSrcDoc(sectionHtml: string, tokenStyle: string) {
-  return `<!doctype html><html><head><meta charset="utf-8">
-<style data-ds-tokens>${tokenStyle}</style>
-<style>
-  html,body{margin:0;padding:0;width:${STAGE_W}px;height:${STAGE_H}px;overflow:hidden;
-    background:var(--background,#fff);font-family:var(--font-body,var(--font-sans,system-ui));cursor:default;}
-  section.slide,section{box-sizing:border-box;width:${STAGE_W}px;height:${STAGE_H}px;position:relative;overflow:hidden;}
-  [contenteditable]{outline:none;cursor:text;}
-  ${DECK_ASSET_FALLBACK_CSS}
-</style>
-</head><body>${sectionHtml || ''}${RUNTIME}</body></html>`
 /* data:end */
-}
+
+
 
 // Changing `srcdoc` on a live iframe is a navigation of that frame: it adds a
 // session-history entry, so the browser/phone Back first walks the hidden frame
@@ -776,7 +766,7 @@ const HtmlSlideEditor = forwardRef<HtmlSlideEditorHandle, HtmlSlideEditorProps>(
   // chart figures are drawn for WYSIWYG (the template's theme); serialize() takes the drawing out again so the stored slide keeps only the attribute
   const charted = useResolvedDeckCharts(srcHtml, template)
   const srcDoc = useMemo(
-    () => buildEditableSrcDoc(resolveDeckAssets(charted, assetMap, { keepMarker: true }), tokenStyle),
+    () => buildSlideDocument(resolveDeckAssets(charted, assetMap, { keepMarker: true }), tokenStyle, { version: 1, mode: 'edit', bodyEnd: RUNTIME }),
     [charted, assetMap, tokenStyle]
   )
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps

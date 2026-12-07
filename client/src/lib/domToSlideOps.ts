@@ -9,7 +9,8 @@
 // Coordinates are in px on the fixed 1280×720 stage; the server scales to the
 // 10×5.625in canvas. Everything stays editable in PowerPoint.
 
-import { resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from './deckAssets.ts'
+import { resolveDeckAssets } from './deckAssets.ts'
+import { buildSlideDocument } from '../../../shared/slideDocument.ts'
 
 const STAGE_W = 1280
 const STAGE_H = 720
@@ -444,18 +445,6 @@ export function extractDeckOps(frames: Iterable<HTMLIFrameElement>): SlideOps[] 
   return slides
 }
 
-// Build the same srcDoc HtmlSlideFrame uses (tokens injected), so an off-screen
-// export frame renders IDENTICALLY to what the Studio shows. Duplicated minimal
-// wrapper here to avoid a circular import with the React component.
-function exportSrcDoc(sectionHtml: string | null | undefined, tokenStyle: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8">
-<style data-ds-tokens>${tokenStyle}</style>
-<style>html,body{margin:0;padding:0;width:${STAGE_W}px;height:${STAGE_H}px;overflow:hidden;background:var(--background,#fff);font-family:var(--font-body,var(--font-sans,system-ui));}
-section.slide,section{box-sizing:border-box;width:${STAGE_W}px;height:${STAGE_H}px;position:relative;overflow:hidden;}
-${DECK_ASSET_FALLBACK_CSS}</style>
-</head><body>${sectionHtml || ''}</body></html>`
-}
-
 // Renders each slide full-size (1280×720) in a hidden iframe, waits for load +
 // webfonts, and extracts native paint-ops. Returns [{w,h,ops}] for the server.
 // `tokenStyleBuilder` builds the DS token CSS (buildDeckTokenStyle from
@@ -481,7 +470,7 @@ export async function extractOpsFromSlides(
     try {
       await new Promise((resolve) => {
         frame.onload = resolve
-        frame.srcdoc = exportSrcDoc(resolved, tokenStyle)
+        frame.srcdoc = buildSlideDocument(resolved, tokenStyle, { version: 1, mode: 'export' })
       })
       const doc = frame.contentDocument!
       const win = frame.contentWindow as Win
