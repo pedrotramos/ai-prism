@@ -228,7 +228,10 @@
     "table.exportError": "Não foi possível exportar a tabela.",
     "table.exportXlsx": "Excel (.xlsx)",
     "table.exportXlsxTitle": "Exportar Excel (.xlsx)",
-    "table.moreRows": "+ {count} linhas"
+    "table.moreRows": "+ {count} linhas",
+    "turn.interrupted": "Esta resposta foi interrompida: o servidor parou antes de terminar. O que já foi escrito foi mantido.",
+    "turn.stopNoAccess": "Você não tem mais acesso a este chat, então o Parar não consegue confirmar a execução. Ela ainda pode estar rodando no servidor.",
+    "turn.unreachable": "A conexão com esta resposta foi perdida. Ela continua rodando no servidor: recarregue a página para vê-la."
   },
   "en": {
     "chart.category": "Category",
@@ -459,7 +462,10 @@
     "table.exportError": "Could not export the table.",
     "table.exportXlsx": "Excel (.xlsx)",
     "table.exportXlsxTitle": "Export Excel (.xlsx)",
-    "table.moreRows": "+ {count} rows"
+    "table.moreRows": "+ {count} rows",
+    "turn.interrupted": "This answer was interrupted: the server stopped before it finished. What was written is kept.",
+    "turn.stopNoAccess": "You no longer have access to this chat, so Stop can't confirm the run. It may still be running on the server.",
+    "turn.unreachable": "Lost the connection to this answer. It keeps running on the server: reload the page to see it."
   },
   "es": {
     "chart.category": "Categoría",
@@ -690,6 +696,9 @@
     "table.exportError": "No se pudo exportar la tabla.",
     "table.exportXlsx": "Excel (.xlsx)",
     "table.exportXlsxTitle": "Exportar Excel (.xlsx)",
-    "table.moreRows": "+ {count} filas"
+    "table.moreRows": "+ {count} filas",
+    "turn.interrupted": "Esta respuesta se interrumpió: el servidor se detuvo antes de terminar. Lo que ya se escribió se conserva.",
+    "turn.stopNoAccess": "Ya no tienes acceso a este chat, así que Detener no puede confirmar la ejecución. Puede que siga ejecutándose en el servidor.",
+    "turn.unreachable": "Se perdió la conexión con esta respuesta. Sigue ejecutándose en el servidor: recarga la página para verla."
   }
 }
