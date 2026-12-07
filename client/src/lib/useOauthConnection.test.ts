@@ -35,6 +35,8 @@ test('budget notice: hidden while the admin has not configured the connection; s
 
 test('schedules entry: enabled only when offline schedules are available; otherwise disabled with the tooltip key (D63)', () => {
   assert.deepEqual(scheduleEntryState(null), { disabled: false, tooltipKey: null })
+  // Before capability state arrives, schedules still fail closed until the admin's configuration is known.
+  assert.deepEqual(scheduleEntryState(undefined), { disabled: true, tooltipKey: 'oauthConnection.schedules.disabled' })
   const off = (r: FeatureReason, ok = false) => ({ ...view(), features: { offline_schedules: { available: ok, reason: r }, budget_usage: { available: false, reason: 'unsupported' as const } } })
   assert.deepEqual(scheduleEntryState(off('ok', true)), { disabled: false, tooltipKey: null })
   for (const r of ['unsupported', 'disabled', 'feature_off', 'not_configured', 'unreachable', 'not_consented', 'refused'] as FeatureReason[]) assert.deepEqual(scheduleEntryState(off(r)), { disabled: true, tooltipKey: 'oauthConnection.schedules.disabled' }, r)

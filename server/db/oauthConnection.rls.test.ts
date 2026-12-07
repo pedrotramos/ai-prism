@@ -147,6 +147,8 @@ test('AC4 health: oauth_connection_report() sets only last_ok_at / last_error_at
   assert.equal(h.lastErrorCode, 'timeout', 'a success does not erase the last error: the window compares the two times')
   // a code that is not a fixed code is refused (it could carry text)
   await assert.rejects(asApp(d, user, (c) => reportOauthHealth(c, false, 'Bearer abc.def')), /invalid|check|violates/i)
+  // A syntactically safe code that is not in the published fixed-code set must also be rejected.
+  await assert.rejects(asApp(d, user, (c) => reportOauthHealth(c, false, 'forged_health_status')), /invalid|check|violates/i)
   // the table itself is read-only for the app role: no direct write, update or delete, admin or not
   for (const who of [user, { email: 'ana@test.invalid', admin: true }]) {
     for (const sql of [
