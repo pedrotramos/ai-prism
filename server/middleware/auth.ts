@@ -6,6 +6,11 @@ import { touchMaintenance } from '../maintenance.ts'
 
 // ---- auth (on-behalf-of the signed-in Databricks user) ----
 // identity rules (Apps runtime vs local dev) live in requestIdentity.js
+/** The client's keep-alive ping (client/src/lib/keepAlive.ts): it keeps the database awake for someone who is there, so it never starts maintenance (D52). */
+export function isKeepaliveRequest(req: { method?: string; path?: string }): boolean {
+  return req.method === 'GET' && (req.path === '/api/keepalive' || req.path === '/api/keepalive/')
+}
+
 export function auth(req: Request, res: Response, next: NextFunction): unknown {
   const { email, token } = requestIdentity(req)
   if (!token) {
