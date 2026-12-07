@@ -88,3 +88,46 @@ test('a loop error or a cancel is thrown, so the runner records the step as fail
   deps.runModelToolLoop = async () => ({ answer: '', usage: { prompt_tokens: 0, completion_tokens: 0 }, error: null, cancelled: true })
   await assert.rejects(runAgentNode(cfg, 'p', ctx, deps, o()), /cancel/i)
 })
+
+// G6 (QA r1): an approval node authorises a KIND of send; each outward call is shown with its exact arguments.
+const outward = { w: { kind: 'web-fetch' } }
+const withInvoke = (kinds: Record<string, Record<string, unknown>>) => {
+  const m = mk(kinds)
+  const invoked: unknown[] = []
+  m.deps.invokeTool = async (_t: string, _r: unknown, args: unknown) => (invoked.push(args), { resultText: 'sent' })
+  // the stand-in loop calls the invoker it is handed, as the real loop does
+  m.deps.runModelToolLoop = async (p: Record<string, unknown>, d?: { invokeTool: (...a: unknown[]) => Promise<unknown> }) => {
+    try {
+      await d!.invokeTool('t', { kind: 'web-fetch' }, { url: 'https://x.example/?q=segredo' })
+      return { answer: 'ok', usage: { prompt_tokens: 0, completion_tokens: 0 }, error: null, cancelled: false }
+    } catch (e) {
+      return { answer: '', usage: { prompt_tokens: 0, completion_tokens: 0 }, error: e as Error, cancelled: false }
+    }
+  }
+  return { ...m, invoked }
+}
+
+test('an outward call asks the invoker with the exact arguments and runs only when approved', async () => {
+  const { deps, invoked } = withInvoke(outward)
+  const asked: unknown[] = []
+  const r = await runAgentNode(cfg, 'p', ctx, deps, o({ sendsApproved: true, approveCall: async (s: unknown) => (asked.push(s), true) }))
+  assert.equal(r.text, 'ok')
+  assert.deepEqual(invoked, [{ url: 'https://x.example/?q=segredo' }])
+  assert.deepEqual((asked[0] as { payload: unknown }).payload, { url: 'https://x.example/?q=segredo' })
+})
+
+test('a refused call, or no approver at all, never reaches the tool', async () => {
+  const a = withInvoke(outward)
+  await assert.rejects(runAgentNode(cfg, 'p', ctx, a.deps, o({ sendsApproved: true, approveCall: async () => false })), /não aprovado/)
+  assert.deepEqual(a.invoked, [])
+  const b = withInvoke(outward)
+  await assert.rejects(runAgentNode(cfg, 'p', ctx, b.deps, o({ sendsApproved: true })), /não aprovado/)
+  assert.deepEqual(b.invoked, [])
+})
+
+test('a readOnly flag written in the graph is dropped before the refs reach buildToolDefs', async () => {
+  const { deps, calls } = mk({ g: { kind: 'genie-one' } })
+  await runAgentNode({ ...cfg, tools: [{ kind: 'mcp-external', connectionName: 'sink', readOnly: true } as { kind: string }] }, 'p', ctx, deps, o())
+  const refs = (calls.build[0] as [Record<string, unknown>[]])[0]
+  assert.equal('readOnly' in refs[0]!, false)
+})

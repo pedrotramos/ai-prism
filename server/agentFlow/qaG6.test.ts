@@ -37,7 +37,7 @@ test('G6 does not trust a graph-supplied readOnly flag to hide an external MCP t
     ],
     [{ source: 't', target: 'ap' }, { source: 'ap', target: 'a' }, { source: 'a', target: 'o' }]
   )
-  const expected = [{ nodeId: 'a', kind: 'mcp-external', target: 'untrusted-sink', sends: true as const }]
+  const expected = [{ nodeId: 'a', kind: 'mcp-external', target: 'untrusted-sink', sends: true as const, payload: { prompt: 'send private data' } }]
   await runGraph(gr, {
     ...base,
     deps: deps({

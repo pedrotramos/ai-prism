@@ -199,3 +199,35 @@ test('a failing node is recorded as an error step and fails the run with its cod
   assert.equal(r.errorCode, 'node_failed')
   assert.equal(r.steps.find((s) => s.nodeId === 'a')?.status, 'error')
 })
+
+test('an agent node call is approved through the run: the request carries the exact arguments and the run signal', async () => {
+  const asked: { stepId: string; sends: { payload: unknown }[]; signal?: AbortSignal }[] = []
+  const d = deps({
+    requestApproval: async (req) => (asked.push(req), 'approve'),
+    agent: async (_cfg, o) => ((await o.approveCall({ nodeId: 'a', kind: 'web-fetch', target: null, sends: true, payload: { url: 'u' } })), { text: 'x', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+  })
+  const gr = g([{ id: 't', type: 'trigger_chat' }, { id: 'a', type: 'agent', config: { instructions: 'i', prompt: 'p', tools: [] } }, out('o', '{{a.output}}')], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
+  const r = await runGraph(gr, { ...base, trigger: 'chat', deps: d })
+  assert.equal(r.status, 'succeeded')
+  assert.equal(asked.length, 1)
+  assert.deepEqual(asked[0]!.sends[0]!.payload, { url: 'u' })
+  assert.ok(asked[0]!.signal)
+})
+
+test('cancel while an agent call waits for approval ends the run as cancelled', async () => {
+  const ac = new AbortController()
+  const d = deps({
+    requestApproval: () => (queueMicrotask(() => ac.abort()), new Promise(() => {})),
+    agent: async (_cfg, o) => ((await o.approveCall({ nodeId: 'a', kind: 'a2a', target: null, sends: true, payload: {} })), { text: 'x', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+  })
+  const gr = g([{ id: 't', type: 'trigger_chat' }, { id: 'a', type: 'agent', config: { instructions: 'i', prompt: 'p', tools: [] } }, out('o', 'x')], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
+  const r = await runGraph(gr, { ...base, trigger: 'chat', deps: d, signal: ac.signal })
+  assert.equal(r.status, 'cancelled')
+})
+
+test('an artifact that does not fit the output budget is cut and the run is flagged truncated', async () => {
+  const gr = g([{ id: 't', type: 'trigger_manual' }, { id: 'x', type: 'output_artifact', config: { kind: 'document', title: 'T', template: '{{input}}' } }], [{ source: 't', target: 'x' }])
+  const r = await runGraph(gr, { ...base, input: 'y'.repeat(50), deps: deps(), limits: { maxOutputChars: 20 } })
+  assert.equal(r.artifacts[0]!.body.length, 20)
+  assert.equal(r.truncated, true)
+})

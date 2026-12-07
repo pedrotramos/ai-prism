@@ -9,9 +9,9 @@
 // The loop writes to a response that never ends and a `send` that drops events: a run reports through the runner's own
 // events, not the chat stream.
 import { isOutwardSend } from '../../shared/agentGraph.ts'
-import type { RunCtx, RunDeps } from './runner.ts'
+import type { ApprovalSend, RunCtx, RunDeps } from './runner.ts'
 import { runModelToolLoop as realLoop } from '../modelToolLoop.ts'
-import { buildToolDefs as realBuildToolDefs } from '../tools.ts'
+import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../tools.ts'
 import { getToolPolicy } from '../db.ts'
 import { getHiddenMcpNames, getMcpCatalog } from '../externalMcp.ts'
 
@@ -20,6 +20,8 @@ type Loose = any
 
 export interface AgentNodeDeps {
   buildToolDefs: (refs: { kind: string }[], token: string, email: string, opts?: Loose) => Promise<{ tools: Loose[]; resolvers: Map<string, Loose> }>
+  /** the tool invoker the loop runs; a test swaps it */
+  invokeTool?: (...args: Loose[]) => Promise<Loose>
   runModelToolLoop: (params: Loose, deps?: Loose) => Promise<{ answer: string; usage: { prompt_tokens: number; completion_tokens: number }; error: Error | null; cancelled: boolean }>
 }
 export interface AgentNodeConfig {
@@ -31,6 +33,9 @@ export interface AgentNodeOpts {
   signal: AbortSignal
   sendsApproved: boolean
   model: string
+  nodeId?: string
+  /** asked before each outward tool call with the exact arguments; absent or false means the call is not made */
+  approveCall?: (send: ApprovalSend) => Promise<boolean>
 }
 
 const SYSTEM: Record<RunCtx['lang'], string> = {
@@ -63,14 +68,29 @@ export async function runAgentNode(
   deps: AgentNodeDeps,
   o: AgentNodeOpts
 ): Promise<{ text: string; usage: { prompt_tokens: number; completion_tokens: number } }> {
-  const refs = (cfg.tools ?? []).filter((t) => t.kind !== 'agent')
+  // a graph never classifies its own tools: `readOnly` is dropped here, the server's resolver decides
+  const refs = (cfg.tools ?? []).filter((t) => t.kind !== 'agent').map(({ readOnly: _ignored, ...ref }: Loose) => ref as { kind: string })
   const built = refs.length ? await deps.buildToolDefs(refs, ctx.token, ctx.email, { includePython: false }) : { tools: [], resolvers: new Map<string, Loose>() }
   const { toolDefs, toolResolvers } = allowed(built, o.sendsApproved)
   const system = [cfg.instructions?.trim(), SYSTEM[ctx.lang] ?? SYSTEM.pt].filter(Boolean).join('\n\n')
-  return runLoop(system, prompt, toolDefs, toolResolvers, cfg.temperature, ctx, deps, o)
+  return runLoop(o.nodeId ?? 'agent', system, prompt, toolDefs, toolResolvers, cfg.temperature, ctx, deps, o)
 }
 
-async function runLoop(system: string, prompt: string, toolDefs: Loose, toolResolvers: Loose, temperature: number | undefined, ctx: RunCtx, deps: AgentNodeDeps, o: AgentNodeOpts) {
+// Every call of an outward tool is shown to the invoker with its exact arguments and made only if approved: the
+// approval node authorises a kind of send, never the model-written payload (design §6.6, G6).
+function guardedInvoke(deps: AgentNodeDeps, o: AgentNodeOpts, nodeId: string) {
+  const invoke = deps.invokeTool ?? realInvokeTool
+  return async (token: string, resolver: Loose, args: Loose, ...rest: Loose[]) => {
+    if (isOutwardSend(resolver ?? {})) {
+      const target = resolver?.ref?.connectionName ?? resolver?.label ?? null
+      const ok = o.approveCall ? await o.approveCall({ nodeId, kind: String(resolver.kind), target, sends: true, payload: args }) : false
+      if (!ok) throw new Error('Envio não aprovado pelo usuário.')
+    }
+    return invoke(token, resolver, args, ...rest)
+  }
+}
+
+async function runLoop(nodeId: string, system: string, prompt: string, toolDefs: Loose, toolResolvers: Loose, temperature: number | undefined, ctx: RunCtx, deps: AgentNodeDeps, o: AgentNodeOpts) {
   const out = await deps.runModelToolLoop({
     req: { token: ctx.token, email: ctx.email },
     res: { writableEnded: false },
@@ -91,7 +111,7 @@ async function runLoop(system: string, prompt: string, toolDefs: Loose, toolReso
     lang: ctx.lang,
     signal: o.signal,
     sourceRegistry: null,
-  })
+  }, { invokeTool: guardedInvoke(deps, o, nodeId) })
   if (out.error) throw out.error
   if (out.cancelled) throw new Error('cancelled')
   return { text: plain(out.answer), usage: out.usage }
@@ -112,7 +132,7 @@ export const defaultAgentNodeDeps: AgentNodeDeps = {
 /** The `llm` and `agent` deps of runGraph, over the chat loop. `defaultModel` is the invoker's model for nodes without one. */
 export function makeModelDeps(defaultModel: string, deps: AgentNodeDeps = defaultAgentNodeDeps): Pick<RunDeps, 'llm' | 'agent'> {
   return {
-    llm: (cfg, o) => runLoop(cfg.system ?? '', cfg.prompt, null, null, cfg.temperature, o.ctx, deps, { signal: o.signal, sendsApproved: false, model: cfg.model ?? defaultModel }),
-    agent: (cfg, o) => runAgentNode({ instructions: cfg.instructions, tools: cfg.tools, temperature: cfg.temperature }, cfg.prompt, o.ctx, deps, { signal: o.signal, sendsApproved: o.sendsApproved, model: cfg.model ?? defaultModel }),
+    llm: (cfg, o) => runLoop('llm', cfg.system ?? '', cfg.prompt, null, null, cfg.temperature, o.ctx, deps, { signal: o.signal, sendsApproved: false, model: cfg.model ?? defaultModel }),
+    agent: (cfg, o) => runAgentNode({ instructions: cfg.instructions, tools: cfg.tools, temperature: cfg.temperature }, cfg.prompt, o.ctx, deps, { signal: o.signal, sendsApproved: o.sendsApproved, approveCall: o.approveCall, nodeId: o.nodeId, model: cfg.model ?? defaultModel }),
   }
 }

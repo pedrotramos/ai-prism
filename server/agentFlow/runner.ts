@@ -19,24 +19,28 @@ export interface RunCtx {
   token: string
   lang: 'pt' | 'en' | 'es'
 }
+/** What can leave, as the approver sees it. `payload` is the exact data: the rendered prompt at an approval node, the exact tool arguments at a call. */
+export type ApprovalSend = ReturnType<typeof outwardSends>[number] & { payload: unknown }
 export interface ApprovalRequest {
   stepId: string
   message?: string
-  sends: ReturnType<typeof outwardSends>
+  sends: ApprovalSend[]
+  /** aborted when the run is cancelled or times out: a resolver should stop waiting */
+  signal?: AbortSignal
 }
 export interface RunDeps {
   now: () => number
   llm: (cfg: { prompt: string; system?: string; model?: string; temperature?: number }, o: { signal: AbortSignal; ctx: RunCtx }) => Promise<{ text: string; usage: Usage }>
   agent: (
     cfg: { instructions: string; prompt: string; model?: string; temperature?: number; tools: { kind: string }[] },
-    o: { signal: AbortSignal; ctx: RunCtx; sendsApproved: boolean }
+    o: { signal: AbortSignal; ctx: RunCtx; sendsApproved: boolean; nodeId: string; approveCall: (send: ApprovalSend) => Promise<boolean> }
   ) => Promise<{ text: string; usage: Usage }>
   requestApproval: (req: ApprovalRequest) => Promise<'approve' | 'reject'>
 }
 export type RunEvent =
   | { type: 'step.start'; nodeId: string }
   | { type: 'step.end'; nodeId: string; ms: number; status: StepStatus }
-  | { type: 'awaiting_approval'; stepId: string; sends: ApprovalRequest['sends'] }
+  | { type: 'awaiting_approval'; stepId: string; sends: ApprovalSend[] }
 export type StepStatus = 'ok' | 'skipped' | 'error' | 'rejected'
 export interface RunStep {
   nodeId: string
@@ -98,6 +102,7 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
   const approved = new Set<string>() // nodes with an approved approval node upstream (or themselves)
   const started = new Set<string>()
   const replies: string[] = []
+  let artifactChars = 0
 
   const render = (tpl: string) =>
     tpl.replace(REF, (_m, isInput: string | undefined, id: string | undefined) => (isInput ? opts.input : outputs.get(id!) ?? ''))
@@ -123,6 +128,29 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
   const liveEdges = (id: string) =>
     incoming.get(id)!.filter((e) => state.get(e.source) === 'ok' && (byId.get(e.source)!.type !== 'if' || live.get(e.source) === e.sourceHandle))
 
+  // like render, but a reference to a node that has not run yet stays visible instead of vanishing
+  const renderKnown = (tpl: string) =>
+    tpl.replace(REF, (m, isInput: string | undefined, id: string | undefined) => (isInput ? opts.input : outputs.has(id!) ? outputs.get(id!)! : m))
+
+  let callSeq = 0
+  // a human wait is neither a node overrun nor spent from the run budget; cancelling the run settles it
+  async function askApproval(stepId: string, message: string | undefined, sends: ApprovalSend[], signal: AbortSignal): Promise<'approve' | 'reject'> {
+    opts.onEvent?.({ type: 'awaiting_approval', stepId, sends })
+    const paused = deps.now()
+    let onAbort: (() => void) | undefined
+    const aborted = new Promise<never>((_res, rej) => {
+      onAbort = () => rej(new Error('aborted'))
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      return await Promise.race([deps.requestApproval({ stepId, ...(message ? { message } : {}), sends, signal }), aborted])
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort)
+      pausedMs += deps.now() - paused
+    }
+  }
+
   async function execute(node: GraphNode, signal: AbortSignal): Promise<{ text: string; usage?: Usage }> {
     const c = node.config as Record<string, any>
     const lives = liveEdges(node.id)
@@ -137,7 +165,7 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
       case 'agent': {
         const r = await deps.agent(
           { instructions: render(c.instructions ?? ''), prompt: render(c.prompt), ...(c.model ? { model: c.model } : {}), ...(c.temperature !== undefined ? { temperature: c.temperature } : {}), tools: c.tools ?? [] },
-          { signal, ctx, sendsApproved: approved.has(node.id) }
+          { signal, ctx, sendsApproved: approved.has(node.id), nodeId: node.id, approveCall: async (send) => (await askApproval(`${node.id}:call:${++callSeq}`, undefined, [send], signal)) === 'approve' }
         )
         return { text: r.text, usage: r.usage }
       }
@@ -154,12 +182,12 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
         return { text: c.mode === 'first' ? (parts[0] ?? '') : parts.join('\n\n') }
       }
       case 'approval': {
-        const sends = outwardSends({ nodes }).filter((s) => reaches(node.id, s.nodeId))
-        const stepId = node.id
-        opts.onEvent?.({ type: 'awaiting_approval', stepId, sends })
-        const paused = deps.now()
-        const decision = await deps.requestApproval({ stepId, ...(c.message ? { message: c.message } : {}), sends })
-        pausedMs += deps.now() - paused
+        // the payload of an agent node's send is its rendered prompt as known now; the exact tool arguments are
+        // approved again, call by call, when the model produces them (askApproval via approveCall)
+        const sends = outwardSends({ nodes })
+          .filter((s) => reaches(node.id, s.nodeId))
+          .map((s) => ({ ...s, payload: { prompt: renderKnown(String((byId.get(s.nodeId)!.config as Record<string, unknown>).prompt ?? '')) } }))
+        const decision = await askApproval(node.id, c.message, sends, signal)
         if (decision !== 'approve') throw new NodeError('rejected')
         approved.add(node.id)
         return { text: opts.input }
@@ -170,7 +198,12 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
         return { text }
       }
       case 'output_artifact': {
-        const body = render(c.template)
+        // artifact bodies spend the same output budget as the reply
+        const room = Math.max(0, limits.maxOutputChars - artifactChars)
+        const full = render(c.template)
+        const body = cap(full, room)
+        if (body.length < full.length) result.truncated = true
+        artifactChars += body.length
         result.artifacts.push({ kind: c.kind, title: render(c.title), body })
         return { text: body }
       }
@@ -285,9 +318,9 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     runAbort.abort()
     const s = stop as { status: RunStatus; code?: string; message?: string } | null
     if (early) return early
-    if (s) return { ...result, status: s.status, ...(s.code ? { errorCode: s.code } : {}), ...(s.message ? { errorMessage: s.message.slice(0, 300) } : {}), output: cap(replies.join('\n\n'), limits.maxOutputChars) }
+    if (s) return { ...result, status: s.status, ...(s.code ? { errorCode: s.code } : {}), ...(s.message ? { errorMessage: s.message.slice(0, 300) } : {}), output: cap(replies.join('\n\n'), Math.max(0, limits.maxOutputChars - artifactChars)) }
     const joined = replies.join('\n\n')
-    const output = cap(joined, limits.maxOutputChars)
+    const output = cap(joined, Math.max(0, limits.maxOutputChars - artifactChars))
     if (output.length < joined.length) result.truncated = true
     return { ...result, output }
   }

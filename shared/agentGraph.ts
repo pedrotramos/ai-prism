@@ -136,10 +136,19 @@ const NODE_ID = /^[A-Za-z0-9_-]{1,40}$/
 
 // What leaves the workspace or reaches a recipient other than the invoker. `readOnly` is the MCP tool's readOnlyHint:
 // absent means unknown, which counts as outward (fail closed).
-const OUTWARD_KINDS = new Set(['web-fetch', 'a2a', 'agent', 'mcp-external'])
+const OUTWARD_KINDS = new Set(['web-search', 'web-fetch', 'a2a', 'agent', 'mcp-external'])
+/**
+ * Classifies a tool RESOLVER built by the server (buildToolDefs). `readOnly` is honoured only here, where the server set it.
+ * A tool ref written in a graph is never trusted: see isOutwardRef.
+ */
 export function isOutwardSend(ref: { kind?: unknown; readOnly?: unknown }): boolean {
   if (typeof ref?.kind !== 'string' || !OUTWARD_KINDS.has(ref.kind)) return false
   return !(ref.kind === 'mcp-external' && ref.readOnly === true)
+}
+
+/** Classifies a tool REF as authored in a graph: a graph-supplied `readOnly` is ignored, so it cannot hide a destination. */
+export function isOutwardRef(ref: { kind?: unknown }): boolean {
+  return typeof ref?.kind === 'string' && OUTWARD_KINDS.has(ref.kind)
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -217,7 +226,7 @@ export function outwardSends(graph: { nodes: { id: string; type: string; config?
     if (n.type !== 'agent') continue
     const tools = ((n.config ?? {}) as { tools?: { kind?: string; connectionName?: unknown; key?: unknown; readOnly?: unknown }[] }).tools ?? []
     for (const t of tools) {
-      if (!isOutwardSend(t)) continue
+      if (!isOutwardRef(t)) continue
       const target = typeof t.connectionName === 'string' ? t.connectionName : typeof t.key === 'string' ? t.key : null
       res.push({ nodeId: n.id, kind: t.kind as string, target, sends: true })
     }
