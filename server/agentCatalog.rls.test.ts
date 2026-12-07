@@ -235,6 +235,7 @@ test('AC agent_contexts: only the owner of the chat session reads or writes its 
 
 test('AC tokens: only ciphertext reaches the column (a read of the raw bytes holds no plaintext), bound to its row; owner-only; a missing or wrong key never stores or reveals a token', { skip: SKIP }, async () => {
   const d = await deployment()
+  delete process.env.A2A_TOKEN_ENC_KEY // the missing-key case below must not depend on the machine
   const access = tok('access')
   const refresh = tok('refresh')
   const expiresAt = Date.now() + 3600_000
@@ -265,7 +266,7 @@ test('AC tokens: only ciphertext reaches the column (a read of the raw bytes hol
   await assert.rejects(asApp(d, ANA, (c) => cat.saveOAuthToken(c, ANA.email, 'idp-x', { accessToken: 'nao-grava' }, Buffer.alloc(16))), /key/i)
   assert.equal((await admin(`SELECT count(*)::int AS n FROM ai_prism.user_oauth_tokens WHERE enc_access = convert_to('nao-grava', 'UTF8')`, d.db)).rows[0].n, 0)
   // a plaintext value written by raw SQL is refused by the column's CHECK: only the versioned envelope fits
-  await denied(asApp(d, ANA, (c) => c.query(`INSERT INTO user_oauth_tokens (user_email, provider_id, enc_access, subject_hash) VALUES ($1, 'idp-plain', convert_to($2, 'UTF8'), 'h')`, [ANA.email, tok('plain')])))
+  await denied(asApp(d, ANA, (c) => c.query(`INSERT INTO user_oauth_tokens (user_email, provider_id, enc_access, subject_hash) VALUES ($1, 'idp-plain', convert_to($2, 'UTF8'), repeat('a', 64))`, [ANA.email, tok('plain') + '_'.repeat(40)])))
   // the ciphertext is bound to its row: copying it to another provider (or user) fails to decrypt
   await admin(`INSERT INTO ai_prism.user_oauth_tokens (user_email, provider_id, enc_access, subject_hash) SELECT user_email, 'idp-moved', enc_access, subject_hash FROM ai_prism.user_oauth_tokens`, d.db)
   await assert.rejects(asApp(d, ANA, (c) => cat.getOAuthToken(c, ANA.email, 'idp-moved', KEY)), /decrypt/i)
@@ -274,7 +275,7 @@ test('AC tokens: only ciphertext reaches the column (a read of the raw bytes hol
   assert.equal(await asApp(d, BOB, (c) => cat.getOAuthToken(c, ANA.email, 'idp-x', KEY)), null)
   assert.deepEqual(await asApp(d, BOB, (c) => cat.listOAuthConnections(c, ANA.email)), [])
   assert.equal((await asApp(d, BOB, (c) => c.query(`SELECT 1 FROM user_oauth_tokens`))).rowCount, 0)
-  await denied(asApp(d, BOB, (c) => c.query(`INSERT INTO user_oauth_tokens (user_email, provider_id, enc_access, subject_hash) VALUES ($1, 'idp-y', '\x01'::bytea || decode(repeat('00', 40), 'hex'), 'h')`, [ANA.email])))
+  await denied(asApp(d, BOB, (c) => c.query(`INSERT INTO user_oauth_tokens (user_email, provider_id, enc_access, subject_hash) VALUES ($1, 'idp-y', decode('01' || repeat('00', 40), 'hex'), repeat('a', 64))`, [ANA.email])))
   assert.equal((await asApp(d, BOB, (c) => c.query(`UPDATE user_oauth_tokens SET expires_at = now()`))).rowCount, 0)
   assert.equal((await asApp(d, BOB, (c) => c.query(`DELETE FROM user_oauth_tokens`))).rowCount, 0)
   assert.equal(await asApp(d, BOB, (c) => cat.deleteOAuthToken(c, ANA.email, 'idp-x')), false)
@@ -295,7 +296,7 @@ test('the token envelope: AES-256-GCM with a fresh nonce, bound to its row, tamp
   assert.throws(() => cat.decryptToken(a, KEY, 'bob@test.invalid|idp-x'), /decrypt/i)
   assert.throws(() => cat.decryptToken(a, KEY2, 'ana@test.invalid|idp-x'), /decrypt/i)
   const flipped = Buffer.from(a)
-  flipped[flipped.length - 1] ^= 1
+  flipped[flipped.length - 1] = (flipped[flipped.length - 1] ?? 0) ^ 1
   assert.throws(() => cat.decryptToken(flipped, KEY, 'ana@test.invalid|idp-x'), /decrypt/i)
   assert.throws(() => cat.decryptToken(Buffer.from([2, ...a.subarray(1)]), KEY, 'ana@test.invalid|idp-x'), /decrypt|version/i)
   // the key: 32 bytes, base64, from A2A_TOKEN_ENC_KEY only
