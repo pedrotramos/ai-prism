@@ -15,7 +15,7 @@ test('each new kind has its own label, short label and icon in pt, en and es', (
     assert.notEqual(m.icon, 'unknown', k)
     icons.add(m.icon)
     for (const lang of ['pt', 'en', 'es']) {
-      const c = (catalog as Record<string, Record<string, string>>)[lang]
+      const c = (catalog as Record<string, Record<string, string>>)[lang] as Record<string, string>
       assert.ok(c[m.full], `${lang} ${m.full}`)
       assert.ok(c[m.short], `${lang} ${m.short}`)
     }
