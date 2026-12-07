@@ -28,6 +28,11 @@ import type { DeckTemplate } from '../shared/deckTheme.js'
 import { resolveFormula, colKey } from '../shared/sheetModel.js'
 import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
 import { withGeoKeys } from './sheetGeo.ts'
+import { cellNumber, cellValue, chartSpaceXml, exportPlan, sheetChartSpec, type OoxmlRefs, type OoxmlSeriesRef } from './chartOoxml.ts'
+import { validateChartSpec } from '../shared/chartSpecValidate.ts'
+import { waterfallSteps } from '../shared/chartDerive.ts'
+import { chartThemeFromTemplate, type ChartTemplate, type ChartTheme } from '../shared/chart/theme.ts'
+import type { ChartFormat, ChartSpec } from '../shared/chartSpec.ts'
 
 // The spec is sanitized model output (sanitizeSpreadsheet in blocks.js): these
 // describe only the fields this module reads, loosely, like the sanitizer's shape.
@@ -53,6 +58,8 @@ interface XChartSpec {
   valueColumns?: number[]
   /** choropleth: table row indices with no geographic key; the colour scale skips them (server/sheetGeo.ts) */
   geoSkipRows?: number[]
+  /** v2 (charts CH7): the model's ChartFormat; its presence, or a kind that is not a v1 kind, makes this a v2 chart */
+  format?: unknown
 }
 interface XSheet {
   name: string
@@ -96,6 +103,12 @@ interface ResolvedChart {
   series: { name: string; val: string }[]
   categoryCount: number
   anchor?: { col: number; row: number; w: number; h: number }
+  /** v2: the chart part is compiled from a spec (chartSpaceXml); absent for a v1 chart (chartXml) */
+  v2?: { spec: ChartSpec; refs: OoxmlRefs; theme: ChartTheme }
+  /** v2: the text under the chart (annotations Excel cannot draw), or the note that the type is not drawn */
+  caption?: string
+  /** v2: the type has no native chart: the table stays, no part is written (CH8 adds a PNG here) */
+  tableOnly?: boolean
 }
 interface BuiltSheet {
   name: string
@@ -103,6 +116,7 @@ interface BuiltSheet {
   tableGeom: Record<number, TableGeomX>
   maxCols: number
   charts: XChartSpec[]
+  blocks: XBlock[]
   resolvedCharts?: ResolvedChart[]
 }
 interface BuildMeta {
@@ -430,7 +444,7 @@ function buildWorkbook(spec: XSpec, theme: SheetTheme) {
     }
 
     sheetSummaries.push({ name: sheet.name, purpose: sheet.purpose || purpose || '' })
-    built.push({ name: sheet.name, ws, tableGeom, maxCols, charts: sheet.charts || [] })
+    built.push({ name: sheet.name, ws, tableGeom, maxCols, charts: sheet.charts || [], blocks: sheet.blocks || [] })
   }
 
   // resolve every deferred formula now that all positions are known — via the
@@ -603,6 +617,159 @@ function resolveChart(sheetBuilt: BuiltSheet, chart: XChartSpec): ResolvedChart 
     series: valCols.map((col: number) => ({ name: headerCell(col), val: q(col, first, last) })),
     categoryCount: rowCount,
   }
+}
+
+// ---- v2 charts (charts CH7) ------------------------------------------------------------------------------------------------------
+
+const V1_KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap', 'choropleth'])
+const isScaleKind = (kind: unknown): boolean => kind === 'heatmap' || kind === 'choropleth'
+/** A chart is v2 when the model gave it a format or chose a type the v1 exporter did not have. Heatmaps and maps stay a colour scale. */
+const isV2Chart = (ch: XChartSpec): boolean => !isScaleKind(ch.kind) && (ch.format !== undefined || ch.kind === undefined || !V1_KINDS.has(ch.kind))
+
+export const HELPER_SHEET = '_prism_charts'
+
+// The hidden helper range (`_prism_charts`): what a chart plots when the table cannot be plotted as it is: the labels and values in the order a sort asks for,
+// the columns of a waterfall, and the constant of a reference line. Values copied from the table are LIVE links (a formula with its cached result).
+class ChartHelper {
+  private ws: ExcelJS.Worksheet | null = null
+  private col = 0
+  private wb: ExcelJS.Workbook
+  constructor(wb: ExcelJS.Workbook) {
+    this.wb = wb
+  }
+  get name(): string {
+    return this.ws?.name ?? HELPER_SHEET
+  }
+  /** One column: a header in row 1 and the cells from row 2. Returns the sheet-qualified range of the cells. */
+  column(header: string, cells: Array<{ formula?: string; value?: string | number | null }>): string {
+    if (!this.ws) {
+      let name = HELPER_SHEET
+      for (let n = 2; this.wb.getWorksheet(name); n++) name = `${HELPER_SHEET}_${n}`
+      this.ws = this.wb.addWorksheet(name, { state: 'hidden' })
+    }
+    const c = ++this.col
+    this.ws.getCell(1, c).value = header
+    cells.forEach((cell, i) => {
+      if (cell.formula) this.ws!.getCell(i + 2, c).value = { formula: cell.formula, result: cell.value ?? undefined } as ExcelJS.CellFormulaValue
+      else if (cell.value !== null && cell.value !== undefined) this.ws!.getCell(i + 2, c).value = cell.value
+    })
+    const L = colLetter(c - 1)
+    return `'${this.ws.name.replace(/'/g, "''")}'!$${L}$2:$${L}$${cells.length + 1}`
+  }
+}
+
+const CAPTION_WORDS: Record<string, string> = {
+  pt: 'Gráfico "{t}" não disponível no Excel: os dados estão na tabela.',
+  en: 'Chart type "{t}" cannot be drawn natively in Excel: the data is in the table.',
+  es: 'Gráfico "{t}" no disponible en Excel: los datos están en la tabla.',
+}
+
+function resolveV2Chart(sheet: BuiltSheet, chart: XChartSpec, helper: ChartHelper, theme: ChartTheme): ResolvedChart | null {
+  const geom = sheet.tableGeom[chart.tableBlock as number]
+  const block = sheet.blocks[chart.tableBlock as number]
+  if (!geom || !geom.rowCount || !block) return null
+  const catCol = chart.categoryColumn
+  if (catCol == null || catCol < 0 || catCol >= geom.colCount) return null
+  const valCols = (chart.valueColumns || []).filter((c) => c >= 0 && c < geom.colCount && c !== catCol)
+  if (!valCols.length) return null
+  const rows = ((block.rows || []) as unknown[][]).slice(0, geom.rowCount)
+  const locale0 = typeof (chart.format as ChartFormat | undefined)?.locale === 'string' ? ((chart.format as ChartFormat).locale as string) : 'pt'
+  // no type at all: nothing to draw and nothing to substitute: the table, with the note (the type is the model's to choose)
+  if (typeof chart.kind !== 'string' || !chart.kind) return { title: chart.title || '', cells: '', cat: '', series: [], categoryCount: geom.rowCount, kind: '', tableOnly: true, caption: (CAPTION_WORDS[locale0.slice(0, 2).toLowerCase()] ?? (CAPTION_WORDS.pt as string)).replace('{t}', '?') }
+  const binding = { kind: chart.kind, categoryColumn: catCol, valueColumns: valCols, format: chart.format }
+  const derived = sheetChartSpec({ columns: block.columns, rows }, binding)
+  if (!derived) return null
+  const locale = typeof (chart.format as ChartFormat | undefined)?.locale === 'string' ? ((chart.format as ChartFormat).locale as string) : 'pt'
+  const wanted = (chart.format as ChartFormat | undefined)?.title
+  // the data is the table's: validation judges the FORMAT (and the type's fit), never the cells; a part that cannot render is removed (the validator reports it)
+  const v = validateChartSpec({ ...derived, format: { ...(derived.format ?? {}), ...(wanted || !chart.title ? {} : { title: chart.title }) } }, { locale })
+  const base = { title: chart.title || '', cells: '', cat: '', series: [], categoryCount: geom.rowCount }
+  const table = (kind: string, note: string): ResolvedChart => ({ ...base, kind, tableOnly: true, caption: note })
+  const note = (t: string): string => (CAPTION_WORDS[locale.slice(0, 2).toLowerCase()] ?? (CAPTION_WORDS.pt as string)).replace('{t}', t)
+  if (v.fatal || !v.spec) return table(String(chart.kind ?? ''), note(chart.kind ? String(chart.kind) : '?'))
+  const spec: ChartSpec = { ...v.spec, data: derived.data }
+  // a scatter or a bubble over a category column with no numbers has nothing to place: the table stays, with the note
+  if ((spec.type === 'scatter' || spec.type === 'bubble') && !('points' in spec.data && spec.data.points.length)) return table(spec.type, note(spec.type))
+  const plan = exportPlan(spec, 'xlsx')
+  if (plan.mode !== 'native') return table(spec.type, [note(spec.type), ...plan.caption].join(' '))
+
+  const sn = sheet.name.replace(/'/g, "''")
+  const first = geom.dataStart
+  const last = geom.dataStart + geom.rowCount - 1
+  const q = (col: number): string => `'${sn}'!$${colLetter(col)}$${first}:$${colLetter(col)}$${last}`
+  const head = (col: number): string => `'${sn}'!$${colLetter(col)}$${geom.headerRow || geom.dataStart}`
+  const cellRef = (col: number, i: number): string => `'${sn}'!$${colLetter(col)}$${first + i}`
+  const n = rows.length
+  const labels = rows.map((r, i) => {
+    const lv = cellValue((r as unknown[])?.[catCol])
+    return lv === null ? String(i + 1) : String(lv)
+  })
+  const order = plan.order ?? labels.map((_, i) => i)
+  const nameOf = (col: number): string => {
+    const h = block.columns?.[col]?.header
+    return typeof h === 'string' && h.trim() ? h.trim() : `Col ${col + 1}`
+  }
+  const numsOf = (col: number): Array<number | null> => rows.map((r) => cellNumber((r as unknown[])?.[col]))
+  const pick = <T>(xs: T[]): T[] => order.map((i) => xs[i] as T)
+
+  // categories and the data series: the table's own cells, or (after a sort) a live copy in the plotted order
+  let cat = q(catCol)
+  let catValues = labels
+  const series: OoxmlSeriesRef[] = []
+  if (spec.type === 'scatter' || spec.type === 'bubble') {
+    const xs = numsOf(catCol)
+    valCols.forEach((col, si) => {
+      const ser: OoxmlSeriesRef = { name: nameOf(col), nameRef: head(col), valRef: q(col), values: numsOf(col), xRef: q(catCol), xValues: xs }
+      if (spec.type === 'bubble' && si === 0 && valCols[1] !== undefined) {
+        ser.sizeRef = q(valCols[1])
+        ser.sizeValues = numsOf(valCols[1])
+      }
+      series.push(ser)
+    })
+    if (spec.type === 'bubble') series.splice(1) // a bubble chart is one series: x, y and size
+  } else if (spec.type === 'waterfall') {
+    const col = valCols[0] as number
+    const pts = pick(numsOf(col)).map((value, k) => ({ label: pick(labels)[k] as string, value }))
+    const steps = waterfallSteps(pts, spec.format?.totals ?? [])
+    const assist: Array<number | null> = []
+    const up: Array<number | null> = []
+    const down: Array<number | null> = []
+    const total: Array<number | null> = []
+    steps.forEach((st) => {
+      const lo = Math.min(st.start, st.end)
+      const hi = Math.max(st.start, st.end)
+      const negSide = hi <= 0 && lo < 0
+      assist.push(negSide ? hi : lo)
+      const vis = negSide ? lo - hi : hi - lo
+      total.push(st.kind === 'total' ? vis : null)
+      up.push(st.kind === 'delta' && st.value >= 0 ? vis : null)
+      down.push(st.kind === 'delta' && st.value < 0 ? vis : null)
+    })
+    cat = helper.column(nameOf(catCol), pick(labels).map((value) => ({ value })))
+    catValues = pick(labels)
+    const add = (name: string, vals: Array<number | null>, role: OoxmlSeriesRef['role']) => series.push({ name, valRef: helper.column(name, vals.map((value) => ({ value }))), values: vals, role })
+    add('Base', assist, 'assist')
+    add(nameOf(col), up, 'up')
+    add(`${nameOf(col)} −`, down, 'down')
+    add('Total', total, 'total')
+  } else {
+    if (plan.order) {
+      cat = helper.column(nameOf(catCol), order.map((i) => ({ formula: cellRef(catCol, i), value: labels[i] as string })))
+      catValues = pick(labels)
+    }
+    for (const col of valCols) {
+      if (plan.order) {
+        const vals = pick(numsOf(col))
+        const ref = helper.column(nameOf(col), order.map((i, k) => ({ formula: cellRef(col, i), value: vals[k] ?? null })))
+        series.push({ name: nameOf(col), valRef: ref, values: vals })
+      } else series.push({ name: nameOf(col), nameRef: head(col), valRef: q(col), values: numsOf(col) })
+    }
+  }
+  for (const e of plan.extras) {
+    const vals = Array.from({ length: n }, () => e.value as number | null)
+    series.push({ name: e.name, valRef: helper.column(e.name, vals.map((value) => ({ value }))), values: vals, role: 'extra', tone: e.tone, axis: e.axis })
+  }
+  return { ...base, kind: spec.type, cells: '', cat, series: series.map((s) => ({ name: s.name, val: s.valRef })), categoryCount: n, v2: { spec, refs: { cat, catValues, series }, theme }, ...(plan.caption.length ? { caption: plan.caption.join(' ') } : {}) }
 }
 
 // ---- OOXML chart/drawing XML ----------------------------------------------
@@ -821,7 +988,7 @@ async function injectCharts(buffer: Buffer, built: BuiltSheet[], chartColors: st
       chartSeq++
       const chartName = `chart${chartSeq}.xml`
       const chartPath = `xl/charts/${chartName}`
-      zip.file(chartPath, chartXml(resolved, chartColors))
+      zip.file(chartPath, resolved.v2 ? chartSpaceXml(resolved.v2.spec, resolved.v2.refs, resolved.v2.theme.series.map((c) => c.replace('#', '')), resolved.v2.theme) : chartXml(resolved, chartColors))
       ctOverrides.push(`<Override PartName="/${chartPath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`)
       const rId = `rId${drawingRelEntries.length + 1}`
       drawingRelEntries.push(
@@ -898,22 +1065,35 @@ export async function renderXlsx(input: XSpec, template?: DeckTemplate | null): 
   // each sheet's charts stack vertically to the right of its widest table, so
   // they never overlap each other or the data (the reported "one on top of
   // another" bug). A chart box is 8 cols × 15 rows with a 3-row gap.
+  const helper = new ChartHelper(wb)
+  const chartTheme = chartThemeFromTemplate(template as ChartTemplate | null | undefined)
   for (const sheet of built) {
-    const all = (sheet.charts || []).map((ch) => resolveChart(sheet, ch)).filter((x): x is ResolvedChart => x !== null)
+    // v1 charts resolve as before; a v2 chart (a format, or a type v1 did not have) is compiled from its spec, or stays the table
+    const all = (sheet.charts || [])
+      .map((ch) => (isV2Chart(ch) ? resolveV2Chart(sheet, ch, helper, chartTheme) : resolveChart(sheet, ch)))
+      .filter((x): x is ResolvedChart => x !== null)
     // a heatmap or a choropleth is a native 2-colour scale over the value cells, not a chart part
-    const isScale = (rc: ResolvedChart) => rc.kind === 'heatmap' || rc.kind === 'choropleth'
+    const isScale = (rc: ResolvedChart) => !rc.v2 && !rc.tableOnly && (rc.kind === 'heatmap' || rc.kind === 'choropleth')
     for (const hm of all.filter(isScale)) {
       sheet.ws.addConditionalFormatting({
         ref: hm.cells,
         rules: [{ type: 'colorScale', priority: 1, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: theme.heatLow }, { argb: theme.heatHigh }] }],
       })
     }
-    const resolved = all.filter((rc) => !isScale(rc))
+    const slots = all.filter((rc) => !isScale(rc))
     const anchorCol = (sheet.maxCols || 1) + 1
-    resolved.forEach((rc, i) => {
+    slots.forEach((rc, i) => {
       rc.anchor = { col: anchorCol, row: 1 + i * 18, w: 8, h: 15 }
+      if (rc.caption) {
+        // under the chart (its 15 rows), or at the top of its slot when the type is not drawn; the text overflows to the right, no row is resized
+        const r = (rc.tableOnly ? rc.anchor.row : rc.anchor.row + 15) + 1
+        const cell = sheet.ws.getCell(r, rc.anchor.col + 1)
+        cell.value = rc.caption
+        cell.font = { italic: true, size: 9, color: { argb: 'FF595959' } }
+        cell.alignment = { vertical: 'top', horizontal: 'left' }
+      }
     })
-    sheet.resolvedCharts = resolved
+    sheet.resolvedCharts = slots.filter((rc) => !rc.tableOnly)
   }
 
   const baseBuffer = await wb.xlsx.writeBuffer()

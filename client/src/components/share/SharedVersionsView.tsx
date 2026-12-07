@@ -4,7 +4,6 @@ import Markdown from '../message/Markdown.tsx'
 import HtmlSlideFrame, { buildDeckTokenStyle } from '../deck/HtmlSlideFrame.tsx'
 import type { FrameTemplate } from '../deck/HtmlSlideFrame.tsx'
 import { getJSON } from '../../api.ts'
-import { extractOpsFromSlides } from '../../lib/domToSlideOps.ts'
 import { makeDeckChartResolver } from '../../lib/deckCharts.ts'
 import { buildDeckAssetMap } from '../../lib/deckAssets.ts'
 import { useI18n } from '../../lib/i18n.tsx'
@@ -98,6 +97,7 @@ export default function SharedVersionsView({ token, share, header, onOpenArtifac
     run('export', async () => {
       // the ops come off THIS version's rendered slides (never the head's), as the server's slide-count guard expects
       const chartResolver = await makeDeckChartResolver(template, t, locale)
+      const { extractOpsFromSlides } = await import('../../lib/domToSlideOps.ts') // export-only: loaded on demand
       const ops = await extractOpsFromSlides(slides, () => buildDeckTokenStyle(template), { fontMode, assetMap: buildDeckAssetMap(template), chartResolver })
       download(await shareApi.exportDeckVersion(token, no, ops, fontMode === 'brand'), `${safeName(version?.title ?? share.title ?? '', 'apresentacao')}.pptx`)
     })
