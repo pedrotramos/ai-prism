@@ -7,8 +7,8 @@
 --                           no write policy at all, so a direct INSERT/UPDATE/DELETE changes 0 rows.
 -- oauth_connection_report(ok, code)   SECURITY DEFINER, owned by the table owner: the ONLY way to move the row. A refresh by a non-admin
 --                           user can report that the token endpoint answered or failed without any write right on app_settings. It sets
---                           the three fields and nothing else, and refuses a code that is not a fixed token (^[a-z_0-9]{1,48}$), so a
---                           provider message can never be stored.
+--                           the three fields and nothing else, and refuses any code outside the fixed set (network, timeout, http_5xx,
+--                           invalid_client, redirect_mismatch, internal), so a provider message or a made-up status can never be stored.
 --
 -- The table is ENABLE without FORCE row-level security (like project_members and shares): the definer function writes it as the table
 -- owner, and a FORCE policy would bind the owner too. Every other role, the app role included, is bound by the policy. The policy name
@@ -34,7 +34,8 @@ CREATE OR REPLACE FUNCTION ai_prism.oauth_connection_report(ok boolean, code tex
     IF ok THEN
       UPDATE ai_prism.oauth_connection_health SET last_ok_at = now() WHERE id = 1;
     ELSE
-      IF code IS NULL OR code !~ '^[a-z_0-9]{1,48}$' THEN
+      -- the published fixed set (HEALTH_ERROR_CODES in shared/oauthConnection.ts): nothing else can be stored
+      IF code IS NULL OR code NOT IN ('network', 'timeout', 'http_5xx', 'invalid_client', 'redirect_mismatch', 'internal') THEN
         RAISE EXCEPTION 'oauth_connection_report: invalid code' USING ERRCODE = '22023';
       END IF;
       UPDATE ai_prism.oauth_connection_health SET last_error_at = now(), last_error_code = code WHERE id = 1;

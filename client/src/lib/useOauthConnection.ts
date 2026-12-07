@@ -72,12 +72,12 @@ export interface ScheduleEntryState {
 
 /**
  * The state of the sidebar's Schedules entry (rendered by the schedules task, T6): visible to everybody, disabled while offline schedules
- * are not available (D61/D63: every schedule runs with the user's credential, so without the connection nothing can run). A view that has
- * not loaded yet leaves it enabled (no flash); a failed load is the unreachable view, so it is disabled. The entry must render
+ * are not available (D61/D63: every schedule runs with the user's credential, so without the connection nothing can run). It FAILS CLOSED: a view that has
+ * not loaded (null/undefined) is disabled too, and so is a failed load (the unreachable view). The entry must render
  * aria-disabled="true", show `t(tooltipKey)` on hover AND on focus (not hover-only), and point aria-describedby at that text.
  */
 export function scheduleEntryState(view: CapabilityView | null | undefined): ScheduleEntryState {
-  if (!view || view.features.offline_schedules.available) return { disabled: false, tooltipKey: null }
+  if (view && view.features.offline_schedules.available) return { disabled: false, tooltipKey: null }
   return { disabled: true, tooltipKey: 'oauthConnection.schedules.disabled' }
 }
 
