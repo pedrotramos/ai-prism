@@ -20,14 +20,14 @@ const STAGE_H = 720
 const PX_TO_PT = (10 * 72) / STAGE_W
 
 // The iframe's window: `Window` plus the globals (XMLSerializer, ...) the extractor uses.
-type Win = Window & typeof globalThis
+export type Win = Window & typeof globalThis
 interface Box { x: number; y: number; w: number; h: number }
 interface ParsedColor { hex: string; a: number; rgb: number[] }
 interface RunStyle { font: string; size: number; color: string; bold: boolean; italic: boolean; transform?: string; tracking: number }
 interface Run extends RunStyle { text: string }
 type Op =
   | (Box & { type: 'rect'; fill: string | null; radius: number; line: { color: string | null; width: number } | null })
-  | (Box & { type: 'image'; dataUrl: string; fit?: 'cover'; transparency?: number })
+  | (Box & { type: 'image'; dataUrl: string; fit?: 'cover' | 'contain'; transparency?: number })
   | (Box & { type: 'text'; runs: Run[]; align: 'center' | 'right' | 'left'; valign: 'middle' | 'top'; lineHeight: number })
 interface SlideOps { w: number; h: number; ops: Op[] }
 
@@ -180,7 +180,7 @@ function buildRuns(el: Element, win: Win, fontMode: string): Run[] {
 // Serialize an inline <svg> with its COMPUTED colors baked in, so token-based
 // fills (var(--accent) etc.) survive as concrete rgb when the SVG is lifted out
 // of the document (where :root vars no longer resolve → would render black).
-function serializeSvgWithComputedColors(svg: SVGSVGElement, win: Win, w: number, h: number): string {
+export function serializeSvgWithComputedColors(svg: SVGSVGElement, win: Win, w: number, h: number): string {
   const clone = svg.cloneNode(true) as SVGSVGElement
   // walk original + clone in lockstep; copy computed paint props onto the clone
   const origNodes = [svg, ...svg.querySelectorAll('*')]
@@ -208,10 +208,33 @@ function serializeSvgWithComputedColors(svg: SVGSVGElement, win: Win, w: number,
   return 'data:image/svg+xml;base64,' + win.btoa(unescape(encodeURIComponent(xml)))
 }
 
+
+// ---- chart figures → one PNG image op (design-charts §R.13, CH6) -------------------------------------------------------------------------------------------------
+// A `figure[data-prism-chart]` holds the SVG the preview shows. extractSlideOps stays synchronous: it emits the image op and registers a PendingChart; the browser
+// rasterization (chartRaster.ts, loaded on demand so the first bundle does not carry it) fills the op's `dataUrl` in extractOpsFromSlides.
+
+/** Called for every element: for a `[data-prism-chart]` figure it pushes the image op that stands for it (its PNG comes later) and returns true; false walks the element as usual. */
+export type ChartCollector = (el: Element, box: (el: Element) => Box, opacity: number, backdrop: string, ops: Op[]) => boolean
+
+/** The resolver deckChartsRuntime builds: the html -> html function, plus the lazy rasterization half (collector + settle) so this file never imports it. */
+export type ChartResolver = ((html: string) => string) & {
+  session?: (win: Win, tokenStyle: string) => ChartCollector & { settle: () => Promise<void> }
+}
+
+/** One chart figure waiting for its PNG: the op already sits in the slide's ops. */
+export interface PendingChart {
+  op: Extract<Op, { type: 'image' }>
+  svg: SVGSVGElement
+  box: { w: number; h: number }
+  background: string
+  /** today's SVG image (colors baked), used when the PNG cannot be made */
+  fallback: () => string
+}
+
 // Walk one slide's root element, producing ops in paint order (DOM order ≈
 // z-order for static flow; absolutely-positioned nodes still come out in tree
 // order, which matches how they were authored).
-export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'universal' }: { fontMode?: string } = {}): Op[] {
+export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'universal', onChart }: { fontMode?: string; onChart?: ChartCollector } = {}): Op[] {
   const ops: Op[] = []
   // table cells whose background was already painted by the row-level rect
   // (see the TR branch) — their own per-cell bg rect is then skipped.
@@ -289,6 +312,9 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     // composite over IT, not the slide bg). Use the FADED bg so a child's text
     // composites over what the panel actually looks like.
     const childBackdrop = bg && bgParsed!.a >= 0.999 && opacity >= 0.999 ? bg : backdrop
+
+    // a chart figure → ONE image op, its PNG made later by settleChartOps (see the CH6 block above). Without `onChart` the figure falls through to the generic svg path.
+    if (onChart?.(el, box, opacity, childBackdrop, ops)) return
 
     // 2) <img> → image (only real embedded data; DS asset URLs resolve at
     // render — captured as their src when it's a data URI)
@@ -463,7 +489,7 @@ ${DECK_ASSET_FALLBACK_CSS}</style>
 export async function extractOpsFromSlides(
   slidesHtml: string[] | null | undefined,
   tokenStyleBuilder: string | (() => string) | null | undefined,
-  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ((html: string) => string) | null } = {},
+  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ChartResolver | null } = {},
 ): Promise<SlideOps[]> {
   const tokenStyle = typeof tokenStyleBuilder === 'function' ? tokenStyleBuilder() : tokenStyleBuilder || ''
   const out: SlideOps[] = []
@@ -507,7 +533,10 @@ export async function extractOpsFromSlides(
       }
       await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)))
       const root = doc.querySelector('section') || doc.body
-      out.push({ w: STAGE_W, h: STAGE_H, ops: extractSlideOps(root, win, { fontMode }) })
+      const onChart = chartResolver?.session?.(win, tokenStyle)
+      const ops = extractSlideOps(root, win, { fontMode, onChart })
+      await onChart?.settle()
+      out.push({ w: STAGE_W, h: STAGE_H, ops })
     } catch {
       out.push({ w: STAGE_W, h: STAGE_H, ops: [] })
     } finally {

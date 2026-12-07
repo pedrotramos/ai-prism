@@ -320,10 +320,10 @@ const ssSpec = (kind: Json) => ({
   ],
 })
 
-test('spreadsheet native charts accept scatter, histogram and heatmap; unknown kinds fall back to bar', () => {
+test('spreadsheet native charts accept scatter, histogram and heatmap; an unknown kind is kept, never replaced by a bar (CH3 rule, QA r1 on #277)', () => {
   for (const kind of ['scatter', 'histogram', 'heatmap', 'bar', 'pie']) {
     const out = sanitizeSpreadsheet(ssSpec(kind))
     assert.equal(out.sheets[0].charts[0].kind, kind, kind)
   }
-  assert.equal(sanitizeSpreadsheet(ssSpec('map')).sheets[0].charts[0].kind, 'bar')
+  assert.equal(sanitizeSpreadsheet(ssSpec('map')).sheets[0].charts[0].kind, 'map')
 })

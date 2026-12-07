@@ -133,3 +133,32 @@ test('summary reporter records a string skip reason, and null for a bare skip', 
   for await (const l of reporter(source())) lines.push(JSON.parse(l))
   assert.deepEqual(lines.map((l) => [l.skip, l.skipReason]), [[true, INFRA], [true, null], [false, null]])
 })
+
+// --shard i/n (CI matrix): a deterministic partition, every file in exactly one shard
+import { partitionFiles } from './run.mjs'
+
+test('partitionFiles: every file lands in exactly one shard, deterministically', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const all = discoverTestFiles(root)
+  for (const n of [1, 3, 4]) {
+    const shards = Array.from({ length: n }, (_, i) => partitionFiles(all, i + 1, n, root))
+    assert.deepEqual(shards.flat().sort(), all, `${n} shards cover the suite exactly once`)
+    assert.deepEqual(shards, Array.from({ length: n }, (_, i) => partitionFiles(all, i + 1, n, root)), 'same input, same partition')
+    if (n > 1) for (const s of shards) assert.ok(s.length > 0, 'no empty shard')
+  }
+})
+
+test('partitionFiles rejects an out-of-range shard', () => {
+  assert.throws(() => partitionFiles(['a.test.js'], 0, 4, '.'), /--shard/)
+  assert.throws(() => partitionFiles(['a.test.js'], 5, 4, '.'), /--shard/)
+})
+
+test('--list --shard prints only that shard, and rejects a malformed value', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const run = (...a) => execFileSync(process.execPath, ['tests/run.mjs', '--list', ...a], { cwd: root, encoding: 'utf8' }).trim().split('\n')
+  const all = run()
+  const parts = [1, 2, 3].flatMap((i) => run('--shard', `${i}/3`))
+  assert.deepEqual(parts.sort(), all)
+  assert.throws(() => run('--shard', '4/3'), /--shard needs/)
+  assert.throws(() => run('--shard', 'x'), /--shard needs/)
+})

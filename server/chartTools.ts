@@ -9,13 +9,15 @@
 //   Addressing: `c:<messageId>:<n>` (chat; server/chartIds.ts). The read is scoped by the session access predicate AND by the turn's own chat: another
 //   user's message, another session of the same user, a deleted message, a chart that cannot be drawn and a malformed id are the SAME not-found.
 //   Deck figures (`d:<deckId>:<slide>:<n>`, CH5): only that figure's `data-prism-chart` attribute is rewritten (applyDeckChartEdit); artifactTools stages the deck
-//   as vN+1 through the update_deck machinery (the lease: 409 while the deck is being generated or reviewed). Sheet charts (`s:`) are CH7.
+//   as vN+1 through the update_deck machinery (the lease: 409 while the deck is being generated or reviewed). Sheet charts (`s:<spreadsheetId>:<sheet>:<n>`, CH7): the chart's `kind` and `format` are rewritten (applySheetChartEdit) and
+//   the workbook is staged as vN+1 through the update_spreadsheet machinery; the data is the table's cells, which the tool never touches.
 //
 // Pure apart from the read, which is injected (the isolation suite runs the real SQL as the app role).
 import { CHART_TYPES, type ChartFormat, type ChartSpec, type ChartType } from '../shared/chartSpec.ts'
 import { chartDataSignature, compatibleTypes, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
 import { upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
 import { findChartFigures, withChartAttr } from '../shared/deckChartPlaceholders.ts'
+import { sheetChartSpec } from './chartOoxml.ts'
 import { sessionAccessSql } from './ownerScopedWrites.ts'
 import { withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
@@ -73,6 +75,29 @@ function figureSpec(text: string | null): ChartSpec | null {
   }
 }
 
+const SHEET_CHART_ID = /^s:(\d{1,19}):(\d{1,3}):(\d{1,3})$/
+export const isSheetChartId = (v: unknown): v is string => {
+  const m = typeof v === 'string' ? SHEET_CHART_ID.exec(v) : null
+  return !!m && inBigint(m[1] as string)
+}
+/** `s:<spreadsheetId>:<sheet>:<n>` taken apart (sheet and n are 0-based; n counts the charts of that sheet). */
+export function parseSheetChartId(id: unknown): { spreadsheetId: string; sheet: number; n: number } | null {
+  const m = isSheetChartId(id) ? SHEET_CHART_ID.exec(id) : null
+  return m ? { spreadsheetId: m[1] as string, sheet: Number(m[2]), n: Number(m[3]) } : null
+}
+
+/**
+ * The spec of a sheet chart, over the cells of the table it is bound to: the type is the chart's `kind`, the format the chart's `format`. The data is read from
+ * the table, so it is the workbook's own: it has no copy in the chart and no channel in the tool. Null when the binding does not fit its table.
+ */
+function sheetChartOf(sheet: Rec, chart: unknown): ChartSpec | null {
+  if (!isRec(chart) || !Array.isArray(sheet.blocks) || typeof chart.tableBlock !== 'number') return null
+  const table = sheet.blocks[chart.tableBlock]
+  if (!isRec(table) || table.kind !== 'table') return null
+  if (typeof chart.kind !== 'string' || !(CHART_TYPES as readonly string[]).includes(chart.kind)) return null
+  return sheetChartSpec(table as { columns?: Array<{ header?: unknown }>; rows?: unknown[] }, chart as Parameters<typeof sheetChartSpec>[1])
+}
+
 /**
  * The charts of the history the tool can edit, newest first, at most 8: a hint for the tool description only (update_chart re-reads the row through the
  * owner-scoped read). A block with no `chartId` (not yet persisted) is not addressable and is left out.
@@ -81,6 +106,7 @@ export function knownCharts(history: Array<{ blocks?: unknown }> = []): KnownCha
   const out: KnownChart[] = []
   const seen = new Set<string>()
   const decks = new Set<string>() // a deck is listed once, from its newest block
+  const sheets = new Set<string>() // so is a workbook
   const titleOf = (spec: ChartSpec): string => {
     const title = isRec(spec.format) && typeof spec.format.title === 'string' ? spec.format.title : ''
     return title.replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -100,6 +126,19 @@ export function knownCharts(history: Array<{ blocks?: unknown }> = []): KnownCha
             if (out.length >= MAX_KNOWN_CHARTS) break
             const spec = figureSpec(f.spec)
             if (spec) out.push({ id: `d:${deckId}:${si}:${n}`, title: titleOf(spec), type: spec.type })
+          }
+        }
+        continue
+      }
+      if (isRec(b) && b.type === 'spreadsheet' && b.spreadsheetId != null && Array.isArray(b.sheets)) {
+        const sid = String(b.spreadsheetId)
+        if (!/^\d{1,19}$/.test(sid) || !inBigint(sid) || sheets.has(sid)) continue
+        sheets.add(sid)
+        for (const [si, sheet] of b.sheets.entries()) {
+          for (const [n, ch] of (isRec(sheet) && Array.isArray(sheet.charts) ? sheet.charts : []).entries()) {
+            if (out.length >= MAX_KNOWN_CHARTS) break
+            const spec = sheetChartOf(sheet as Rec, ch)
+            if (spec) out.push({ id: `s:${sid}:${si}:${n}`, title: titleOf(spec) || (isRec(ch) && typeof ch.title === 'string' ? ch.title.replace(/\s+/g, ' ').trim().slice(0, 80) : ''), type: spec.type })
           }
         }
         continue
@@ -230,6 +269,29 @@ export function applyDeckChartEdit(slides: string[], id: string, edit: Rec): Dec
   if (!r.ok) return r
   const edited = html.slice(0, f.start) + withChartAttr(html.slice(f.start, f.openEnd), r.spec) + html.slice(f.openEnd)
   return { ok: true, slides: slides.map((s, i) => (i === at.slide ? edited : s)), spec: r.spec, issues: r.issues }
+}
+
+export type SheetChartEdit = { ok: true; sheets: Rec[]; spec: ChartSpec; issues: ChartIssue[] } | { ok: false; notFound?: true; issues: ChartIssue[]; compatible_types?: ChartType[] }
+
+/**
+ * `sheets` with the chart `id` names restyled: that chart's `kind` and `format` change and nothing else in the workbook does (the table, the other charts and the
+ * other sheets are the same objects). The edit is judged exactly like a chat chart's (applyChartEdit) over the table's own data, so a data key is `unknown_key`
+ * and a type that does not fit is refused with the types that do. A sheet or chart that is not there is `notFound` (the caller gives the one not-found).
+ */
+export function applySheetChartEdit(sheets: unknown[], id: string, edit: Rec): SheetChartEdit {
+  const at = parseSheetChartId(id)
+  const sheet = at ? sheets[at.sheet] : undefined
+  const chart = isRec(sheet) && Array.isArray(sheet.charts) && at ? sheet.charts[at.n] : undefined
+  const stored = isRec(sheet) ? sheetChartOf(sheet, chart) : null
+  if (!at || !isRec(sheet) || !isRec(chart) || !stored) return { ok: false, notFound: true, issues: [] }
+  // the stored format may carry the chart's own title as the fallback title (not a format key): the edit starts from the format the model set
+  const r = applyChartEdit(stored, edit)
+  if (!r.ok) return r
+  const { format: _old, ...rest } = chart
+  const next: Rec = { ...rest, kind: r.spec.type }
+  if (r.spec.format && Object.keys(r.spec.format).length) next.format = r.spec.format
+  const edited = { ...sheet, charts: (sheet.charts as unknown[]).map((c, i) => (i === at.n ? next : c)) }
+  return { ok: true, sheets: sheets.map((s, i) => (i === at.sheet ? edited : s)) as Rec[], spec: r.spec, issues: r.issues }
 }
 
 // ---------------------------------------------------------------- the tool
