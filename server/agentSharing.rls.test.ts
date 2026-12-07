@@ -80,7 +80,8 @@ after(async () => {
   for (const r of createdRoles.reverse()) await admin(`DROP ROLE IF EXISTS ${r}`).catch(() => {})
 })
 
-async function deployment() {
+// grants=false keeps the owner hand-off open, so this identity can still migrate down and up (after applyAppGrants it cannot act as the owner)
+async function deployment(grants = true) {
   const dep = await role('dep', 'CREATEROLE')
   const sp = await role('sp')
   const owner = `sas_owner_${stamp}_${++seq}`
@@ -91,7 +92,7 @@ async function deployment() {
   await admin(`CREATE EXTENSION IF NOT EXISTS vector`, db)
   await as(db, dep, (c) => prepareOwnerHandoff(c, { role: sp, owner }))
   await as(db, sp, (c) => migrateUp(c, { log: quiet, ownerRole: owner }))
-  await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
+  if (grants) await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
   return { db, sp, owner, dep }
 }
 type Dep = Awaited<ReturnType<typeof deployment>>
@@ -165,7 +166,7 @@ test('AC request: only the owner asks, for a version that exists with its exact 
   assert.equal((await asApp(d, ADM, (c) => listShareRequests(c))).length, 1)
   assert.equal((await asApp(d, { ...BOB, admin: false }, (c) => withdrawShare(c, req.id))), false, 'not the owner: nothing withdrawn')
   assert.equal(await asApp(d, ANA, (c) => withdrawShare(c, req.id)), true)
-  await denied(asApp(d, ANA, (c) => c.query(`UPDATE agent_share_requests SET status = 'pending' WHERE id = $1`, [req.id])))
+  assert.equal((await asApp(d, ANA, (c) => c.query(`UPDATE agent_share_requests SET status = 'pending' WHERE id = $1`, [req.id]))).rowCount, 0, 'a withdrawn request is final')
   // terminal: a new request is possible after the withdrawal
   const again = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: 1, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
   assert.equal(again.status, 'pending')
@@ -201,7 +202,7 @@ test('AC decision: nothing takes effect before approval; approve is admin-only, 
   assert.equal((await asApp(d, BOB, (c) => getStudioAgent(c, a.id)))?.id, a.id)
   assert.deepEqual((await asApp(d, BOB, (c) => listVersions(c, a.id))).map((x) => x.version), [1])
   assert.equal(await asApp(d, OUT, (c) => agentRank(c, a.id)), 0)
-  await denied(asApp(d, BOB, (c) => c.query(`UPDATE studio_agents SET name = 'x' WHERE id = $1`, [a.id])))
+  assert.equal((await asApp(d, BOB, (c) => c.query(`UPDATE studio_agents SET name = 'x' WHERE id = $1`, [a.id]))).rowCount, 0, 'a broad user never edits')
   // the run the broad user starts is her own
   const run = await asApp(d, BOB, (c) => startRun(c, { agentId: a.id, version: 1, runnerEmail: BOB.email, trigger: 'chat' }))
   assert.ok(run.id)
@@ -218,7 +219,7 @@ test('AC decision: nothing takes effect before approval; approve is admin-only, 
   assert.equal(JSON.stringify(au[0]).includes('ana@test.invalid'), false, 'no e-mail in the audit row')
   const notes = await asApp(d, ANA, (c) => listNotifications(c))
   assert.deepEqual(notes.map((n) => n.kind), ['agent.share.approved'])
-  assert.equal(notes[0].payload.agentId, a.id)
+  assert.equal(notes[0]!.payload.agentId, a.id)
   assert.equal((await asApp(d, BOB, (c) => listNotifications(c))).length, 0)
 })
 
@@ -263,30 +264,37 @@ test('AC notifications: only the recipient reads, marks read (read_at only) and 
   await denied(asApp(d, BOB, (c) => c.query(`INSERT INTO user_notifications (recipient_email, kind, payload) VALUES ($1, 'agent.share.approved', '{}'::jsonb)`, [ANA.email])))
   await denied(asApp(d, ANA, (c) => c.query(`INSERT INTO user_notifications (recipient_email, kind, payload) VALUES ($1, 'agent.share.approved', '{}'::jsonb)`, [ANA.email])))
   await assert.rejects(asApp(d, BOB, (c) => c.query(`SELECT aip_notify($1, 'agent.share.approved', '{}'::jsonb)`, [ANA.email])), /permission denied/i)
-  const [n] = await asApp(d, ANA, (c) => listNotifications(c))
+  const [n0] = await asApp(d, ANA, (c) => listNotifications(c))
+  const n = n0!
   assert.equal(n.readAt, null)
   assert.equal(await asApp(d, BOB, (c) => markNotificationRead(c, n.id)), false, "B cannot mark A's notification")
   await denied(asApp(d, ANA, (c) => c.query(`UPDATE user_notifications SET payload = '{"x":1}'::jsonb WHERE id = $1`, [n.id])))
   await denied(asApp(d, ANA, (c) => c.query(`UPDATE user_notifications SET recipient_email = $2 WHERE id = $1`, [n.id, BOB.email])))
   assert.equal(await asApp(d, ANA, (c) => markNotificationRead(c, n.id)), true)
-  assert.ok((await asApp(d, ANA, (c) => listNotifications(c)))[0].readAt)
+  assert.ok((await asApp(d, ANA, (c) => listNotifications(c)))[0]!.readAt)
   assert.equal((await asApp(d, BOB, (c) => c.query(`DELETE FROM user_notifications`))).rowCount, 0)
   assert.equal((await asApp(d, ANA, (c) => c.query(`DELETE FROM user_notifications`))).rowCount, 1)
 })
 
-test('AC structure: RLS flags, policy count, definer pinning, audit policy refuses other actions, and the down file round-trips', { skip: SKIP }, async () => {
-  const d = await deployment()
+test('AC structure: RLS flags (neither table is FORCE: the definer functions write them), policy count, definer pinning, audit policy refuses other actions, and the down file round-trips', { skip: SKIP }, async () => {
+  let d = await deployment()
   const flags = Object.fromEntries((await admin(`SELECT relname, relrowsecurity AS e, relforcerowsecurity AS f FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname IN ('agent_share_requests','user_notifications')`, d.db)).rows.map((r) => [r.relname, r]))
-  assert.deepEqual([flags.agent_share_requests.e, flags.agent_share_requests.f, flags.user_notifications.e, flags.user_notifications.f], [true, false, true, true])
+  assert.deepEqual([flags.agent_share_requests.e, flags.agent_share_requests.f, flags.user_notifications.e, flags.user_notifications.f], [true, false, true, false])
   const n = async (t: string) => Number((await admin(`SELECT count(*) AS n FROM pg_policy WHERE polrelid = 'ai_prism.${t}'::regclass`, d.db)).rows[0].n)
   assert.equal(await n('agent_share_requests'), 4)
   assert.equal(await n('user_notifications'), 3)
-  for (const w of [ANA, ADM]) {
-    // a user cannot write an approve/reject/revoke audit row directly, nor one for an agent that is not hers
-    await assert.rejects(
-      asApp(d, w.admin ? { ...w, admin: false } : w, (c) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('x', 'agent.share.approve', 'agent:1', '{}'::jsonb)`)),
-      /row-level security/i
-    )
+  const ag = await asApp(d, ANA, (c) => createStudioAgent(c, ANA.email, { name: 'Audit', description: '' }))
+  const ins = (action: string, target: string) => (c: pg.Client) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('x', $1, $2, '{}'::jsonb)`, [action, target])
+  // the owner may append her own request/withdraw row, nothing else: not a decision, not for another agent, not for a malformed target
+  await asApp(d, ANA, ins('agent.share.request', `agent:${ag.id}`))
+  for (const [who, action, target] of [
+    [ANA, 'agent.share.approve', `agent:${ag.id}`],
+    [ANA, 'agent.share.revoke', `agent:${ag.id}`],
+    [BOB, 'agent.share.request', `agent:${ag.id}`],
+    [ANA, 'agent.share.request', 'agent:99999999'],
+    [ANA, 'agent.share.request', `agent:${ag.id} or true`],
+  ] as [Who, string, string][]) {
+    await assert.rejects(asApp(d, who, ins(action, target)), /row-level security/i, `${who.email} ${action} ${target}`)
   }
   const fns = (await admin(`SELECT proname, prosecdef, proconfig FROM pg_proc WHERE pronamespace = 'ai_prism'::regnamespace AND proname IN ('aip_admin_decide_agent_share','aip_notify','aip_admin_requested_agent_ids')`, d.db)).rows
   assert.equal(fns.length, 3)
@@ -294,6 +302,8 @@ test('AC structure: RLS flags, policy count, definer pinning, audit policy refus
     assert.equal(f.prosecdef, true)
     assert.ok((f.proconfig || []).some((x: string) => /^search_path=ai_prism, pg_temp$/.test(x)), `${f.proname} pins search_path`)
   }
+  // the round trip runs where the owner hand-off is still open
+  d = await deployment(false)
   await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 43 }))
   assert.equal((await admin(`SELECT to_regclass('ai_prism.agent_share_requests') AS t, to_regclass('ai_prism.studio_agents') AS s`, d.db)).rows[0].t, null)
   assert.notEqual((await admin(`SELECT to_regclass('ai_prism.studio_agents') AS s`, d.db)).rows[0].s, null, '0043 stays when only 0044 is rolled back')

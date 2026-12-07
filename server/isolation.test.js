@@ -662,7 +662,9 @@ test("agents: B never reaches A's private agent, versions, members, runs, reques
     for (const flag of ['on', 'off']) {
       await app.query('BEGIN')
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
-      for (const t of ['studio_agent_versions', 'studio_agent_members', 'studio_agent_runs', 'user_notifications']) {
+      // the admin's curation read is the one exception: the version under a pending request
+      assert.equal((await app.query(`SELECT 1 FROM studio_agent_versions`)).rowCount, flag === 'on' ? 1 : 0, `studio_agent_versions: B (admin ${flag})`)
+      for (const t of ['studio_agent_members', 'studio_agent_runs', 'user_notifications']) {
         assert.equal((await app.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
       }
       const seen = (await app.query(`SELECT id FROM studio_agents WHERE id = $1`, [ag.id])).rowCount

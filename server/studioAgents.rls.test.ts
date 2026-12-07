@@ -92,7 +92,8 @@ after(async () => {
   for (const r of createdRoles.reverse()) await admin(`DROP ROLE IF EXISTS ${r}`).catch(() => {})
 })
 
-async function deployment() {
+// grants=false keeps the owner hand-off open, so this identity can still migrate down and up (after applyAppGrants it cannot act as the owner)
+async function deployment(grants = true) {
   const dep = await role('dep', 'CREATEROLE')
   const sp = await role('sp')
   const owner = `sag_owner_${stamp}_${++seq}`
@@ -103,7 +104,7 @@ async function deployment() {
   await admin(`CREATE EXTENSION IF NOT EXISTS vector`, db)
   await as(db, dep, (c) => prepareOwnerHandoff(c, { role: sp, owner }))
   await as(db, sp, (c) => migrateUp(c, { log: quiet, ownerRole: owner }))
-  await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
+  if (grants) await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
   return { db, sp, owner, dep }
 }
 type Dep = Awaited<ReturnType<typeof deployment>>
@@ -222,7 +223,7 @@ test('AC versions: immutable, graph_hash is the canonical sha256, rank 1 sees on
   assert.deepEqual(await asApp(d, BOB, (c) => listVersions(c, a.id)), [])
   // immutable: not even the owner updates a version (policy has no update; the trigger refuses it for any writer)
   assert.equal((await asApp(d, ANA, (c) => c.query(`UPDATE studio_agent_versions SET graph = '{}'::jsonb WHERE agent_id = $1`, [a.id]))).rowCount, 0)
-  await assert.rejects(as(d.db, d.owner, (c) => c.query(`UPDATE studio_agent_versions SET graph = '{}'::jsonb WHERE agent_id = $1`, [a.id])), /immutable/i)
+  await assert.rejects(admin(`UPDATE ai_prism.studio_agent_versions SET graph = '{}'::jsonb WHERE agent_id = ${Number(a.id)}`, d.db), /immutable/i)
   // a run-only user cannot publish; an agent cannot point at another agent's version
   await denied(asApp(d, USR, (c) => publishVersion(c, a.id, USR.email)))
   const other = await asApp(d, ANA, (c) => createStudioAgent(c, ANA.email, { name: 'Other', description: '' }))
@@ -254,7 +255,7 @@ test('AC runs: only the runner reads or writes her runs; no admin read; steps ca
 })
 
 test('AC policies: the set form only (no per-row definer call), no app.scheduler, the right tables are FORCE / not FORCE, DDL is idempotent and the down file round-trips', { skip: SKIP }, async () => {
-  const d = await deployment()
+  let d = await deployment()
   await as(d.db, d.sp, async (c) => {
     const pol = (await c.query(`SELECT p.polname, k.relname, pg_get_expr(p.polqual, p.polrelid) AS q, pg_get_expr(p.polwithcheck, p.polrelid) AS w
         FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
@@ -280,7 +281,8 @@ test('AC policies: the set form only (no per-row definer call), no app.scheduler
     assert.equal(f.prosecdef, true)
     assert.ok((f.proconfig || []).some((x: string) => /^search_path=ai_prism, pg_temp$/.test(x)), `${f.proname} pins search_path`)
   }
-  // down then up again: tables gone, then back; up twice is a no-op
+  // down then up again (on a deployment whose owner hand-off is still open): tables gone, then back
+  d = await deployment(false)
   const seeded = (await admin(`SELECT max(version) AS v FROM ai_prism.schema_migrations`, d.db)).rows[0].v
   assert.ok(Number(seeded) >= 43)
   await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 42 }))
