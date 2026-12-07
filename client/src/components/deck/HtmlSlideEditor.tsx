@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { buildDeckTokenStyle } from './HtmlSlideFrame.tsx'
 import { buildDeckAssetMap, resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from '../../lib/deckAssets.ts'
+import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 
 // Editable variant of HtmlSlideFrame (manual HTML editing, Claude Design "Pro"
 // parity). The sandboxed slide iframe becomes a full design surface: the DOM IS
@@ -196,6 +197,7 @@ const RUNTIME = `
     clone.querySelectorAll('img[data-ds-asset-id],img[data-ds-logo]').forEach(function(n){
       n.removeAttribute('src'); n.removeAttribute('data-ds-missing');
     });
+    clone.querySelectorAll('svg[data-prism-chart-svg]').forEach(function(n){ n.remove(); });
     send({ kind:'html', html: clone.outerHTML });
   }
   function emitSelect(){
@@ -771,9 +773,11 @@ const HtmlSlideEditor = forwardRef<HtmlSlideEditorHandle, HtmlSlideEditorProps>(
   // resolve DS asset ids to real art for the editable view, but KEEP the marker
   // so serialize() can strip the baked src and store the symbolic id (WYSIWYG in
   // the editor, small/re-themeable on disk).
+  // chart figures are drawn for WYSIWYG (the template's theme); serialize() takes the drawing out again so the stored slide keeps only the attribute
+  const charted = useResolvedDeckCharts(srcHtml, template)
   const srcDoc = useMemo(
-    () => buildEditableSrcDoc(resolveDeckAssets(srcHtml, assetMap, { keepMarker: true }), tokenStyle),
-    [srcHtml, assetMap, tokenStyle]
+    () => buildEditableSrcDoc(resolveDeckAssets(charted, assetMap, { keepMarker: true }), tokenStyle),
+    [charted, assetMap, tokenStyle]
   )
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps
 
