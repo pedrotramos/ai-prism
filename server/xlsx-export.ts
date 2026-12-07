@@ -624,7 +624,7 @@ function resolveChart(sheetBuilt: BuiltSheet, chart: XChartSpec): ResolvedChart 
 const V1_KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap', 'choropleth'])
 const isScaleKind = (kind: unknown): boolean => kind === 'heatmap' || kind === 'choropleth'
 /** A chart is v2 when the model gave it a format or chose a type the v1 exporter did not have. Heatmaps and maps stay a colour scale. */
-const isV2Chart = (ch: XChartSpec): boolean => !isScaleKind(ch.kind) && (ch.format !== undefined || !V1_KINDS.has(ch.kind as string))
+const isV2Chart = (ch: XChartSpec): boolean => !isScaleKind(ch.kind) && (ch.format !== undefined || ch.kind === undefined || !V1_KINDS.has(ch.kind))
 
 export const HELPER_SHEET = '_prism_charts'
 
@@ -673,6 +673,9 @@ function resolveV2Chart(sheet: BuiltSheet, chart: XChartSpec, helper: ChartHelpe
   const valCols = (chart.valueColumns || []).filter((c) => c >= 0 && c < geom.colCount && c !== catCol)
   if (!valCols.length) return null
   const rows = ((block.rows || []) as unknown[][]).slice(0, geom.rowCount)
+  const locale0 = typeof (chart.format as ChartFormat | undefined)?.locale === 'string' ? ((chart.format as ChartFormat).locale as string) : 'pt'
+  // no type at all: nothing to draw and nothing to substitute: the table, with the note (the type is the model's to choose)
+  if (typeof chart.kind !== 'string' || !chart.kind) return { title: chart.title || '', cells: '', cat: '', series: [], categoryCount: geom.rowCount, kind: '', tableOnly: true, caption: (CAPTION_WORDS[locale0.slice(0, 2).toLowerCase()] ?? (CAPTION_WORDS.pt as string)).replace('{t}', '?') }
   const binding = { kind: chart.kind, categoryColumn: catCol, valueColumns: valCols, format: chart.format }
   const derived = sheetChartSpec({ columns: block.columns, rows }, binding)
   if (!derived) return null
@@ -683,7 +686,7 @@ function resolveV2Chart(sheet: BuiltSheet, chart: XChartSpec, helper: ChartHelpe
   const base = { title: chart.title || '', cells: '', cat: '', series: [], categoryCount: geom.rowCount }
   const table = (kind: string, note: string): ResolvedChart => ({ ...base, kind, tableOnly: true, caption: note })
   const note = (t: string): string => (CAPTION_WORDS[locale.slice(0, 2).toLowerCase()] ?? (CAPTION_WORDS.pt as string)).replace('{t}', t)
-  if (v.fatal || !v.spec) return table(String(chart.kind), note(String(chart.kind)))
+  if (v.fatal || !v.spec) return table(String(chart.kind ?? ''), note(chart.kind ? String(chart.kind) : '?'))
   const spec: ChartSpec = { ...v.spec, data: derived.data }
   // a scatter or a bubble over a category column with no numbers has nothing to place: the table stays, with the note
   if ((spec.type === 'scatter' || spec.type === 'bubble') && !('points' in spec.data && spec.data.points.length)) return table(spec.type, note(spec.type))

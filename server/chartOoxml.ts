@@ -410,7 +410,8 @@ function valAx(c: Ctx, id: number, crossId: number, pos: 'l' | 'r' | 'b', ax: Ax
   const scaling = `<c:scaling>${log ? '<c:logBase val="10"/>' : ''}<c:orientation val="${ax?.reverse ? 'maxMin' : 'minMax'}"/>${numeric(ax?.max) ? `<c:max val="${ax!.max}"/>` : ''}${min !== undefined ? `<c:min val="${min}"/>` : ''}</c:scaling>`
   const grid = opts.grid && ax?.grid !== false ? `<c:majorGridlines><c:spPr><a:ln w="6350">${fill(c.th.grid)}</a:ln></c:spPr></c:majorGridlines>` : ''
   const title = ax?.title ? richTitle(clean(ax.title, 60), c.th.textMuted, 900, false) : ''
-  const code = codeOf(ax?.format, c) ?? codeOf(c.f.numbers, c) ?? 'General'
+  // a 100% stack plots shares (0..1): its axis reads 0%-100% unless the model's own format says otherwise
+  const code = codeOf(ax?.format, c) ?? codeOf(c.f.numbers, c) ?? (c.stack === 'percent' && !opts.secondary && (c.spec.type === 'bar' || c.spec.type === 'area') ? '0%' : 'General')
   const tick = numeric(ax?.ticks) && ax!.ticks! > 1 && numeric(ax?.min) && numeric(ax?.max) && !log ? `<c:majorUnit val="${(ax!.max! - ax!.min!) / (ax!.ticks! - 1)}"/>` : ''
   return (
     `<c:valAx><c:axId val="${id}"/>${scaling}<c:delete val="${ax?.hidden ? 1 : 0}"/><c:axPos val="${pos}"/>${grid}${title}` +
@@ -579,7 +580,8 @@ export function sheetChartSpec(table: SheetTable, chart: SheetChartBinding): Cha
     const v = cellValue(r?.[cat])
     return v === null ? String(i + 1) : clean(v, 60)
   }
-  const type = (typeof chart.kind === 'string' ? chart.kind : 'bar') as ChartType
+  if (typeof chart.kind !== 'string') return null // the type is the model's: there is no default to draw instead
+  const type = chart.kind as ChartType
   const numOf = (r: unknown[], c: number): number | null => cellNumber(r?.[c])
   const format = isRec(chart.format) ? (chart.format as ChartFormat) : undefined
   const withFormat = (data: ChartSpec['data']): ChartSpec => ({ v: 2, type, data, ...(format ? { format } : {}) })

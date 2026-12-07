@@ -1574,7 +1574,10 @@ function sanitizeSsBlock(raw: Json) {
 
 function sanitizeSsChart(raw: Json) {
   if (!raw || typeof raw !== 'object') return null
-  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : 'bar'
+  // CH3's rule for sheets too: the model's type is never substituted. A known type is kept; anything else is kept as a short plain string (or absent) and
+  // reported as `unknown_type`: the exporter writes the table plus a note and no chart (the code only: the kind is model text and is not logged).
+  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : typeof raw.kind === 'string' ? raw.kind.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 40) || undefined : undefined
+  if (kind === undefined || !SS_CHART_KINDS.has(kind)) logger.info('chart_spec sheet issues=unknown_type')
   const tableBlock = Number(raw.tableBlock)
   const categoryColumn = Number(raw.categoryColumn)
   if (!Number.isInteger(tableBlock) || tableBlock < 0) return null
@@ -1584,7 +1587,7 @@ function sanitizeSsChart(raw: Json) {
     .filter((n: Json) => Number.isInteger(n) && n >= 0)
     .slice(0, 6)
   if (!valueColumns.length) return null
-  const chart: Json = { kind, tableBlock, categoryColumn, valueColumns }
+  const chart: Json = { ...(kind !== undefined ? { kind } : {}), tableBlock, categoryColumn, valueColumns }
   if (typeof raw.title === 'string' && raw.title.trim()) chart.title = raw.title.slice(0, 120)
   if (raw.anchor && typeof raw.anchor === 'object') {
     const col = Number(raw.anchor.col)
