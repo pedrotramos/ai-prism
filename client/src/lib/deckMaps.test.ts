@@ -61,7 +61,7 @@ test('preload then resolve: a BR-UF choropleth is one self-contained SVG with th
   assert.ok(!svg.includes('var('), 'resolved colours only')
   assert.ok(!/<script|<style|href=["'](?!#)/i.test(svg), 'no script, no style sheet, no external reference')
   assert.equal(((/<svg[^>]*>/.exec(svg) as RegExpExecArray)[0].match(/\brole=/g) || []).length, 1)
-  assert.match(svg, /Receita por UF/, 'the title is drawn like the other deck charts')
+  assert.match(/aria-label="[^"]*"/.exec(svg)![0], /Receita por UF/, 'the text alternative names the map')
   assert.equal(stripResolvedDeckCharts(out), stored)
   assert.equal(findChartFigures(out).length, 1)
 })
@@ -119,11 +119,12 @@ test('preload fetches only what a deck needs: no geometry for a deck without map
   resetGeoCache()
   const log: string[] = []
   const maps = createDeckMaps(fetcher(log))
+  const names = (): string[] => log
   await maps.preload([slide('<p>sem mapa</p>'), slide(figure({ v: 2, type: 'bar', data: { series: [{ name: 'a', data: [{ label: 'x', value: 1 }] }] } }))])
   assert.deepEqual(log, [])
   await maps.preload([slide(figure(uf)), slide(figure(uf, 'half'))])
-  assert.equal(log.filter((n) => n.startsWith('br-uf.')).length, 1)
-  assert.ok(!log.some((n) => n.startsWith('keys.br-mun')), 'the 370 KB municipality keys stay unloaded')
+  assert.equal(names().filter((n) => n.startsWith('br-uf.')).length, 1)
+  assert.ok(!names().some((n) => n.startsWith('keys.br-mun')), 'the 370 KB municipality keys stay unloaded')
 })
 
 test('the drawing is deterministic and re-themes with the design system (same map, two DS, nothing tuned to either)', async () => {

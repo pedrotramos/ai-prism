@@ -200,6 +200,8 @@ export interface ResolveChartsOptions {
   strings: ChartStrings
   /** the slide's language: a spec's own `format.locale` wins */
   locale?: string
+  /** a validated spec whose drawing is not ready yet (a map's geometry is still loading): its figure stays the stored placeholder, never a table */
+  pending?: (spec: ChartSpec) => boolean
 }
 
 const sizeOf = (open: string): { w: number; h: number } => {
@@ -214,7 +216,11 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function markSvg(svg: string, label: string, index: number): string {
   // ECharts numbers its instances with a process-wide counter (`zr5-c0`): the same spec would draw different bytes every time. The ids stay unique within the
   // slide (the figure's position) and the output is deterministic, so resolving twice gives the same string.
-  return svg.replace(/\bzr\d+-cls-\d+/g, 'zr-cls').replace(/\bzr\d+-/g, `zrf${index}-`).replace(/^<svg\b/, `<svg ${CHART_SVG_ATTR} role="img" aria-label="${esc(label)}" style="display:block;margin:0 auto;pointer-events:none"`)
+  // a renderer may bring its own role and label (the map SVG does): the figure's description replaces them, so the tag never carries two
+  return svg
+    .replace(/\bzr\d+-cls-\d+/g, 'zr-cls')
+    .replace(/\bzr\d+-/g, `zrf${index}-`)
+    .replace(/^<svg\b[^>]*>/, (open) => open.replace(/\s(?:role|aria-label)="[^"]*"/g, '').replace(/^<svg\b/, `<svg ${CHART_SVG_ATTR} role="img" aria-label="${esc(label)}" style="display:block;margin:0 auto;pointer-events:none"`))
 }
 
 /**
@@ -238,6 +244,11 @@ export function resolveDeckCharts(html: string | null | undefined, theme: ChartT
     const locale = (parsed && typeof parsed === 'object' && typeof (parsed as { format?: { locale?: unknown } }).format?.locale === 'string' ? (parsed as { format: { locale: string } }).format.locale : opts.locale) || 'en'
     const v = validateChartSpec(parsed, { locale })
     let svg = ''
+    if (v.spec && !v.fatal && opts.pending?.(v.spec)) {
+      out += html.slice(cursor, f.start) + open + inner + html.slice(f.closeStart, f.end)
+      cursor = f.end
+      continue
+    }
     if (v.spec && !v.fatal) {
       const { w, h } = sizeOf(open)
       try {

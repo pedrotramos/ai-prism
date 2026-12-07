@@ -17,7 +17,12 @@ export function useResolvedDeckCharts(html: string | null | undefined, template:
   useEffect(() => {
     if (!has) return
     let live = true
-    load().then((m) => live && setDrawn([html, m.makeResolver(template, t as TFn, locale)(html)]), () => {}) // a chunk that did not load leaves the placeholders
+    load().then(async (m) => {
+      if (!live) return
+      const resolve = m.makeResolver(template, t as TFn, locale)
+      setDrawn([html, resolve(html)]) // a map waits here as its placeholder: its geometry loads next, then it draws
+      if (await resolve.preload([html])) live && setDrawn([html, resolve(html)])
+    }, () => {}) // a chunk that did not load leaves the placeholders
     return () => {
       live = false
     }
@@ -25,5 +30,12 @@ export function useResolvedDeckCharts(html: string | null | undefined, template:
   return has && drawn?.[0] === html ? drawn[1] : html || ''
 }
 
-/** For the export: the resolver of a slide's HTML for this template (waits for the runtime; a load failure rejects and the export reports it). */
-export const makeDeckChartResolver = async (template: ChartTemplate | null | undefined, t: TFn, locale: string) => (await load()).makeResolver(template, t, locale)
+/**
+ * For the export: the resolver of a slide's HTML for this template (waits for the runtime; a load failure rejects and the export reports it). Pass the `slides`
+ * the export will measure: the geometry of their maps loads BEFORE this resolves, so a map is never rasterized empty (one that cannot load becomes its table).
+ */
+export const makeDeckChartResolver = async (template: ChartTemplate | null | undefined, t: TFn, locale: string, slides?: ReadonlyArray<string | null | undefined>) => {
+  const resolve = (await load()).makeResolver(template, t, locale)
+  if (slides) await resolve.preload(slides, { final: true })
+  return resolve
+}
