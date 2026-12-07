@@ -165,6 +165,68 @@ test('a map with no-data regions keeps its hatch pattern in the SVG that the PNG
   await ctx.close()
 })
 
+test('D59: two rendered maps keep unique hatch ids, hatch their regions and legend, and preserve the hatch in PNG export', async ({ browser }) => {
+  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(UNMATCHED), v2(WORLD, 1)])
+  const surfaces = page.locator(SURFACE)
+  await expect(surfaces).toHaveCount(2, { timeout: 20_000 })
+  const actual = await surfaces.evaluateAll((svgs) => svgs.map((svg) => {
+    const pattern = svg.querySelector('pattern')
+    const id = pattern?.id ?? ''
+    const stroke = pattern?.querySelector('line')?.getAttribute('stroke') ?? ''
+    const region = svg.querySelector(`path[fill="url(#${id})"]`)
+    const legend = svg.querySelector(`rect[fill="url(#${id})"]`)
+    return { id, stroke, regionStroke: region?.getAttribute('stroke'), legendStroke: legend?.getAttribute('stroke'), legendFill: legend?.getAttribute('fill') }
+  }))
+  const ids = actual.map((x) => x.id)
+  expect(ids.every((id) => /^nodata-/.test(id))).toBe(true)
+  expect(new Set(ids).size).toBe(2)
+  for (const x of actual) {
+    expect(x.regionStroke).toBe(x.stroke)
+    expect(x.legendStroke).toBe(x.stroke)
+    expect(x.legendFill).toBe(`url(#${x.id})`)
+  }
+  const b = block(page, UNMATCHED.format.title)
+  const [download] = await Promise.all([page.waitForEvent('download'), b.getByRole('button', { name: 'Export as image (PNG)' }).click()])
+  const png = readFileSync(await download.path())
+  expect(png.subarray(1, 4).toString()).toBe('PNG')
+  const raster = await page.evaluate(async ({ base64, title }) => {
+    const block = [...document.querySelectorAll('[data-block="chart"]')].find((el) => el.textContent.includes(title))
+    const svg = block.querySelector('svg[data-chart-surface]')
+    const path = [...svg.querySelectorAll('path[fill^="url(#"]')].sort((a, b) => b.getBBox().width * b.getBBox().height - a.getBBox().width * a.getBBox().height)[0]
+    const box = path.getBBox()
+    let sample = null
+    for (let y = box.y + 2; y < box.y + box.height - 2; y += 2) for (let x = box.x + 2; x < box.x + box.width - 2; x += 2) {
+      if (!path.isPointInFill(new DOMPoint(x, y))) continue
+      const edge = Math.min(x - box.x, box.x + box.width - x, y - box.y, box.y + box.height - y)
+      if (!sample || edge > sample.edge) sample = { x, y, edge }
+    }
+    if (!sample || sample.edge < 20) throw new Error('no interior sample away from the region outline')
+    const vb = svg.viewBox.baseVal
+    const x = sample.x / vb.width * svg.clientWidth * 2
+    const y = sample.y / vb.height * svg.clientHeight * 2
+    const img = new Image()
+    img.src = `data:image/png;base64,${base64}`
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    const line = svg.querySelector('pattern line').getAttribute('stroke').match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16))
+    const px = Math.round(x); const py = Math.round(y); let hatchPixels = 0
+    for (let dy = -30; dy <= 30; dy++) for (let dx = -30; dx <= 30; dx++) {
+      const xx = px + dx; const yy = py + dy
+      if (xx < 0 || yy < 0 || xx >= canvas.width || yy >= canvas.height) continue
+      const i = (yy * canvas.width + xx) * 4; const d = pixels.subarray(i, i + 3)
+      if (Math.max(Math.abs(d[0] - line[0]), Math.abs(d[1] - line[1]), Math.abs(d[2] - line[2])) <= 8) hatchPixels++
+    }
+    return { hatchPixels, width: img.naturalWidth, height: img.naturalHeight }
+  }, { base64: png.toString('base64'), title: UNMATCHED.format.title })
+  expect(raster.hatchPixels).toBeGreaterThan(10)
+  await ctx.close()
+})
+
 test('a spec whose regions do not resolve is the data in a table with the quiet footnote; a failed geometry fetch offers Try again', async ({ browser }) => {
   const nope = { v: 2, type: 'choropleth', data: { geo: [['Foo', 1], ['Bar', 2], ['Baz', 3]] }, format: { title: 'Nothing resolves' } }
   let fail = true
