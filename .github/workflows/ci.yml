@@ -345,6 +345,13 @@ jobs:
     # Each shard builds the client itself (~1 min) instead of sharing an artifact:
     # an upload + download per shard costs about as much and adds a job dependency.
     timeout-minutes: 25
+    # The official Playwright image, pinned to the @playwright/test version in
+    # package.json (keep them equal): it ships Chromium and every system library, so
+    # there is no browser download and no apt step. `playwright install-deps` on a
+    # browser-cache hit took 713 s on a runner (PR #287), the whole variance of the job.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --ipc=host
     strategy:
       fail-fast: false
       matrix:
@@ -362,21 +369,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --include=dev --ignore-scripts
-
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Install Chromium for Playwright
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
-
-      - name: Install Chromium system dependencies (browser cache hit)
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium
 
       - name: Build the client
         run: npm run build:client
