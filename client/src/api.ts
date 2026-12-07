@@ -158,6 +158,15 @@ export async function getActiveTurn(sessionId: string | number, signal?: AbortSi
   return r.json()
 }
 
+/** Like getActiveTurn, but keeps 404 (chat missing or not accessible to the caller) apart from 204 (accessible chat, no run): only 204 proves there is no run. */
+export async function lookupActiveTurn(sessionId: string | number, signal?: AbortSignal): Promise<ActiveTurn | 'none' | 'no_access'> {
+  const r = await fetch(`/api/sessions/${sessionId}/turn`, { signal })
+  if (r.status === 204) return 'none'
+  if (r.status === 404) return 'no_access'
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return r.json()
+}
+
 /**
  * Re-attaches to a run's event stream: replays `seq > after`, then goes live, ending with run_end (the follower sees it). Resolves when the
  * connection closes; throws (with `status`) when it cannot open.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { cancelTurn, getActiveTurn, getJSON, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
+import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
@@ -862,6 +862,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
     void (async () => {
       let confirmedNone = 0
+      let noAccessShown = false
       while (live()) {
         // A NEW chat has no id yet. The server announces the run (`run` frame, which sends the cancel from onFrame) BEFORE `meta` (the chat id), so
         // nothing here may let go of the stream: wait for either frame, and read the id fresh every round (`meta` sets it). The stream ending with
@@ -869,8 +870,20 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
         const id = currentIdRef.current
         if (id != null) {
           try {
-            const active = await getActiveTurn(id)
+            const found = await lookupActiveTurn(id)
             if (!live()) return
+            if (found === 'no_access') {
+              // 404: the chat is gone or no longer accessible to us. That says nothing about the accepted run (it may still be live), so it never
+              // counts toward the cutoff: tell the user once, and keep the stream and the lookup going like for any unavailable answer.
+              confirmedNone = 0
+              if (!noAccessShown) {
+                noAccessShown = true
+                pushToast(t('turn.stopNoAccess'))
+              }
+              await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
+              continue
+            }
+            const active = found === 'none' ? null : found
             if (active?.status === 'running') {
               stopPendingRef.current = false
               runIdRef.current = runIdRef.current || active.runId

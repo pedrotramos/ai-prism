@@ -36,7 +36,7 @@ test('a lookup that finds an interrupted run does not drop the stream', async ({
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
   const page = await ctx.newPage()
   await page.clock.install()
-  await page.route('**/api/sessions/27/messages', (route) => route.fulfill({ json: { messages: [] } }))
+  await page.route('**/api/sessions/27/messages', (route) => route.fulfill({ json: { messages: [{ id: '65', role: 'user', content: 'Another question' }] } }))
   const probe = page.waitForResponse((r) => r.url().endsWith(`/api/sessions/${SESSION}/turn`) && r.status() === 204)
   await page.goto(`${baseURL}/#/chat/${SESSION}`)
   await probe
@@ -51,5 +51,10 @@ test('a lookup that finds an interrupted run does not drop the stream', async ({
   for (let i = 0; i < 20; i++) await page.clock.fastForward(1000) // far past the 15-answer cutoff
   await expect(stop).toBeVisible() // still attached: nothing was dropped on the strength of an ended run
   expect((await fx(baseURL, '/state')).cancels).toBe(0)
+  // the stream still open carries the run to its end: Continue is offered through this same Stop path
+  await page.evaluate(() => { window.__sse.push({ type: 'run', runId: '00000000-0000-4000-8000-000000000027', seq: 1 }); window.__sse.end() })
+  const banner = page.locator('[data-turn-interrupted]')
+  await expect(banner).toBeVisible()
+  await expect(banner.getByRole('button', { name: 'Continue' })).toBeVisible()
   await ctx.close()
 })
