@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=e7173b4550ee046d023fe571df1f1f4ef28c016a status=current -->
+<!-- i18n: source=docs/operations.md source-hash=74fa6e8a0517e3430b10f3964182166532219760 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -329,6 +329,25 @@ O que esse smoke **não** prova: autenticação do proxy do Apps, Lakebase real,
 latência reais. Esses pontos continuam com o smoke pós-deploy contra a URL do App
 ([§6.1](#61-deploy)). Para reproduzir localmente, veja "Smoke local" em
 [CONTRIBUTING.md](CONTRIBUTING.md#smoke-local).
+
+### 5.4 Ciclo rápido de iteração: a execução da CI é o gate
+
+Quem implementa roda **testes focados localmente** (o arquivo ou a pasta que mexeu, mais
+`npm run typecheck`); não roda a suíte node inteira nem o Playwright inteiro na própria
+máquina. **O gate é a execução da CI no head exato do PR.** A CI roda em pull requests para
+`main` e para a branch de integração `megabrain/ui-revamp`; um novo push cancela a execução
+anterior.
+
+| Job | O que faz |
+| --- | --- |
+| `Unit tests (G-unit, G-iso) i/4` | a suíte node dividida em 4 shards (`node tests/run.mjs --shard i/4`: partição determinística por tamanho de arquivo, cada arquivo em exatamente um shard), cada um com seu próprio serviço Postgres; `--fail-on-skip` e cada contagem de `--expect` valem no shard que roda o arquivo |
+| `Build & QA` | i18n dos docs, `npm run qa`, bundle, boot, smoke, auditoria só de relatório |
+| `E2E + accessibility (G-e2e) i/4` | Playwright dividido em 4 shards (`--shard=i/4`, arquivos inteiros; a barra de regressão de a11y fica em um só shard) |
+| `Typecheck`, `Changelog`, `databricks bundle validate` | como antes; o job do bundle é pulado (não falha) sem credenciais de workspace |
+| `CI gate` | o único check obrigatório: verde só quando todos os jobs acima passaram (os jobs de changelog e de bundle podem ser pulados) |
+
+Para reproduzir um shard localmente: `node tests/run.mjs --shard 2/4 ...` (precisa de um
+Postgres e de `PGPORT`, como a execução completa).
 
 ### CI (branch Lakebase efêmera)
 
