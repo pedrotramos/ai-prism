@@ -328,6 +328,25 @@ models and latency. Those stay with the post-deploy smoke against the App URL
 ([§6.1](#61-deploy)). To reproduce it locally, see "Local smoke" in
 [CONTRIBUTING.md](../CONTRIBUTING.md#local-smoke).
 
+### 5.4 Fast iteration loop: the CI run is the gate
+
+Workers run **focused tests locally** (the file or folder they touched, plus
+`npm run typecheck`); they do not run the full node suite or the full Playwright
+suite on their machine. **The gate is the CI run on the exact PR head.** CI runs on pull
+requests to `main` and to the `megabrain/ui-revamp` integration branch; a new push
+cancels the previous run.
+
+| Job | What it does |
+| --- | --- |
+| `Unit tests (G-unit, G-iso) i/4` | the node suite split in 4 shards (`node tests/run.mjs --shard i/4`: a deterministic partition by file size, every file in exactly one shard), each with its own Postgres service; `--fail-on-skip` and every `--expect` count are enforced in the shard that runs the file |
+| `Build & QA` | docs i18n, `npm run qa`, bundle, boot, smoke, report-only audit |
+| `E2E + accessibility (G-e2e) i/4` | Playwright split in 4 shards (`--shard=i/4`, whole files; the a11y regression bar stays in one shard) |
+| `Typecheck`, `Changelog`, `databricks bundle validate` | as before; the bundle job skips (does not fail) without workspace credentials |
+| `CI gate` | the single required check: green only when every job above succeeded (the changelog and bundle jobs may be skipped) |
+
+Reproduce one shard locally with `node tests/run.mjs --shard 2/4 ...` (it needs a
+Postgres and `PGPORT`, like the full run).
+
 ### CI (ephemeral Lakebase branch)
 
 The [`Lakebase branch`](../.github/workflows/lakebase-branch.yml) workflow (separate from
