@@ -25,3 +25,6 @@ scratch-decks/
 
 # kilobrain workspace
 .kilobrain/
+
+# kilobrain working notes (briefs, design notes, evidence)
+.kilobrain/
