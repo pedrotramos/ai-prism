@@ -9,3 +9,4 @@ DROP FUNCTION IF EXISTS ai_prism.aip_my_agent_version_ids();
 DROP FUNCTION IF EXISTS ai_prism.aip_my_agent_ids(int);
 DROP FUNCTION IF EXISTS ai_prism.aip_studio_agents_guard();
 DROP FUNCTION IF EXISTS ai_prism.aip_agent_versions_immutable();
+DROP FUNCTION IF EXISTS ai_prism.aip_run_steps_ok(jsonb);

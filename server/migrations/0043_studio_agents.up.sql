@@ -18,6 +18,23 @@
 -- are immutable for everyone (trigger aip_studio_agents_guard). They cannot change members or delete (owner-only policies).
 -- DDL only; idempotent (IF NOT EXISTS, CREATE OR REPLACE, drop + create policy). Down: 0043_studio_agents.down.sql.
 
+-- steps are metadata only: every entry is an object with keys among node, status, ms, code, and scalar values of the right shape. A prompt, a
+-- tool argument or a tool result can therefore never be stored in a step, whatever key it travels under.
+CREATE OR REPLACE FUNCTION ai_prism.aip_run_steps_ok(steps jsonb) RETURNS boolean
+  LANGUAGE sql IMMUTABLE
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+    SELECT jsonb_typeof(steps) = 'array' AND jsonb_array_length(steps) <= 200 AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(steps) e
+       WHERE jsonb_typeof(e) <> 'object'
+          OR EXISTS (SELECT 1 FROM jsonb_object_keys(e) k WHERE k NOT IN ('node', 'status', 'ms', 'code'))
+          OR (e ? 'node' AND (jsonb_typeof(e->'node') <> 'string' OR char_length(e->>'node') > 64))
+          OR (e ? 'status' AND (jsonb_typeof(e->'status') <> 'string' OR (e->>'status') !~ '^[a-z_]{1,32}$'))
+          OR (e ? 'ms' AND (jsonb_typeof(e->'ms') <> 'number' OR (e->>'ms')::numeric < 0 OR (e->>'ms')::numeric > 86400000))
+          OR (e ? 'code' AND (jsonb_typeof(e->'code') <> 'string' OR (e->>'code') !~ '^[a-z_0-9.]{1,64}$'))
+    )
+  $fn$;
+
 CREATE TABLE IF NOT EXISTS ai_prism.studio_agents (
   id BIGSERIAL PRIMARY KEY,
   owner_email TEXT NOT NULL CHECK (owner_email = lower(owner_email) AND char_length(owner_email) BETWEEN 1 AND 320),
@@ -73,7 +90,7 @@ CREATE TABLE IF NOT EXISTS ai_prism.studio_agent_runs (
   session_id BIGINT REFERENCES ai_prism.chat_sessions(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled', 'awaiting_approval')),
   error_code TEXT CHECK (error_code IS NULL OR error_code ~ '^[a-z_0-9.]{1,64}$'),
-  steps JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(steps) = 'array' AND jsonb_array_length(steps) <= 200),
+  steps JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (ai_prism.aip_run_steps_ok(steps)),
   output JSONB CHECK (output IS NULL OR octet_length(output::text) <= 2000000),
   cost_usd NUMERIC(12, 6),
   started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

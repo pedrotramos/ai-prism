@@ -38,8 +38,10 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_my_agent_version_ids() RETURNS bigint[]
 -- the read policies above no longer name agent_share_requests, so the tables can go
 DROP TABLE IF EXISTS ai_prism.user_notifications;
 DROP TABLE IF EXISTS ai_prism.agent_share_requests;
-DROP FUNCTION IF EXISTS ai_prism.aip_admin_decide_agent_share(bigint, text, text, text, text);
+DROP FUNCTION IF EXISTS ai_prism.aip_admin_decide_agent_share(bigint, text, text, text);
 DROP FUNCTION IF EXISTS ai_prism.aip_admin_requested_agent_ids();
 DROP FUNCTION IF EXISTS ai_prism.aip_notify(text, text, jsonb);
 DROP FUNCTION IF EXISTS ai_prism.aip_user_notifications_guard();
 DROP FUNCTION IF EXISTS ai_prism.aip_agent_share_requests_guard();
+DROP FUNCTION IF EXISTS ai_prism.aipa_agent_share_audit();
+DROP FUNCTION IF EXISTS ai_prism.aip_actor_hash();

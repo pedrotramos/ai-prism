@@ -21,8 +21,13 @@
 -- group, account scope = any signed-in user; rank 1, and the version of the request (not whatever the owner published later).
 --
 -- agent_share_requests and user_notifications are ENABLE without FORCE row-level security: the definer functions read and write them as their owner.
--- The audit policy (aipa_ family of admin_audit, like 0020/0027) lets a user append agent.share.request / agent.share.withdraw for an agent she owns;
--- an admin's approve/reject/revoke rows pass the existing admin-flag policy (0007).
+-- Audit: nobody appends agent.share.* rows by hand. The request and withdraw rows are written by the AFTER trigger aipa_agent_share_audit (definer),
+-- from the real state transition, and the policy aipa_agent_audit_insert admits only a row written from inside a trigger run by a SECURITY DEFINER
+-- function (pg_trigger_depth() > 0 and current_user <> session_user: the 0026 pattern), so a direct INSERT by the app role is refused. The admin's
+-- approve/reject/revoke rows are written by aip_admin_decide_agent_share (admin flag, 0007's policy). The ACTOR of every one of these rows is derived in
+-- the database from app.user_email (first 12 hex of sha256(lower(btrim(e-mail))), the unkeyed scheme of audit.ts userHash, exactly as 0026): no caller
+-- supplies a hash, so none can be forged. requested_by_hash is overwritten from the same source on insert. Known residual (as 0026): the actor is as
+-- trustworthy as app.user_email, which the app sets on the shared role; the keyed HMAC of other audit rows cannot be computed here (the key is an app secret).
 -- DDL only; idempotent. Down: 0044_agent_sharing.down.sql.
 
 CREATE TABLE IF NOT EXISTS ai_prism.agent_share_requests (
@@ -56,6 +61,15 @@ CREATE TABLE IF NOT EXISTS ai_prism.user_notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_user_notifications_recipient ON ai_prism.user_notifications (recipient_email, id DESC);
 
+-- the actor of an audit row and the reviewer of a decision: derived from the transaction identity, never from an argument
+CREATE OR REPLACE FUNCTION ai_prism.aip_actor_hash() RETURNS text
+  LANGUAGE sql STABLE
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+    SELECT CASE WHEN NULLIF(current_setting('app.user_email', true), '') IS NULL THEN NULL
+                ELSE substr(encode(sha256(convert_to(lower(btrim(current_setting('app.user_email', true))), 'UTF8')), 'hex'), 1, 12) END
+  $fn$;
+
 -- ---- the state machine ---------------------------------------------------------------------------------------------------------------
 -- SECURITY DEFINER: it reads the version (to check the hash) and moves the previous approved row, neither of which the writer may do.
 CREATE OR REPLACE FUNCTION ai_prism.aip_agent_share_requests_guard() RETURNS trigger
@@ -78,6 +92,8 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_agent_share_requests_guard() RETURNS tri
       IF owner IS NULL OR owner <> NEW.requested_by THEN
         RAISE EXCEPTION 'agent_share_requests: permission denied, only the owner requests a share' USING ERRCODE = '42501';
       END IF;
+      -- the requester's hash is derived from the transaction identity, never taken from the caller
+      NEW.requested_by_hash := ai_prism.aip_actor_hash();
       RETURN NEW;
     END IF;
 
@@ -120,6 +136,32 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_agent_share_requests_guard() RETURNS tri
 DROP TRIGGER IF EXISTS aip_agent_share_requests_guard ON ai_prism.agent_share_requests;
 CREATE TRIGGER aip_agent_share_requests_guard BEFORE INSERT OR UPDATE ON ai_prism.agent_share_requests
   FOR EACH ROW EXECUTE FUNCTION ai_prism.aip_agent_share_requests_guard();
+
+-- The request and withdraw audit rows, written from the actual transition (AFTER, so the row exists and the transition passed the guard).
+CREATE OR REPLACE FUNCTION ai_prism.aipa_agent_share_audit() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+  DECLARE
+    act text := ai_prism.aip_actor_hash();
+  BEGIN
+    IF act IS NULL THEN
+      RETURN NULL;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+      INSERT INTO ai_prism.admin_audit (actor_hash, action, target, details)
+      VALUES (act, 'agent.share.request', 'agent:' || NEW.agent_id, jsonb_build_object('request', NEW.id, 'version', NEW.version, 'scope', NEW.scope));
+    ELSIF OLD.status = 'pending' AND NEW.status = 'withdrawn' THEN
+      INSERT INTO ai_prism.admin_audit (actor_hash, action, target, details)
+      VALUES (act, 'agent.share.withdraw', 'agent:' || NEW.agent_id, jsonb_build_object('request', NEW.id));
+    END IF;
+    RETURN NULL;
+  END
+  $fn$;
+REVOKE ALL ON FUNCTION ai_prism.aipa_agent_share_audit() FROM PUBLIC;
+DROP TRIGGER IF EXISTS aipa_agent_share_audit ON ai_prism.agent_share_requests;
+CREATE TRIGGER aipa_agent_share_audit AFTER INSERT OR UPDATE ON ai_prism.agent_share_requests
+  FOR EACH ROW EXECUTE FUNCTION ai_prism.aipa_agent_share_audit();
 
 -- the inbox row may only be marked read
 CREATE OR REPLACE FUNCTION ai_prism.aip_user_notifications_guard() RETURNS trigger
@@ -204,16 +246,17 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_my_agent_version_ids() RETURNS bigint[]
     ) x
   $fn$;
 
--- The admin's decision. Returns approved | rejected | revoked | stale | not_found | self_review. A caller that is not an admin acting as a
+-- The admin's decision; the reviewer is the authenticated admin (aip_actor_hash), not an argument. Returns approved | rejected | revoked | stale | not_found | self_review. A caller that is not an admin acting as a
 -- named person gets an error (42501), never a value. Everything below is one transaction: the decision (and so the state machine), the audit
 -- row and the notification commit together or not at all.
-CREATE OR REPLACE FUNCTION ai_prism.aip_admin_decide_agent_share(p_id bigint, p_decision text, p_expected_hash text, p_reason text, p_reviewer_hash text) RETURNS text
+CREATE OR REPLACE FUNCTION ai_prism.aip_admin_decide_agent_share(p_id bigint, p_decision text, p_expected_hash text, p_reason text) RETURNS text
   LANGUAGE plpgsql SECURITY DEFINER
   SET search_path = ai_prism, pg_temp
   AS $fn$
   DECLARE
     me text := lower(NULLIF(current_setting('app.user_email', true), ''));
     rsn text := NULLIF(btrim(coalesce(p_reason, '')), '');
+    reviewer text := ai_prism.aip_actor_hash();
     r ai_prism.agent_share_requests%ROWTYPE;
     agent_owner text;
     new_status text;
@@ -225,9 +268,6 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_decide_agent_share(p_id bigint, p_
     END IF;
     IF p_decision NOT IN ('approve', 'reject', 'revoke') THEN
       RAISE EXCEPTION 'aip_admin_decide_agent_share: unknown decision' USING ERRCODE = '22023';
-    END IF;
-    IF NULLIF(btrim(coalesce(p_reviewer_hash, '')), '') IS NULL THEN
-      RAISE EXCEPTION 'aip_admin_decide_agent_share: reviewer hash is required' USING ERRCODE = '22023';
     END IF;
     IF p_decision <> 'approve' AND rsn IS NULL THEN
       RAISE EXCEPTION 'aip_admin_decide_agent_share: a reason is required' USING ERRCODE = '22023';
@@ -241,7 +281,7 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_decide_agent_share(p_id bigint, p_
       RETURN 'not_found';
     END IF;
     SELECT a.owner_email INTO agent_owner FROM ai_prism.studio_agents a WHERE a.id = r.agent_id;
-    IF me = agent_owner OR p_reviewer_hash = r.requested_by_hash THEN
+    IF me = agent_owner OR reviewer = r.requested_by_hash THEN
       RETURN 'self_review';
     END IF;
 
@@ -252,11 +292,11 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_decide_agent_share(p_id bigint, p_
 
     new_status := CASE p_decision WHEN 'approve' THEN 'approved' WHEN 'reject' THEN 'rejected' ELSE 'revoked' END;
     UPDATE ai_prism.agent_share_requests
-       SET status = new_status, reviewed_by_hash = p_reviewer_hash, reviewed_at = now(), reason = rsn
+       SET status = new_status, reviewed_by_hash = reviewer, reviewed_at = now(), reason = rsn
      WHERE id = r.id;
 
     INSERT INTO ai_prism.admin_audit (actor_hash, action, target, details)
-    VALUES (p_reviewer_hash, 'agent.share.' || p_decision, 'agent:' || r.agent_id,
+    VALUES (reviewer, 'agent.share.' || p_decision, 'agent:' || r.agent_id,
             jsonb_build_object('request', r.id, 'version', r.version, 'scope', r.scope, 'hash', r.version_hash));
 
     payload := jsonb_build_object('agentId', r.agent_id, 'requestId', r.id, 'version', r.version, 'scope', r.scope);
@@ -304,11 +344,11 @@ BEGIN
   EXECUTE 'DROP POLICY IF EXISTS aipas_notification_delete ON ai_prism.user_notifications';
   EXECUTE format('CREATE POLICY aipas_notification_delete ON ai_prism.user_notifications FOR DELETE USING (recipient_email = %s)', me);
 
-  -- the audit rows of the owner's own request and withdrawal (the admin's decisions pass 0007's admin-flag policy)
+  -- the request / withdraw audit rows: only from the AFTER trigger above (a SECURITY DEFINER function), never a direct INSERT
   EXECUTE 'DROP POLICY IF EXISTS aipa_agent_audit_insert ON ai_prism.admin_audit';
-  EXECUTE format('CREATE POLICY aipa_agent_audit_insert ON ai_prism.admin_audit FOR INSERT WITH CHECK ('
-       || '%s IS NOT NULL AND action IN (''agent.share.request'', ''agent.share.withdraw'') AND pg_column_size(details) <= 2048 '
-       || 'AND CASE WHEN target ~ ''^agent:[0-9]{1,18}$'' THEN substring(target from 7)::bigint = ANY ((SELECT ai_prism.aip_my_agent_ids(3))::bigint[]) ELSE false END)', me);
+  EXECUTE 'CREATE POLICY aipa_agent_audit_insert ON ai_prism.admin_audit FOR INSERT WITH CHECK ('
+       || 'action IN (''agent.share.request'', ''agent.share.withdraw'') AND pg_trigger_depth() > 0 AND current_user <> session_user '
+       || 'AND target ~ ''^agent:[0-9]{1,18}$'' AND pg_column_size(details) <= 2048)';
 END
 $up$;
 

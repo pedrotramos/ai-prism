@@ -151,11 +151,33 @@ export async function startRun(c: DbClient, r: { agentId: number; version: numbe
   return { id: Number(x.id), agentId: Number(x.agent_id), version: x.version, status: x.status }
 }
 
-/** Steps carry codes and timings only (no payloads); the output stays with the runner. */
+export interface RunStep {
+  node?: string
+  status?: string
+  ms?: number
+  code?: string
+}
+/** Only the metadata keys survive: node, status, ms, code. Anything else (a prompt, a tool argument or result) is dropped here and refused by the database. */
+export function sanitizeSteps(steps: unknown[] | undefined): RunStep[] {
+  const out: RunStep[] = []
+  for (const raw of steps ?? []) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const s = raw as Record<string, unknown>
+    const e: RunStep = {}
+    if (typeof s.node === 'string') e.node = s.node.slice(0, 64)
+    if (typeof s.status === 'string') e.status = s.status
+    if (typeof s.ms === 'number' && Number.isFinite(s.ms)) e.ms = Math.max(0, Math.round(s.ms))
+    if (typeof s.code === 'string') e.code = s.code
+    out.push(e)
+  }
+  return out
+}
+
+/** Steps carry codes and timings only (no payloads, see sanitizeSteps); the output stays with the runner. */
 export async function finishRun(c: DbClient, id: number, f: { status: Exclude<RunStatus, 'running'>; steps?: unknown[]; output?: unknown; errorCode?: string | null; costUsd?: number | null }): Promise<boolean> {
   const r = await c.query(
     `UPDATE studio_agent_runs SET status = $2, steps = $3::jsonb, output = $4::jsonb, error_code = $5, cost_usd = $6, finished_at = now() WHERE id = $1`,
-    [id, f.status, JSON.stringify(f.steps ?? []), f.output === undefined ? null : JSON.stringify(f.output), f.errorCode ?? null, f.costUsd ?? null]
+    [id, f.status, JSON.stringify(sanitizeSteps(f.steps)), f.output === undefined ? null : JSON.stringify(f.output), f.errorCode ?? null, f.costUsd ?? null]
   )
   return (r.rowCount ?? 0) > 0
 }

@@ -292,6 +292,18 @@ test('AC policies: the set form only (no per-row definer call), no app.scheduler
 })
 
 // QA red-only regression: runner output must never be duplicated into persisted step metadata.
+test('run steps: the database itself refuses a payload, an unknown key and a wrong shape (the helper strips them first)', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const a = await seed(d)
+  await asApp(d, ANA, (c) => publishVersion(c, a.id, ANA.email))
+  const r = await asApp(d, USR, (c) => startRun(c, { agentId: a.id, version: 1, runnerEmail: USR.email, trigger: 'chat' }))
+  const raw = (steps: unknown) => asApp(d, USR, (c) => c.query(`UPDATE studio_agent_runs SET steps = $2::jsonb WHERE id = $1`, [r.id, JSON.stringify(steps)]))
+  await raw([{ node: 'n1', status: 'ok', ms: 3, code: 'tool_error' }])
+  for (const bad of [[{ payload: 'x' }], [{ node: 'n', output: 'x' }], [{ node: { text: 'x' } }], [{ status: 'Some free text with spaces' }], [{ ms: 'slow' }], [{ code: 'has spaces and text' }], ['text'], [[]]]) {
+    await assert.rejects(raw(bad), /check|violates/i, JSON.stringify(bad))
+  }
+})
+
 test('RED: run steps do not persist arbitrary payload properties', { skip: SKIP }, async () => {
   const d = await deployment()
   const a = await seed(d)

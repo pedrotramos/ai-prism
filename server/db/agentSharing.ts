@@ -3,7 +3,6 @@
 // write policy), which locks the row, compares the hash the admin reviewed, refuses the owner as reviewer, and writes the decision, the
 // audit row and the notification in one transaction. The owner can only withdraw her own pending request.
 import type { DbClient } from './pool.ts'
-import { recordAdminAction } from '../audit.ts'
 
 export type ShareScope = 'workspace' | 'account'
 export type ShareStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'revoked' | 'superseded'
@@ -52,24 +51,22 @@ function shape(r: any): ShareRequest {
 /** The owner's request for one published version. The hash is read from that version: a forged or stale one cannot be stored (trigger). */
 export async function requestShare(
   c: DbClient,
-  r: { agentId: number; version: number; scope: ShareScope; requestedBy: string; requestedByHash: string; note?: string | null }
+  r: { agentId: number; version: number; scope: ShareScope; requestedBy: string; /** ignored: the database derives the requester's hash from the transaction identity */ requestedByHash?: string; note?: string | null }
 ): Promise<ShareRequest> {
   const v = await c.query(`SELECT graph_hash FROM studio_agent_versions WHERE agent_id = $1 AND version = $2`, [r.agentId, r.version])
   if (!v.rows[0]) throw new Error('permission denied or version not found')
   const q = await c.query(
-    `INSERT INTO agent_share_requests (agent_id, version, version_hash, scope, requested_by, requested_by_hash, note) VALUES ($1, $2, $3, $4, lower($5), $6, $7) RETURNING *`,
-    [r.agentId, r.version, v.rows[0].graph_hash, r.scope, r.requestedBy, r.requestedByHash, r.note ?? null]
+    `INSERT INTO agent_share_requests (agent_id, version, version_hash, scope, requested_by, note) VALUES ($1, $2, $3, $4, lower($5), $6) RETURNING *`,
+    [r.agentId, r.version, v.rows[0].graph_hash, r.scope, r.requestedBy, r.note ?? null]
   )
-  await recordAdminAction(c, r.requestedBy, { action: 'agent.share.request', target: `agent:${r.agentId}`, details: { request: Number(q.rows[0].id), version: r.version, scope: r.scope } })
   return shape(q.rows[0])
 }
 
 /** True when the caller's own pending request was withdrawn. */
 export async function withdrawShare(c: DbClient, id: number): Promise<boolean> {
-  const q = await c.query(`UPDATE agent_share_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'pending' RETURNING agent_id, requested_by`, [id])
-  if (!q.rows[0]) return false
-  await recordAdminAction(c, q.rows[0].requested_by, { action: 'agent.share.withdraw', target: `agent:${q.rows[0].agent_id}`, details: { request: id } })
-  return true
+  // the agent.share.withdraw audit row is written by the database trigger from this very transition
+  const q = await c.query(`UPDATE agent_share_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'pending'`, [id])
+  return (q.rowCount ?? 0) > 0
 }
 
 /** What the caller may read: her own requests; an admin reads the requests to decide. */
@@ -81,9 +78,9 @@ export async function listShareRequests(c: DbClient, status?: ShareStatus): Prom
 /** Admin only (the function refuses anyone else). `expectedHash` is the hash of the version the admin looked at. */
 export async function decideShare(
   c: DbClient,
-  d: { id: number; decision: ShareDecision; expectedHash: string; reviewerHash: string; reason?: string | null }
+  d: { id: number; decision: ShareDecision; expectedHash: string; /** ignored: the reviewer is the authenticated admin, derived by the database */ reviewerHash?: string; reason?: string | null }
 ): Promise<DecideOutcome> {
-  const q = await c.query(`SELECT ai_prism.aip_admin_decide_agent_share($1, $2, $3, $4, $5) AS outcome`, [d.id, d.decision, d.expectedHash, d.reason ?? null, d.reviewerHash])
+  const q = await c.query(`SELECT ai_prism.aip_admin_decide_agent_share($1, $2, $3, $4) AS outcome`, [d.id, d.decision, d.expectedHash, d.reason ?? null])
   return q.rows[0].outcome as DecideOutcome
 }
 

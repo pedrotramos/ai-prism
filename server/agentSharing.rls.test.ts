@@ -131,7 +131,7 @@ const OUT: Who = { email: 'out@test.invalid', groups: [] } // signed in, not in 
 const ADM: Who = { email: 'adm@test.invalid', admin: true }
 const ADM_OWNER: Who = { email: 'ana@test.invalid', admin: true } // an admin who is also the owner
 const GRAPH = { nodes: [{ id: 'n1', type: 'start' }], edges: [] }
-const HASH_ANA = 'h_ana' // actorHash(email) is computed by the app; the database only compares it
+const HASH_ANA = 'h_ana' // ignored by the database (it derives the hash from the identity); kept to prove it is ignored
 const HASH_ADM = 'h_adm'
 
 async function published(d: Dep) {
@@ -215,7 +215,7 @@ test('AC decision: nothing takes effect before approval; approve is admin-only, 
   // audit and notification of the decision
   const au = await audits(d, 'agent.share.approve')
   assert.equal(au.length, 1)
-  assert.equal(au[0].actor_hash, HASH_ADM)
+  assert.equal(au[0].actor_hash, actorHash(ADM.email), 'the reviewer is derived from the authenticated identity, not from an argument')
   assert.equal(au[0].target, `agent:${a.id}`)
   assert.equal(JSON.stringify(au[0]).includes('ana@test.invalid'), false, 'no e-mail in the audit row')
   const notes = await asApp(d, ANA, (c) => listNotifications(c))
@@ -286,9 +286,10 @@ test('AC structure: RLS flags (neither table is FORCE: the definer functions wri
   assert.equal(await n('user_notifications'), 3)
   const ag = await asApp(d, ANA, (c) => createStudioAgent(c, ANA.email, { name: 'Audit', description: '' }))
   const ins = (action: string, target: string) => (c: pg.Client) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('x', $1, $2, '{}'::jsonb)`, [action, target])
-  // the owner may append her own request/withdraw row, nothing else: not a decision, not for another agent, not for a malformed target
-  await asApp(d, ANA, ins('agent.share.request', `agent:${ag.id}`))
+  // nobody appends a share audit row by hand, the owner included (the rows come from the state transition)
   for (const [who, action, target] of [
+    [ANA, 'agent.share.request', `agent:${ag.id}`],
+    [ANA, 'agent.share.withdraw', `agent:${ag.id}`],
     [ANA, 'agent.share.approve', `agent:${ag.id}`],
     [ANA, 'agent.share.revoke', `agent:${ag.id}`],
     [BOB, 'agent.share.request', `agent:${ag.id}`],
