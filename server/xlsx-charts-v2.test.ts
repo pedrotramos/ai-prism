@@ -82,16 +82,16 @@ test('a sorted bar with a highlight: native chart, plotted from the hidden _pris
   const wb = await reopen(buf)
   const h = wb.getWorksheet('_prism_charts')!
   assert.equal(h.state, 'hidden')
-  assert.deepEqual([2, 3, 4, 5].map((r) => h.getCell(r, 1).value), ['Norte', 'Oeste', 'Leste', 'Sul'])
+  assert.deepEqual([2, 3, 4, 5].map((r) => (h.getCell(r, 1).value as Loose).result), ['Norte', 'Oeste', 'Leste', 'Sul'], 'the labels are live links too')
   assert.deepEqual([2, 3, 4, 5].map((r) => (h.getCell(r, 2).value as Loose).result), [40, 30, 25, 10])
   assert.match((h.getCell(2, 2).value as Loose).formula, /^'?Vendas'?!\$?B\$?4$/, 'the value is a live link to the table cell')
-  assert.equal(wb.getWorksheet('Vendas')!.getCell(3, 1).value, 'Região', 'the table itself is not reordered')
+  assert.deepEqual([3, 4, 5, 6].map((r) => wb.getWorksheet('Vendas')!.getCell(r, 1).value), ['Sul', 'Norte', 'Leste', 'Oeste'], 'the table itself is not reordered')
 })
 
 test('a sort over a table that is already in that order plots from the table: no helper sheet', async () => {
   const { buf, zip } = await render(book([chart('bar', { format: { sort: { by: 'value', order: 'desc' } } })], [['Norte', 40, 8], ['Oeste', 30, 6], ['Leste', 25, 5], ['Sul', 10, 3]]))
   const x = await chartXml(zip)
-  assert.match(x, /<c:f>'Vendas'!\$B\$4:\$B\$7<\/c:f>/)
+  assert.match(x, /<c:f>'Vendas'!\$B\$3:\$B\$6<\/c:f>/)
   assert.doesNotMatch(x, /_prism_charts/)
   assert.equal((await reopen(buf)).getWorksheet('_prism_charts'), undefined)
 })
@@ -114,7 +114,7 @@ test('a combo with y2: a bar plot, a line plot and a second value axis; each ser
   assert.match(x, /<c:barChart>/)
   assert.match(x, /<c:lineChart>/)
   assert.equal((x.match(/<c:valAx>/g) ?? []).length, 2)
-  assert.match(x, /<c:f>'Vendas'!\$C\$4:\$C\$7<\/c:f>/)
+  assert.match(x, /<c:f>'Vendas'!\$C\$3:\$C\$6<\/c:f>/)
 })
 
 test('a percent stack and a log axis', async () => {
@@ -146,16 +146,25 @@ test('a waterfall: stacked columns with an assist series from the helper range; 
 })
 
 test('every file is reopened by ExcelJS and its chart parts are wired: content types, drawing rels, sheet rels', async () => {
-  const kinds = ['bar', 'line', 'area', 'combo', 'scatter', 'bubble', 'histogram', 'pie', 'donut', 'slope']
-  const { buf, zip } = await render(book(kinds.map((k) => chart(k, { valueColumns: k === 'bubble' ? [1, 2] : [1] }))))
+  const num = { kind: 'table', columns: [{ header: 'x' }, { header: 'y' }, { header: 'tam' }], rows: [[1, 2, 5], [2, 4, 9], [3, 3, 7]] }
+  const mk = (ks: string[], tableBlock = 1) => ks.map((k) => chart(k, { tableBlock, valueColumns: k === 'bubble' ? [1, 2] : [1] }))
+  const kinds = ['bar', 'line', 'area', 'combo', 'histogram', 'pie', 'donut', 'scatter', 'bubble', 'slope']
+  const { buf, zip } = await render(
+    book(mk(kinds.slice(0, 6)), undefined, [
+      { name: 'Outra', blocks: [num], charts: mk(['donut', 'scatter', 'bubble'], 0) },
+      { name: 'Slope', blocks: [{ kind: 'table', columns: [{ header: 'Região' }, { header: 'Antes' }], rows: [['2023', 10], ['2024', 14]] }], charts: mk(['slope'], 0) },
+    ])
+  )
   assert.equal(chartParts(zip).length, kinds.length)
   const ct = await zip.file('[Content_Types].xml')!.async('string')
   for (const p of chartParts(zip)) {
     assert.ok(ct.includes(`PartName="/${p}"`), p)
     wellFormed(await zip.file(p)!.async('string'))
   }
-  const rels = await zip.file('xl/drawings/_rels/drawing1.xml.rels')!.async('string')
-  assert.equal((rels.match(/relationships\/chart"/g) ?? []).length, kinds.length)
+  for (const [d, n] of [['drawing1', 6], ['drawing2', 3], ['drawing3', 1]] as const) {
+    const rels = await zip.file(`xl/drawings/_rels/${d}.xml.rels`)!.async('string')
+    assert.equal((rels.match(/relationships\/chart"/g) ?? []).length, n, d)
+  }
   await reopen(buf)
 })
 
@@ -183,7 +192,7 @@ test('a type Excel cannot draw keeps today\'s behaviour: the table, no chart par
     const { buf, zip } = await render(book([chart(type)]))
     assert.equal(chartParts(zip).length, 0, type)
     const ws = (await reopen(buf)).getWorksheet('Vendas')!
-    assert.equal(ws.getCell(4, 2).value, 10, `${type}: the table is intact`)
+    assert.equal(ws.getCell(3, 2).value, 10, `${type}: the table is intact`)
     let note = ''
     ws.eachRow((row) => row.eachCell((c) => typeof c.value === 'string' && /gráfico/i.test(c.value) && (note = c.value)))
     assert.match(note, new RegExp(type), `${type}: says which type could not be drawn`)

@@ -151,3 +151,15 @@ test('the staged workbook goes through the same sanitizer as every spreadsheet w
   const [b] = staged(ctx)
   assert.deepEqual(sanitizeSpreadsheet({ title: b.title, sheets: b.sheets })!.sheets, b.sheets, 'already canonical')
 })
+
+test('update_chart then update_spreadsheet in one answer: both edits land (the workbook edit builds on the staged workbook)', async () => {
+  const ctx = ctxFor()
+  await invokeArtifactTool('tok', resolver(), { chart_id: 's:5:1:0', format: { title: 'Depois' } }, ctx, deps())
+  ctx.toolCallId = 'c2'
+  const upd = artifactToolDefs({ spreadsheet: true, known: KNOWN }).find((d) => d.def.function.name === 'update_spreadsheet')!.resolver
+  await invokeArtifactTool('tok', upd, { spreadsheet_id: '5', title: 'Novo título' }, ctx, deps())
+  assert.equal(ctx.artifacts.size, 1, 'one workbook, one staged version')
+  const [b] = extractPrismBlocks(applyStagedArtifacts('{{toolcall:c1}}{{toolcall:c2}}', ctx.artifacts)).blocks as Loose[]
+  assert.equal(b.title, 'Novo título')
+  assert.equal(chartsOf(b)[0].format.title, 'Depois', 'the chart edit was not lost')
+})

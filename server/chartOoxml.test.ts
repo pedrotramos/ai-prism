@@ -159,7 +159,7 @@ test('chartSpaceXml: a highlighted point is a c:dPt in the accent, the others ar
   parse(x)
   assert.equal(count(x, 'c:dPt'), 4, 'one per category: the hit and the muted rest')
   const dpt = [...x.matchAll(/<c:dPt><c:idx val="(\d)"\/>[\s\S]*?<\/c:dPt>/g)]
-  const colorOf = (i: number) => /srgbClr val="([0-9A-F]{6})"/.exec(dpt[i]![0])![1]
+  const colorOf = (i: number): string => /srgbClr val="([0-9A-F]{6})"/.exec(dpt[i]![0])![1] as string
   assert.equal(colorOf(1).toUpperCase(), DEFAULT_CHART_THEME.accent.replace('#', '').toUpperCase(), 'Sul wears the accent')
   assert.equal(colorOf(0).toUpperCase(), DEFAULT_CHART_THEME.muted.replace('#', '').toUpperCase())
   const none = xml(spec('bar', { highlight: { points: [{ label: 'Sul' }], others: 'normal' } }), refsFor(['Receita'], [[10, 40, 25, 30]]))

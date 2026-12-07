@@ -10,6 +10,7 @@ import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
 import { isChatChartId } from './chartTools.ts'
 import { canonicalizeDeckCharts } from './deckCharts.ts'
 import { logger } from './log.ts'
+import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -1490,7 +1491,9 @@ const SS_BLOCK_KINDS = new Set(['title', 'note', 'section', 'table', 'spacer'])
 // (server/xlsx-export.js). Pivot needs no chart — the table IS the pivot.
 // choropleth (charts C4): a colour scale over the value cells, a geographic key column and an attribution note (server/sheetGeo.ts); kept only
 // when the category column reads as regions (pruneSheetCharts), otherwise the table stays on its own.
-const SS_CHART_KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap', 'choropleth'])
+// v2 (charts CH7): the kind is any chart type the model chooses (shared/chartSpec.ts); it is never replaced. The workbook draws the ones Excel has natively and keeps the
+// table for the rest (server/chartOoxml.ts exportPlan); an unknown kind is still a bar, as before.
+const SS_CHART_KINDS = new Set<string>(CHART_TYPES)
 // Excel sheet-name rules: ≤31 chars, no []:*?/\ — and unique per workbook.
 function sanitizeSheetName(raw: Json, used: Json, idx: Json) {
   let name = typeof raw === 'string' ? raw.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) : ''
@@ -1587,6 +1590,16 @@ function sanitizeSsChart(raw: Json) {
     const col = Number(raw.anchor.col)
     const row = Number(raw.anchor.row)
     if (Number.isInteger(col) && col >= 0 && Number.isInteger(row) && row >= 0) chart.anchor = { col, row }
+  }
+  // v2: the model's format (a ChartFormat). Kept as written, as a plain JSON copy no larger than a chart spec; it is validated against the table's data where the
+  // chart is drawn (server/xlsx-export.ts) and where it is edited (update_chart), never here: this function sees no table.
+  if (raw.format && typeof raw.format === 'object' && !Array.isArray(raw.format)) {
+    try {
+      const text = JSON.stringify(raw.format)
+      if (text !== '{}' && new TextEncoder().encode(text).length <= MAX_SPEC_BYTES) chart.format = JSON.parse(text)
+    } catch {
+      // a format that cannot be serialized is not a format
+    }
   }
   return chart
 }
