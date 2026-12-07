@@ -231,3 +231,28 @@ test('an artifact that does not fit the output budget is cut and the run is flag
   assert.equal(r.artifacts[0]!.body.length, 20)
   assert.equal(r.truncated, true)
 })
+
+test('after a per-call approval the node timeout resumes with what was left: a node that then hangs still fails node_timeout', async () => {
+  const d = deps({
+    requestApproval: async () => (await new Promise((r) => setTimeout(r, 60)), 'approve' as const),
+    agent: async (_cfg, o) => {
+      await o.approveCall({ nodeId: 'a', kind: 'web-fetch', target: null, sends: true, payload: {} })
+      await new Promise((_res, rej) => o.signal.addEventListener('abort', () => rej(new Error('aborted'))))
+      return { text: 'x', usage: { prompt_tokens: 0, completion_tokens: 0 } }
+    },
+  })
+  const gr = g([{ id: 't', type: 'trigger_chat' }, { id: 'a', type: 'agent', config: { instructions: 'i', prompt: 'p', tools: [] } }, out('o', 'x')], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
+  const r = await runGraph(gr, { ...base, trigger: 'chat', deps: d, limits: { nodeTimeoutMs: 20, runTimeoutMs: 5000 } })
+  assert.equal(r.status, 'failed')
+  assert.equal(r.errorCode, 'node_timeout')
+})
+
+test('a per-call approval longer than the node budget does not fail the node when the answer comes', async () => {
+  const d = deps({
+    requestApproval: async () => (await new Promise((r) => setTimeout(r, 60)), 'approve' as const),
+    agent: async (_cfg, o) => ((await o.approveCall({ nodeId: 'a', kind: 'web-fetch', target: null, sends: true, payload: {} })), { text: 'x', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+  })
+  const gr = g([{ id: 't', type: 'trigger_chat' }, { id: 'a', type: 'agent', config: { instructions: 'i', prompt: 'p', tools: [] } }, out('o', '{{a.output}}')], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
+  const r = await runGraph(gr, { ...base, trigger: 'chat', deps: d, limits: { nodeTimeoutMs: 20, runTimeoutMs: 5000 } })
+  assert.equal(r.status, 'succeeded')
+})

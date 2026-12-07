@@ -133,6 +133,8 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     tpl.replace(REF, (m, isInput: string | undefined, id: string | undefined) => (isInput ? opts.input : outputs.has(id!) ? outputs.get(id!)! : m))
 
   let callSeq = 0
+  // per running node: stop and restart its timeout around a human wait (the remaining budget carries over, it is not reset)
+  const nodeClocks = new Map<string, { pause: () => void; resume: () => void; heldMs: () => number }>()
   // a human wait is neither a node overrun nor spent from the run budget; cancelling the run settles it
   async function askApproval(stepId: string, message: string | undefined, sends: ApprovalSend[], signal: AbortSignal): Promise<'approve' | 'reject'> {
     opts.onEvent?.({ type: 'awaiting_approval', stepId, sends })
@@ -165,7 +167,16 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
       case 'agent': {
         const r = await deps.agent(
           { instructions: render(c.instructions ?? ''), prompt: render(c.prompt), ...(c.model ? { model: c.model } : {}), ...(c.temperature !== undefined ? { temperature: c.temperature } : {}), tools: c.tools ?? [] },
-          { signal, ctx, sendsApproved: approved.has(node.id), nodeId: node.id, approveCall: async (send) => (await askApproval(`${node.id}:call:${++callSeq}`, undefined, [send], signal)) === 'approve' }
+          { signal, ctx, sendsApproved: approved.has(node.id), nodeId: node.id, approveCall: async (send) => {
+              // the invoker reading a payload is not the node working: its timer stands still until the answer
+              const hold = nodeClocks.get(node.id)
+              hold?.pause()
+              try {
+                return (await askApproval(`${node.id}:call:${++callSeq}`, undefined, [send], signal)) === 'approve'
+              } finally {
+                hold?.resume()
+              }
+            } }
         )
         return { text: r.text, usage: r.usage }
       }
@@ -228,13 +239,39 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     const forward = () => nodeAbort.abort()
     runAbort.signal.addEventListener('abort', forward, { once: true })
     let timedOut = false
-    // a human wait is not a node overrun
-    const timer = node.type === 'approval' ? null : setTimeout(() => ((timedOut = true), nodeAbort.abort()), budget)
+    // a human wait is not a node overrun: the `approval` node has no timer, and a per-call approval inside another node
+    // pauses it (nodeClocks)
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let remaining = budget
+    let armedAt = 0
+    let held = 0
+    let heldSince = 0
+    const arm = () => {
+      armedAt = deps.now()
+      timer = setTimeout(() => ((timedOut = true), nodeAbort.abort()), Math.max(1, remaining))
+    }
+    if (node.type !== 'approval') {
+      arm()
+      nodeClocks.set(node.id, {
+        pause: () => {
+          if (timer) clearTimeout(timer)
+      nodeClocks.delete(node.id)
+          timer = null
+          remaining -= deps.now() - armedAt
+          heldSince = deps.now()
+        },
+        resume: () => {
+          held += deps.now() - heldSince
+          if (!timedOut && !nodeAbort.signal.aborted) arm()
+        },
+        heldMs: () => held,
+      })
+    }
     let status: StepStatus = 'ok'
     let errorCode: string | undefined
     try {
       const r = await execute(node, nodeAbort.signal)
-      const ms = deps.now() - start
+      const ms = deps.now() - start - (nodeClocks.get(node.id)?.heldMs() ?? 0)
       if (timedOut || (node.type !== 'approval' && ms > limits.nodeTimeoutMs)) throw new NodeError('node_timeout')
       if (r.usage) {
         result.usage.prompt_tokens += r.usage.prompt_tokens || 0
