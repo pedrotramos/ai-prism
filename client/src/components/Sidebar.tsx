@@ -7,6 +7,8 @@ import { useI18n } from '../lib/i18n.tsx'
 import { fmtCost } from './CostBadge.tsx'
 import type { MonthSpend } from './CostMeter.tsx'
 import { projectDotClass } from '../lib/projectColor.ts'
+import { useBranding } from '../lib/branding.tsx'
+import { pickBrandLogo } from '../../../shared/branding.ts'
 import TemporaryBadge from './TemporaryBadge.tsx'
 import { useThemeTransition } from './welcome/themeTransition.ts'
 import { groupSessionsByProject } from './projects/projectsLogic.ts'
@@ -211,6 +213,11 @@ export default function Sidebar({
 }: SidebarProps) {
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const { t, locale } = useI18n() as { t: Translate; locale: string }
+  const { branding, resolvedTheme } = useBranding()
+  const hasSidebarLogo = Boolean(pickBrandLogo(branding, 'sidebar', resolvedTheme))
+  const brandLabel = branding.sidebarTitle || branding.appName
+  const showCustomBrandText = branding.enabled && (!branding.hideSidebarTitle || !hasSidebarLogo) && Boolean(brandLabel)
+  const showDefaultPrismText = !branding.enabled || (!brandLabel && !hasSidebarLogo)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
   const [moving, setMoving] = useState<SidebarSession | null>(null)
@@ -528,13 +535,13 @@ export default function Sidebar({
             aria-expanded={peeking}
             aria-controls="app-sidebar"
           >
-            <Logo size={22} />
+            <Logo size={22} variant="mark" />
           </button>
           <button
             type="button"
             onClick={onNew}
             data-tour="new-chat"
-            className={`mt-2 w-11 h-11 grid place-items-center rounded-control ${newChatBtn}`}
+            className={`mt-2 w-11 h-11 grid place-items-center rounded-cta ${newChatBtn}`}
             aria-label={t('sidebar.newChat')}
             title={t('sidebar.newChat')}
           >
@@ -661,13 +668,20 @@ export default function Sidebar({
           <button
             type="button"
             onClick={go(onNew)}
-            className="flex items-center gap-2.5 p-1 rounded-control hover:bg-[var(--surface-3)] transition-colors duration-fast"
+            className="flex items-center gap-2.5 p-1 rounded-control hover:bg-[var(--surface-3)] transition-colors duration-fast min-w-0"
             title={t('sidebar.home')}
           >
-            <span className="grid place-items-center w-8 h-8 rounded-control border border-[var(--border)] bg-[var(--raised)] text-[var(--text)]">
-              <Logo size={22} />
-            </span>
-            <span className="font-semibold tracking-tight text-body leading-none">AI Prism</span>
+            {hasSidebarLogo ? (
+              <Logo size={26} variant="sidebar" />
+            ) : (
+              <span className="grid place-items-center w-8 h-8 shrink-0 rounded-control border border-[var(--border)] bg-[var(--raised)] text-[var(--text)]">
+                <Logo size={22} variant="mark" />
+              </span>
+            )}
+            {showCustomBrandText && (
+              <span className="font-brand-heading font-semibold tracking-tight text-body leading-none truncate">{brandLabel}</span>
+            )}
+            {showDefaultPrismText && <span className="font-semibold tracking-tight text-body leading-none">AI Prism</span>}
           </button>
           <button
             type="button"
@@ -701,7 +715,7 @@ export default function Sidebar({
             type="button"
             onClick={go(onNew)}
             data-tour="new-chat"
-            className={`w-full min-h-11 flex items-center gap-2 rounded-control px-3 font-medium text-label ${newChatBtn}`}
+            className={`w-full min-h-11 flex items-center gap-2 rounded-cta px-3 font-medium text-label ${newChatBtn}`}
           >
             <Icon.Plus size={18} /> {t('sidebar.newChat')}
           </button>
@@ -869,15 +883,17 @@ export default function Sidebar({
               </div>
             </button>
           </UserMenu>
-          <a
-            href="https://www.databricks.com/product/machine-learning/foundation-models"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 px-3 py-1 text-caption text-[var(--faint)] hover:text-[var(--muted)] transition-colors duration-fast"
-          >
-            <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-            {t('sidebar.poweredBy')}
-          </a>
+          {!(branding.enabled && branding.hidePoweredBy) && (
+            <a
+              href="https://www.databricks.com/product/machine-learning/foundation-models"
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 px-3 py-1 text-caption text-[var(--faint)] hover:text-[var(--muted)] transition-colors duration-fast"
+            >
+              <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+              {branding.enabled && branding.poweredByText ? branding.poweredByText : t('sidebar.poweredBy')}
+            </a>
+          )}
         </div>
       </div>
       {moving && (

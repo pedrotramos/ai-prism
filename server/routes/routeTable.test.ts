@@ -38,6 +38,7 @@ function routeLines() {
 
 // every route, sorted; the chain shows auth/requireAdmin/upload guards per route
 const EXPECTED_ROUTES = [
+  'DELETE /api/admin/branding [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/model-endpoints/:endpointId [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/shares/:id [auth,requireAdmin,<anonymous>]',
@@ -91,6 +92,9 @@ const EXPECTED_ROUTES = [
   'GET /api/artifacts/:kind/:id/versions [auth,<anonymous>]',
   'GET /api/artifacts/:kind/:id/versions/:n [auth,<anonymous>]',
   'GET /api/artifacts/:kind/:id/versions/:n/export [auth,<anonymous>]',
+  'GET /api/branding [auth,<anonymous>]',
+  'GET /api/branding/fonts.css [auth,<anonymous>]',
+  'GET /api/branding/fonts/s/:family/:version/:file [auth,<anonymous>]',
   'GET /api/costs [auth,requireAdmin,costsHandler]',
   'GET /api/costs/meta [auth,requireAdmin,costsMetaHandler]',
   'GET /api/deck-templates [auth,<anonymous>]',
@@ -162,6 +166,8 @@ const EXPECTED_ROUTES = [
   'POST /api/admin/agents/:id/approve [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'POST /api/admin/agents/:id/reject [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'POST /api/admin/agents/:id/revoke [auth,agentsEnvGate,requireAdmin,<anonymous>]',
+  'POST /api/admin/branding/extract-folder [auth,requireAdmin,<anonymous>]',
+  'POST /api/admin/branding/extract-url [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/mcp-catalog/inspect [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/model-endpoints/:endpointId/restore [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/oauth-connection/verify [auth,requireAdmin,oauthConnectionVerify]',
@@ -209,6 +215,7 @@ const EXPECTED_ROUTES = [
   'POST /api/spreadsheets/:id/tweak [auth,<anonymous>]',
   'POST /api/turns/:runId/cancel [auth,<anonymous>]',
   'PUT /api/admin/agents/settings [auth,agentsEnvGate,requireAdmin,<anonymous>]',
+  'PUT /api/admin/branding [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/egress/settings [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/mcp-apps/settings [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',

@@ -59,8 +59,16 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-body, 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
   -webkit-font-smoothing: antialiased;
+}
+
+.font-brand-heading {
+  font-family: var(--font-heading, var(--font-body, 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif));
+}
+
+.rounded-cta {
+  border-radius: var(--radius-cta, var(--radius-control));
 }
 
 ::-webkit-scrollbar {

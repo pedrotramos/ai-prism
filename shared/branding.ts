@@ -1,0 +1,742 @@
+// Shared UI Branding schema, validation, sanitization, and WCAG AA token
+// derivation — single source of truth used by BOTH server (validation,
+// persistence, AI Branding Agent) and client (live CSS variable injection,
+// admin Branding editor, contrast badges).
+
+import { blend, contrastRatio, hexOr, luminance } from './deckTheme.ts'
+
+export type BrandThemeMode = 'dark' | 'light' | 'system'
+export type BrandButtonRadius = 'sharp' | 'rounded' | 'pill'
+
+export interface BrandSurfaceOverrides {
+  bg?: string
+  surface?: string
+  surface2?: string
+  border?: string
+}
+
+export interface UiBranding {
+  version: 1
+  enabled: boolean
+  // Identity & copy
+  appName: string
+  sidebarTitle: string
+  hideSidebarTitle: boolean
+  browserTitle: string
+  welcomeTitle: string
+  welcomeTitleItalic: boolean
+  welcomeSubtitle: string
+  poweredByText: string
+  hidePoweredBy: boolean
+  // Logos & icons (self-contained sanitized data: URLs)
+  logoLight: string | null
+  logoDark: string | null
+  heroLogoLight: string | null
+  heroLogoDark: string | null
+  iconMark: string | null
+  favicon: string | null
+  // Colors
+  accentColor: string
+  accentColorDark: string
+  linkColor: string
+  // Theme & shape
+  defaultTheme: BrandThemeMode
+  buttonRadius: BrandButtonRadius
+  // Typography
+  headingFont: string
+  bodyFont: string
+  // Optional surface overrides per color scheme
+  lightSurfaces: BrandSurfaceOverrides
+  darkSurfaces: BrandSurfaceOverrides
+  // Provenance metadata
+  sourceUrl?: string
+  updatedAt?: string
+}
+
+export interface BrandFontSpec {
+  name: string
+  category: 'sans' | 'serif'
+  googleFamily?: string
+  fallback: string
+}
+
+// Curated safe font catalog. IBM Plex Sans / Serif ship with the app (client/src/index.css), so they
+// need no download. The others are Google Fonts, served same-origin through GET /api/branding/fonts.css
+// (server/brandingFonts.ts): the egress CSP allows fonts and stylesheets from 'self' only.
+export const CURATED_BRAND_FONTS: readonly BrandFontSpec[] = [
+  { name: 'IBM Plex Sans', category: 'sans', fallback: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
+  { name: 'IBM Plex Serif', category: 'serif', fallback: "Georgia, 'Times New Roman', serif" },
+  { name: 'Inter', category: 'sans', googleFamily: 'Inter:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600', fallback: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
+  { name: 'DM Sans', category: 'sans', googleFamily: 'DM+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Plus Jakarta Sans', category: 'sans', googleFamily: 'Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Poppins', category: 'sans', googleFamily: 'Poppins:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Montserrat', category: 'sans', googleFamily: 'Montserrat:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Lato', category: 'sans', googleFamily: 'Lato:ital,wght@0,400;0,700;0,900;1,400;1,700', fallback: 'system-ui, sans-serif' },
+  { name: 'Nunito', category: 'sans', googleFamily: 'Nunito:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Open Sans', category: 'sans', googleFamily: 'Open+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Roboto', category: 'sans', googleFamily: 'Roboto:ital,wght@0,400;0,500;0,700;1,400;1,500', fallback: 'system-ui, sans-serif' },
+  { name: 'Work Sans', category: 'sans', googleFamily: 'Work+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600', fallback: 'system-ui, sans-serif' },
+  { name: 'Outfit', category: 'sans', googleFamily: 'Outfit:wght@400;500;600;700;800', fallback: 'system-ui, sans-serif' },
+  { name: 'Space Grotesk', category: 'sans', googleFamily: 'Space+Grotesk:wght@400;500;600;700', fallback: 'system-ui, sans-serif' },
+  { name: 'Playfair Display', category: 'serif', googleFamily: 'Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600;1,700', fallback: 'Georgia, serif' },
+  { name: 'Merriweather', category: 'serif', googleFamily: 'Merriweather:ital,wght@0,400;0,700;1,400;1,700', fallback: 'Georgia, serif' },
+  { name: 'Lora', category: 'serif', googleFamily: 'Lora:ital,wght@0,400;0,600;0,700;1,400;1,600', fallback: 'Georgia, serif' },
+  { name: 'Libre Baskerville', category: 'serif', googleFamily: 'Libre+Baskerville:ital,wght@0,400;0,700;1,400', fallback: 'Georgia, serif' },
+  { name: 'Georgia', category: 'serif', fallback: "'Times New Roman', serif" },
+  { name: 'system-ui', category: 'sans', fallback: "-apple-system, 'Segoe UI', Roboto, sans-serif" },
+]
+
+const FONT_BY_LOWER = new Map(CURATED_BRAND_FONTS.map((f) => [f.name.toLowerCase(), f]))
+
+export const DEFAULT_BRANDING: UiBranding = {
+  version: 1,
+  enabled: false,
+  appName: '',
+  sidebarTitle: '',
+  hideSidebarTitle: false,
+  browserTitle: '',
+  welcomeTitle: '',
+  welcomeTitleItalic: false,
+  welcomeSubtitle: '',
+  poweredByText: '',
+  hidePoweredBy: false,
+  logoLight: null,
+  logoDark: null,
+  heroLogoLight: null,
+  heroLogoDark: null,
+  iconMark: null,
+  favicon: null,
+  accentColor: '#FF3621',
+  accentColorDark: '',
+  linkColor: '',
+  defaultTheme: 'dark',
+  buttonRadius: 'rounded',
+  headingFont: 'IBM Plex Sans',
+  bodyFont: 'IBM Plex Sans',
+  lightSurfaces: {},
+  darkSurfaces: {},
+}
+
+export const BRAND_LOGO_MAX_CHARS = 550_000
+export const BRAND_TOTAL_MAX_CHARS = 2_600_000
+
+const LOGO_FIELDS = ['logoLight', 'logoDark', 'heroLogoLight', 'heroLogoDark', 'iconMark', 'favicon'] as const
+export type BrandLogoField = (typeof LOGO_FIELDS)[number]
+
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+  'image/svg+xml',
+])
+
+const HEX_RE = /^#[0-9A-Fa-f]{6}$/
+const SHORT_HEX_RE = /^#([0-9A-Fa-f])([0-9A-Fa-f])([0-9A-Fa-f])$/
+
+export function normalizeHex(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const s = raw.trim()
+  if (HEX_RE.test(s)) return s.toUpperCase()
+  const short = SHORT_HEX_RE.exec(s)
+  if (short) return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`.toUpperCase()
+  return ''
+}
+
+/** Matches an arbitrary font family name (e.g. from CSS/website) to a curated font. */
+export function matchCuratedFont(raw: unknown, fallback = 'IBM Plex Sans'): string {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback
+  // Strip quotes and iterate comma-separated CSS stack
+  const candidates = raw.split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '').trim()).filter(Boolean)
+  for (const c of candidates) {
+    const exact = FONT_BY_LOWER.get(c.toLowerCase())
+    if (exact) return exact.name
+  }
+  const joined = candidates.join(' ').toLowerCase()
+  if (/ibm plex serif/.test(joined)) return 'IBM Plex Serif'
+  if (/ibm plex/.test(joined)) return 'IBM Plex Sans'
+  if (/playfair|bodoni|didot|cormorant|editorial|canela/.test(joined)) return 'Playfair Display'
+  if (/merriweather|pt serif|source serif|noto serif|crimson/.test(joined)) return 'Merriweather'
+  if (/lora|eb garamond|garamond|spectral/.test(joined)) return 'Lora'
+  if (/baskerville|times|caslon/.test(joined)) return 'Libre Baskerville'
+  if (/georgia|serif/.test(joined) && !/sans-serif/.test(joined)) return 'Georgia'
+  if (/jakarta|manrope|figtree|switzer|satoshi/.test(joined)) return 'Plus Jakarta Sans'
+  if (/dm sans|circular|averta|proxima|gotham|futura|gilroy|sofia/.test(joined)) return 'DM Sans'
+  if (/poppins|quicksand|comfortaa|rubik/.test(joined)) return 'Poppins'
+  if (/montserrat|raleway|oswald|bebas/.test(joined)) return 'Montserrat'
+  if (/nunito|mulish|varela/.test(joined)) return 'Nunito'
+  if (/lato|source sans|fira sans/.test(joined)) return 'Lato'
+  if (/open sans|pt sans|noto sans/.test(joined)) return 'Open Sans'
+  if (/roboto|barlow|heebo|ubuntu/.test(joined)) return 'Roboto'
+  if (/work sans|karla|cabin|public sans/.test(joined)) return 'Work Sans'
+  if (/outfit|urbanist|sora|lexend/.test(joined)) return 'Outfit'
+  if (/space grotesk|syne|chakra/.test(joined)) return 'Space Grotesk'
+  if (/inter|geist|sf pro|segoe|helvetica|arial|system-ui/.test(joined)) return 'Inter'
+  return fallback
+}
+
+export function fontSpecOf(name: string): BrandFontSpec {
+  return FONT_BY_LOWER.get((name || '').toLowerCase()) || CURATED_BRAND_FONTS[0]!
+}
+
+export function fontStackCss(name: string): string {
+  const spec = fontSpecOf(name)
+  if (spec.name === 'system-ui') return `system-ui, ${spec.fallback}`
+  const quoted = /\s/.test(spec.name) ? `'${spec.name}'` : spec.name
+  return `${quoted}, ${spec.fallback}`
+}
+
+/** Same-origin stylesheet for the curated Google fonts in use (null when only bundled fonts are chosen). */
+export function brandFontsHref(headingFont: string, bodyFont: string): string | null {
+  const names = [...new Set([headingFont, bodyFont].map((n) => fontSpecOf(n)).filter((f) => f.googleFamily).map((f) => f.name))]
+  if (!names.length) return null
+  return `/api/branding/fonts.css?${names.map((n) => `f=${encodeURIComponent(n)}`).join('&')}`
+}
+
+/** Builds a Google Fonts stylesheet URL for any non-default curated fonts used (server side: the font proxy). */
+export function buildGoogleFontsUrl(headingFont: string, bodyFont: string): string | null {
+  const families: string[] = []
+  const seen = new Set<string>()
+  for (const name of [headingFont, bodyFont]) {
+    const spec = fontSpecOf(name)
+    if (spec.googleFamily && !seen.has(spec.googleFamily)) {
+      seen.add(spec.googleFamily)
+      families.push(`family=${spec.googleFamily}`)
+    }
+  }
+  if (!families.length) return null
+  return `https://fonts.googleapis.com/css2?${families.join('&')}&display=swap`
+}
+
+// ---- SVG sanitization (works in both Node and browser without DOMParser) ----
+
+function toBase64Utf8(str: string): string {
+  if (typeof Buffer !== 'undefined') return Buffer.from(str, 'utf8').toString('base64')
+  const bytes = new TextEncoder().encode(str)
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!)
+  return btoa(bin)
+}
+
+function fromBase64Utf8(b64: string): string {
+  if (typeof Buffer !== 'undefined') return Buffer.from(b64, 'base64').toString('utf8')
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new TextDecoder().decode(bytes)
+}
+
+/** Strips active content, scripts, event handlers, and external URLs from SVG. */
+export function sanitizeSvgMarkup(raw: string): string | null {
+  if (typeof raw !== 'string') return null
+  let svg = raw.trim()
+  const start = svg.search(/<svg[\s>]/i)
+  if (start < 0) return null
+  svg = svg.slice(start)
+  const end = svg.search(/<\/svg\s*>/i)
+  if (end < 0) return null
+  svg = svg.slice(0, end + svg.slice(end).indexOf('>') + 1)
+
+  // Remove dangerous elements completely
+  svg = svg
+    .replace(/<(script|foreignObject|iframe|object|embed|audio|video|applet)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(script|foreignObject|iframe|object|embed|audio|video|applet)\b[^>]*\/?>/gi, '')
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+    .replace(/<!ENTITY[\s\S]*?>/gi, '')
+    // Strip inline event handlers (onload=, onclick=, onerror=, ...)
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    // Strip javascript:/vbscript:/data:text/html in href / xlink:href / src
+    .replace(/\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
+    // Strip external @import or remote url(...) inside <style> blocks
+    .replace(/@import\s+[^;]+;?/gi, '')
+    .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:)[^)]*\)/gi, 'none')
+
+  // Ensure xmlns so <img> renders the SVG reliably across browsers
+  if (!/\bxmlns\s*=/i.test(svg.slice(0, svg.indexOf('>') + 1))) {
+    svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"')
+  }
+  return svg
+}
+
+export function svgToDataUrl(rawSvg: string): string | null {
+  const clean = sanitizeSvgMarkup(rawSvg)
+  if (!clean) return null
+  const url = `data:image/svg+xml;base64,${toBase64Utf8(clean)}`
+  return url.length <= BRAND_LOGO_MAX_CHARS ? url : null
+}
+
+/**
+ * Validates and sanitizes an image data URL (PNG, JPEG, WebP, GIF, ICO, SVG).
+ * Returns the cleaned data URL, null if empty, or undefined if invalid.
+ */
+export function sanitizeImageDataUrl(raw: unknown): string | null | undefined {
+  if (raw === null || raw === undefined || raw === '') return null
+  if (typeof raw !== 'string') return undefined
+  const s = raw.trim()
+  if (!s) return null
+  if (s.length > BRAND_LOGO_MAX_CHARS) return undefined
+  const m = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;charset=[a-z0-9-]+)?(;base64)?,([\s\S]+)$/i.exec(s)
+  if (!m) return undefined
+  const mime = m[1]!.toLowerCase()
+  const isBase64 = Boolean(m[2])
+  const payload = m[3]!
+  if (!ALLOWED_IMAGE_MIMES.has(mime)) return undefined
+
+  if (mime === 'image/svg+xml') {
+    let decoded: string
+    try {
+      decoded = isBase64 ? fromBase64Utf8(payload.replace(/\s+/g, '')) : decodeURIComponent(payload)
+    } catch {
+      return undefined
+    }
+    const clean = svgToDataUrl(decoded)
+    return clean ?? undefined
+  }
+
+  // Binary image: require clean base64
+  if (!isBase64) return undefined
+  const compact = payload.replace(/\s+/g, '')
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return undefined
+  const canonicalMime = mime === 'image/jpg' ? 'image/jpeg' : mime
+  return `data:${canonicalMime};base64,${compact}`
+}
+
+function cleanText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return ''
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, maxLen)
+}
+
+function cleanSurfaces(raw: unknown): BrandSurfaceOverrides {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const src = raw as Record<string, unknown>
+  const out: BrandSurfaceOverrides = {}
+  for (const k of ['bg', 'surface', 'surface2', 'border'] as const) {
+    const h = normalizeHex(src[k])
+    if (h) out[k] = h
+  }
+  return out
+}
+
+/** Normalizes any partial/persisted object into a complete, safe UiBranding. */
+export function normalizeBranding(raw: unknown): UiBranding {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_BRANDING, lightSurfaces: {}, darkSurfaces: {} }
+  const r = raw as Record<string, unknown>
+  const defaultTheme: BrandThemeMode = r.defaultTheme === 'light' || r.defaultTheme === 'dark' || r.defaultTheme === 'system'
+    ? r.defaultTheme
+    : DEFAULT_BRANDING.defaultTheme
+  const buttonRadius: BrandButtonRadius = r.buttonRadius === 'sharp' || r.buttonRadius === 'rounded' || r.buttonRadius === 'pill'
+    ? r.buttonRadius
+    : DEFAULT_BRANDING.buttonRadius
+
+  const out: UiBranding = {
+    version: 1,
+    enabled: Boolean(r.enabled),
+    appName: cleanText(r.appName, 80),
+    sidebarTitle: cleanText(r.sidebarTitle, 80),
+    hideSidebarTitle: Boolean(r.hideSidebarTitle),
+    browserTitle: cleanText(r.browserTitle, 100),
+    welcomeTitle: cleanText(r.welcomeTitle, 140),
+    welcomeTitleItalic: Boolean(r.welcomeTitleItalic),
+    welcomeSubtitle: cleanText(r.welcomeSubtitle, 320),
+    poweredByText: cleanText(r.poweredByText, 120),
+    hidePoweredBy: Boolean(r.hidePoweredBy),
+    logoLight: sanitizeImageDataUrl(r.logoLight) ?? null,
+    logoDark: sanitizeImageDataUrl(r.logoDark) ?? null,
+    heroLogoLight: sanitizeImageDataUrl(r.heroLogoLight) ?? null,
+    heroLogoDark: sanitizeImageDataUrl(r.heroLogoDark) ?? null,
+    iconMark: sanitizeImageDataUrl(r.iconMark) ?? null,
+    favicon: sanitizeImageDataUrl(r.favicon) ?? null,
+    accentColor: normalizeHex(r.accentColor) || DEFAULT_BRANDING.accentColor,
+    accentColorDark: normalizeHex(r.accentColorDark),
+    linkColor: normalizeHex(r.linkColor),
+    defaultTheme,
+    buttonRadius,
+    headingFont: matchCuratedFont(r.headingFont, DEFAULT_BRANDING.headingFont),
+    bodyFont: matchCuratedFont(r.bodyFont, DEFAULT_BRANDING.bodyFont),
+    lightSurfaces: cleanSurfaces(r.lightSurfaces),
+    darkSurfaces: cleanSurfaces(r.darkSurfaces),
+  }
+  if (typeof r.sourceUrl === 'string' && /^https?:\/\//i.test(r.sourceUrl.trim())) {
+    out.sourceUrl = r.sourceUrl.trim().slice(0, 300)
+  }
+  if (typeof r.updatedAt === 'string' && r.updatedAt.length <= 40) {
+    out.updatedAt = r.updatedAt
+  }
+  return out
+}
+
+/** Validates an untrusted client payload before saving. Returns `{ branding }` or `{ error }`. */
+export function validateBrandingPayload(raw: unknown): { branding: UiBranding; error?: undefined } | { error: string; branding?: undefined } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'body must be an object' }
+  }
+  const r = raw as Record<string, unknown>
+
+  if (r.accentColor !== undefined && r.accentColor !== '' && !normalizeHex(r.accentColor)) {
+    return { error: 'accentColor must be a #RRGGBB hex color' }
+  }
+  if (r.accentColorDark !== undefined && r.accentColorDark !== '' && !normalizeHex(r.accentColorDark)) {
+    return { error: 'accentColorDark must be a #RRGGBB hex color' }
+  }
+  if (r.linkColor !== undefined && r.linkColor !== '' && !normalizeHex(r.linkColor)) {
+    return { error: 'linkColor must be a #RRGGBB hex color' }
+  }
+  if (r.defaultTheme !== undefined && !['dark', 'light', 'system'].includes(String(r.defaultTheme))) {
+    return { error: 'defaultTheme must be dark, light, or system' }
+  }
+  if (r.buttonRadius !== undefined && !['sharp', 'rounded', 'pill'].includes(String(r.buttonRadius))) {
+    return { error: 'buttonRadius must be sharp, rounded, or pill' }
+  }
+
+  for (const field of LOGO_FIELDS) {
+    if (r[field] !== undefined && r[field] !== null && r[field] !== '') {
+      const sanitized = sanitizeImageDataUrl(r[field])
+      if (sanitized === undefined) {
+        return { error: `${field} must be a valid image data URL under ${Math.round(BRAND_LOGO_MAX_CHARS / 1000)} KB` }
+      }
+    }
+  }
+
+  for (const surfKey of ['lightSurfaces', 'darkSurfaces'] as const) {
+    const s = r[surfKey]
+    if (s !== undefined && s !== null) {
+      if (typeof s !== 'object' || Array.isArray(s)) return { error: `${surfKey} must be an object` }
+      for (const k of ['bg', 'surface', 'surface2', 'border']) {
+        const val = (s as Record<string, unknown>)[k]
+        if (val !== undefined && val !== '' && !normalizeHex(val)) {
+          return { error: `${surfKey}.${k} must be a #RRGGBB hex color` }
+        }
+      }
+    }
+  }
+
+  const branding = normalizeBranding(r)
+  const serialized = JSON.stringify(branding)
+  if (serialized.length > BRAND_TOTAL_MAX_CHARS) {
+    return { error: 'branding payload exceeds total size limit' }
+  }
+  return { branding }
+}
+
+// ---- WCAG AA Color Token Derivation ----------------------------------------
+
+function hexToRgb(hex: string): [number, number, number] {
+  const c = hex.replace('#', '')
+  return [
+    parseInt(c.slice(0, 2), 16),
+    parseInt(c.slice(2, 4), 16),
+    parseInt(c.slice(4, 6), 16),
+  ]
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
+  return `#${[clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`
+}
+
+function hoverBrightness110(hex: string): string {
+  const [r, g, b] = hexToRgb(hex)
+  return rgbToHex(Math.min(255, r * 1.1), Math.min(255, g * 1.1), Math.min(255, b * 1.1))
+}
+
+function compositeRgba(fgHex: string, alpha: number, bgHex: string): string {
+  const [fr, fg, fb] = hexToRgb(fgHex)
+  const [br, bg, bb] = hexToRgb(bgHex)
+  return rgbToHex(
+    fr * alpha + br * (1 - alpha),
+    fg * alpha + bg * (1 - alpha),
+    fb * alpha + bb * (1 - alpha),
+  )
+}
+
+/** Shifts `color` toward `target` until it hits `minRatio` against EVERY `bg` in `bgs`. */
+function shiftUntilContrast(
+  color: string,
+  bgs: readonly string[],
+  target: string,
+  minRatio: number,
+  checkHover = false,
+): string {
+  const passes = (candidate: string) =>
+    bgs.every((bg) => {
+      if (contrastRatio(candidate, bg) < minRatio) return false
+      if (checkHover && contrastRatio(hoverBrightness110(candidate), bg) < 4.5) return false
+      return true
+    })
+
+  if (passes(color)) return color
+  // Binary search blend factor t in [0, 1]
+  let lo = 0
+  let hi = 1
+  let best = target
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2
+    const c = blend(color, target, mid)
+    if (passes(c)) {
+      best = c
+      hi = mid
+    } else {
+      lo = mid
+    }
+  }
+  return best
+}
+
+// Mirrors client/src/styles/tokens.css (the base the brand tokens are derived against).
+const BASE_DARK = {
+  bg: '#121519',
+  surface: '#181C21',
+  raised: '#1F242A',
+  surface2: '#15191D',
+  surface3: '#242930',
+  border: '#2D333C',
+  borderSoft: '#242930',
+  text: '#E6E9ED',
+  muted: '#AEB5C0',
+  faint: '#8D95A2',
+  link: '#AAB3FF',
+}
+
+const BASE_LIGHT = {
+  bg: '#ECEEF1',
+  surface: '#FAFAFB',
+  raised: '#FFFFFF',
+  surface2: '#F2F3F5',
+  surface3: '#E8EBEF',
+  border: '#DADEE4',
+  borderSoft: '#E8EBEF',
+  text: '#1D2229',
+  muted: '#4B5360',
+  faint: '#616975',
+  link: '#3442B8',
+}
+
+export interface DerivedBrandTheme {
+  vars: Record<string, string>
+  contrast: {
+    ctaRatio: number
+    ctaHoverRatio: number
+    accentTextRatio: number
+  }
+}
+
+/**
+ * Computes WCAG-AA-compliant CSS custom properties for the given branding and
+ * color scheme ('light' | 'dark'). Only emits tokens that customize the UI;
+ * when `branding.enabled` is false, returns an empty map.
+ */
+export function deriveThemeVars(branding: UiBranding, mode: 'light' | 'dark'): DerivedBrandTheme {
+  if (!branding.enabled) {
+    return {
+      vars: {},
+      contrast: { ctaRatio: 5.3, ctaHoverRatio: 4.5, accentTextRatio: 5.3 },
+    }
+  }
+
+  const isDark = mode === 'dark'
+  const base = isDark ? BASE_DARK : BASE_LIGHT
+  const overrides = isDark ? branding.darkSurfaces : branding.lightSurfaces
+
+  const bg = hexOr(overrides.bg, base.bg)
+  const surface = hexOr(overrides.surface, overrides.bg ? (isDark ? blend(bg, '#FFFFFF', 0.04) : '#FFFFFF') : base.surface)
+  const surface2 = hexOr(overrides.surface2, overrides.bg ? blend(surface, isDark ? '#FFFFFF' : '#000000', isDark ? 0.05 : 0.03) : base.surface2)
+  const surface3 = overrides.bg || overrides.surface2 ? blend(surface2, isDark ? '#FFFFFF' : '#000000', isDark ? 0.05 : 0.04) : base.surface3
+  const border = hexOr(overrides.border, overrides.bg || overrides.surface ? blend(surface, isDark ? '#FFFFFF' : '#000000', isDark ? 0.14 : 0.11) : base.border)
+  const borderSoft = overrides.border || overrides.bg ? blend(surface, border, 0.55) : base.borderSoft
+  // --raised (cards, composer, popovers) sits one step above --surface
+  const raised = overrides.bg || overrides.surface ? (isDark ? blend(surface, '#FFFFFF', 0.04) : '#FFFFFF') : base.raised
+
+  const surfaces = [bg, surface, raised, surface2, surface3]
+
+  // Raw brand accent for this mode
+  const rawAccent = hexOr(isDark ? (branding.accentColorDark || branding.accentColor) : branding.accentColor, '#FF3621')
+
+  // 1. --accent (strokes, dots, active borders): must stand out on surfaces (>= 3:1)
+  const accent = shiftUntilContrast(rawAccent, [bg, surface], isDark ? '#FFFFFF' : '#000000', 3.1)
+
+  // 2. --accent-strong + --on-accent (filled CTA buttons)
+  // Prefer white ink for classic brand buttons (charcoal, navy, red, orange, blue, purple);
+  // switch to near-black ink only when the chosen accent is very bright (yellows/pastels)
+  // or when dark mode lifts a near-black charcoal brand into a crisp light button.
+  const rawLum = luminance(rawAccent)
+  let onAccent = '#FFFFFF'
+  let accentStrong = rawAccent
+
+  if (isDark && rawLum < 0.18) {
+    // Very dark brand color (e.g. Fast Shop #1B232B) on a dark UI:
+    // lift into a crisp high-contrast light/tinted CTA with dark ink so it's unmistakable.
+    onAccent = '#111418'
+    accentStrong = shiftUntilContrast(blend(rawAccent, '#FFFFFF', 0.86), [onAccent], '#FFFFFF', 7.0)
+  } else if (rawLum > 0.56) {
+    // Bright brand color (e.g. yellow #FFD100, lime, bright cyan): keep true hue with dark ink.
+    onAccent = '#111418'
+    accentStrong = shiftUntilContrast(rawAccent, [onAccent], '#FFFFFF', 4.7)
+  } else {
+    // Standard vibrant or dark brand color with white ink (e.g. Natura/Assaí orange, Fast Shop charcoal in light mode, Databricks lava)
+    onAccent = '#FFFFFF'
+    // In dark mode, avoid button blending into dark surface; first ensure >= 1.8:1 vs surface if needed
+    accentStrong = shiftUntilContrast(rawAccent, [onAccent], '#000000', 4.6, true)
+  }
+
+  // 3. --accent-soft (selected row / active tab background)
+  const [ar, ag, ab] = hexToRgb(accent)
+  const softAlpha = isDark ? 0.14 : 0.10
+  const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${softAlpha})`
+
+  // 4. --accent-text (small text in accent color on every surface AND over --accent-soft)
+  const softOverSurfaces = surfaces.map((s) => compositeRgba(accent, softAlpha, s))
+  const accentText = shiftUntilContrast(
+    accent,
+    [...surfaces, ...softOverSurfaces],
+    isDark ? '#FFFFFF' : '#000000',
+    4.6,
+  )
+
+  // 5. --link and --focus-ring
+  const rawLink = hexOr(branding.linkColor, '')
+  const link = rawLink
+    ? shiftUntilContrast(rawLink, surfaces, isDark ? '#FFFFFF' : '#000000', 4.6)
+    : base.link
+  const focusRing = rawLink
+    ? shiftUntilContrast(rawLink, surfaces, isDark ? '#FFFFFF' : '#000000', 3.2)
+    : accent
+
+  // 6. Ensure text/muted/faint stay AA if surfaces were customized
+  const hasCustomSurfaces = Boolean(overrides.bg || overrides.surface || overrides.surface2 || overrides.border)
+  const text = hasCustomSurfaces
+    ? shiftUntilContrast(base.text, surfaces, isDark ? '#FFFFFF' : '#000000', 10)
+    : base.text
+  const muted = hasCustomSurfaces
+    ? shiftUntilContrast(base.muted, surfaces, isDark ? '#FFFFFF' : '#000000', 5.0)
+    : base.muted
+  const faint = hasCustomSurfaces
+    ? shiftUntilContrast(base.faint, surfaces, isDark ? '#FFFFFF' : '#000000', 4.6)
+    : base.faint
+  // the revamp's user bubble is the sunk surface, not a tint of the accent
+  const bubbleUser = surface2
+
+  // 7. Radii & Typography
+  const radiusCta = branding.buttonRadius === 'pill' ? '9999px' : branding.buttonRadius === 'sharp' ? '4px' : '8px'
+  const radiusControl = branding.buttonRadius === 'sharp' ? '4px' : '8px'
+
+  const vars: Record<string, string> = {
+    '--accent': accent,
+    '--accent-strong': accentStrong,
+    '--accent-soft': accentSoft,
+    '--accent-text': accentText,
+    '--on-accent': onAccent,
+    // primary buttons, send, toast: the brand color (the default theme's ink becomes the customer's color)
+    '--action': accentStrong,
+    '--on-action': onAccent,
+    '--focus-ring': focusRing,
+    '--radius-cta': radiusCta,
+    '--radius-control': radiusControl,
+    '--font-heading': fontStackCss(branding.headingFont),
+    '--font-body': fontStackCss(branding.bodyFont),
+  }
+
+  if (rawLink) vars['--link'] = link
+
+  if (hasCustomSurfaces) {
+    vars['--bg'] = bg
+    vars['--surface'] = surface
+    vars['--raised'] = raised
+    vars['--surface-2'] = surface2
+    vars['--surface-3'] = surface3
+    vars['--border'] = border
+    vars['--border-soft'] = borderSoft
+    vars['--text'] = text
+    vars['--muted'] = muted
+    vars['--faint'] = faint
+    vars['--bubble-user'] = bubbleUser
+  }
+
+  const ctaRatio = contrastRatio(onAccent, accentStrong)
+  const ctaHoverRatio = contrastRatio(onAccent, hoverBrightness110(accentStrong))
+  const accentTextRatio = Math.min(...[...surfaces, ...softOverSurfaces].map((s) => contrastRatio(accentText, s)))
+
+  return {
+    vars,
+    contrast: {
+      ctaRatio: Math.round(ctaRatio * 100) / 100,
+      ctaHoverRatio: Math.round(ctaHoverRatio * 100) / 100,
+      accentTextRatio: Math.round(accentTextRatio * 100) / 100,
+    },
+  }
+}
+
+/** All CSS custom properties that `deriveThemeVars` can ever write (for clean reset). */
+export const BRAND_MANAGED_CSS_VARS = [
+  '--accent',
+  '--accent-strong',
+  '--accent-soft',
+  '--accent-text',
+  '--on-accent',
+  '--action',
+  '--on-action',
+  '--focus-ring',
+  '--link',
+  '--radius-cta',
+  '--radius-control',
+  '--font-heading',
+  '--font-body',
+  '--bg',
+  '--surface',
+  '--raised',
+  '--surface-2',
+  '--surface-3',
+  '--border',
+  '--border-soft',
+  '--text',
+  '--muted',
+  '--faint',
+  '--bubble-user',
+] as const
+
+/** Picks the right logo data URL for a UI slot and color scheme. */
+export function pickBrandLogo(
+  branding: UiBranding,
+  slot: 'sidebar' | 'hero' | 'mark' | 'favicon',
+  mode: 'light' | 'dark',
+): string | null {
+  if (!branding.enabled) return null
+  const isDark = mode === 'dark'
+  if (slot === 'favicon') {
+    return branding.favicon || branding.iconMark || branding.logoLight || branding.logoDark || null
+  }
+  if (slot === 'mark') {
+    if (isDark) return branding.iconMark || branding.logoDark || branding.logoLight || null
+    return branding.iconMark || branding.logoLight || branding.logoDark || null
+  }
+  if (slot === 'hero') {
+    if (isDark) return branding.heroLogoDark || branding.logoDark || branding.heroLogoLight || branding.logoLight || null
+    return branding.heroLogoLight || branding.logoLight || branding.heroLogoDark || branding.logoDark || null
+  }
+  // sidebar: with no wordmark, the brand's own icon beats the default AI Prism mark
+  if (isDark) return branding.logoDark || branding.logoLight || branding.iconMark || null
+  return branding.logoLight || branding.logoDark || branding.iconMark || null
+}
+
+/** Built-in curated quick presets inspired by real enterprise brands. */
+export interface BrandPreset {
+  id: string
+  label: string
+  accentColor: string
+  defaultTheme: BrandThemeMode
+  buttonRadius: BrandButtonRadius
+  headingFont: string
+  bodyFont: string
+  welcomeTitleItalic?: boolean
+}
+
+export const BRAND_PRESETS: readonly BrandPreset[] = [
+  { id: 'databricks', label: 'Databricks Lava', accentColor: '#FF3621', defaultTheme: 'dark', buttonRadius: 'rounded', headingFont: 'DM Sans', bodyFont: 'IBM Plex Sans' },
+  { id: 'executive-charcoal', label: 'Executive Charcoal', accentColor: '#1B232B', defaultTheme: 'light', buttonRadius: 'rounded', headingFont: 'Playfair Display', bodyFont: 'IBM Plex Sans', welcomeTitleItalic: true },
+  { id: 'warm-orange', label: 'Warm Tangerine', accentColor: '#F37021', defaultTheme: 'light', buttonRadius: 'pill', headingFont: 'Plus Jakarta Sans', bodyFont: 'IBM Plex Sans' },
+  { id: 'royal-blue', label: 'Enterprise Blue', accentColor: '#0052CC', defaultTheme: 'light', buttonRadius: 'rounded', headingFont: 'DM Sans', bodyFont: 'IBM Plex Sans' },
+  { id: 'forest-emerald', label: 'Emerald Green', accentColor: '#0F766E', defaultTheme: 'light', buttonRadius: 'pill', headingFont: 'Plus Jakarta Sans', bodyFont: 'IBM Plex Sans' },
+  { id: 'deep-indigo', label: 'Modern Indigo', accentColor: '#4F46E5', defaultTheme: 'dark', buttonRadius: 'rounded', headingFont: 'Outfit', bodyFont: 'IBM Plex Sans' },
+]

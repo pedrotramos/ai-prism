@@ -1,4 +1,31 @@
-export default function Logo({ size = 28 }: { size?: number }) {
+import { useBranding } from '../lib/branding.tsx'
+import { pickBrandLogo } from '../../../shared/branding.ts'
+
+export type LogoVariant = 'sidebar' | 'hero' | 'mark'
+
+export default function Logo({ size = 28, variant = 'sidebar' }: { size?: number; variant?: LogoVariant }) {
+  const { branding, resolvedTheme } = useBranding()
+  const customLogo = pickBrandLogo(branding, variant, resolvedTheme)
+
+  if (customLogo) {
+    const className =
+      variant === 'hero'
+        ? /* data: custom hero brand logo */ 'max-h-16 max-w-60 w-auto object-contain select-none'
+        : variant === 'sidebar'
+          ? /* data: custom sidebar brand logo */ 'h-7 max-w-36 w-auto object-contain select-none shrink-0'
+          : 'object-contain select-none shrink-0'
+    return (
+      <img
+        src={customLogo}
+        alt={branding.appName || 'Brand logo'}
+        width={variant === 'mark' ? size : undefined}
+        height={variant === 'mark' ? size : undefined}
+        /* data */ style={variant === 'mark' ? { width: size, height: size } : undefined}
+        className={className}
+      />
+    )
+  }
+
   return (
     <svg width={size} height={size} viewBox="-0.9 -1.75 26 26" fill="none" aria-hidden>
       {/* the prism and its input beam follow the surrounding text colour */}
