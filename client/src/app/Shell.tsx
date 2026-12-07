@@ -280,6 +280,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         onNewChatInProject={(id: string | number) => (closeDrawer(), s.newChatInProject(id))}
         onProjectsChanged={refreshProjects as unknown as () => Promise<void>} // type-only: the caller only awaits it
         onOpenSettings={() => (closeDrawer(), cfg.openSettings())}
+        onOpenOauthAdmin={cfg.isAdmin ? () => (closeDrawer(), cfg.openSettings('admins')) : undefined}
         theme={String(personal.theme)}
         onSetTheme={(v) => personal.setTheme(v as typeof personal.theme)}
         uiLang={personal.uiLang}

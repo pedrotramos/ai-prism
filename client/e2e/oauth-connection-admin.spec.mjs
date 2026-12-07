@@ -1,0 +1,134 @@
+// The admin card "OAuth connection" (D60, runner-t7): the header is always there and says the feature needs an OAuth integration, the
+// checkboxes of an unsupported feature are disabled with the reason, Verify makes one call, and the status line follows the answer.
+// With OAUTH_SHOTS=<dir> the spec also writes light and dark screenshots of the card and of the menu notices (for the visual check).
+import { test, expect } from '@playwright/test'
+import { loadFixtures, newVariantContext, clickSettings } from './lib.mjs'
+
+const fx = loadFixtures()
+const { ids } = fx
+const SHOTS = process.env.OAUTH_SHOTS || ''
+const admin = (over = {}) => ({ ...JSON.parse(fx.routes['GET /api/admin/oauth-connection'].body), ...over })
+
+async function open(browser, theme, adminBody, { supported } = {}) {
+  const ctx = await newVariantContext(browser, { theme, mobile: false })
+  const page = await ctx.newPage()
+  const puts = []
+  const verifies = []
+  const body = supported ? { ...adminBody, supported } : adminBody
+  await page.route('**/api/admin/oauth-connection', (r) => {
+    if (r.request().method() === 'PUT') {
+      puts.push(r.request().postDataJSON())
+      return r.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+    }
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  })
+  await page.route('**/api/admin/oauth-connection/verify', (r) => {
+    verifies.push(1)
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, code: 'invalid_client' }) })
+  })
+  await page.route('**/api/admins', (r) => r.fulfill({ json: { owner: 'owner@example.com', admins: [] } }))
+  await page.route('**/api/admins/candidates', (r) => r.fulfill({ json: { candidates: [] } }))
+  await page.goto(`/#/chat/${ids.s1}`)
+  await clickSettings(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
+  return { ctx, page, dialog, puts, verifies, card: dialog.getByTestId('oauth-connection-card') }
+}
+const shot = async (locator, name) => {
+  if (SHOTS) await locator.screenshot({ path: `${SHOTS}/${name}.png` })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`shipped state (${theme}): header and disabled checkboxes with the reason; the switch is the only live control`, async ({ browser }) => {
+    const { ctx, card } = await open(browser, theme, admin())
+    await expect(card).toBeVisible()
+    await card.scrollIntoViewIfNeeded()
+    await expect(card.getByTestId('oauth-connection-header')).toContainText('requires an OAuth integration')
+    await expect(card.getByTestId('oauth-connection-header')).toContainText('/api/oauth-connection/callback')
+    await expect(card.getByTestId('oauth-connection-header')).toContainText('offline_access')
+    for (const f of ['offlineSchedules', 'budgetUsage']) {
+      await expect(card.getByTestId(`oauth-feature-${f}`)).toBeDisabled()
+      await expect(card.getByTestId(`oauth-feature-${f}`)).not.toBeChecked()
+    }
+    await expect(card.getByText('Not available in this version yet.')).toHaveCount(2)
+    await expect(card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'disabled')
+    await expect(card.getByTestId('oauth-connection-status')).toContainText('Off.')
+    await shot(card, `admin-card-${theme}-shipped`)
+    await ctx.close()
+  })
+}
+
+test('the switch saves the whole setting; an unsupported feature can never be sent on', async ({ browser }) => {
+  const { ctx, card, puts } = await open(browser, 'light', admin())
+  await card.getByRole('switch', { name: 'Enable OAuth connection' }).click()
+  await expect.poll(() => puts.length).toBe(1)
+  expect(puts[0]).toEqual({ enabled: true, features: { offlineSchedules: false, budgetUsage: false } })
+  await ctx.close()
+})
+
+test('a supported feature can be chosen and is saved with the switch state', async ({ browser }) => {
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'ready', orgCode: 'unverified' })
+  const { ctx, card, puts } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(card.getByTestId('oauth-feature-offlineSchedules')).toBeEnabled()
+  await expect(card.getByTestId('oauth-feature-budgetUsage')).toBeDisabled()
+  await card.getByTestId('oauth-feature-offlineSchedules').click()
+  await expect.poll(() => puts.length).toBe(1)
+  expect(puts[0]).toEqual({ enabled: true, features: { offlineSchedules: true, budgetUsage: false } })
+  await expect(card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'unverified')
+  await ctx.close()
+})
+
+test('Verify makes one call and shows its fixed code', async ({ browser }) => {
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'ready', orgCode: 'unverified' })
+  const { ctx, card, verifies } = await open(browser, 'light', body)
+  await card.getByTestId('oauth-verify').click()
+  await expect(card.getByRole('status').filter({ hasText: 'invalid_client' })).toBeVisible()
+  expect(verifies).toHaveLength(1)
+  await ctx.close()
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`status lines (${theme}): not configured names what is missing; unreachable shows the code`, async ({ browser }) => {
+    const nc = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'not_configured', orgCode: 'missing_client_secret', config: { clientId: true, clientSecret: false, tokenKeys: false } })
+    const a = await open(browser, theme, nc)
+    await expect(a.card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'not_configured')
+    await expect(a.card.getByTestId('oauth-connection-status')).toContainText('the client secret, the token encryption key is missing')
+    await shot(a.card, `admin-card-${theme}-not-configured`)
+    await a.ctx.close()
+    const un = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'unreachable', orgCode: 'http_5xx', health: { lastOkAt: null, lastErrorAt: Date.UTC(2026, 11, 6, 12, 0, 0), lastErrorCode: 'http_5xx' } })
+    const b = await open(browser, theme, un)
+    await expect(b.card.getByTestId('oauth-connection-status')).toContainText('http_5xx')
+    await shot(b.card, `admin-card-${theme}-unreachable`)
+    await b.ctx.close()
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`menu notices (${theme}): the shipped notice and the admin line`, async ({ browser }) => {
+    const ctx = await newVariantContext(browser, { theme, mobile: false })
+    const page = await ctx.newPage()
+    const broken = { org: 'unreachable', orgCode: 'http_5xx', user: 'not_consented', features: { offline_schedules: { available: false, reason: 'unreachable' }, budget_usage: { available: false, reason: 'unreachable' } } }
+    await page.route('**/api/oauth-connection', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(broken) }))
+    await page.goto(`/#/chat/${ids.s1}`)
+    await page.locator('#app-sidebar [data-user-menu-trigger]').click()
+    const menu = page.getByRole('menu', { name: 'Account menu' }).first()
+    await expect(page.getByTestId('oauth-admin-line')).toBeVisible()
+    if (SHOTS) await menu.screenshot({ path: `${SHOTS}/menu-${theme}-broken-admin.png` })
+    await ctx.close()
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`menu in the shipped state (${theme}): no budget element and no admin line`, async ({ browser }) => {
+    const ctx = await newVariantContext(browser, { theme, mobile: false })
+    const page = await ctx.newPage()
+    await page.goto(`/#/chat/${ids.s1}`)
+    await page.locator('#app-sidebar [data-user-menu-trigger]').click()
+    const menu = page.getByRole('menu', { name: 'Account menu' }).first()
+    await expect(menu.getByRole('menuitem', { name: 'Settings' })).toBeVisible()
+    await expect(page.getByTestId('oauth-budget-notice')).toHaveCount(0)
+    await expect(page.getByTestId('oauth-admin-line')).toHaveCount(0)
+    if (SHOTS) await menu.screenshot({ path: `${SHOTS}/menu-${theme}-shipped.png` })
+    await ctx.close()
+  })
+}

@@ -1,0 +1,73 @@
+# OPTIONAL: the OAuth app connection (offline schedules, budget usage) — docs/oauth-connection.md.
+#
+# The app runs fully without it. To offer it, an account admin first creates a confidential custom OAuth app integration
+# (redirect https://<app-url>/api/oauth-connection/callback, scopes listed by the admin card). Then, as the deployer:
+#
+#   1. databricks secrets create-scope ai-prism-oauth -p <PROFILE>
+#      databricks secrets put-secret ai-prism-oauth client-id -p <PROFILE>
+#      databricks secrets put-secret ai-prism-oauth client-secret -p <PROFILE>
+#      databricks secrets put-secret ai-prism-oauth token-keys -p <PROFILE>
+#      (token-keys: `k1:<base64 of 32 random bytes>`, e.g. `openssl rand -base64 32`; never commit any of the three)
+#   2. cp bundle/optional/oauth-connection.yml.example bundle/optional/oauth-connection.yml
+#      (databricks.yml includes bundle/optional/*.yml; this .example is not matched)
+#   3. deploy with the variables, e.g.
+#      databricks bundle deploy -p <PROFILE> -t dev --var oauth_connection_secret_scope=ai-prism-oauth \
+#        --var oauth_connection_client_id_key=client-id --var oauth_connection_client_secret_key=client-secret \
+#        --var oauth_connection_token_keys_key=token-keys
+#   4. uncomment OAUTH_CONNECTION_CLIENT_ID, OAUTH_CONNECTION_CLIENT_SECRET and AI_PRISM_TOKEN_KEYS (each with its
+#      `valueFrom`) in app.yaml and redeploy, then enable the connection in Settings -> Administrators.
+#
+# The app's service principal gets READ on those three secrets; the values reach the app only as environment variables, are
+# never logged and are never shown (the admin card reports presence only). Rotating the client secret means creating a new
+# integration and updating both variables; every user then authorizes again.
+variables:
+  oauth_connection_secret_scope:
+    description: Secret scope holding the OAuth connection's three secrets.
+  oauth_connection_client_id_key:
+    description: Key, inside the scope, of the integration's client ID.
+  oauth_connection_client_secret_key:
+    description: Key, inside the scope, of the integration's client secret.
+  oauth_connection_token_keys_key:
+    description: Key, inside the scope, of the token encryption keys (k1:<base64>[,k0:<base64>]).
+
+targets:
+  dev:
+    resources:
+      apps:
+        ai_prism:
+          resources:
+            - name: oauth-connection-client-id
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_id_key}
+                permission: READ
+            - name: oauth-connection-client-secret
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_secret_key}
+                permission: READ
+            - name: oauth-connection-token-keys
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_token_keys_key}
+                permission: READ
+  prod:
+    resources:
+      apps:
+        ai_prism:
+          resources:
+            - name: oauth-connection-client-id
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_id_key}
+                permission: READ
+            - name: oauth-connection-client-secret
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_secret_key}
+                permission: READ
+            - name: oauth-connection-token-keys
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_token_keys_key}
+                permission: READ

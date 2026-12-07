@@ -195,6 +195,8 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/admin/mcp-catalog/inspect', 'default'),
   route('PUT', '/api/admin/mcp-apps/settings', 'default'),
   route('PUT', '/api/admin/egress/settings', 'default'),
+  route('PUT', '/api/admin/oauth-connection', 'default'),
+  route('POST', '/api/admin/oauth-connection/verify', 'default'),
   route('PUT', '/api/admin/model-routing', 'default'),
   route('PUT', '/api/admin/uc-skills/sources', 'default'),
   route('POST', '/api/admin/uc-skills/release', 'default'),
