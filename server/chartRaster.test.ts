@@ -51,7 +51,7 @@ test('a PNG over the size cap is null (the caller keeps the table and says so); 
 })
 
 test('an SVG that cannot be drawn is null, never a throw', async () => {
-  assert.equal(await rasterizeChart({ v: 2, type: 'box', data: { distributions: [] } } as never, { theme: DEFAULT_CHART_THEME, locale: 'en' }), null)
+  assert.equal(await rasterizeChart({ v: 2, type: 'nonsense', data: null } as never, { theme: DEFAULT_CHART_THEME, locale: 'en' }), null)
 })
 
 test('the model\'s text is only text: hostile markup in a label never reaches the PNG as an element or a fetch', async () => {
@@ -90,4 +90,13 @@ test('resolveRasterAssets in a deploy folder: server-dist/resvg_bg.wasm and shar
 test('the font has a NOTICE with the OFL text next to it', () => {
   const notice = path.join(ROOT, 'shared', 'chart', 'fonts', 'NOTICE')
   assert.ok(existsSync(notice))
+})
+
+test('a label with a halo (sankey) keeps its glyphs: the dark text is not buried under the light stroke', async () => {
+  const r = await rasterizeChart(FIXTURES.sankey, { theme: DEFAULT_CHART_THEME, locale: 'en', width: 640, height: 300, scale: 1, withPixels: true })
+  assert.ok(r?.pixels)
+  // the target labels sit on the plain surface to the right of the diagram: dark ink must be there (the text colour #1d2229)
+  let ink = 0
+  for (let y = 0; y < r.height; y++) for (let x = Math.floor(r.width * 0.86); x < r.width; x++) { const i = (y * r.width + x) * 4; if (r.pixels![i]! < 90 && r.pixels![i + 1]! < 90) ink++ }
+  assert.ok(ink > 60, `ink on the target labels: ${ink}`)
 })

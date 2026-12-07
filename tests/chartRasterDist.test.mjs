@@ -57,3 +57,36 @@ console.log(JSON.stringify({ ok: !!r, magic: r ? r.png.subarray(1, 4).toString('
     rmSync(work, { recursive: true, force: true })
   }
 })
+
+test('a bundled renderXlsx from a deploy-shaped folder writes the picture into the .xlsx (the real export path, no node_modules)', async () => {
+  const work = mkdtempSync(path.join(tmpdir(), 'ch8-xlsx-'))
+  try {
+    const dist = path.join(work, 'server-dist')
+    mkdirSync(dist, { recursive: true })
+    const entry = path.join(work, 'entry.ts')
+    writeFileSync(entry, `import { renderXlsx } from ${JSON.stringify(path.join(ROOT, 'server/xlsx-export.ts'))}
+import { sanitizeSpreadsheet } from ${JSON.stringify(path.join(ROOT, 'server/blocks.ts'))}
+import JSZip from 'jszip'
+const book = { title: 'T', sheets: [{ name: 'Vendas', blocks: [{ kind: 'title', text: 'Vendas' }, { kind: 'table', columns: [{ header: 'Região' }, { header: 'Receita' }], rows: [['Sul', 10], ['Norte', 40], ['Leste', 25]] }], charts: [{ kind: 'funnel', tableBlock: 1, categoryColumn: 0, valueColumns: [1], title: 'Funil' }] }] }
+const buf = await renderXlsx(sanitizeSpreadsheet(book)!)
+const zip = await JSZip.loadAsync(buf)
+console.log(JSON.stringify({ media: Object.keys(zip.files).filter((f) => /^xl\\/media\\/.+\\.png$/.test(f)).length }))
+`)
+    await build({
+      entryPoints: { xlsx: entry }, nodePaths: [path.join(ROOT, 'node_modules')], outdir: dist, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'error', absWorkingDir: ROOT,
+      banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
+    })
+    cpSync(RASTER_ASSETS_BUILD.wasmSource, path.join(dist, RASTER_ASSETS_BUILD.wasmName))
+    cpSync(path.join(ROOT, 'shared', 'chart', 'fonts'), path.join(work, 'shared', 'chart', 'fonts'), { recursive: true })
+    const r = spawnSync(process.execPath, [path.join(dist, 'xlsx.mjs')], { cwd: work, encoding: 'utf8', timeout: 60_000, env: { PATH: process.env.PATH } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), { media: 1 })
+    // and without the wasm next to the bundle the same export still works: the table plus the note, no picture (fail-soft)
+    rmSync(path.join(dist, RASTER_ASSETS_BUILD.wasmName))
+    const r2 = spawnSync(process.execPath, [path.join(dist, 'xlsx.mjs')], { cwd: work, encoding: 'utf8', timeout: 60_000, env: { PATH: process.env.PATH } })
+    assert.equal(r2.status, 0, r2.stderr)
+    assert.deepEqual(JSON.parse(r2.stdout.trim().split('\n').pop()), { media: 0 })
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+})

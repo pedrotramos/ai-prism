@@ -367,3 +367,14 @@ test('CH8: a native type is still a native chart (the rasterizer is only for the
   assert.equal(chartParts(zip).length, 2)
   assert.equal(media(zip).length, 0)
 })
+
+test('CH8: the picture\'s title is in the cell above it and its note under it (the drawing itself carries no title)', async () => {
+  const { buf, zip } = await render(book([chart('funnel', { title: 'Funil de vendas' })]))
+  const ws = (await reopen(buf)).getWorksheet('Vendas')!
+  const d = await zip.file('xl/drawings/drawing1.xml')!.async('string')
+  const m = d.match(/<xdr:from><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/)!
+  const col = Number(m[1]) + 1
+  const row = Number(m[2])
+  assert.equal(ws.getCell(row, col).value, 'Funil de vendas', 'title above the picture')
+  assert.match(String(ws.getCell(row + 16, col).value), /Imagem estática do gráfico "funnel"/, 'the note under it')
+})

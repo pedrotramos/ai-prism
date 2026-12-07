@@ -599,6 +599,75 @@ export function sheetChartSpec(table: SheetTable, chart: SheetChartBinding): Cha
     })
     return withFormat({ points })
   }
+  // the shapes a table does not carry as series (CH8): each type reads the same cells in the way that type means
+  const first = vals[0] as number
+  if (type === 'funnel') {
+    // one measure down the stages: the first value column
+    return withFormat({ series: [{ name: nameOf(first), data: rows.map((r, i): ValuePoint => ({ label: labelOf(r, i), value: numOf(r, first) })) }] })
+  }
+  if (type === 'treemap') {
+    const items = rows.flatMap((r, i) => {
+      const v = numOf(r, first)
+      return v === null || v <= 0 ? [] : [{ label: labelOf(r, i), value: v }]
+    })
+    return withFormat({ items })
+  }
+  if (type === 'bullet') {
+    // value from the first value column, the target from the second when there is one
+    const tcol = vals[1]
+    const bullets = rows.flatMap((r, i) => {
+      const v = numOf(r, first)
+      if (v === null) return []
+      const t = tcol === undefined ? null : numOf(r, tcol)
+      return [{ label: labelOf(r, i), value: v, ...(t !== null ? { target: t } : {}) }]
+    })
+    return withFormat({ bullets })
+  }
+  if (type === 'box') {
+    // a category that repeats groups its rows (one box per category, and per measure when there are several); one row per category means one box per measure
+    const labels = rows.map((r, i) => labelOf(r, i))
+    const repeats = new Set(labels).size < labels.length
+    const distributions: Array<{ name: string; values: number[] }> = []
+    if (repeats) {
+      for (const c of vals) {
+        const by = new Map<string, number[]>()
+        rows.forEach((r, i) => {
+          const v = numOf(r, c)
+          if (v !== null) by.set(labels[i] as string, [...(by.get(labels[i] as string) ?? []), v])
+        })
+        for (const [k, values] of by) distributions.push({ name: vals.length > 1 ? clean(`${k} · ${nameOf(c)}`, 60) : k, values })
+      }
+    } else {
+      for (const c of vals) distributions.push({ name: nameOf(c), values: rows.flatMap((r) => numOf(r, c) ?? []) })
+    }
+    return withFormat({ distributions: distributions.filter((d) => d.values.length) })
+  }
+  if (type === 'sankey') {
+    // flows from the category (source) to a target: when the first value column is text it names the target and the next column is the amount;
+    // otherwise the table is a flow matrix: each value column's header is a target and each cell the amount. Sources and targets are distinct nodes (no cycle).
+    const textual = rows.filter((r) => typeof cellValue(r?.[first]) === 'string' && numOf(r, first) === null).length > rows.length / 2
+    const nodes = new Map<string, { id: string; label: string }>()
+    const links: Array<{ from: string; to: string; value: number }> = []
+    const node = (id: string, label: string): string => (nodes.has(id) || nodes.set(id, { id, label }), id)
+    if (textual && vals[1] !== undefined) {
+      const amount = vals[1]
+      rows.forEach((r, i) => {
+        const v = numOf(r, amount)
+        const to = cellValue(r?.[first])
+        if (v === null || v <= 0 || to === null) return
+        links.push({ from: node(`s:${labelOf(r, i)}`, labelOf(r, i)), to: node(`t:${clean(to, 60)}`, clean(to, 60)), value: v })
+      })
+    } else {
+      rows.forEach((r, i) => {
+        for (const c of vals) {
+          const v = numOf(r, c)
+          if (v === null || v <= 0) continue
+          links.push({ from: node(`s:${labelOf(r, i)}`, labelOf(r, i)), to: node(`t:${nameOf(c)}`, nameOf(c)), value: v })
+        }
+      })
+    }
+    return withFormat({ nodes: [...nodes.values()], links })
+  }
   const series: Series[] = vals.map((c) => ({ name: nameOf(c), data: rows.map((r, i): ValuePoint => ({ label: labelOf(r, i), value: numOf(r, c) })) }))
   return withFormat({ series })
 }

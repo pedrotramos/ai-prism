@@ -21,11 +21,19 @@
 // migrations relative to their own file. tests/appkit-boot.test.mjs gates every file.
 import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const stub = path.join(root, 'scripts/appkit/stubs')
+
+// The chart rasterizer (server/chartRaster.ts, charts CH8) loads @resvg/resvg-wasm's .wasm at runtime; the deploy ships no node_modules, so the
+// build copies it next to the bundle under this name. The fonts it draws with are the committed shared/chart/fonts, found next to server-dist.
+export const RASTER_ASSETS_BUILD = {
+  wasmName: 'resvg_bg.wasm',
+  wasmSource: createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm'),
+}
 
 // The legacy server/index.js and server/db/migrate.js read import.meta.url only when
 // __dirname is undefined (ESM dev); in the CJS bundle __dirname is server-dist/.
@@ -50,6 +58,15 @@ function buildLegacy(outfile) {
     define: VERSION_DEFINE,
     logOverride: quietImportMeta,
     external: ['pg-native', 'pg-cloudflare'],
+    // the rollback bundle is at the Apps 10 MB file limit: it leaves out the chart rasterizer (ECharts + zrender), see the stub
+    plugins: [
+      {
+        name: 'legacy-no-chart-raster',
+        setup(b) {
+          b.onResolve({ filter: /(^|\/)chartRaster\.ts$/ }, () => ({ path: path.join(stub, 'chartRaster.mjs') }))
+        },
+      },
+    ],
   })
 }
 
@@ -92,6 +109,7 @@ export async function buildServer({ outdir = path.join(root, 'server-dist') } = 
   for (const f of readdirSync(outdir)) if (isChunk(f)) rmSync(path.join(outdir, f))
   await Promise.all([buildLegacy(path.join(outdir, 'legacy.cjs')), buildAppkit(outdir)])
   copyFileSync(path.join(root, 'server/boot.cjs'), path.join(outdir, 'index.cjs'))
+  copyFileSync(RASTER_ASSETS_BUILD.wasmSource, path.join(outdir, RASTER_ASSETS_BUILD.wasmName))
   const sizes = {}
   for (const f of readdirSync(outdir).sort()) sizes[f] = statSync(path.join(outdir, f)).size
   return sizes
