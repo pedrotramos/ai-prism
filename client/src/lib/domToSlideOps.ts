@@ -463,7 +463,7 @@ ${DECK_ASSET_FALLBACK_CSS}</style>
 export async function extractOpsFromSlides(
   slidesHtml: string[] | null | undefined,
   tokenStyleBuilder: string | (() => string) | null | undefined,
-  { fontMode = 'universal', assetMap = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null } = {},
+  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ((html: string) => string) | null } = {},
 ): Promise<SlideOps[]> {
   const tokenStyle = typeof tokenStyleBuilder === 'function' ? tokenStyleBuilder() : tokenStyleBuilder || ''
   const out: SlideOps[] = []
@@ -471,7 +471,9 @@ export async function extractOpsFromSlides(
     // resolve DS asset placeholders to the brand's real inlined art so a
     // referenced icon/illustration/logo exports as a native picture (an
     // unresolved id collapses via DECK_ASSET_FALLBACK_CSS instead of 404ing)
-    const resolved = assetMap ? resolveDeckAssets(html, assetMap) : html
+    // chart placeholders are drawn first (makeDeckChartResolver, the template's theme): the export frame then holds the same SVG the preview shows
+    const charted = chartResolver ? chartResolver(html) : html
+    const resolved = assetMap ? resolveDeckAssets(charted, assetMap) : charted
     const frame = document.createElement('iframe')
     frame.setAttribute('sandbox', 'allow-same-origin')
     frame.style.cssText = `position:fixed;left:-99999px;top:0;width:${STAGE_W}px;height:${STAGE_H}px;border:0;visibility:hidden;`

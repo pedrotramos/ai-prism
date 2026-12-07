@@ -8,6 +8,7 @@ import { matchSheetCategory } from './sheetGeo.ts'
 import { describeCandidates } from './analysis.ts'
 import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
 import { isChatChartId } from './chartTools.ts'
+import { canonicalizeDeckCharts } from './deckCharts.ts'
 import { logger } from './log.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
@@ -79,10 +80,14 @@ export function sanitizeHtmlDeck(raw: Json) {
     .map((s: Json) => {
       let html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : ''
       if (!html.trim()) return null
+      // chart placeholders first (design-charts CH5): a valid spec shrinks to its canonical attribute before the cap can cut a tag in half
+      html = canonicalizeDeckCharts(html)
       // cap first (bounds the work), then neutralize: handlers, script URLs, meta/base/link/frames/forms,
       // ping and every remote src/srcset/poster/url()/@import (md-exfil T5). A cut tag is closed by the parser.
       if (html.length > MAX_HTML_SLIDE_CHARS) html = html.slice(0, MAX_HTML_SLIDE_CHARS)
       html = sanitizeDeckSlideHtml(html)
+      // the sanitizer re-serializes every attribute (double quotes, &quot;): the figure goes back to its canonical form, and a cap that cut a figure is a table or nothing
+      html = canonicalizeDeckCharts(html)
       return html.trim() ? html : null
     })
     .filter(Boolean)
@@ -597,14 +602,16 @@ const CHART_POLICY =
   '- "histogram" "box": {"distributions":[{"name","values":[números brutos]}]} (o app calcula faixas e quartis)\n' +
   '- "treemap": {"items":[{"label","value","parent"?}]}; "sankey": {"nodes":[{"id"}],"links":[{"from","to","value"}]}; ' +
   '"kpi": {"kpi":{"value","label","previous"?,"target"?}}; "bullet": {"bullets":[{"label","value","target"?}]}\n' +
+  '- "choropleth": {"geo":[["SP",120],["RJ",80]]} (região, valor: UF como "SP", país por nome ou ISO); "pointmap": {"geo":[[lat,lng,value,"label"?]]}. ' +
+  'Você escolhe o mapa; se menos de 80% das regiões forem reconhecidas, vira tabela.\n' +
   '"format" é opcional e seu: título com a conclusão, eixos, rótulos de dados, destaque, anotações, legenda, ordem e formatos numéricos. ' +
-  'Não há mapa geográfico. NUNCA invente um formato próprio ("chartRef", "data":{"labels":[...]}) nem aponte "ref" para um candidato que não ' +
+  'NUNCA invente um formato próprio ("chartRef", "data":{"labels":[...]}) nem aponte "ref" para um candidato que não ' +
   'existe: o bloco é descartado e o JSON vaza como texto cru.\n' +
   'HONESTIDADE: os pontos só podem ser dados REAIS já presentes nesta conversa (resultado de tool, anexo, números citados). NUNCA fabrique uma ' +
   'série nem uma fonte. Sem os números de verdade, não desenhe: explique em uma frase e peça a fonte ou rode a tool que traz os dados.\n'
 
 // The full reference, loaded only on chart or data turns (detectCapabilities `chart`, or when the turn has candidates): when each type fits, every
-// format control, the storytelling method and worked examples. Advice, never enforced at runtime; map types join in C5.
+// format control, the storytelling method and worked examples. Advice, never enforced at runtime.
 const CHART_SKILL =
   '\n\nGuia de gráficos (referência completa; a política acima é o contrato, aqui está o ofício).\n' +
   'Storytelling com dados — o método:\n' +
@@ -617,7 +624,9 @@ const CHART_SKILL =
   'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram", ' +
   'comparar distribuições = "box"; matriz = "heatmap"; ponte entre dois totais = "waterfall"; etapas = "funnel"; antes/depois em muitas ' +
   'categorias = "slope"; diferença entre dois valores por categoria = "dumbbell"; fluxo = "sankey"; um número que importa = "kpi"; realizado vs ' +
-  'meta = "bullet"; duas unidades = "combo" com y2.\n' +
+  'meta = "bullet"; duas unidades = "combo" com y2; valor por estado/país onde o lugar é a pergunta = "choropleth" (regiões como no dado, nunca ' +
+  'somadas nem inventadas; para um ranking exato prefira "bar"); lugares com latitude/longitude = "pointmap". Mapa precisa de ≥ 80% das ' +
+  'regiões reconhecidas, senão vira tabela.\n' +
   '- Barras começam no zero; escala "log" só para faixas multiplicativas. Legenda direta (legend.position "direct") em vez de caixa de legenda ' +
   'até 4 séries. Segundo eixo só para duas unidades que importam, com os dois eixos titulados.\n' +
   'Controles do "format" (todos opcionais):\n' +
@@ -1196,7 +1205,7 @@ export const SYSTEM_SKILLS = [
     name: 'chart-generation',
     title: 'Gráficos e destaques',
     description:
-      'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações) para contar a história dos dados reais da conversa.',
+      'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações, mapas) para contar a história dos dados reais da conversa.',
     cap: 'chart',
     alwaysOn: true, // never badged: the capability gates the guide, not an artifact
   },

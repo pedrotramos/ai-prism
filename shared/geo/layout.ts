@@ -12,7 +12,9 @@ export interface MapPalette {
   seqHigh: string
   neg: string
   neutral: string
+  /** the quiet ground of a region with no data (near the surface); the hatch lines and outline are `hatch` */
   noData: string
+  hatch: string
   base: string
   stroke: string
   ring: string
@@ -29,11 +31,13 @@ export interface GeoPoint {
 export interface MapLegendStop {
   label: string
   fill?: string
+  /** drawn with the no-data hatch (never by colour alone) */
+  pattern?: boolean
   r?: number
 }
 export interface MapLayout {
   viewBox: [number, number]
-  regions: Array<{ k: string; n: string; d: string; fill: string; value: number | null }>
+  regions: Array<{ k: string; n: string; d: string; fill: string; value: number | null; /** no data: painted with the hatch */ pattern?: boolean }>
   points: Array<{ cx: number; cy: number; r: number; fill: string; label: string; value: number | null; group: string }>
   legend: { kind: 'sequential' | 'diverging' | 'size' | 'categorical'; stops: MapLegendStop[] }
   /** the palette actually used (every colour parseable, so the SVG never carries a var()) */
@@ -41,7 +45,7 @@ export interface MapLayout {
 }
 
 const FALLBACK: Required<Omit<MapPalette, 'categorical'>> = {
-  seqLow: '#e6eef8', seqHigh: '#1f4e8c', neg: '#b3261e', neutral: '#f2f2f2', noData: '#d9d9d9', base: '#eeeeee', stroke: '#ffffff', ring: '#ffffff', ink: '#1a1a1a',
+  seqLow: '#e6eef8', seqHigh: '#1f4e8c', neg: '#b3261e', neutral: '#f2f2f2', noData: '#f4f4f4', hatch: '#9a9a9a', base: '#eeeeee', stroke: '#ffffff', ring: '#ffffff', ink: '#1a1a1a',
 }
 const NO_DATA: Record<string, string> = { pt: 'Sem dados', en: 'No data', es: 'Sin datos' }
 const CLASSES = 5
@@ -102,8 +106,11 @@ function choropleth(file: GeoLayerFile, series: Series<ValuePoint>[], pal: MapPa
     })
     legend = { kind: 'sequential', stops: bounds.map(([a, b], c) => ({ label: range(a, b, locale), fill: heatColor(pal.seqLow, pal.seqHigh, n === 1 ? 1 : c / (n - 1)) })) }
   }
-  const regions = file.features.map((f) => ({ k: f.k, n: f.n, d: f.d, fill: fills.get(f.k) ?? pal.noData, value: byKey.has(f.k) ? (byKey.get(f.k) as number) : null }))
-  if (regions.some((r) => r.value === null)) legend.stops.push({ label: noDataLabel(locale), fill: pal.noData })
+  const regions = file.features.map((f) => {
+    const has = fills.has(f.k)
+    return { k: f.k, n: f.n, d: f.d, fill: fills.get(f.k) ?? pal.noData, value: byKey.has(f.k) ? (byKey.get(f.k) as number) : null, ...(has ? {} : { pattern: true }) }
+  })
+  if (regions.some((r) => r.pattern)) legend.stops.push({ label: noDataLabel(locale), fill: pal.noData, pattern: true })
   return { viewBox: file.viewBox, regions, points: [], legend, palette: pal }
 }
 
@@ -158,42 +165,49 @@ const LEGEND_ROW = 22
 const TITLE_BAND = 34
 
 /** One self-contained SVG: map, legend and attribution. Text is escaped; every colour is a resolved value. */
-export function mapToSvg(layout: MapLayout, o: { title?: string; attribution: string; ariaLabel: string }): string {
+export function mapToSvg(layout: MapLayout, o: { title?: string; attribution: string; ariaLabel: string; /** unique per map on a page: the hatch pattern is referenced by id (default `prism-nodata`) */ patternId?: string; /** legend and attribution size multiplier (default 1): the chat draws the 1000-unit box at about 700 px, where 12 units are 8 px */ textScale?: number }): string {
+  const ts = o.textScale && o.textScale > 0 ? o.textScale : 1
+  const u = (n: number) => Math.round(n * ts * 100) / 100 // a scaled length, without float noise
   const [w, h] = layout.viewBox
   const pal = layout.palette
   const ink = pal.ink ?? FALLBACK.ink
+  const pid = (o.patternId ?? 'prism-nodata').replace(/[^A-Za-z0-9_-]/g, '_')
+  const hatchFill = `url(#${pid})`
+  const usesHatch = layout.regions.some((r) => r.pattern) || layout.legend.stops.some((s) => s.pattern)
   const top = o.title ? TITLE_BAND : 0
   // legend: swatches wrapped over rows of 960 px
   const items: string[] = []
   let x = 20
   let row = 0
   for (const s of layout.legend.stops) {
-    const need = 26 + s.label.length * 7 + 14
+    const need = u(26 + s.label.length * 7 + 14)
     if (x + need > 980 && x > 20) {
       x = 20
       row++
     }
-    const cy = row * LEGEND_ROW + 11
+    const cy = u(row * LEGEND_ROW + 11)
     items.push(
       s.r !== undefined
-        ? `<circle cx="${x + 9}" cy="${cy}" r="${Math.round(Math.min(s.r, 9) * 10) / 10}" fill="${esc(s.fill ?? pal.seqHigh)}" fill-opacity="0.75" stroke="${esc(pal.ring)}"/>`
-        : `<rect x="${x}" y="${cy - 7}" width="14" height="14" fill="${esc(s.fill ?? pal.base)}" stroke="${esc(pal.stroke)}"/>`,
-      `<text x="${x + 22}" y="${cy + 4}" font-size="12" ${FONT} fill="${esc(ink)}">${esc(s.label)}</text>`,
+        ? `<circle cx="${Math.round((x + u(9)) * 100) / 100}" cy="${cy}" r="${u(Math.min(s.r, 9))}" fill="${esc(s.fill ?? pal.seqHigh)}" fill-opacity="0.75" stroke="${esc(pal.ring)}"/>`
+        : `<rect x="${x}" y="${Math.round((cy - u(7)) * 100) / 100}" width="${u(14)}" height="${u(14)}" fill="${s.pattern ? hatchFill : esc(s.fill ?? pal.base)}" stroke="${esc(s.pattern ? pal.hatch : pal.stroke)}"${s.pattern ? ' stroke-width="0.8"' : ''}/>`,
+      `<text x="${Math.round((x + u(22)) * 100) / 100}" y="${Math.round((cy + u(4)) * 100) / 100}" font-size="${u(12)}" ${FONT} fill="${esc(ink)}">${esc(s.label)}</text>`,
     )
     x += need
   }
-  const legendH = layout.legend.stops.length ? (row + 1) * LEGEND_ROW + 6 : 0
-  const attrY = top + h + legendH + 16
-  const total = attrY + 10
+  const legendH = layout.legend.stops.length ? u((row + 1) * LEGEND_ROW) + 6 : 0
+  const attrY = Math.round((top + h + legendH + u(16)) * 100) / 100
+  const total = Math.round((attrY + u(10)) * 100) / 100
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${total}" width="${w}" height="${total}" role="img" aria-label="${esc(o.ariaLabel)}" data-chart-surface>`,
   ]
   if (o.title) parts.push(`<title>${esc(o.title)}</title>`, `<text x="20" y="24" font-size="16" font-weight="600" ${FONT} fill="${esc(ink)}">${esc(o.title)}</text>`)
+  // the no-data hatch: a quiet ground and diagonal lines in resolved colours, defined once per map (a pattern is a plain SVG paint: it survives PNG export)
+  if (usesHatch) parts.push(`<defs><pattern id="${pid}" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="${esc(pal.noData)}"/><line x1="0" y1="0" x2="0" y2="8" stroke="${esc(pal.hatch)}" stroke-width="1.6"/></pattern></defs>`)
   parts.push(`<g transform="translate(0 ${top})">`)
-  for (const r of layout.regions) parts.push(`<path d="${esc(r.d)}" fill="${esc(r.fill)}" stroke="${esc(pal.stroke)}" stroke-width="0.5"/>`)
+  for (const r of layout.regions) parts.push(r.pattern ? `<path d="${esc(r.d)}" fill="${hatchFill}" stroke="${esc(pal.hatch)}" stroke-width="0.5"/>` : `<path d="${esc(r.d)}" fill="${esc(r.fill)}" stroke="${esc(pal.stroke)}" stroke-width="0.5"/>`)
   for (const p of layout.points) parts.push(`<circle cx="${p.cx}" cy="${p.cy}" r="${Math.round(p.r * 100) / 100}" fill="${esc(p.fill)}" fill-opacity="0.75" stroke="${esc(pal.ring)}" stroke-width="1"/>`)
   parts.push('</g>')
   if (items.length) parts.push(`<g transform="translate(0 ${top + h + 4})">`, ...items, '</g>')
-  parts.push(`<text x="20" y="${attrY}" font-size="10" ${FONT} fill="${esc(ink)}" fill-opacity="0.7">${esc(o.attribution)}</text>`, '</svg>')
+  parts.push(`<text x="20" y="${attrY}" font-size="${u(10)}" ${FONT} fill="${esc(ink)}" fill-opacity="0.7">${esc(o.attribution)}</text>`, '</svg>')
   return parts.join('')
 }

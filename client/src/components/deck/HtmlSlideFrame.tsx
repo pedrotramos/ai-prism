@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildDeckAssetMap, resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from '../../lib/deckAssets.ts'
+import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 
 // Pure-HTML deck engine (feat/deck-html-engine): render ONE model-authored
 // <section> slide as a scaled, sandboxed 1280×720 iframe with the design
@@ -116,7 +117,9 @@ export default function HtmlSlideFrame({ html, template, title = 'slide', classN
   // resolve DS asset placeholders (data-ds-asset-id / data-ds-logo) to the
   // brand's real inlined art before painting — kept symbolic in the stored HTML
   const assetMap = useMemo(() => buildDeckAssetMap(template), [template])
-  const resolvedHtml = useMemo(() => resolveDeckAssets(html, assetMap), [html, assetMap])
+  // chart placeholders (data-prism-chart) are drawn with the template's theme; ECharts loads only when a slide has one
+  const charted = useResolvedDeckCharts(html, template)
+  const resolvedHtml = useMemo(() => resolveDeckAssets(charted, assetMap), [charted, assetMap])
   const srcDoc = useMemo(() => buildSrcDoc(resolvedHtml, tokenStyle), [resolvedHtml, tokenStyle])
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps
 

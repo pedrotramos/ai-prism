@@ -218,7 +218,7 @@ test('refusals reach the model as an error carrying the issues and compatible_ty
 test('a missing, foreign, other-chat, deleted or malformed id is the SAME not-found, and a malformed id never reaches the database', async () => {
   const h = harness()
   const messages = new Set<string>()
-  for (const id of ['c:41:9', 'c:999:0', 'c:41', 'x', '', 'c:41:0; DROP TABLE chat_messages', 'd:1:0:0', 's:1:Sheet1:0', 'c:-1:0', `c:${'9'.repeat(30)}:0`, 7, null, { a: 1 }]) {
+  for (const id of ['c:41:9', 'c:999:0', 'c:41', 'x', '', 'c:41:0; DROP TABLE chat_messages', 's:1:Sheet1:0', 'c:-1:0', `c:${'9'.repeat(30)}:0`, 7, null, { a: 1 }]) {
     await assert.rejects(invokeArtifactTool('tok', h.resolver, { chart_id: id, format: { title: 'x' } }, h.ctx, h.deps), (e: Loose) => {
       messages.add(e.message)
       return e.status === 404

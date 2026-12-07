@@ -85,7 +85,7 @@ const catalog: Record<keyof typeof en, string> = {
   'skills.system.spreadsheet-generation.title': 'Generación de hojas de cálculo',
   'skills.system.spreadsheet-generation.description': 'Arma hojas de cálculo (.xlsx) con pestañas, tablas, fórmulas y gráficos a partir de una solicitud o de datos de la conversación.',
   'skills.system.chart-generation.title': 'Gráficos y destacados',
-  'skills.system.chart-generation.description': 'Elige el gráfico que mejor responde a la pregunta y lo ajusta (ejes, etiquetas, destacados, anotaciones) para contar la historia de los datos reales de la conversación.',
+  'skills.system.chart-generation.description': 'Elige el gráfico que mejor responde a la pregunta y lo ajusta (ejes, etiquetas, destacados, anotaciones, mapas) para contar la historia de los datos reales de la conversación.',
   'skills.system.pptx-adjust.title': 'Ajuste de presentación',
   'skills.system.pptx-adjust.description': 'Reestructura un .pptx adjunto en el design system seleccionado, conservando el contenido y la intención de cada diapositiva.',
   'skills.system.image-generation.title': 'Generación de imágenes',

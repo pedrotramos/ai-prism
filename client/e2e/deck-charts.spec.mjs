@@ -1,0 +1,107 @@
+// Deck charts (design-charts §R.8 CH5): a `data-prism-chart` figure is drawn in the studio preview and in the editor with the selected template's theme, the stored
+// slide keeps only the attribute (the editor takes its drawing out on Save), a figure that cannot be drawn is a table, and a hand-drawn SVG slide is untouched.
+// The deck endpoint is stateful (page.route) so Save is observable; nothing else of the recorded fixtures changes.
+import { test, expect } from '@playwright/test'
+import { loadFixtures, newVariantContext } from './lib.mjs'
+
+const fixtures = loadFixtures()
+const { ids } = fixtures
+
+const spec = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }, { label: 'Leste', value: 20 }] }] }, format: { title: 'O Sul lidera' } }
+const attr = (s) => JSON.stringify(s).replace(/&/g, '&amp;').replace(/'/g, '&#39;')
+const frame = 'width:1280px;height:720px;box-sizing:border-box;padding:48px;font-family:system-ui'
+const SLIDES = [
+  `<section class="slide" style="${frame};background:#fafafa"><h2 style="margin:0 0 16px">Resultados</h2><figure class="prism-chart" data-size="half" style="margin:0" data-prism-chart='${attr(spec)}'></figure></section>`,
+  `<section class="slide" style="${frame}"><h2>Tabela</h2><table><tbody><tr><td>Norte</td><td>10</td></tr></tbody></table></section>`,
+  `<section class="slide" style="${frame}"><h2>Antigo</h2><svg viewBox="0 0 100 40" width="400" height="160"><rect width="60" height="30" fill="#123456"/></svg></section>`,
+]
+
+async function openStudio(browser, baseURL, { edit = false } = {}) {
+  const state = { deck: { id: ids.deck, sessionId: ids.s1, title: 'Deck com gráficos', slides: SLIDES, format: 'html' }, patches: [] }
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const errors = []
+  await ctx.route(`**/api/decks/${ids.deck}`, async (route) => {
+    const req = route.request()
+    if (req.method() === 'PATCH') {
+      const body = req.postDataJSON()
+      state.deck = { ...state.deck, ...body }
+      state.patches.push(body.slides)
+      return route.fulfill({ json: { deck: state.deck } })
+    }
+    return route.fulfill({ json: { deck: state.deck } })
+  })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 300)))
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`, { waitUntil: 'domcontentloaded' })
+  const open = page.locator('[data-artifact-card="deck"] [data-card-primary]').first()
+  await expect(open).toBeVisible()
+  await open.click()
+  const studio = page.locator('[data-studio="deck"]')
+  await expect(studio).toBeVisible()
+  if (edit) await studio.getByRole('button', { name: 'Edit', exact: true }).click()
+  return { ctx, page, studio, state, errors }
+}
+const slideFrame = (studio) => studio.locator('iframe[title]').first().contentFrame()
+
+test('the preview draws the chart figure; the stored attribute is untouched', async ({ browser, baseURL }) => {
+  const { ctx, studio, errors } = await openStudio(browser, baseURL)
+  try {
+    const svg = slideFrame(studio).locator('figure[data-prism-chart] svg[data-prism-chart-svg]')
+    await expect(svg).toBeVisible({ timeout: 20_000 })
+    await expect(svg).toHaveAttribute('width', '540')
+    await expect(slideFrame(studio).locator('figure[data-prism-chart] svg text', { hasText: 'Sul' }).first()).toBeAttached()
+    expect(await slideFrame(studio).locator('figure[data-prism-chart]').getAttribute('data-prism-chart')).toBe(JSON.stringify(spec))
+    expect(errors).toEqual([])
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('the editor shows the chart and Save stores only the attribute', async ({ browser, baseURL }) => {
+  const { ctx, studio, state } = await openStudio(browser, baseURL, { edit: true })
+  try {
+    await expect(slideFrame(studio).locator('figure[data-prism-chart] svg[data-prism-chart-svg]')).toBeVisible({ timeout: 20_000 })
+    const design = studio.locator('[data-slide-design]')
+    await expect(design).toBeVisible()
+    await design.getByLabel('Top', { exact: true }).fill('40') // any edit: the whole slide is serialized
+    await design.getByLabel('Top', { exact: true }).press('Enter')
+    await studio.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => state.patches.length).toBeGreaterThan(0)
+    const saved = state.patches.at(-1)[0]
+    expect(saved).toContain('data-prism-chart=')
+    expect(saved).not.toContain('data-prism-chart-svg')
+    expect(saved).not.toMatch(/<svg/)
+    expect(saved).toContain('padding') // the edit itself landed
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('the export frame draws the chart: the posted ops carry it as one resolved SVG image (no var(), the title and the labels are in it)', async ({ browser, baseURL }) => {
+  const { ctx, page, studio, errors } = await openStudio(browser, baseURL)
+  try {
+    const exported = { body: null }
+    await page.route(`**/api/decks/${ids.deck}/export-html`, (r) => {
+      exported.body = r.request().postData() || ''
+      return r.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from('PK') })
+    })
+    await expect(slideFrame(studio).locator('figure[data-prism-chart] svg[data-prism-chart-svg]')).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: 'Export', exact: true }).click()
+    await page.getByRole('menuitem', { name: /Universal fonts/ }).click()
+    await expect.poll(() => exported.body, { timeout: 30_000 }).not.toBeNull()
+    const posted = JSON.parse(exported.body)
+    const slides = Array.isArray(posted) ? posted : posted.slides || posted.ops || []
+    const images = slides.flatMap((s) => (s.ops || []).filter((o) => o.type === 'image' && /^data:image\/svg\+xml;base64,/.test(o.dataUrl || '')))
+    const svgs = images.map((o) => Buffer.from(o.dataUrl.split(',')[1], 'base64').toString('utf8'))
+    const chart = svgs.find((x) => x.includes('O Sul lidera'))
+    expect(chart, 'the chart is one SVG image op with its title').toBeTruthy()
+    expect(chart).toContain('Leste')
+    expect(chart).not.toContain('var(')
+    expect(svgs.filter((x) => x.includes('O Sul lidera'))).toHaveLength(1) // one figure, one image (the resolver is idempotent: not drawn twice)
+    // the sandboxed export frame always logs that it may not run scripts (the base does too): anything else is a failure
+    expect(errors.filter((e) => !/Blocked script execution/.test(e))).toEqual([])
+  } finally {
+    await ctx.close()
+  }
+})
