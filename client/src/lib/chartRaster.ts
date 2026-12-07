@@ -1,6 +1,6 @@
 // Browser rasterization of a deck chart figure for the .pptx (design-charts §R.13, CH6). Loaded on demand by extractOpsFromSlides: the first bundle does not carry it.
 // The .pptx cannot carry an SVG from Node (the fallback blip is broken), so the SVG the preview shows is drawn here with the same renderer and fonts as the chat:
-// the DS @font-face rules are inlined into it (an SVG drawn as an image loads no external fonts), at 2x (1.5x above 600 KB) over the opaque slide surface.
+// the DS @font-face rules are inlined into it (an SVG drawn as an image loads no external fonts), at 2x (1.5x, then 1x, above 600 KB) over the opaque slide surface.
 import type { ChartCollector, PendingChart } from './domToSlideOps.ts'
 
 const PNG_BUDGET_B64 = 600 * 1024
@@ -55,8 +55,10 @@ export async function rasterizeChartSvg(
     ctx.drawImage(img, 0, 0, c.width, c.height)
     return c.toDataURL('image/png')
   }
-  const first = draw(o.scale ?? 2)
-  return o.scale == null && first.length > PNG_BUDGET_B64 ? draw(1.5) : first
+  if (o.scale != null) return draw(o.scale)
+  let png = draw(2)
+  for (const scale of [1.5, 1]) if (png.length > PNG_BUDGET_B64) png = draw(scale) // smooth gradients (a sankey) stay big at 1.5x: 1x is the floor
+  return png
 }
 
 /** Rasterizes every pending chart (one at a time: canvases are big). A chart that fails keeps the SVG image and is logged as `chart_export svg_fallback`. */

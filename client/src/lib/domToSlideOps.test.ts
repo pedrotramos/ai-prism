@@ -103,3 +103,9 @@ test('redraws at 1.5x when the 2x PNG exceeds 600 KB', async () => {
   await rasterizeChartSvg(svgNode, { w: 1120, h: 520 }, { fontCss: '', background: '#fff', deps: { ...f.deps, serialize: ser } })
   assert.deepEqual(f.calls.map((c) => c.w), [2240, 1680])
 })
+
+test('falls to 1x when 1.5x is still over 600 KB (a gradient-heavy sankey)', async () => {
+  const f = fakeDeps((w) => (w >= 1680 ? 700 * 1024 : 100 * 1024))
+  await rasterizeChartSvg(svgNode, { w: 1120, h: 520 }, { fontCss: '', background: '#fff', deps: { ...f.deps, serialize: ser } })
+  assert.deepEqual(f.calls.map((c) => c.w), [2240, 1680, 1120])
+})
