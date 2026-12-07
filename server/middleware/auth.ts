@@ -20,7 +20,7 @@ export function auth(req: Request, res: Response, next: NextFunction): unknown {
     return res.status(401).json({ error: 'Identidade do usuário não encontrada (x-forwarded-email).' })
   }
   // D52: the first authenticated request after an hour starts the maintenance round in the background (no timer ever wakes the database)
-  touchMaintenance()
+  if (!isKeepaliveRequest(req)) touchMaintenance() // the keep-alive ping must never be what wakes the database for cleanup
   // the identity is carried on the request object (no global Express augmentation)
   const authed = req as Request & { email?: string; token?: string }
   authed.email = email

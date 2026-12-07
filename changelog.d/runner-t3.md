@@ -12,3 +12,7 @@
 - **O keep-alive do banco para quando o usuário fica ocioso (D52).** A aba visível deixa de chamar
   `GET /api/keepalive` depois de 10 minutos sem entrada (clique, tecla, rolagem, toque), para o Lakebase poder
   suspender com uma aba esquecida aberta; a primeira entrada depois disso volta a chamar na hora.
+
+- **O ping do keep-alive não inicia mais a manutenção (D52).** `GET /api/keepalive` deixou de acionar a manutenção
+  preguiçosa (`touchMaintenance()` em `server/middleware/auth.ts`): o app nunca acorda o banco só para limpeza.
+  Qualquer outra requisição autenticada continua acionando.

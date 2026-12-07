@@ -851,32 +851,36 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const runId = runIdRef.current
     if (runId) return void cancelRun(runId)
     if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
-    // nothing has arrived yet: the run may exist already on the server. Ask for it (an open chat has an id) while the `run` frame may still come
-    // and send the cancel itself; give up only when neither shows up (a hung request)
+    // Nothing has arrived yet: the run may already exist on the server. Keep the stream attached (Stop stays on screen) and look for the run:
+    // the `run` frame sends the cancel itself the moment it arrives, and the lookup does the same when the chat reports a running run. Only the
+    // server's own word that there is NO run (404, or the chat has no running turn for a while) lets go of the connection; a lookup that keeps
+    // failing never does, because an accepted run that nobody watches keeps spending.
+    if (stopPendingRef.current) return // already looking
     stopPendingRef.current = true
     const turnCtrl = abortRef.current
     const id = currentIdRef.current
+    const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
     void (async () => {
-      for (let i = 0; i < STOP_CHASE_TRIES; i++) {
-        if (id != null) {
-          try {
-            const active = await getActiveTurn(id)
-            if (!stopPendingRef.current || abortRef.current !== turnCtrl) return // the frame came, or the turn ended
-            if (active?.status === 'running') {
-              stopPendingRef.current = false
-              runIdRef.current = runIdRef.current || active.runId
-              return void cancelRun(active.runId)
-            }
-          } catch {
-            // the next try asks again
+      let confirmedNone = 0
+      while (live()) {
+        if (id == null) return hardStop() // a new chat has no id to look up: only the run frame can tell, and none means the legacy runner
+        try {
+          const active = await getActiveTurn(id)
+          if (!live()) return
+          if (active?.status === 'running') {
+            stopPendingRef.current = false
+            runIdRef.current = runIdRef.current || active.runId
+            return void cancelRun(active.runId)
           }
+          // the server answered and says there is no running turn: give the stream a few more looks (the run may still be starting), then let go
+          if (++confirmedNone >= STOP_CHASE_TRIES) {
+            stopPendingRef.current = false
+            return hardStop()
+          }
+        } catch {
+          confirmedNone = 0 // an unavailable lookup proves nothing: keep listening (a 404 is not an error here: getActiveTurn reads it as "no run")
         }
         await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
-        if (!stopPendingRef.current || abortRef.current !== turnCtrl) return
-      }
-      if (stopPendingRef.current && abortRef.current === turnCtrl) {
-        stopPendingRef.current = false
-        hardStop() // no run ever showed: a request that never started
       }
     })()
   }
