@@ -130,3 +130,10 @@ test('HTML anchors and autolinks are ignored', () => {
   const r = parseGenieAssets({ ...base, text: `<a href="https://${HOST}/genie/rooms/${ROOM}">x</a> https://${HOST}/genie/rooms/${ROOM}`, queryItems: [] })
   assert.deepEqual(r.agents, [])
 })
+
+test('QA r2: a fourth SQL part that starts with a digit, $ or -, plain or backticked, is not truncated into a false three-part table', () => {
+  for (const sql of ['SELECT * FROM a.b.c.1st', 'SELECT * FROM a.b.c.$x', 'SELECT * FROM a.b.c.-y', 'SELECT * FROM a.b.c.`1st`', 'SELECT * FROM a.b.c.d.e', 'SELECT * FROM a.b.c . 1st x']) {
+    assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql }] }).tables, [], sql)
+  }
+  assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql: 'SELECT * FROM a.b.c x WHERE x.n = 1' }] }).tables, ['a.b.c'], 'an alias or a number after a three-part name still works')
+})
