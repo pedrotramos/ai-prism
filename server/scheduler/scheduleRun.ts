@@ -1,16 +1,18 @@
 // One unattended run of a user's schedule (v2-scope runner-t4, design §4.4 "Scheduled run", D48, D49, D60.4).
 //
-// What it does, in order, under withRunIdentity({ runAs: 'app_sp', route: 'schedule' }) so no layer below can forget it:
-//   1. read the live schedule AND its contents as the OWNER (the scheduler's own identity reads no contents, D48), and refuse to go on unless it is still
-//      `active` and does not need the user's identity (a data schedule never gets here as the app: the claim made it `awaiting_user`);
+// D61: A SCHEDULE RUN NEVER USES THE APP'S SERVICE PRINCIPAL, for anything: not the model, not the data, not web search. What a schedule does (LLM spend, data
+// access) is tied to its user, so the run takes the OWNER's own token (`userToken`, the catch-up's OBO token) and nothing else: there is no SP-token dependency in
+// this file (a test scans for it), the identity is `user` on the `schedule` route, and the usage rows are the owner's.
+// What it does, in order, under withRunIdentity({ runAs: 'user', route: 'schedule' }):
+//   1. read the live schedule AND its contents as the OWNER (the scheduler's own identity reads no contents, D48), and refuse to go on unless it is still `active`;
 //   2. admission: the run's tools are snapshot ∩ the tools the owner has enabled now ∩ the admin's policy (scheduleAdmission.ts), a dropped one is noted;
 //   3. a NEW chat of the owner titled `<name> · YYYY-MM-DD HH:mm (tz)`, with the prompt as the user message;
 //   4. the headless turn, with its events PERSISTED THROUGH THE TURN RUNNER (a turn_runs row of route 'schedule', so the chat can be watched live and replayed),
-//      spend on the owner's meter as kind 'scheduled';
+//      spend on the owner's meter as kind 'scheduled' (the owner's token, the owner's email);
 //   5. an outcome of codes and ids: status, error code, session, message, cost, the admitted tool identifiers, the turn run. Never the name or the prompt.
 // This function never writes schedule_runs: the scheduler (index.ts) owns the claim, the lease and the bookkeeping, like executeAgentRun.
 import type { AgentSchedule } from '../agents/definition.ts'
-import { appServiceToken, createSession, addMessage, getToolPolicy, listMcpCatalogRows, listUserMcpConnections } from '../db.ts'
+import { createSession, addMessage, getToolPolicy, listMcpCatalogRows, listUserMcpConnections } from '../db.ts'
 import { buildMcpCatalog } from '../externalMcp.ts'
 import { getUserModels, pickModelId } from '../models.ts'
 import { withRunIdentity } from '../runIdentity.ts'
@@ -68,19 +70,17 @@ export const SCHEDULE_PERMANENT_ERRORS: ReadonlySet<string> = new Set([
   'tool_not_allowed_in_schedules',
   'schedules_disabled',
   'sp_no_company_data',
-  'identity_required',
 ])
 
 export interface ScheduleRunDeps {
-  spToken: () => Promise<string | null>
   /** the live schedule + its contents, through the owner's RLS identity */
-  readSchedule: (ownerEmail: string, spToken: string, scheduleId: string) => Promise<LiveSchedule | null>
-  admissionContext: (ownerEmail: string, spToken: string) => Promise<Pick<ScheduleAdmissionContext, 'toolPolicy' | 'catalog'>>
+  readSchedule: (ownerEmail: string, userToken: string, scheduleId: string) => Promise<LiveSchedule | null>
+  admissionContext: (ownerEmail: string, userToken: string) => Promise<Pick<ScheduleAdmissionContext, 'toolPolicy' | 'catalog'>>
   /** the refs the owner has enabled now (null = no per-user restriction) */
-  ownerEnabledTools: (ownerEmail: string, spToken: string) => Promise<ReadonlySet<string> | null>
-  resolveModel: (ownerEmail: string, spToken: string, model: string | null) => Promise<string | null>
-  createSession: (ownerEmail: string, spToken: string, o: { title: string; model: string; systemPrompt: string }) => Promise<string>
-  addUserMessage: (ownerEmail: string, spToken: string, o: { sessionId: string; content: string }) => Promise<void>
+  ownerEnabledTools: (ownerEmail: string, userToken: string) => Promise<ReadonlySet<string> | null>
+  resolveModel: (ownerEmail: string, userToken: string, model: string | null) => Promise<string | null>
+  createSession: (ownerEmail: string, userToken: string, o: { title: string; model: string; systemPrompt: string }) => Promise<string>
+  addUserMessage: (ownerEmail: string, userToken: string, o: { sessionId: string; content: string }) => Promise<void>
   runTurn: (input: HeadlessTurnInput) => Promise<HeadlessTurnResult & { turnRunId?: string | null }>
   renewLease?: (run: ClaimedScheduleRun) => Promise<boolean>
   heartbeatMs: number
@@ -91,7 +91,7 @@ export interface ScheduleRunDeps {
 export const runScheduleTitle = runSessionTitle
 
 /**
- * The headless turn with its events persisted through the runner: a `schedule`-route turn_runs row (run as the app), every event numbered and flushed in
+ * The headless turn with its events persisted through the runner: a `schedule`-route turn_runs row (run as the owner), every event numbered and flushed in
  * batches, the run finished with the message id. A busy chat or the owner's cap becomes a coded error, never a thrown message.
  */
 export async function persistHeadlessTurn(
@@ -103,7 +103,7 @@ export async function persistHeadlessTurn(
   const res = runner.response(NO_SOCKET)
   let run
   try {
-    run = await res.begin({ ownerEmail: input.email, token: input.token, sessionId: input.sessionId, route: 'schedule', runAs: 'app_sp' })
+    run = await res.begin({ ownerEmail: input.email, token: input.token, sessionId: input.sessionId, route: 'schedule', runAs: 'user' })
   } catch (e) {
     if (e instanceof TurnRunError) return { status: 'error', messageId: null, finishReason: null, stoppedEarly: null, toolNames: [], errorCode: e.code, turnRunId: null }
     throw e
@@ -146,26 +146,25 @@ const NO_SOCKET = {
 }
 
 const defaultDeps: ScheduleRunDeps = {
-  spToken: () => appServiceToken().catch(() => null),
-  readSchedule: (ownerEmail, spToken, scheduleId) => readScheduleForRun(ownerEmail, spToken, scheduleId),
-  admissionContext: async (ownerEmail, spToken) => {
+  readSchedule: (ownerEmail, userToken, scheduleId) => readScheduleForRun(ownerEmail, userToken, scheduleId),
+  admissionContext: async (ownerEmail, userToken) => {
     // FAIL CLOSED, like an agent's: an unreadable policy or catalog is an error (db_error), never "everything allowed"
-    const [toolPolicy, rows] = await Promise.all([getToolPolicy(ownerEmail, spToken), listMcpCatalogRows(ownerEmail, spToken)])
+    const [toolPolicy, rows] = await Promise.all([getToolPolicy(ownerEmail, userToken), listMcpCatalogRows(ownerEmail, userToken)])
     const entries = buildMcpCatalog(rows)
     return { toolPolicy, catalog: new Map(entries.map((e) => [e.connectionName, { credentialClass: e.credentialClass ?? null }])) }
   },
   // the fixed tools are the same for everyone; a managed MCP service is the owner's only while she keeps it adopted
-  ownerEnabledTools: async (ownerEmail, spToken) => {
-    const adopted = (await listUserMcpConnections(ownerEmail, spToken)) as { connectionName: string }[]
+  ownerEnabledTools: async (ownerEmail, userToken) => {
+    const adopted = (await listUserMcpConnections(ownerEmail, userToken)) as { connectionName: string }[]
     return new Set(['web_search', 'generate_image', 'genie_one', 'artifact:deck', 'artifact:spreadsheet', 'artifact:document', ...adopted.map((c) => `mcp:${c.connectionName}`)])
   },
-  resolveModel: async (ownerEmail, spToken, model) => {
-    const list = await getUserModels({ email: ownerEmail, token: spToken })
+  resolveModel: async (ownerEmail, userToken, model) => {
+    const list = await getUserModels({ email: ownerEmail, token: userToken })
     return list.length ? pickModelId(list, model ?? '', '') : null
   },
-  createSession: async (ownerEmail, spToken, o) => String(await createSession(ownerEmail, spToken, o.title, o.model, o.systemPrompt, [])),
-  addUserMessage: async (ownerEmail, spToken, o) => {
-    await addMessage(ownerEmail, spToken, { sessionId: o.sessionId, role: 'user', content: o.content, attachments: null })
+  createSession: async (ownerEmail, userToken, o) => String(await createSession(ownerEmail, userToken, o.title, o.model, o.systemPrompt, [])),
+  addUserMessage: async (ownerEmail, userToken, o) => {
+    await addMessage(ownerEmail, userToken, { sessionId: o.sessionId, role: 'user', content: o.content, attachments: null })
   },
   runTurn: (input) => persistHeadlessTurn(input),
   heartbeatMs: DEFAULT_HEARTBEAT_MS,
@@ -174,10 +173,10 @@ const defaultDeps: ScheduleRunDeps = {
 
 export async function executeScheduleRun(
   run: ClaimedScheduleRun,
-  o: { signal: AbortSignal; maxRunCostUsd: number; timeoutMs: number; deps?: Partial<ScheduleRunDeps> }
+  o: { /** the OWNER's own token (D61): the only credential the run ever carries */ userToken: string; signal: AbortSignal; maxRunCostUsd: number; timeoutMs: number; deps?: Partial<ScheduleRunDeps> }
 ): Promise<ScheduleRunOutcome> {
   const deps: ScheduleRunDeps = { ...defaultDeps, ...o.deps }
-  return withRunIdentity({ runAs: 'app_sp', route: 'schedule' }, async () => {
+  return withRunIdentity({ runAs: 'user', route: 'schedule' }, async () => {
     const out: ScheduleRunOutcome = { status: 'failed', errorCode: null, sessionId: null, messageId: null, costUsd: null, unpriced: false, toolNames: [], turnRunId: null, dropped: [] }
     const fail = (code: string): ScheduleRunOutcome => ({ ...out, status: 'failed', errorCode: code })
 
@@ -199,38 +198,37 @@ export async function executeScheduleRun(
     let misses = 0
     let beat: ReturnType<typeof setInterval> | null = null
     try {
-      const spToken = await deps.spToken()
-      if (!spToken) return fail('sp_unavailable')
+      const userToken = o.userToken // the owner's own token, and the only one this function ever has
+      if (!userToken) return fail('no_user_token')
       if (why) return finishRun(out, why)
 
       // ---- the live schedule, as the owner: still active, and not one that needs her ----
       let live: LiveSchedule | null
       try {
-        live = await deps.readSchedule(run.ownerEmail, spToken, run.scheduleId)
+        live = await deps.readSchedule(run.ownerEmail, userToken, run.scheduleId)
       } catch {
         return fail('db_error')
       }
       if (!live || live.status !== 'active') return { ...out, status: 'cancelled', errorCode: 'schedule_inactive' } // paused, disabled or deleted since the claim: nothing to run
-      if (live.needsUserIdentity || run.needsUserIdentity) return fail('identity_required') // unreachable by design (the claim waits for the owner): defence in depth
-
+      
       // ---- admission: snapshot ∩ owner-enabled ∩ admin policy ----
       let admitted
       try {
-        const [ctx, ownerEnabled] = await Promise.all([deps.admissionContext(run.ownerEmail, spToken), deps.ownerEnabledTools(run.ownerEmail, spToken)])
-        admitted = admitScheduleTools(live.tools, { ...ctx, ownerEnabled, identity: 'app_sp' })
+        const [ctx, ownerEnabled] = await Promise.all([deps.admissionContext(run.ownerEmail, userToken), deps.ownerEnabledTools(run.ownerEmail, userToken)])
+        admitted = admitScheduleTools(live.tools, { ...ctx, ownerEnabled, identity: 'user' })
       } catch (e) {
         return fail(codeOf(e))
       }
       out.dropped = admitted.dropped.map((d) => d.tool)
       if (admitted.dropped.length) logger.info('schedule run: tools dropped', { schedule_id: run.scheduleId, run_id: run.runId, tool_dropped: admitted.dropped.map((d) => d.reason) })
-      const model = await deps.resolveModel(run.ownerEmail, spToken, live.model ?? run.model)
+      const model = await deps.resolveModel(run.ownerEmail, userToken, live.model ?? run.model)
       if (!model) return fail('model_not_allowed')
 
       // ---- the owner's new chat, with the prompt as the user message ----
       const lang = live.language ?? 'pt'
-      const sessionId = await deps.createSession(run.ownerEmail, spToken, { title: runScheduleTitle(live.name, run.slotAt, live.cadence?.tz ?? run.cadence?.tz), model, systemPrompt: '' })
+      const sessionId = await deps.createSession(run.ownerEmail, userToken, { title: runScheduleTitle(live.name, run.slotAt, live.cadence?.tz ?? run.cadence?.tz), model, systemPrompt: '' })
       out.sessionId = sessionId
-      await deps.addUserMessage(run.ownerEmail, spToken, { sessionId, content: live.prompt })
+      await deps.addUserMessage(run.ownerEmail, userToken, { sessionId, content: live.prompt })
       if (why) return finishRun(out, why)
 
       if (deps.renewLease) {
@@ -251,7 +249,7 @@ export async function executeScheduleRun(
       const result = await runWithUsageScope(
         {
           email: run.ownerEmail,
-          token: spToken,
+          token: userToken,
           kind: 'scheduled',
           sessionId,
           tags: { schedule_id: run.scheduleId, schedule_run_id: run.runId },
@@ -270,7 +268,7 @@ export async function executeScheduleRun(
         () =>
           deps.runTurn({
             email: run.ownerEmail,
-            token: spToken,
+            token: userToken,
             requestId: `schedule-run-${run.runId}`,
             sessionId,
             userText: live!.prompt,

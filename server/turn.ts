@@ -34,7 +34,7 @@ import { DEFAULT_ROUTING_POLICY, effectiveMode } from './modelRoutingPolicy.ts'
 import type { ModelRoutingPolicy } from './modelRoutingPolicy.ts'
 import { modelById, streamChat, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, reportUsage, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
-import { currentRunAs } from './runIdentity.ts'
+import { currentRunAs, currentRunRoute } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
 import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
 import { extractText } from './files.ts'
@@ -2072,7 +2072,8 @@ function headlessErrorCode(e: Loose): string {
 }
 
 export async function runTurnHeadless(input: HeadlessTurnInput): Promise<HeadlessTurnResult> {
-  if (currentRunAs() !== 'app_sp') throw new Error('runTurnHeadless runs only as the app service principal (withRunIdentity({ runAs: "app_sp" }))')
+  // an agent run acts as the app's service principal; a user's schedule (D61) acts as the OWNER, with her own token, on the schedule route: never the app
+  if (currentRunAs() !== 'app_sp' && !(currentRunAs() === 'user' && currentRunRoute() === 'schedule')) throw new Error('runTurnHeadless runs only as the app service principal (withRunIdentity({ runAs: "app_sp" }), an agent) or as the owner on a schedule route')
   // the ledger rows go through a usage scope; open one when the caller (executeAgentRun) did not
   if (!currentUsageScope()) return runWithUsageScope({ email: input.email, token: input.token, kind: 'scheduled', sessionId: input.sessionId }, () => runTurnHeadless(input))
   const { email, token, requestId, sessionId, userText, opts, signal, onEvent } = input

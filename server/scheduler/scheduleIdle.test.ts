@@ -7,13 +7,11 @@ import { startAgentScheduler, SCHEDULER_DEFAULTS } from './index.ts'
 import type { SchedulerDb } from './index.ts'
 import { notifyAgentsChanged } from '../agents/events.ts'
 import { touchMaintenance, setMaintenanceForTest } from '../maintenance.ts'
-import type { ClaimedScheduleRun } from './scheduleRun.ts'
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} }
 const T0 = Date.parse('2026-12-07T00:00:00.000Z')
 const HOUR = 3600_000
 const ON = { AGENTS_ENABLED: '1' }
-const OUT = { status: 'succeeded', errorCode: null, sessionId: '1', messageId: '2', costUsd: null, unpriced: false, toolNames: [], turnRunId: null, dropped: [] } as const
 
 function harness(opts: { earliest?: Date | null; refreshMs?: number } = {}) {
   let clock = T0
@@ -25,23 +23,20 @@ function harness(opts: { earliest?: Date | null; refreshMs?: number } = {}) {
     queries.byName[n] = (queries.byName[n] ?? 0) + 1
   }
   let earliest: Date | null = opts.earliest ?? null
-  const ran: string[] = []
-  let due: ClaimedScheduleRun[] = []
+  let dueSlots = 0
   const db: Partial<SchedulerDb> = {
     readSettings: async () => (count('settings'), { enabled: true, maxRunCostUsd: 1, approvalDays: 90 }),
     readScheduleSettings: async () => (count('scheduleSettings'), { enabled: true, maxRunCostUsd: 1 }),
     earliestNextRunAt: async () => (count('earliest'), earliest),
     claimRuns: async () => {
       count('claim')
-      const r = { claimed: [], scheduleRuns: due, awaiting: 0, skipped: 0, locked: false }
-      due = []
+      const r = { claimed: [], scheduleRuns: [], awaiting: dueSlots, skipped: 0, locked: false }
+      dueSlots = 0
       earliest = null
       return r as never
     },
     renewLease: async () => true,
-    renewScheduleLease: async () => true,
     finishRun: async () => true,
-    finishScheduleRun: async () => (count('finish'), true),
     recordRunOutcome: async () => {},
   }
   const s = startAgentScheduler({
@@ -54,7 +49,6 @@ function harness(opts: { earliest?: Date | null; refreshMs?: number } = {}) {
       return t
     },
     clearTimer: (h: unknown) => void ((h as { live: boolean }).live = false),
-    executeSchedule: async (r: ClaimedScheduleRun) => (ran.push(r.runId), OUT as never),
     refreshMs: opts.refreshMs ?? 5 * 60_000,
     db,
   } as never)!
@@ -71,9 +65,8 @@ function harness(opts: { earliest?: Date | null; refreshMs?: number } = {}) {
     }
     clock = to
   }
-  return { s, db, queries, live, advance, ran, setEarliest: (d: Date | null) => (earliest = d), setDue: (d: ClaimedScheduleRun[]) => (due = d), now: () => clock, reset: () => ((queries.total = 0), (queries.byName = {})) }
+  return { s, db, queries, live, advance, setEarliest: (d: Date | null) => (earliest = d), setDue: (n: number) => (dueSlots = n), now: () => clock, reset: () => ((queries.total = 0), (queries.byName = {})) }
 }
-const RUN: ClaimedScheduleRun = { runId: '1', scheduleId: '1', ownerEmail: 'a@test.invalid', trigger: 'schedule', slotAt: new Date(T0 + HOUR).toISOString(), cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, tools: [], model: null, needsUserIdentity: false, instanceId: 'i' }
 
 test('an idle app with nothing due makes 0 DB queries over 24 h (after the boot read), and arms a single timer', async () => {
   const h = harness({ earliest: null })
@@ -86,16 +79,16 @@ test('an idle app with nothing due makes 0 DB queries over 24 h (after the boot 
   await h.s.stop()
 })
 
-test('a schedule due in 3 h: no query until then, then it fires ONCE (settings + claim), and the next due time is read afterwards', async () => {
+test('a schedule due in 3 h: no query until then, then it claims ONCE (settings + claim), and the next due time is read afterwards', async () => {
   const h = harness({ earliest: new Date(T0 + 3 * HOUR) })
   await h.advance(T0 + SCHEDULER_DEFAULTS.firstDelayMs + 1)
   h.reset()
-  h.setDue([RUN])
+  h.setDue(1)
   await h.advance(T0 + 3 * HOUR - 1000)
   assert.equal(h.queries.total, 0, 'nothing touches the DB before the due time')
   await h.advance(T0 + 3 * HOUR + 2000)
   assert.equal(h.queries.byName.claim, 1, 'one claim')
-  assert.deepEqual(h.ran, ['1'], 'the due run fired once')
+  assert.equal(h.queries.byName.settings, 1, 'one read of the settings')
   h.reset()
   await h.advance(T0 + 48 * HOUR)
   assert.equal(h.queries.byName.claim ?? 0, 0, 'and it does not fire again')

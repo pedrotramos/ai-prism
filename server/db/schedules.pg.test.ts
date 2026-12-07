@@ -3,8 +3,9 @@
 //   S1 admin: schedules metadata yes, schedule_contents 0 rows        S2 schedules has no name/prompt/language column
 //   S3 the scheduler identity reads 0 rows of schedule_contents        S4 the scheduler cannot run a data schedule, nor set run_as = user_obo
 //   S5 B cannot move A's awaiting run                                  S6 an admin update of schedule_contents hits 0 rows
-//   claims: two claimers x 50 schedules, one run per slot; agents + schedules share the global cap; earliestNextRunAt covers both tables;
-//   a data schedule never runs on its own (default resolver: awaiting_user / unsupported, no turn_runs, no gateway); user_offline is always rejected.
+//   D61: NO schedule run uses the app's service principal. Every due slot (data or not) becomes ONE awaiting_user run (default resolver: unsupported), with no
+//   turn_runs row and nothing to execute; it starts only as `user_obo`, by its owner, in her own transaction (the catch-up); user_offline is always rejected.
+//   claims: two claimers x 50 schedules, one slot each; the global cap counts schedule runs too; earliestNextRunAt covers both tables.
 //
 // db.ts connects as ai_prism_app (scripts/ci/pg-roles.sql): no SUPERUSER, no BYPASSRLS. Same harness as server/agentScheduler.pg.test.ts, on a scratch database.
 //
@@ -55,6 +56,7 @@ const skip = SKIP || false
 
 let raw: pg.Client // the superuser on the scratch database: fixtures and raw checks, past RLS
 let sched: typeof import('../db/agentScheduler.ts')
+let schedDb: typeof import('./schedules.ts')
 let nextOccurrence: typeof import('../agents/schedule.ts').nextOccurrence
 let jitter: typeof import('../scheduler/jitter.ts')
 
@@ -78,6 +80,7 @@ async function setup() {
   env.PGDATABASE = SCRATCH
   env.PGUSER = APP_ROLE
   sched = await import('./agentScheduler.ts')
+  schedDb = await import('./schedules.ts')
   nextOccurrence = (await import('../agents/schedule.ts')).nextOccurrence
   jitter = await import('../scheduler/jitter.ts')
 }
@@ -222,33 +225,40 @@ test('jitter: deterministic per schedule id, 0..90 s, and it moves the slot', { 
   assert.ok(new Set(all).size > 100, 'spread over the window, not a constant')
 })
 
-test('AC two claimers x 50 due schedules: every slot once, none twice (the unique slot index backs the lock)', { skip }, async () => {
+// the catch-up of D61 in miniature: the owner starts her awaiting run in her own transaction (server/db/schedules.ts startAwaitingRun)
+const startRun = async (s: { id: string; owner: string }, o: { instance?: string; leaseMs?: number; now?: Date } = {}) => {
+  const run = (await q(`SELECT id::text FROM schedule_runs WHERE schedule_id = $1 AND status = 'awaiting_user' ORDER BY id DESC LIMIT 1`, [s.id]))[0]
+  assert.ok(run, 'an awaiting run to start')
+  return schedDb.startAwaitingRun(s.owner, 'owner-token', run.id, o.instance ?? 'inst-A', o.leaseMs ?? 120_000, { now: o.now })
+}
+const due = async (s: { id: string }) => q(`UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = $1 AND status = 'active'`, [s.id])
+
+test('D61 two claimers x 50 due schedules: every slot waits for its owner exactly once, nothing runs, nothing uses the app', { skip }, async () => {
   await cleanSchedules()
-  for (let i = 0; i < 50; i++) await seedSchedule({ dueInMs: -5 * MIN })
-  const mine: { A: string[]; B: string[] } = { A: [], B: [] }
+  const before = (await q(`SELECT count(*)::int n FROM turn_runs`))[0].n
+  for (let i = 0; i < 50; i++) await seedSchedule({ dueInMs: -5 * MIN, needs: i % 2 === 0, tools: i % 2 === 0 ? ['genie_one'] : ['web_search'] })
+  let total = 0
   async function loop(name: 'A' | 'B') {
     for (let idle = 0; idle < 3; ) {
       const r = await claim({ instanceId: `inst-${name}`, limit: 7 })
-      for (const c of r.scheduleRuns) mine[name].push(c.runId)
-      idle = !r.locked && r.scheduleRuns.length === 0 ? idle + 1 : 0
+      assert.deepEqual(r.scheduleRuns, [], 'the engine never hands a schedule run to an executor')
+      total += r.awaiting
+      idle = !r.locked && r.awaiting === 0 ? idle + 1 : 0
       if (r.locked) await new Promise((res) => setImmediate(res))
     }
   }
   await Promise.all([loop('A'), loop('B')])
-  const all = [...mine.A, ...mine.B]
-  assert.equal(all.length, 50)
-  assert.equal(new Set(all).size, 50, 'no run claimed twice')
-  const rows = await q(`SELECT schedule_id, status, run_as, trigger FROM schedule_runs`)
+  assert.equal(total, 50, 'every slot claimed once')
+  const rows = await q(`SELECT schedule_id, status, run_as, trigger, fallback_reason, turn_run_id, lease_owner FROM schedule_runs`)
   assert.equal(new Set(rows.map((r) => r.schedule_id)).size, 50, 'one run per schedule slot')
-  for (const r of rows) assert.deepEqual([r.status, r.run_as, r.trigger], ['running', 'app_sp', 'schedule'])
+  for (const r of rows) assert.deepEqual([r.status, r.run_as, r.trigger, r.fallback_reason, r.turn_run_id, r.lease_owner], ['awaiting_user', null, 'schedule', 'unsupported', null, null])
+  assert.equal((await q(`SELECT count(*)::int n FROM turn_runs`))[0].n, before, 'no turn_runs row: no gateway call')
   assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE next_run_at <= now()`))[0].n, 0, 'every schedule advanced to a future slot')
-  // the slot is the stored next_run_at; the next one is the next occurrence plus the schedule's own jitter
   const one = (await q(`SELECT id::text, next_run_at FROM schedules LIMIT 1`))[0]
-  const j = jitter.scheduleJitterMs(one.id)
-  assert.equal((one.next_run_at as Date).getTime() % HOUR, j, 'hourly at minute 0 plus the jitter')
+  assert.equal((one.next_run_at as Date).getTime() % HOUR, jitter.scheduleJitterMs(one.id), 'hourly at minute 0 plus the jitter')
 })
 
-test('agents and schedules share the global cap', { skip }, async () => {
+test('the global cap counts running schedule runs too: they take cap away from the agents', { skip }, async () => {
   await cleanSchedules()
   const email = owner()
   const def = { instructions: 'i', prompt: 'p', model: 'm', reasoningEffort: null, tools: [], schedule: CADENCE, lang: 'en' }
@@ -256,16 +266,22 @@ test('agents and schedules share the global cap', { skip }, async () => {
   for (let i = 0; i < 3; i++) {
     await raw.query(
       `INSERT INTO agents (owner_email, name, definition, status, approval_hash, approved_snapshot, approved_by_hash, approved_at, approval_expires_at, enabled, next_run_at)
-       VALUES ($1, $2, $3::jsonb, 'approved', $4, $3::jsonb, 'h2:admin', now(), now() + interval '30 days', true, now() - interval '1 minute')`,
+       VALUES ($1, $2, $3::jsonb, 'approved', $4, $3::jsonb, 'h2:admin', now(), now() + interval '30 days', true, now() + interval '1 hour')`,
       [email, `agent-${i}`, JSON.stringify(def), approvalHash(def as never)]
     )
   }
   await asNobody()
-  for (let i = 0; i < 3; i++) await seedSchedule({ dueInMs: -MIN })
-  const r = await claim({ limit: 10, globalCap: 4 })
-  assert.equal(r.claimed.length + (r.scheduleRuns?.length ?? 0), 4, 'agents + schedules never exceed the cap of 4')
-  assert.equal((await claim({ limit: 10, globalCap: 4, instanceId: 'inst-B' })).scheduleRuns.length, 0, 'the cap counts both tables across instances')
-  assert.equal((await q(`SELECT (SELECT count(*) FROM agent_runs WHERE status = 'running')::int + (SELECT count(*) FROM schedule_runs WHERE status = 'running')::int AS n`))[0].n, 4)
+  for (let i = 0; i < 2; i++) {
+    const s = await seedSchedule({ dueInMs: -MIN })
+    await claim({ sources: { agents: false, schedules: true } })
+    assert.ok(await startRun(s), 'the owner starts her run')
+  }
+  assert.equal((await q(`SELECT count(*)::int n FROM schedule_runs WHERE status = 'running'`))[0].n, 2)
+  await raw.query(`SELECT set_config('app.is_admin', 'on', false)`)
+  await q(`UPDATE agents SET next_run_at = now() - interval '1 minute'`)
+  await asNobody()
+  const r = await claim({ limit: 10, globalCap: 4, sources: { agents: true, schedules: false } })
+  assert.equal(r.claimed.length, 2, '4 - 2 running schedule runs = 2 agent runs')
 })
 
 test('earliestNextRunAt covers both tables: the timer arms for the earlier', { skip }, async () => {
@@ -289,36 +305,37 @@ test('earliestNextRunAt covers both tables: the timer arms for the earlier', { s
   assert.equal((await sched.earliestNextRunAt())!.getTime(), both!.getTime(), 'a paused schedule is not due')
 })
 
-test('a missed slot (> grace) is one skipped/missed, an active run makes the next one skipped/overlap', { skip }, async () => {
+test('a missed slot (> grace) is one skipped/missed; a run in progress makes the next slot skipped/overlap', { skip }, async () => {
   await cleanSchedules()
   const late = await seedSchedule({ dueInMs: -3 * HOUR })
-  const r = await claim()
-  assert.equal(r.scheduleRuns.length, 0)
+  await claim()
   assert.deepEqual((await runsOf(late.id)).map((x) => [x.status, x.error_code]), [['skipped', 'missed']])
   assert.ok((await q(`SELECT next_run_at FROM schedules WHERE id = $1`, [late.id]))[0].next_run_at > new Date())
   const busy = await seedSchedule({ dueInMs: -MIN })
-  assert.equal((await claim()).scheduleRuns.length, 1)
-  await q(`UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = $1`, [busy.id])
+  await claim()
+  assert.ok(await startRun(busy), 'the owner opens the app: the run starts')
+  await due(busy)
   const again = await claim()
-  assert.equal(again.scheduleRuns.length, 0)
+  assert.equal(again.awaiting, 0)
   assert.deepEqual((await runsOf(busy.id)).map((x) => [x.status, x.error_code]), [['running', null], ['skipped', 'overlap']])
 })
 
-test('a data schedule never runs on its own: the default resolver makes ONE awaiting_user run (unsupported), no turn_runs row, nothing to execute', { skip }, async () => {
+test('D61 every schedule, data or not, makes ONE awaiting_user run (unsupported), no turn_runs row, nothing to execute; a second slot skips the first as not_opened', { skip }, async () => {
   await cleanSchedules()
   const before = (await q(`SELECT count(*)::int n FROM turn_runs`))[0].n
-  const d = await seedSchedule({ needs: true, tools: ['genie_one'], dueInMs: -MIN })
-  const r = await claim()
-  assert.equal(r.scheduleRuns.length, 0, 'nothing is handed to the executor')
-  assert.equal(r.awaiting, 1)
-  const rows = await runsOf(d.id)
-  assert.equal(rows.length, 1)
-  assert.deepEqual([rows[0].status, rows[0].fallback_reason, rows[0].run_as, rows[0].turn_run_id], ['awaiting_user', 'unsupported', 'app_sp', null])
+  for (const [needs, tools] of [[true, ['genie_one']], [false, ['web_search']], [false, []]] as const) {
+    const d = await seedSchedule({ needs, tools: [...tools], dueInMs: -MIN })
+    const r = await claim()
+    assert.deepEqual(r.scheduleRuns, [], 'nothing is handed to an executor')
+    assert.equal(r.awaiting, 1)
+    const rows = await runsOf(d.id)
+    assert.equal(rows.length, 1)
+    assert.deepEqual([rows[0].status, rows[0].fallback_reason, rows[0].run_as, rows[0].turn_run_id], ['awaiting_user', 'unsupported', null, null])
+    await due(d)
+    await claim()
+    assert.deepEqual((await runsOf(d.id)).map((x) => [x.status, x.error_code]), [['skipped', 'not_opened'], ['awaiting_user', null]])
+  }
   assert.equal((await q(`SELECT count(*)::int n FROM turn_runs`))[0].n, before, 'no turn_runs row')
-  // a second slot leaves one awaiting run and one skipped/not_opened
-  await q(`UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = $1`, [d.id])
-  await claim()
-  assert.deepEqual((await runsOf(d.id)).map((x) => [x.status, x.error_code]), [['skipped', 'not_opened'], ['awaiting_user', null]])
   // the audit rows hold ids and codes, never a name or a prompt
   const audit = JSON.stringify(await q(`SELECT action, target, details FROM admin_audit WHERE action LIKE 'schedule.run.%'`))
   assert.match(audit, /schedule\.run\.await/)
@@ -328,57 +345,60 @@ test('a data schedule never runs on its own: the default resolver makes ONE awai
 test('a resolver stub that says "offline" reaches the guard, which always rejects user_offline: the run waits as awaiting_user/refused, nothing executes', { skip }, async () => {
   await cleanSchedules()
   const d = await seedSchedule({ needs: true, tools: ['genie_one'], dueInMs: -MIN })
+  const n = await seedSchedule({ dueInMs: -MIN })
   const seen: unknown[] = []
   const r = await claim({ resolveRunMode: async (s: unknown) => (seen.push(s), { mode: 'offline' as const }) })
-  assert.equal(seen.length, 1, 'the injected resolver was asked once')
-  assert.equal(r.scheduleRuns.length, 0)
-  const rows = await runsOf(d.id)
-  assert.deepEqual([rows[0].status, rows[0].fallback_reason, rows[0].run_as], ['awaiting_user', 'refused', 'app_sp'])
-  // a non-data schedule never asks the resolver
-  const n = await seedSchedule({ dueInMs: -MIN })
-  const seen2: unknown[] = []
-  const r2 = await claim({ resolveRunMode: async (s: unknown) => (seen2.push(s), { mode: 'offline' as const }) })
-  assert.equal(seen2.length, 0)
-  assert.equal(r2.scheduleRuns.length, 1)
-  assert.equal(r2.scheduleRuns[0]?.scheduleId, n.id)
+  assert.equal(seen.length, 2, 'the injected resolver is asked for every schedule (D61: none runs as the app)')
+  assert.deepEqual(r.scheduleRuns, [])
+  for (const x of [d, n]) {
+    const rows = await runsOf(x.id)
+    assert.deepEqual([rows[0].status, rows[0].fallback_reason, rows[0].run_as], ['awaiting_user', 'refused', null])
+  }
 })
 
-test('S4/S5 + user_offline: the scheduler cannot run a data schedule or set user_obo; B cannot move A\'s awaiting run; user_offline is rejected for everyone', { skip }, async () => {
+test('S4/S5 + guard: the scheduler can never start a run, nor set run_as; B cannot start A\'s awaiting run; user_offline is rejected for everyone; only the owner starts it, as user_obo', { skip }, async () => {
   await cleanSchedules()
   const a = await seedSchedule({ needs: true, tools: ['genie_one'], dueInMs: -MIN })
-  await claim() // A's awaiting run
+  await claim()
   const run = (await runsOf(a.id))[0]
   assert.equal(run.status, 'awaiting_user')
-  // S4
-  await assert.rejects(asApp(SCHEDULER, (c) => c.query(`UPDATE schedule_runs SET status = 'running' WHERE id = $1`, [run.id])), /company data runs only as its owner|runs only as the owner|owner/)
-  await assert.rejects(asApp(SCHEDULER, (c) => c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_obo' WHERE id = $1`, [run.id])), /scheduler runs as the app only/)
+  // S4: the scheduler identity, whatever it asks for
+  for (const set of [`status = 'running'`, `status = 'running', run_as = 'user_obo'`]) {
+    await assert.rejects(asApp(SCHEDULER, (c) => c.query(`UPDATE schedule_runs SET ${set} WHERE id = $1`, [run.id])), /owner|runs as herself/)
+  }
   await assert.rejects(
     asApp(SCHEDULER, (c) =>
-      c.query(`INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, lease_owner, lease_expires_at) VALUES ($1, $2, 'manual', now(), 'running', 'app_sp', 'x', now())`, [a.id, a.owner])
+      c.query(`INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, lease_owner, lease_expires_at) VALUES ($1, $2, 'manual', now(), 'running', NULL, 'x', now())`, [a.id, a.owner])
     ),
-    /runs only as its owner|owner|unique|duplicate/
+    /running_has_user|owner|unique|duplicate/
   )
-  // S5: another owner moves nothing
-  const b = owner()
-  assert.equal((await asApp(USER(b), (c) => c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_obo' WHERE id = $1`, [run.id]))).rowCount, 0)
+  // there is no 'app_sp' run mode any more
+  await assert.rejects(q(`UPDATE schedule_runs SET run_as = 'app_sp' WHERE id = $1`, [run.id]), /check constraint|run_as|herself/)
+  // S5: another owner starts nothing
+  assert.equal(await schedDb.startAwaitingRun(owner(), 'b-token', run.id, 'inst-B', 60_000), null)
   assert.equal((await q(`SELECT status FROM schedule_runs WHERE id = $1`, [run.id]))[0].status, 'awaiting_user')
-  // user_offline: nobody, not even the owner, not an admin
+  // user_offline: nobody, not even the owner, an admin, or the scheduler
   for (const who of [USER(a.owner), ADMIN(a.owner), SCHEDULER]) {
     await assert.rejects(asApp(who, (c) => c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_offline' WHERE id = $1`, [run.id])), /offline run needs a stored grant/)
   }
-  // the owner herself, on a visit, can move it (the catch-up of T5): user_obo is hers
-  const ok = await asApp(USER(a.owner), (c) => c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_obo', lease_owner = 'x', lease_expires_at = now() + interval '1 minute' WHERE id = $1`, [run.id]))
-  assert.equal(ok.rowCount, 1)
+  // an admin cannot start it as the owner either
+  assert.equal((await asApp(ADMIN(owner()), (c) => c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_obo' WHERE id = $1`, [run.id]))).rowCount, 0, 'an admin has no update policy on runs')
+  // the owner, on a visit (the catch-up of T5), starts it with her own token
+  const started = await schedDb.startAwaitingRun(a.owner, 'owner-token', run.id, 'inst-A', 60_000)
+  assert.ok(started)
+  assert.deepEqual([started.runId, started.scheduleId, started.ownerEmail, started.runAs], [run.id, a.id, a.owner, 'user_obo'])
+  assert.deepEqual((await q(`SELECT status, run_as FROM schedule_runs WHERE id = $1`, [run.id]))[0], { status: 'running', run_as: 'user_obo' })
+  assert.equal(await schedDb.startAwaitingRun(a.owner, 'owner-token', run.id, 'inst-A', 60_000), null, 'a run starts once')
 })
 
 test('finishScheduleRun: permanent codes disable at once, 3 transient failures disable, a success resets, cost lands on the schedule', { skip }, async () => {
   await cleanSchedules()
   const OUT = { status: 'succeeded', errorCode: null, sessionId: null, messageId: null, costUsd: 0.25, unpriced: false, toolNames: ['web_search'] } as never
   const finish = async (s: { id: string; owner: string }, out: Record<string, unknown>, disable = false) => {
-    await q(`UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = $1 AND status = 'active'`, [s.id])
-    const r = await claim()
-    const run = r.scheduleRuns.find((x: { scheduleId: string }) => x.scheduleId === s.id)
-    assert.ok(run, 'claimed')
+    await due(s)
+    await claim()
+    const run = await startRun(s)
+    assert.ok(run, 'started')
     return sched.finishScheduleRun(s.owner, run.runId, 'inst-A', { ...(OUT as object), ...out } as never, { bookkeeping: { scheduleId: s.id, disable, failureThreshold: 3, trigger: 'schedule' } })
   }
   const ok = await seedSchedule({ dueInMs: -MIN })
@@ -390,26 +410,26 @@ test('finishScheduleRun: permanent codes disable at once, 3 transient failures d
   assert.deepEqual((await q(`SELECT status, disabled_reason, next_run_at FROM schedules WHERE id = $1`, [perm.id]))[0], { status: 'disabled', disabled_reason: 'tool_not_allowed_in_schedules', next_run_at: null })
   const flaky = await seedSchedule({ dueInMs: -MIN })
   for (let i = 1; i <= 3; i++) {
-    await q(`UPDATE schedule_runs SET status = 'succeeded' WHERE schedule_id = $1 AND status = 'running'`, [flaky.id])
     await finish(flaky, { status: 'failed', errorCode: 'gateway_error', costUsd: null })
     const s = (await q(`SELECT status, consecutive_failures FROM schedules WHERE id = $1`, [flaky.id]))[0]
     assert.deepEqual(s, i < 3 ? { status: 'active', consecutive_failures: i } : { status: 'disabled', consecutive_failures: 3 })
   }
   // a stale holder writes nothing
   const stale = await seedSchedule({ dueInMs: -MIN })
-  await q(`UPDATE schedules SET next_run_at = now() - interval '1 minute' WHERE id = $1`, [stale.id])
-  const mineRun = (await claim()).scheduleRuns.find((x: { scheduleId: string }) => x.scheduleId === stale.id)!
-  assert.equal(await sched.finishScheduleRun(stale.owner, mineRun.runId, 'inst-OTHER', OUT, { bookkeeping: { scheduleId: stale.id, disable: false, failureThreshold: 3 } }), false)
+  await claim()
+  const mine = await startRun(stale)
+  assert.ok(mine)
+  assert.equal(await sched.finishScheduleRun(stale.owner, mine.runId, 'inst-OTHER', OUT, { bookkeeping: { scheduleId: stale.id, disable: false, failureThreshold: 3 } }), false)
 })
 
-test('an expired schedule lease is failed once as lease_expired and never re-run; the lock keys stay distinct', { skip }, async () => {
+test('an expired schedule lease is failed once as lease_expired and never re-run', { skip }, async () => {
   await cleanSchedules()
   const s = await seedSchedule({ dueInMs: -MIN })
-  const first = await claim({ leaseMs: 1000 })
-  assert.equal(first.scheduleRuns.length, 1)
+  await claim()
+  assert.ok(await startRun(s, { leaseMs: 1000 }))
   const later = new Date(Date.now() + 10 * MIN)
   const r = await claim({ now: later, graceMs: 3 * HOUR })
-  assert.equal(r.scheduleRuns.length, 0)
+  assert.deepEqual(r.scheduleRuns, [])
   const rows = await runsOf(s.id)
   assert.deepEqual([rows[0].status, rows[0].error_code], ['failed', 'lease_expired'])
   assert.equal((await q(`SELECT consecutive_failures FROM schedules WHERE id = $1`, [s.id]))[0].consecutive_failures, 1)

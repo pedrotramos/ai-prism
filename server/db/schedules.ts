@@ -15,7 +15,7 @@ import type { AgentSchedule } from '../agents/definition.ts'
 import { nextOccurrence } from '../agents/schedule.ts'
 import { needsUserIdentity } from '../scheduler/toolClass.ts'
 import { scheduleJitterMs } from '../scheduler/jitter.ts'
-import type { LiveSchedule } from '../scheduler/scheduleRun.ts'
+import type { ClaimedScheduleRun, LiveSchedule } from '../scheduler/scheduleRun.ts'
 
 export type ScheduleStatus = 'active' | 'paused' | 'disabled'
 export type ScheduleRunStatus = 'queued' | 'running' | 'awaiting_user' | 'succeeded' | 'failed' | 'cancelled' | 'skipped'
@@ -74,7 +74,7 @@ export interface ScheduleRunRow {
   trigger: 'schedule' | 'manual'
   slotAt: string
   status: ScheduleRunStatus
-  runAs: 'app_sp' | 'user_obo' | 'user_offline'
+  runAs: 'user_obo' | 'user_offline' | null
   fallbackReason: string | null
   errorCode: string | null
   turnRunId: string | null
@@ -266,7 +266,7 @@ export async function listScheduleRuns(email: string, token: string | null, id: 
       trigger: r.trigger,
       slotAt: iso(r.slot_at) as string,
       status: r.status,
-      runAs: r.run_as,
+      runAs: r.run_as ?? null,
       fallbackReason: r.fallback_reason ?? null,
       errorCode: r.error_code ?? null,
       turnRunId: r.turn_run_id ?? null,
@@ -279,6 +279,29 @@ export async function listScheduleRuns(email: string, token: string | null, id: 
       finishedAt: iso(r.finished_at),
     }))
   )
+}
+
+/**
+ * The owner's catch-up (D61): her oldest `awaiting_user` run of this schedule becomes `running` as `user_obo`, in HER transaction (the guard of 0041 allows a run to
+ * start only that way). Returns what executeScheduleRun needs, or null when there is nothing to start (not hers, not awaiting, already taken). The caller then
+ * runs it with her own token; nothing here or there ever touches the app's service principal.
+ */
+export async function startAwaitingRun(email: string, token: string | null, runId: string, instanceId: string, leaseMs: number, o: { now?: Date } = {}): Promise<ClaimedScheduleRun | null> {
+  if (!isId(runId)) return null
+  return withTx(email, token, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE schedule_runs r SET status = 'running', run_as = 'user_obo', lease_owner = $3, started_at = COALESCE($5::timestamptz, now()),
+              lease_expires_at = COALESCE($5::timestamptz, now()) + make_interval(secs => $4::double precision / 1000)
+        WHERE r.id = $1::bigint AND r.owner_email = $2 AND r.status = 'awaiting_user'
+        RETURNING r.id::text AS run_id, r.schedule_id::text, r.trigger, r.slot_at`,
+      [runId, email, instanceId, leaseMs, o.now instanceof Date ? o.now.toISOString() : null]
+    )
+    const x = r.rows[0]
+    if (!x) return null
+    const s = (await c.query(`SELECT cadence, tools, model, needs_user_identity FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [x.schedule_id, email])).rows[0]
+    if (!s) return null
+    return { runId: x.run_id, scheduleId: x.schedule_id, ownerEmail: email, trigger: x.trigger, slotAt: iso(x.slot_at) as string, cadence: s.cadence, tools: s.tools ?? [], model: s.model ?? null, needsUserIdentity: !!s.needs_user_identity, instanceId, runAs: 'user_obo' }
+  })
 }
 
 /** The schedule and its contents as the OWNER, for a run (the scheduler identity reads no contents). null = gone. */

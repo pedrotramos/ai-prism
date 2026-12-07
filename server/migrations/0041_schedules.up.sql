@@ -6,11 +6,12 @@
 --                    column grant cannot tell an admin from a user; a table split is the boundary a test can prove. The scheduler claims on `schedules` and the
 --                    run reads the contents only as the owner.
 -- schedule_runs      one row per attempted occurrence (a slot, a manual run, or a run that waits for the owner: `awaiting_user`).
---                    run_as: 'app_sp' (the service principal; also the placeholder of an awaiting run), 'user_obo' (the owner's own token, on a visit),
---                    'user_offline' (a stored grant, T9). fallback_reason: why a data schedule did not run on time (the FeatureReason values + tool_not_offline).
+--                    run_as: 'user_obo' (the owner's own token, on a visit) or 'user_offline' (a stored grant, T9); NULL until a run starts. D61: NO schedule run ever
+--                    uses the app's service principal, for anything (model, data, web search): what a schedule does is tied to its user (LLM spend, data access).
+--                    fallback_reason: why a due slot did not run on time (the FeatureReason values + tool_not_offline).
 --
--- needs_user_identity is computed by the server from the tool set (company_data / personal_credential tools). A schedule that needs it never runs as the app:
--- its due slot becomes ONE `awaiting_user` run (the previous one becomes skipped/not_opened). The guard trigger below enforces it for every writer.
+-- Every due slot becomes ONE `awaiting_user` run (the previous one becomes skipped/not_opened) and runs only when its owner opens the app (catch-up, with her own
+-- token) or, in T9, on a stored grant. needs_user_identity stays as metadata computed from the tool set (company_data / personal_credential tools).
 --
 -- GUARD TRIGGERS (BEFORE INSERT OR UPDATE, SECURITY INVOKER: they only read the transaction's settings and the parent row under the caller's own RLS)
 --   aisc_schedules_guard
@@ -20,9 +21,8 @@
 --     owner               cannot clear or edit an admin pause, and cannot claim `paused_by = 'admin'`
 --   aisc_runs_guard
 --     user_offline        always rejected here (T9 replaces this branch with its grant check; until then nothing can run as a stored grant)
---     user_obo            only the owner's own transaction (never the scheduler, never an admin)
---     entering `running`  a run of a needs_user_identity schedule only as user_obo by its owner; the scheduler can never move it
---     scheduler identity  writes run_as = 'app_sp' only
+--     run_as              only the owner's own transaction sets it (never the scheduler, never an admin)
+--     entering `running`  only as user_obo, by the owner, in her own transaction: the scheduler can never move a run to running (D61)
 --
 -- RLS (prefix aisc_, so 0003's `aip\_%` drop loop never touches them; ENABLE + FORCE), 14 policies:
 --   schedules (5)       aisc_owner ALL; aisc_admin_read SELECT and aisc_admin_pause UPDATE (admin flag + an identity); aisc_sched_read SELECT and
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS ai_prism.schedule_runs (
   trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual')),
   slot_at TIMESTAMPTZ NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'awaiting_user', 'succeeded', 'failed', 'cancelled', 'skipped')),
-  run_as TEXT NOT NULL CHECK (run_as IN ('app_sp', 'user_obo', 'user_offline')),
+  run_as TEXT CHECK (run_as IN ('user_obo', 'user_offline')),
   fallback_reason TEXT CHECK (fallback_reason IN ('unsupported', 'disabled', 'feature_off', 'not_configured', 'unreachable', 'not_consented', 'refused', 'scope_missing', 'tool_not_offline')),
   error_code TEXT CHECK (error_code ~ '^[a-z_]{1,48}$'),
   lease_owner TEXT,
@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS ai_prism.schedule_runs (
   opened_at TIMESTAMPTZ,
   started_at TIMESTAMPTZ,
   finished_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT schedule_runs_running_has_user CHECK (status <> 'running' OR run_as IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS schedule_runs_slot ON ai_prism.schedule_runs (schedule_id, slot_at) WHERE trigger = 'schedule';
 CREATE UNIQUE INDEX IF NOT EXISTS schedule_runs_active ON ai_prism.schedule_runs (schedule_id) WHERE status IN ('queued', 'running', 'awaiting_user');
@@ -175,22 +176,18 @@ CREATE OR REPLACE FUNCTION ai_prism.aisc_runs_guard() RETURNS trigger
 DECLARE
   me text := NULLIF(current_setting('app.user_email', true), '');
   sch boolean := coalesce(current_setting('app.scheduler', true), '') = 'on';
-  needs boolean;
 BEGIN
   -- T4 ships this branch as "always reject": a stored grant (T9) is the only thing that may ever replace it
   IF NEW.run_as = 'user_offline' THEN
     RAISE EXCEPTION 'schedule_runs_guard: an offline run needs a stored grant (not available)' USING ERRCODE = '42501';
   END IF;
-  IF sch AND NEW.run_as <> 'app_sp' THEN
-    RAISE EXCEPTION 'schedule_runs_guard: the scheduler runs as the app only' USING ERRCODE = '42501';
-  END IF;
-  IF NEW.run_as = 'user_obo' AND (sch OR me IS DISTINCT FROM NEW.owner_email) THEN
+  -- D61: nothing runs as the app. A run identity is the owner's, in her own transaction
+  IF NEW.run_as IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.run_as IS DISTINCT FROM OLD.run_as) AND (sch OR me IS DISTINCT FROM NEW.owner_email) THEN
     RAISE EXCEPTION 'schedule_runs_guard: only the owner runs as herself' USING ERRCODE = '42501';
   END IF;
   IF NEW.status = 'running' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'running') THEN
-    needs := coalesce((SELECT s.needs_user_identity FROM ai_prism.schedules s WHERE s.id = NEW.schedule_id), true);
-    IF needs AND NOT (NEW.run_as = 'user_obo' AND NOT sch AND me IS NOT DISTINCT FROM NEW.owner_email AND me IS NOT NULL) THEN
-      RAISE EXCEPTION 'schedule_runs_guard: a schedule that reads company data runs only as its owner' USING ERRCODE = '42501';
+    IF NEW.run_as IS DISTINCT FROM 'user_obo' OR sch OR me IS NULL OR me IS DISTINCT FROM NEW.owner_email THEN
+      RAISE EXCEPTION 'schedule_runs_guard: a schedule run starts only as its owner, with her own token' USING ERRCODE = '42501';
     END IF;
   END IF;
   RETURN NEW;

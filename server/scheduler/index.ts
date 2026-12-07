@@ -20,7 +20,7 @@
 //   - and on a LAZY refresh a request triggers (`onMaintenanceTouch`, at most once per `refreshMs`): that is how a schedule created on ANOTHER replica reaches
 //     this one. Trade-off: a replica nobody uses learns of such a schedule only when somebody uses the app (or it restarts); the replica that created the
 //     schedule fires it on time. No LISTEN connection is ever held, so an idle app keeps no database busy.
-import { claimRuns, earliestNextRunAt, finishRun, finishScheduleRun, recordRunOutcome, renewLease, renewScheduleLease, defaultResolveRunMode, DEFAULT_FAILURE_THRESHOLD } from '../db/agentScheduler.ts'
+import { claimRuns, earliestNextRunAt, finishRun, recordRunOutcome, renewLease, defaultResolveRunMode, DEFAULT_FAILURE_THRESHOLD } from '../db/agentScheduler.ts'
 import type { ClaimOptions, ClaimResult, ResolveRunMode } from '../db/agentScheduler.ts'
 import { readAgentSettings } from '../db/agents.ts'
 import { readScheduleSettings } from '../db/schedules.ts'
@@ -31,8 +31,6 @@ import { withSpan } from '../telemetry.ts'
 import { logger } from '../log.ts'
 import { executeAgentRun, PERMANENT_RUN_ERRORS } from './run.ts'
 import type { ClaimedRun, RunOutcome } from './run.ts'
-import { executeScheduleRun, SCHEDULE_PERMANENT_ERRORS } from './scheduleRun.ts'
-import type { ClaimedScheduleRun, ScheduleRunOutcome } from './scheduleRun.ts'
 
 type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
 
@@ -44,9 +42,7 @@ export interface SchedulerDb {
   claimRuns: (o: ClaimOptions) => Promise<ClaimResult>
   earliestNextRunAt: typeof earliestNextRunAt
   renewLease: typeof renewLease
-  renewScheduleLease: typeof renewScheduleLease
   finishRun: typeof finishRun
-  finishScheduleRun: typeof finishScheduleRun
   recordRunOutcome: typeof recordRunOutcome // kept for callers outside a run; a run's own bookkeeping goes through finishRun
 }
 
@@ -66,7 +62,6 @@ export interface AgentSchedulerOptions {
   timeoutMs?: number
   failureThreshold?: number
   execute?: typeof executeAgentRun
-  executeSchedule?: typeof executeScheduleRun
   /** what the claim does with a due data schedule (T4: always on_visit/unsupported; T9 injects the grant-aware one) */
   resolveRunMode?: ResolveRunMode
   /** a request refreshes the due time at most this often (default 5 min); 0 disables the refresh */
@@ -124,7 +119,6 @@ export function startAgentScheduler(o: AgentSchedulerOptions = {}): { stop(): Pr
   const clearTimer = o.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
   const log = o.log ?? logger
   const execute = o.execute ?? executeAgentRun
-  const executeSchedule = o.executeSchedule ?? executeScheduleRun
   const resolveRunMode = o.resolveRunMode ?? defaultResolveRunMode
   const refreshMs = o.refreshMs ?? D.refreshMs
   const instanceId = o.instanceId ?? `${process.pid}-${Math.random().toString(36).slice(2, 10)}`
@@ -145,9 +139,7 @@ export function startAgentScheduler(o: AgentSchedulerOptions = {}): { stop(): Pr
     claimRuns,
     earliestNextRunAt,
     renewLease,
-    renewScheduleLease,
     finishRun,
-    finishScheduleRun,
     recordRunOutcome,
     ...o.db,
   }
@@ -233,19 +225,16 @@ export function startAgentScheduler(o: AgentSchedulerOptions = {}): { stop(): Pr
               sources: { agents: settings.enabled, schedules: schedSettings.enabled },
               resolveRunMode,
             })
-            span.setAttribute('claimed', res.claimed.length + (res.scheduleRuns?.length ?? 0))
+            span.setAttribute('claimed', res.claimed.length)
             span.setAttribute('skipped', res.skipped)
             span.setAttribute('locked', res.locked)
             return res
           })
-          const scheduleRuns = r.scheduleRuns ?? []
-          if (r.claimed.length || scheduleRuns.length || r.skipped || r.awaiting) {
-            log.info(`agent scheduler: claimed ${r.claimed.length} agent runs and ${scheduleRuns.length} schedule runs, ${r.awaiting ?? 0} waiting for their owners, skipped ${r.skipped}`, {
-              claimed: r.claimed.length, schedule_runs: scheduleRuns.length, awaiting: r.awaiting ?? 0, skipped: r.skipped,
-            })
+          // D61: a schedule's slot is never run here, it waits for its owner (r.awaiting); only an agent's run starts
+          if (r.claimed.length || r.skipped || r.awaiting) {
+            log.info(`agent scheduler: claimed ${r.claimed.length}, ${r.awaiting ?? 0} schedule slots waiting for their owners, skipped ${r.skipped}`, { claimed: r.claimed.length, awaiting: r.awaiting ?? 0, skipped: r.skipped })
           }
           for (const run of r.claimed) startRun(run, settings.maxRunCostUsd)
-          for (const run of scheduleRuns) startScheduleRun(run, schedSettings.maxRunCostUsd)
         }
       } catch (e) {
         log.warn('agent scheduler: tick failed', { err: e })
@@ -317,57 +306,6 @@ export function startAgentScheduler(o: AgentSchedulerOptions = {}): { stop(): Pr
     void done.finally(() => {
       inflight.delete(`a:${run.runId}`)
       if (!stopped) void rearm() // a slot is free again
-    })
-  }
-
-  // One claimed schedule run, to the end: execute (as the app), write the outcome as the owner, apply the schedule's bookkeeping. Same shape as startRun.
-  function startScheduleRun(run: ClaimedScheduleRun, maxRunCostUsd: number) {
-    const controller = new AbortController()
-    if (stopped) controller.abort('shutdown')
-    const done = (async () => {
-      let out: ScheduleRunOutcome
-      try {
-        out = await withSpan('schedule.run', { 'schedule.id': run.scheduleId, 'run.id': run.runId, trigger: run.trigger }, async (span) => {
-          const res = await executeSchedule(run, {
-            signal: controller.signal,
-            maxRunCostUsd,
-            timeoutMs,
-            deps: { renewLease: (r: ClaimedScheduleRun) => db.renewScheduleLease(r.ownerEmail, r.runId, instanceId, leaseMs), heartbeatMs },
-          })
-          span.setAttribute('status', res.status)
-          if (res.errorCode) span.setAttribute('error_code', res.errorCode)
-          return res
-        })
-      } catch (e) {
-        log.warn('schedule scheduler: a run threw', { schedule_id: run.scheduleId, run_id: run.runId, err: e })
-        out = { ...CRASHED, turnRunId: null, dropped: [] }
-      }
-      try {
-        const disable = out.errorCode != null && SCHEDULE_PERMANENT_ERRORS.has(out.errorCode)
-        let written = false
-        for (let attempt = 1; ; attempt++) {
-          try {
-            written = await db.finishScheduleRun(run.ownerEmail, run.runId, instanceId, out, { bookkeeping: { scheduleId: run.scheduleId, disable, failureThreshold, trigger: run.trigger } })
-            break
-          } catch (e) {
-            if (attempt >= FINISH_ATTEMPTS) throw e
-            log.warn('schedule scheduler: finishing a run failed, retrying', { schedule_id: run.scheduleId, run_id: run.runId, attempt, err: e })
-            await new Promise((res) => setTimeout(res, FINISH_RETRY_MS * attempt))
-          }
-        }
-        if (!written) {
-          log.warn('schedule scheduler: run finished after losing its lease', { schedule_id: run.scheduleId, run_id: run.runId })
-          return
-        }
-        log.info(`schedule scheduler: run ${out.status}`, { schedule_id: run.scheduleId, run_id: run.runId, status: out.status, error_code: out.errorCode, disabled: disable })
-      } catch (e) {
-        log.warn('schedule scheduler: could not record a run outcome', { schedule_id: run.scheduleId, run_id: run.runId, err: e })
-      }
-    })()
-    inflight.set(`s:${run.runId}`, { controller, done })
-    void done.finally(() => {
-      inflight.delete(`s:${run.runId}`)
-      if (!stopped) void rearm()
     })
   }
 

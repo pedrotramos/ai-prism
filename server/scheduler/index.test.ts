@@ -44,8 +44,6 @@ function fakeDb(over: Partial<SchedulerDb> = {}) {
       }
       return earliest
     },
-    renewScheduleLease: async () => true,
-    finishScheduleRun: async () => true,
     renewLease: async (...a) => (calls.renew.push(a), true),
     finishRun: async (...a) => (calls.finish.push(a), true),
     recordRunOutcome: async (...a) => void calls.record.push(a),

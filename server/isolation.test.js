@@ -602,7 +602,7 @@ test('agendamentos (schedules): a outra usuária não lê, edita, pausa, apaga n
   const mine = await sc.createSchedule(A, 'token-a', { name: `ag-${stamp}`, prompt: secret, language: 'pt', cadence: { freq: 'daily', minute: 0, hour: 8, tz: 'UTC' }, model: null, tools: ['web_search'] })
   assert.ok(mine?.id, 'a Ana cria o agendamento')
   const id = mine.id
-  await q(`INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, fallback_reason) VALUES ($1, $2, 'schedule', now(), 'awaiting_user', 'app_sp', 'unsupported')`, [id, A])
+  await q(`INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, fallback_reason) VALUES ($1, $2, 'schedule', now(), 'awaiting_user', 'unsupported')`, [id, A])
   // the owner reads it back (otherwise the negative checks below prove nothing)
   assert.equal((await sc.getSchedule(A, 'token-a', id))?.prompt, secret)
   assert.equal((await sc.listScheduleRuns(A, 'token-a', id)).length, 1)

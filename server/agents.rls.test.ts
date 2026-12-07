@@ -224,8 +224,8 @@ test('the RLS lists name the new tables, 0015 forces RLS on both, and app.schedu
     assert.ok(up.includes(`ai_prism.${t}`), `0015 creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up), `0015 forces RLS on ${t}`)
   }
-  const offenders = fs.readdirSync(MIGRATIONS).filter((f) => !f.startsWith('0015_') && fs.readFileSync(path.join(MIGRATIONS, f), 'utf8').includes('app.scheduler'))
-  assert.deepEqual(offenders, [], 'only 0015 mentions the scheduler identity')
+  const offenders = fs.readdirSync(MIGRATIONS).filter((f) => !f.startsWith('0015_') && !f.startsWith('0041_') && fs.readFileSync(path.join(MIGRATIONS, f), 'utf8').includes('app.scheduler'))
+  assert.deepEqual(offenders, [], 'only 0015 (and 0041, the same identity for schedules) mentions the scheduler identity')
 })
 
 test('every identity read of 0015 goes through NULLIF (an empty identity matches nobody)', () => {

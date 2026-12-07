@@ -18,9 +18,10 @@
 // (server/scheduler/index.ts). JS arithmetic here is between two values that both came from the database.
 //
 // Schedules (v2-scope runner-t4, migration 0041). The SAME transaction, advisory lock and global cap also claim the due rows of `schedules` (user schedules inside
-// the admin envelope): `claimRuns({ sources: { schedules: true } })`. A schedule whose tools need the user's identity (company data, a personal credential) is
-// never run as the app: its due slot becomes ONE `awaiting_user` run (the previous one becomes skipped/not_opened) whose `fallback_reason` comes from the injected
-// `resolveRunMode` (T4's default always says on_visit/unsupported). Nothing executes, so no gateway call and no turn_runs row. The guard trigger of 0041 backs it.
+// the admin envelope): `claimRuns({ sources: { schedules: true } })`. D61: NO schedule run uses the app service principal, for anything (model, data, web search):
+// every due slot becomes ONE `awaiting_user` run (the previous one becomes skipped/not_opened) whose `fallback_reason` comes from the injected
+// `resolveRunMode` (T4's default always says on_visit/unsupported). Nothing executes at the slot, so no gateway call and no turn_runs row; the owner starts the
+// run with her own token when she opens the app (server/db/schedules.ts startAwaitingRun). The guard trigger of 0041 backs it for every writer.
 // The schedules' own bookkeeping is written here too, because `app.scheduler` is set in this file and nowhere else.
 //
 // Codes only: an agent_runs.error_code, a disabled_reason and an audit row carry codes and ids, never a message.
@@ -435,7 +436,7 @@ export async function recordRunOutcome(
 
 
 // ============================================================================================================
-// User schedules (migration 0041). Everything below runs on the scheduler identity, in the claim's transaction or its own.
+// User schedules (migration 0041, D61). Everything below runs on the scheduler identity, in the claim's transaction or its own.
 // ============================================================================================================
 
 /** The schedule's counters and the run's audit row, for one finished run. Same rules as applyOutcome (agents); false when the scheduler cannot see the schedule. */
@@ -490,28 +491,26 @@ type ScheduleRow = { id: string; owner_email: string; cadence: AgentSchedule; to
 const defaultNextSchedule = (next: ClaimOptions['next']) => (s: AgentSchedule, after: Date, id: string) => new Date(next(s, after).getTime() + scheduleJitterMs(id))
 
 /**
- * Claims the due schedules inside the claim's transaction. Non-data schedules become `running` rows (one per slot, up to `room`); a schedule that needs the
- * user's identity becomes ONE `awaiting_user` row and consumes no room. The rules of the agents' claim apply: more than `graceMs` late is one
- * skipped/missed, an active run makes the slot skipped/overlap, and the next slot counts from now (missed occurrences collapse).
+ * Claims the due schedules inside the claim's transaction. D61: NO schedule run uses the app service principal, so this function never starts a run: every due
+ * slot becomes ONE `awaiting_user` row (the previous one, never opened, becomes skipped/not_opened) with the fallback reason the injected resolver gives, and no
+ * gateway call, no turn_runs row and no cap is consumed. The owner starts it by opening the app (a catch-up, with her own token, server/db/schedules.ts
+ * startAwaitingRun). `resolveRunMode` may say "offline" (T9); the guard of 0041 rejects every user_offline run until then, so that attempt (under a savepoint)
+ * falls back to awaiting_user/refused. The rules of the agents' claim apply: more than `graceMs` late is one skipped/missed, an active run makes the slot
+ * skipped/overlap, and the next slot counts from now (missed occurrences collapse).
  */
 async function claimSchedulesIn(
   c: DbClient,
   a: { now: string | null; at: Date; room: number; o: ClaimOptions }
 ): Promise<{ runs: ClaimedScheduleRun[]; awaiting: number; skipped: number }> {
   const { now, at, o } = a
-  let room = a.room
-  const runs: ClaimedScheduleRun[] = []
+  const runs: ClaimedScheduleRun[] = [] // only ever filled by a T9 offline run
   let awaiting = 0
   let skipped = 0
   const nextFor = o.nextSchedule ?? defaultNextSchedule(o.next)
   const resolve = o.resolveRunMode ?? defaultResolveRunMode
-  // statement parameters used by every insert below: $1 schedule, $2 owner, $3 slot, $4 instance, $5 the caller's now, $6 the lease in ms
-  const nowAt = `COALESCE($5::timestamptz, now())`
-  const lease = `${nowAt} + make_interval(secs => $6::double precision / 1000)`
 
-  // one `awaiting_user` row for a data schedule's slot; the previous one (never opened) becomes skipped/not_opened first. `offline` asks the resolver; the guard of
-  // 0041 rejects every user_offline run until T9, so the attempt (under a savepoint) falls back to awaiting_user/refused.
-  const await_ = async (s: ScheduleRow, slot: Date, trigger: 'schedule' | 'manual', existingRunId?: string): Promise<'awaiting' | 'run' | 'none'> => {
+  // one `awaiting_user` row for a slot; `existingRunId` is a queued manual run being converted
+  const wait = async (s: ScheduleRow, slot: Date, trigger: 'schedule' | 'manual', existingRunId?: string): Promise<void> => {
     for (const old of (
       await c.query(
         `UPDATE schedule_runs SET status = 'skipped', error_code = 'not_opened', finished_at = ${NOW(1)}
@@ -524,28 +523,25 @@ async function claimSchedulesIn(
     }
     const mode = await resolve({ id: s.id, ownerEmail: s.owner_email, tools: s.tools, needsUserIdentity: true }, at)
     let reason: FallbackReason = mode.mode === 'on_visit' ? mode.reason : 'refused'
-    if (mode.mode === 'offline' && room > 0) {
+    if (mode.mode === 'offline') {
+      // the guard rejects user_offline (T4): the attempt exists so T9 only replaces the guard, and it can never leave a half-written row
       await c.query('SAVEPOINT offline_try')
       try {
         const r = existingRunId
-          ? await c.query(
-              `UPDATE schedule_runs SET status = 'running', run_as = 'user_offline', lease_owner = $2, lease_expires_at = COALESCE($3::timestamptz, now()) + make_interval(secs => $4::double precision / 1000),
-                      started_at = COALESCE($3::timestamptz, now()) WHERE id = $1::bigint RETURNING id::text`,
-              [existingRunId, o.instanceId, now, o.leaseMs]
-            )
+          ? await c.query(`UPDATE schedule_runs SET status = 'running', run_as = 'user_offline', lease_owner = $2, started_at = now() WHERE id = $1::bigint RETURNING id::text`, [existingRunId, o.instanceId])
           : await c.query(
               `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, lease_owner, lease_expires_at, started_at)
-               VALUES ($1::bigint, $2, $7, $3::timestamptz, 'running', 'user_offline', $4, ${lease}, ${nowAt}) ON CONFLICT DO NOTHING RETURNING id::text`,
-              [s.id, s.owner_email, slot, o.instanceId, now, o.leaseMs, trigger]
+               VALUES ($1::bigint, $2, $3, $4::timestamptz, 'running', 'user_offline', $5, COALESCE($6::timestamptz, now()) + make_interval(secs => $7::double precision / 1000), COALESCE($6::timestamptz, now()))
+               ON CONFLICT DO NOTHING RETURNING id::text`,
+              [s.id, s.owner_email, trigger, slot, o.instanceId, now, o.leaseMs]
             )
         await c.query('RELEASE SAVEPOINT offline_try')
         if (r.rows[0]) {
-          room--
-          runs.push({ runId: r.rows[0].id, scheduleId: s.id, ownerEmail: s.owner_email, trigger, slotAt: iso(slot), cadence: s.cadence, tools: s.tools, model: s.model, needsUserIdentity: true, instanceId: o.instanceId, runAs: 'user_offline' })
+          runs.push({ runId: r.rows[0].id, scheduleId: s.id, ownerEmail: s.owner_email, trigger, slotAt: iso(slot), cadence: s.cadence, tools: s.tools ?? [], model: s.model ?? null, needsUserIdentity: true, instanceId: o.instanceId, runAs: 'user_offline' })
           await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.start', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger, slotAt: iso(slot), runAs: 'user_offline' } })
-          return 'run'
+          return
         }
-        return 'none'
+        return
       } catch {
         await c.query('ROLLBACK TO SAVEPOINT offline_try')
         await c.query('RELEASE SAVEPOINT offline_try')
@@ -553,55 +549,35 @@ async function claimSchedulesIn(
       }
     }
     const r = existingRunId
-      ? await c.query(`UPDATE schedule_runs SET status = 'awaiting_user', run_as = 'app_sp', fallback_reason = $2 WHERE id = $1::bigint RETURNING id::text`, [existingRunId, reason])
+      ? await c.query(`UPDATE schedule_runs SET status = 'awaiting_user', fallback_reason = $2 WHERE id = $1::bigint RETURNING id::text`, [existingRunId, reason])
       : await c.query(
-          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, fallback_reason)
-           VALUES ($1::bigint, $2, $3, $4::timestamptz, 'awaiting_user', 'app_sp', $5) ON CONFLICT DO NOTHING RETURNING id::text`,
+          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, fallback_reason)
+           VALUES ($1::bigint, $2, $3, $4::timestamptz, 'awaiting_user', $5) ON CONFLICT DO NOTHING RETURNING id::text`,
           [s.id, s.owner_email, trigger, slot, reason]
         )
-    if (!r.rows[0]) return 'none'
+    if (!r.rows[0]) return
     awaiting++
     await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.await', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger, slotAt: iso(slot), fallbackReason: reason } })
-    return 'awaiting'
   }
 
-  // ---- queued manual runs ("run now") ----
+  // ---- queued manual runs ("run now") also wait for their owner ----
   const queued = await c.query(
     `SELECT r.id::text AS run_id, r.slot_at, s.id::text AS id, s.owner_email, s.cadence, s.tools, s.model, s.needs_user_identity
        FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id
       WHERE r.status = 'queued' AND r.trigger = 'manual' ORDER BY r.id FOR UPDATE OF r SKIP LOCKED LIMIT 100`
   )
-  for (const q of queued.rows) {
-    const s = q as unknown as ScheduleRow
-    if (q.needs_user_identity) {
-      await await_(s, q.slot_at, 'manual', q.run_id)
-      continue
-    }
-    if (room <= 0) continue
-    const r = await c.query(
-      `UPDATE schedule_runs SET status = 'running', lease_owner = $2, lease_expires_at = COALESCE($3::timestamptz, now()) + make_interval(secs => $4::double precision / 1000),
-              started_at = COALESCE($3::timestamptz, now()) WHERE id = $1::bigint RETURNING id::text`,
-      [q.run_id, o.instanceId, now, o.leaseMs]
-    )
-    if (!r.rows[0]) continue
-    room--
-    runs.push({ runId: q.run_id, scheduleId: q.id, ownerEmail: q.owner_email, trigger: 'manual', slotAt: iso(q.slot_at), cadence: q.cadence, tools: q.tools ?? [], model: q.model ?? null, needsUserIdentity: false, instanceId: o.instanceId })
-    await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.start', target: `schedule:${q.id}`, details: { runId: q.run_id, trigger: 'manual', slotAt: iso(q.slot_at) } })
-  }
+  for (const q of queued.rows) await wait(q as unknown as ScheduleRow, q.slot_at, 'manual', q.run_id)
 
   // ---- due schedules ----
   for (let round = 0; round < MAX_CLAIM_ROUNDS; round++) {
     const due = await c.query(
       `SELECT s.id::text AS id, s.owner_email, s.cadence, s.tools, s.model, s.needs_user_identity, s.next_run_at
-         FROM schedules s
-        WHERE s.status = 'active' AND s.next_run_at <= ${NOW(1)} AND (s.needs_user_identity OR $2::int > 0)
-        ORDER BY s.next_run_at, s.id
-        FOR UPDATE OF s SKIP LOCKED LIMIT 50`,
-      [now, room]
+         FROM schedules s WHERE s.status = 'active' AND s.next_run_at <= ${NOW(1)}
+        ORDER BY s.next_run_at, s.id FOR UPDATE OF s SKIP LOCKED LIMIT 50`,
+      [now]
     )
     if (!due.rows.length) break
     for (const s of due.rows as ScheduleRow[]) {
-      if (!s.needs_user_identity && room <= 0) continue // no room: it stays due, untouched
       const slot = s.next_run_at
       let nextAt: Date
       try {
@@ -616,8 +592,8 @@ async function claimSchedulesIn(
       }
       const skip = async (reason: 'missed' | 'overlap') => {
         const r = await c.query(
-          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, error_code, started_at, finished_at)
-           VALUES ($1::bigint, $2, 'schedule', $3::timestamptz, 'skipped', 'app_sp', $4, ${NOW(5)}, ${NOW(5)}) ON CONFLICT DO NOTHING RETURNING id::text`,
+          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, error_code, started_at, finished_at)
+           VALUES ($1::bigint, $2, 'schedule', $3::timestamptz, 'skipped', $4, ${NOW(5)}, ${NOW(5)}) ON CONFLICT DO NOTHING RETURNING id::text`,
           [s.id, s.owner_email, slot, reason, now]
         )
         if (r.rows[0]) {
@@ -625,25 +601,9 @@ async function claimSchedulesIn(
           await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.skip', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger: 'schedule', reason, slotAt: iso(slot) } })
         }
       }
-      if (at.getTime() - slot.getTime() > o.graceMs) {
-        await skip('missed')
-      } else if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ('queued', 'running') LIMIT 1`, [s.id])).rows.length) {
-        await skip('overlap')
-      } else if (s.needs_user_identity) {
-        await await_(s, slot, 'schedule')
-      } else {
-        const r = await c.query(
-          `INSERT INTO schedule_runs (schedule_id, owner_email, trigger, slot_at, status, run_as, lease_owner, lease_expires_at, started_at)
-           VALUES ($1::bigint, $2, 'schedule', $3::timestamptz, 'running', 'app_sp', $4, ${lease}, ${nowAt}) ON CONFLICT DO NOTHING RETURNING id::text`,
-          [s.id, s.owner_email, slot, o.instanceId, now, o.leaseMs]
-        )
-        // no row: the slot (or an active run) is already taken: the constraint won, there is nothing to execute
-        if (r.rows[0]) {
-          room--
-          runs.push({ runId: r.rows[0].id, scheduleId: s.id, ownerEmail: s.owner_email, trigger: 'schedule', slotAt: iso(slot), cadence: s.cadence, tools: s.tools ?? [], model: s.model ?? null, needsUserIdentity: false, instanceId: o.instanceId })
-          await recordAdminAction(c, SYSTEM_ACTOR, { action: 'schedule.run.start', target: `schedule:${s.id}`, details: { runId: r.rows[0].id, trigger: 'schedule', slotAt: iso(slot) } })
-        }
-      }
+      if (at.getTime() - slot.getTime() > o.graceMs) await skip('missed')
+      else if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ('queued', 'running') LIMIT 1`, [s.id])).rows.length) await skip('overlap')
+      else await wait(s, slot, 'schedule')
       // N missed occurrences collapse into this one: the next slot counts from now, never from the old slot
       await c.query(`UPDATE schedules SET next_run_at = $2::timestamptz WHERE id = $1::bigint`, [s.id, nextAt])
     }
