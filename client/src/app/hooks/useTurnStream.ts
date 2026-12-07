@@ -464,10 +464,11 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       if (!tracker.onFrame(ev, id)) return // a replayed seq
       sawFrameRef.current = true
       if (tracker.runId) runIdRef.current = tracker.runId
-      if (stopPendingRef.current) {
+      if (stopPendingRef.current && tracker.runId) {
         stopPendingRef.current = false
-        if (tracker.runId) void cancelRun(tracker.runId) // the id just arrived: the Stop clicked before it goes out now
-        else hardStop() // frames without a run: the legacy runner, where dropping the connection is the stop
+        // the id just arrived: the Stop clicked before it goes out now. A frame without one (`meta`) changes nothing: the lookup running since the
+        // click takes the chat id from it, and a legacy run (no run frame ever) ends that lookup by its own cutoff.
+        void cancelRun(tracker.runId!)
       }
       handler(ev as RawStreamEvent)
     }
@@ -858,27 +859,37 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     if (stopPendingRef.current) return // already looking
     stopPendingRef.current = true
     const turnCtrl = abortRef.current
-    const id = currentIdRef.current
     const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
     void (async () => {
       let confirmedNone = 0
       while (live()) {
-        if (id == null) return hardStop() // a new chat has no id to look up: only the run frame can tell, and none means the legacy runner
-        try {
-          const active = await getActiveTurn(id)
-          if (!live()) return
-          if (active?.status === 'running') {
-            stopPendingRef.current = false
-            runIdRef.current = runIdRef.current || active.runId
-            return void cancelRun(active.runId)
+        // A NEW chat has no id yet. The server announces the run (`run` frame, which sends the cancel from onFrame) BEFORE `meta` (the chat id), so
+        // nothing here may let go of the stream: wait for either frame, and read the id fresh every round (`meta` sets it). The stream ending with
+        // no run clears the pending stop (finishTurn); frames with no run first mean the legacy runner (onFrame).
+        const id = currentIdRef.current
+        if (id != null) {
+          try {
+            const active = await getActiveTurn(id)
+            if (!live()) return
+            if (active?.status === 'running') {
+              stopPendingRef.current = false
+              runIdRef.current = runIdRef.current || active.runId
+              return void cancelRun(active.runId)
+            }
+            if (active) {
+              // a run that already ended (interrupted, failed, cancelled): nothing to cancel, and the stream still open carries its end (run_end)
+              // to driveTurn, which shows Continue for `interrupted`. Dropping the stream here would hide that state.
+              stopPendingRef.current = false
+              return
+            }
+            // 204: the chat has no run. Give it a few more looks (the run may still be starting), then let go.
+            if (++confirmedNone >= STOP_CHASE_TRIES) {
+              stopPendingRef.current = false
+              return hardStop()
+            }
+          } catch {
+            confirmedNone = 0 // an unavailable lookup proves nothing: keep listening
           }
-          // the server answered and says there is no running turn: give the stream a few more looks (the run may still be starting), then let go
-          if (++confirmedNone >= STOP_CHASE_TRIES) {
-            stopPendingRef.current = false
-            return hardStop()
-          }
-        } catch {
-          confirmedNone = 0 // an unavailable lookup proves nothing: keep listening (a 404 is not an error here: getActiveTurn reads it as "no run")
         }
         await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
       }
