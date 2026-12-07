@@ -29,7 +29,15 @@ before(async () => {
 })
 after(() => rmSync(work, { recursive: true, force: true }))
 
-function runBuilt(buf, limits = {}) {
+const MiB = 1024 * 1024
+// the shape server/archive/limits.ts hands the worker
+const LIMITS = {
+  maxCompressedBytes: 50 * MiB, maxEntries: 1000, maxMembersRead: 50, maxEntryBytes: 20 * MiB, maxTotalBytes: 200 * MiB,
+  maxRatio: 100, methods: [0, 8], maxPathChars: 512, maxDepth: 16, bundleTextChars: 200_000, timeoutMs: 30_000,
+  workers: 2, queue: 4, workerOldGenMb: 256, workerYoungGenMb: 32,
+}
+
+function runBuilt(buf, limits = LIMITS) {
   const file = path.join(dist, 'archive-worker.mjs')
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length)
   return new Promise((resolve, reject) => {
@@ -51,7 +59,7 @@ test('the build emits archive-worker.mjs, under the 10 MB Apps file limit', () =
 
 test('the built worker extracts a benign archive', async () => {
   const m = await runBuilt(await benignZip({ 'p/a.md': '# built worker', 'p/b.csv': 'a,b\n1,2\n' }))
-  assert.equal(m.ok, true)
+  assert.equal(m.ok, true, JSON.stringify(m))
   assert.deepEqual(m.result.members.map((x) => x.path), ['p/a.md', 'p/b.csv'])
   assert.match(m.result.members[0].text, /built worker/)
 })

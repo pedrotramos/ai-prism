@@ -51,6 +51,14 @@ function entryBytes(e) {
   return { raw, method, payload }
 }
 
+function centralRecord({ flags, method, crc, csize, usize, name, mode, host, offset }) {
+  return Buffer.concat([
+    u32(0x02014b50), u16((host << 8) | 20), u16(20), u16(flags), u16(method), u16(0), u16(0x21),
+    u32(crc), u32(csize), u32(usize), u16(name.length), u16(0), u16(0), u16(0), u16(0),
+    u32(((mode << 16) >>> 0)), u32(offset), name,
+  ])
+}
+
 /** Builds a ZIP archive. `opts.overlap` adds N extra central records that all point at entry 0. */
 export function craftZip(entries, opts = {}) {
   const locals = []
@@ -70,20 +78,17 @@ export function craftZip(entries, opts = {}) {
     ])
     const mode = e.directory ? 0o040755 : e.symlink ? 0o120777 : (e.mode ?? 0o100644)
     const host = e.versionMadeByHost ?? 3
-    const central = Buffer.concat([
-      u32(0x02014b50), u16((host << 8) | 20), u16(20), u16(flags), u16(method), u16(0), u16(0x21),
-      u32(crc), u32(csize), u32(usize), u16(name.length), u16(0), u16(0), u16(0), u16(0),
-      u32(((mode << 16) >>> 0)), u32(offset), name,
-    ])
-    written.push({ central, offset })
+    const central = centralRecord({ flags, method, crc, csize, usize, name, mode, host, offset })
+    written.push({ central, offset, flags, method, crc, csize, usize, name, mode, host })
     locals.push(local, payload)
     offset += local.length + payload.length
     centrals.push(central)
   }
   for (let i = 0; i < (opts.overlap ?? 0); i++) {
     if (!written[0]) break
-    // the same central record again: every copy reads entry 0's local header and data
-    centrals.push(written[0].central)
+    // a new name each time, every record reading entry 0's local header and data
+    const w = written[0]
+    centrals.push(centralRecord({ ...w, name: Buffer.from(`overlap${i}.txt`) }))
   }
   const cd = Buffer.concat(centrals)
   const count = opts.entryCountOverride ?? centrals.length
