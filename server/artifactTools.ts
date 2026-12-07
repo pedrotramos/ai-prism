@@ -32,7 +32,7 @@ import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from '.
 import { canonicalRowId } from './lib/rowId.ts'
 import type { TurnLeases } from './turnLeases.ts'
 import { refusalToolText } from './artifactRefusal.ts'
-import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, parseDeckChartId, applyDeckChartEdit, ChartNotFound } from './chartTools.ts'
+import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, isSheetChartId, parseDeckChartId, parseSheetChartId, applyDeckChartEdit, applySheetChartEdit, ChartNotFound } from './chartTools.ts'
 import type { KnownChart } from './chartTools.ts'
 import { CHART_TYPES } from '../shared/chartSpec.ts'
 import type { RefusedEdit } from './artifactRefusal.ts'
@@ -214,7 +214,8 @@ const DEFS = {
       '`format` is a JSON merge patch over the chart\'s format: a key you send is set, null removes it, an array replaces the whole array, a key you omit is kept ' +
       '(axes, labels, legend, sort, highlight, annotations, numbers, color, title...). `type` changes the chart type when the data fits the new one. ' +
       'A `data` key is refused. A chat chart (id c:…) gives a NEW chart block shown after the original, which stays in the conversation; a chart on a deck slide ' +
-      '(id d:…) is changed in place and the deck becomes its next version. Do NOT write a ```prism-block``` for it. ' +
+      '(id d:…) is changed in place and the deck becomes its next version; so is a chart on a spreadsheet sheet (id s:…), which keeps its table. ' +
+      'Do NOT write a ```prism-block``` for it. ' +
       'Afterwards tell the user in one sentence what changed.',
     parameters: {
       type: 'object',
@@ -417,6 +418,13 @@ function stagedDeckOf(ctx: ToolCtx, id: string): { title?: string; slides: strin
   return slides.length && slides.every(Boolean) ? { title: typeof hit.block.title === 'string' ? hit.block.title : undefined, slides } : null
 }
 
+/** The workbook this ANSWER has already staged for spreadsheet `id` (an earlier update_spreadsheet or update_chart of the same turn), or null: the next edit builds on it. */
+function stagedSheetOf(ctx: ToolCtx, id: string): { title?: string; sheets: unknown[]; instructions?: unknown } | null {
+  const hit = ctx.artifacts?.entries().reverse().find((e) => e.block.type === 'spreadsheet' && String(e.block.of ?? '') === id)
+  if (!hit || !Array.isArray(hit.block.sheets)) return null
+  return { title: typeof hit.block.title === 'string' ? hit.block.title : undefined, sheets: hit.block.sheets as unknown[], instructions: hit.block.instructions }
+}
+
 async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.deck_id, 'deck')
   await holdForRevision(ctx, 'deck', id)
@@ -521,23 +529,60 @@ async function updateSpreadsheet(token: string | null | undefined, args: ToolArg
   const source = await deps.getSpreadsheet(ctx.email, token, id)
   if (!source) throw gone(ctx, 'spreadsheet', id)
   await requireSameChat(ctx, 'spreadsheet', id, source)
+  const staged = stagedSheetOf(ctx, id) // an earlier edit of this workbook in this answer (an update_chart): build on it, never on the persisted sheets
+  const base = staged ? { ...source, title: staged.title ?? source.title, sheets: staged.sheets, instructions: staged.instructions } : source
   const incoming = Array.isArray(args.sheets) ? args.sheets.filter((s) => s && typeof s === 'object') : []
-  const title = typeof args.title === 'string' && args.title.trim() ? args.title : source.title
-  if (!incoming.length && title === source.title && !Array.isArray(args.instructions)) {
+  const title = typeof args.title === 'string' && args.title.trim() ? args.title : base.title
+  if (!incoming.length && title === base.title && !Array.isArray(args.instructions)) {
     throw new Error('update_spreadsheet needs sheets, a new title or new instructions')
   }
   const key = (s: unknown) => String((s as { name?: unknown } | null | undefined)?.name || '').trim().toLowerCase()
   const byName = new Map(incoming.map((s) => [key(s), s]))
-  const merged = (source.sheets || []).map((s: unknown) => {
+  const merged = (base.sheets || []).map((s: unknown) => {
     const repl = byName.get(key(s))
     if (repl) byName.delete(key(s))
     return repl || s
   })
   merged.push(...byName.values())
-  const spec = sanitizeSpreadsheet({ title, sheets: merged, instructions: Array.isArray(args.instructions) ? args.instructions : source.instructions })
+  const spec = sanitizeSpreadsheet({ title, sheets: merged, instructions: Array.isArray(args.instructions) ? args.instructions : base.instructions })
   if (!spec) throw new Error('the revised workbook has no valid sheet')
   checkWorkbook(spec)
   return { block: { type: 'spreadsheet', ...spec, of: id }, summary: `Spreadsheet "${spec.title}" revised (${spec.sheets.length} sheets)` }
+}
+
+/**
+ * update_chart on a sheet chart (`s:<spreadsheetId>:<sheet>:<n>`, design-charts CH7): the chart's type and format are rewritten and the workbook is staged as
+ * vN+1 through the same machinery as update_spreadsheet (the lease first: a workbook being edited is a 409 before anything is read). The table is not touched.
+ * Everything that is not "this workbook, this chat, this chart" is the one not-found of every chart id: the lease is given back and nothing is staged.
+ */
+async function updateSheetChart(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
+  const at = parseSheetChartId(args.chart_id)
+  if (!at || !ctx.email || ctx.sessionId == null) throw new ChartNotFound()
+  const id = at.spreadsheetId
+  const got = ctx.leases ? await ctx.leases.acquire('spreadsheet', id) : undefined
+  if (got && 'busy' in got) throw refuseEdit(ctx, { kind: 'spreadsheet', id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases!.classify('spreadsheet', id)).title })
+  const staged = stagedSheetOf(ctx, id)
+  const giveBack = async (): Promise<never> => {
+    if (!staged) await ctx.leases?.release('spreadsheet', id)
+    throw new ChartNotFound()
+  }
+  if (ctx.leases && !got) throw new ChartNotFound()
+  const source = await deps.getSpreadsheet(ctx.email, token, id)
+  if (!source || String(source.sessionId ?? '') !== String(ctx.sessionId)) return giveBack()
+  const base: unknown[] = staged ? staged.sheets : source.sheets || []
+  const { chart_id: _id, ...edit } = args
+  const r = applySheetChartEdit(base, String(args.chart_id), edit)
+  if (!r.ok) {
+    if (r.notFound) return giveBack()
+    throw new Error(JSON.stringify({ ok: false, issues: r.issues, ...(r.compatible_types ? { compatible_types: r.compatible_types } : {}) }))
+  }
+  const spec = sanitizeSpreadsheet({ title: staged?.title ?? source.title, sheets: r.sheets, instructions: staged ? staged.instructions : source.instructions })
+  if (!spec) return giveBack()
+  checkWorkbook(spec)
+  return {
+    block: { type: 'spreadsheet', ...spec, of: id },
+    summary: JSON.stringify({ ok: true, chart_id: args.chart_id, ...(r.issues.length ? { issues: r.issues } : {}) }) + ` Spreadsheet "${spec.title}"`,
+  }
 }
 
 async function checkDocument(doc: unknown): Promise<void> {
@@ -575,7 +620,8 @@ function sameArtifactKey(resolver: Resolver, args: ToolArgs): string | null {
   if (resolver.artifact === 'chart') {
     // a deck figure is the next version of its DECK: it shares the key of update_deck, so two edits in one answer are one staged deck
     const at = parseDeckChartId(args.chart_id)
-    return at ? `deck:update:${at.deckId}` : isChatChartId(args.chart_id) ? `chart:update:${args.chart_id}` : null
+    const sh = parseSheetChartId(args.chart_id) // a sheet chart is the next version of its WORKBOOK: it shares the key of update_spreadsheet
+    return at ? `deck:update:${at.deckId}` : sh ? `spreadsheet:update:${sh.spreadsheetId}` : isChatChartId(args.chart_id) ? `chart:update:${args.chart_id}` : null
   }
   if (resolver.action === 'update') {
     const id = canonicalRowId(args[ID_ARG[resolver.artifact as string] as string]) // an unknown artifact reads args['undefined'], as before
@@ -593,7 +639,7 @@ const RUN: Record<string, (token: string | null | undefined, args: ToolArgs, ctx
   'document:create': (token, args) => createDocument(args),
   'document:update': updateDocument,
   'chart:update': (token, args, ctx, deps) =>
-    isDeckChartId(args.chart_id) ? updateDeckChart(token, args, ctx, deps) : updateChart(args, { email: ctx.email, token, sessionId: ctx.sessionId, readChart: deps.readChart }),
+    isDeckChartId(args.chart_id) ? updateDeckChart(token, args, ctx, deps) : isSheetChartId(args.chart_id) ? updateSheetChart(token, args, ctx, deps) : updateChart(args, { email: ctx.email, token, sessionId: ctx.sessionId, readChart: deps.readChart }),
 }
 
 /**
@@ -636,7 +682,7 @@ export async function invokeArtifactTool(
   // a cancel that landed while the engine finished: nothing is staged
   ctx.signal?.throwIfAborted()
   const { ref, replaced } = stage.stage(ctx.toolCallId, made.block, key, { sameAs })
-  const verb = res.artifact === 'chart' && isDeckChartId(a.chart_id) ? (replaced ? 'replaces the earlier version of this deck in this answer' : 'staged as the next version of the same artifact') : res.artifact === 'chart' ? (replaced ? 'replaces the earlier restyle in this answer' : 'staged as a new chart derived from the original') : replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
+  const verb = res.artifact === 'chart' && (isDeckChartId(a.chart_id) || isSheetChartId(a.chart_id)) ? (replaced ? `replaces the earlier version of this ${isSheetChartId(a.chart_id) ? 'workbook' : 'deck'} in this answer` : 'staged as the next version of the same artifact') : res.artifact === 'chart' ? (replaced ? 'replaces the earlier restyle in this answer' : 'staged as a new chart derived from the original') : replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
   const out: { resultText: string; chartCandidates: never[]; usage?: Usage } = { resultText: `${made.summary} ${verb} (${ref}). ${ATTACHED}`, chartCandidates: [] }
   if (made.usage) out.usage = made.usage
   return out
