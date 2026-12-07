@@ -226,7 +226,7 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_GLOBAL_ADMIN_TABLES].sort(), ['app_admins', 'app_mcp_catalog', 'app_tool_policy', 'model_catalog_overrides'])
   assert.deepEqual([...rls.RLS_0007_TABLES].sort(), ['admin_audit', 'app_settings'])
   assert.deepEqual([...rls.RLS_0005_TABLES].sort(), ['project_files', 'project_members', 'projects'])
-  assert.deepEqual([...rls.RLS_NOT_FORCED_TABLES], ['project_members', 'shares', 'share_recipients', 'oauth_connection_health'])
+  assert.deepEqual([...rls.RLS_NOT_FORCED_TABLES], ['project_members', 'shares', 'share_recipients', 'oauth_connection_health', 'studio_agents', 'studio_agent_versions', 'studio_agent_members', 'agent_share_requests', 'user_notifications'])
   assert.deepEqual([...rls.RLS_0006_TABLES], ['user_memories', 'user_memory_state'])
   assert.deepEqual([...rls.RLS_0015_TABLES], ['agents', 'agent_runs'])
   assert.deepEqual([...rls.RLS_0025_TABLES], ['uc_skill_releases'])
@@ -237,7 +237,9 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0036_TABLES], ['artifact_versions', 'share_versions'])
   assert.deepEqual([...rls.RLS_0039_TABLES], ['turn_runs', 'turn_events'])
   assert.deepEqual([...rls.RLS_0042_TABLES], ['oauth_connection_health'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES]
+  assert.deepEqual([...rls.RLS_0043_TABLES], ['studio_agents', 'studio_agent_versions', 'studio_agent_members', 'studio_agent_runs'])
+  assert.deepEqual([...rls.RLS_0044_TABLES], ['agent_share_requests', 'user_notifications'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -302,6 +304,14 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
     assert.ok(new RegExp(`ALTER TABLE ai_prism.${t} ENABLE ROW LEVEL SECURITY`).test(up42), `0042 up enables RLS on ${t}`)
     assert.equal(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up42), false, `0042 up leaves ${t} not forced (the definer function writes it)`)
   }
+  for (const [n, name, list] of [['0043', '0043_studio_agents', rls.RLS_0043_TABLES], ['0044', '0044_agent_sharing', rls.RLS_0044_TABLES]]) {
+    const src = fs.readFileSync(path.join(MIGRATIONS, `${name}.up.sql`), 'utf8')
+    for (const t of list) {
+      assert.ok(src.includes(`ai_prism.${t}`), `${n} up creates ${t}`)
+      assert.ok(new RegExp(`ALTER TABLE ai_prism.${t} ENABLE ROW LEVEL SECURITY`).test(src), `${n} up enables RLS on ${t}`)
+      assert.equal(new RegExp(`ALTER TABLE ai_prism.${t} FORCE ROW LEVEL SECURITY`).test(src), !rls.RLS_NOT_FORCED_TABLES.includes(t), `${n} up: FORCE on ${t} unless the definer functions read it`)
+    }
+  }
   for (const t of rls.RLS_TABLES.filter((x) => !later.includes(x))) {
     assert.ok(up.includes(`'${t}'`), `0003 up names ${t}`)
     assert.ok(down.includes(`'${t}'`), `0003 down names ${t}`)
@@ -330,6 +340,35 @@ test('0039 turn_runs / turn_events: one owner policy each, in the InitPlan form 
     ])
     for (const x of r.rows.filter((y) => y.polname.endsWith('_owner'))) assert.match(x.q, /owner_email = \( ?SELECT NULLIF\(current_setting\('app\.user_email'/, `${x.polname}: the identity is read once per statement (InitPlan)`)
     for (const t of ['turn_runs', 'turn_events']) assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, `${t}: no identity, no rows`)
+  })
+})
+
+test('agents set-form policies have no per-row definer call, no app.scheduler, and the rank functions are pinned definers owned by the table owner', { skip: SKIP }, async () => {
+  const { sp, owner, db } = await deployment()
+  await as(db, sp, async (c) => {
+    const r = await c.query(
+      `SELECT k.relname, p.polname, coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ' ' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') AS expr
+         FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
+        WHERE k.relnamespace = 'ai_prism'::regnamespace
+          AND k.relname IN ('studio_agents', 'studio_agent_versions', 'studio_agent_members', 'studio_agent_runs', 'agent_share_requests', 'user_notifications')`
+    )
+    assert.equal(r.rows.length, 11 + 7)
+    for (const x of r.rows) {
+      assert.ok(!/scheduler/.test(x.expr), `${x.relname}.${x.polname}: no app.scheduler`)
+      // every definer function is the scalar of a sub-select: x = ANY ((SELECT fn(...))::bigint[]) is an InitPlan, evaluated once per statement
+      const calls = x.expr.match(/aip_(?:my_agent(?:_version)?_ids|admin_requested_agent_ids)\(/g) || []
+      const wrapped = x.expr.match(/\(\s*SELECT\s+(?:ai_prism\.)?aip_(?:my_agent(?:_version)?_ids|admin_requested_agent_ids)\(/g) || []
+      assert.equal(wrapped.length, calls.length, `${x.relname}.${x.polname}: every definer call sits in a sub-select (no per-row call): ${x.expr}`)
+    }
+    const fns = await c.query(
+      `SELECT proname, prosecdef, pg_get_userbyid(proowner) AS owner FROM pg_proc
+        WHERE pronamespace = 'ai_prism'::regnamespace AND proname IN ('aip_my_agent_ids', 'aip_my_agent_version_ids', 'aip_admin_requested_agent_ids') ORDER BY proname`
+    )
+    assert.deepEqual(fns.rows, [
+      { proname: 'aip_admin_requested_agent_ids', prosecdef: true, owner },
+      { proname: 'aip_my_agent_ids', prosecdef: true, owner },
+      { proname: 'aip_my_agent_version_ids', prosecdef: true, owner },
+    ])
   })
 })
 
@@ -461,11 +500,15 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0039 (runner-t1): aitr_runs_owner on turn_runs + aitr_events_owner on turn_events = 2, plus aitr_runs_recover_read / aitr_runs_recover on turn_runs
     // (the expired run of a chat the caller sees, so a dead member run cannot hold a shared chat busy) = 4.
     // 0040 (runner-t2): the five aitr_maint_* policies of the lazy turn sweep = 5 (the last term; the two stamp policies are replaced in place).
-    // 0042 (runner-t7): aipoc_health_read on oauth_connection_health = 1 (the last term).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1, 'exactly 194 policies')
+    // 0042 (runner-t7): aipoc_health_read on oauth_connection_health = 1.
+    // 0043 (agents-t1): studio_agents 4 (select, insert, update, delete), studio_agent_versions 2 (select, insert), studio_agent_members 4,
+    // studio_agent_runs 1 (the runner's) = 11.
+    // 0044 (agents-t1): agent_share_requests 4 (owner select / insert / withdraw, admin select), user_notifications 3 (recipient select / update /
+    // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the last term; the studio_agents / _versions select policies are replaced in place).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8, 'exactly 213 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      194,
+      213,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
