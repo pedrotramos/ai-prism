@@ -196,10 +196,18 @@ export const SLIDE_MATERIALIZE_POLICY =
   'alinhamento, cores) e NÃO sobrescreva as propriedades do ativo: o acabamento é sempre o que o ' +
   'design system determinar. Quando não houver um exemplo daquele ativo no DS, aí sim componha com ' +
   'flexbox/grid respeitando os tokens (var(--…)).\n' +
-  '- Gráficos: desenhe SVG inline (barras, linhas, área, pizza) reproduzindo a MESMA linguagem ' +
-  'visual dos gráficos dos SLIDES DE EXEMPLO do design system — o acabamento (grade, eixos, ' +
-  'rótulos, marcadores, cantos, preenchimentos) é o que o DS mostra nesses exemplos, não algo que ' +
-  'você define. Nunca entregue um gráfico mais "cru" do que os exemplos do DS.\n' +
+  '- Gráficos de DADOS: NUNCA desenhe o gráfico em SVG à mão. Escreva o espaço reservado ' +
+  '`<figure class="prism-chart" data-prism-chart=\'{"v":2,"type":"…","data":{…},"format":{…}}\' data-size="full|half|third"></figure>` ' +
+  '(full = a largura do slide, half = metade, third = um terço; um slide pode ter mais de um) e deixe a figura VAZIA: o renderizador desenha com as cores e a ' +
+  'fonte do design system. O JSON usa aspas duplas dentro de um atributo entre aspas simples. Os dados são EXATAMENTE os do brief (nunca invente ' +
+  'números nem fonte); o TIPO e o FORMATO são escolha SUA, a que melhor conta o que o slide diz (o servidor nunca troca o tipo; o que não dá para ' +
+  'desenhar vira uma tabela). Tipos e "data": "bar" "line" "area" "combo" "waterfall" "funnel" "pie" "donut" "heatmap" "slope" "dumbbell": ' +
+  '{"series":[{"name","data":[{"label","value"}]}]} (pie/donut/waterfall/funnel: 1 série; combo: a marca de cada série em format.series); ' +
+  '"scatter" "bubble": {"points":[{"x","y","size"?,"label"?,"group"?}]}; "histogram" "box": {"distributions":[{"name","values":[números]}]}; ' +
+  '"treemap": {"items":[{"label","value","parent"?}]}; "sankey": {"nodes":[{"id"}],"links":[{"from","to","value"}]}; "kpi": {"kpi":{"value","label",' +
+  '"previous"?,"target"?}}; "bullet": {"bullets":[{"label","value","target"?}]}. "format" é opcional: title (a conclusão do slide), subtitle, ' +
+  'orientation, stack, axes.{x,y,y2}, labels, legend, sort, highlight, annotations, numbers. Comece simples; destaque só o que o texto do slide discute. ' +
+  'O exemplo de gráfico do design system orienta só a COMPOSIÇÃO ao redor da figura (título, legenda, posição, respiro), não as marcas.\n' +
   '- Ativos da marca (logo, ilustrações/motivos): use SEMPRE os assets REAIS do design system via ' +
   '`<img data-ds-logo>` / `<img data-ds-asset-id="ID">`, com os ids listados na seção de ativos — ' +
   'o renderizador injeta a arte real; NUNCA desenhe um logo/motivo próprio em SVG/CSS nem escreva ' +
@@ -207,7 +215,7 @@ export const SLIDE_MATERIALIZE_POLICY =
   'em slides de conteúdo. ÍCONES de item de conteúdo: prefira um ícone do DS cujo rótulo combine ' +
   'DE VERDADE; se nenhum combinar, ou não use ícone, ou desenhe um SVG simples de traço que ' +
   'represente o conceito — mas NUNCA force um ícone de PRODUTO do DS num item sem relação com ' +
-  'aquele produto. (SVG inline também é sempre correto para GRÁFICOS de dados.)\n' +
+  'aquele produto. (SVG inline é correto para ícones e ilustrações simples; gráficos de dados usam o espaço reservado `data-prism-chart`.)\n' +
   '- Materialize EXATAMENTE o conteúdo do brief (headline, kicker, bullets, dados, footnote): não ' +
   'invente dados novos nem números fora do brief; mantenha o mesmo idioma do plano. Texto SEMPRE ' +
   'flui e quebra naturalmente; se o conteúdo for muito, distribua no slide, jamais espremer numa ' +

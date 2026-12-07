@@ -18,6 +18,10 @@ import JSZip from 'jszip'
 import { sanitizeHtmlDeck, sanitizeDeckOutline, extractDeckOutline, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../server/blocks.ts'
 import { renderPptxFromOps } from '../server/decks.ts'
 import { resolveDeckAssets } from '../client/src/lib/deckAssets.ts'
+import { resolveDeckCharts, findChartFigures, stripResolvedDeckCharts, encodeChartAttr } from '../shared/deckChartPlaceholders.ts'
+import { renderChartSvg } from '../shared/chart/svg.ts'
+import { chartThemeFromTemplate } from '../shared/chart/theme.ts'
+import { DEFAULT_CHART_STRINGS } from '../shared/chart/describe.ts'
 import { zoneFromRatio, canDrop } from '../client/src/lib/treeDnd.ts'
 import { alignBoxes, distributeBoxes, computeSnap } from '../client/src/lib/deckAlign.ts'
 
@@ -423,6 +427,36 @@ const assert = (cond, msg) => {
   // center anchor can snap too: box center at left+20; put a guide there
   const centerSnap = computeSnap({ left: 0, top: 0, width: 40, height: 20 }, [22], [], 6)
   assert(centerSnap.dx === 2 && centerSnap.guideX === 22, 'computeSnap can snap the box center, not just edges')
+}
+
+// ---- 1d. chart placeholders (design-charts CH5) ------------------------------
+// The model writes <figure data-prism-chart='{spec v2}'>; the stored slide keeps ONLY that attribute, the renderer draws it with the TEMPLATE's theme (two
+// unrelated design systems here: nothing is tuned to either), a spec that cannot be drawn is a table, and a hand-drawn SVG slide is untouched.
+{
+  const chart = (type, extra = {}) => ({ v: 2, type, data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }, { label: 'Leste', value: 20 }] }] }, ...extra })
+  const fig = (spec, size = 'half') => `<figure class="prism-chart" data-size="${size}" data-prism-chart='${encodeChartAttr(spec)}'></figure>`
+  const slide = (...figs) => `<section class="slide"><h2>Resultados</h2>${figs.join('')}</section>`
+  const DS_A = { primaryColor: '#0b6e4f', secondaryColor: '#f0a202', accentColor: '#d1495b', backgroundColor: '#fdfaf3', bodyFont: 'Alpha Sans', palette: [{ varName: '--chart-1', value: '#0b6e4f' }] }
+  const DS_B = { primaryColor: '#7b2cbf', secondaryColor: '#00b4d8', accentColor: '#ff6b35', backgroundColor: '#10121a', bodyFont: 'Beta Serif', palette: [{ varName: '--series-1', value: '#7b2cbf' }] }
+  const opts = { render: renderChartSvg, strings: DEFAULT_CHART_STRINGS, locale: 'pt' }
+
+  const saved = sanitizeHtmlDeck({ title: 'D', slides: [slide(fig(chart('bar', { format: { title: 'Sul lidera' } })), fig(chart('line'), 'half'))] })
+  const stored = saved?.slides[0] || ''
+  assert(findChartFigures(stored).length === 2 && !/<svg/.test(stored), 'sanitizeHtmlDeck keeps two chart figures as the attribute only (no drawing stored)')
+  assert(sanitizeHtmlDeck({ title: 'D', slides: [stored] })?.slides[0] === stored, 'the canonical chart attribute is a fixed point of sanitizeHtmlDeck')
+
+  const a = resolveDeckCharts(stored, chartThemeFromTemplate(DS_A), opts)
+  const b = resolveDeckCharts(stored, chartThemeFromTemplate(DS_B), opts)
+  assert((a.match(/data-prism-chart-svg/g) || []).length === 2 && (b.match(/data-prism-chart-svg/g) || []).length === 2, 'both figures are drawn for each design system')
+  assert(a.toLowerCase().includes('#0b6e4f') && !a.toLowerCase().includes('#7b2cbf') && b.toLowerCase().includes('#7b2cbf') && !b.toLowerCase().includes('#0b6e4f'), 'the colours come from each template (control DS differs from the reference)')
+  assert(!a.includes('var(') && !b.includes('var('), 'the drawn charts carry no var() (an SVG var() paints black)')
+  assert(stripResolvedDeckCharts(a) === stored, 'stripping the drawing returns the stored slide')
+
+  const fatal = sanitizeHtmlDeck({ title: 'D', slides: [slide(fig({ ...chart('bar'), type: 'not-a-type' }))] })?.slides[0] || ''
+  assert(/<table/.test(fatal) && findChartFigures(fatal).length === 0, 'a spec that cannot be drawn is stored as a table')
+
+  const legacy = '<section class="slide"><svg viewBox="0 0 10 10"><rect width="5" height="5" fill="#123456"/></svg></section>'
+  assert(resolveDeckCharts(legacy, chartThemeFromTemplate(DS_A), opts) === legacy, 'a hand-drawn SVG slide is returned unchanged')
 }
 
 if (failures) {

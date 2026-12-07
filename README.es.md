@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=44fc7b9cd7526ff1de71c9e584465a82438273b5 status=machine -->
+<!-- i18n: source=README.md source-hash=b92f547e2210d8476f013b8ae6fe503fd399c2f9 status=machine -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
@@ -315,6 +315,8 @@ npm run qa   # QA de deck-elements + deck-composition + mine-pptx + hojas de cá
 ## Créditos
 
 Gracias a [jcsn13](https://github.com/jcsn13) por las ideas de mejora aportadas a AI Prism. Consulta **[CONTRIBUTORS.md](CONTRIBUTORS.md)** para la lista completa.
+
+Mapas coroplético y por coordenadas: idea de jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181)).
 
 ## Licencia
 
