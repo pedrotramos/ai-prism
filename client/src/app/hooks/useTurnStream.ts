@@ -398,10 +398,21 @@ interface UseTurnStreamArgs {
   uiLang: string
 }
 
+/** waits between the retries of a failed cancel (ms) */
+const STOP_RETRY_MS = [1000, 2000]
+/** a Stop clicked before the run id exists looks for the run this often (ms), this many times */
+const STOP_CHASE_MS = 1000
+const STOP_CHASE_TRIES = 15
+
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
+  // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
+  // tells the legacy runner (frames with no `run` first: dropping the connection IS the stop) from a run that has not announced itself yet.
+  const stopPendingRef = useRef(false)
+  const stopBusyRef = useRef(false)
+  const sawFrameRef = useRef(false)
   // the POST connection of the turn (dropped on a visibilitychange, the turn goes on) and the armed re-attach of the follower
   const legRef = useRef<AbortController | null>(null)
   const kickRef = useRef<{ current: (() => void) | null }>({ current: null })
@@ -446,10 +457,18 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const tracker = createRunTracker()
     if (resume) tracker.runId = resume.runId
     runIdRef.current = tracker.runId
+    stopPendingRef.current = false
+    sawFrameRef.current = false
     setInterruptedId(null)
     const onFrame: OnFrame = (ev, id) => {
       if (!tracker.onFrame(ev, id)) return // a replayed seq
+      sawFrameRef.current = true
       if (tracker.runId) runIdRef.current = tracker.runId
+      if (stopPendingRef.current) {
+        stopPendingRef.current = false
+        if (tracker.runId) void cancelRun(tracker.runId) // the id just arrived: the Stop clicked before it goes out now
+        else hardStop() // frames without a run: the legacy runner, where dropping the connection is the stop
+      }
       handler(ev as RawStreamEvent)
     }
     let thrown: Error | null = null
@@ -498,6 +517,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     setStreaming(false)
     abortRef.current = null
     runIdRef.current = null
+    stopPendingRef.current = false
     await beforeReload?.()
     const failed = detectTurnFailure({ thrown, streamErrors: handler.streamErrors, text: handler.text() })
     const id = typeof sessionId === 'function' ? sessionId() : sessionId
@@ -801,16 +821,64 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   )
 
   // Stop asks the server to end the run: it keeps the partial answer (with its "you stopped this reply" notice) and the stream ends by itself,
-  // so the thread reloads to what was stored. Without a run (the legacy runner, or the run frame has not arrived) the connection is dropped, as
-  // before; so it is when the cancel request itself fails.
+  // so the thread reloads to what was stored. The turn runs detached, so dropping our connection would NOT stop it: Stop never drops the stream
+  // until the server has the cancel. A failed request is retried, then reported, and Stop stays on screen (click again). Only a run the server
+  // no longer knows (404), or the legacy runner (no run at all), ends by dropping the connection.
+  function hardStop() {
+    abortRef.current?.abort()
+    setStreaming(false)
+  }
+  async function cancelRun(runId: string) {
+    if (stopBusyRef.current) return
+    stopBusyRef.current = true
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await cancelTurn(runId)
+          return // 202: the run ends by itself, the stream carries its end
+        } catch (e) {
+          if ((e as { status?: number }).status === 404) return hardStop() // not ours or swept: nothing left to cancel
+          if (attempt >= STOP_RETRY_MS.length) return notifyError(e)
+          await new Promise<void>((r) => setTimeout(r, STOP_RETRY_MS[attempt]))
+          if (runIdRef.current !== runId) return // the turn ended meanwhile
+        }
+      }
+    } finally {
+      stopBusyRef.current = false
+    }
+  }
   const stop = () => {
     const runId = runIdRef.current
-    const hardStop = () => {
-      abortRef.current?.abort()
-      setStreaming(false)
-    }
-    if (!runId) return hardStop()
-    cancelTurn(runId).catch(hardStop)
+    if (runId) return void cancelRun(runId)
+    if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
+    // nothing has arrived yet: the run may exist already on the server. Ask for it (an open chat has an id) while the `run` frame may still come
+    // and send the cancel itself; give up only when neither shows up (a hung request)
+    stopPendingRef.current = true
+    const turnCtrl = abortRef.current
+    const id = currentIdRef.current
+    void (async () => {
+      for (let i = 0; i < STOP_CHASE_TRIES; i++) {
+        if (id != null) {
+          try {
+            const active = await getActiveTurn(id)
+            if (!stopPendingRef.current || abortRef.current !== turnCtrl) return // the frame came, or the turn ended
+            if (active?.status === 'running') {
+              stopPendingRef.current = false
+              runIdRef.current = runIdRef.current || active.runId
+              return void cancelRun(active.runId)
+            }
+          } catch {
+            // the next try asks again
+          }
+        }
+        await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
+        if (!stopPendingRef.current || abortRef.current !== turnCtrl) return
+      }
+      if (stopPendingRef.current && abortRef.current === turnCtrl) {
+        stopPendingRef.current = false
+        hardStop() // no run ever showed: a request that never started
+      }
+    })()
   }
 
   // Opening a chat (or reloading the page on it): is a run of this chat still going? Then the answer comes back (replayed from the start, so the

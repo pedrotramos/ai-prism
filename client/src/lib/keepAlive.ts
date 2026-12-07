@@ -60,7 +60,10 @@ export function startDbKeepAlive({
     const t = now()
     const wasIdle = t - lastInputAt >= idleMs
     lastInputAt = t
-    if (wasIdle) maybePing()
+    if (wasIdle) {
+      lastPingAt = null // the first input after idle pings at once, whatever the last ping's age: the throttle is for the ticks
+      maybePing()
+    }
   }
   const timer = win.setInterval(maybePing, intervalMs)
   doc.addEventListener('visibilitychange', maybePing)
