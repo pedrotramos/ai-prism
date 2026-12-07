@@ -40,17 +40,19 @@ export interface BudgetNotice {
   dot: boolean
 }
 
-/** The one-line notice of the budget slot for a feature reason; null when the feature is available (the rows replace the notice). */
+/**
+ * The one-line notice of the budget slot for a feature reason. D63: while the admin has not configured the connection (unsupported, off,
+ * not chosen, incomplete) the user sees NO budget element at all, so those reasons return null, like the available case (the rows replace
+ * the notice, B2). Notices stay only where the user can act or where a configured connection is failing.
+ */
 export function budgetNotice(reason: FeatureReason): BudgetNotice | null {
   switch (reason) {
     case 'ok':
-      return null
     case 'unsupported':
-      return { key: 'oauthConnection.budget.unsupported', action: null, dot: false }
     case 'disabled':
     case 'feature_off':
-      return { key: 'oauthConnection.budget.disabled', action: null, dot: false }
     case 'not_configured':
+      return null
     case 'unreachable':
       return { key: 'oauthConnection.budget.broken', action: null, dot: false }
     case 'not_consented':
@@ -60,6 +62,23 @@ export function budgetNotice(reason: FeatureReason): BudgetNotice | null {
     case 'refused':
       return { key: 'oauthConnection.budget.refused', action: 'reauthorize', dot: true }
   }
+}
+
+export interface ScheduleEntryState {
+  disabled: boolean
+  /** the explanation for the hover AND keyboard-focus tooltip, and the accessible description; null when the entry is usable */
+  tooltipKey: string | null
+}
+
+/**
+ * The state of the sidebar's Schedules entry (rendered by the schedules task, T6): visible to everybody, disabled while offline schedules
+ * are not available (D61/D63: every schedule runs with the user's credential, so without the connection nothing can run). A view that has
+ * not loaded yet leaves it enabled (no flash); a failed load is the unreachable view, so it is disabled. The entry must render
+ * aria-disabled="true", show `t(tooltipKey)` on hover AND on focus (not hover-only), and point aria-describedby at that text.
+ */
+export function scheduleEntryState(view: CapabilityView | null | undefined): ScheduleEntryState {
+  if (!view || view.features.offline_schedules.available) return { disabled: false, tooltipKey: null }
+  return { disabled: true, tooltipKey: 'oauthConnection.schedules.disabled' }
 }
 
 export interface ConnectionRow {

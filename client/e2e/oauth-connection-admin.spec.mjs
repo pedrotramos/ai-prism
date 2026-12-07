@@ -117,3 +117,18 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 }
+
+for (const theme of ['light', 'dark']) {
+  test(`menu in the shipped state (${theme}): no budget element and no admin line`, async ({ browser }) => {
+    const ctx = await newVariantContext(browser, { theme, mobile: false })
+    const page = await ctx.newPage()
+    await page.goto(`/#/chat/${ids.s1}`)
+    await page.locator('#app-sidebar [data-user-menu-trigger]').click()
+    const menu = page.getByRole('menu', { name: 'Account menu' }).first()
+    await expect(menu.getByRole('menuitem', { name: 'Settings' })).toBeVisible()
+    await expect(page.getByTestId('oauth-budget-notice')).toHaveCount(0)
+    await expect(page.getByTestId('oauth-admin-line')).toHaveCount(0)
+    if (SHOTS) await menu.screenshot({ path: `${SHOTS}/menu-${theme}-shipped.png` })
+    await ctx.close()
+  })
+}

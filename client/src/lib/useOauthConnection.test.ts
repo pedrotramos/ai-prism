@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { UNREACHABLE_VIEW, budgetNotice, connectionRow, adminLine, adminStatus, normalizeView } from './useOauthConnection.ts'
+import { UNREACHABLE_VIEW, budgetNotice, scheduleEntryState, connectionRow, adminLine, adminStatus, normalizeView } from './useOauthConnection.ts'
 import type { CapabilityView, FeatureReason } from '../../../shared/oauthConnection.ts'
 
 const view = (over: Partial<CapabilityView> = {}, budget: FeatureReason = 'unsupported'): CapabilityView => ({
@@ -24,17 +24,21 @@ test('a failed fetch is org unreachable / internal, and the features are unavail
   assert.deepEqual(normalizeView(undefined), UNREACHABLE_VIEW)
 })
 
-test('budget notice: one key per reason, the action only where the user can fix it', () => {
+test('budget notice: hidden while the admin has not configured the connection; shown where the user can act or a configured connection fails (D63)', () => {
   const key = (r: FeatureReason) => budgetNotice(view({}, r).features.budget_usage.reason)
-  assert.deepEqual(key('unsupported'), { key: 'oauthConnection.budget.unsupported', action: null, dot: false })
-  assert.deepEqual(key('disabled'), { key: 'oauthConnection.budget.disabled', action: null, dot: false })
-  assert.deepEqual(key('feature_off'), { key: 'oauthConnection.budget.disabled', action: null, dot: false })
-  assert.deepEqual(key('not_configured'), { key: 'oauthConnection.budget.broken', action: null, dot: false })
+  for (const r of ['unsupported', 'disabled', 'feature_off', 'not_configured', 'ok'] as FeatureReason[]) assert.equal(key(r), null, r)
   assert.deepEqual(key('unreachable'), { key: 'oauthConnection.budget.broken', action: null, dot: false })
   assert.deepEqual(key('not_consented'), { key: 'oauthConnection.budget.not_consented', action: 'authorize', dot: false })
   assert.deepEqual(key('scope_missing'), { key: 'oauthConnection.budget.scope_missing', action: 'reauthorize', dot: false })
   assert.deepEqual(key('refused'), { key: 'oauthConnection.budget.refused', action: 'reauthorize', dot: true })
-  assert.equal(key('ok'), null, 'when the feature is available the rows replace the notice (B2)')
+})
+
+test('schedules entry: enabled only when offline schedules are available; otherwise disabled with the tooltip key (D63)', () => {
+  assert.deepEqual(scheduleEntryState(null), { disabled: false, tooltipKey: null })
+  const off = (r: FeatureReason, ok = false) => ({ ...view(), features: { offline_schedules: { available: ok, reason: r }, budget_usage: { available: false, reason: 'unsupported' as const } } })
+  assert.deepEqual(scheduleEntryState(off('ok', true)), { disabled: false, tooltipKey: null })
+  for (const r of ['unsupported', 'disabled', 'feature_off', 'not_configured', 'unreachable', 'not_consented', 'refused'] as FeatureReason[]) assert.deepEqual(scheduleEntryState(off(r)), { disabled: true, tooltipKey: 'oauthConnection.schedules.disabled' }, r)
+  assert.deepEqual(scheduleEntryState(UNREACHABLE_VIEW), { disabled: true, tooltipKey: 'oauthConnection.schedules.disabled' })
 })
 
 test('connection row: only when the org is ready and a feature is on', () => {

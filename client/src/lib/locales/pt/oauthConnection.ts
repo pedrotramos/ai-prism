@@ -5,12 +5,11 @@ import type en from '../en/oauthConnection.ts'
 
 // Typed against the EN catalog: a key missing here (or not in EN) is a type error.
 const catalog: Record<keyof typeof en, string> = {
-  'oauthConnection.budget.unsupported': 'Consumo do budget indisponível nesta versão do AI Prism. Seus limites continuam valendo no Unity AI Gateway.',
-  'oauthConnection.budget.disabled': 'Consumo do budget indisponível: o administrador não habilitou a conexão OAuth do app para isso. Seus limites continuam valendo no Unity AI Gateway.',
   'oauthConnection.budget.broken': 'Consumo do budget indisponível agora: a conexão OAuth do app não está funcionando. O administrador vê esse aviso no painel.',
   'oauthConnection.budget.not_consented': 'Para ver quanto do seu budget já foi usado, autorize a conexão OAuth do AI Prism.',
   'oauthConnection.budget.scope_missing': 'Para ver o seu budget, autorize de novo: a autorização atual não inclui o budget.',
   'oauthConnection.budget.refused': 'Sua autorização expirou ou foi revogada. Autorize de novo para ver o budget e rodar agendamentos no horário.',
+  'oauthConnection.schedules.disabled': 'Agendamentos estão desativados porque o administrador ainda não configurou a conexão OAuth do app.',
   'oauthConnection.action.authorize': 'Autorizar',
   'oauthConnection.action.reauthorize': 'Autorizar de novo',
   'oauthConnection.action.renew': 'Renovar',

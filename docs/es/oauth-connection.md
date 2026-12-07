@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/oauth-connection.md source-hash=c22285e658e54aec4f40e0f220c287c5e28b60d1 status=current -->
+<!-- i18n: source=docs/oauth-connection.md source-hash=8abd20f41c6f63f730af9d0eb4ec3d085142f2b4 status=current -->
 # Conexión OAuth de la app (opcional)
 
 [English](../oauth-connection.md) · [Português (Brasil)](../pt-BR/oauth-connection.md) · **Español**
@@ -47,9 +47,9 @@ plano: el estado cambia solo con una llamada real al token o cuando pulsas Verif
    lista el conjunto exacto que se pedirá. Nunca `all-apis`.
    - Programaciones a su hora: `sql`, `dashboards.genie`, `vector-search`, `ai-gateway`.
    - Consumo del presupuesto: `billing`.
-5. **Duración del token:** deja el TTL del access token corto (el valor por defecto de la plataforma sirve) y elige la
-   duración del refresh token según cuánto toleres que dure una autorización offline. Pasado ese tiempo el usuario
-   autoriza de nuevo.
+5. **Duración del token:** deja el TTL del access token corto (el valor por defecto de la plataforma sirve). Los valores
+   por defecto de AI Prism para una autorización offline son **renovación deslizante de 30 días** y **tope absoluto de
+   90 días**, con aviso al usuario **7 días antes** del tope. Pasado ese tiempo el usuario autoriza de nuevo.
 
 ## Configurar la app (operador)
 
@@ -71,8 +71,12 @@ las claves de token, pon la nueva primero y conserva la anterior hasta que los u
 
 ## Qué ven los usuarios
 
-- El menú de la cuenta siempre dice por qué no se muestra el presupuesto (no disponible en esta versión, no habilitado
-  por el administrador, la conexión no está funcionando, o una acción: *Autorizar*, *Autorizar de nuevo*).
+- Mientras el administrador no haya configurado la conexión, los usuarios **no ven ningún elemento de presupuesto**, y la
+  entrada Programaciones (visible para todos) queda desactivada, con una ayuda al pasar el mouse y al enfocar con el
+  teclado: *Las programaciones están desactivadas porque el administrador aún no configuró la conexión OAuth de la
+  app.* Toda programación se ejecuta con la credencial del propio usuario, así que sin la conexión ninguna corre.
+- Cuando la conexión está configurada pero falla, o el usuario debe actuar, el menú de la cuenta lo dice (*Autorizar*,
+  *Autorizar de nuevo*).
 - Con la conexión funcionando y una funcionalidad activa, una fila muestra *autorizada* o *no autorizada* con
   *Autorizar*, *Renovar* o *Revocar*. Los administradores también ven una línea cuando la conexión está habilitada pero
   no funciona.

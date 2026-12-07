@@ -9,10 +9,10 @@ const reasons = (offline, budget) => ({ offline_schedules: { available: false, r
 const view = (org, user, r, over = {}) => ({ org, user, features: reasons(r, r), ...over })
 
 const STATES = {
-  'shipped (unsupported)': { body: view('disabled', 'not_consented', 'unsupported'), reason: 'unsupported', copy: /not available in this version of AI Prism/ },
-  'admin switch off': { body: view('disabled', 'not_consented', 'disabled'), reason: 'disabled', copy: /administrator has not enabled/ },
-  'enabled, feature not chosen': { body: view('ready', 'not_consented', 'feature_off', { orgCode: 'unverified' }), reason: 'feature_off', copy: /administrator has not enabled/ },
-  'enabled with no env': { body: view('not_configured', 'not_consented', 'not_configured', { orgCode: 'missing_client_id' }), reason: 'not_configured', copy: /OAuth connection is not working/ },
+  'shipped (unsupported)': { body: view('disabled', 'not_consented', 'unsupported'), reason: 'unsupported', hidden: true },
+  'admin switch off': { body: view('disabled', 'not_consented', 'disabled'), reason: 'disabled', hidden: true },
+  'enabled, feature not chosen': { body: view('ready', 'not_consented', 'feature_off', { orgCode: 'unverified' }), reason: 'feature_off', hidden: true },
+  'enabled with no env': { body: view('not_configured', 'not_consented', 'not_configured', { orgCode: 'missing_client_id' }), reason: 'not_configured', hidden: true },
   'token endpoint failing': { body: view('unreachable', 'not_consented', 'unreachable', { orgCode: 'http_5xx' }), reason: 'unreachable', copy: /OAuth connection is not working/ },
   'not authorized yet': { body: view('ready', 'not_consented', 'not_consented'), reason: 'not_consented', copy: /authorize the AI Prism OAuth connection/, action: 'Authorize' },
   'authorization refused': { body: view('ready', 'refused', 'refused', { userCode: 'invalid_grant' }), reason: 'refused', copy: /expired or was revoked/, action: 'Authorize again' },
@@ -48,6 +48,15 @@ for (const [name, s] of Object.entries(STATES)) {
     await expect(page.locator('#app-sidebar')).toBeVisible()
     await menu(page)
     const notice = page.getByTestId('oauth-budget-notice')
+    if (s.hidden) {
+      // D63: while the admin has not configured the connection, the user sees no budget element at all
+      await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible()
+      await expect(notice).toHaveCount(0)
+      await expect(page.getByRole('menu', { name: 'Account menu' }).first()).not.toContainText(/budget/i)
+      expect(errors).toEqual([])
+      await ctx.close()
+      return
+    }
     await expect(notice).toHaveAttribute('data-reason', s.reason)
     await expect(notice).toContainText(s.copy)
     if (s.action) await expect(notice.getByRole('menuitem', { name: s.action })).toBeVisible()
@@ -81,7 +90,7 @@ test('a chat works while the connection is broken, and nothing asked for the con
 })
 
 test('no polling: opening the menu asks once, and waiting asks no more', async ({ browser }) => {
-  const { ctx, page, calls } = await open(browser, STATES['shipped (unsupported)'].body)
+  const { ctx, page, calls } = await open(browser, STATES['token endpoint failing'].body)
   await expect(page.locator('#app-sidebar')).toBeVisible()
   expect(calls()).toBe(0)
   await menu(page)

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/oauth-connection.md source-hash=c22285e658e54aec4f40e0f220c287c5e28b60d1 status=current -->
+<!-- i18n: source=docs/oauth-connection.md source-hash=8abd20f41c6f63f730af9d0eb4ec3d085142f2b4 status=current -->
 # Conexão OAuth do app (opcional)
 
 [English](../oauth-connection.md) · **Português (Brasil)** · [Español](../es/oauth-connection.md)
@@ -45,9 +45,9 @@ plano: o status muda só numa chamada real ao token ou quando você aperta Verif
    lista o conjunto exato que será pedido. Nunca `all-apis`.
    - Agendamentos no horário: `sql`, `dashboards.genie`, `vector-search`, `ai-gateway`.
    - Consumo do budget: `billing`.
-5. **Duração do token:** deixe o TTL do access token curto (o padrão da plataforma serve) e escolha a duração do
-   refresh token conforme quanto tempo você aceita que uma autorização offline dure. Depois disso o usuário autoriza de
-   novo.
+5. **Duração do token:** deixe o TTL do access token curto (o padrão da plataforma serve). Os padrões do AI Prism para
+   uma autorização offline são **renovação deslizante de 30 dias** e **teto absoluto de 90 dias**, com aviso ao usuário
+   **7 dias antes** do teto. Depois disso o usuário autoriza de novo.
 
 ## Configurando o app (operador)
 
@@ -69,8 +69,12 @@ ponha a nova primeiro e mantenha a antiga até os usuários renovarem.
 
 ## O que os usuários veem
 
-- O menu da conta sempre diz por que o budget não aparece (indisponível nesta versão, não habilitado pelo administrador,
-  a conexão não está funcionando, ou uma ação: *Autorizar*, *Autorizar de novo*).
+- Enquanto o administrador não configurou a conexão, os usuários **não veem nenhum elemento de budget**, e a entrada
+  Agendamentos (visível para todos) fica desativada, com uma dica ao passar o mouse e ao focar pelo teclado:
+  *Agendamentos estão desativados porque o administrador ainda não configurou a conexão OAuth do app.* Todo agendamento
+  roda com a credencial do próprio usuário, então sem a conexão nenhum roda.
+- Quando a conexão está configurada mas falhando, ou o usuário precisa agir, o menu da conta diz (*Autorizar*,
+  *Autorizar de novo*).
 - Com a conexão funcionando e uma funcionalidade ligada, uma linha mostra *autorizada* ou *não autorizada* com
   *Autorizar*, *Renovar* ou *Revogar*. Administradores também veem uma linha quando a conexão está habilitada, mas não
   funciona.

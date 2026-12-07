@@ -42,8 +42,9 @@ changes only on a real token call or when you press Verify.
    set it will request. Never `all-apis`.
    - Schedules on time: `sql`, `dashboards.genie`, `vector-search`, `ai-gateway`.
    - Budget usage: `billing`.
-5. **Token lifetime:** set the access-token TTL short (the platform default is fine) and a refresh-token lifetime that
-   matches how long you accept an offline authorization to last. Users authorize again after it ends.
+5. **Token lifetime:** set the access-token TTL short (the platform default is fine). AI Prism's defaults for an offline
+   authorization are a **30-day sliding refresh** and a **90-day absolute cap**, and it warns the user **7 days before**
+   the cap. Users authorize again after it ends.
 
 ## Configuring the app (operator)
 
@@ -65,8 +66,12 @@ keys, put the new key first and keep the old one until users have refreshed.
 
 ## What users see
 
-- The account menu always says why the budget is not shown (not available in this version, not enabled by the
-  administrator, the connection is not working, or an action: *Authorize*, *Authorize again*).
+- While the administrator has not configured the connection, users see **no budget element at all**, and the Schedules
+  entry (visible to everybody) is disabled, with a tooltip on hover and on keyboard focus: *Schedules are turned off
+  because the administrator has not set up the app's OAuth connection yet.* Every schedule runs with the user's own
+  credential, so without the connection none can run.
+- When the connection is configured but failing, or the user must act, the account menu says so (*Authorize*,
+  *Authorize again*).
 - When the connection is working and a feature is on, a row shows *authorized* or *not authorized* with *Authorize*,
   *Renew* or *Revoke*. Administrators also see a line when the connection is enabled but not working.
 - Nothing here is on the login or chat path: opening the menu is the only thing that asks for the status, once.
