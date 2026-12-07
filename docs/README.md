@@ -30,7 +30,7 @@ phase.
 - [Microsoft 365 through Microsoft Graph](mcp-microsoft-graph.md) (Portuguese for now): email and calendar without a Copilot Studio Pro license, through your own MCP server over Graph.
 - [Cost reconciliation](cost-reconciliation.md): what each cost figure counts (answer footer, sidebar, `/cost`, Costs tab) and why they differ.
 - [Web search and reading](web-search.md): the two native web tools and how to turn them off.
-- [OAuth app connection](oauth-connection.md): the optional connection behind offline schedules and budget usage, and the no-connection mode.
+- [OAuth app connection](oauth-connection.md) (planned for a future version, not in 2.0.0): the optional connection behind offline schedules and budget usage, and the no-connection mode.
 
 ## Develop
 

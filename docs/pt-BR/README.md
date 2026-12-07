@@ -30,7 +30,7 @@ caminho da versão inglesa; elas ganham o texto em inglês numa fase seguinte.
 - [Microsoft 365 via Microsoft Graph](../mcp-microsoft-graph.md): e-mail e calendário sem licença Copilot Studio Pro, com um servidor MCP próprio sobre o Graph.
 - [Conciliação de custos](cost-reconciliation.md): o que cada valor de custo conta (rodapé da resposta, barra lateral, `/cost`, aba Custos) e por que diferem.
 - [Busca e leitura da web](web-search.md): as duas tools nativas de web e como desligá-las.
-- [Conexão OAuth do app](oauth-connection.md): a conexão opcional por trás dos agendamentos no horário e do consumo do budget, e o modo sem conexão.
+- [Conexão OAuth do app](oauth-connection.md) (planejada para uma versão futura, fora do 2.0.0): a conexão opcional por trás dos agendamentos no horário e do consumo do budget, e o modo sem conexão.
 
 ## Desenvolvimento
 

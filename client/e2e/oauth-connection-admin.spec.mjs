@@ -12,6 +12,7 @@ const admin = (over = {}) => ({ ...JSON.parse(fx.routes['GET /api/admin/oauth-co
 async function open(browser, theme, adminBody, { supported } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   const page = await ctx.newPage()
+  await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true }) // D67: the UI is off by default in 2.0.0
   const puts = []
   const verifies = []
   const body = supported ? { ...adminBody, supported } : adminBody
@@ -107,6 +108,7 @@ for (const theme of ['light', 'dark']) {
   test(`menu notices (${theme}): the shipped notice and the admin line`, async ({ browser }) => {
     const ctx = await newVariantContext(browser, { theme, mobile: false })
     const page = await ctx.newPage()
+    await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true })
     const broken = { org: 'unreachable', orgCode: 'http_5xx', user: 'not_consented', features: { offline_schedules: { available: false, reason: 'unreachable' }, budget_usage: { available: false, reason: 'unreachable' } } }
     await page.route('**/api/oauth-connection', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(broken) }))
     await page.goto(`/#/chat/${ids.s1}`)
@@ -122,6 +124,7 @@ for (const theme of ['light', 'dark']) {
   test(`menu in the shipped state (${theme}): no budget element and no admin line`, async ({ browser }) => {
     const ctx = await newVariantContext(browser, { theme, mobile: false })
     const page = await ctx.newPage()
+    await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true })
     await page.goto(`/#/chat/${ids.s1}`)
     await page.locator('#app-sidebar [data-user-menu-trigger]').click()
     const menu = page.getByRole('menu', { name: 'Account menu' }).first()
