@@ -8,6 +8,7 @@
 //
 // Nothing here chooses or substitutes: the type and the format are the model's (validated upstream). An intent-bearing mark is never silently dropped:
 // it is drawn natively or it goes to the caption. Pure: no I/O, no clock.
+import { stripXmlInvalid } from '../shared/xmlText.ts'
 import type { AxisFormat, ChartFormat, ChartSpec, ChartType, NumberFormat, SeriesFormat } from '../shared/chartSpec.ts'
 import { sortSeries, referenceStat, waterfallSteps } from '../shared/chartDerive.ts'
 import { toChartNumber, type Series, type ValuePoint } from '../shared/chartValue.ts'
@@ -50,7 +51,7 @@ const WORDS: Record<string, Words> = {
 const words = (locale: string): Words => WORDS[(locale || 'pt').slice(0, 2).toLowerCase()] ?? (WORDS.pt as Words)
 
 const seriesOf = (spec: ChartSpec): Series[] => ('series' in spec.data && Array.isArray(spec.data.series) ? spec.data.series : [])
-const clean = (s: unknown, max = 80): string => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+const clean = (s: unknown, max = 80): string => stripXmlInvalid(String(s ?? '')).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // numFmtCode
@@ -198,7 +199,7 @@ export interface OoxmlRefs {
 const NS =
   `xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
   `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
-const esc = (s: unknown): string => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const esc = (s: unknown): string => stripXmlInvalid(String(s ?? '')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const hex6 = (c: string | undefined, fallback = '777777'): string => {
   const m = /^#?([0-9a-f]{6})$/i.exec((c ?? '').trim())
   return m ? (m[1] as string).toUpperCase() : fallback

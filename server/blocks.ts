@@ -3,6 +3,7 @@ import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { stripMarks } from '../shared/citations.ts'
+import { stripXmlInvalid, stripXmlInvalidDeep } from '../shared/xmlText.ts'
 import { canonicalRowId } from './lib/rowId.ts'
 import { matchSheetCategory } from './sheetGeo.ts'
 import { describeCandidates } from './analysis.ts'
@@ -1492,7 +1493,7 @@ const SS_BLOCK_KINDS = new Set(['title', 'note', 'section', 'table', 'spacer'])
 // choropleth (charts C4): a colour scale over the value cells, a geographic key column and an attribution note (server/sheetGeo.ts); kept only
 // when the category column reads as regions (pruneSheetCharts), otherwise the table stays on its own.
 // v2 (charts CH7): the kind is any chart type the model chooses (shared/chartSpec.ts); it is never replaced. The workbook draws the ones Excel has natively and keeps the
-// table for the rest (server/chartOoxml.ts exportPlan); an unknown kind is still a bar, as before.
+// table for the rest (server/chartOoxml.ts exportPlan); an unknown kind is kept as the model wrote it and exported as the table plus a note.
 const SS_CHART_KINDS = new Set<string>(CHART_TYPES)
 // Excel sheet-name rules: ≤31 chars, no []:*?/\ — and unique per workbook.
 function sanitizeSheetName(raw: Json, used: Json, idx: Json) {
@@ -1576,7 +1577,7 @@ function sanitizeSsChart(raw: Json) {
   if (!raw || typeof raw !== 'object') return null
   // CH3's rule for sheets too: the model's type is never substituted. A known type is kept; anything else is kept as a short plain string (or absent) and
   // reported as `unknown_type`: the exporter writes the table plus a note and no chart (the code only: the kind is model text and is not logged).
-  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : typeof raw.kind === 'string' ? raw.kind.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 40) || undefined : undefined
+  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : typeof raw.kind === 'string' ? stripXmlInvalid(raw.kind).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 40) || undefined : undefined
   if (kind === undefined || !SS_CHART_KINDS.has(kind)) logger.info('chart_spec sheet issues=unknown_type')
   const tableBlock = Number(raw.tableBlock)
   const categoryColumn = Number(raw.categoryColumn)
@@ -1651,12 +1652,13 @@ export function sanitizeSpreadsheet(raw: Json) {
     })
     .filter(Boolean)
   if (!sheets.length) return null
+  // every string the workbook will carry (titles, labels, cells, notes, series names, chart formats) is stripped of what XML 1.0 forbids, once, below
   const out: Json = { title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.slice(0, 160) : 'Planilha', sheets }
   if (Array.isArray(raw.instructions)) {
     const lines = raw.instructions.filter((l: Json) => typeof l === 'string' && l.trim()).slice(0, 12).map((l: Json) => l.trim().slice(0, 300))
     if (lines.length) out.instructions = lines
   }
-  return out
+  return stripXmlInvalidDeep(out)
 }
 
 // A `document` block: a markdown document the model authors directly (no

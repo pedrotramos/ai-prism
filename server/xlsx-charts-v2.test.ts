@@ -99,6 +99,22 @@ test('unknown kind with XML 1.0 noncharacters remains XML-safe and reopens', asy
   assert.equal(ws.getCell(3, 2).value, 10)
 })
 
+test('every model-supplied text is stripped of XML 1.0 forbidden characters: titles, notes, labels, cells, series names, sheet name', async () => {
+  const bad = 'x\u0001\uFFFE\uFFFF\uD800y'
+  const b = book([chart('bar', { title: `T${bad}`, format: { title: `F${bad}` } })], ROWS.map((r) => [...r]))
+  b.title = `W${bad}`
+  b.sheets[0].blocks.push({ kind: 'note', text: `N${bad}` })
+  b.sheets[0].blocks[1].columns[1].header = `H${bad}`
+  b.sheets[0].blocks[1].rows[0][0] = `C${bad}`
+  const { buf, zip } = await render(b)
+  for (const path of Object.keys(zip.files).filter((file) => file.endsWith('.xml'))) {
+    const xml = await zip.file(path)!.async('string')
+    assert.equal(/[\u0001\uFFFE\uFFFF\uD800]/u.test(xml), false, `${path} contains an XML 1.0 forbidden character`)
+  }
+  const ws = (await reopen(buf)).getWorksheet('Vendas')!
+  assert.equal(ws.getCell(3, 1).value, 'Cxy')
+})
+
 // ---- v2: native charts ------------------------------------------------------------------------------------------------------------------
 test('a sorted bar with a highlight: native chart, plotted from the hidden _prism_charts range, the highlighted point set apart', async () => {
   const { buf, zip } = await render(book([chart('bar', { format: { title: 'Norte lidera', sort: { by: 'value', order: 'desc' }, highlight: { points: [{ label: 'Norte' }] }, labels: { show: 'max' }, numbers: { style: 'number', decimals: 0 } } })]))
