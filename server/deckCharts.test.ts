@@ -81,3 +81,18 @@ test('the materialize policy tells the model to write the placeholder, not to dr
   assert.match(SLIDE_MATERIALIZE_POLICY, /data-size/)
   assert.doesNotMatch(SLIDE_MATERIALIZE_POLICY, /desenhe SVG inline \(barras, linhas, área, pizza\)/)
 })
+
+// C6: the model may put a map in a slide through the SAME placeholder (D41: never `data-prism-map`, never hand-drawn paths)
+test('the materialize policy teaches the two map types through the same placeholder', () => {
+  assert.match(SLIDE_MATERIALIZE_POLICY, /"choropleth"[^\n]*"geo"/)
+  assert.match(SLIDE_MATERIALIZE_POLICY, /"pointmap"/)
+  assert.doesNotMatch(SLIDE_MATERIALIZE_POLICY, /data-prism-map/)
+})
+
+test('a map spec is validated and stored as the canonical attribute, with no geometry', () => {
+  const map = { v: 2, type: 'choropleth', data: { geo: [['SP', 120], ['RJ', 80]] }, format: { title: 'Receita por UF' } }
+  const out = save(fig(map))
+  const [f] = findChartFigures(out)
+  assert.deepEqual(JSON.parse(f!.spec as string).data, map.data)
+  assert.ok(!/<svg|<path|data-prism-map/.test(out))
+})
