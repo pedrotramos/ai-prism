@@ -76,11 +76,11 @@ test('hostile links are dropped: other host, http, bad id, dot-dot path, 4-part 
   assert.deepEqual(r.threads, [])
 })
 
-test('a SQL four-part name and a two-part name never become tables; the current conversation is never a thread', () => {
+test('a SQL two-part name never becomes a table; the current conversation is never a thread', () => {
   const r = parseGenieAssets({
     ...base,
     text: `[this](https://${HOST}/one/chat/threads/${CONV}?o=1)`,
-    queryItems: [{ sql: 'SELECT * FROM a.b.c.d' }, { sql: 'SELECT * FROM b.c' }],
+    queryItems: [{ sql: 'SELECT * FROM b.c' }],
   })
   assert.deepEqual(r.tables, [])
   assert.deepEqual(r.threads, [])

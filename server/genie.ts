@@ -17,6 +17,9 @@ interface GenieResult {
   queryRows: QueryRow[]
   // item 34: what a full-result export needs (the stored SQL of a Genie One answer, its deep link); null when there is nothing to keep
   resultRefs?: ToolResultRefs | null
+  // A30-2 (Genie One): the provenance fields of the final structuredContent
+  deepLink?: string | null
+  queryItems?: { item_id?: string; sql?: string }[]
 }
 // Only the response fields this module reads are declared.
 interface GenieSpace {
@@ -422,7 +425,17 @@ export async function askGenieOne(
 
   // item 34: keep what a full-result export needs. Never fails the turn: a capture error leaves the answer as it was.
   const resultRefs = await captureGenieOneRefs(url, token, state).catch(() => null)
-  return { conversationId: state.conversation_id, resultText, queryRows: parseMarkdownTableRows(resultText), resultRefs }
+  const queryItems = (Array.isArray(state.query_items) ? state.query_items : [])
+    .filter((q) => q && typeof q === 'object')
+    .map((q) => ({ ...(typeof q.item_id === 'string' ? { item_id: q.item_id } : {}), ...(typeof q.sql === 'string' ? { sql: q.sql } : {}) }))
+  return {
+    conversationId: state.conversation_id,
+    resultText,
+    queryRows: parseMarkdownTableRows(resultText),
+    resultRefs,
+    deepLink: typeof state.deep_link === 'string' ? state.deep_link : null,
+    queryItems,
+  }
 }
 
 // genie_get_query_result with limit 1: the columns, whether Genie's own copy of the result is truncated, and (D30, I5) whether Genie's OWN statement

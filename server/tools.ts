@@ -23,7 +23,9 @@ import { logger } from './log.ts'
 import { externalMcpUrl, mcpAdmissionForTurn } from './externalMcp.ts'
 import { assertUserCredentialsAllowed, currentRunAs } from './runIdentity.ts'
 import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch.ts'
-import { genieSqlTables, type SourceSeed } from './citations.ts'
+import { workspaceHostOf, type SourceSeed } from './citations.ts'
+import { parseGenieAssets, type GenieAssetRefs } from './genieProvenance.ts'
+import { verifyAssets } from './assetVerify.ts'
 import { pythonUdfDDL } from '../shared/pythonUdf.js'
 import { randomUUID } from 'node:crypto'
 import { generateImage } from './llm.ts'
@@ -963,25 +965,121 @@ export function explorerUrlFor(fullName: string, env: Record<string, string | un
   }
 }
 
-const GENIE_SQL_FENCE_RE = /```sql\s*\n([\s\S]*?)\n?```/gi
+type VerifiedAssets = Awaited<ReturnType<typeof verifyAssets>>
+type SeedEnv = Record<string, string | undefined>
+
+/** https://{workspace host}{path}: only from DATABRICKS_HOST, never from text. */
+function workspaceLink(path: string, env: SeedEnv): string | undefined {
+  const host = workspaceHostOf(env)
+  return host ? `https://${host}${path}` : undefined
+}
 
 /**
- * Genie (a space or Genie One): one `uc-table` source per table the executed SQL reads (comments, literals and CTE names
- * excluded, at most 5). When no SQL is present or none parses, ONE `genie` source titled with the space: a table is never guessed.
+ * Genie (a space or Genie One): the sources one call yields, in order. Everything comes from structured data or from
+ * workspace links the user's own token confirmed (verifyAssets); a link exists only for an asset the user can see.
+ *   1. the routed Genie Agents   2. the UC assets (metric views, then views, then tables)   3. the knowledge snippets
+ *   4. earlier Genie One threads 5. Genie One itself (its deep link), or for a direct per-space call the space itself
+ * Assets come first so the per-call cap drops threads and the self entry before an asset.
  */
-export function genieSourceSeeds(opts: { title: string; resultText: string; rowCount: number; one?: boolean; env?: Record<string, string | undefined> }): SourceSeed[] {
-  const { title, resultText, rowCount, one = false, env = process.env } = opts
-  let sql = ''
-  GENIE_SQL_FENCE_RE.lastIndex = 0
-  for (let m = GENIE_SQL_FENCE_RE.exec(String(resultText ?? '')); m; m = GENIE_SQL_FENCE_RE.exec(String(resultText ?? ''))) sql = m[1] ?? ''
-  const via = one ? 'Genie One' : `Genie Agent ${title}`
-  const rows = Number.isFinite(rowCount) && rowCount > 0 ? rowCount : undefined
-  const tables = genieSqlTables(sql)
-  if (!tables.length) return [{ kind: 'genie', title, ...(one ? {} : { via: 'Genie Agent' }) }]
-  return tables.map((name) => {
-    const explorerUrl = explorerUrlFor(name, env)
-    return { kind: 'uc-table' as const, title: name.split('.').pop() || name, fullName: name, via, ...(rows !== undefined ? { rows } : {}), ...(explorerUrl ? { explorerUrl } : {}) }
+export function genieAssetSeeds(input: {
+  refs: GenieAssetRefs
+  verified: VerifiedAssets
+  via: 'Genie One' | { agentTitle: string }
+  self?: { kind: 'genie'; title: 'Genie One'; url?: string } | { kind: 'genie-agent'; spaceId: string; title: string }
+  rows?: number
+  env?: SeedEnv
+}): SourceSeed[] {
+  const { refs, verified, self, env = process.env } = input
+  const oParam = /^\d{1,20}$/.test(String(env.DATABRICKS_WORKSPACE_ID ?? '').trim()) ? `?o=${String(env.DATABRICKS_WORKSPACE_ID).trim()}` : ''
+  const roomUrl = (spaceId: string, visible: boolean) => (visible ? workspaceLink(`/genie/rooms/${spaceId}${oParam}`, env) : undefined)
+  const seeds: SourceSeed[] = []
+
+  const agentTitle = (spaceId: string, fallback: string) => verified.agents.find((a) => a.spaceId === spaceId)?.title || fallback
+  for (const a of refs.agents) {
+    const v = verified.agents.find((x) => x.spaceId === a.spaceId)
+    const title = agentTitle(a.spaceId, a.linkText) || 'Genie Agent'
+    const explorerUrl = roomUrl(a.spaceId, !!v?.visible)
+    seeds.push({ kind: 'genie-agent', title, via: 'Genie One', ...(explorerUrl ? { explorerUrl } : {}) })
+  }
+  const routed = refs.agents.length === 1 ? agentTitle(refs.agents[0]!.spaceId, refs.agents[0]!.linkText) : ''
+  const via = typeof input.via === 'string' ? (routed ? `Genie Agent ${routed}` : input.via) : `Genie Agent ${input.via.agentTitle}`
+
+  const order = { 'uc-metric-view': 0, 'uc-view': 1, 'uc-table': 2 } as const
+  const assets = refs.tables
+    .map((name, i) => {
+      const v = verified.tables.find((t) => t.fullName === name)
+      return { name, kind: v?.kind ?? ('uc-table' as const), visible: !!v?.visible, i }
+    })
+    .sort((x, y) => order[x.kind] - order[y.kind] || x.i - y.i)
+  const rows = Number.isFinite(input.rows) && (input.rows as number) > 0 ? input.rows : undefined
+  assets.forEach((t, i) => {
+    const explorerUrl = t.visible ? explorerUrlFor(t.name, env) : undefined
+    seeds.push({ kind: t.kind, title: t.name.split('.').pop() || t.name, fullName: t.name, via, ...(i === 0 && rows !== undefined ? { rows } : {}), ...(explorerUrl ? { explorerUrl } : {}) })
   })
+
+  if (refs.snippets > 0) seeds.push({ kind: 'knowledge', title: routed || 'Genie One', via: 'Genie One', count: Math.min(99, refs.snippets) })
+  for (const t of refs.threads.slice(0, 2)) {
+    const url = workspaceLink(`/one/chat/threads/${t.threadId}`, env)
+    seeds.push({ kind: 'genie-thread', title: t.linkText || 'Genie One', via: 'Genie One', ...(url ? { url } : {}) })
+  }
+  if (self?.kind === 'genie') seeds.push({ kind: 'genie', title: self.title, ...(self.url ? { url: self.url } : {}) })
+  else if (self?.kind === 'genie-agent') {
+    const v = verified.agents.find((x) => x.spaceId === self.spaceId)
+    const explorerUrl = roomUrl(self.spaceId, !!v?.visible)
+    seeds.push({ kind: 'genie-agent', title: v?.title || self.title, ...(explorerUrl ? { explorerUrl } : {}) })
+  }
+  return seeds
+}
+
+const linkSourcesOn = (env: SeedEnv): boolean => !/^(off|0|false)$/i.test(String(env.GENIE_ONE_LINK_SOURCES ?? '').trim())
+
+function logProvenance(kind: 'one' | 'space', refs: GenieAssetRefs, verified: VerifiedAssets): void {
+  const typed = (k: string) => verified.tables.filter((t) => t.visible && t.kind === k).length
+  logger.info(
+    `genie_provenance kind=${kind} agents=${refs.agents.length} tables=${refs.tables.length} metric_views=${typed('uc-metric-view')} views=${typed('uc-view')} snippets=${refs.snippets} threads=${refs.threads.length} unclassified=${refs.unclassified} verify_ms=${verified.ms} verify_failed=${verified.failed}`
+  )
+}
+
+/** Genie One: parse the answer, verify what it named with the user's token, build the seeds. Never throws. */
+export async function genieOneSeeds(input: {
+  token: string
+  text: string
+  state: { conversation_id?: string; deep_link?: string | null; query_items?: Array<{ sql?: string | null }> }
+  rowCount: number
+  signal?: AbortSignal
+  env?: SeedEnv
+  fetchImpl?: typeof fetch
+}): Promise<SourceSeed[]> {
+  const env = input.env ?? process.env
+  const empty: VerifiedAssets = { tables: [], agents: [], failed: 0, ms: 0 }
+  try {
+    const host = workspaceHostOf(env) ?? ''
+    const refs = parseGenieAssets({ text: input.text, queryItems: input.state.query_items ?? [], deepLink: input.state.deep_link ?? null, conversationId: input.state.conversation_id ?? '', workspaceHost: host, linkSources: linkSourcesOn(env) })
+    const verified = await verifyAssets(input.token, refs, { signal: input.signal, host, ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}) })
+    logProvenance('one', refs, verified)
+    return genieAssetSeeds({ refs, verified, via: 'Genie One', self: { kind: 'genie', title: 'Genie One', ...(refs.deepLink ? { url: refs.deepLink } : {}) }, rows: input.rowCount, env })
+  } catch {
+    return genieAssetSeeds({ refs: { agents: [], tables: [], threads: [], snippets: 0, deepLink: null, unclassified: 0 }, verified: empty, via: 'Genie One', self: { kind: 'genie', title: 'Genie One' }, env })
+  }
+}
+
+const GENIE_SQL_FENCE_RE = /```sql\s*\n([\s\S]*?)\n?```/gi
+
+/** A direct per-space call: the tables of EVERY sql fence, then the space itself as a genie-agent. Never throws. */
+export async function genieSpaceSeeds(input: { token: string; spaceId: string; title: string; resultText: string; rowCount: number; signal?: AbortSignal; env?: SeedEnv; fetchImpl?: typeof fetch }): Promise<SourceSeed[]> {
+  const env = input.env ?? process.env
+  const self = { kind: 'genie-agent' as const, spaceId: input.spaceId, title: input.title }
+  try {
+    const host = workspaceHostOf(env) ?? ''
+    const fences = [...String(input.resultText ?? '').matchAll(GENIE_SQL_FENCE_RE)].map((m) => ({ sql: m[1] ?? '' }))
+    const refs = parseGenieAssets({ text: '', queryItems: fences, conversationId: '', workspaceHost: host, linkSources: false })
+    const verifyRefs = { agents: [{ spaceId: input.spaceId, linkText: input.title }], tables: refs.tables }
+    const verified = await verifyAssets(input.token, verifyRefs, { signal: input.signal, host, ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}) })
+    logProvenance('space', refs, verified)
+    return genieAssetSeeds({ refs, verified, via: { agentTitle: input.title }, self, rows: input.rowCount, env })
+  } catch {
+    return [{ kind: 'genie-agent', title: input.title }]
+  }
 }
 
 const DOC_COLUMNS = ['file_name', 'filename', 'path', 'source', 'doc_name', 'document', 'title', 'url']
@@ -1065,7 +1163,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
       await setGenieConversationId(email, token, sessionId, spaceId, conversationId, seed, { claimToken, replaces: existingConvId })
     }
     const chartCandidates = queryRows.length >= 2 ? chartCandidatesFromRows(title, queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title, resultText, rowCount: queryRows.length }), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
+    return { resultText, chartCandidates, sources: await genieSpaceSeeds({ token, spaceId, title, resultText, rowCount: queryRows.length, signal: ctx.signal }), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
   }
 
   if (resolver.kind === 'genie-one') {
@@ -1085,7 +1183,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
     // askGenieOne recovers it as rows so we can build the same deterministic
     // chart candidates a per-space Genie query or a spreadsheet upload would.
     const chartCandidates = queryRows?.length >= 2 ? chartCandidatesFromRows('Genie One', queryRows) : []
-    return { resultText, chartCandidates, sources: genieSourceSeeds({ title: 'Genie One', resultText, rowCount: queryRows?.length ?? 0, one: true }), ...(asked.resultRefs ? { resultRefs: asked.resultRefs } : {}), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
+    return { resultText, chartCandidates, sources: await genieOneSeeds({ token, text: resultText, state: { conversation_id: conversationId, deep_link: asked.deepLink, query_items: asked.queryItems }, rowCount: queryRows?.length ?? 0, signal: ctx.signal }), ...(asked.resultRefs ? { resultRefs: asked.resultRefs } : {}), ...(seed?.text ? { contextSeed: seed.text, contextSeedSource: seed.source, contextSeedChars: seed.chars } : {}) }
   }
 
   if (resolver.kind === 'vector-search') {

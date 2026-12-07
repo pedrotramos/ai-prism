@@ -9,7 +9,13 @@
 import { badMarkText, codeRanges, scanBadUncMarks, scanMarks, type MarkToken } from '../shared/citations.ts'
 import { sanitizeLabel } from './toolMetadata.ts'
 
-export type SourceKind = 'uc-table' | 'genie' | 'document' | 'index' | 'web' | 'file' | 'uc-function' | 'mcp'
+export type SourceKind =
+  | 'uc-table' | 'uc-view' | 'uc-metric-view' // a UC asset typed by tables/get.table_type
+  | 'genie' // Genie One itself (the conversation; url = deep link)
+  | 'genie-agent' // a Genie Agent (space): routed to by Genie One, or called directly
+  | 'genie-thread' // an earlier Genie One conversation it reused
+  | 'knowledge' // Genie knowledge snippets (not linkable; count)
+  | 'document' | 'index' | 'web' | 'file' | 'uc-function' | 'mcp'
 
 export interface SourceSeed {
   kind: SourceKind
@@ -22,6 +28,8 @@ export interface SourceSeed {
   publishedAt?: string
   rows?: number
   explorerUrl?: string
+  /** knowledge only: how many snippets, an integer 1..99 */
+  count?: number
 }
 
 export interface MessageSource extends SourceSeed {
@@ -36,7 +44,20 @@ export interface SourceRegistry {
 
 export const MAX_SOURCES_PER_TURN = 24
 export const MAX_SOURCES_PER_CALL = 10
-const KINDS = new Set<string>(['uc-table', 'genie', 'document', 'index', 'web', 'file', 'uc-function', 'mcp'])
+const KINDS = new Set<string>(['uc-table', 'uc-view', 'uc-metric-view', 'genie', 'genie-agent', 'genie-thread', 'knowledge', 'document', 'index', 'web', 'file', 'uc-function', 'mcp'])
+// the kinds whose links lead into the workspace: their url / explorerUrl must be https on the workspace host
+const WORKSPACE_LINK_KINDS = new Set<string>(['uc-table', 'uc-view', 'uc-metric-view', 'genie', 'genie-agent', 'genie-thread', 'knowledge', 'uc-function', 'index'])
+
+/** The workspace host (no scheme, no path) from DATABRICKS_HOST, or null. Never taken from a link. */
+export function workspaceHostOf(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!raw) return null
+  try {
+    return new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`).host.toLowerCase() || null
+  } catch {
+    return null
+  }
+}
 
 const citationsEnabled = (): boolean => !/^(off|0|false)$/i.test(String(process.env.CITATIONS ?? '').trim())
 
@@ -52,7 +73,10 @@ function httpUrl(value: unknown): URL | null {
 
 function cleanSeed(seed: SourceSeed): Omit<MessageSource, 'id' | 'n' | 'toolCallId'> | null {
   if (!seed || !KINDS.has(seed.kind)) return null
-  const url = httpUrl(seed.url)
+  const workspaceKind = WORKSPACE_LINK_KINDS.has(seed.kind)
+  const wsHost = workspaceKind ? workspaceHostOf() : null
+  const onWorkspace = (u: URL | null): URL | null => (u && u.protocol === 'https:' && wsHost && u.host.toLowerCase() === wsHost ? u : null)
+  const url = workspaceKind ? onWorkspace(httpUrl(seed.url)) : httpUrl(seed.url)
   const title = sanitizeLabel(seed.title, 120) || sanitizeLabel(seed.fullName, 120) || (url ? url.hostname : '')
   if (!title) return null
   const out: Omit<MessageSource, 'id' | 'n' | 'toolCallId'> = { kind: seed.kind, title }
@@ -69,8 +93,10 @@ function cleanSeed(seed: SourceSeed): Omit<MessageSource, 'id' | 'n' | 'toolCall
     out.host = url.hostname // derived, never taken from the seed
   }
   if (Number.isFinite(seed.rows) && (seed.rows as number) >= 0) out.rows = Math.floor(seed.rows as number)
+  if (seed.kind === 'knowledge' && Number.isInteger(seed.count) && (seed.count as number) >= 1 && (seed.count as number) <= 99) out.count = seed.count
   const explorer = httpUrl(seed.explorerUrl)
-  if (explorer && explorer.protocol === 'https:') out.explorerUrl = explorer.href
+  const okExplorer = workspaceKind ? onWorkspace(explorer) : explorer && explorer.protocol === 'https:' ? explorer : null
+  if (okExplorer) out.explorerUrl = okExplorer.href
   return out
 }
 
@@ -122,7 +148,12 @@ export function registerToolSources(reg: SourceRegistry, toolCallId: string, see
 
 const KIND_LABEL: Record<SourceKind, string> = {
   'uc-table': 'tabela',
+  'uc-view': 'view',
+  'uc-metric-view': 'metric view',
   genie: 'Genie',
+  'genie-agent': 'Genie Agent',
+  'genie-thread': 'conversa anterior do Genie One',
+  knowledge: 'conhecimento do Genie',
   document: 'documento',
   index: 'índice',
   web: 'web',
