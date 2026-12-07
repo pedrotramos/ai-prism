@@ -5,6 +5,7 @@
 // not wait for it. A failed or malformed answer is treated as org 'unreachable' / 'internal': the surface shows a notice, nothing breaks.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJSON } from '../api.ts'
+import { oauthConnectionUiEnabled } from './oauthConnectionUi.ts'
 import type { CapabilityView, FeatureReason } from '../../../shared/oauthConnection.ts'
 
 const unavailable = (reason: FeatureReason) => ({ available: false, reason })
@@ -119,6 +120,7 @@ export function useOauthConnection(active: boolean): { view: CapabilityView | nu
   const [view, setView] = useState<CapabilityView | null>(null)
   const seq = useRef(0)
   const load = useCallback(() => {
+    if (!oauthConnectionUiEnabled()) return // D67: no UI, no request
     const mine = ++seq.current
     getJSON<unknown>('/api/oauth-connection')
       .then((v) => mine === seq.current && setView(normalizeView(v)))

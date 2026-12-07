@@ -21,6 +21,7 @@ const STATES = {
 async function open(browser, answer, hash = `/#/chat/${ids.s1}`) {
   const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
   const page = await ctx.newPage()
+  await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true }) // D67: the UI is off by default in 2.0.0
   const errors = []
   let calls = 0
   page.on('pageerror', (e) => errors.push(String(e)))
