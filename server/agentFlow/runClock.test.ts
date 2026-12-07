@@ -120,13 +120,16 @@ test('C8: an alarm that fires while now is frozen expires nothing and re-arms', 
   const clock = createRunClock(src, { ...BIG, nodeMs: 20 }, (e) => expired.push(e))
   clock.startActive('a')
   assert.equal(armed.size, 1)
-  const [fn] = [...armed.values()]
-  fn!()
+  const fireNext = () => {
+    const [id, fn] = [...armed][0]!
+    armed.delete(id) // a timer that fires is consumed
+    fn()
+  }
+  fireNext()
   assert.deepEqual(expired, [])
   assert.equal(armed.size, 1)
   now = 20
-  const [fn2] = [...armed.values()]
-  fn2!()
+  fireNext()
   assert.deepEqual(expired, [{ code: 'node_timeout', nodeId: 'a' }])
 })
 
