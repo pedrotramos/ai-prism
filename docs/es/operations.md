@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=e7173b4550ee046d023fe571df1f1f4ef28c016a status=current -->
+<!-- i18n: source=docs/operations.md source-hash=74fa6e8a0517e3430b10f3964182166532219760 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -334,6 +334,25 @@ Lo que este smoke **no** prueba: la autenticación del proxy de Apps, un Lakebas
 modelos y latencia reales. Eso sigue a cargo del smoke post-despliegue contra la URL de la
 App ([§6.1](#61-despliegue)). Para reproducirlo en local, consulta "Smoke local" en
 [CONTRIBUTING.md](CONTRIBUTING.md#smoke-local).
+
+### 5.4 Ciclo rápido de iteración: la ejecución de la CI es el gate
+
+Quien implementa ejecuta **pruebas focalizadas localmente** (el archivo o la carpeta que
+tocó, más `npm run typecheck`); no ejecuta la suite node completa ni el Playwright completo
+en su máquina. **El gate es la ejecución de la CI en el head exacto del PR.** La CI corre en
+pull requests hacia `main` y hacia la rama de integración `megabrain/ui-revamp`; un nuevo
+push cancela la ejecución anterior.
+
+| Job | Qué hace |
+| --- | --- |
+| `Unit tests (G-unit, G-iso) i/4` | la suite node dividida en 4 shards (`node tests/run.mjs --shard i/4`: partición determinista por tamaño de archivo, cada archivo en exactamente un shard), cada uno con su propio servicio Postgres; `--fail-on-skip` y cada conteo de `--expect` rigen en el shard que ejecuta el archivo |
+| `Build & QA` | i18n de los docs, `npm run qa`, bundle, boot, smoke, auditoría solo de reporte |
+| `E2E + accessibility (G-e2e) i/4` | Playwright dividido en 4 shards (`--shard=i/4`, archivos completos; la barra de regresión de a11y queda en un solo shard) |
+| `Typecheck`, `Changelog`, `databricks bundle validate` | como antes; el job del bundle se omite (no falla) sin credenciales de workspace |
+| `CI gate` | el único check obligatorio: verde solo cuando todos los jobs anteriores pasaron (los jobs de changelog y de bundle pueden omitirse) |
+
+Para reproducir un shard localmente: `node tests/run.mjs --shard 2/4 ...` (necesita un
+Postgres y `PGPORT`, como la ejecución completa).
 
 ### CI (rama efímera de Lakebase)
 
