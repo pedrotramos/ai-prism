@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { buildDeckAssetMap, resolveDeckAssets } from '../../lib/deckAssets.ts'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
+import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
+
+// Importers keep reaching the template type through this module.
+export type { FrameTemplate }
 import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 
 // Pure-HTML deck engine (feat/deck-html-engine): render ONE model-authored
@@ -19,21 +22,6 @@ import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 // A new document gets a new iframe element instead (key), which adds none.
 let frameSeq = 0
 
-// The slice of a persisted DS template this frame reads.
-export interface FrameTemplate {
-  fontAssets?: Array<{ family?: string; dataUrl?: string; weight?: string | number; style?: string }> | null
-  palette?: Array<{ varName?: string; value?: unknown }> | null
-  primaryColor?: string | null
-  secondaryColor?: string | null
-  accentColor?: string | null
-  backgroundColor?: string | null
-  headingFont?: string | null
-  bodyFont?: string | null
-  iconAssets?: Array<{ id?: string | number; dataUrl?: unknown }> | null
-  logoDataUrl?: string | null
-  logoLightDataUrl?: string | null
-}
-
 interface HtmlSlideFrameProps {
   html?: string | null
   template?: FrameTemplate | null
@@ -43,67 +31,15 @@ interface HtmlSlideFrameProps {
   decorative?: boolean
 }
 
-// Rebuilds the DS token CSS from the template's persisted palette + fontAssets.
-// Mirrors DeckTemplateInspector.buildTokenStyle; kept local so the deck path
-// doesn't import from a settings screen. Any DS drives this — no hardcoding.
-export function buildDeckTokenStyle(template?: FrameTemplate | null) {
-  if (!template) return ''
-  const parts: string[] = []
-  const fonts = template.fontAssets || []
-  for (const f of fonts) {
-    if (!f?.family || !f?.dataUrl) continue
-    parts.push(
-      `@font-face{font-family:'${f.family.replace(/'/g, '')}';` +
-        `font-weight:${f.weight || 400};font-style:${f.style || 'normal'};` +
-        `font-display:swap;src:url(${f.dataUrl});}`,
-    )
-  }
-  const vars: string[] = []
-  for (const t of template.palette || []) {
-    if (t?.varName && typeof t.value === 'string') vars.push(`${t.varName}:${t.value};`)
-  }
-  // raw brand color fields also become the generic tokens the generation
-  // contract promised the model (--primary/--accent/--background/--secondary)
-  const map = {
-    '--primary': template.primaryColor,
-    '--secondary': template.secondaryColor,
-    '--accent': template.accentColor,
-    '--background': template.backgroundColor,
-  }
-  for (const [k, v] of Object.entries(map)) if (v) vars.push(`${k}:${v};`)
-  const families = [...new Set(fonts.map((f) => f.family).filter(Boolean) as string[])]
-  const heading = template.headingFont || families[0]
-  if (heading) {
-    const h = heading.replace(/'/g, '')
-    vars.push(`--font-sans:'${h}',system-ui,-apple-system,sans-serif;`)
-    vars.push(`--font-heading:'${h}',system-ui,-apple-system,sans-serif;`)
-  }
-  const body = template.bodyFont || heading
-  if (body) vars.push(`--font-body:'${body.replace(/'/g, '')}',system-ui,-apple-system,sans-serif;`)
-  const mono = families.find((f) => /mono/i.test(f))
-  if (mono) vars.push(`--font-mono:'${mono.replace(/'/g, '')}',ui-monospace,'SF Mono',Menlo,monospace;`)
-  /* data:start DS shadow ramp */
-  vars.push('--shadow-sm:0 1px 2px rgba(27,49,57,.06),0 1px 3px rgba(27,49,57,.08);')
-  vars.push('--shadow-md:0 2px 6px rgba(27,49,57,.08),0 8px 20px rgba(27,49,57,.08);')
-  vars.push('--shadow-lg:0 8px 24px rgba(27,49,57,.10),0 24px 48px rgba(27,49,57,.10);')
-  /* data:end */
-  if (vars.length) parts.push(`:root{${vars.join('')}}`)
-  return parts.join('')
-}
-
 // `decorative` (thumbnails): the frame is a picture of a slide the
 // surrounding button already names, so it is skipped by Tab and screen readers.
 export default function HtmlSlideFrame({ html, template, title = 'slide', className = '', background = '#0e1a1f', decorative = false }: HtmlSlideFrameProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(0.5)
-  const tokenStyle = useMemo(() => buildDeckTokenStyle(template), [template])
-  // resolve DS asset placeholders (data-ds-asset-id / data-ds-logo) to the
-  // brand's real inlined art before painting — kept symbolic in the stored HTML
-  const assetMap = useMemo(() => buildDeckAssetMap(template), [template])
   // chart placeholders (data-prism-chart) are drawn with the template's theme; ECharts loads only when a slide has one
   const charted = useResolvedDeckCharts(html, template)
-  const resolvedHtml = useMemo(() => resolveDeckAssets(charted, assetMap), [charted, assetMap])
-  const srcDoc = useMemo(() => buildSlideDocument(resolvedHtml, tokenStyle, { version: 1, mode: 'view' }), [resolvedHtml, tokenStyle])
+  // the builder owns the DS tokens and resolves the asset placeholders (data-ds-asset-id / data-ds-logo) to the brand's real art; the stored HTML stays symbolic
+  const srcDoc = useMemo(() => buildSlideDocument(charted, template, { version: 1, mode: 'view' }), [charted, template])
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

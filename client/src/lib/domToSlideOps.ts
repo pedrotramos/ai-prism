@@ -9,8 +9,8 @@
 // Coordinates are in px on the fixed 1280×720 stage; the server scales to the
 // 10×5.625in canvas. Everything stays editable in PowerPoint.
 
-import { resolveDeckAssets } from './deckAssets.ts'
-import { buildSlideDocument } from '../../../shared/slideDocument.ts'
+import { buildSlideDocument, buildDeckTokenStyle } from '../../../shared/slideDocument.ts'
+import type { SlideDocTemplate } from '../../../shared/slideDocument.ts'
 
 const STAGE_W = 1280
 const STAGE_H = 720
@@ -473,22 +473,20 @@ export function extractDeckOps(frames: Iterable<HTMLIFrameElement>): SlideOps[] 
 
 // Renders each slide full-size (1280×720) in a hidden iframe, waits for load +
 // webfonts, and extracts native paint-ops. Returns [{w,h,ops}] for the server.
-// `tokenStyleBuilder` builds the DS token CSS (buildDeckTokenStyle from
-// HtmlSlideFrame) so brand vars resolve exactly as on screen.
+// `template` is the deck's DS template: buildSlideDocument writes its tokens and
+// resolves its assets (a referenced icon/illustration/logo exports as a native
+// picture; an unresolved id collapses via DECK_ASSET_FALLBACK_CSS instead of 404ing),
+// so brand vars and art resolve exactly as on screen.
 export async function extractOpsFromSlides(
   slidesHtml: string[] | null | undefined,
-  tokenStyleBuilder: string | (() => string) | null | undefined,
-  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ChartResolver | null } = {},
+  template: SlideDocTemplate | null | undefined,
+  { fontMode = 'universal', chartResolver = null }: { fontMode?: string; chartResolver?: ChartResolver | null } = {},
 ): Promise<SlideOps[]> {
-  const tokenStyle = typeof tokenStyleBuilder === 'function' ? tokenStyleBuilder() : tokenStyleBuilder || ''
+  const tokenStyle = buildDeckTokenStyle(template) // the chart session themes its figures with the same tokens
   const out: SlideOps[] = []
   for (const html of slidesHtml || []) {
-    // resolve DS asset placeholders to the brand's real inlined art so a
-    // referenced icon/illustration/logo exports as a native picture (an
-    // unresolved id collapses via DECK_ASSET_FALLBACK_CSS instead of 404ing)
     // chart placeholders are drawn first (makeDeckChartResolver, the template's theme): the export frame then holds the same SVG the preview shows
     const charted = chartResolver ? chartResolver(html) : html
-    const resolved = assetMap ? resolveDeckAssets(charted, assetMap) : charted
     const frame = document.createElement('iframe')
     frame.setAttribute('sandbox', 'allow-same-origin')
     frame.style.cssText = `position:fixed;left:-99999px;top:0;width:${STAGE_W}px;height:${STAGE_H}px;border:0;visibility:hidden;`
@@ -496,7 +494,7 @@ export async function extractOpsFromSlides(
     try {
       await new Promise((resolve) => {
         frame.onload = resolve
-        frame.srcdoc = buildSlideDocument(resolved, tokenStyle, { version: 1, mode: 'export' })
+        frame.srcdoc = buildSlideDocument(charted, template, { version: 1, mode: 'export' })
       })
       const doc = frame.contentDocument!
       const win = frame.contentWindow as Win

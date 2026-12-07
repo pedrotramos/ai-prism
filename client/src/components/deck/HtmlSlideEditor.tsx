@@ -1,6 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { buildDeckTokenStyle } from './HtmlSlideFrame.tsx'
-import { buildDeckAssetMap, resolveDeckAssets } from '../../lib/deckAssets.ts'
+import type { FrameTemplate } from './HtmlSlideFrame.tsx'
 import { buildSlideDocument } from '../../../../shared/slideDocument.ts'
 import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 
@@ -712,7 +711,7 @@ interface FrameMessage {
 
 interface HtmlSlideEditorProps {
   html?: string | null
-  template?: Parameters<typeof buildDeckTokenStyle>[0]
+  template?: FrameTemplate | null
   title?: string
   className?: string
   background?: string
@@ -747,8 +746,6 @@ const HtmlSlideEditor = forwardRef<HtmlSlideEditorHandle, HtmlSlideEditorProps>(
   const wrapRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0.5)
-  const tokenStyle = useMemo(() => buildDeckTokenStyle(template), [template])
-  const assetMap = useMemo(() => buildDeckAssetMap(template), [template])
   // srcDoc rebuilds only when HTML changes from OUTSIDE (slide switch, AI tweak,
   // undo/redo through the parent). Self-originated edits echo back and must not
   // reset the doc — track the last html we emitted and skip re-render on a match.
@@ -766,8 +763,8 @@ const HtmlSlideEditor = forwardRef<HtmlSlideEditorHandle, HtmlSlideEditorProps>(
   // chart figures are drawn for WYSIWYG (the template's theme); serialize() takes the drawing out again so the stored slide keeps only the attribute
   const charted = useResolvedDeckCharts(srcHtml, template)
   const srcDoc = useMemo(
-    () => buildSlideDocument(resolveDeckAssets(charted, assetMap, { keepMarker: true }), tokenStyle, { version: 1, mode: 'edit', bodyEnd: RUNTIME }),
-    [charted, assetMap, tokenStyle]
+    () => buildSlideDocument(charted, template, { version: 1, mode: 'edit', bodyEnd: RUNTIME }),
+    [charted, template]
   )
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps
 
