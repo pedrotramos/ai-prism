@@ -20,7 +20,7 @@ const STAGE_H = 720
 const PX_TO_PT = (10 * 72) / STAGE_W
 
 // The iframe's window: `Window` plus the globals (XMLSerializer, ...) the extractor uses.
-type Win = Window & typeof globalThis
+export type Win = Window & typeof globalThis
 interface Box { x: number; y: number; w: number; h: number }
 interface ParsedColor { hex: string; a: number; rgb: number[] }
 interface RunStyle { font: string; size: number; color: string; bold: boolean; italic: boolean; transform?: string; tracking: number }
@@ -180,7 +180,7 @@ function buildRuns(el: Element, win: Win, fontMode: string): Run[] {
 // Serialize an inline <svg> with its COMPUTED colors baked in, so token-based
 // fills (var(--accent) etc.) survive as concrete rgb when the SVG is lifted out
 // of the document (where :root vars no longer resolve → would render black).
-function serializeSvgWithComputedColors(svg: SVGSVGElement, win: Win, w: number, h: number): string {
+export function serializeSvgWithComputedColors(svg: SVGSVGElement, win: Win, w: number, h: number): string {
   const clone = svg.cloneNode(true) as SVGSVGElement
   // walk original + clone in lockstep; copy computed paint props onto the clone
   const origNodes = [svg, ...svg.querySelectorAll('*')]
@@ -210,69 +210,18 @@ function serializeSvgWithComputedColors(svg: SVGSVGElement, win: Win, w: number,
 
 
 // ---- chart figures → one PNG image op (design-charts §R.13, CH6) -------------------------------------------------------------------------------------------------
-// A `figure[data-prism-chart]` holds the SVG the preview shows (concrete colors, no var()). The .pptx cannot carry an SVG from Node (the fallback blip is broken),
-// so the browser rasterizes it here with the same renderer and fonts as the chat: the DS @font-face rules are inlined into the SVG (an SVG drawn as an image loads
-// no external fonts), drawn at 2x (1.5x above 600 KB) over the opaque slide surface. extractSlideOps stays synchronous: it emits the op and registers a PendingChart,
-// which settleChartOps fills in.
-const CHART_FIGURE = 'data-prism-chart'
-const CHART_SVG = 'data-prism-chart-svg'
-const PNG_BUDGET_B64 = 600 * 1024
+// A `figure[data-prism-chart]` holds the SVG the preview shows. extractSlideOps stays synchronous: it emits the image op and registers a PendingChart; the browser
+// rasterization (chartRaster.ts, loaded on demand so the first bundle does not carry it) fills the op's `dataUrl` in extractOpsFromSlides.
 
-/** The `@font-face` rules of a token stylesheet (their data-URL sources carry no `}`). */
-export function fontFaceCss(css: string): string {
-  return (css.match(/@font-face\s*\{[^}]*\}/g) || []).join('\n')
+/** Called for every element: for a `[data-prism-chart]` figure it pushes the image op that stands for it (its PNG comes later) and returns true; false walks the element as usual. */
+export type ChartCollector = (el: Element, box: (el: Element) => Box, opacity: number, backdrop: string, ops: Op[]) => boolean
+
+/** The resolver deckChartsRuntime builds: the html -> html function, plus the lazy rasterization half (collector + settle) so this file never imports it. */
+export type ChartResolver = ((html: string) => string) & {
+  session?: (win: Win, tokenStyle: string) => ChartCollector & { settle: () => Promise<void> }
 }
 
-interface RasterCanvas { width: number; height: number; getContext(k: '2d'): unknown; toDataURL(t: string): string }
-export interface RasterDeps {
-  loadImage(url: string): Promise<CanvasImageSource>
-  createCanvas(w: number, h: number): RasterCanvas
-  serialize(svg: SVGSVGElement): string
-}
-const browserDeps = (): RasterDeps => ({
-  loadImage: (url) =>
-    new Promise((resolve, reject) => {
-      const img = new Image()
-      img.onload = () => resolve(img)
-      img.onerror = () => reject(new Error('chart svg did not load'))
-      img.src = url
-    }),
-  createCanvas: (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }) as unknown as RasterCanvas,
-  serialize: (svg) => new XMLSerializer().serializeToString(svg),
-})
-
-/** A PNG data URL of `svg` at `box` (stage px) x scale, over `background`, with `fontCss` inlined. Redraws at 1.5x when the 2x PNG is over 600 KB. */
-export async function rasterizeChartSvg(
-  svg: SVGSVGElement,
-  box: { w: number; h: number },
-  o: { fontCss: string; scale?: number; background: string; deps?: Partial<RasterDeps> },
-): Promise<string> {
-  const deps = { ...browserDeps(), ...o.deps }
-  const clone = svg.cloneNode(true) as SVGSVGElement
-  clone.setAttribute('width', String(box.w))
-  clone.setAttribute('height', String(box.h))
-  if (!clone.getAttribute?.('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  if (o.fontCss) {
-    const style = clone.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'style')
-    style.textContent = o.fontCss
-    clone.insertBefore(style, clone.firstChild)
-  }
-  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(deps.serialize(clone))
-  await deps.loadImage(url) // warm-up: the first load decodes the inlined fonts, the drawn one finds them ready
-  const img = await deps.loadImage(url)
-  const draw = (scale: number): string => {
-    const c = deps.createCanvas(Math.round(box.w * scale), Math.round(box.h * scale))
-    const ctx = c.getContext('2d') as CanvasRenderingContext2D
-    ctx.fillStyle = o.background
-    ctx.fillRect(0, 0, c.width, c.height)
-    ctx.drawImage(img, 0, 0, c.width, c.height)
-    return c.toDataURL('image/png')
-  }
-  const first = draw(o.scale ?? 2)
-  return o.scale == null && first.length > PNG_BUDGET_B64 ? draw(1.5) : first
-}
-
-/** One chart figure waiting for its PNG: the op already sits in the slide's ops, `settleChartOps` fills its `dataUrl`. */
+/** One chart figure waiting for its PNG: the op already sits in the slide's ops. */
 export interface PendingChart {
   op: Extract<Op, { type: 'image' }>
   svg: SVGSVGElement
@@ -282,24 +231,10 @@ export interface PendingChart {
   fallback: () => string
 }
 
-/** Rasterizes every pending chart (one at a time: canvases are big). A chart that fails keeps the SVG image and is logged as `chart_export svg_fallback`. */
-export async function settleChartOps(pending: PendingChart[], o: { fontCss: string; rasterize?: typeof rasterizeChartSvg }): Promise<void> {
-  const raster = o.rasterize || rasterizeChartSvg
-  for (const p of pending) {
-    try {
-      p.op.dataUrl = await raster(p.svg, p.box, { fontCss: o.fontCss, background: p.background })
-      console.info('chart_export', { target: 'pptx', mode: 'png' })
-    } catch (e) {
-      p.op.dataUrl = p.fallback()
-      console.warn('chart_export', { target: 'pptx', mode: 'svg_fallback', error: String((e as Error)?.message || e).slice(0, 120) })
-    }
-  }
-}
-
 // Walk one slide's root element, producing ops in paint order (DOM order ≈
 // z-order for static flow; absolutely-positioned nodes still come out in tree
 // order, which matches how they were authored).
-export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'universal', onChart }: { fontMode?: string; onChart?: (c: PendingChart) => void } = {}): Op[] {
+export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'universal', onChart }: { fontMode?: string; onChart?: ChartCollector } = {}): Op[] {
   const ops: Op[] = []
   // table cells whose background was already painted by the row-level rect
   // (see the TR branch) — their own per-cell bg rect is then skipped.
@@ -379,18 +314,7 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     const childBackdrop = bg && bgParsed!.a >= 0.999 && opacity >= 0.999 ? bg : backdrop
 
     // a chart figure → ONE image op, its PNG made later by settleChartOps (see the CH6 block above). Without `onChart` the figure falls through to the generic svg path.
-    if (onChart && el.hasAttribute(CHART_FIGURE)) {
-      const svg = [...el.children].find((c) => c.tagName.toLowerCase() === 'svg' && c.hasAttribute(CHART_SVG)) as SVGSVGElement | undefined
-      if (svg) {
-        const sb = box(svg)
-        if (sb.w > 0 && sb.h > 0) {
-          const op: Extract<Op, { type: 'image' }> = { type: 'image', ...sb, dataUrl: '', fit: 'contain', ...(opacity < 0.999 ? { transparency: Math.round((1 - opacity) * 100) } : {}) }
-          ops.push(op)
-          onChart({ op, svg, box: { w: sb.w, h: sb.h }, background: '#' + (childBackdrop || backdrop), fallback: () => serializeSvgWithComputedColors(svg, win, sb.w, sb.h) })
-          return
-        }
-      }
-    }
+    if (onChart?.(el, box, opacity, childBackdrop, ops)) return
 
     // 2) <img> → image (only real embedded data; DS asset URLs resolve at
     // render — captured as their src when it's a data URI)
@@ -565,7 +489,7 @@ ${DECK_ASSET_FALLBACK_CSS}</style>
 export async function extractOpsFromSlides(
   slidesHtml: string[] | null | undefined,
   tokenStyleBuilder: string | (() => string) | null | undefined,
-  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ((html: string) => string) | null } = {},
+  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ChartResolver | null } = {},
 ): Promise<SlideOps[]> {
   const tokenStyle = typeof tokenStyleBuilder === 'function' ? tokenStyleBuilder() : tokenStyleBuilder || ''
   const out: SlideOps[] = []
@@ -609,9 +533,9 @@ export async function extractOpsFromSlides(
       }
       await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)))
       const root = doc.querySelector('section') || doc.body
-      const pending: PendingChart[] = []
-      const ops = extractSlideOps(root, win, { fontMode, onChart: (c) => pending.push(c) })
-      await settleChartOps(pending, { fontCss: fontFaceCss(tokenStyle) })
+      const onChart = chartResolver?.session?.(win, tokenStyle)
+      const ops = extractSlideOps(root, win, { fontMode, onChart })
+      await onChart?.settle()
       out.push({ w: STAGE_W, h: STAGE_H, ops })
     } catch {
       out.push({ w: STAGE_W, h: STAGE_H, ops: [] })

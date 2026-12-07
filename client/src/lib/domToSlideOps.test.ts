@@ -2,7 +2,8 @@
 // exercised by client/e2e/deck-chart-export.spec.mjs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { extractSlideOps, fontFaceCss, rasterizeChartSvg, settleChartOps } from './domToSlideOps.ts'
+import { extractSlideOps } from './domToSlideOps.ts'
+import { fontFaceCss, makeChartCollector, rasterizeChartSvg, settleChartOps } from './chartRaster.ts'
 import type { PendingChart } from './domToSlideOps.ts'
 
 type Fake = { tagName: string; attrs: Record<string, string>; children: Fake[]; rect: { left: number; top: number; width: number; height: number } }
@@ -32,7 +33,7 @@ const slide = () => {
 
 test('a chart figure becomes ONE image op, settled to a PNG by the rasterizer', async () => {
   const pending: PendingChart[] = []
-  const ops = extractSlideOps(slide(), win, { onChart: (c) => pending.push(c) })
+  const ops = extractSlideOps(slide(), win, { onChart: makeChartCollector(pending, () => 'data:image/svg+xml;base64,FALL') })
   const imgs = ops.filter((o) => o.type === 'image')
   assert.equal(imgs.length, 1)
   assert.equal(pending.length, 1)
@@ -47,13 +48,13 @@ test('a legacy hand-drawn svg (no chart figure) takes the unchanged svg path and
   const root = el('section', { left: 0, top: 0, width: 1280, height: 720 }, {}, [svg])
   walk(root)
   const pending: PendingChart[] = []
-  extractSlideOps(root as unknown as Element, win, { onChart: (c) => pending.push(c) })
+  extractSlideOps(root as unknown as Element, win, { onChart: makeChartCollector(pending, () => 'data:image/svg+xml;base64,FALL') })
   assert.equal(pending.length, 0)
 })
 
 test('a chart that fails to rasterize keeps today\'s svg image instead of an empty op', async () => {
   const pending: PendingChart[] = []
-  const ops = extractSlideOps(slide(), win, { onChart: (c) => pending.push(c) })
+  const ops = extractSlideOps(slide(), win, { onChart: makeChartCollector(pending, () => 'data:image/svg+xml;base64,FALL') })
   pending[0]!.fallback = () => 'data:image/svg+xml;base64,FALL'
   await settleChartOps(pending, { fontCss: '', rasterize: async () => { throw new Error('tainted') } })
   assert.equal((ops.find((o) => o.type === 'image') as { dataUrl: string }).dataUrl, 'data:image/svg+xml;base64,FALL')
