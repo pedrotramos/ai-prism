@@ -17,6 +17,9 @@ export interface VerifyResult {
   ms: number
 }
 
+/** the verifier's request budget per Genie call (design A.4: at most 10) */
+export const MAX_GETS = 10
+
 const TABLE_KIND = (tableType: unknown): VerifiedTable['kind'] => (tableType === 'METRIC_VIEW' ? 'uc-metric-view' : tableType === 'VIEW' ? 'uc-view' : 'uc-table')
 
 export async function verifyAssets(
@@ -60,14 +63,17 @@ export async function verifyAssets(
       }
     }
 
+    // at most MAX_GETS requests per call, agents first (a routed agent is the headline source); the rest stay named, never linked
+    let budget = MAX_GETS
+    const take = <T,>(list: T[]): T[] => {
+      const got = list.slice(0, budget)
+      budget -= got.length
+      return got
+    }
+    const agentJobs = take(agents)
+    const tableJobs = take(tables)
     const jobs: Array<() => Promise<void>> = [
-      ...tables.map((t) => async () => {
-        const r = await get(`/api/2.1/unity-catalog/tables/${encodeURIComponent(t.fullName)}?include_browse=false`)
-        if (!r) out.failed++
-        else if (r.status === 200) Object.assign(t, { visible: true, kind: TABLE_KIND(r.body?.table_type) })
-        else if (r.status !== 403 && r.status !== 404) out.failed++
-      }),
-      ...agents.map((a) => async () => {
+      ...agentJobs.map((a) => async () => {
         const r = await get(`/api/2.0/genie/spaces/${encodeURIComponent(a.spaceId)}`)
         if (!r) out.failed++
         else if (r.status === 200) {
@@ -75,6 +81,12 @@ export async function verifyAssets(
           const title = typeof r.body?.title === 'string' ? sanitizeLabel(r.body.title, 120) : ''
           if (title) a.title = title
         } else if (r.status !== 403 && r.status !== 404) out.failed++
+      }),
+      ...tableJobs.map((t) => async () => {
+        const r = await get(`/api/2.1/unity-catalog/tables/${encodeURIComponent(t.fullName)}?include_browse=false`)
+        if (!r) out.failed++
+        else if (r.status === 200) Object.assign(t, { visible: true, kind: TABLE_KIND(r.body?.table_type) })
+        else if (r.status !== 403 && r.status !== 404) out.failed++
       }),
     ]
     let next = 0
