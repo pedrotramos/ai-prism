@@ -6,8 +6,6 @@ import { memoCompileECharts } from '../../../../shared/chart/compileECharts.ts'
 import type { CompileContext } from '../../../../shared/chart/compileECharts.ts'
 import { suggestHeight } from '../../../../shared/chart/support.ts'
 import { familyLoader, familyOf } from '../../../../shared/chart/families.ts'
-import { chartThemeFromApp } from '../../../../shared/chart/theme.ts'
-import type { ChartTheme } from '../../../../shared/chart/theme.ts'
 import type { ChartSpec } from '../../../../shared/chartSpec.ts'
 import { useI18n } from '../../lib/i18n.tsx'
 import { useChartStrings } from './chartStrings.ts'
@@ -15,44 +13,11 @@ import EChartSurface from './EChartSurface.tsx'
 import type { SurfaceHandle } from './EChartSurface.tsx'
 import KpiTile from './KpiTile.tsx'
 import { sizeRef } from './sizeRef.ts'
+import { useChartTheme, useMedia } from './chartHooks.ts'
 import ChartSkeleton from './ChartSkeleton.tsx'
 
 export interface ChartViewHandle {
   resetZoom: () => void
-}
-
-// Bumps when the theme changes (data-theme / class on <html>), so the tokens are read again.
-function useThemeVersion(): number {
-  const [v, setV] = useState(0)
-  useEffect(() => {
-    const mo = new MutationObserver(() => setV((x) => x + 1))
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] })
-    return () => mo.disconnect()
-  }, [])
-  return v
-}
-
-function useChartTheme(frame: RefObject<HTMLElement | null>): ChartTheme | null {
-  const version = useThemeVersion()
-  const [theme, setTheme] = useState<ChartTheme | null>(null)
-  useLayoutEffect(() => {
-    const el = frame.current ?? document.documentElement
-    const cs = getComputedStyle(el)
-    setTheme(chartThemeFromApp((n) => cs.getPropertyValue(n)))
-  }, [frame, version])
-  return theme
-}
-
-function useMedia(query: string): boolean {
-  const [on, setOn] = useState(() => typeof matchMedia === 'function' && matchMedia(query).matches)
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return
-    const m = matchMedia(query)
-    const h = () => setOn(m.matches)
-    m.addEventListener('change', h)
-    return () => m.removeEventListener('change', h)
-  }, [query])
-  return on
 }
 
 interface Props {
