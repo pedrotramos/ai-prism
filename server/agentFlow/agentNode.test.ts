@@ -37,7 +37,7 @@ test('tools come from buildToolDefs with the invoker token and email; an agent r
 test('a resolver of kind agent that buildToolDefs returned anyway is dropped from both the defs and the resolvers', async () => {
   const { deps, calls } = mk({ g: { kind: 'genie-one' }, ag: { kind: 'agent' } })
   await runAgentNode(cfg, 'p', ctx, deps, o())
-  const p = calls.loop[0] as { toolDefs: { function: { name: string } }[]; toolResolvers: Map<string, unknown> }
+  const p = calls.loop[0]! as { toolDefs: { function: { name: string } }[]; toolResolvers: Map<string, unknown> }
   assert.deepEqual(p.toolDefs.map((d) => d.function.name), ['g'])
   assert.deepEqual([...p.toolResolvers.keys()], ['g'])
 })
@@ -46,27 +46,27 @@ test('outward sends are withheld unless the sends were approved', async () => {
   const kinds = { g: { kind: 'genie-one' }, w: { kind: 'web-fetch' }, m: { kind: 'mcp-external' }, ro: { kind: 'mcp-external', readOnly: true } }
   const a = mk(kinds)
   await runAgentNode(cfg, 'p', ctx, a.deps, o({ sendsApproved: false }))
-  assert.deepEqual((a.calls.loop[0].toolDefs as { function: { name: string } }[]).map((d) => d.function.name), ['g', 'ro'])
+  assert.deepEqual((a.calls.loop[0]!.toolDefs as { function: { name: string } }[]).map((d) => d.function.name), ['g', 'ro'])
   const b = mk(kinds)
   await runAgentNode(cfg, 'p', ctx, b.deps, o({ sendsApproved: true }))
-  assert.deepEqual((b.calls.loop[0].toolDefs as { function: { name: string } }[]).map((d) => d.function.name), ['g', 'w', 'm', 'ro'])
+  assert.deepEqual((b.calls.loop[0]!.toolDefs as { function: { name: string } }[]).map((d) => d.function.name), ['g', 'w', 'm', 'ro'])
 })
 
 test('with nothing left, the loop runs with no tools (null), not an empty list', async () => {
   const { deps, calls } = mk({ w: { kind: 'web-fetch' } })
   await runAgentNode(cfg, 'p', ctx, deps, o())
-  assert.equal(calls.loop[0].toolDefs, null)
-  assert.equal(calls.loop[0].toolResolvers, null)
+  assert.equal(calls.loop[0]!.toolDefs, null)
+  assert.equal(calls.loop[0]!.toolResolvers, null)
 })
 
 test('the loop gets its own message list: instructions as system, the rendered prompt as user; a headless response that is never ended', async () => {
   const { deps, calls } = mk({ g: { kind: 'genie-one' } })
   const sig = new AbortController().signal
   await runAgentNode(cfg, 'Pergunta: 1', ctx, deps, o({ signal: sig }))
-  const p = calls.loop[0] as { apiMessages: { role: string; content: string }[]; res: { writableEnded: boolean }; signal: AbortSignal; req: { token: string; email: string }; sessionId: unknown }
+  const p = calls.loop[0]! as { apiMessages: { role: string; content: string }[]; res: { writableEnded: boolean }; signal: AbortSignal; req: { token: string; email: string }; sessionId: unknown }
   assert.deepEqual(p.apiMessages.map((m) => m.role), ['system', 'user'])
-  assert.match(p.apiMessages[0].content, /Seja breve\./)
-  assert.equal(p.apiMessages[1].content, 'Pergunta: 1')
+  assert.match(p.apiMessages[0]!.content, /Seja breve\./)
+  assert.equal(p.apiMessages[1]!.content, 'Pergunta: 1')
   assert.equal(p.res.writableEnded, false)
   assert.equal(p.signal, sig)
   assert.equal(p.req.token, 'obo-token')
@@ -78,7 +78,7 @@ test('the result is the answer without chip markers, plus the usage; tool result
   const r = await runAgentNode(cfg, 'p', ctx, deps, o())
   assert.equal(r.text, 'antes\n\nresposta')
   assert.deepEqual(r.usage, { prompt_tokens: 5, completion_tokens: 7 })
-  assert.match((calls.loop[0].apiMessages as { content: string }[])[0].content, /dados|data/i)
+  assert.match((calls.loop[0]!.apiMessages as { content: string }[])[0]!.content, /dados|data/i)
 })
 
 test('a loop error or a cancel is thrown, so the runner records the step as failed', async () => {

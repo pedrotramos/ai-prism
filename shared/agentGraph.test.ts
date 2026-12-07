@@ -49,7 +49,7 @@ test('exactly one trigger', () => {
 
 test('structure errors carry a stable code and the node id or path', () => {
   const dup = linear()
-  dup.nodes[1].id = 't'
+  dup.nodes[1]!.id = 't'
   assert.ok(codes(validateGraph(dup, { trigger: 'manual' })).includes('node_duplicate_id'))
 
   const dangling = linear()
@@ -68,7 +68,7 @@ test('structure errors carry a stable code and the node id or path', () => {
   assert.ok(codes(validateGraph(noOut, { trigger: 'manual' })).includes('output_missing'))
 
   const unk = linear()
-  unk.nodes[1].type = 'sql'
+  unk.nodes[1]!.type = 'sql'
   assert.ok(codes(validateGraph(unk, { trigger: 'manual' })).includes('node_type_unknown'))
 
   assert.deepEqual(codes(validateGraph('nope', { trigger: 'manual' })), ['graph_invalid'])
@@ -87,7 +87,7 @@ test('a graph over MAX_NODES is refused', () => {
 
 test('node config is validated per type', () => {
   const bad = linear()
-  bad.nodes[1].config = {}
+  bad.nodes[1]!.config = {}
   assert.ok(validateGraph(bad, { trigger: 'manual' }).errors.some((e) => e.code === 'config_invalid' && e.nodeId === 'l'))
   const art = g([{ id: 't', type: 'trigger_manual' }, { id: 'a', type: 'output_artifact', config: { kind: 'video', title: 'x', template: 'y' } }], [{ source: 't', target: 'a' }])
   assert.ok(validateGraph(art, { trigger: 'manual' }).errors.some((e) => e.code === 'config_invalid' && e.nodeId === 'a'))

@@ -19,7 +19,7 @@ function scripted(rounds: Chunk[][], seen: { tools: unknown[] } = { tools: [] })
     seen,
     streamChat: async function* (_token: string, _model: string, _msgs: unknown[], opts: { tools?: unknown }) {
       seen.tools.push(opts.tools ?? null)
-      for (const c of rounds[Math.min(i, rounds.length - 1)]) yield c
+      for (const c of rounds[Math.min(i, rounds.length - 1)]!) yield c
       i++
     },
   }
@@ -67,7 +67,7 @@ test('a tool round then a final round: marker in the display answer, plain conte
   assert.equal(out.answer, '\n\n{{toolcall:c1}}\n\nfeito')
   assert.deepEqual(out.toolCallIds, ['c1'])
   assert.equal(out.toolTrace.length, 1)
-  assert.equal(out.toolTrace[0].result, '42')
+  assert.equal(out.toolTrace[0]!.result, '42')
   assert.deepEqual(out.usage, { prompt_tokens: 3, completion_tokens: 2 })
   assert.equal(out.stoppedEarly, null)
   assert.equal(out.error, null)
@@ -101,8 +101,8 @@ test('a tool that throws becomes an error result the model sees; the loop contin
   const { streamChat } = scripted([[{ toolCalls: [call('c1', 'echo', {})] }], [{ delta: 'ok' }]])
   const { p } = params()
   const out = await runModelToolLoop(p, { streamChat, invokeTool: async () => { throw new Error('boom') } })
-  assert.equal(out.toolTrace[0].status, 'error')
-  assert.equal(out.toolTrace[0].result, 'ERROR: boom')
+  assert.equal(out.toolTrace[0]!.status, 'error')
+  assert.equal(out.toolTrace[0]!.result, 'ERROR: boom')
   assert.equal(out.error, null)
 })
 
@@ -110,7 +110,7 @@ test('an unknown tool name is an error result, not a crash', async () => {
   const { streamChat } = scripted([[{ toolCalls: [call('c1', 'nope', {})] }], [{ delta: 'ok' }]])
   const { p } = params()
   const out = await runModelToolLoop(p, { streamChat, invokeTool: async () => ({ resultText: '' }) })
-  assert.match(out.toolTrace[0].result, /ERROR/)
+  assert.match(out.toolTrace[0]!.result, /ERROR/)
 })
 
 test('a model failure ends the loop with `error` set and an error event', async () => {
