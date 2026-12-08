@@ -623,7 +623,7 @@ const CHART_SKILL =
   'umas 3 anotações, e linha de referência só para meta ou média reais ("mean"/"median" o app calcula).\n' +
   '- Escolha da forma: comparar categorias = "bar" (horizontal com rótulos longos, ordenada por valor, a menos que tenham ordem natural); tendência = ' +
   '"line" ("area" para acumulado); composição de poucas partes = "pie"/"donut" (até ~5 fatias; senão "bar" ordenada ou "treemap"); composição ao ' +
-  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram", ' +
+  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram" (um candidato descrito como "faixas … distribuição de uma medida" já vem agrupado: use "histogram" com o ref dele, não "bar"), ' +
   'comparar distribuições = "box"; matriz = "heatmap"; ponte entre dois totais = "waterfall"; etapas = "funnel"; antes/depois em muitas ' +
   'categorias = "slope"; diferença entre dois valores por categoria = "dumbbell"; fluxo = "sankey"; um número que importa = "kpi"; realizado vs ' +
   'meta = "bullet"; duas unidades = "combo" com y2; valor por estado/país onde o lugar é a pergunta = "choropleth" (regiões como no dado, nunca ' +

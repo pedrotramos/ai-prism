@@ -397,84 +397,100 @@
   "prompt": "I attached campaigns.csv (columns: ad_spend, signups). Is there a relationship between ad spend and signups?",
   "rows": [
    {
-    "ad_spend": 10,
-    "signups": -15
+    "ad_spend": 58.7,
+    "signups": 21.6
    },
    {
-    "ad_spend": 15,
-    "signups": -18
+    "ad_spend": 60.2,
+    "signups": 38.2
    },
    {
-    "ad_spend": 20,
-    "signups": 20
+    "ad_spend": 64.9,
+    "signups": 45.4
    },
    {
-    "ad_spend": 25,
-    "signups": 11
+    "ad_spend": 65.3,
+    "signups": 48.2
    },
    {
-    "ad_spend": 30,
-    "signups": 11
+    "ad_spend": 78.5,
+    "signups": 64.2
    },
    {
-    "ad_spend": 35,
-    "signups": 40
+    "ad_spend": 42.0,
+    "signups": 28.5
    },
    {
-    "ad_spend": 40,
-    "signups": 45
+    "ad_spend": 18.2,
+    "signups": 21.3
    },
    {
-    "ad_spend": 45,
-    "signups": 38
+    "ad_spend": 12.7,
+    "signups": -7.0
    },
    {
-    "ad_spend": 50,
-    "signups": 43
+    "ad_spend": 118.0,
+    "signups": 111.5
    },
    {
-    "ad_spend": 55,
-    "signups": 49
+    "ad_spend": 76.9,
+    "signups": 57.7
    },
    {
-    "ad_spend": 60,
-    "signups": 67
+    "ad_spend": 25.6,
+    "signups": 35.1
    },
    {
-    "ad_spend": 65,
-    "signups": 59
+    "ad_spend": 14.7,
+    "signups": 13.1
    },
    {
-    "ad_spend": 70,
-    "signups": 62
+    "ad_spend": 29.3,
+    "signups": 23.6
    },
    {
-    "ad_spend": 75,
-    "signups": 67
+    "ad_spend": 60.0,
+    "signups": 51.0
    },
    {
-    "ad_spend": 80,
-    "signups": 45
+    "ad_spend": 57.3,
+    "signups": 53.8
    },
    {
-    "ad_spend": 85,
-    "signups": 83
+    "ad_spend": 79.7,
+    "signups": 51.6
    },
    {
-    "ad_spend": 90,
-    "signups": 83
+    "ad_spend": 64.0,
+    "signups": 44.3
    },
    {
-    "ad_spend": 95,
-    "signups": 82
+    "ad_spend": 39.2,
+    "signups": 20.0
    },
    {
-    "ad_spend": 100,
-    "signups": 56
+    "ad_spend": 119.7,
+    "signups": 118.7
    },
    {
-    "ad_spend": 105,
-    "signups": 76
+    "ad_spend": 87.3,
+    "signups": 69.2
+   },
+   {
+    "ad_spend": 43.3,
+    "signups": 35.9
+   },
+   {
+    "ad_spend": 15.9,
+    "signups": 22.6
+   },
+   {
+    "ad_spend": 93.8,
+    "signups": 56.2
+   },
+   {
+    "ad_spend": 51.3,
+    "signups": 54.7
    }
   ],
   "acceptable": [

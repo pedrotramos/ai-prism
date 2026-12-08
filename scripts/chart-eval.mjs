@@ -138,7 +138,8 @@ function userText(c) {
 async function candidatesOf(c) {
   if (!c.rows) return []
   const { chartCandidatesFromRows } = await import('../server/analysis.ts')
-  return chartCandidatesFromRows(`${c.id}.csv`, c.rows)
+  // production renumbers every candidate of a turn into one candidate_N namespace (server/analysis.ts analyzeWorkbook); the prompt teaches candidate_1
+  return chartCandidatesFromRows(`${c.id}.csv`, c.rows).map((k, i) => ({ ...k, id: `candidate_${i + 1}` }))
 }
 
 async function buildTurn(c) {
