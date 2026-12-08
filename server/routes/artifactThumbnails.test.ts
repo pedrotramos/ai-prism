@@ -217,13 +217,14 @@ test('share: a listed version is 200 with private, no-cache and an ETag, plus ev
 
 test('share: revalidation re-checks access (304 only while the share is readable); a revoked share is 404 on the next request', async () => {
   let open = true
-  await withApp({ openShare: async () => (open ? { shareId: '9', kind: 'deck', artifactId: '7', access: 'versions' } : null) }, async (url, n) => {
+  let opened = 0
+  await withApp({ openShare: async () => (opened++, open ? { shareId: '9', kind: 'deck', artifactId: '7', access: 'versions' } : null) }, async (url) => {
     const first = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=3`)
     const etag = first.headers.get('etag') as string
     await first.text()
     const again = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=3`, { headers: { 'if-none-match': etag } })
     assert.equal(again.status, 304)
-    assert.equal(n.shareOpen, 2, 'the share was checked again')
+    assert.equal(opened, 2, 'the share was checked again')
     open = false
     const revoked = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=3`, { headers: { 'if-none-match': etag } })
     assert.equal(revoked.status, 404)

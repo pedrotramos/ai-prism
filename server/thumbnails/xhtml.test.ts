@@ -18,7 +18,8 @@ const wellFormed = (xml: string) => {
     },
     { xmlMode: true, recognizeCDATA: true }
   )
-  p.write(xml)
+  // htmlparser2 reports a self-closed tag as implied: write it as an open and a close tag first
+  p.write(xml.replace(/<([\w:-]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)\/>/g, '<$1$2></$1>'))
   p.end()
   if (stack.length) errors.push(`unclosed ${stack.join(',')}`)
   const outsideCdata = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')

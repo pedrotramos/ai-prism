@@ -24,7 +24,7 @@ test('each readable head gets the owner URL with its revision and the template k
   const c = client({ 'deck:1': 4, 'document:2': 9 })
   const items = [item('deck', '1'), item('document', '2'), item('image', '3')]
   await attachThumbnailUrls(c as never, 'a@example.com', items as never, { templateKey: 'k1', flag: undefined })
-  assert.deepEqual(items.map((i) => (i as { thumbnailUrl?: unknown }).thumbnailUrl), ['/api/artifacts/deck/1/thumbnail?r=4&t=k1', '/api/artifacts/document/2/thumbnail?r=9', null])
+  assert.deepEqual(items.map((i) => (i as { thumbnailUrl?: unknown }).thumbnailUrl), ['/api/artifacts/deck/1/thumbnail?r=4&t=k1', '/api/artifacts/document/2/thumbnail?r=9&t=k1', null])
 })
 
 test('one revision query per kind present, never one per item', async () => {

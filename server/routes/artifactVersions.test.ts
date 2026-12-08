@@ -99,7 +99,7 @@ test('GET versions: the page as is (newest first, nextCursor), the cursor goes d
   await withApp({}, async (url, calls) => {
     const r = await fetch(`${url}/api/artifacts/document/7/versions?cursor=8`)
     assert.equal(r.status, 200)
-    assert.deepEqual(await r.json(), { items: [META], draft: false, phase: 'idle', nextCursor: null })
+    assert.deepEqual(await r.json(), { items: [{ ...META, thumbnailUrl: '/api/artifacts/document/7/thumbnail?v=2&t=0' }], draft: false, phase: 'idle', nextCursor: null })
     assert.deepEqual(calls.list[0], ['a@example.com', 'tok', 'document', '7', { cursor: '8' }])
     const bad = await fetch(`${url}/api/artifacts/document/7/versions?cursor=abc`)
     assert.equal(bad.status, 400)
@@ -464,3 +464,21 @@ for (const [name, path, key] of [['save version', 'versions', 'seal'], ['restore
     assert.equal(new Set(Object.values(msgs)).size, 3)
   })
 }
+
+test('version metadata carries thumbnailUrl (the sealed version, immutable); ARTIFACT_THUMBNAILS=off makes it null', async () => {
+  await withApp({}, async (url) => {
+    const list = await (await fetch(`${url}/api/artifacts/deck/7/versions`)).json()
+    assert.equal(list.items[0].thumbnailUrl, '/api/artifacts/deck/7/thumbnail?v=2&t=0')
+    const one = await (await fetch(`${url}/api/artifacts/deck/7/versions/1`)).json()
+    assert.equal(one.thumbnailUrl, '/api/artifacts/deck/7/thumbnail?v=1&t=0')
+  })
+  process.env.ARTIFACT_THUMBNAILS = 'off'
+  try {
+    await withApp({}, async (url) => {
+      assert.equal((await (await fetch(`${url}/api/artifacts/deck/7/versions`)).json()).items[0].thumbnailUrl, null)
+      assert.equal((await (await fetch(`${url}/api/artifacts/deck/7/versions/1`)).json()).thumbnailUrl, null)
+    })
+  } finally {
+    delete process.env.ARTIFACT_THUMBNAILS
+  }
+})

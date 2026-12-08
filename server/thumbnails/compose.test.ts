@@ -47,15 +47,18 @@ test('deck: no slide, or an empty one, is nothing to draw (null, the route answe
 })
 
 test('deck: over the cap the data-URL images become neutral boxes; still over, null', () => {
+  // the slide itself is capped at 60,000 characters by the sanitizer, so the bytes come from what the server resolves: a DS asset is a data URL of any size
   const big = `data:image/png;base64,${'A'.repeat(MAX_THUMB_BYTES)}`
-  const withImg = `<section><p>keep this text</p><img src="${big}" alt="x"></section>`
-  const svg = composeThumbnail({ kind: 'deck', title: 'T', slide: withImg }, null) as string
+  const tpl = { ...TPL, iconAssets: [{ id: 'huge', dataUrl: big }] }
+  const slide = '<section><p>keep this text</p><img data-ds-asset-id="huge" width="200" height="100" alt="x"></section>'
+  const svg = composeThumbnail({ kind: 'deck', title: 'T', slide }, tpl) as string
   assert.ok(svg, 'the images are replaced, the slide fits')
   assert.ok(Buffer.byteLength(svg) <= MAX_THUMB_BYTES)
   assert.match(svg, /keep this text/)
   assert.equal(svg.includes('AAAAAAAA'), false)
-  const huge = `<section>${'<p>texto</p>'.repeat(Math.ceil(MAX_THUMB_BYTES / 10))}</section>`
-  assert.equal(composeThumbnail({ kind: 'deck', title: 'T', slide: huge }, null), null)
+  // tokens alone over the cap: nothing can be dropped to fit, so there is no thumbnail
+  const tokens = { ...TPL, palette: [{ varName: '--x', value: 'a'.repeat(MAX_THUMB_BYTES + 10) }] }
+  assert.equal(composeThumbnail({ kind: 'deck', title: 'T', slide: SLIDE }, tokens), null)
 })
 
 test('spreadsheet: plain SVG (no foreignObject), the first table 8 rows by 6 columns, header in the theme color, text escaped', () => {

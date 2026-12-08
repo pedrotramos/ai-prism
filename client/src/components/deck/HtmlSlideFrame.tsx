@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildDeckAssetMap, resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from '../../lib/deckAssets.ts'
 import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
+import { buildDeckTokenStyle } from '../../../../shared/deckTokenStyle.ts'
+import type { FrameTemplate } from '../../../../shared/deckTokenStyle.ts'
+
+// The token CSS moved to shared/deckTokenStyle.ts (the server composes artifact thumbnails with it); re-exported so the studio and the editor keep their import.
+export { buildDeckTokenStyle }
+export type { FrameTemplate }
 
 // Pure-HTML deck engine (feat/deck-html-engine): render ONE model-authored
 // <section> slide as a scaled, sandboxed 1280×720 iframe with the design
@@ -20,21 +26,6 @@ let frameSeq = 0
 const STAGE_W = 1280
 const STAGE_H = 720
 
-// The slice of a persisted DS template this frame reads.
-export interface FrameTemplate {
-  fontAssets?: Array<{ family?: string; dataUrl?: string; weight?: string | number; style?: string }> | null
-  palette?: Array<{ varName?: string; value?: unknown }> | null
-  primaryColor?: string | null
-  secondaryColor?: string | null
-  accentColor?: string | null
-  backgroundColor?: string | null
-  headingFont?: string | null
-  bodyFont?: string | null
-  iconAssets?: Array<{ id?: string | number; dataUrl?: unknown }> | null
-  logoDataUrl?: string | null
-  logoLightDataUrl?: string | null
-}
-
 interface HtmlSlideFrameProps {
   html?: string | null
   template?: FrameTemplate | null
@@ -42,54 +33,6 @@ interface HtmlSlideFrameProps {
   className?: string
   background?: string
   decorative?: boolean
-}
-
-// Rebuilds the DS token CSS from the template's persisted palette + fontAssets.
-// Mirrors DeckTemplateInspector.buildTokenStyle; kept local so the deck path
-// doesn't import from a settings screen. Any DS drives this — no hardcoding.
-export function buildDeckTokenStyle(template?: FrameTemplate | null) {
-  if (!template) return ''
-  const parts: string[] = []
-  const fonts = template.fontAssets || []
-  for (const f of fonts) {
-    if (!f?.family || !f?.dataUrl) continue
-    parts.push(
-      `@font-face{font-family:'${f.family.replace(/'/g, '')}';` +
-        `font-weight:${f.weight || 400};font-style:${f.style || 'normal'};` +
-        `font-display:swap;src:url(${f.dataUrl});}`,
-    )
-  }
-  const vars: string[] = []
-  for (const t of template.palette || []) {
-    if (t?.varName && typeof t.value === 'string') vars.push(`${t.varName}:${t.value};`)
-  }
-  // raw brand color fields also become the generic tokens the generation
-  // contract promised the model (--primary/--accent/--background/--secondary)
-  const map = {
-    '--primary': template.primaryColor,
-    '--secondary': template.secondaryColor,
-    '--accent': template.accentColor,
-    '--background': template.backgroundColor,
-  }
-  for (const [k, v] of Object.entries(map)) if (v) vars.push(`${k}:${v};`)
-  const families = [...new Set(fonts.map((f) => f.family).filter(Boolean) as string[])]
-  const heading = template.headingFont || families[0]
-  if (heading) {
-    const h = heading.replace(/'/g, '')
-    vars.push(`--font-sans:'${h}',system-ui,-apple-system,sans-serif;`)
-    vars.push(`--font-heading:'${h}',system-ui,-apple-system,sans-serif;`)
-  }
-  const body = template.bodyFont || heading
-  if (body) vars.push(`--font-body:'${body.replace(/'/g, '')}',system-ui,-apple-system,sans-serif;`)
-  const mono = families.find((f) => /mono/i.test(f))
-  if (mono) vars.push(`--font-mono:'${mono.replace(/'/g, '')}',ui-monospace,'SF Mono',Menlo,monospace;`)
-  /* data:start DS shadow ramp */
-  vars.push('--shadow-sm:0 1px 2px rgba(27,49,57,.06),0 1px 3px rgba(27,49,57,.08);')
-  vars.push('--shadow-md:0 2px 6px rgba(27,49,57,.08),0 8px 20px rgba(27,49,57,.08);')
-  vars.push('--shadow-lg:0 8px 24px rgba(27,49,57,.10),0 24px 48px rgba(27,49,57,.10);')
-  /* data:end */
-  if (vars.length) parts.push(`:root{${vars.join('')}}`)
-  return parts.join('')
 }
 
 // Wrap a single <section> into a full sandbox document at fixed stage size, with
