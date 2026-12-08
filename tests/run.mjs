@@ -12,11 +12,14 @@
 //     --expect server/isolation.test.js=19     # CI: no skips, isolation 19/19 (+ rls 16)
 //                                            # (an '[infra-skip:' skip reason is a ::warning::, not an error)
 //   node tests/run.mjs --list                  # print the discovered files
+//   node tests/run.mjs --shard 2/4 ...         # CI: run only shard 2 of 4 (deterministic partition,
+//                                              # see partitionFiles); --expect entries for files that
+//                                              # live in another shard are not checked here
 //
 // Files run one at a time (--test-concurrency=1): the isolation and route
 // suites both create the schema on a fresh database, and two concurrent
 // CREATE TABLE IF NOT EXISTS can race on pg_type.
-import { readdirSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { requirePgPort } from './helpers/requirePgPort.mjs'
 import { tmpdir } from 'node:os'
@@ -47,6 +50,36 @@ export function discoverTestFiles(root, dirs = TEST_DIRS) {
   }
   for (const d of dirs) walk(d)
   return out.sort()
+}
+
+/**
+ * Deterministic partition of the sorted file list into `count` shards, balanced by
+ * file size (a cheap proxy for test count/duration): largest-first greedy into the
+ * lightest shard, ties broken by index, so the same checkout always yields the same
+ * partition on every CI shard. Returns the files of shard `index` (1-based), sorted.
+ * Every file lands in exactly one shard.
+ */
+export function partitionFiles(files, index, count, root) {
+  if (!Number.isInteger(count) || count < 1 || !Number.isInteger(index) || index < 1 || index > count) {
+    throw new Error(`--shard needs <i>/<n> with 1 <= i <= n, got ${index}/${count}`)
+  }
+  const sized = files.map((f) => {
+    let size = 0
+    try {
+      size = statSync(path.join(root, f)).size
+    } catch {}
+    return { f, size }
+  })
+  sized.sort((a, b) => b.size - a.size || (a.f < b.f ? -1 : 1))
+  const load = Array(count).fill(0)
+  const buckets = Array.from({ length: count }, () => [])
+  for (const { f, size } of sized) {
+    let k = 0
+    for (let i = 1; i < count; i++) if (load[i] < load[k]) k = i
+    buckets[k].push(f)
+    load[k] += size + 1
+  }
+  return buckets[index - 1].sort()
 }
 
 /**
@@ -105,11 +138,16 @@ export function evaluateRun(summary, { exitCode, failOnSkip = false, expect = {}
 }
 
 function parseArgs(argv) {
-  const out = { failOnSkip: false, expect: {}, list: false }
+  const out = { failOnSkip: false, expect: {}, list: false, shard: null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--fail-on-skip') out.failOnSkip = true
     else if (a === '--list') out.list = true
+    else if (a === '--shard') {
+      const m = /^(\d+)\/(\d+)$/.exec(String(argv[++i] || ''))
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > Number(m[2])) throw new Error(`--shard needs <i>/<n> with 1 <= i <= n, got "${argv[i]}"`)
+      out.shard = { index: Number(m[1]), count: Number(m[2]) }
+    }
     else if (a === '--expect') {
       const [file, n] = String(argv[++i] || '').split('=')
       if (!file || !/^\d+$/.test(n || '')) throw new Error(`--expect needs <file>=<count>, got "${argv[i]}"`)
@@ -142,7 +180,8 @@ function main() {
       return 2
     }
   }
-  const files = discoverTestFiles(root)
+  const allFiles = discoverTestFiles(root)
+  const files = args.shard ? partitionFiles(allFiles, args.shard.index, args.shard.count, root) : allFiles
   if (args.list) {
     process.stdout.write(files.join('\n') + '\n')
     return 0
@@ -151,12 +190,15 @@ function main() {
     process.stderr.write('::error::no *.test.js / *.test.mjs files found\n')
     return 1
   }
-  for (const [file] of Object.entries(args.expect)) {
-    if (!files.includes(file)) {
+  for (const file of Object.keys(args.expect)) {
+    if (!allFiles.includes(file)) {
       process.stderr.write(`::error::--expect names ${file}, which was not discovered\n`)
       return 1
     }
+    // sharded: the expectation is enforced by the shard that runs the file
+    if (args.shard && !files.includes(file)) delete args.expect[file]
   }
+  if (args.shard) process.stdout.write(`Shard ${args.shard.index}/${args.shard.count}: ${files.length} of ${allFiles.length} files\n`)
   process.stdout.write(`Running ${files.length} test file(s):\n${files.map((f) => `  ${f}`).join('\n')}\n\n`)
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-tests-'))
   const eventsFile = path.join(dir, 'events.jsonl')
