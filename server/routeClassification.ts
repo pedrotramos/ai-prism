@@ -82,6 +82,7 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'DELETE /api/artifacts/:kind/:id': { rank: 4, how: 'owner', below: 'not_owner', note: 'only the creator of the artifact’s chat deletes it (D83; the restrictive 0026 gate repeats it)' },
   // the versions API (versioning-v3): reads are rank 1 (a live view recipient reads every version); save version and restore write the head, so rank 2 like a studio save
   'GET /api/artifacts/:kind/:id/state': { rank: 1, how: 'artifact', note: 'the phase only while the lease is live; a stranger gets the same 404 as a missing artifact, never a busy' },
+  'GET /api/artifacts/:kind/:id/thumbnail': { rank: 1, how: 'artifact', note: 'charts-c7: a 640x360 SVG of the head (?r=) or of a sealed version (?v=); the access query runs before the in-process cache; no admin path; missing and not yours are the same 404' },
   'GET /api/artifacts/:kind/:id/versions': { rank: 1, how: 'artifact', note: 'metadata only, never content' },
   'GET /api/artifacts/:kind/:id/versions/:n': { rank: 1, how: 'artifact', note: '404 version_not_found for missing, open, another artifact’s or unreadable' },
   'GET /api/artifacts/:kind/:id/versions/:n/export': { rank: 1, how: 'artifact', note: 'xlsx / docx / md of THAT version' },
@@ -101,6 +102,7 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'PATCH /api/shares/:token/recipients/:kind/:principal': { rank: 3, how: 'share', note: 'live only' },
   'DELETE /api/shares/:token/recipients/:kind/:principal': { rank: 3, how: 'share', note: 'a manager, the owner, or the recipient herself (leave)' },
   'POST /api/shares/:token/fork': { rank: 1, how: 'share', note: 'both modes; a live fork builds the snapshot under the forker’s own RLS (buildSnapshot); a `versions` share needs versionNo and copies that one version (v1 `fork`)' },
+  'GET /api/shares/:token/thumbnail': { rank: 1, how: 'share', note: 'charts-c7: a listed version of a `versions` share (?v=), or the head of a live artifact share; private, no-cache + ETag so a revoked share is a 404 on revalidation; every failure is the one 404' },
   'GET /api/shares/:token/versions': { rank: 1, how: 'share', note: 'a `versions` share: the listed versions, metadata only; every other shape and every failure is the one 404' },
   'GET /api/shares/:token/versions/:n': { rank: 1, how: 'share', note: 'a `versions` share: ONE listed version with its content; an unlisted number, the head’s, and every failure to read are the one 404' },
   'GET /api/shares/:token/versions/:n/export': { rank: 1, how: 'share', note: 'xlsx / docx / md of a listed spreadsheet or document version' },
