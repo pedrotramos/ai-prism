@@ -509,10 +509,9 @@ test('SQL cru como o papel do app: 0 linhas alheias em toda tabela por usuário;
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [B])
       const asB = await app.query(`SELECT count(*)::int AS n FROM ${t} WHERE ${where}`, [A])
       await app.query('COMMIT')
-      // the one table an admin may READ across users is the usage ledger (0010,
-      // aipa_admin_read: aggregates for the admin cost tile); every other
-      // per-user table stays closed to the admin flag
-      assert.equal(asB.rows[0].n, t === 'usage_ledger' ? total : 0, `${t}: como a outra usuária (admin inclusive), ${t === 'usage_ledger' ? 'o admin só LÊ o razão' : '0 linhas'}`)
+      // 0046 (O1): the admin flag alone reads no foreign row of ANY per-user table, the usage
+      // ledger included; the admin aggregates go through the aip_admin_* definer functions
+      assert.equal(asB.rows[0].n, 0, `${t}: como a outra usuária (admin inclusive), 0 linhas`)
       // the same identity without the flag sees none of A's rows, ledger included
       await app.query('BEGIN')
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [B])
@@ -720,4 +719,30 @@ test("agents: B never reaches A's private agent, versions, members, runs, reques
   }
   // at rest it is ciphertext: the raw bytes hold no plaintext
   assert.equal((await q(`SELECT position(convert_to($1, 'UTF8') IN enc_access) AS p FROM user_oauth_tokens WHERE user_email = $2`, [secret, A]))[0].p, 0)
+})
+
+test("O1 (0046): an admin flag with user A's identity reads no admin_audit row directly and only A's ledger rows", { skip }, async () => {
+  const ACTION = `iso.o1.${stamp}`
+  await q(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ('iso', $1, 'x')`, [ACTION])
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [A])
+    assert.equal((await app.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = $1`, [ACTION])).rows[0].n, 0, 'no raw admin_audit row, flag on')
+    const ledger = (await app.query(`SELECT DISTINCT user_email FROM usage_ledger`)).rows.map((r) => r.user_email)
+    assert.deepEqual(ledger, [A], 'only the identity\'s own ledger rows')
+    // the audited path still works: the definer function lists the row for an admin, and only for one
+    const listed = (await app.query(`SELECT action FROM aip_admin_list_audit(200, NULL, $1, NULL)`, [`iso.o1.${stamp}`])).rows
+    assert.deepEqual(listed.map((r) => r.action), [ACTION])
+    await app.query('ROLLBACK')
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [A])
+    assert.equal((await app.query(`SELECT count(*)::int AS n FROM aip_admin_list_audit(200, NULL, $1, NULL)`, [ACTION])).rows[0].n, 0, 'no flag, no rows from the function')
+    await app.query('ROLLBACK')
+  } finally {
+    await app.end().catch(() => {})
+    await q(`DELETE FROM admin_audit WHERE action = $1`, [ACTION]).catch(() => {})
+  }
 })

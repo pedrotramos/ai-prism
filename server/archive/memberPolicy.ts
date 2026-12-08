@@ -21,8 +21,15 @@ export function extOf(path: string): string {
   return i > 0 || (i === 0 && base.length > 1) ? base.slice(i + 1).toLowerCase() : ''
 }
 
+/**
+ * Characters a member name may never carry (ADR-31.3: they refuse the whole archive): C0 controls and DEL, C1 controls
+ * (U+0080-009F, NEL included), the line and paragraph separators U+2028/2029, and the bidi embedding/override/isolate controls
+ * (U+202A-202E, U+2066-2069) that spoof a name in the UI, and the invisible format characters soft hyphen U+00AD,
+ * U+200B-200F (zero-width space/joiners, LRM, RLM) and U+FEFF (BOM). A ZWJ emoji sequence is therefore refused too; a plain emoji is fine. Ordinary non-ASCII text (accents, CJK, emoji, NBSP) is fine.
+ */
 // biome-ignore lint: control characters are the point
-const CONTROL = /[\u0000-\u001f\u007f]/
+export const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/
+const CONTROL = UNSAFE_NAME_CHARS
 
 /** NFC, `\` -> `/`, no `./` segments, no empty segments. null when it holds a control character. */
 export function normalizePath(name: string): string | null {
