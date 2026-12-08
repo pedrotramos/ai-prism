@@ -53,6 +53,18 @@ test('list and resolve answer nothing while the Studio switch is off', async () 
   assert.equal(await s.source.resolve(ctxOf(OWNER), s.key), null)
 })
 
+test('agents_catalog_enabled=false disables listing and resolution', async () => {
+  const s = await setup({ settings: { catalog: false } })
+  assert.deepEqual(await s.source.list(ctxOf(OWNER)), [])
+  assert.equal(await s.source.resolve(ctxOf(OWNER), s.key), null)
+})
+
+test('agents_catalog_enabled=false prevents direct invocation', async () => {
+  const s = await setup({ settings: { catalog: false } })
+  await s.source.invoke(ctxOf(OWNER), s.key, { message: 'run' }, callOpts())
+  assert.equal(s.seen.length, 0)
+})
+
 test('resolve is the access check: null for a stranger, a missing id and an unpublished agent', async () => {
   const s = await setup()
   assert.equal((await s.source.resolve(ctxOf(USER), s.key))?.key, s.key)

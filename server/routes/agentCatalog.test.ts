@@ -86,3 +86,14 @@ test('the org policy: agents:false answers an empty catalog without asking a sou
   assert.deepEqual((await studioOff.get(OWNER, '/api/agent-catalog')).json.agents, [])
   await studioOff.close()
 })
+
+test('agents_catalog_enabled=false disables the agent catalog route', async () => {
+  const h = await start({ settings: { catalog: false } })
+  try {
+    const response = await h.get(OWNER, '/api/agent-catalog')
+    assert.equal(response.status, 404)
+    assert.deepEqual(response.json, { error: 'agents_disabled', code: 'agents_disabled' })
+  } finally {
+    await h.close()
+  }
+})
