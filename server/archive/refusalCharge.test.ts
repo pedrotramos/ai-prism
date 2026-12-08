@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { craftZip, benignZip } from '../../tests/helpers/zipcraft.mjs'
 import { ARCHIVE_LIMITS, MiB } from './limits.ts'
 import { ArchiveError, extractZip } from './zipGuard.ts'
-import { runExtraction } from './pool.ts'
+import { createPool, runExtraction } from './pool.ts'
 import { createArchiveQuota } from '../middleware/rateLimit.ts'
 import { refusalCharge } from '../turn.ts'
 
@@ -87,5 +87,41 @@ describe('refusalCharge', () => {
     if (bad.ok) bad.finish(refusalCharge(enc, 120), { refused: true })
     assert.equal(honest.begin('v').ok, true, 'the next valid attempt is allowed')
     assert.ok((await benignZip({ 'a.md': 'x' })).length > 0)
+  })
+})
+
+describe('every refusal raised after inflation began carries the scan total', () => {
+  const data = Buffer.alloc(700 * 1024, 0x78)
+  const fx = (n: string) => new URL(`./__fixtures__/${n}`, import.meta.url)
+  const rows: Array<[string, () => Promise<unknown>, ArchiveError['code']]> = [
+    ['zip_empty: nothing readable after the whole archive was inflated', () => extractZip(craftZip([{ name: 'payload.pdf', data }]), opts), 'zip_empty'],
+    ['zip_invalid: the real size differs from the header', () => extractZip(craftZip([{ name: 'a.txt', data, forgedUncompressedSize: data.length + 1 }]), opts), 'zip_invalid'],
+    ['zip_bomb: ratio over the cap', () => extractZip(craftZip([{ name: 'b.txt', data: Buffer.alloc(15 * MiB, 0x78) }]), opts), 'zip_bomb'],
+    ['zip_invalid: the text extractor throws on an inflated member', () => extractZip(craftZip([{ name: 'a.txt', data }]), { ...opts, extract: async () => { throw new Error('boom') } }), 'zip_invalid'],
+    ['a guard refusal raised while reading an inflated member (the OOXML guard)', () => extractZip(craftZip([{ name: 'a.txt', data }]), { ...opts, extract: async () => { throw new ArchiveError('zip_bomb', 'nested') } }), 'zip_bomb'],
+  ]
+  for (const [label, run, expected] of rows) {
+    test(label, async () => {
+      const e = await refusalOf(run)
+      assert.equal(e.code, expected)
+      assert.ok(e.inflatedBytes >= data.length, `inflatedBytes=${e.inflatedBytes}`)
+    })
+  }
+  test('zip_empty through the real worker and the in-process path', async () => {
+    const job = { buf: craftZip([{ name: 'payload.pdf', data }]), maxMembers: 50, textChars: 200_000, email: 'u@test.invalid' }
+    assert.equal((await refusalOf(() => runExtraction(job))).inflatedBytes, data.length)
+    process.env.ARCHIVE_IN_PROCESS = '1'
+    try {
+      assert.equal((await refusalOf(() => runExtraction(job))).inflatedBytes, data.length)
+    } finally {
+      delete process.env.ARCHIVE_IN_PROCESS
+    }
+  })
+  test('a worker reply with a missing, negative or non-numeric count is unknown work: the per-archive cap', async () => {
+    for (const junk of [undefined, -5, 'many', null, Number.NaN]) {
+      const pool = createPool({ workerUrl: fx('nocount-worker.mjs'), workers: 1, queue: 1, timeoutMs: 5000 })
+      const e = await refusalOf(() => pool.run({ buf: Buffer.from('x'), maxMembers: 1, textChars: 1, email: 'u@test.invalid', ...(junk === undefined ? {} : { junk }) } as never))
+      assert.equal(e.inflatedBytes, ARCHIVE_LIMITS.maxTotalBytes, `junk=${String(junk)}`)
+    }
   })
 })
