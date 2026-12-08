@@ -49,6 +49,7 @@ function scanJsonObject(text: Json, start: Json) {
   let depth = 0
   let inStr = false
   let escaped = false
+  const open: string[] = [] // the closers still owed, innermost last (for the end-of-fence recovery below)
   for (; i < text.length; i++) {
     const ch = text[i]
     if (inStr) {
@@ -58,10 +59,25 @@ function scanJsonObject(text: Json, start: Json) {
       continue
     }
     if (ch === '"') inStr = true
-    else if (ch === '{') depth++
+    else if (ch === '{') {
+      depth++
+      open.push('}')
+    } else if (ch === '[') open.push(']')
+    else if (ch === ']') open.pop()
     else if (ch === '}') {
       depth--
+      open.pop()
       if (depth === 0) return { json: text.slice(objStart, i + 1), end: i + 1 }
+    } else if (ch === '`' && text.startsWith('```', i)) {
+      // the fence closes while the object is still open (a model slip: the last closers are missing). Only that is repaired: the closers owed are added
+      // and the result must parse; a truncated value, an open string or a stray closer fails the parse and drops the block as ever. The block ends at the fence.
+      const body = text.slice(objStart, i).trimEnd() + open.slice().reverse().join('')
+      try {
+        JSON.parse(body)
+        return { json: body, end: i }
+      } catch {
+        return null
+      }
     }
   }
   return null // never balanced — truncated mid-generation
@@ -623,7 +639,7 @@ const CHART_SKILL =
   'umas 3 anotações, e linha de referência só para meta ou média reais ("mean"/"median" o app calcula).\n' +
   '- Escolha da forma: comparar categorias = "bar" (horizontal com rótulos longos, ordenada por valor, a menos que tenham ordem natural); tendência = ' +
   '"line" ("area" para acumulado); composição de poucas partes = "pie"/"donut" (até ~5 fatias; senão "bar" ordenada ou "treemap"); composição ao ' +
-  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram", ' +
+  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram" (um candidato descrito como "faixas … distribuição de uma medida" já vem agrupado: use "histogram" com o ref dele, não "bar"), ' +
   'comparar distribuições = "box"; matriz = "heatmap"; ponte entre dois totais = "waterfall"; etapas = "funnel"; antes/depois em muitas ' +
   'categorias = "slope"; diferença entre dois valores por categoria = "dumbbell"; fluxo = "sankey"; um número que importa = "kpi"; realizado vs ' +
   'meta = "bullet"; duas unidades = "combo" com y2; valor por estado/país onde o lugar é a pergunta = "choropleth" (regiões como no dado, nunca ' +
