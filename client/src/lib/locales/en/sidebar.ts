@@ -16,6 +16,7 @@ export default {
   'sidebar.rename': 'Rename',
   'sidebar.search': 'Search chats',
   'sidebar.costs': 'Costs',
+  'sidebar.observability': 'Observability',
   'sidebar.close': 'Close sidebar',
   'sidebar.navLabel': 'Conversations',
   'sidebar.drawerLabel': 'Navigation',

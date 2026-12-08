@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
 import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
+import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
+import { buildDeckTokenStyle } from '../../../../shared/deckTokenStyle.ts'
 
 // Importers keep reaching the template type through this module.
 export type { FrameTemplate }
-import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
+// The token CSS lives in shared/deckTokenStyle.ts (the server composes artifact thumbnails with it); re-exported so existing imports keep working.
+export { buildDeckTokenStyle }
 
 // Pure-HTML deck engine (feat/deck-html-engine): render ONE model-authored
 // <section> slide as a scaled, sandboxed 1280×720 iframe with the design

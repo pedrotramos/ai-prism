@@ -7,6 +7,7 @@
 //   #/chat/:id          one conversation
 //   #/history           all conversations
 //   #/costs             admin Costs page (billed cost from the system tables)
+//   #/observability[/:tab]  admin Observability page (activity, audit, ...); the tab is kept as typed
 //   #/artifacts         every deck, spreadsheet, document and image of the caller (Artifacts tab)
 //   #/s/:token          a share the caller received (a snapshot, read only)
 //   #/agents            scheduled agents (only while the server says the feature is on)
@@ -19,6 +20,7 @@ export type Route =
   | { view: 'chat'; sessionId: string | number | null }
   | { view: 'history' }
   | { view: 'costs' }
+  | { view: 'observability'; tab: string | null }
   | { view: 'agents' }
   | { view: 'artifacts' }
   | { view: 'share'; token: string }
@@ -40,6 +42,7 @@ export function parseRoute(hash: string = ''): Route {
   const parts = path.split('/').filter(Boolean)
   const [head, id, ...rest] = parts
   if (rest.length) return { ...NEW_CHAT }
+  if (head === 'observability') return { view: 'observability', tab: id ? decode(id) : null }
   if (!head) return { ...NEW_CHAT }
   if (head === 'chat') return { view: 'chat', sessionId: id ? decode(id) : null }
   if (id) {
@@ -62,6 +65,8 @@ export function routeHash(route: Readonly<Route> = NEW_CHAT): string {
       return '#/history'
     case 'costs':
       return '#/costs'
+    case 'observability':
+      return route.tab ? `#/observability/${encodeURIComponent(route.tab)}` : '#/observability'
     case 'agents':
       return '#/agents'
     case 'artifacts':
