@@ -6,6 +6,7 @@
 import { withTx } from './pool.ts'
 import type { Ident } from './pool.ts'
 import { actorHash, recordAdminAction } from '../audit.ts'
+import { cleanBrandingImages } from '../sanitizeDsHtml.ts'
 import { DEFAULT_BRANDING, normalizeBranding } from '../../shared/branding.ts'
 import type { UiBranding } from '../../shared/branding.ts'
 
@@ -25,7 +26,8 @@ export async function getUiBranding(userEmail: Ident, userToken: Ident): Promise
     const r = await c.query(`SELECT value, updated_at FROM app_settings WHERE key = $1`, [BRANDING_KEY])
     const row = r.rows[0] as { value?: unknown; updated_at?: Date | string } | undefined
     if (!row?.value) return { ...DEFAULT_BRANDING, lightSurfaces: {}, darkSurfaces: {} }
-    const normalized = normalizeBranding(row.value)
+    // rows written while #286 was live may hold an SVG the cleaner would have changed
+    const normalized = normalizeBranding(cleanBrandingImages(row.value))
     if (!normalized.updatedAt && row.updated_at) {
       normalized.updatedAt = new Date(row.updated_at).toISOString()
     }
@@ -42,7 +44,7 @@ export async function saveUiBranding(
   branding: UiBranding,
   { admin = false }: { admin?: boolean } = {},
 ): Promise<UiBranding> {
-  const toSave: UiBranding = { ...branding, updatedAt: new Date().toISOString() }
+  const toSave: UiBranding = { ...cleanBrandingImages(branding), updatedAt: new Date().toISOString() }
   const saved = await withTx(
     userEmail,
     userToken,

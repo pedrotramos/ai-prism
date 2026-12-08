@@ -18,6 +18,8 @@ import { extractBrandingFromFolder, extractBrandingFromUrl } from '../brandingAg
 import type { FolderExtractInput } from '../brandingAgent.ts'
 import { DEFAULT_BRANDING, validateBrandingPayload } from '../../shared/branding.ts'
 import { logger } from '../log.ts'
+import { cleanBrandingImages } from '../sanitizeDsHtml.ts'
+import { redactUrlsInText } from '../../shared/branding.ts'
 import { brandFontFile, brandFontsCss, curatedFontFamilies } from '../brandingFonts.ts'
 
 function fail(res: Response, e: unknown, what: string) {
@@ -64,7 +66,8 @@ export default function registerBrandingRoutes(app: Express) {
   })
 
   app.put('/api/admin/branding', auth, requireAdmin, async (req, res) => {
-    const { branding, error } = validateBrandingPayload(req.body)
+    // logos are cleaned (parsed + allowlisted) first; the shared gate inside validateBrandingPayload is then reject-only
+    const { branding, error } = validateBrandingPayload(cleanBrandingImages(req.body))
     if (error) return res.status(400).json({ error })
     try {
       const saved = await saveUiBranding(authed(req).email, authed(req).token, branding!, {
@@ -103,7 +106,7 @@ export default function registerBrandingRoutes(app: Express) {
       const msg = (e as Error)?.message || 'Failed to analyze URL'
       // SSRF blocks, invalid URLs, or unreachable hosts surface as 400/422 with a clear message
       if (/URL|HTTP|privado|local|inválid|obrigatóri|timeout|ETIMEDOUT|ENOTFOUND|respondeu HTTP/i.test(msg)) {
-        return res.status(422).json({ error: msg })
+        return res.status(422).json({ error: redactUrlsInText(msg) })
       }
       fail(res, e, 'admin branding extract-url')
     }
