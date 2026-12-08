@@ -1064,14 +1064,12 @@ export const turnDeps = {
   runExtraction,
 }
 
-// What a REFUSED archive costs the hourly inflated-bytes quota. The guard does not report how much it inflated before it
-// refused, so a charge cannot be the (tiny) compressed size: a bomb would repeat for free. Refusals that may have inflated
-// up to the caps (bomb, timeout, empty after reading, anything unknown) are charged the per-archive maximum; refusals decided
-// from the headers alone cost what was uploaded; a busy pool or a missing worker did no work.
-const HEADER_ONLY_REFUSALS = new Set(['zip_invalid', 'zip_encrypted', 'zip_unsafe_path', 'zip_unsupported', 'zip_too_many_entries', 'zip_too_large'])
-export function refusalCharge(code: string, compressedBytes: number): number {
-  if (code === 'zip_busy' || code === 'zip_unavailable') return 0
-  return HEADER_ONLY_REFUSALS.has(code) ? compressedBytes : ARCHIVE_LIMITS.maxTotalBytes
+// What a REFUSED archive costs the hourly inflated-bytes quota: the bytes the guard really inflated before it refused (the
+// refusal carries them, across the worker boundary; 0 for a header-only refusal), or what was uploaded if that is more. A busy
+// pool or a missing worker did no work and costs nothing.
+export function refusalCharge(e: { code: string; inflatedBytes?: number }, compressedBytes: number): number {
+  if (e.code === 'zip_busy' || e.code === 'zip_unavailable') return 0
+  return Math.max(Number.isFinite(e.inflatedBytes) ? (e.inflatedBytes as number) : 0, compressedBytes)
 }
 
 // Per-user archive quota (10 archives / 10 min, 1 GiB inflated / hour, 1 extraction in flight): in memory, per instance.
@@ -2294,8 +2292,8 @@ export default function registerTurnRoutes(app: Loose) {
               slot.finish(f.buffer.length, { refused: true })
               throw e
             }
-            slot.finish(refusalCharge(e.code, f.buffer.length), { refused: e.code !== 'zip_busy' && e.code !== 'zip_unavailable' })
-            logger.info(`archive_ingest route=chat outcome=refused:${e.code} entries=0 read=0 skipped=${e.skipped?.length ?? 0} inflated_bytes=0 ms=${Date.now() - started} worker=fresh`)
+            slot.finish(refusalCharge(e, f.buffer.length), { refused: e.code !== 'zip_busy' && e.code !== 'zip_unavailable' })
+            logger.info(`archive_ingest route=chat outcome=refused:${e.code} entries=0 read=0 skipped=${e.skipped?.length ?? 0} inflated_bytes=${e.inflatedBytes} ms=${Date.now() - started} worker=fresh`)
             if (e.status) {
               if (e.retryAfter) res.setHeader('Retry-After', String(e.retryAfter))
               return res.status(e.status).json({ error: e.code, code: e.code, ...(e.retryAfter ? { retryAfter: e.retryAfter } : {}) })

@@ -46,7 +46,9 @@ export class ArchiveError extends Error {
   detail?: string
   /** What was skipped before the refusal (zip_empty), for the user-facing explanation. */
   skipped?: SkippedMember[]
-  constructor(code: ArchiveRefusal, message?: string, extra: { status?: number; retryAfter?: number; detail?: string; skipped?: SkippedMember[] } = {}) {
+  /** Bytes the guard actually inflated before it refused (0 for a refusal decided from the headers alone). Charged to the quota. */
+  inflatedBytes = 0
+  constructor(code: ArchiveRefusal, message?: string, extra: { status?: number; retryAfter?: number; detail?: string; skipped?: SkippedMember[]; inflatedBytes?: number } = {}) {
     super(message ? `${code}: ${message}` : code)
     this.name = 'ArchiveError'
     this.code = code
@@ -54,6 +56,7 @@ export class ArchiveError extends Error {
     if (extra.retryAfter !== undefined) this.retryAfter = extra.retryAfter
     if (extra.detail !== undefined) this.detail = extra.detail
     if (extra.skipped !== undefined) this.skipped = extra.skipped
+    if (extra.inflatedBytes !== undefined) this.inflatedBytes = extra.inflatedBytes
   }
 }
 
@@ -180,7 +183,9 @@ function scanEntries(buf: Buffer, lim: ScanLimits, visit: Visit, signal?: AbortS
       if (finished) return
       finished = true
       cleanup()
-      reject(mapError(e))
+      const err = mapError(e)
+      err.inflatedBytes = Math.max(err.inflatedBytes, total) // what this scan really inflated before refusing
+      reject(err)
     }
     if (signal?.aborted) return fail(new ArchiveError('zip_aborted'))
     signal?.addEventListener('abort', onAbort, { once: true })

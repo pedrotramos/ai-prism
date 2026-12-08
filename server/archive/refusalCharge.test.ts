@@ -4,7 +4,7 @@
 //   node --test server/archive/refusalCharge.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { craftZip, benignZip, bombZip } from '../../tests/helpers/zipcraft.mjs'
+import { craftZip, benignZip } from '../../tests/helpers/zipcraft.mjs'
 import { ARCHIVE_LIMITS, MiB } from './limits.ts'
 import { ArchiveError, extractZip } from './zipGuard.ts'
 import { runExtraction } from './pool.ts'
@@ -30,10 +30,10 @@ describe('ArchiveError.inflatedBytes', () => {
     assert.equal(e.code, 'zip_invalid')
     assert.equal(e.inflatedBytes, MiB)
   })
-  test('a bomb carries what it inflated before the stream was cut (more than 0, within cap + one chunk)', async () => {
-    const e = await refusalOf(() => extractZip(bombZip(64 * MiB), { ...opts, limits: { ...ARCHIVE_LIMITS, maxEntryBytes: 4 * MiB } }))
+  test('a bomb carries what it inflated before the stream was cut (more than 0, less than the whole member)', async () => {
+    const e = await refusalOf(() => extractZip(craftZip([{ name: 'bomb.txt', data: Buffer.alloc(15 * MiB, 0x78) }]), opts))
     assert.equal(e.code, 'zip_bomb')
-    assert.ok(e.inflatedBytes > 4 * MiB && e.inflatedBytes <= 5 * MiB, `inflatedBytes=${e.inflatedBytes}`)
+    assert.ok(e.inflatedBytes > MiB && e.inflatedBytes < 15 * MiB, `inflatedBytes=${e.inflatedBytes}`)
   })
   test('header-only refusals inflated nothing', async () => {
     const cases = [

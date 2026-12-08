@@ -74,22 +74,22 @@ export function createPool(opts: PoolOpts) {
       if (terminate) void worker.terminate().then(done, done)
       else done()
     }
-    timer = setTimeout(() => settle(() => w.reject(new ArchiveError('zip_timeout')), true), opts.timeoutMs)
+    timer = setTimeout(() => settle(() => w.reject(new ArchiveError('zip_timeout', undefined, { inflatedBytes: limits.maxTotalBytes })), true), opts.timeoutMs)
     timer.unref?.()
-    w.onAbort = () => settle(() => w.reject(new ArchiveError('zip_aborted')), true)
+    w.onAbort = () => settle(() => w.reject(new ArchiveError('zip_aborted', undefined, { inflatedBytes: limits.maxTotalBytes })), true)
     if (w.signal) {
       if (w.signal.aborted) w.onAbort()
       else w.signal.addEventListener('abort', w.onAbort, { once: true })
     }
-    worker.once('message', (m: { ok: boolean; result?: ExtractResult; code?: ArchiveRefusal; message?: string; skipped?: ArchiveError['skipped'] }) => {
+    worker.once('message', (m: { ok: boolean; result?: ExtractResult; code?: ArchiveRefusal; message?: string; skipped?: ArchiveError['skipped']; inflatedBytes?: number }) => {
       if (m.ok) settle(() => w.resolve(m.result as ExtractResult), true)
-      else settle(() => w.reject(new ArchiveError(m.code ?? 'zip_invalid', m.message?.replace(/^zip_[a-z_]+: ?/, ''), m.skipped ? { skipped: m.skipped } : {})), true)
+      else settle(() => w.reject(new ArchiveError(m.code ?? 'zip_invalid', m.message?.replace(/^zip_[a-z_]+: ?/, ''), { ...(m.skipped ? { skipped: m.skipped } : {}), inflatedBytes: m.inflatedBytes ?? 0 })), true)
     })
     worker.once('error', (e: Error & { code?: string }) => {
-      if (e.code === 'ERR_WORKER_OUT_OF_MEMORY') settle(() => w.reject(new ArchiveError('zip_bomb', 'worker out of memory')), true)
-      else settle(() => w.reject(new ArchiveError('zip_invalid', `worker failed: ${String(e.message).slice(0, 160)}`)), true)
+      if (e.code === 'ERR_WORKER_OUT_OF_MEMORY') settle(() => w.reject(new ArchiveError('zip_bomb', 'worker out of memory', { inflatedBytes: limits.maxTotalBytes })), true)
+      else settle(() => w.reject(new ArchiveError('zip_invalid', `worker failed: ${String(e.message).slice(0, 160)}`, { inflatedBytes: limits.maxTotalBytes })), true)
     })
-    worker.once('exit', () => settle(() => w.reject(new ArchiveError('zip_invalid', 'worker exited without a result')), false))
+    worker.once('exit', () => settle(() => w.reject(new ArchiveError('zip_invalid', 'worker exited without a result', { inflatedBytes: limits.maxTotalBytes })), false))
   }
 
   function drain(): void {
