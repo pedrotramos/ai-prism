@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, us
 import type { ClipboardEvent as ReactClipboardEvent, ComponentProps, ComponentType, ForwardRefExoticComponent, ReactNode, Ref, RefAttributes } from 'react'
 import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import * as Icon from './Icons.tsx'
-import HtmlSlideFrame, { buildDeckTokenStyle } from './deck/HtmlSlideFrame.tsx'
+import HtmlSlideFrame from './deck/HtmlSlideFrame.tsx'
 import HtmlSlideInspectorJs from './deck/HtmlSlideInspector.tsx'
 import SlideGridOverlay from './deck/SlideGridOverlay.tsx'
 import { dsBackgroundSwatches } from './deck/slideDesign.ts'
@@ -11,7 +11,6 @@ import type { GridSettings } from './deck/SlideDesignPanel.tsx'
 import HtmlEditToolbar from './deck/HtmlEditToolbar.tsx'
 import HtmlEditContextMenu from './deck/HtmlEditContextMenu.tsx'
 import { makeDeckChartResolver } from '../lib/deckCharts.ts'
-import { buildDeckAssetMap } from '../lib/deckAssets.ts'
 import { getJSON } from '../api.ts'
 import { useT, useI18n } from '../lib/i18n.tsx'
 import { notifyUsageChanged } from './CostMeter.tsx'
@@ -1296,9 +1295,8 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       // the extractor is export-only: it loads when Export is clicked, not with the studio
       const { extractOpsFromSlides } = await import('../lib/domToSlideOps.ts')
       const buildOps = () =>
-        extractOpsFromSlides(slidesHtml, () => buildDeckTokenStyle(template), {
+        extractOpsFromSlides(slidesHtml, template, {
           fontMode,
-          assetMap: buildDeckAssetMap(template),
           chartResolver,
         })
       if (viewedVersion) {

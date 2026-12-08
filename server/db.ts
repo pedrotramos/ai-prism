@@ -233,10 +233,11 @@ export async function listSessions(userEmail: Ident, userToken: Ident, limit = 1
               COALESCE(att.names, ARRAY[]::text[]) AS attachment_names
        FROM chat_sessions s
        LEFT JOIN LATERAL (
-         SELECT array_agg(DISTINCT elem) AS names
+         SELECT array_agg(DISTINCT n.name) AS names
          FROM chat_messages m
-         CROSS JOIN LATERAL jsonb_array_elements_text(m.attachments::jsonb) AS elem
-         WHERE m.session_id = s.id AND m.attachments IS NOT NULL
+         CROSS JOIN LATERAL jsonb_array_elements(m.attachments::jsonb) AS elem
+         CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(elem) WHEN 'string' THEN elem #>> '{}' WHEN 'object' THEN elem ->> 'name' END AS name) n
+         WHERE m.session_id = s.id AND m.attachments IS NOT NULL AND n.name IS NOT NULL
        ) att ON true
        WHERE ${ownSessionSql('s', '$1')}
        ORDER BY s.updated_at DESC LIMIT $2`,

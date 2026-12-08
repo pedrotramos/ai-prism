@@ -243,6 +243,10 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'POST /api/admin/agents/:id/reject': 'agent.reject',
   'POST /api/admin/agents/:id/revoke': 'agent.revoke',
   'PUT /api/admin/agents/settings': 'agents.settings',
+  // agents-t4 (D3): aip_admin_decide_agent_share writes the decision, this audit row and the owner's notification in one transaction
+  'POST /api/admin/agent-share-requests/:id/approve': 'agent.share.approve',
+  'POST /api/admin/agent-share-requests/:id/reject': 'agent.share.reject',
+  'POST /api/admin/agent-share-requests/:id/revoke': 'agent.share.revoke',
   // MCP Apps (W4-5): writeMcpAppsSetting writes the value and its audit row in one transaction
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
   // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction

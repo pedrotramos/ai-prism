@@ -1,5 +1,6 @@
 // Chat and image model catalogs, the org tool policy, the caller's spend
 // summary, and the admin AI Gateway model catalog.
+import { archivePolicy, archiveUploadsEnabled } from '../archive/uploads.ts'
 import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import {
@@ -102,6 +103,8 @@ export default function registerModelRoutes(app: Express, deps: ModelRouteDeps =
       models,
       supported_extensions: SUPPORTED_EXTENSIONS,
       media_extensions: mediaExtensions,
+      // ZIP / folder attachments (B31-2): the client prefilter mirrors the member policy; absent when ARCHIVE_UPLOADS=off
+      ...(archiveUploadsEnabled() ? { archive_extensions: ['zip'], archive_policy: archivePolicy() } : {}),
       routing: { available: routingAvailable(policy, models, env), tiers: resolveTiers(policy, models) },
     })
   })

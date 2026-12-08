@@ -38,6 +38,13 @@ import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
 import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
 import { extractText } from './files.ts'
+import { ARCHIVE_LIMITS } from './archive/limits.ts'
+import { ArchiveError } from './archive/zipGuard.ts'
+import { runExtraction } from './archive/pool.ts'
+import { buildBundle } from './archive/bundle.ts'
+import type { BundleManifest } from './archive/bundle.ts'
+import { archiveUploadsEnabled, isZipName } from './archive/uploads.ts'
+import { createArchiveQuota, rateLimitKey } from './middleware/rateLimit.ts'
 import { deleteImageFiles } from './imageStore.ts'
 import { transcribe, isMediaFile, TranscriptionError, mediaModelName } from './transcribe.ts'
 import { ingestPptx, pptxDeckToBrief } from './pptxIngest.ts'
@@ -56,6 +63,7 @@ import {
 import { allocateCandidateIds } from './chartCandidateIds.ts'
 import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
+import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
 import { webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
@@ -552,9 +560,10 @@ function emitActiveSkills(send: Loose, skills: Loose) {
 // Citations kill-switch (CITATIONS=off|0|false): no policy, no per-result tag, no resolution. Stored sources still reload.
 const citationsOn = (): boolean => !/^(off|0|false)$/i.test(String(process.env.CITATIONS ?? '').trim())
 
-// The file names the user attached on the turn being answered, from the last user message of the history, so /chat,
-// /continue, /regenerate and the headless run seed the same attachments (the column holds a JSON array of names).
-function attachmentNamesOf(history: Loose): string[] {
+// What the user attached on the turn being answered, from the last user message of the history, so /chat, /continue,
+// /regenerate and the headless run seed the same attachments. The column holds a JSON array: a plain file is its name (a
+// string, as always); a ZIP/folder is the bundle manifest object (B31-2). Anything else in the array is ignored.
+export function attachmentsOf(history: Loose): Array<string | BundleAttachment> {
   const last = [...(Array.isArray(history) ? history : [])].reverse().find((m: Loose) => m?.role === 'user')
   let raw = last?.attachments
   if (typeof raw === 'string') {
@@ -564,7 +573,14 @@ function attachmentNamesOf(history: Loose): string[] {
       raw = null
     }
   }
-  return Array.isArray(raw) ? raw.filter((n: unknown): n is string => typeof n === 'string' && !!n) : []
+  if (!Array.isArray(raw)) return []
+  const out: Array<string | BundleAttachment> = []
+  for (const a of raw as unknown[]) {
+    if (typeof a === 'string') {
+      if (a) out.push(a)
+    } else if (a && typeof a === 'object' && typeof (a as Loose).name === 'string' && Array.isArray((a as Loose).members)) out.push(a as BundleAttachment)
+  }
+  return out
 }
 
 // A `finish_reason: "length"` turn hit the model's max_tokens mid-answer. For
@@ -676,7 +692,20 @@ export const turnDeps = {
   imageModels: { listOverrides: listModelOverrides, getSaved: getSelectedImageModel } as ImageModelDeps,
   // the org smart-routing policy (cached 30 s); a test pins it
   getRoutingPolicy,
+  // one ZIP/folder extraction through the archive pool (a test replaces it to force zip_busy)
+  runExtraction,
 }
+
+// What a REFUSED archive costs the hourly inflated-bytes quota: the bytes the guard really inflated before it refused (the
+// refusal carries them, across the worker boundary; 0 for a header-only refusal), or what was uploaded if that is more. A busy
+// pool or a missing worker did no work and costs nothing.
+export function refusalCharge(e: { code: string; inflatedBytes?: number }, compressedBytes: number): number {
+  if (e.code === 'zip_busy' || e.code === 'zip_unavailable') return 0
+  return Math.max(Number.isFinite(e.inflatedBytes) ? (e.inflatedBytes as number) : 0, compressedBytes)
+}
+
+// Per-user archive quota (10 archives / 10 min, 1 GiB inflated / hour, 1 extraction in flight): in memory, per instance.
+const archiveQuota = createArchiveQuota()
 
 // The tool-calling loop of the turn lives in server/modelToolLoop.ts; the tool invoker is read through turnDeps at call
 // time so a test that swaps turnDeps.invokeTool still intercepts it.
@@ -1162,7 +1191,7 @@ function routerInputOf(userText: string, history: Loose[], imageCount: number): 
     recentUserTurns: users.slice(-2).map(textOfMessage),
     previousArtifact,
     imageCount,
-    fileCount: attachmentNamesOf(history).length,
+    fileCount: attachmentsOf(history).length,
   }
 }
 
@@ -1353,7 +1382,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
   // citations (C2): the policy exists only on a turn that can have a source (a source-producing tool or an attachment), at
   // a stable position right after the tool policy so the cached prefix does not move; '' on a plain chat turn
-  const sourceRegistry = citationsOn() ? createSourceRegistry(attachmentNamesOf(history)) : null
+  const sourceRegistry = citationsOn() ? createSourceRegistry(attachmentsOf(history)) : null
   if (sourceRegistry) {
     const dataTools = !!toolDefs && !!toolResolvers && [...toolResolvers.values()].some((r: Loose) => SOURCE_TOOL_KINDS.has(r?.kind))
     const policy = citationPolicy(sourceRegistry, { dataTools })
@@ -1870,8 +1899,52 @@ export default function registerTurnRoutes(app: Loose) {
       const mediaUsageTotal = { prompt_tokens: 0, completion_tokens: 0, any: false }
       let fileCandidates: Loose = []
       let pptxDeckBrief = null // structured slides from an attached .pptx, if any
-      for (const f of req.files || []) {
+      // ZIP / folder bundles (B31-2): one attachment each, persisted as the manifest object (index in attachNames -> manifest)
+      const bundleManifests = new Map<number, BundleManifest>()
+      let archiveRefusal: string | null = null
+      if (!archiveUploadsEnabled() && (req.files || []).some((f: Loose) => isZipName(fixFilename(f.originalname)))) {
+        return res.status(400).json({ error: 'unsupported_file', code: 'unsupported_file' })
+      }
+      for (const [fileIndex, f] of (req.files || []).entries()) {
         const name = fixFilename(f.originalname)
+        if (isZipName(name)) {
+          const origin = Array.isArray(payload.bundleOrigin) && payload.bundleOrigin[fileIndex] === 'folder' ? 'folder' : 'zip'
+          if (f.buffer.length > ARCHIVE_LIMITS.maxCompressedBytes) {
+            archiveRefusal = 'zip_too_large'
+            logger.info(`archive_ingest route=chat outcome=refused:zip_too_large entries=0 read=0 skipped=0 inflated_bytes=0 ms=0 worker=none`)
+            break
+          }
+          const slot = archiveQuota.begin(rateLimitKey(req))
+          if (!slot.ok) {
+            res.setHeader('Retry-After', String(slot.retryAfterSec))
+            return res.status(429).json({ error: 'Muitos arquivos compactados. Tente novamente em instantes.', code: 'zip_rate_limited', retryAfter: slot.retryAfterSec })
+          }
+          const started = Date.now()
+          let extracted
+          try {
+            extracted = await turnDeps.runExtraction({ buf: f.buffer, maxMembers: ARCHIVE_LIMITS.maxMembersRead, textChars: ARCHIVE_LIMITS.bundleTextChars, email: req.email }, cancel.signal)
+            slot.finish(extracted.inflatedBytes)
+          } catch (e: Loose) {
+            if (!(e instanceof ArchiveError)) {
+              slot.finish(f.buffer.length, { refused: true })
+              throw e
+            }
+            slot.finish(refusalCharge(e, f.buffer.length), { refused: e.code !== 'zip_busy' && e.code !== 'zip_unavailable' })
+            logger.info(`archive_ingest route=chat outcome=refused:${e.code} entries=0 read=0 skipped=${e.skipped?.length ?? 0} inflated_bytes=${e.inflatedBytes} ms=${Date.now() - started} worker=fresh`)
+            if (e.status) {
+              if (e.retryAfter) res.setHeader('Retry-After', String(e.retryAfter))
+              return res.status(e.status).json({ error: e.code, code: e.code, ...(e.retryAfter ? { retryAfter: e.retryAfter } : {}) })
+            }
+            archiveRefusal = e.code
+            break
+          }
+          const { text: bundleText, manifest } = buildBundle(name, extracted, { origin, textChars: ARCHIVE_LIMITS.bundleTextChars })
+          logger.info(`archive_ingest route=chat outcome=ok entries=${extracted.entries} read=${manifest.read} skipped=${manifest.skipped} inflated_bytes=${extracted.inflatedBytes} ms=${Date.now() - started} worker=fresh`)
+          bundleManifests.set(attachNames.length, manifest)
+          attachNames.push(name)
+          attachBlocks.push(bundleText)
+          continue
+        }
         // Image attachments (pasted screenshots, "attach image") are VISION input,
         // not text-extractable documents: hold the bytes as a data-URL to attach
         // to the model turn, and skip the text-extraction path (which would just
@@ -1937,6 +2010,14 @@ export default function registerTurnRoutes(app: Loose) {
       // open SSE
       // the client left before the stream opened: nothing to answer, nothing written
       if (cancel.gone) return
+      // a refused archive ends the turn as an SSE error with its code (the client maps it to a message); nothing is written
+      if (archiveRefusal) {
+        openSse(res)
+        res.write(`data: ${JSON.stringify({ type: 'error', error: archiveRefusal, code: archiveRefusal })}\n\n`)
+        res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`)
+        res.end()
+        return
+      }
       // detached (runner): a chat that exists starts its run now (409 turn_busy / 429 turn_limit BEFORE the stream opens); a NEW chat has no id yet,
       // so only its limit is checked here and its run begins right after the session is created
       if (res.detached) {
@@ -2006,7 +2087,7 @@ export default function registerTurnRoutes(app: Loose) {
           sessionId,
           role: 'user',
           content: fullContent,
-          attachments: attachNames.length ? JSON.stringify(attachNames) : null,
+          attachments: attachNames.length ? JSON.stringify(attachNames.map((n: string, i: number) => bundleManifests.get(i) ?? n)) : null,
         })
       })
       if (!wrote.committed || cancel.gone) return

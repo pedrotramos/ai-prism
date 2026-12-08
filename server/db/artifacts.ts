@@ -27,6 +27,8 @@ import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
 import { artifactReadSql } from '../artifactAccess.ts'
 import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
 import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
+import { attachThumbnailUrls, thumbnailFlag } from '../thumbnails/urls.ts'
+import type { ThumbItem } from '../thumbnails/urls.ts'
 import type { ArtifactAccess, ArtifactPhase } from '../../shared/artifactVersions.ts'
 
 interface KindSpec {
@@ -64,6 +66,8 @@ export interface ArtifactItem {
   phase?: ArtifactPhase
   /** the version numbers a `versions` share lists (and nothing else of the artifact) */
   sharedVersionNos?: number[]
+  /** the card's preview (server/routes/artifactThumbnails.ts); null when ARTIFACT_THUMBNAILS is off, for an image, or when no readable head exists. Set by listArtifacts only. */
+  thumbnailUrl?: string | null
 }
 export interface ArtifactsPage {
   items: ArtifactItem[]
@@ -390,8 +394,13 @@ export async function deleteArtifactTx(c: DbClient, email: Ident, kind: Artifact
   return kind === 'image' && del.rows[0].v ? { status: 'deleted', imagePath: String(del.rows[0].v) } : { status: 'deleted' }
 }
 
-export function listArtifacts(email: Ident, token: Ident, query: Parameters<typeof listArtifactsTx>[2]): Promise<ArtifactsPage> {
-  return withTx(email, token, (c: DbClient) => listArtifactsTx(c, email, query))
+/** `templateKey`: the caller's design-system key (deckTemplateKey), so a DS edit changes every thumbnail URL. Thumbnails are attached here, on the same transaction as the page. */
+export function listArtifacts(email: Ident, token: Ident, query: Parameters<typeof listArtifactsTx>[2], opts: { templateKey?: string; flag?: string | undefined } = {}) {
+  return withTx(email, token, async (c: DbClient) => {
+    const page = await listArtifactsTx(c, email, query)
+    if (email) await attachThumbnailUrls(c, email, page.items as ThumbItem[], { templateKey: opts.templateKey, flag: 'flag' in opts ? opts.flag : thumbnailFlag() })
+    return page
+  })
 }
 
 export function countChatSnapshots(email: Ident, token: Ident, kind: ArtifactKind, id: unknown): Promise<number | null> {

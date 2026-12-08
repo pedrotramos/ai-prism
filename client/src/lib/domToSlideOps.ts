@@ -9,7 +9,8 @@
 // Coordinates are in px on the fixed 1280×720 stage; the server scales to the
 // 10×5.625in canvas. Everything stays editable in PowerPoint.
 
-import { resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from './deckAssets.ts'
+import { buildSlideDocument, buildDeckTokenStyle } from '../../../shared/slideDocument.ts'
+import type { SlideDocTemplate } from '../../../shared/slideDocument.ts'
 
 const STAGE_W = 1280
 const STAGE_H = 720
@@ -25,10 +26,13 @@ interface Box { x: number; y: number; w: number; h: number }
 interface ParsedColor { hex: string; a: number; rgb: number[] }
 interface RunStyle { font: string; size: number; color: string; bold: boolean; italic: boolean; transform?: string; tracking: number }
 interface Run extends RunStyle { text: string }
+// A CSS list marker (ul/ol item) as a native PowerPoint bullet: the marker is not DOM text, so it rides on the item's text op.
+// `indent` is the stage-px hanging gutter; `start` is that item's own counter value (each item is its own text box).
+interface Bullet { kind: 'char' | 'num'; char?: string; style?: string; start?: number; color: string; indent: number; level: number }
 type Op =
   | (Box & { type: 'rect'; fill: string | null; radius: number; line: { color: string | null; width: number } | null })
   | (Box & { type: 'image'; dataUrl: string; fit?: 'cover' | 'contain'; transparency?: number })
-  | (Box & { type: 'text'; runs: Run[]; align: 'center' | 'right' | 'left'; valign: 'middle' | 'top'; lineHeight: number })
+  | (Box & { type: 'text'; runs: Run[]; align: 'center' | 'right' | 'left'; valign: 'middle' | 'top'; lineHeight: number; bullet?: Bullet })
 interface SlideOps { w: number; h: number; ops: Op[] }
 
 // parse "rgb(a)(…)" → { hex, a, rgb:[r,g,b] }; null for transparent/none.
@@ -177,6 +181,61 @@ function buildRuns(el: Element, win: Win, fontMode: string): Run[] {
   return merged.filter((r) => r.text.length)
 }
 
+// list-style-type → the PowerPoint bullet: a character for the symbol styles, an auto-number scheme for the counter styles.
+// Unknown or custom counter names read as the default disc; a quoted string marker uses its first character.
+const NUM_STYLES: Record<string, string> = {
+  decimal: 'arabicPeriod', 'decimal-leading-zero': 'arabicPeriod',
+  'lower-alpha': 'alphaLcPeriod', 'lower-latin': 'alphaLcPeriod', 'upper-alpha': 'alphaUcPeriod', 'upper-latin': 'alphaUcPeriod',
+  'lower-roman': 'romanLcPeriod', 'upper-roman': 'romanUcPeriod',
+}
+const CHAR_STYLES: Record<string, string> = { disc: '•', circle: '◦', square: '▪' }
+
+// The item's own counter value: the list's `start` (or its item count when `reversed`), stepped per item, reset by a `value` attribute.
+function listOrdinal(el: Element, win: Win): number {
+  const parent = el.parentElement
+  if (!parent) return 1
+  const items = [...parent.children].filter((c) => win.getComputedStyle(c).display === 'list-item')
+  const reversed = parent.hasAttribute('reversed')
+  const startAttr = parseInt(parent.getAttribute('start') || '', 10)
+  let n = Number.isFinite(startAttr) ? startAttr : reversed ? items.length : 1
+  for (const it of items) {
+    const v = parseInt(it.getAttribute('value') || '', 10)
+    if (Number.isFinite(v)) n = v
+    if (it === el) break
+    n += reversed ? -1 : 1
+  }
+  return n
+}
+
+// Bullet info for a list item (display:list-item), or undefined for anything else / list-style none. Reads only computed style,
+// so any DS's list styling carries over; the marker colour is the ::marker's, else the item's own colour.
+function listBullet(el: Element, cs: CSSStyleDeclaration, win: Win, sx: number, opacity: number, backdrop: string): Bullet | undefined {
+  if (cs.display !== 'list-item') return undefined
+  const type = (cs.listStyleType || '').trim()
+  if (!type || type === 'none') return undefined
+  const fontPx = parseFloat(cs.fontSize) || 16
+  const marker = parseColor(win.getComputedStyle(el, '::marker').color) || parseColor(cs.color)
+  let level = -1
+  for (let p: Element | null = el.parentElement; p; p = p.parentElement) if (/^(UL|OL|MENU)$/i.test(p.tagName)) level++
+  const base = {
+    color: fadeHex(marker?.hex || '000000', opacity, backdrop),
+    indent: Math.max(Math.round(fontPx * 1.3 * sx), 6),
+    level: Math.max(level, 0),
+  }
+  const num = NUM_STYLES[type]
+  if (num) return { kind: 'num', style: num, start: listOrdinal(el, win), ...base }
+  const quoted = /^["'](.)/u.exec(type)
+  return { kind: 'char', char: CHAR_STYLES[type] || quoted?.[1] || CHAR_STYLES.disc!, ...base }
+}
+
+// An outside marker sits in the gutter left of the item box: grow the text box over it so the text stays where the browser puts it.
+function withBulletGutter(box: { x: number; w: number }, bullet: Bullet | undefined, inside: boolean): { x: number; w: number; bullet?: Bullet } {
+  if (!bullet) return box
+  if (inside) return { ...box, bullet }
+  const gutter = Math.min(bullet.indent, Math.max(box.x, 0))
+  return { x: box.x - gutter, w: box.w + gutter, bullet: { ...bullet, indent: gutter || bullet.indent } }
+}
+
 // Serialize an inline <svg> with its COMPUTED colors baked in, so token-based
 // fills (var(--accent) etc.) survive as concrete rgb when the SVG is lifted out
 // of the document (where :root vars no longer resolve → would render black).
@@ -252,6 +311,8 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     }
   }
 
+  // A list item whose own text lives in an inline child (<li><strong>Title</strong><ul>…): its marker goes to the first text op below it.
+  let pendingMarker: { bullet: Bullet; inside: boolean } | undefined
   const visit = (el: Element, backdrop: string, inheritedOpacity = 1): void => {
     const cs = win.getComputedStyle(el)
     if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return
@@ -377,12 +438,26 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         const pb = (parseFloat(cs.paddingBottom) || 0) * sy
         // vertical centering matches CSS line-box centering in cells/kickers
         const valign = /middle|center/.test(cs.display) || cs.display === 'flex' || cs.alignItems === 'center' ? 'middle' : 'top'
+        const own = listBullet(el, cs, win, sx, opacity, backdrop)
+        const carried = !own && cs.display !== 'list-item' ? pendingMarker : undefined
+        if (cs.display === 'list-item') pendingMarker = undefined // an item that has its own text (or its own marker) ends the carry
+        if (carried) pendingMarker = undefined
+        // an inline element carrying its item's marker is measured tight to the browser's text: pad it like the mixed path (PowerPoint's Arial is a touch wider) up to the item's right edge
+        const tight = Math.max(Math.round(b.w - pl - pr), 8)
+        const itemRight = carried && el.parentElement ? Math.round((el.parentElement.getBoundingClientRect().right - rootRect.left) * sx) : 0
+        const leafX = Math.round(b.x + pl)
+        const g = withBulletGutter(
+          { x: leafX, w: carried ? Math.max(Math.min(Math.round(tight * 1.12 + 6), itemRight - leafX), tight) : tight },
+          own || carried?.bullet,
+          (own ? cs.listStylePosition : carried?.inside ? 'inside' : '') === 'inside',
+        )
         ops.push({
           type: 'text',
-          x: Math.round(b.x + pl),
+          x: g.x,
           y: Math.round(b.y + pt),
-          w: Math.max(Math.round(b.w - pl - pr), 8),
+          w: g.w,
           h: Math.max(Math.round(b.h - pt - pb), 8),
+          ...(g.bullet ? { bullet: g.bullet } : {}),
           runs,
           align: cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' || cs.textAlign === 'end' ? 'right' : 'left',
           valign,
@@ -396,6 +471,8 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     // flex row like `<div><svg/> texto</div>` drops "texto" (the icon makes the
     // div a non-leaf, and el.children skips text nodes). We measure the exact
     // text box with a Range so it's positioned right next to the icon.
+    // a list item that also holds a nested list keeps its marker on its own first text
+    let itemBullet = listBullet(el, cs, win, sx, opacity, backdrop)
     for (const node of el.childNodes) {
       if (node.nodeType !== 3) continue
       if (!node.textContent!.trim()) continue
@@ -424,12 +501,15 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         const maxRight = (parentR.right - rootRect.left) * sx
         const x = Math.round((r.left - rootRect.left) * sx)
         const w = Math.max(Math.min(Math.round(r.width * sx * 1.12 + 6), Math.round(maxRight - x)), 8)
+        const g = withBulletGutter({ x, w }, itemBullet, cs.listStylePosition === 'inside')
+        itemBullet = undefined
         ops.push({
           type: 'text',
-          x,
+          x: g.x,
           y: Math.round((r.top - rootRect.top) * sy),
-          w,
+          w: g.w,
           h: Math.max(Math.round(r.height * sy), 8),
+          ...(g.bullet ? { bullet: g.bullet } : {}),
           runs: [{ ...style, text: applyTransform(node.textContent!.replace(/\s+/g, ' '), cs.textTransform) }],
           align: cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' || cs.textAlign === 'end' ? 'right' : 'left',
           valign: 'middle',
@@ -439,7 +519,9 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         /* range unsupported — skip */
       }
     }
+    if (itemBullet) pendingMarker = { bullet: itemBullet, inside: cs.listStylePosition === 'inside' }
     for (const child of el.children) visit(child, childBackdrop, opacity)
+    if (itemBullet) pendingMarker = undefined // never leaks past its own item
   }
 
   // start from the slide root's children (the root itself is the full-bleed bg,
@@ -470,36 +552,22 @@ export function extractDeckOps(frames: Iterable<HTMLIFrameElement>): SlideOps[] 
   return slides
 }
 
-// Build the same srcDoc HtmlSlideFrame uses (tokens injected), so an off-screen
-// export frame renders IDENTICALLY to what the Studio shows. Duplicated minimal
-// wrapper here to avoid a circular import with the React component.
-function exportSrcDoc(sectionHtml: string | null | undefined, tokenStyle: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8">
-<style data-ds-tokens>${tokenStyle}</style>
-<style>html,body{margin:0;padding:0;width:${STAGE_W}px;height:${STAGE_H}px;overflow:hidden;background:var(--background,#fff);font-family:var(--font-body,var(--font-sans,system-ui));}
-section.slide,section{box-sizing:border-box;width:${STAGE_W}px;height:${STAGE_H}px;position:relative;overflow:hidden;}
-${DECK_ASSET_FALLBACK_CSS}</style>
-</head><body>${sectionHtml || ''}</body></html>`
-}
-
 // Renders each slide full-size (1280×720) in a hidden iframe, waits for load +
 // webfonts, and extracts native paint-ops. Returns [{w,h,ops}] for the server.
-// `tokenStyleBuilder` builds the DS token CSS (buildDeckTokenStyle from
-// HtmlSlideFrame) so brand vars resolve exactly as on screen.
+// `template` is the deck's DS template: buildSlideDocument writes its tokens and
+// resolves its assets (a referenced icon/illustration/logo exports as a native
+// picture; an unresolved id collapses via DECK_ASSET_FALLBACK_CSS instead of 404ing),
+// so brand vars and art resolve exactly as on screen.
 export async function extractOpsFromSlides(
   slidesHtml: string[] | null | undefined,
-  tokenStyleBuilder: string | (() => string) | null | undefined,
-  { fontMode = 'universal', assetMap = null, chartResolver = null }: { fontMode?: string; assetMap?: Parameters<typeof resolveDeckAssets>[1] | null; chartResolver?: ChartResolver | null } = {},
+  template: SlideDocTemplate | null | undefined,
+  { fontMode = 'universal', chartResolver = null }: { fontMode?: string; chartResolver?: ChartResolver | null } = {},
 ): Promise<SlideOps[]> {
-  const tokenStyle = typeof tokenStyleBuilder === 'function' ? tokenStyleBuilder() : tokenStyleBuilder || ''
+  const tokenStyle = buildDeckTokenStyle(template) // the chart session themes its figures with the same tokens
   const out: SlideOps[] = []
   for (const html of slidesHtml || []) {
-    // resolve DS asset placeholders to the brand's real inlined art so a
-    // referenced icon/illustration/logo exports as a native picture (an
-    // unresolved id collapses via DECK_ASSET_FALLBACK_CSS instead of 404ing)
     // chart placeholders are drawn first (makeDeckChartResolver, the template's theme): the export frame then holds the same SVG the preview shows
     const charted = chartResolver ? chartResolver(html) : html
-    const resolved = assetMap ? resolveDeckAssets(charted, assetMap) : charted
     const frame = document.createElement('iframe')
     frame.setAttribute('sandbox', 'allow-same-origin')
     frame.style.cssText = `position:fixed;left:-99999px;top:0;width:${STAGE_W}px;height:${STAGE_H}px;border:0;visibility:hidden;`
@@ -507,7 +575,7 @@ export async function extractOpsFromSlides(
     try {
       await new Promise((resolve) => {
         frame.onload = resolve
-        frame.srcdoc = exportSrcDoc(resolved, tokenStyle)
+        frame.srcdoc = buildSlideDocument(charted, template, { version: 1, mode: 'export' })
       })
       const doc = frame.contentDocument!
       const win = frame.contentWindow as Win

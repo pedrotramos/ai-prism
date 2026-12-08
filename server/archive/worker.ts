@@ -14,8 +14,8 @@ async function main(): Promise<void> {
     const result = await extractZip(Buffer.from(job.buf), { limits, maxMembers: job.maxMembers, textChars: job.textChars })
     parentPort!.postMessage({ ok: true, result })
   } catch (e) {
-    if (e instanceof ArchiveError) parentPort!.postMessage({ ok: false, code: e.code, message: e.message, skipped: e.skipped })
-    else parentPort!.postMessage({ ok: false, code: 'zip_invalid', message: String((e as Error)?.message ?? e).slice(0, 200) })
+    if (e instanceof ArchiveError) parentPort!.postMessage({ ok: false, code: e.code, message: e.message, skipped: e.skipped, inflatedBytes: e.inflatedBytes })
+    else parentPort!.postMessage({ ok: false, code: 'zip_invalid', message: String((e as Error)?.message ?? e).slice(0, 200), inflatedBytes: limits.maxTotalBytes }) // unknown work: the cap
   }
 }
 
