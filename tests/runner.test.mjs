@@ -179,3 +179,11 @@ test('lastStartedFile names the file still running when the run is cut off, and 
   assert.equal(lastStartedFile('', '/repo', files), 'server/a.test.js')
   assert.equal(lastStartedFile('not json\n', '/repo'), null)
 })
+
+test('lastStartedFile keeps the file whose tests passed but whose process still has an open handle', () => {
+  const events = [
+    JSON.stringify({ event: 'start', file: '/repo/server/finished.test.mjs', name: 'completed', nesting: 0 }),
+    JSON.stringify({ event: 'pass', file: '/repo/server/finished.test.mjs', name: 'completed', nesting: 0, type: 'test' }),
+  ].join('\n')
+  assert.equal(lastStartedFile(events, '/repo', ['server/finished.test.mjs', 'server/next.test.mjs']), 'server/finished.test.mjs')
+})
