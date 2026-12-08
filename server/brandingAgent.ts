@@ -892,6 +892,15 @@ function defaultAppName(siteName: string, language?: string): string {
   return `${clean} ${suffix}`
 }
 
+/**
+ * Discovered asset URLs are untrusted and may carry signed query credentials: the full URL is for fetching only.
+ * Every candidate `source` that is a URL goes through here (creation + prompt), so nothing else reaches the model or the API.
+ */
+function redactAssetSource(src: string): string {
+  if (!/^(?:https?:)?\/\//i.test(src)) return src
+  return redactSourceUrl(src.startsWith('//') ? `https:${src}` : src) ?? ''
+}
+
 function buildDeterministicBranding(
   signals: BrandSignals,
   candidates: LogoCandidate[],
@@ -1108,7 +1117,7 @@ async function synthesizeWithLlm(
       toneHint: c.toneHint,
       brandMatch: c.brandMatch ?? null,
       placement: c.placement || 'unknown',
-      source: c.source.slice(0, 160),
+      source: redactAssetSource(c.source).slice(0, 160),
     })),
   }
 
@@ -1355,7 +1364,7 @@ export async function extractBrandingFromUrl(
       dataUrl: r.dataUrl,
       kind: r.cand.kind,
       toneHint: guessToneFromLabel(`${r.cand.label} ${r.cand.url}`),
-      source: r.cand.url,
+      source: redactAssetSource(r.cand.url),
       score: r.cand.score,
       brandMatch: r.cand.brandMatch,
       placement: r.cand.placement,

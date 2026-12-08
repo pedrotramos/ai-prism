@@ -251,7 +251,7 @@ export function sanitizeSvgMarkup(raw: string): string | null {
     // Strip javascript:/vbscript:/data:text/html in href / xlink:href / src
     .replace(/\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
     // Keep only same-document references (href="#id"); external/relative/protocol-relative hrefs and src are dropped
-    .replace(/\s+(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!["'#])[^\s>]+)/gi, '')
+    .replace(/(?<![\w:.-])(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!["'#])[^\s>]+)/gi, '')
     // Strip external @import or remote url(...) inside <style> blocks
     .replace(/@import\s+[^;]+;?/gi, '')
     .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:)[^)]*\)/gi, 'none')
