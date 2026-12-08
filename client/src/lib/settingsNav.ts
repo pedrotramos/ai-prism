@@ -4,7 +4,7 @@
 // live inside Preferences and the MCP catalog inside Tools, so their old ids
 // stay valid deep links through resolveSettingsTab.
 
-export const MAX_VISIBLE_TABS = 8
+export const MAX_VISIBLE_TABS = 9
 
 interface SettingsTab {
   id: string
@@ -36,6 +36,7 @@ const GROUPS: SettingsGroup[] = [
     labelKey: 'settings.group.admin',
     admin: true,
     tabs: [
+      { id: 'branding', labelKey: 'settings.tab.branding' },
       { id: 'models', labelKey: 'settings.tab.models' },
       { id: 'tools', labelKey: 'settings.tab.tools' },
       { id: 'admins', labelKey: 'settings.tab.admins' },

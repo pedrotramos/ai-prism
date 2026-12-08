@@ -2,6 +2,8 @@ import { useId, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
+import { useBranding } from '../lib/branding.tsx'
+import { deriveThemeVars } from '../../../shared/branding.ts'
 import { putJSON } from '../api.ts'
 import { parseThemeTokens } from '../lib/themePreview.ts'
 import tokensCss from '../styles/tokens.css?raw'
@@ -40,16 +42,18 @@ function MiniApp({ c, x = 0, w = 120 }: { c: ThemeColors; x?: number; w?: number
   )
 }
 
-function ThemePreview({ mode }: { mode: string }) {
+function ThemePreview({ mode, lightAccent, darkAccent }: { mode: string; lightAccent?: string; darkAccent?: string }) {
+  const light = lightAccent ? { ...THEME_COLORS.light, accent: lightAccent } : THEME_COLORS.light
+  const dark = darkAccent ? { ...THEME_COLORS.dark, accent: darkAccent } : THEME_COLORS.dark
   return (
     <svg viewBox="0 0 120 60" preserveAspectRatio="none" aria-hidden className="block w-full h-20 rounded-control border border-[var(--border)]">
       {mode === 'system' ? (
         <>
-          <MiniApp c={THEME_COLORS.light} x={0} w={60} />
-          <MiniApp c={THEME_COLORS.dark} x={60} w={60} />
+          <MiniApp c={light} x={0} w={60} />
+          <MiniApp c={dark} x={60} w={60} />
         </>
       ) : (
-        <MiniApp c={mode === 'light' ? THEME_COLORS.light : THEME_COLORS.dark} />
+        <MiniApp c={mode === 'light' ? light : dark} />
       )}
     </svg>
   )
@@ -143,6 +147,9 @@ export default function PersonalTab({
   children,
 }: PersonalTabProps) {
   const t = useT() as Translate
+  const { branding } = useBranding()
+  const lightAccent = branding.enabled ? deriveThemeVars(branding, 'light').vars['--accent-strong'] : undefined
+  const darkAccent = branding.enabled ? deriveThemeVars(branding, 'dark').vars['--accent-strong'] : undefined
   const notifyId = useId()
   const confidenceId = useId()
   const showConfidence = useShowConfidence()
@@ -247,7 +254,7 @@ export default function PersonalTab({
                     : 'border-[var(--border)] hover:bg-[var(--surface-2)]'
                 }`}
               >
-                <ThemePreview mode={th.id} />
+                <ThemePreview mode={th.id} lightAccent={lightAccent} darkAccent={darkAccent} />
                 <div className="mt-1.5 flex items-center gap-1.5 text-label font-medium px-0.5">
                   {active && <Icon.Check size={13} className="text-[var(--accent)]" />}
                   {th.label}

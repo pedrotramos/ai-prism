@@ -3,7 +3,7 @@ import type { KeyboardEvent, FocusEvent, ReactNode, Ref } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT, useI18n } from '../../lib/i18n.tsx'
 import { toolsPopoverFit } from '../toolsPlacement.ts'
-import { CitationsContext, resolveCite, safeHttpUrl, sourceNumber } from './citationMarks.ts'
+import { CitationsContext, kindMeta, resolveCite, sourceCount, sourceLinks, sourceNumber } from './citationMarks.ts'
 import type { ClientSource, SourceKind, UncItem } from './citationMarks.ts'
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -136,24 +136,29 @@ export function Disclosure({ trigger, panelLabel, children }: { trigger: (p: Tri
 }
 
 // ---- source details ----
-const KIND_KEY: Record<SourceKind, string> = {
-  'uc-table': 'ucTable',
-  genie: 'genie',
-  document: 'document',
-  index: 'index',
-  web: 'web',
-  file: 'file',
-  'uc-function': 'ucFunction',
-  mcp: 'mcp',
+export const kindLabel = (t: Translate, kind: SourceKind, short = false): string => {
+  const m = kindMeta(kind)
+  return t(short ? m.short : m.full)
 }
-export const kindLabel = (t: Translate, kind: SourceKind, short = false): string => t(`message.sourceKind${short ? 'Short' : ''}.${KIND_KEY[kind] ?? 'mcp'}`)
+
+const ICONS = {
+  database: Icon.Database,
+  view: Icon.Layers,
+  metric: Icon.Gauge,
+  genie: Icon.Database,
+  agent: Icon.Bot,
+  thread: Icon.History,
+  knowledge: Icon.Quote,
+  document: Icon.File,
+  web: Icon.Globe2,
+  function: Icon.Wrench,
+  mcp: Icon.Plug,
+  unknown: Icon.Info,
+} as const
 
 export function SourceKindIcon({ kind, size = 14 }: { kind: SourceKind; size?: number }) {
-  if (kind === 'web') return <Icon.Globe2 size={size} />
-  if (kind === 'document' || kind === 'file') return <Icon.File size={size} />
-  if (kind === 'uc-function') return <Icon.Wrench size={size} />
-  if (kind === 'mcp') return <Icon.Plug size={size} />
-  return <Icon.Database size={size} />
+  const Glyph = ICONS[kindMeta(kind).icon]
+  return <Glyph size={size} />
 }
 
 function formatDay(iso: string | undefined, locale: string): string | null {
@@ -182,10 +187,11 @@ export function SourceDetails({ source }: { source: ClientSource }) {
   const t = useT() as Translate
   const { locale } = useI18n()
   const published = formatDay(source.publishedAt, locale)
-  const explorer = safeHttpUrl(source.explorerUrl)
-  const page = safeHttpUrl(source.url)
+  const links = sourceLinks(source)
+  const count = sourceCount(source)
   const rows: Array<[string, string]> = []
   if (source.page) rows.push([t('message.source.page'), source.page])
+  if (count != null) rows.push([t('message.source.snippets'), String(count)])
   if (typeof source.rows === 'number') rows.push([t('message.source.rows'), source.rows.toLocaleString(locale)])
   if (published) rows.push([t('message.source.published'), published])
   return (
@@ -207,8 +213,11 @@ export function SourceDetails({ source }: { source: ClientSource }) {
           ))}
         </span>
       )}
-      {explorer && <OutLink href={explorer}>{t('message.source.openExplorer')}</OutLink>}
-      {page && <OutLink href={page}>{t('message.source.openPage')}</OutLink>}
+      {links.map((l) => (
+        <OutLink key={l.href} href={l.href}>
+          {t(l.labelKey)}
+        </OutLink>
+      ))}
     </>
   )
 }
