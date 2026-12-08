@@ -6,7 +6,7 @@ DROP FUNCTION IF EXISTS ai_prism.aip_admin_activity_days(date, date, text);
 DROP FUNCTION IF EXISTS ai_prism.aip_admin_activity_breakdown(date, date, text, text);
 DROP FUNCTION IF EXISTS ai_prism.aip_admin_first_artifact_version();
 DROP FUNCTION IF EXISTS ai_prism.aip_admin_list_shares_v2(int, timestamptz, bigint, text, text);
-DROP FUNCTION IF EXISTS ai_prism.aip_admin_revoke_share_v2(bigint, text);
+DROP FUNCTION IF EXISTS ai_prism.aip_admin_revoke_share_v2(bigint, text, text, jsonb);
 
 DROP POLICY IF EXISTS aipo_definer_read ON ai_prism.chat_sessions;
 DROP POLICY IF EXISTS aipo_definer_read ON ai_prism.chat_messages;

@@ -15,7 +15,7 @@
 --   aip_admin_activity_breakdown(from, to, dim, user)  per kind | model | tool | artifact_kind: calls, errors, cost, users
 --   aip_admin_first_artifact_version()             the oldest user-made version (for the 'before versioning' note)
 --   aip_admin_list_shares_v2(limit, before_at, before_id, status, owner)   every share with recipients, grant, versions and last view
---   aip_admin_revoke_share_v2(id, reason)          revokes, notifies the owner and returns the row (the route writes the audit row, same tx)
+--   aip_admin_revoke_share_v2(id, reason, actor, details)  revokes, writes the audit row and notifies the owner, all in the caller's tx
 -- The readers are plpgsql with an insufficient_privilege handler (QA O1 r1): if the function owner cannot read a table (an ownership
 -- transfer after the migration), they return no rows instead of an error. The revoke stays loud: it is a mutation.
 --
@@ -222,11 +222,15 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_list_shares_v2(p_limit int, p_befo
   END
   $fn$;
 
--- Revokes one ACTIVE share and tells its owner, in the caller's transaction (aips_share_guard keeps the revoke one-way). p_reason is
--- 1..500 characters after trimming; NULL only for the transitional DELETE route. Always one row: revoked = false (and no notification) for an
--- unknown or inactive share, or without the flag and an identity. The owner is not notified of a revoke of her own share. The payload's reason
--- is cut at 375 characters when it is over 1500 bytes, so the notification (2048-byte cap) can never refuse a valid revoke.
-CREATE OR REPLACE FUNCTION ai_prism.aip_admin_revoke_share_v2(p_id bigint, p_reason text)
+-- Revokes one ACTIVE share, tells its owner and writes its audit row, in the caller's transaction (aips_share_guard keeps the revoke one-way):
+-- the audit row is part of the function, so no caller can revoke without it (QA r1: the app wrapper alone was skippable). p_reason is 1..500
+-- characters after trimming; NULL only for the transitional DELETE route. p_actor_hash is the app's keyed actor hash and p_details its redacted
+-- details (the app owns the key and the redaction); without them the audit row carries aip_actor_hash() and {by, reason}. Always one result row:
+-- revoked = false (nothing written) for an unknown or inactive share, or without the flag and an identity. The owner is not notified of a
+-- revoke of her own share. The payload's reason is cut at 375 characters when over 1500 bytes, so the notification (2048-byte cap) can never
+-- refuse a valid revoke. Trust model (D98): the flag and identity are the trusted server's assertions, as for every policy since 0003.
+DROP FUNCTION IF EXISTS ai_prism.aip_admin_revoke_share_v2(bigint, text);
+CREATE OR REPLACE FUNCTION ai_prism.aip_admin_revoke_share_v2(p_id bigint, p_reason text, p_actor_hash text DEFAULT NULL, p_details jsonb DEFAULT NULL)
   RETURNS TABLE (revoked boolean, owner text, kind text, artifact_kind text, artifact_id bigint)
   LANGUAGE plpgsql VOLATILE SECURITY DEFINER
   SET search_path = ai_prism, pg_temp
@@ -250,6 +254,9 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_revoke_share_v2(p_id bigint, p_rea
       RETURN QUERY SELECT false, NULL::text, NULL::text, NULL::text, NULL::bigint;
       RETURN;
     END IF;
+    INSERT INTO ai_prism.admin_audit (actor_hash, action, target, details)
+    VALUES (coalesce(NULLIF(p_actor_hash, ''), ai_prism.aip_actor_hash(), 'unknown'), 'share.revoke', 'share:' || r.id,
+            coalesce(p_details, CASE WHEN v_reason IS NULL THEN jsonb_build_object('by', 'admin') ELSE jsonb_build_object('by', 'admin', 'reason', v_reason) END));
     IF r.created_by IS DISTINCT FROM lower(current_setting('app.user_email', true)) THEN
       PERFORM ai_prism.aip_notify(r.created_by, 'share.revoked', jsonb_build_object(
         'shareId', r.id::text, 'kind', r.kind, 'artifactKind', r.artifact_kind, 'artifactId', r.artifact_id::text,

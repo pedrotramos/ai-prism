@@ -6,11 +6,12 @@
 // (writes revoked_at, tells the owner, returns the row). Both read the admin flag the transaction carries (withTx { admin: true }, set only
 // behind requireAdmin) and return nothing / false without it.
 //
-// The revoke is ONE transaction: the revoke, the owner's notification (written by the function) and the audit row
-// share.revoke { by: 'admin', reason }, target share:<id>, counts and kinds only. Any step failing rolls all of them back.
+// The revoke is ONE transaction, all of it inside aip_admin_revoke_share_v2: the revoke, the audit row share.revoke { by: 'admin', reason }
+// (target share:<id>, counts and kinds only) and the owner's notification. A caller cannot revoke without the audit row; any step failing
+// rolls all of them back.
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
-import { recordAdminAction, encodeCursor } from '../audit.ts'
+import { actorHash, cleanDetails, encodeCursor } from '../audit.ts'
 import type { AdminShareRow, AdminShareRecipient, ShareStatus } from '../../shared/observability.ts'
 
 export type AdminShareItem = AdminShareRow
@@ -69,7 +70,7 @@ export async function listAdminShares(adminEmail: Ident, adminToken: Ident, { li
 }
 
 /**
- * Revokes one ACTIVE share, notifies its owner and writes the audit row, in one transaction. `reason` is the cleaned text (1..500) or null for
+ * Revokes one ACTIVE share, writes the audit row and notifies its owner, in one transaction (all inside the SQL function). `reason` is the cleaned text (1..500) or null for
  * the transitional DELETE route (until O4). False when there was nothing to revoke (unknown id, already revoked or expired): the route answers 404.
  */
 export async function revokeShareAsAdmin(adminEmail: Ident, adminToken: Ident, id: string, reason: string | null = null): Promise<boolean> {
@@ -77,10 +78,10 @@ export async function revokeShareAsAdmin(adminEmail: Ident, adminToken: Ident, i
     adminEmail,
     adminToken,
     async (c: DbClient) => {
-      const r = await c.query(`SELECT revoked FROM ai_prism.aip_admin_revoke_share_v2($1::bigint, $2)`, [id, reason])
-      if (r.rows[0]?.revoked !== true) return false
-      await recordAdminAction(c, adminEmail, { action: 'share.revoke', target: `share:${id}`, details: reason == null ? { by: 'admin' } : { by: 'admin', reason } })
-      return true
+      // the function writes the audit row itself (same transaction); the app supplies its keyed actor hash and the redacted details
+      const details = cleanDetails(reason == null ? { by: 'admin' } : { by: 'admin', reason })
+      const r = await c.query(`SELECT revoked FROM ai_prism.aip_admin_revoke_share_v2($1::bigint, $2, $3, $4::jsonb)`, [id, reason, actorHash(adminEmail), JSON.stringify(details)])
+      return r.rows[0]?.revoked === true
     },
     { admin: true }
   )
