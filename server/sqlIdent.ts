@@ -32,8 +32,20 @@ export function blankSqlNoise(sql: string): string {
       stop = e === -1 ? sql.length : e
       out += blank(i, stop)
     } else if (two === '/*') {
-      const e = sql.indexOf('*/', i + 2)
-      stop = e === -1 ? sql.length : e + 2
+      // block comments nest (Databricks SQL): blank until the depth is back to 0; unterminated blanks to the end
+      let depth = 1
+      let j = i + 2
+      while (j < sql.length && depth > 0) {
+        const pair = sql.slice(j, j + 2)
+        if (pair === '/*') {
+          depth++
+          j += 2
+        } else if (pair === '*/') {
+          depth--
+          j += 2
+        } else j++
+      }
+      stop = depth === 0 ? j : sql.length
       out += blank(i, stop)
     } else if (c === "'" || c === '"') {
       let j = i + 1
