@@ -238,19 +238,23 @@ function fromBase64Utf8(b64: string): string {
 export interface WorkMeter { reads: number }
 
 // encoded forms of / : ? # @ → the literal character (percent, HTML references, CSS escapes), so pass 2 sees them
+const DELIMS = '2[fF]|3[aA]|3[fF]|23|40|3[bB]' // / : ? # @ ;
 const PUNCT_ENCODED = new RegExp(
   [
-    '%(?:2[fF]|3[aA]|3[fF]|23|40)',
-    '&#0*(?:47|58|63|35|64)(?:;|(?!\\d))',
-    '&#[xX]0*(?:2[fF]|3[aA]|3[fF]|23|40)(?:;|(?![0-9a-fA-F]))',
-    '&(?:sol|colon|quest|num|commat);',
-    '\\\\0{0,4}(?:2[fF]|3[aA]|3[fF]|23|40)(?:\\r\\n|[ \\t\\n\\r\\f]|(?![0-9a-fA-F]))',
-    '\\\\[/:?#@]',
+    `%(?:${DELIMS})`,
+    '&#0*(?:47|58|63|35|64|59)(?:;|(?!\\d))',
+    `&#[xX]0*(?:${DELIMS})(?:;|(?![0-9a-fA-F]))`,
+    '&(?:sol|colon|quest|num|commat|semi);',
+    `\\\\0{0,4}(?:${DELIMS})(?:\\r\\n|[ \\t\\n\\r\\f]|(?![0-9a-fA-F]))`, // CSS hex escape
+    `\\\\u00(?:${DELIMS})`, // JSON / JavaScript \uXXXX
+    `\\\\u\\{0*(?:${DELIMS})\\}`, // \u{...}
+    `\\\\x(?:${DELIMS})`, // \xNN
+    '\\\\[/:?#@;]',
   ].join('|'),
   'g',
 )
-const PUNCT_BY_CODE: Record<string, string> = { '2f': '/', '3a': ':', '3f': '?', '23': '#', '40': '@', '47': '/', '58': ':', '63': '?', '35': '#', '64': '@' }
-const PUNCT_BY_NAME: Record<string, string> = { sol: '/', colon: ':', quest: '?', num: '#', commat: '@' }
+const PUNCT_BY_CODE: Record<string, string> = { '2f': '/', '3a': ':', '3f': '?', '23': '#', '40': '@', '3b': ';', '47': '/', '58': ':', '63': '?', '35': '#', '64': '@', '59': ';' }
+const PUNCT_BY_NAME: Record<string, string> = { sol: '/', colon: ':', quest: '?', num: '#', commat: '@', semi: ';' }
 
 function decodePunct(m: string): string {
   if (m[0] === '%') return PUNCT_BY_CODE[m.slice(1).toLowerCase()]!
@@ -260,9 +264,12 @@ function decodePunct(m: string): string {
     const digits = m.slice(hex ? 3 : 2).replace(/;$/, '').replace(/^0+/, '')
     return PUNCT_BY_CODE[hex ? digits.toLowerCase() : digits]!
   }
-  // CSS escape: backslash + literal char, or backslash + hex code (+ optional whitespace)
   const body = m.slice(1)
-  if (body.length === 1 && '/:?#@'.includes(body)) return body
+  if (body.length === 1 && '/:?#@;'.includes(body)) return body // `\/`
+  if (body[0] === 'u' || body[0] === 'x') {
+    return PUNCT_BY_CODE[body.slice(1).replace(/[{}]/g, '').replace(/^0+/, '').toLowerCase()] ?? m
+  }
+  // CSS escape: backslash + hex code (+ optional whitespace)
   return PUNCT_BY_CODE[body.replace(/[ \t\n\r\f]+$/, '').replace(/^0+/, '').toLowerCase()] ?? m
 }
 
@@ -297,6 +304,29 @@ function scrubRun(run: string): string {
   return out
 }
 
+// A credential-looking parameter name (the value of a split `key=value` fragment is a secret even with no URL around it)
+const CRED_NAME = /token|secret|passw|pwd|credential|jwt|bearer|signature|apikey|api[_-]?key|access[_-]?key|session|auth|(?:^|[._-])(?:sig|sid|key|code)$/i
+
+/**
+ * A run with no `/`: a query/fragment/parameter piece that was split from its URL (another field, another line).
+ * Lexical, no scheme needed: `?a=b`, `#a=b`, `&a=b`, `;a=b` pieces and any `x?a=b` lose the piece; `name=value` pairs
+ * with a credential-looking name are dropped (colors like #336699 and prose are untouched).
+ */
+function scrubBare(run: string): string {
+  if (!run.includes('=') && !run.includes('?')) return run
+  if (run.includes('=') && '?#&;'.includes(run[0]!)) return ''
+  const q = run.indexOf('?')
+  if (q > 0 && /^[\w.%~+-]+=/.test(run.slice(q + 1))) return run.slice(0, q)
+  if (!run.includes('=')) return run
+  return run
+    .split('&')
+    .filter((part) => {
+      const m = /^([\w.%~+-]+)=/.exec(part)
+      return !(m && CRED_NAME.test(m[1]!))
+    })
+    .join('&')
+}
+
 /** Removes userinfo, `;params`, query and fragment from every URL-shaped run in `text` (idempotent, linear). */
 export function redactUrlsInText(text: string, meter?: WorkMeter): string {
   if (typeof text !== 'string' || !text) return text
@@ -315,7 +345,7 @@ export function redactUrlsInText(text: string, meter?: WorkMeter): string {
     if (i < n && !RUN_TERMINATOR.has(t[i]!)) continue
     if (i > start) {
       const run = t.slice(start, i)
-      parts.push(run.includes('/') ? scrubRun(run) : run)
+      parts.push(run.includes('/') ? scrubRun(run) : scrubBare(run))
     }
     if (i < n) parts.push(t[i]!)
     start = i + 1

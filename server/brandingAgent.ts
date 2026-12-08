@@ -1199,16 +1199,19 @@ async function synthesizeWithLlm(
       return null
     }
 
+    // every model-produced string goes through the copy scrubber before it can reach normalizeBranding (and storage)
+    const modelCopy = (v: unknown): string | undefined => (typeof v === 'string' ? stripUrlsFromCopy(v) : undefined)
+    const modelName = modelCopy(parsed.appName)
     const merged = normalizeBranding({
       ...base,
       enabled: true,
-      appName: typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.appName,
-      sidebarTitle: agentSidebarTitle(parsed.sidebarTitle, typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.appName),
+      appName: modelName?.trim() ? modelName : base.appName,
+      sidebarTitle: agentSidebarTitle(modelCopy(parsed.sidebarTitle), modelName?.trim() ? modelName : base.appName),
       hideSidebarTitle: typeof parsed.hideSidebarTitle === 'boolean' ? parsed.hideSidebarTitle : base.hideSidebarTitle,
-      browserTitle: typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName : base.browserTitle,
-      welcomeTitle: typeof parsed.welcomeTitle === 'string' ? parsed.welcomeTitle : base.welcomeTitle,
+      browserTitle: modelName?.trim() ? modelName : base.browserTitle,
+      welcomeTitle: modelCopy(parsed.welcomeTitle) ?? base.welcomeTitle,
       welcomeTitleItalic: typeof parsed.welcomeTitleItalic === 'boolean' ? parsed.welcomeTitleItalic : base.welcomeTitleItalic,
-      welcomeSubtitle: typeof parsed.welcomeSubtitle === 'string' ? parsed.welcomeSubtitle : base.welcomeSubtitle,
+      welcomeSubtitle: modelCopy(parsed.welcomeSubtitle) ?? base.welcomeSubtitle,
       accentColor: normalizeHex(parsed.accentColor) || base.accentColor,
       accentColorDark: normalizeHex(parsed.accentColorDark) || base.accentColorDark,
       defaultTheme: parsed.defaultTheme === 'light' || parsed.defaultTheme === 'dark' || parsed.defaultTheme === 'system'
@@ -1229,7 +1232,7 @@ async function synthesizeWithLlm(
       favicon: pickCandidate('selectedFaviconIndex', base.favicon),
     })
 
-    const rationale = typeof parsed.rationale === 'string' ? parsed.rationale.trim().slice(0, 500) : ''
+    const rationale = stripUrlsFromCopy(typeof parsed.rationale === 'string' ? parsed.rationale.trim().slice(0, 500) : '')
     return { branding: merged, rationale, usedLlm: true, modelUsed: picked.id }
   } catch (err) {
     logger.warn('branding agent LLM synthesis failed, falling back to heuristics', { err })

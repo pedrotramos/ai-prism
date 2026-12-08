@@ -273,6 +273,8 @@ test('AC-R6: redactUrlsInText / redactUrlsDeep are idempotent and drop query, fr
     'url(https://a.example/f.woff2?access_token=cnryC) "https:&#47;&#47;a.example&#47;x&#63;t=cnryD"',
     'https%3A%2F%2Fa.example%2Fx%3Ft%3DcnryE u\\72l(h\\74tps\\3a //a.example/x\\3f t=cnryF)',
     'a\\\\2f b %252F plain text, no urls here; and/or maybe?',
+    String.raw`https\u003a\u002f\u002fa.example\u002fx\u003ft=cnryG \x2f\u{2f}\\u002f?cnryH`,
+    '?access_token=cnryI #access_token=cnryJ &api_key=cnryK see x?sig=cnryL, session_token=cnryM a=1&auth=cnryN color #336699 and rgb(0 0 0)',
   ]
   for (const s of samples) {
     const once = redactUrlsInText(s)
@@ -285,6 +287,7 @@ test('AC-R6: redactUrlsInText / redactUrlsDeep are idempotent and drop query, fr
   assert.equal(d1.img, deep.img) // base64 images are exempt by shape
   assert.notEqual(d1, deep) // a copy
   assert.equal(redactUrlsInText('https://a.example/x;jsessionid=1/y?z=1#f'), 'https://a.example/x/y')
+  assert.equal(redactUrlsInText('fill #336699 and 50%'), 'fill #336699 and 50%') // colors and prose survive
 })
 
 test('AC-R6: redactUrlsInText does linear work (counted reads, not wall time)', () => {
@@ -295,6 +298,9 @@ test('AC-R6: redactUrlsInText does linear work (counted reads, not wall time)', 
     (n) => '&#47;'.repeat(n),
     (n) => 'https://a.example/x;'.repeat(n),
     (n) => '\\'.repeat(n),
+    (n) => '\\u002f'.repeat(n),
+    (n) => '\\\\u002f'.repeat(n),
+    (n) => 'a=1&'.repeat(n),
   ]
   for (const mk of inputs) {
     const reads = (n: number) => { const m = { reads: 0 }; redactUrlsInText(mk(n), m); return m.reads }
@@ -328,8 +334,8 @@ for (const [name, description, canary] of [
   ['fully unicode-escaped URL', String.raw`https\u003a\u002f\u002fcdn.example\u002flogo.svg\u003faccess_token=unicodecanary`, 'unicodecanary'],
   ['unicode-escaped URL, braces form', String.raw`https\u{3a}\u{2f}\u{2f}cdn.example\u{2f}logo.svg\u{3f}access_token=bracescanary`, 'bracescanary'],
   ['double-escaped (JSON in JSON)', String.raw`https\\u003a\\u002f\\u002fcdn.example\\u002flogo.svg\\u003faccess_token=doublecanary`, 'doublecanary'],
-] as Array<[string, string, string]>) {
-  test(`AC-R1/R3 (QA r3): ${name} never reaches prompt, API or stored branding, even when the model echoes it`, async () => {
+] as Array<[string, string, string]>) for (const echoAlways of [false, true]) {
+  test(`AC-R1/R3 (QA r3): ${name} never reaches prompt, API or stored branding (model echoes ${echoAlways ? 'it even unseen' : 'what it saw'})`, async () => {
     const messages: Msg[] = []
     const html = `<!doctype html><html><head><title>Acme</title><meta property="og:site_name" content="https://cdn.example/assets/logo.svg"><meta name="description" content="${description}"></head><body></body></html>`
     const result = await extractBrandingFromUrl('https://brand.example/', { email: 'qa@example.invalid', token: 'synthetic-token', language: 'en' }, {
@@ -338,8 +344,8 @@ for (const [name, description, canary] of [
       llmComplete: (async (_t: string, _m: string, seen: Msg[]) => {
         messages.push(...seen)
         // the model echoes what it saw, and also what the page said (a model may decode escapes on its own)
-        const echoed = JSON.stringify(seen).includes(canary) ? description : 'not-present'
-        return JSON.stringify({ appName: `Acme ${echoed}`, welcomeSubtitle: `Echo ${echoed} ${canary}`, rationale: `Copied ${echoed}`, accentColor: '#336699' })
+        const echoed = echoAlways || JSON.stringify(seen).includes(canary) ? description : 'not-present'
+        return JSON.stringify({ appName: `Acme ${echoed}`, welcomeSubtitle: `Echo ${echoed}`, rationale: `Copied ${echoed}`, accentColor: '#336699' })
       }) as never,
     })
     const stored = normalizeBranding(cleanBrandingImages(result.branding))
