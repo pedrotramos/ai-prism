@@ -99,6 +99,16 @@ const lastAssistant = async (sid: string, email = USER) => [...(await json(email
 
 describe('UC skills on the turn routes', { skip: SKIP }, () => {
   before(async () => {
+    // The schema must not depend on which file ran first: on a database no earlier file migrated (a shard whose split puts this
+    // file first) the DELETE below failed, and the broken `after` hung the shard until its 15 min limit. migrateUp is idempotent.
+    const { migrateUp } = await import('../db/migrate.ts')
+    const m = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
+    await m.connect()
+    try {
+      await migrateUp(m, { log: { log() {}, warn() {} } })
+    } finally {
+      await m.end().catch(() => {})
+    }
     const { app } = await import('../index.js')
     const { setUcAccessChecker } = await import('./access.ts')
     const { createAccessChecker } = await import('./access.ts')
@@ -129,10 +139,13 @@ describe('UC skills on the turn routes', { skip: SKIP }, () => {
   })
 
   after(async () => {
-    await new Promise((r) => {
-      server?.close(r)
-      server?.closeAllConnections()
-    })
+    // `server` is unset when `before` failed before listening: waiting on its close callback would never settle and hang the process
+    if (server) {
+      await new Promise((r) => {
+        server.close(r)
+        server.closeAllConnections()
+      })
+    }
     await gw?.close()
     await sql(`DELETE FROM chat_sessions WHERE user_email = ANY($1)`, [[USER, OTHER]])
     await sql(`DELETE FROM user_skill_prefs WHERE user_email = ANY($1)`, [[USER, OTHER]])

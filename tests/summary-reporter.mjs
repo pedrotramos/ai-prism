@@ -5,6 +5,11 @@
 // reads (see INFRA_SKIP_PREFIX in tests/run.mjs).
 export default async function* summaryReporter(source) {
   for await (const { type, data } of source) {
+    // a start marker per test: when the shard limit kills the run, tests/run.mjs names the file that was still running
+    if (type === 'test:start') {
+      yield JSON.stringify({ event: 'start', file: data.file || null, name: data.name, nesting: data.nesting }) + '\n'
+      continue
+    }
     if (type !== 'test:pass' && type !== 'test:fail') continue
     yield JSON.stringify({
       event: type === 'test:pass' ? 'pass' : 'fail',

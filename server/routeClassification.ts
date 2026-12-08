@@ -119,6 +119,9 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/admin\//, // admin settings, audit, catalogs, usage, skills sources
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/admins(\/|$)/,
   /^(GET|POST|PATCH|DELETE) \/api\/agents(\/|$)/, // the caller's own agents and their runs (own rows)
+  /^(GET|POST|PUT|PATCH|DELETE) \/api\/studio-agents(\/|$)/, // Studio agents: the caller's rank on an AGENT (owner, editor, user); no chat, no artifact
+  /^(GET|POST) \/api\/studio-agent-runs(\/|$)/, // the caller's own runs (runner-only)
+  /^(GET|POST) \/api\/notifications(\/|$)/, // the caller's own notifications
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/deck-templates(\/|$)/, // design systems, not chats
   /^(GET|POST|DELETE) \/api\/mcp\/connections(\/|$)/,
   /^GET \/api\/mcp-apps\/status$/,

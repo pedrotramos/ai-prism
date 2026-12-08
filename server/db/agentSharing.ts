@@ -84,12 +84,20 @@ export async function decideShare(
   return q.rows[0].outcome as DecideOutcome
 }
 
-export async function listNotifications(c: DbClient, { unreadOnly = false }: { unreadOnly?: boolean } = {}): Promise<UserNotification[]> {
-  const q = await c.query(`SELECT id, kind, payload, created_at, read_at FROM user_notifications ${unreadOnly ? 'WHERE read_at IS NULL' : ''} ORDER BY id DESC LIMIT 200`)
+/**
+ * The caller's notifications. With `recipient` (the routes always pass it) the query carries the application's own scope; the policies are the
+ * second line, and the only one for a caller that names no recipient (the policy tests).
+ */
+export async function listNotifications(c: DbClient, { recipient, unreadOnly = false }: { recipient?: string; unreadOnly?: boolean } = {}): Promise<UserNotification[]> {
+  const where = [recipient === undefined ? '' : 'recipient_email = lower($1)', unreadOnly ? 'read_at IS NULL' : ''].filter(Boolean).join(' AND ')
+  const q = await c.query(`SELECT id, kind, payload, created_at, read_at FROM user_notifications ${where ? `WHERE ${where}` : ''} ORDER BY id DESC LIMIT 200`, recipient === undefined ? [] : [recipient])
   return q.rows.map((r) => ({ id: Number(r.id), kind: r.kind, payload: r.payload, createdAt: ms(r.created_at) ?? 0, readAt: ms(r.read_at) }))
 }
 
-export async function markNotificationRead(c: DbClient, id: number): Promise<boolean> {
-  const q = await c.query(`UPDATE user_notifications SET read_at = coalesce(read_at, now()) WHERE id = $1`, [id])
+export async function markNotificationRead(c: DbClient, id: number, recipient?: string): Promise<boolean> {
+  const q =
+    recipient === undefined
+      ? await c.query(`UPDATE user_notifications SET read_at = coalesce(read_at, now()) WHERE id = $1`, [id])
+      : await c.query(`UPDATE user_notifications SET read_at = coalesce(read_at, now()) WHERE id = $1 AND recipient_email = lower($2)`, [id, recipient])
   return (q.rowCount ?? 0) > 0
 }

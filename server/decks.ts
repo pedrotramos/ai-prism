@@ -12,6 +12,16 @@ interface PaintRun {
   italic?: boolean
   tracking?: number
 }
+// A list item's marker, as the client extracted it (domToSlideOps `Bullet`): `indent` is stage px, `start` the item's own counter value.
+interface PaintBullet {
+  kind?: string
+  char?: string
+  style?: string
+  start?: number
+  color?: string
+  indent?: number
+  level?: number
+}
 interface PaintOp {
   type?: string
   x: number
@@ -25,6 +35,7 @@ interface PaintOp {
   transparency?: number
   fit?: string
   runs?: PaintRun[]
+  bullet?: PaintBullet
   lineHeight?: number
   align?: PptxGenJS.HAlign
   valign?: PptxGenJS.VAlign
@@ -63,8 +74,12 @@ export async function renderPptxFromOps(
   pptx.author = 'AI Prism'
   pptx.title = deck?.title || 'Apresentação'
 
+  // marker colours that differ from the item's text colour, per slide in text-op order: pptxgenjs has no bullet colour, so a:buClr is injected after
+  const bulletColors: Array<Array<string | null>> = []
   for (const slide of slides || []) {
     const s = pptx.addSlide()
+    const slideBulletColors: Array<string | null> = []
+    bulletColors.push(slideBulletColors)
     const stageW = slide.w || 1280
     const stageH = slide.h || 720
     const kx = SLIDE_W / stageW // px → inches
@@ -114,6 +129,8 @@ export async function renderPptxFromOps(
           // multiple, matching the browser's line box exactly.
           const maxSize = Math.max(...op.runs.map((r: PaintRun) => r.size || 12))
           const lineSpacing = Math.round(maxSize * (op.lineHeight || 1.15) * 10) / 10
+          const bullet = nativeBullet(op.bullet, kx)
+          if (bullet) slideBulletColors.push(markerColor(op.bullet, runs[0]?.options.color))
           s.addText(runs, {
             x, y, w, h,
             align: op.align || 'left',
@@ -121,6 +138,7 @@ export async function renderPptxFromOps(
             margin: 0,
             lineSpacing,
             wrap: true,
+            ...(bullet ? { bullet } : {}),
           })
         }
       } catch {
@@ -129,7 +147,8 @@ export async function renderPptxFromOps(
     }
   }
   // pptxgenjs still accepts the legacy bare string at runtime; its types only know the props object
-  const buf = (await pptx.write('nodebuffer' as unknown as PptxGenJS.WriteProps)) as Buffer
+  let buf = (await pptx.write('nodebuffer' as unknown as PptxGenJS.WriteProps)) as Buffer
+  if (bulletColors.some((c) => c.some(Boolean))) buf = await injectBulletColors(buf, bulletColors)
   if (embedFonts && fontAssets.length) {
     try {
       return await embedFontsInPptx(buf, fontAssets)
@@ -139,6 +158,45 @@ export async function renderPptxFromOps(
     }
   }
   return buf
+}
+
+// pptxgenjs bullet options for a list-item op: a character bullet (4-hex code, default dot when the marker is not a BMP character) or an auto-number
+// scheme with the item's own start, hanging by the marker gutter (points). Undefined = a plain paragraph (a:buNone), today's output.
+function nativeBullet(b: PaintBullet | undefined, kx: number): Record<string, unknown> | undefined {
+  if (!b || (b.kind !== 'char' && b.kind !== 'num')) return undefined
+  const indent = Math.max(Math.round(((Number(b.indent) || 0) * kx * 72) * 10) / 10, 4) // px → in → pt
+  if (b.kind === 'num') return { type: 'number', style: b.style || 'arabicPeriod', numberStartAt: Math.max(Math.round(Number(b.start) || 1), 1), indent }
+  const cp = b.char ? b.char.codePointAt(0) : undefined
+  const code = cp !== undefined && cp > 0x20 && cp <= 0xffff ? cp.toString(16).toUpperCase().padStart(4, '0') : '2022'
+  return { characterCode: code, indent }
+}
+
+// The marker colour when it differs from the paragraph's text colour (otherwise PowerPoint follows the text, which already matches).
+function markerColor(b: PaintBullet | undefined, textColor: unknown): string | null {
+  const c = typeof b?.color === 'string' && /^[0-9A-Fa-f]{6}$/.test(b.color) ? b.color.toUpperCase() : null
+  return c && c !== String(textColor || '').toUpperCase() ? c : null
+}
+
+// Insert <a:buClr> before each bullet's <a:buSzPct> (schema order: buClr, buSzPct, buFont, buChar|buAutoNum). Bullet paragraphs appear in the slide
+// XML in op order, and every bullet op is one paragraph, so the nth buSzPct belongs to the nth bullet op of that slide.
+async function injectBulletColors(buf: Buffer, perSlide: Array<Array<string | null>>): Promise<Buffer> {
+  try {
+    const zip = await JSZip.loadAsync(buf)
+    for (const [i, colors] of perSlide.entries()) {
+      if (!colors.some(Boolean)) continue
+      const f = zip.file(`ppt/slides/slide${i + 1}.xml`)
+      if (!f) continue
+      let n = 0
+      const xml = (await f.async('string')).replace(/<a:buSzPct val="100000"\/>/g, (m) => {
+        const c = colors[n++]
+        return c ? `<a:buClr><a:srgbClr val="${c}"/></a:buClr>${m}` : m
+      })
+      zip.file(`ppt/slides/slide${i + 1}.xml`, xml)
+    }
+    return await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+  } catch {
+    return buf // colour is cosmetic: never lose the export over it
+  }
 }
 
 // Embed the design system's TrueType fonts into a .pptx so the deck renders in

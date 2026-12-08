@@ -106,7 +106,7 @@ export function summarizeEvents(text, root) {
     } catch {
       continue
     }
-    if (e.type === 'suite') continue
+    if (e.event === 'start' || e.type === 'suite') continue
     const file = e.file ? path.relative(root, e.file).split(path.sep).join('/') : '(unknown)'
     const f = (byFile[file] ||= { pass: 0, fail: 0, skipped: 0, todo: 0 })
     totals.tests++
@@ -118,6 +118,51 @@ export function summarizeEvents(text, root) {
     }
   }
   return { totals, byFile, infraSkips }
+}
+
+/**
+ * Which file(s) a shard that hit its time limit was running. node's reporter has no file-level completion event, so the
+ * events alone cannot tell "finished its tests but the process never exited" from "stuck before its first test". Files run one
+ * at a time (--test-concurrency=1), hence:
+ *   - `open`: files with a test that started and never finished (certain: that test was running);
+ *   - otherwise `candidates`: the last file that reported (every test done: an open handle keeps its process alive) and the
+ *     file after it in `files` (no test reported yet: stuck while loading or in a before hook).
+ * Returns { open: string[], candidates: string[] }; both empty when nothing reported and `files` is empty.
+ */
+export function hangCandidates(text, root, files = []) {
+  let last = null
+  const pending = new Map()
+  for (const line of String(text).split('\n')) {
+    if (!line.trim()) continue
+    let e
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!e.file) continue
+    const rel = path.relative(root, e.file).split(path.sep).join('/')
+    last = rel
+    pending.set(rel, (pending.get(rel) || 0) + (e.event === 'start' ? 1 : -1))
+  }
+  const open = [...pending].filter(([, n]) => n > 0).map(([f]) => f)
+  if (open.length) return { open, candidates: [] }
+  if (last === null) return { open: [], candidates: files.slice(0, 1) }
+  const i = files.indexOf(last)
+  const next = i >= 0 ? files[i + 1] : undefined
+  return { open: [], candidates: next ? [last, next] : [last] }
+}
+
+/** The `::error::` lines that name the culprit of a timed-out shard (see hangCandidates). */
+export function hangReport({ open, candidates }) {
+  if (open.length) return [`::error::the file still running (a test started and never finished): ${open.join(', ')}`]
+  if (candidates.length === 1) return [`::error::the file still running: ${candidates[0]}`]
+  if (candidates.length) {
+    return [
+      `::error::the run cannot tell which of these was still running: ${candidates[0]} (every test finished: an open handle keeps its process alive) or ${candidates[1]} (nothing reported yet: stuck while loading or in a before hook)`,
+    ]
+  }
+  return []
 }
 
 /** Gate rules; returns { ok, errors, warnings }. */
@@ -225,8 +270,12 @@ function main() {
         env: testChildEnv(process.env),
       }
     )
-    if (run.error?.code === 'ETIMEDOUT') process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
-    const summary = summarizeEvents(readFileSync(eventsFile, 'utf8'), root)
+    const eventsText = readFileSync(eventsFile, 'utf8')
+    if (run.error?.code === 'ETIMEDOUT') {
+      process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
+      for (const l of hangReport(hangCandidates(eventsText, root, files))) process.stderr.write(`${l}\n`)
+    }
+    const summary = summarizeEvents(eventsText, root)
     const { ok, errors, warnings } = evaluateRun(summary, { exitCode: run.status ?? 1, failOnSkip: args.failOnSkip, expect: args.expect })
     const t = summary.totals
     process.stdout.write(`\n${files.length} files · ${t.tests} tests · ${t.pass} pass · ${t.fail} fail · ${t.skipped} skipped · ${t.todo} todo\n`)

@@ -53,6 +53,9 @@ import registerAdminShareRoutes from './routes/adminShares.ts'
 import registerAdminObservabilityRoutes from './routes/adminObservability.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
 import registerBrandingRoutes from './routes/branding.ts'
+import registerStudioAgentRoutes from './routes/studioAgents.ts'
+import registerAdminAgentShareRoutes from './routes/adminAgentShares.ts'
+import registerNotificationRoutes from './routes/notifications.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
@@ -125,6 +128,9 @@ const routes = [
   registerPreferencesRoutes,
   registerOauthConnectionRoutes,
   registerBrandingRoutes,
+  registerStudioAgentRoutes,
+  registerAdminAgentShareRoutes,
+  registerNotificationRoutes,
 ]
 for (const register of routes) register(app)
 
