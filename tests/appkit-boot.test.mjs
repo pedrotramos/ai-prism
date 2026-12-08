@@ -47,6 +47,9 @@ async function buildDist() {
   return outdir
 }
 
+/** legacy.cjs and the vendor files it require()s (legacy-vendor-*.cjs): the rollback path's files. */
+const isLegacyFile = (f) => /^legacy(-vendor-.+)?\.cjs$/.test(f)
+
 /** Every file the build wrote (server-dist is flat). */
 function distFiles() {
   return readdirSync(distDir, { withFileTypes: true }).map((e) => {
@@ -204,7 +207,7 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
   before(async () => {
     ws = await startMockWorkspace()
     // legacy.cjs is deliberately absent: the AppKit path must never load it
-    srv = await boot(deployDir('appkit', distFiles().filter((f) => f !== 'legacy.cjs')), ws.url)
+    srv = await boot(deployDir('appkit', distFiles().filter((f) => !isLegacyFile(f))), ws.url)
   })
   after(async () => {
     await srv?.stop()
@@ -329,7 +332,7 @@ describe('APPKIT_BOOT=0: legacy Express listener', () => {
   before(async () => {
     ws = await startMockWorkspace()
     // appkit.mjs is deliberately absent: the rollback path must not need it
-    srv = await boot(deployDir('legacy', ['index.cjs', 'legacy.cjs']), ws.url, { APPKIT_BOOT: '0' })
+    srv = await boot(deployDir('legacy', ['index.cjs', ...distFiles().filter(isLegacyFile)]), ws.url, { APPKIT_BOOT: '0' })
   })
   after(async () => {
     await srv?.stop()
@@ -376,6 +379,18 @@ describe('artifacts', () => {
     assert.ok(files.includes('appkit.mjs') && files.includes('legacy.cjs') && files.includes('index.cjs'), `entrypoints missing: ${files}`)
     const over = files.map((f) => [f, statSync(path.join(distDir, f)).size]).filter(([, n]) => n > FILE_GATE_BYTES)
     assert.deepEqual(over, [], `files over ${FILE_GATE_BYTES} bytes: ${over.map(([f, n]) => `${f} ${(n / 1e6).toFixed(2)} MB`).join(', ')}`)
+  })
+
+  // The rollback listener is the largest artifact. Heavy vendor deps live in their own
+  // legacy-vendor-*.cjs files (scripts/build-appkit.mjs) so new server code has room.
+  test('legacy.cjs keeps at least 2 MB of headroom under the file gate; every legacy file is <= 7.5 MB', () => {
+    const size = (f) => statSync(path.join(distDir, f)).size
+    const headroom = FILE_GATE_BYTES - size('legacy.cjs')
+    assert.ok(headroom >= 2_000_000, `legacy.cjs headroom is ${headroom} bytes (need >= 2000000)`)
+    const legacy = distFiles().filter(isLegacyFile)
+    assert.ok(legacy.length > 1, `expected legacy.cjs plus legacy-vendor-*.cjs, got ${legacy}`)
+    const over = legacy.filter((f) => size(f) > 7_500_000)
+    assert.deepEqual(over, [], `legacy files over 7.5 MB: ${over}`)
   })
 
   test("app.yaml never sets APPKIT_BOOT to '1'", () => {
