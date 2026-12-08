@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { discoverTestFiles, summarizeEvents, evaluateRun, TEST_DIRS } from './run.mjs'
+import { discoverTestFiles, summarizeEvents, evaluateRun, lastStartedFile, TEST_DIRS } from './run.mjs'
 
 test('the suite covers server, shared, scripts, tests and client/src', () => {
   assert.deepEqual(TEST_DIRS, ['server', 'shared', 'scripts', 'tests', 'client/src'])
@@ -161,4 +161,21 @@ test('--list --shard prints only that shard, and rejects a malformed value', () 
   assert.deepEqual(parts.sort(), all)
   assert.throws(() => run('--shard', '4/3'), /--shard needs/)
   assert.throws(() => run('--shard', 'x'), /--shard needs/)
+})
+
+test('lastStartedFile names the file still running when the run is cut off, and start markers are not counted as tests', () => {
+  const line = (e) => JSON.stringify(e)
+  const files = ['server/a.test.js', 'server/b.test.js', 'server/c.test.js']
+  const done = [
+    line({ event: 'start', file: '/repo/server/a.test.js', name: 'a', nesting: 0 }),
+    line({ event: 'pass', file: '/repo/server/a.test.js', name: 'a', nesting: 0, type: 'test' }),
+  ]
+  // b started a test and never finished it: b
+  const open = [...done, line({ event: 'start', file: '/repo/server/b.test.js', name: 'suite', nesting: 0 })]
+  assert.equal(lastStartedFile(open.join('\n'), '/repo', files), 'server/b.test.js')
+  // a finished and nothing from b: b is stuck before its first test
+  assert.equal(lastStartedFile(done.join('\n'), '/repo', files), 'server/b.test.js')
+  assert.equal(summarizeEvents(open.join('\n'), '/repo').totals.tests, 1)
+  assert.equal(lastStartedFile('', '/repo', files), 'server/a.test.js')
+  assert.equal(lastStartedFile('not json\n', '/repo'), null)
 })

@@ -106,7 +106,7 @@ export function summarizeEvents(text, root) {
     } catch {
       continue
     }
-    if (e.type === 'suite') continue
+    if (e.event === 'start' || e.type === 'suite') continue
     const file = e.file ? path.relative(root, e.file).split(path.sep).join('/') : '(unknown)'
     const f = (byFile[file] ||= { pass: 0, fail: 0, skipped: 0, todo: 0 })
     totals.tests++
@@ -118,6 +118,34 @@ export function summarizeEvents(text, root) {
     }
   }
   return { totals, byFile, infraSkips }
+}
+
+/**
+ * The file that was still running when the run was cut off. Files run one at a time (--test-concurrency=1) and a file that is
+ * stuck before its first test reports nothing, so: the last file that reported, when one of its tests started and never
+ * finished; otherwise the file after it in `files`. Null when nothing reported.
+ */
+export function lastStartedFile(text, root, files = []) {
+  let last = null
+  const open = {}
+  for (const line of String(text).split('\n')) {
+    if (!line.trim()) continue
+    let e
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!e.file) continue
+    const rel = path.relative(root, e.file).split(path.sep).join('/')
+    last = rel
+    if (e.event === 'start') open[rel] = (open[rel] || 0) + 1
+    else open[rel] = (open[rel] || 0) - 1
+  }
+  if (last === null) return files[0] ?? null
+  if (open[last] > 0) return last
+  const i = files.indexOf(last)
+  return i >= 0 && i + 1 < files.length ? files[i + 1] : last
 }
 
 /** Gate rules; returns { ok, errors, warnings }. */
@@ -225,8 +253,13 @@ function main() {
         env: testChildEnv(process.env),
       }
     )
-    if (run.error?.code === 'ETIMEDOUT') process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
-    const summary = summarizeEvents(readFileSync(eventsFile, 'utf8'), root)
+    const eventsText = readFileSync(eventsFile, 'utf8')
+    if (run.error?.code === 'ETIMEDOUT') {
+      process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
+      const hung = lastStartedFile(eventsText, root, files)
+      if (hung) process.stderr.write(`::error::the file still running (stuck before its first test, or finished its tests and never exited): ${hung}\n`)
+    }
+    const summary = summarizeEvents(eventsText, root)
     const { ok, errors, warnings } = evaluateRun(summary, { exitCode: run.status ?? 1, failOnSkip: args.failOnSkip, expect: args.expect })
     const t = summary.totals
     process.stdout.write(`\n${files.length} files · ${t.tests} tests · ${t.pass} pass · ${t.fail} fail · ${t.skipped} skipped · ${t.todo} todo\n`)
