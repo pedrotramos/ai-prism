@@ -982,3 +982,103 @@ test('AC-R1 end to end: a real RLS violation through the SP wrapper is rethrown,
     await pool.end().catch(() => {})
   }
 })
+
+// O1 (0046_admin_read_hardening, ADR-obs-2): the admin flag alone reads no admin_audit and no foreign usage_ledger row. The only admin
+// reads are the four SECURITY DEFINER aip_admin_* functions, over the definer-only policy aipo_definer_read.
+test('0046 the admin flag alone, outside a definer function, reads no admin_audit and no foreign usage_ledger row; the four functions work; the boot seed check still dedupes with no identity', { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  const OWNER = 'rls-owner@test.invalid'
+  await as(db, SUPERUSER, async (c) => {
+    await c.query(`INSERT INTO app_admins (principal, kind, added_by) VALUES ('boot-admin@test.invalid', 'user', 'auto-config')`)
+    for (const [actor, action, target] of [
+      ['h2:aaaaaaaaaaaa', 'share.revoked', 'share:1'],
+      ['h2:aaaaaaaaaaaa', 'share.created', 'share:2'],
+      ['h2:bbbbbbbbbbbb', 'settings.update', 'app_settings'],
+      ['system', 'ephemeral.started', null],
+      ['system', 'ephemeral.started', null],
+    ]) await c.query(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ($1, $2, $3)`, [actor, action, target])
+    await c.query(`INSERT INTO usage_ledger (user_email, kind, model, cost_usd, prompt_tokens, completion_tokens) VALUES ($1, 'web_search', 'p', 0.5, 0, 0), ($2, 'web_search', 'p', 0.25, 0, 0), ($2, 'chat', 'm', NULL, 10, 5)`, [A, B])
+  })
+
+  await as(db, sp, async (c) => {
+    // the policy swap: the two raw admin-flag reads are gone, the definer-only one is on both tables
+    const pol = (await c.query(`SELECT k.relname, p.polname, pg_get_expr(p.polqual, p.polrelid) AS q FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
+                                  WHERE k.relnamespace = 'ai_prism'::regnamespace AND p.polcmd IN ('r', '*') AND k.relname IN ('admin_audit', 'usage_ledger') ORDER BY 1, 2`)).rows
+    assert.ok(!pol.some((x) => x.polname === 'aip_admin_read' || x.polname === 'aipa_admin_read'), 'no admin-flag-only SELECT policy remains')
+    for (const t of ['admin_audit', 'usage_ledger']) {
+      const p = pol.find((x) => x.relname === t && x.polname === 'aipo_definer_read')
+      assert.ok(p, `${t}: aipo_definer_read`)
+      assert.match(p.q, /current_user.*session_user/i, `${t}: only inside a definer function`)
+      assert.match(p.q, /app\.is_admin/)
+    }
+  })
+
+  // the flag alone (and the flag with an identity) reads nothing raw
+  const raw = (email, admin) => asApp(db, sp, email, async (c) => ({
+    audit: (await c.query(`SELECT count(*)::int AS n FROM admin_audit`)).rows[0].n,
+    foreign: (await c.query(`SELECT count(*)::int AS n FROM usage_ledger WHERE user_email <> $1`, [email ?? ''])).rows[0].n,
+    own: (await c.query(`SELECT count(*)::int AS n FROM usage_ledger WHERE user_email = $1`, [email ?? ''])).rows[0].n,
+  }), { admin })
+  assert.deepEqual(await raw(A, true), { audit: 0, foreign: 0, own: 1 })
+  assert.deepEqual(await raw(B, true), { audit: 0, foreign: 0, own: 2 })
+  assert.deepEqual(await raw('', true), { audit: 0, foreign: 0, own: 0 })
+
+  const fn = (email, admin, sql, params = []) => asApp(db, sp, email, async (c) => (await c.query(sql, params)).rows, { admin })
+  const LIST = `SELECT * FROM aip_admin_list_audit($1, $2, $3, $4)`
+  // list: newest first, ephemeral.started never listed, the filters, the keyset
+  const all = await fn(OWNER, true, LIST, [50, null, null, null])
+  assert.deepEqual(all.map((x) => x.action), ['settings.update', 'share.created', 'share.revoked'])
+  assert.ok(all[0].id > all[1].id && all[1].id > all[2].id)
+  assert.deepEqual((await fn(OWNER, true, LIST, [50, null, 'share.', null])).map((x) => x.action), ['share.created', 'share.revoked'])
+  assert.deepEqual((await fn(OWNER, true, LIST, [50, null, 'share_', null])).map((x) => x.action), [], 'the prefix is literal, "_" is not a wildcard')
+  assert.deepEqual((await fn(OWNER, true, LIST, [50, null, null, 'h2:bbbbbbbbbbbb'])).map((x) => x.action), ['settings.update'])
+  assert.deepEqual((await fn(OWNER, true, LIST, [1, all[1].id, null, null])).map((x) => x.action), ['share.revoked'], 'before-id keyset')
+  assert.equal((await fn(OWNER, true, LIST, [100000, null, null, null])).length, 3)
+  // count
+  const cnt = await fn(OWNER, true, `SELECT * FROM aip_admin_audit_count($1)`, ['ephemeral.started'])
+  assert.deepEqual(cnt, [{ total: 2, last24h: 2, last7d: 2 }])
+  // rollup: every user's ledger, grouped by UTC day / user / kind / model
+  const roll = await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', $1, NULL)`, ['web_search'])
+  assert.deepEqual(roll.map((x) => [x.user_email, x.kind, x.calls, Number(x.cost_usd)]).sort(), [[A, 'web_search', 1, 0.5], [B, 'web_search', 1, 0.25]].sort())
+  const rollAll = await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', NULL, $1)`, [B])
+  assert.deepEqual(rollAll.map((x) => [x.kind, x.calls, x.unpriced]).sort(), [['chat', 1, 1], ['web_search', 1, 0]])
+  assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '500 days', now(), NULL, NULL)`), [], 'a window over 400 days is refused')
+
+  // each function needs the flag; all but the boot one need an identity too
+  for (const [email, admin] of [[OWNER, false], ['', true], ['', false]]) {
+    assert.deepEqual(await fn(email, admin, LIST, [50, null, null, null]), [], `list audit (${email || 'no identity'}, admin ${admin})`)
+    assert.deepEqual(await fn(email, admin, `SELECT * FROM aip_admin_audit_count($1)`, ['ephemeral.started']), [{ total: 0, last24h: 0, last7d: 0 }])
+    assert.deepEqual(await fn(email, admin, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', NULL, NULL)`), [])
+  }
+  const seen = (email, admin) => fn(email, admin, `SELECT aip_admin_bootstrap_seen($1::text[], $2) AS seen`, [['nobody'], null]).then((r) => r[0].seen)
+  assert.equal(await seen('', true), false, 'the boot function admits an empty identity')
+  assert.equal(await seen('', false), false)
+
+  // a function of this family runs as its owner, never as the app role
+  await as(db, sp, async (c) => {
+    const f = (await c.query(`SELECT p.proname, p.prosecdef, p.proconfig, p.provolatile, p.proargnames, p.proargmodes FROM pg_proc p WHERE p.pronamespace = 'ai_prism'::regnamespace AND p.proname LIKE 'aip\\_admin\\_%' ORDER BY 1`)).rows
+    const mine = f.filter((x) => ['aip_admin_list_audit', 'aip_admin_audit_count', 'aip_admin_bootstrap_seen', 'aip_admin_ledger_rollup'].includes(x.proname))
+    assert.equal(mine.length, 4)
+    for (const x of mine) {
+      assert.equal(x.prosecdef, true, `${x.proname}: SECURITY DEFINER`)
+      assert.equal(x.provolatile, 's', `${x.proname}: STABLE`)
+      assert.ok(x.proconfig.includes('search_path=ai_prism, pg_temp'), `${x.proname}: pinned search_path`)
+      assert.ok(x.proconfig.includes('statement_timeout=10s'), `${x.proname}: statement_timeout`)
+      // D6, metadata only: no result column of any aip_admin_* names content
+      const cols = (x.proargnames || []).filter((_, i) => ['t', 'o'].includes((x.proargmodes || [])[i]))
+      for (const col of cols) assert.ok(!/^(title|content|system_prompt|arguments|result|snapshot|token|data_sources)$/.test(col), `${x.proname} returns ${col}`)
+    }
+    for (const x of f) {
+      const cols = (x.proargnames || []).filter((_, i) => ['t', 'o'].includes((x.proargmodes || [])[i]))
+      for (const col of cols) assert.ok(!/^(title|content|system_prompt|arguments|result|snapshot|token|data_sources)$/.test(col), `${x.proname} returns ${col}`)
+    }
+  })
+
+  // the boot seed check dedupes with NO identity: two boots, one admins.add row
+  const { recordBootstrapAdminSeeds } = await import('./audit.ts')
+  const boot = () => asApp(db, sp, '', (c) => recordBootstrapAdminSeeds(c), { admin: true })
+  assert.equal(await boot(), 1)
+  assert.equal(await boot(), 0, 'the second boot finds the row and writes nothing')
+  const adds = await as(db, SUPERUSER, async (c) => (await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'admins.add'`)).rows[0].n)
+  assert.equal(adds, 1)
+})
