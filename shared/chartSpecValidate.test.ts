@@ -1195,7 +1195,7 @@ test('keys sweep: a series-scoped label needs a label table for that series (hea
 // The choropleth cap is the largest layer a map can draw (5,570 municipalities: a region is one row, so more rows than regions cannot be real data).
 // The point map has its own, smaller cap (a point is a mark, not a region). A cut is never silent: the issue carries how many rows were dropped.
 import fs from 'node:fs'
-import { CHART_LIMITS, MAX_SPEC_BYTES } from './chartSpec.ts'
+import { CHART_LIMITS, MAX_SPEC_BYTES, maxSpecBytes } from './chartSpec.ts'
 const GEO_DIR = new URL('./geo/data/', import.meta.url)
 const munKeys = (): Array<{ k: string; name: string; uf: string }> => JSON.parse(fs.readFileSync(new URL(fs.readdirSync(GEO_DIR).find((f) => f.startsWith('keys.br-mun'))!, GEO_DIR), 'utf8'))
 
@@ -1223,11 +1223,23 @@ test('C6: rows beyond a map cap are cut in order and the issue says how many (ne
   assert.deepEqual(r.issues, [{ code: 'too_many_points', path: 'data.geo', dropped: 60 }])
 })
 
-test('C6: a spec over the byte limit is fatal (a table), never a quietly smaller map', () => {
-  // a full municipality map is ~137 KB with names: over MAX_SPEC_BYTES, so it is a visible too_large and not a truncation
-  const geo = munKeys().slice(0, 4000).map((m, i) => [`${m.name} - ${m.uf}`, i % 100])
-  assert.ok(JSON.stringify(geo).length > MAX_SPEC_BYTES)
-  const r = v(spec('choropleth', { geo }))
+test('C6 D83: every municipality of Brazil (5,570 rows, ~137 KB) validates in full; the byte limit is per type', () => {
+  const all = munKeys()
+  const geo = all.map((m, i) => [`${m.name} - ${m.uf}`, i % 100])
+  assert.equal(geo.length, 5570)
+  assert.ok(JSON.stringify(geo).length > MAX_SPEC_BYTES, 'over the 48 KB every other type keeps')
+  const r = v(spec('choropleth', { geo }, { title: 'Brasil' }))
+  assert.equal(r.fatal, false)
+  assert.equal(r.spec.data.geo.length, 5570)
+  assert.deepEqual(codes(r), [])
+  assert.equal(maxSpecBytes('choropleth'), 144 * 1024)
+  for (const t of CHART_TYPES.filter((t) => t !== 'choropleth')) assert.equal(maxSpecBytes(t), MAX_SPEC_BYTES, t)
+})
+
+test('C6 D83: a choropleth over ITS byte limit is fatal (a table), never a quietly smaller map', () => {
+  const fat = munKeys().map((m, i) => [`${m.name} - ${m.uf} ${'x'.repeat(30)}`, i % 100])
+  assert.ok(JSON.stringify(fat).length > maxSpecBytes('choropleth'))
+  const r = v(spec('choropleth', { geo: fat }))
   assert.equal(r.fatal, true)
   assert.deepEqual(codes(r), ['too_large'])
 })

@@ -184,3 +184,14 @@ test('the drawing is deterministic and re-themes with the design system (same ma
   assert.notEqual(svgOf(a1), svgOf(b))
   assert.ok(!svgOf(b).includes('var('))
 })
+
+test('D83: a whole-Brazil municipality map draws all 5,570 regions, none of them as no-data', async () => {
+  resetGeoCache()
+  const maps = createDeckMaps(fetcher())
+  const all = { v: 2, type: 'choropleth', data: { geo: spMuns.length ? (read(fs.readdirSync(DATA).find((f) => f.startsWith('keys.br-mun'))!) as Array<{ name: string; uf: string }>).map((m, i) => [`${m.name} - ${m.uf}`, i % 100]) : [] }, format: { title: 'Brasil' } } as ChartSpec
+  const stored = slide(figure(all))
+  await maps.preload([stored])
+  const svg = svgOf(resolver(maps)(stored))
+  assert.equal(((/<g transform="translate\(0 [\d.]+\)">([\s\S]*?)<\/g>/.exec(svg) as RegExpExecArray)[1]!.match(/<path /g) || []).length, 5570)
+  assert.ok(!svg.includes('fill="url(#nodata'), 'every region has a value')
+})
