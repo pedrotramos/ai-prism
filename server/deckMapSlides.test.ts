@@ -52,12 +52,27 @@ test('a cap never cuts inside a figure: the figure is whole or gone', () => {
   }
 })
 
-test('the extra room for maps is bounded per deck, so a deck of maps stays inside the studio body limit', () => {
+test('the extra room for maps is bounded per deck; a map past it is its data table with the count of hidden rows, never gone', () => {
   const slides = Array.from({ length: 40 }, () => slide(fig(BRASIL)))
   const out = save(...slides)
-  const withMap = out.filter((s) => findChartFigures(s).length === 1 && rowsOf(s) === 5570).length
-  assert.ok(withMap >= 8 && withMap < 40, `${withMap} full national maps in one deck`)
+  assert.equal(out.length, 40, 'no slide is lost')
+  const full = out.filter((s) => findChartFigures(s).length === 1 && rowsOf(s) === 5570)
+  const tables = out.filter((s) => /<table data-prism-chart-table [^>]*data-prism-rows-hidden="5510"/.test(s))
+  assert.ok(full.length >= 8 && full.length < 40, `${full.length} full national maps in one deck`)
+  assert.equal(full.length + tables.length, 40, 'every map slide is the map or its table: none is silently empty')
+  for (const t of tables) {
+    assert.equal(findChartFigures(t).length, 0)
+    assert.equal((t.match(/<tr>/g) || []).length, 61, 'header + the first 60 rows')
+    assert.ok(t.length < 60_000)
+  }
   const extra = out.reduce((n, s) => n + Math.max(0, s.length - 60_000), 0)
   assert.ok(extra <= 1_500_000 + 40 * CLOSERS, `extra ${extra}`)
   for (const s of out) assert.ok(!/data-prism-chart='[^']*$/.test(s))
+  assert.deepEqual(save(...out), out, 'saving the result again changes nothing')
+})
+
+test('a map that fits is never turned into a table', () => {
+  const [out] = save(slide(fig(BRASIL)))
+  assert.equal(findChartFigures(out!).length, 1)
+  assert.ok(!out!.includes('data-prism-rows-hidden'))
 })

@@ -159,3 +159,23 @@ test('a malformed stamp draws no note', () => {
     assert.ok(!out.includes('data-prism-chart-note'), bad)
   }
 })
+
+// D83 follow-up: a map that does not fit the deck's room for maps is stored as its data table, stamped with how many rows it hides. The localized note is added at paint
+// time (the stored slide carries no language) and taken out again on save, like the drawing.
+const budgetTable = (hidden: string) => `<table data-prism-chart-table data-prism-rows-hidden="${hidden}"><tbody><tr><td>SP</td><td>1</td></tr><tr><td>RJ</td><td>2</td></tr></tbody></table>`
+const withNote = (locale: string, mapBudget: string, html: string) => resolveDeckCharts(html, DEFAULT_CHART_THEME, { ...opts, locale, strings: { ...DEFAULT_CHART_STRINGS, mapBudget } })
+
+test('a budget table gets the note after it, even when the slide has no chart figure; resolving twice does not double it', () => {
+  const stored = slide(budgetTable('5510'))
+  const once = withNote('pt', 'Sem espaço para este mapa: {kept} linhas em tabela, {dropped} não exibidas.', stored)
+  assert.match(once, /<\/table><p data-prism-fallback-note[^>]*>Sem espaço para este mapa: 2 linhas em tabela, 5510 não exibidas\.<\/p>/)
+  assert.equal(withNote('pt', 'Sem espaço para este mapa: {kept} linhas em tabela, {dropped} não exibidas.', once), once)
+  assert.match(withNote('en', 'No room for this map: {kept} rows as a table, {dropped} not shown.', stored), /No room for this map: 2 rows as a table, 5510 not shown\./)
+  assert.equal(stripResolvedDeckCharts(once), stored, 'saving takes the note out')
+})
+
+test('a malformed hidden count draws no note; an ordinary table is untouched', () => {
+  for (const bad of ['abc', '0', '-1', '']) assert.ok(!withNote('en', 'x {dropped}', slide(budgetTable(bad))).includes('data-prism-fallback-note'), bad)
+  const plain = slide('<table><tbody><tr><td>a</td></tr></tbody></table>')
+  assert.equal(withNote('en', 'x {dropped}', plain), plain)
+})

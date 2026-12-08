@@ -102,3 +102,17 @@ test('a map whose labels do not resolve is a table in the preview', async ({ bro
     await ctx.close()
   }
 })
+
+test('a map stored as its table (past the deck\'s room for maps) shows the note saying why', async ({ browser, baseURL }) => {
+  const table = '<table data-prism-chart-table data-prism-rows-hidden="5510"><tbody><tr><td>Abadia - GO</td><td>1</td></tr><tr><td>Acreúna - GO</td><td>2</td></tr></tbody></table>'
+  const html = `<section class="slide" style="${frame}"><h2>Brasil</h2>${table}</section>`
+  const { ctx, studio } = await openStudio(browser, baseURL, [html])
+  try {
+    const note = slideFrame(studio).locator('p[data-prism-fallback-note]')
+    await expect(note).toBeVisible({ timeout: 30_000 })
+    await expect(note).toContainText('5510')
+    await expect(note).toContainText('2')
+  } finally {
+    await ctx.close()
+  }
+})
