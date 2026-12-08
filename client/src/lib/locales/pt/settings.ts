@@ -12,6 +12,7 @@ const catalog: Record<keyof typeof en, string> = {
   'settings.tab.skills': 'Skills',
   'settings.tab.templates': 'Design system',
   'settings.tab.mcp': 'Conexões MCP',
+  'settings.tab.branding': 'Identidade visual',
   'settings.tab.models': 'Modelos (LLM)',
   'settings.tab.tools': 'Ferramentas',
   'settings.tab.mcpCatalog': 'Catálogo MCP',

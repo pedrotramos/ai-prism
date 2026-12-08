@@ -133,7 +133,7 @@ test('the close button is named and also restores focus to the opener', async ({
   await ctx.close()
 })
 
-test('tabs are grouped Your account / Admin, at most 8 (MAX_VISIBLE_TABS in settingsNav.ts), in visual order', async ({ browser, baseURL }) => {
+test('tabs are grouped Your account / Admin, at most 9 (MAX_VISIBLE_TABS in settingsNav.ts), in visual order', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   const { dialog } = await openSettings(page, baseURL)
   const nav = dialog.getByRole('navigation', { name: 'Settings sections' })
@@ -146,7 +146,7 @@ test('tabs are grouped Your account / Admin, at most 8 (MAX_VISIBLE_TABS in sett
   }
   const tabs = nav.getByRole('button')
   const n = await tabs.count()
-  expect(n).toBeLessThanOrEqual(8)
+  expect(n).toBeLessThanOrEqual(9)
   // DOM (= keyboard) order matches top-to-bottom visual order
   const ys = []
   for (let i = 0; i < n; i++) ys.push((await tabs.nth(i).boundingBox()).y)

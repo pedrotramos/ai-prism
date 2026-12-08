@@ -5,6 +5,8 @@ import * as Icon from './Icons.tsx'
 import ProjectPicker from './welcome/ProjectPicker.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { buildSuggestions, firstNameFromEmail, greetingKey, pickRecents, recencyBucket } from './welcome/suggestions.ts'
+import { useBranding } from '../lib/branding.tsx'
+import { pickBrandLogo } from '../../../shared/branding.ts'
 
 // Glyph per start card.
 const ICONS: Record<string, typeof Icon.Sparkle> = {
@@ -43,6 +45,8 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string
 export default function Welcome({ onPick, email, projects, onStartInProject, selectedProjectId, composer, recents, onOpenRecent }: WelcomeProps) {
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
+  const { branding, resolvedTheme } = useBranding()
+  const hasHeroLogo = Boolean(pickBrandLogo(branding, 'hero', resolvedTheme))
   const suggestions = useMemo(() => buildSuggestions(), [])
   const recent = useMemo(() => (onOpenRecent ? pickRecents(recents) : []), [recents, onOpenRecent])
   const name = firstNameFromEmail(email)
@@ -52,11 +56,24 @@ export default function Welcome({ onPick, email, projects, onStartInProject, sel
   return (
     <div className="min-h-full flex flex-col px-4 sm:px-8 py-section animate-fade-in">
       <div className="w-full max-w-3xl m-auto">
-        <div className="grid place-items-center w-11 h-11 rounded-panel bg-raised border border-[var(--border)] text-[var(--text)] mb-4">
-          <Logo size={30} />
-        </div>
-        <h1 className="text-display font-semibold tracking-tight text-balance">{greeting}</h1>
-        <p className="mt-1.5 text-body text-[var(--muted)] text-balance">{t('welcome.lead')}</p>
+        {hasHeroLogo ? (
+          /* a brand wordmark stands on its own, without the tile the AI Prism mark sits in */
+          <div className="mb-4">
+            <Logo variant="hero" />
+          </div>
+        ) : (
+          <div className="grid place-items-center w-11 h-11 rounded-panel bg-raised border border-[var(--border)] text-[var(--text)] mb-4">
+            <Logo size={30} />
+          </div>
+        )}
+        <h1
+          className={`text-display font-brand-heading font-semibold tracking-tight text-balance ${branding.enabled && branding.welcomeTitleItalic ? 'italic' : ''}`}
+        >
+          {branding.enabled && branding.welcomeTitle ? branding.welcomeTitle : greeting}
+        </h1>
+        <p className="mt-1.5 text-body text-[var(--muted)] text-balance">
+          {branding.enabled && branding.welcomeSubtitle ? branding.welcomeSubtitle : t('welcome.lead')}
+        </p>
 
         {projects && onStartInProject && (
           <div className="mt-5">
