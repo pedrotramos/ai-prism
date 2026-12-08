@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import ErrorBoundary from './app/ErrorBoundary.tsx'
 import { I18nProvider } from './lib/i18n.tsx'
+import { BrandingProvider } from './lib/branding.tsx'
 import { startDbKeepAlive } from './lib/keepAlive.ts'
 import './index.css'
 
@@ -24,9 +25,11 @@ function Root() {
   useEffect(() => startDbKeepAlive(), [])
   return (
     <I18nProvider uiLang={uiLang}>
-      <ErrorBoundary variant="app">
-        <App uiLang={uiLang} setUiLang={setUiLang} />
-      </ErrorBoundary>
+      <BrandingProvider>
+        <ErrorBoundary variant="app">
+          <App uiLang={uiLang} setUiLang={setUiLang} />
+        </ErrorBoundary>
+      </BrandingProvider>
     </I18nProvider>
   )
 }

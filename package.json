@@ -57,6 +57,7 @@
     "@types/node": "22.20.5",
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
+    "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.1.0",
@@ -93,6 +94,7 @@
     "d3-geo": "3.1.2",
     "echarts": "6.1.0",
     "sanitize-html": "2.18.2",
+    "yauzl": "^3.4.0",
     "zod": "4.4.3"
   }
 }

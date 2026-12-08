@@ -15,12 +15,14 @@ import PersonalTab from './PersonalTab.tsx'
 import PreferencesDefaults from './PreferencesDefaults.tsx'
 import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
+import BrandingAdminTab from './BrandingAdminTab.tsx'
 
 const TAB_ICONS: Partial<Record<string, typeof Icon.User>> = {
   personal: Icon.User,
   mcp: Icon.Plug,
   skills: Icon.SkillGlyph,
   templates: Icon.Presentation,
+  branding: Icon.Palette,
   models: Icon.Wrench,
   tools: Icon.Toolbox,
   admins: Icon.Users,
@@ -293,6 +295,7 @@ function SettingsDialog({
             )}
             {tab === 'templates' && <DeckTemplatesSettings open={open} isAdmin={isAdmin} />}
             {tab === 'mcp' && <McpConnectionsTab open={open} />}
+            {tab === 'branding' && isAdmin && <BrandingAdminTab open={open} />}
             {tab === 'models' && isAdmin && <ModelsAdminTab open={open} onModelsChanged={onModelsChanged} />}
             {tab === 'tools' && isAdmin && (
               <div className="space-y-8">

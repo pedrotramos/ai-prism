@@ -4,6 +4,7 @@ import { getJSON } from '../../api.ts'
 import { loadPreferences } from '../../lib/preferences.ts'
 import { AUTO_MODEL, NO_ROUTING, parseRouting } from '../../lib/modelRouting.ts'
 import type { RoutingInfo } from '../../lib/modelRouting.ts'
+import { useBranding } from '../../lib/branding.tsx'
 
 // Who the user is, what the org enabled (models, file types, tool policy) and
 // the personal preferences kept in localStorage (theme, response language,
@@ -41,8 +42,25 @@ const persist = (key: string, value: string): void => {
 }
 
 export function useSettingsState({ notifyError }: { notifyError: (err: unknown) => void }) {
-  // 'dark' | 'light' | 'system' (anything else stored is applied as is)
-  const [theme, setTheme] = useState(() => stored('prism-theme', 'system'))
+  const { branding } = useBranding()
+  // 'dark' | 'light' | 'system' (if user hasn't picked one manually, follow org branding default)
+  const [theme, setThemeState] = useState(() => {
+    const manual = stored('prism-theme-manual')
+    if (manual) return stored('prism-theme', 'system')
+    return branding.enabled ? branding.defaultTheme : stored('prism-theme', 'system')
+  })
+  const setTheme = useCallback((next: string) => {
+    persist('prism-theme-manual', '1')
+    persist('prism-theme', next)
+    setThemeState(next)
+  }, [])
+
+  // Follow org branding defaultTheme automatically for users who haven't explicitly picked a theme
+  useEffect(() => {
+    if (!branding.enabled) return
+    if (stored('prism-theme-manual')) return
+    setThemeState(branding.defaultTheme)
+  }, [branding.enabled, branding.defaultTheme])
   const [responseLang, setResponseLang] = useState(() => stored('prism-response-lang', 'auto'))
   const [notify, setNotify] = useState(() => stored('prism-notify') === '1')
   const [email, setEmail] = useState('')
@@ -70,7 +88,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   // theme: 'dark' | 'light' | 'system'. 'system' follows the OS preference live
   // (via matchMedia) so the app tracks a mid-session OS switch without a reload.
   useEffect(() => {
-    persist('prism-theme', theme)
+    if (stored('prism-theme-manual')) persist('prism-theme', theme)
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {
       const resolved = theme === 'system' ? (mq.matches ? 'dark' : 'light') : theme

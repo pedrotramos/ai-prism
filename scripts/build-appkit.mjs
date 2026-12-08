@@ -4,6 +4,7 @@
 //   server-dist/appkit.mjs  AppKit boot (server/appkit.js), ESM, Node 22, plus its split
 //                           chunks server-dist/appkit-*.mjs (our Express app is one of them)
 //   server-dist/legacy.cjs  legacy Express listener (server/index.js), CJS — the rollback path
+//   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/archive/worker.ts)
 //
 //   node scripts/build-appkit.mjs [outdir]       (default: server-dist)
 //
@@ -100,6 +101,29 @@ function buildAppkit(outdir) {
   })
 }
 
+// server-dist/archive-worker.mjs: the archive extraction worker (server/archive/worker.ts). A
+// worker_thread loads a FILE, so it cannot live inside a chunk; it is one self-contained ESM
+// file (no splitting) beside the chunks. The pool (server/archive/pool.ts) finds it next to
+// itself. Same aliases/externals as the AppKit bundle: it pulls pdf-parse, mammoth, xlsx, jszip.
+function buildArchiveWorker(outdir) {
+  return build({
+    entryPoints: { 'archive-worker': path.join(root, 'server/archive/worker.ts') },
+    outdir,
+    outExtension: { '.js': '.mjs' },
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    minify: true,
+    logLevel: 'warning',
+    define: VERSION_DEFINE,
+    banner: {
+      js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+    },
+    external: ['pg-native', 'bufferutil', 'utf-8-validate'],
+  })
+}
+
 const isChunk = (f) => /^appkit-.+\.mjs$/.test(f)
 
 /** Writes index.cjs, legacy.cjs, appkit.mjs and its chunks into `outdir`; returns { file: bytes }. */
@@ -107,7 +131,7 @@ export async function buildServer({ outdir = path.join(root, 'server-dist') } = 
   mkdirSync(outdir, { recursive: true })
   // chunk names are content-hashed: drop the previous build's, or they pile up
   for (const f of readdirSync(outdir)) if (isChunk(f)) rmSync(path.join(outdir, f))
-  await Promise.all([buildLegacy(path.join(outdir, 'legacy.cjs')), buildAppkit(outdir)])
+  await Promise.all([buildLegacy(path.join(outdir, 'legacy.cjs')), buildAppkit(outdir), buildArchiveWorker(outdir)])
   copyFileSync(path.join(root, 'server/boot.cjs'), path.join(outdir, 'index.cjs'))
   copyFileSync(RASTER_ASSETS_BUILD.wasmSource, path.join(outdir, RASTER_ASSETS_BUILD.wasmName))
   const sizes = {}

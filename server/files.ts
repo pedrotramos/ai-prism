@@ -1,6 +1,7 @@
 import mammoth from 'mammoth'
 import * as XLSX from 'xlsx'
 import JSZip from 'jszip'
+import { assertSafeOoxml } from './archive/zipGuard.ts'
 // Import the lib file directly: the package root runs a debug block (reads a
 // sample PDF) when there's no module parent, which breaks under bundling/ESM.
 // @ts-expect-error pdf-parse ships no declaration for its lib entry point
@@ -81,9 +82,16 @@ async function readPptx(buffer: Buffer): Promise<string> {
   return parts.join('\n\n')
 }
 
-export async function extractText(filename: string, buffer: Buffer): Promise<string> {
+/**
+ * `guarded: true` when the caller already ran assertSafeOoxml on this buffer (archive members),
+ * so the zip structure is not walked twice.
+ */
+export async function extractText(filename: string, buffer: Buffer, opts: { guarded?: boolean } = {}): Promise<string> {
   const e = ext(filename)
   try {
+    // E1: mammoth, SheetJS and the pptx reader inflate the zip with no cap of their own. The
+    // guard counts real bytes first; a bomb surfaces as the usual "[Falha ao ler ...]" note.
+    if (!opts.guarded && (e === 'docx' || e === 'xlsx' || e === 'xls' || e === 'pptx')) await assertSafeOoxml(buffer, filename)
     let content: string
     if (e === 'pdf') content = await readPdf(buffer)
     else if (e === 'docx') content = await readDocx(buffer)

@@ -275,3 +275,12 @@ export const Bot = (p: IconProps) => (
 export const Coins = (p: IconProps) => (
   <svg {...s(p)}><circle cx="8" cy="8" r="6" /><path d="M18.1 10.4A6 6 0 1 1 10.3 18M7 6h1v4" /></svg>
 )
+export const Palette = (p: IconProps) => (
+  <svg {...s(p)}>
+    <path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2v-1a1.5 1.5 0 0 1 1.5-1.5H18a4 4 0 0 0 4-4A10 10 0 0 0 12 2z" />
+    <circle cx="7.5" cy="10.5" r="1" fill="currentColor" />
+    <circle cx="10.5" cy="7" r="1" fill="currentColor" />
+    <circle cx="15" cy="7.5" r="1" fill="currentColor" />
+    <circle cx="17.5" cy="11.5" r="1" fill="currentColor" />
+  </svg>
+)
