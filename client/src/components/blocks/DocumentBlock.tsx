@@ -1,6 +1,7 @@
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import ArtifactCard from './ArtifactCard.tsx'
+import { thumbnailPath } from '../../../../shared/thumbnails.ts'
 import VersionBadge from './VersionBadge.tsx'
 import { documentTeaser } from './blockData.ts'
 
@@ -21,6 +22,7 @@ export default function DocumentBlock({ block, onOpenDocument }: DocumentBlockPr
   return (
     <ArtifactCard
       kind="document"
+      thumbnailUrl={block.documentId ? thumbnailPath('document', String(block.documentId), {}) : null}
       icon={<Icon.FileText size={20} />}
       title={block.title || t('docBlock.defaultTitle')}
       meta={t('docBlock.meta')}

@@ -102,3 +102,15 @@ test('a version row in the versions panel carries its thumbnail; a row without a
   assert.match(rows[1]!, /<img/)
   assert.doesNotMatch(rows[2]!, /<img/)
 })
+
+test('no admin or observability view renders a thumbnail (D6): none of their sources imports the component or builds a thumbnail URL', async () => {
+  const { readdirSync, readFileSync, statSync } = await import('node:fs')
+  const root = path.join(HERE, '..', '..')
+  const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(path.join(d, n)).isDirectory() ? walk(path.join(d, n)) : [path.join(d, n)]))
+  const adminish = walk(root).filter((f) => /\.(tsx|ts)$/.test(f) && !/\.test\./.test(f) && /(admin|observab)/i.test(path.relative(root, f)))
+  assert.ok(adminish.length > 3, 'found the admin and observability sources')
+  for (const f of adminish) {
+    const src = readFileSync(f, 'utf8')
+    assert.doesNotMatch(src, /ArtifactThumbnail|thumbnailUrl|\/thumbnail/, path.relative(root, f))
+  }
+})
