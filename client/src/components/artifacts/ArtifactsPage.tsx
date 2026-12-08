@@ -5,6 +5,7 @@ import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import { relativeTime } from '../../lib/date.ts'
 import { ConfirmDialog, ProjectDot, ghostBtn, iconBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
+import ArtifactThumbnail from './ArtifactThumbnail.tsx'
 import { artifactsApi } from './artifactsApi.ts'
 import { DEFAULT_SCOPE, KINDS, SCOPES, accessBadgeKey, canDelete, canShare, deleteImpactUrl, failureKey, isBusy, openPlan, shareBadge, sharedVersionsList, versionChip } from './artifactsLogic.ts'
 import ShareDialog from '../share/ShareDialog.tsx'
@@ -251,7 +252,6 @@ interface CardProps {
 }
 
 function ArtifactCard({ item, email, projectName, onOpen, onDelete, onShare, t }: CardProps) {
-  const [thumbBroken, setThumbBroken] = useState(false)
   const KindIcon = KIND_ICON[item.kind]
   const plan = openPlan(item)
   const title = item.title || t('artifacts.untitled')
@@ -265,14 +265,8 @@ function ArtifactCard({ item, email, projectName, onOpen, onDelete, onShare, t }
   const editor = item.updatedBy && item.updatedBy !== item.owner ? item.updatedBy : null
   return (
     <li className="group relative flex flex-col rounded-card border border-[var(--border)] bg-raised overflow-hidden hover:bg-[var(--surface-2)] focus-within:border-[var(--accent)] transition-colors duration-fast">
-      <span aria-hidden className="block h-20 w-full bg-[var(--surface-2)] overflow-hidden">
-        {item.kind === 'image' && !thumbBroken ? (
-          <img src={`/api/images/${encodeURIComponent(item.id)}`} alt="" loading="lazy" decoding="async" onError={() => setThumbBroken(true)} className="h-full w-full object-cover" />
-        ) : (
-          <span className="h-full w-full grid place-items-center text-[var(--muted)]">
-            <KindIcon size={28} />
-          </span>
-        )}
+      <span aria-hidden className="block border-b border-[var(--border)]">
+        <ArtifactThumbnail src={item.kind === 'image' ? `/api/images/${encodeURIComponent(item.id)}` : item.thumbnailUrl} fallback={<KindIcon size={28} />} />
       </span>
       <div className="flex-1 min-w-0 px-3 pt-2.5 pb-3 space-y-1">
         <p className="flex items-center gap-1.5 text-caption font-semibold text-[var(--muted)]">

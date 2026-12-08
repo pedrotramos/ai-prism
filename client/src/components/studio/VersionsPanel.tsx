@@ -7,6 +7,7 @@
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import { relativeTime } from '../../lib/date.ts'
+import ArtifactThumbnail from '../artifacts/ArtifactThumbnail.tsx'
 import { StudioConfirmDialog, StudioIconButton } from './StudioChrome.tsx'
 import type { ArtifactVersioning } from './useArtifactVersioning.ts'
 import { sourceIconKey } from './versionsLogic.ts'
@@ -141,6 +142,7 @@ export function VersionsPanel({ v }: { v: ArtifactVersioning }) {
                 aria-current={active ? 'true' : undefined}
                 className={`w-full text-left rounded-control px-2.5 py-2 hover:bg-surface-3 disabled:opacity-60 ${active ? 'bg-surface-2' : ''}`}
               >
+                {it.thumbnailUrl && <ArtifactThumbnail src={it.thumbnailUrl} fallback={<Src size={20} />} className="mb-1.5 rounded-badge border border-border-soft" />}
                 <span className="flex items-center gap-1.5 text-body font-semibold text-fg">
                   <Src size={13} className="text-muted shrink-0" aria-hidden />
                   <span>v{it.versionNo}</span>
