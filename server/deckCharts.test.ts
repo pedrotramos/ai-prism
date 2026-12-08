@@ -106,8 +106,10 @@ test('a map cut at save time is stamped with the number of rows not drawn, and t
   assert.equal(save(once), once, 'saving again neither loses nor doubles the stamp')
 })
 
-test('a figure that was not cut carries no stamp, and a model-written stamp is not trusted', () => {
+test('a figure that was not cut carries no stamp; a malformed stamp is dropped (a valid one is only a note on the author\'s own slide, so a re-save keeps it)', () => {
   assert.doesNotMatch(save(fig(pointsSpec(20))), /data-prism-truncated/)
-  const forged = fig(pointsSpec(20)).replace('<figure ', '<figure data-prism-truncated="999999" ')
-  assert.doesNotMatch(save(forged), /data-prism-truncated/)
+  for (const bad of ['abc', '-3', '0', '1e9', '']) {
+    assert.doesNotMatch(save(fig(pointsSpec(20)).replace('<figure ', `<figure data-prism-truncated="${bad}" `)), /data-prism-truncated/, bad)
+  }
+  assert.match(save(fig(pointsSpec(560)).replace('<figure ', '<figure data-prism-truncated="5" ')), /data-prism-truncated="65"/, 'a new cut adds to the one already recorded')
 })

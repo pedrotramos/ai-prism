@@ -27,6 +27,7 @@ export interface ChartStrings {
   increase: string
   decrease: string
   value: string
+  truncated: string // {dropped}: the note of a figure whose rows were cut
 }
 
 export const DEFAULT_CHART_STRINGS: ChartStrings = {
@@ -56,6 +57,7 @@ export const DEFAULT_CHART_STRINGS: ChartStrings = {
   increase: 'Increase',
   decrease: 'Decrease',
   value: 'Value',
+  truncated: 'Rows beyond the limit not drawn: {dropped}.',
 }
 
 /** Fills `{name}` placeholders. A replacement is inserted as text (never re-scanned for placeholders). */

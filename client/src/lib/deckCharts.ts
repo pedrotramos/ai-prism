@@ -36,6 +36,6 @@ export function useResolvedDeckCharts(html: string | null | undefined, template:
  */
 export const makeDeckChartResolver = async (template: ChartTemplate | null | undefined, t: TFn, locale: string, slides?: ReadonlyArray<string | null | undefined>) => {
   const resolve = (await load()).makeResolver(template, t, locale)
-  if (slides) await resolve.preload(slides, { final: true })
+  if (slides) await resolve.preload(slides)
   return resolve
 }

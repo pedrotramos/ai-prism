@@ -13,7 +13,7 @@ import type { ChartSpec } from './chartSpec.ts'
 import type { ChartTheme } from './chart/theme.ts'
 import type { ChartStrings } from './chart/describe.ts'
 import type { CompileContext } from './chart/compileECharts.ts'
-import { describeChart } from './chart/describe.ts'
+import { describeChart, fill } from './chart/describe.ts'
 
 /** The size of a figure on the 1280x720 slide, by its `data-size` (judgment: the design note's table). */
 export const DECK_CHART_SIZES = { full: { w: 1120, h: 520 }, half: { w: 540, h: 420 }, third: { w: 350, h: 300 } } as const
@@ -21,6 +21,10 @@ type DeckChartSize = keyof typeof DECK_CHART_SIZES
 
 export const CHART_ATTR = 'data-prism-chart'
 export const CHART_SVG_ATTR = 'data-prism-chart-svg'
+/** The server's count of rows a map lost to its row cap (stamped on save, read at paint): the drawing says so. */
+export const TRUNCATED_ATTR = 'data-prism-truncated'
+export const CHART_NOTE_ATTR = 'data-prism-chart-note'
+const MAX_TRUNCATED = 1_000_000
 const CHART_TAGS = new Set(['figure', 'div'])
 const RAW_TEXT = new Set(['style', 'script', 'textarea', 'title'])
 
@@ -152,6 +156,19 @@ export function withChartAttr(openTag: string, spec: unknown): string {
   return re.test(openTag) ? openTag.replace(re, () => value) : openTag.replace(/\/?>$/, (e) => ` ${value}${e}`)
 }
 
+const asCount = (v: string | null): number => (v !== null && /^\d{1,7}$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= MAX_TRUNCATED ? Number(v) : 0)
+
+/** The rows-not-drawn count stamped on a figure's open tag (0: none, or not a positive whole number). */
+export const truncatedOf = (openTag: string): number => asCount(attrValue(openTag.replace(/^<\s*\w+/, ''), TRUNCATED_ATTR))
+
+/** The open tag with its stamp set to the recorded count plus `added` (nothing recorded and nothing added: no stamp; a malformed stamp is dropped). */
+export function withTruncatedAttr(openTag: string, added?: number): string {
+  const total = truncatedOf(openTag) + (added && added > 0 ? Math.floor(added) : 0)
+  const re = new RegExp(`\\s${TRUNCATED_ATTR}(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>\`]+))?`, 'i')
+  const bare = openTag.replace(re, '')
+  return total ? bare.replace(/\/?>$/, (e) => ` ${TRUNCATED_ATTR}="${Math.min(total, MAX_TRUNCATED)}"${e}`) : bare
+}
+
 /** `inner` without the drawings a renderer put there (every `svg[data-prism-chart-svg]`, nested svg included). */
 export function withoutChartSvg(inner: string): string {
   if (!inner.includes(CHART_SVG_ATTR)) return inner
@@ -212,6 +229,32 @@ const sizeOf = (open: string): { w: number; h: number } => {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string)
 
+const NOTE_H = 18
+
+/** The drawing with a strip of `NOTE_H` under it and `text` in it (the figure's box stays the same: the chart is drawn that much shorter). Left as is when the svg has no size to extend. */
+function withNote(svg: string, text: string, color: string, font: string): string {
+  const open = /^<svg\b[^>]*>/.exec(svg)?.[0]
+  if (!open) return svg
+  const vb = /\sviewBox="([\d.\s-]+)"/.exec(open)?.[1]?.trim().split(/\s+/).map(Number)
+  const w = /\swidth="([\d.]+)"/.exec(open)?.[1]
+  const h = /\sheight="([\d.]+)"/.exec(open)?.[1]
+  if (!h || !w) return svg
+  const [nw, nh] = [Number(w), Number(h) + NOTE_H]
+  let grown = open.replace(/\sheight="[\d.]+"/, ` height="${nh}"`)
+  // the viewBox grows by the strip in ITS units, so the drawing keeps its scale
+  let y = nh - 5
+  let x = 8
+  if (vb && vb.length === 4 && vb.every(Number.isFinite)) {
+    const strip = (NOTE_H * (vb[3] as number)) / Number(h)
+    grown = grown.replace(/\sviewBox="[^"]*"/, ` viewBox="${vb[0]} ${vb[1]} ${vb[2]} ${Math.round(((vb[3] as number) + strip) * 100) / 100}"`)
+    y = Math.round(((vb[1] as number) + (vb[3] as number) + strip - (5 * strip) / NOTE_H) * 100) / 100
+    x = Math.round(((vb[0] as number) + (8 * (vb[2] as number)) / nw) * 100) / 100
+  }
+  const size = vb && vb.length === 4 ? Math.round((11 * (vb[3] as number)) / Number(h) * 100) / 100 : 11
+  const label = `<text ${CHART_NOTE_ATTR} x="${x}" y="${y}" font-size="${size}" fill="${esc(color)}" font-family="${esc(font)}">${esc(text)}</text>`
+  return svg.replace(open, grown).replace(/<\/svg>\s*$/, `${label}</svg>`)
+}
+
 /** Marks the drawing, sizes it as the figure (centered, no pointer: a click selects the figure in the editor) and labels it for a screen reader. */
 function markSvg(svg: string, label: string, index: number): string {
   // ECharts numbers its instances with a process-wide counter (`zr5-c0`): the same spec would draw different bytes every time. The ids stay unique within the
@@ -251,12 +294,16 @@ export function resolveDeckCharts(html: string | null | undefined, theme: ChartT
     }
     if (v.spec && !v.fatal) {
       const { w, h } = sizeOf(open)
+      // a figure whose rows were cut says so in a strip under the drawing (the stamp is the server's count; anything but a positive whole number is no note)
+      const cut = truncatedOf(open)
+      const note = cut && opts.strings.truncated ? fill(opts.strings.truncated, { dropped: cut }) : ''
       try {
-        svg = opts.render(v.spec, { theme, width: w, height: h, locale, mode: 'static', reducedMotion: true, strings: opts.strings })
+        svg = opts.render(v.spec, { theme, width: w, height: note ? h - NOTE_H : h, locale, mode: 'static', reducedMotion: true, strings: opts.strings })
       } catch {
         svg = ''
       }
       if (svg) svg = markSvg(svg, describeChart(v.spec, locale, opts.strings), index)
+      if (svg && note) svg = withNote(svg, note, theme.textMuted, theme.fontFamily)
     }
     out += html.slice(cursor, f.start)
     // the drawing is the LAST child: the paths of everything else in the figure (the editor addresses nodes by child index) are the stored ones

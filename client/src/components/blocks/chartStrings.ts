@@ -33,6 +33,7 @@ export function chartStringsFrom(t: TFn): ChartStrings {
     increase: t('chart.s.increase'),
     decrease: t('chart.s.decrease'),
     value: t('chart.s.value'),
+    truncated: t('chart.truncated'),
   }
 }
 

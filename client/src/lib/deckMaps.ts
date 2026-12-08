@@ -2,7 +2,7 @@
 // stored slide keeps only the attribute, never geometry. The geometry is a committed file served by /api/geo (C5): it loads AFTER the first paint, so a map is
 // drawn in two steps. `preload` reads the figures of the slides, resolves each map against the geometry (the chat's own resolveMap) and keeps the result;
 // `render` then draws it synchronously with the chat's own layout (layoutMap + mapToSvg), so `resolveDeckCharts` stays a pure string function. Until a map's
-// geometry is in, `pending` says so and its figure stays the stored placeholder. The export calls `preload(..., { final: true })` BEFORE the slides are
+// geometry is in, `pending` says so and its figure stays the stored placeholder. The export awaits `preload` BEFORE the slides are
 // measured, so it never rasterizes an empty figure; it is lazy with the rest of the chart runtime (deckChartsRuntime.ts), never in the first bundle.
 import { layoutMap, mapToSvg } from '../../../shared/geo/layout.ts'
 import type { GeoPoint } from '../../../shared/geo/layout.ts'
@@ -25,10 +25,14 @@ const MAX_TEXT_SCALE = 2.5
 type Entry = ResolvedMap | null | 'failed'
 const keyOf = (spec: ChartSpec): string => JSON.stringify(spec)
 
+/** A transient failure (a deploy, a flaky network) is retried a bounded number of times with a growing wait; after that the figure is its table. */
+export const GEO_RETRY_DELAYS_MS: readonly number[] = [250, 750]
+const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
 export interface DeckMaps {
-  /** Loads the geometry of every map figure of `slides`. Never rejects. `final` (the export): a geometry that cannot load is a table, not a placeholder that waits. Resolves true when a map was found. */
-  preload(slides: ReadonlyArray<string | null | undefined>, o?: { final?: boolean }): Promise<boolean>
-  /** a map whose geometry is not in yet (or failed, before a final answer was asked) */
+  /** Loads the geometry of every map figure of `slides`, retrying a failed load with backoff (3 tries). Never rejects. Resolves true when a map was found. A later call tries a given-up map again. */
+  preload(slides: ReadonlyArray<string | null | undefined>): Promise<boolean>
+  /** a map whose geometry has not been tried to the end yet: it stays the stored placeholder. One that gave up is not pending: it is drawn as its table. */
   pending(spec: ChartSpec): boolean
   /** The map as a self-contained SVG fitted to the figure's box; '' when the data does not read as a map (the figure becomes a table). */
   render(spec: ChartSpec, ctx: CompileContext): string
@@ -52,31 +56,37 @@ function mapSpecsOf(slides: ReadonlyArray<string | null | undefined>): ChartSpec
   return out
 }
 
-/** The deck's map state for one resolver: what has loaded, and whether a failure is final. */
-export function createDeckMaps(fetchJson: JsonFetcher = fetchGeoJson): DeckMaps {
+/** The deck's map state for one resolver: what has loaded and what gave up (a bounded number of tries). */
+export function createDeckMaps(fetchJson: JsonFetcher = fetchGeoJson, o: { sleep?: (ms: number) => Promise<void>; delays?: readonly number[] } = {}): DeckMaps {
   const entries = new Map<string, Entry>()
-  let final = false
+  const sleep = o.sleep ?? sleepReal
+  const delays = o.delays ?? GEO_RETRY_DELAYS_MS
+  const load = async (spec: ChartSpec): Promise<Entry> => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await resolveMap(spec, fetchJson)
+      } catch {
+        if (attempt >= delays.length) return 'failed'
+        await sleep(delays[attempt] as number)
+      }
+    }
+  }
   return {
-    async preload(slides, o = {}) {
-      if (o.final) final = true
+    async preload(slides) {
       const specs = mapSpecsOf(slides)
       await Promise.all(
         specs.map(async (spec) => {
           const k = keyOf(spec)
           const have = entries.get(k)
           if (have !== undefined && have !== 'failed') return
-          try {
-            entries.set(k, await resolveMap(spec, fetchJson))
-          } catch {
-            entries.set(k, 'failed')
-          }
+          entries.set(k, await load(spec))
         }),
       )
       return specs.length > 0
     },
     pending(spec) {
       const e = entries.get(keyOf(spec))
-      return e === undefined || (e === 'failed' && !final)
+      return e === undefined
     },
     render(spec, ctx) {
       const e = entries.get(keyOf(spec))

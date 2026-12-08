@@ -169,6 +169,7 @@ const catalog: Record<keyof typeof en, string> = {
   'chart.retry': 'Tentar de novo',
   'chart.loading': 'Carregando gráfico…',
   'chart.fallbackNote': 'Não foi possível desenhar este gráfico; aqui estão os dados.',
+  'chart.truncated': 'Linhas além do limite sem desenhar: {dropped}.',
   'chart.renderError': 'Não foi possível carregar o gráfico; aqui estão os dados.',
   'table.moreRows': '+ {count} linhas',
   'table.export': 'Exportar tabela',

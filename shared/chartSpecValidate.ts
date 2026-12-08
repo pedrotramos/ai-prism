@@ -20,7 +20,11 @@ export type ChartIssueCode =
 export interface ChartIssue {
   code: ChartIssueCode
   path: string // structural only: never a label, a value or a model-chosen key
+  /** `too_many_points` of a map: how many rows were cut (a count, never a label) */
+  dropped?: number
 }
+/** How many map rows a spec lost to its row cap (0 when none): what the figure's note says. */
+export const droppedRows = (issues: readonly ChartIssue[]): number => issues.reduce((n, i) => (i.code === 'too_many_points' && i.dropped ? n + i.dropped : n), 0)
 export interface ValidateContext {
   candidates?: Map<string, ChartData> // Mode 1: candidate_N -> its data
   locale: string
@@ -42,8 +46,8 @@ const GEO_MIN_SHARE = 0.8
 // ---- plumbing -----------------------------------------------------------------------------------------------------------------------------
 class Run {
   issues: ChartIssue[] = []
-  add(code: ChartIssueCode, path: string): void {
-    if (this.issues.length < MAX_ISSUES) this.issues.push({ code, path })
+  add(code: ChartIssueCode, path: string, dropped?: number): void {
+    if (this.issues.length < MAX_ISSUES) this.issues.push(dropped ? { code, path, dropped } : { code, path })
   }
 }
 interface Fatal {
@@ -675,7 +679,7 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): Sanitized {
     }
   })
   if (rows.length > lim.points) {
-    R.add('too_many_points', 'data.geo')
+    R.add('too_many_points', 'data.geo', rows.length - lim.points) // never silent: the count reaches the figure (server/chartBlock.ts, server/deckCharts.ts)
     rows.length = lim.points
   }
   if (!rows.length) return fatal('shape_mismatch', 'data.geo')

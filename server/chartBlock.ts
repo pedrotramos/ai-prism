@@ -7,7 +7,7 @@
 //
 // Pure apart from the geo key index (read once, memoized, fail-soft). Never throws on a model-authored fence.
 import { CHART_TYPES, type ChartData, type ChartSpec, type GeoRows } from '../shared/chartSpec.ts'
-import { chartDataSignature, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
+import { chartDataSignature, droppedRows, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
 import { downgradeChartBlock, upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
 import { isChartKind } from '../shared/chartValue.js'
 import { matchGeoRows } from '../shared/geo/match.ts'
@@ -150,7 +150,8 @@ export function resolveChartBlock(raw: Rec, byId: Map<string, Rec>, normalize: N
     const sig = chartDataSignature(spec)
     const dataSig = chartDataSignature({ ...spec, type: 'bar' })
     const v1 = opts.v1 ? downgradeChartBlock(spec) : null
-    return { block: v1 ? { ...v1 } : { type: 'chart', v: 2, spec }, report, sig, dataSig }
+    const truncated = droppedRows(v.issues) // rows a map lost to its cap: the shell says so (never silent)
+    return { block: v1 ? { ...v1 } : { type: 'chart', v: 2, spec, ...(truncated ? { truncated } : {}) }, report, sig, dataSig }
   }
 
   // fatal: the data the model chose to show, as a table; with none (an unknown ref never gets here) the fence is dropped

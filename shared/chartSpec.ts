@@ -120,7 +120,9 @@ export const CHART_LIMITS: Record<ChartType, { series: number; points: number }>
   bullet: { series: 1, points: 12 },
   slope: { series: 20, points: 2 },
   dumbbell: { series: 2, points: 30 },
-  choropleth: { series: 1, points: 250 },
+  // a choropleth row is one REGION and a region is drawn once: the cap is the largest layer there is (the 5,570 IBGE municipalities, pinned to the geometry by
+  // shared/geo/geoData.test.ts), so a row beyond it cannot be real data. A point map has its own, smaller cap: a point is a mark, 500 already overdraw a country.
+  choropleth: { series: 1, points: 5570 },
   pointmap: { series: 1, points: 500 },
 }
 export const MAX_RAW_VALUES = 5000 // raw values of a histogram distribution

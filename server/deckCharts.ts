@@ -2,7 +2,7 @@
 // the one chart pipeline (resolveChartBlock, the same as a chat fence) and rewritten to its canonical form. The model's type and format are kept as written; a part
 // that cannot be drawn is removed; a spec that cannot be drawn at all becomes a `<table>` of its data (a figure with nothing to show is removed). What a renderer
 // injected into the figure is taken out: the stored slide carries the attribute and nothing else. Pure; never throws on model markup.
-import { findChartFigures, withChartAttr, withoutChartSvg, CHART_ATTR } from '../shared/deckChartPlaceholders.ts'
+import { findChartFigures, withChartAttr, withTruncatedAttr, withoutChartSvg, CHART_ATTR } from '../shared/deckChartPlaceholders.ts'
 import { fatalTableHtml } from '../shared/chartTable.ts'
 import { resolveChartBlock } from './chartBlock.ts'
 
@@ -29,11 +29,15 @@ function canonicalFigure(html: string, f: ReturnType<typeof findChartFigures>[nu
   if (!res) return ''
   const spec = res.block.spec as Rec | undefined
   if (!spec) return ''
+  const truncated = typeof res.block.truncated === 'number' ? res.block.truncated : 0
   if (res.block.fatal === true) {
     const format = isRec(spec.format) ? spec.format : null
     return fatalTableHtml(spec.data, typeof format?.title === 'string' ? format.title : undefined) ?? ''
   }
-  return withChartAttr(html.slice(f.start, f.openEnd), spec) + withoutChartSvg(html.slice(f.openEnd, f.closeStart)) + html.slice(f.closeStart, f.end)
+  // the cut is visible: the stamp is the server's own count, set only from this validation (a model-written one is replaced); the stored spec is already cut,
+  // so a later save finds nothing to cut and keeps the stamp it has
+  const open = withTruncatedAttr(withChartAttr(html.slice(f.start, f.openEnd), spec), truncated || undefined)
+  return open + withoutChartSvg(html.slice(f.openEnd, f.closeStart)) + html.slice(f.closeStart, f.end)
 }
 
 /** `html` with every chart placeholder canonicalized. The same string when it has none; idempotent. */
