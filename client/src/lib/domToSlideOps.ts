@@ -442,8 +442,12 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         const carried = !own && cs.display !== 'list-item' ? pendingMarker : undefined
         if (cs.display === 'list-item') pendingMarker = undefined // an item that has its own text (or its own marker) ends the carry
         if (carried) pendingMarker = undefined
+        // an inline element carrying its item's marker is measured tight to the browser's text: pad it like the mixed path (PowerPoint's Arial is a touch wider) up to the item's right edge
+        const tight = Math.max(Math.round(b.w - pl - pr), 8)
+        const itemRight = carried && el.parentElement ? Math.round((el.parentElement.getBoundingClientRect().right - rootRect.left) * sx) : 0
+        const leafX = Math.round(b.x + pl)
         const g = withBulletGutter(
-          { x: Math.round(b.x + pl), w: Math.max(Math.round(b.w - pl - pr), 8) },
+          { x: leafX, w: carried ? Math.max(Math.min(Math.round(tight * 1.12 + 6), itemRight - leafX), tight) : tight },
           own || carried?.bullet,
           (own ? cs.listStylePosition : carried?.inside ? 'inside' : '') === 'inside',
         )
