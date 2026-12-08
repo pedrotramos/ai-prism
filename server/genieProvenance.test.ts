@@ -144,3 +144,54 @@ test('QA r3: a trailing dot after a three-part name is malformed, not truncated 
   }
   assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql: 'SELECT a.b.c.x FROM a.b.c' }] }).tables, ['a.b.c'], 'a column path in the select list does not hide the table')
 })
+
+// QA r1-r4 plus the tokenizer cases: [sql, expected three-part tables]
+const SQL_CASES: Array<[string, string[]]> = [
+  // r1: more or fewer than three parts
+  ['SELECT * FROM a.b.c.d', []],
+  ['SELECT * FROM `a`.`b`.`c`.`d` x', []],
+  ['SELECT * FROM a.b.c.d.e', []],
+  ['SELECT * FROM b.c', []],
+  ['SELECT * FROM c', []],
+  // r2: a fourth part that starts with a digit, $ or -
+  ['SELECT * FROM a.b.c.1st', []],
+  ['SELECT * FROM a.b.c.$x', []],
+  ['SELECT * FROM a.b.c.-y', []],
+  ['SELECT * FROM a.b.c.`1st`', []],
+  ['SELECT * FROM a.b.c . 1st x', []],
+  // r3: a dangling dot; a column path in the select list does not hide the table
+  ['SELECT * FROM a.b.c.', []],
+  ['SELECT * FROM a.b.c. WHERE 1=1', []],
+  ['SELECT * FROM a.b.c .', []],
+  ['SELECT a.b.c.x FROM a.b.c', ['a.b.c']],
+  // r4: a backticked part is ONE identifier even with dots, spaces or an escaped backtick in it
+  ['SELECT * FROM `a.b`.c', []],
+  ['SELECT * FROM a.`b.c`', []],
+  ['SELECT * FROM `a.b.c`', []],
+  ['SELECT * FROM `a`.`b.c`.d', []],
+  ['SELECT * FROM `a`.`b`.`my table`', []],
+  ['SELECT * FROM `a`.`b``x`.c', []],
+  ['SELECT * FROM `a--b`.c.d', []],
+  // quoted and unquoted parts mixed, whitespace and newlines around the dots, comments between parts
+  ['SELECT * FROM `a`.`b`.`c`', ['a.b.c']],
+  ['SELECT * FROM `a`.b.`c`', ['a.b.c']],
+  ['SELECT * FROM a . b . c', ['a.b.c']],
+  ['SELECT * FROM a\n.b\n.c', ['a.b.c']],
+  ['SELECT * FROM a./*x*/b.c', ['a.b.c']],
+  // keywords in any case
+  ['select * from A.B.C', ['A.B.C']],
+  ['SeLeCt * FrOm a.b.c JoIn d.e.f ON 1=1', ['a.b.c', 'd.e.f']],
+  ['SELECT * FROM a.b.c x, d.e.f y', ['a.b.c', 'd.e.f']],
+  // names inside comments and string literals are ignored
+  ['SELECT 1 -- FROM x.y.z', []],
+  ['/* FROM x.y.z */ SELECT 1', []],
+  ["SELECT 'FROM x.y.z' AS s FROM a.b.c", ['a.b.c']],
+  ["SELECT 'it''s FROM x.y.z' AS s", []],
+  // a CTE name is not a table
+  ['WITH r AS (SELECT * FROM a.b.c) SELECT * FROM r', ['a.b.c']],
+]
+test('table extraction: every case QA raised in r1-r4 plus the tokenizer cases', () => {
+  for (const [sql, expected] of SQL_CASES) {
+    assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql }] }).tables, expected, sql)
+  }
+})
