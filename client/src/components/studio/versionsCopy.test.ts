@@ -79,5 +79,5 @@ test('chat, continue and regenerate all stream through the one handler factory',
   const src = read('../../app/hooks/useTurnStream.ts')
   for (const call of ['streamChat(', 'streamContinue(', 'streamRegenerate(']) assert.ok(src.includes(call), call)
   const handlers = src.match(/handlerFor\(/g) || []
-  assert.equal(handlers.length, 3, 'one use per route')
+  assert.equal(handlers.length, 4, 'one use per route, plus the re-attach to a running turn (a reload)')
 })
