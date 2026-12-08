@@ -506,11 +506,13 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // studio_agent_runs 1 (the runner's) = 11.
     // 0044 (agents-t1): agent_share_requests 4 (owner select / insert / withdraw, admin select), user_notifications 3 (recipient select / update /
     // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the studio_agents / _versions select policies are replaced in place).
-    // 0045 (agents-t2): agent_catalog 4 (read, admin insert / update / delete), user_agent_state 1, agent_contexts 1, user_oauth_tokens 1 = 7 (the last term).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7, 'exactly 220 policies')
+    // 0045 (agents-t2): agent_catalog 4 (read, admin insert / update / delete), user_agent_state 1, agent_contexts 1, user_oauth_tokens 1 = 7.
+    // 0047 (obs-o2): aipo_definer_read on chat_sessions, chat_messages, chat_tool_calls, artifact_versions and share_versions = 5 (the last term; the definer-only
+    // admin read of 0046 on admin_audit and usage_ledger was a swap, not an addition).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7 + 5, 'exactly 225 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      220,
+      225,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
@@ -1095,4 +1097,27 @@ test('0046 the admin flag alone, outside a definer function, reads no admin_audi
   assert.deepEqual(await fn(OWNER, true, LIST, [50, null, null, null]), [], 'an app-owned audit lists nothing')
   assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_audit_count($1)`, ['admins.add']), [{ total: 0, last24h: 0, last7d: 0 }], 'an app-owned audit counts zero')
   assert.equal((await raw(OWNER, true)).audit, 0, 'and the raw read is still closed to the flag')
+})
+
+// O2 (0047_observability, ADR-obs-1): the admin metadata reads of the Observability Center sit behind ONE definer-only policy, and only the
+// aip_admin_* functions use the admin flag on those tables.
+test('0047 every aipo_definer_read requires current_user <> session_user and the admin flag; only aip_admin_* functions pair the admin flag with those tables', { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  await as(db, sp, async (c) => {
+    const pol = (await c.query(`SELECT k.relname, pg_get_expr(p.polqual, p.polrelid) AS q, p.polcmd FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
+                                  WHERE k.relnamespace = 'ai_prism'::regnamespace AND p.polname = 'aipo_definer_read' ORDER BY 1`)).rows
+    const TABLES = ['admin_audit', 'artifact_versions', 'chat_messages', 'chat_sessions', 'chat_tool_calls', 'share_versions', 'usage_ledger']
+    assert.deepEqual(pol.map((x) => x.relname), TABLES, 'exactly these seven tables carry it')
+    for (const p of pol) {
+      assert.equal(p.polcmd, 'r', `${p.relname}: SELECT only`)
+      assert.match(p.q, /current_user.*session_user/i, `${p.relname}: only inside a definer function`)
+      assert.match(p.q, /app\.is_admin/, `${p.relname}: and only with the admin flag`)
+    }
+    // a function that reads the admin flag next to one of those tables is an aip_admin_* function (or a trigger-side definer that predates the center)
+    const fns = (await c.query(`SELECT p.proname, p.prosrc FROM pg_proc p WHERE p.pronamespace = 'ai_prism'::regnamespace AND p.prosrc LIKE '%app.is_admin%'`)).rows
+    const naming = fns.filter((f) => TABLES.some((t) => new RegExp(`\\m${t}\\M`).test(f.prosrc)))
+    const strangers = naming.filter((f) => !f.proname.startsWith('aip_admin_')).map((f) => f.proname)
+    assert.deepEqual(strangers, [], 'no other function reads the admin flag next to a definer-read table')
+    assert.ok(naming.some((f) => f.proname === 'aip_admin_activity_days') && naming.some((f) => f.proname === 'aip_admin_list_shares_v2'), 'the center functions are among them')
+  })
 })
