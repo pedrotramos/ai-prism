@@ -18,7 +18,8 @@
 // SYSTEM_ACTOR, the deploy's first-admin seed as BOOTSTRAP_ADDED_BY.
 //
 // The table is append-only for the app role: no UPDATE/DELETE policy, and the
-// grants revoke those privileges too. Only admins read it (GET /api/admin/audit).
+// grants revoke those privileges too. Only admins read it (GET /api/admin/audit), and only through the SECURITY DEFINER
+// aip_admin_* functions of 0046: the admin flag alone reads no raw row.
 import { createHmac } from 'node:crypto'
 import { logger, redact, userHash } from './log.ts'
 import { BOOTSTRAP_AUDIT_LOCK_KEY } from './lockKeys.ts'
@@ -162,12 +163,10 @@ export async function recordBootstrapAdminSeeds(
   for (const s of seeds.rows) {
     const kind = s.kind === 'group' ? 'group' : 'user'
     const targets = principalTargetCandidates(s.principal, kind, { key })
-    const seen = await c.query(
-      `SELECT 1 FROM admin_audit WHERE action = 'admins.add' AND actor_hash = $1 AND target = ANY($2::text[])
-          AND (details->>'granted_at') IS NOT DISTINCT FROM $3 LIMIT 1`,
-      [BOOTSTRAP_ADDED_BY, targets, s.granted_at]
-    )
-    if (seen.rows.length) continue
+    // the raw admin_audit read is closed to the admin flag (0046): the boot path has no identity, so it asks the
+    // identity-less definer function (fixed action 'admins.add', actor BOOTSTRAP_ADDED_BY)
+    const seen = await c.query(`SELECT aip_admin_bootstrap_seen($1::text[], $2) AS seen`, [targets, s.granted_at])
+    if (seen.rows[0]?.seen === true) continue
     await c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ($1, 'admins.add', $2, $3::jsonb)`, [
       BOOTSTRAP_ADDED_BY,
       targets[0]!.slice(0, TARGET_MAX_CHARS), // principalTargetCandidates always returns at least one
