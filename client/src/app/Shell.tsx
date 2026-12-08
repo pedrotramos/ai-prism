@@ -3,6 +3,7 @@ import type { ComponentProps, Dispatch, SetStateAction } from 'react'
 import Sidebar from '../components/Sidebar.tsx'
 import HistoryPage from '../components/HistoryPage.tsx'
 import CostsPage from '../components/costs/CostsPage.tsx'
+import ObservabilityPage from '../components/observability/ObservabilityPage.tsx'
 import SettingsModal from '../components/SettingsModal.tsx'
 import VoiceOverlay from '../components/VoiceOverlay.tsx'
 import DeckStudio from '../components/DeckStudio.tsx'
@@ -269,6 +270,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         // admins only: the page itself still says "admins only" to anyone else
         onOpenCosts={cfg.isAdmin ? () => (closeDrawer(), s.openCosts()) : undefined}
         costsActive={s.view === 'costs'}
+        onOpenObservability={cfg.isAdmin ? () => (closeDrawer(), s.openObservability()) : undefined}
+        observabilityActive={s.view === 'observability'}
         onOpenAgents={agents.enabled ? () => (closeDrawer(), s.openAgents()) : undefined}
         agentsActive={s.view === 'agents' && agents.enabled}
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
@@ -355,6 +358,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         />
       ) : s.view === 'costs' ? (
         <CostsPage onBack={s.closeHistory} />
+      ) : s.view === 'observability' ? (
+        <ObservabilityPage tab={s.obsTab} onTab={s.openObservability} onBack={s.closeHistory} />
       ) : s.view === 'history' ? (
         <HistoryPage
           // temporary chats are not part of the history (W3-6)

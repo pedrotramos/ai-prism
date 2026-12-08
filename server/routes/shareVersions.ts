@@ -24,6 +24,9 @@ import { exportFormatOk, sendDeckVersionPptx, sendSheetOrDocExport } from '../li
 import { sendVersionError } from '../lib/versionErrors.ts'
 import { isShareToken } from '../shareAccess.ts'
 import { logger } from '../log.ts'
+import { thumbnailFlag } from '../thumbnails/urls.ts'
+import { sharedThumbnailPath, thumbnailsEnabled } from '../../shared/thumbnails.ts'
+import type { ThumbKind } from '../../shared/thumbnails.ts'
 
 const VERSION_RE = /^[1-9]\d{0,8}$/
 
@@ -51,9 +54,11 @@ export default function registerShareVersionRoutes(app: Express, notFound: (req:
       if (!isShareToken(t)) return void (await notFound(req, res, null))
       await ready(authed(req))
       const { email, token } = who(req)
-      const items = await shares.withVersionsShare(email, token, t, (c, s) => listSharedVersions(c, s.id))
-      if (!items) return void (await notFound(req, res, null))
-      res.json({ items })
+      const found = await shares.withVersionsShare(email, token, t, async (c, s) => ({ items: await listSharedVersions(c, s.id), kind: s.artifactKind }))
+      if (!found) return void (await notFound(req, res, null))
+      // each version's preview, through the share route (it revalidates, so a revoked share stops serving them)
+      const on = !!found.kind && found.kind !== 'image' && thumbnailsEnabled(found.kind as ThumbKind, thumbnailFlag())
+      res.json({ items: found.items.map((m) => ({ ...m, thumbnailUrl: on ? sharedThumbnailPath(t, m.versionNo) : null })) })
     } catch (e) {
       fail(res, 'list', e)
     }

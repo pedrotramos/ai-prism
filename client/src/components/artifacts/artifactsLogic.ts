@@ -34,6 +34,8 @@ export interface ArtifactItem {
   phase?: ArtifactPhase
   /** the version numbers a `versions` share lists */
   sharedVersionNos?: number[]
+  /** the card's preview; null when thumbnails are off or there is nothing to draw (an image uses /api/images) */
+  thumbnailUrl?: string | null
 }
 export interface ArtifactsPage {
   items: ArtifactItem[]

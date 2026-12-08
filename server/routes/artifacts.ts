@@ -28,6 +28,8 @@ import { deleteImageFiles as realDeleteImageFiles } from '../imageStore.ts'
 import { ARTIFACT_KINDS, parseArtifactsQuery } from '../artifactsList.ts'
 import type { ArtifactKind } from '../artifactsList.ts'
 import { logger } from '../log.ts'
+import { getSelectedDeckTemplate as realGetTemplate } from '../db.ts'
+import { deckTemplateKey } from '../../shared/deckTokenStyle.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 
@@ -38,18 +40,21 @@ interface ArtifactRouteDeps {
   deleteArtifact?: typeof artifacts.deleteArtifact
   countChatSnapshots?: typeof artifacts.countChatSnapshots
   deleteImageFiles?: typeof realDeleteImageFiles
+  getTemplate?: (email: string, token: string) => Promise<Parameters<typeof deckTemplateKey>[0]>
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
 export default function registerArtifactRoutes(app: Express, deps: ArtifactRouteDeps = {}) {
-  const { auth = realAuth, ensureReady = realEnsureReady, listArtifacts = artifacts.listArtifacts, deleteArtifact = artifacts.deleteArtifact, countChatSnapshots = artifacts.countChatSnapshots, deleteImageFiles = realDeleteImageFiles } = deps
+  const { auth = realAuth, ensureReady = realEnsureReady, listArtifacts = artifacts.listArtifacts, deleteArtifact = artifacts.deleteArtifact, countChatSnapshots = artifacts.countChatSnapshots, deleteImageFiles = realDeleteImageFiles, getTemplate = realGetTemplate } = deps
 
   app.get('/api/artifacts', auth, async (req, res) => {
     const query = parseArtifactsQuery(req.query as Record<string, unknown>)
     if (!query.ok) return res.status(query.status).json({ error: query.error })
     try {
       await ensureReady(authed(req))
-      res.json(await listArtifacts(authed(req).email, authed(req).token, query))
+      // the design-system key of the caller goes into every thumbnail URL (a DS edit changes them); a template that cannot be read draws with the defaults
+      const templateKey = deckTemplateKey(await getTemplate(authed(req).email, authed(req).token).catch(() => null))
+      res.json(await listArtifacts(authed(req).email, authed(req).token, query, { templateKey }))
     } catch (e) {
       logger.warn('artifacts: list failed', { err: e })
       res.status(500).json({ error: 'internal_error' })

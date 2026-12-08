@@ -284,3 +284,7 @@ export const Palette = (p: IconProps) => (
     <circle cx="17.5" cy="11.5" r="1" fill="currentColor" />
   </svg>
 )
+// a pulse line (the Observability entry)
+export const Activity = (p: IconProps) => (
+  <svg {...s(p)}><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+)

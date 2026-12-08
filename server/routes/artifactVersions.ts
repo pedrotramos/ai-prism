@@ -30,6 +30,8 @@ import { isLeaseBusy } from '../lib/artifactBusy.ts'
 import { readBaseRevision } from '../lib/deckRevision.ts'
 import { sendVersionBusy, sendVersionConflict, sendVersionError, sendVersionRevisionInvalid } from '../lib/versionErrors.ts'
 import { logger } from '../log.ts'
+import { thumbnailFlag, versionThumbnailUrl } from '../thumbnails/urls.ts'
+import { deckTemplateKey } from '../../shared/deckTokenStyle.ts'
 import { VERSIONED_KINDS } from '../../shared/artifactVersions.ts'
 import type { VersionedKind } from '../../shared/artifactVersions.ts'
 
@@ -91,6 +93,8 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
     return sendVersionError(req, res, 500, 'internal_error')
   }
   const ident = (req: Request) => ({ email: authed(req).email, token: authed(req).token })
+  /** The design-system key of the caller, for the thumbnail URLs of a version; a template that cannot be read gives the default key. */
+  const templateKeyOf = async (email: string, token: string) => deckTemplateKey(await getTemplate(email, token).catch(() => null))
 
   // ---- reads ----------------------------------------------------------------------------------------------------------------------------------------
 
@@ -120,7 +124,8 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
       const page = await listVersions(email, token, t.kind, t.id, { cursor: cursor as string | undefined })
       if (!page) return sendVersionError(req, res, 404, 'artifact_not_found')
       res.setHeader('Cache-Control', 'private, no-store')
-      res.json(page)
+      const o = { templateKey: await templateKeyOf(email, token), flag: thumbnailFlag() }
+      res.json({ ...page, items: page.items.map((m) => ({ ...m, thumbnailUrl: versionThumbnailUrl(t.kind, t.id, m.versionNo, o) })) })
     } catch (e) {
       fail(req, res, 'list', e)
     }
@@ -137,7 +142,7 @@ export default function registerArtifactVersionRoutes(app: Express, deps: Versio
       const v = await getVersion(email, token, t.kind, t.id, n)
       if (!v) return sendVersionError(req, res, 404, 'version_not_found')
       res.setHeader('Cache-Control', 'private, no-store')
-      res.json(v)
+      res.json({ ...v, thumbnailUrl: versionThumbnailUrl(t.kind, t.id, v.versionNo, { templateKey: await templateKeyOf(email, token), flag: thumbnailFlag() }) })
     } catch (e) {
       fail(req, res, 'get version', e)
     }

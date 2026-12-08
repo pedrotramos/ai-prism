@@ -7,6 +7,7 @@
 // viewport, so the narrow chat column beside an open studio moves the actions
 // under the title instead of squeezing the title to one character per line.
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import ArtifactThumbnail from '../artifacts/ArtifactThumbnail.tsx'
 
 interface CardAction {
   icon?: ReactNode
@@ -25,6 +26,8 @@ interface ArtifactCardProps {
   kind: string
   icon?: ReactNode
   thumb?: ReactNode
+  /** the server preview (`thumbnailUrl`); `thumb` (a live render) wins, and no URL keeps the icon tile */
+  thumbnailUrl?: string | null
   title?: string
   meta?: ReactNode
   primary?: CardAction | null
@@ -53,13 +56,13 @@ export function CardButton({ primary = false, icon, label, onClick, disabled, ti
   )
 }
 
-export default function ArtifactCard({ kind, icon, thumb, title, meta, primary, secondary, error, children }: ArtifactCardProps) {
+export default function ArtifactCard({ kind, icon, thumb, thumbnailUrl, title, meta, primary, secondary, error, children }: ArtifactCardProps) {
   return (
     <div data-artifact-card={kind} className="artifact-card my-3 rounded-card border border-border bg-raised p-3 transition-colors duration-fast hover:border-faint">
       <div className="artifact-card__head">
-        {thumb ? (
+        {thumb || thumbnailUrl ? (
           <div data-card-thumb className="artifact-card__icon w-28 shrink-0 overflow-hidden rounded-badge border border-border-soft bg-surface-2">
-            {thumb}
+            {thumb || <ArtifactThumbnail src={thumbnailUrl} fallback={<span className="text-accent">{icon}</span>} />}
           </div>
         ) : (
           <div className="artifact-card__icon grid place-items-center w-11 h-11 rounded-control bg-surface-2 border border-border-soft text-accent" aria-hidden>
