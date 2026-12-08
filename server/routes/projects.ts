@@ -14,7 +14,11 @@
 //   DELETE /api/projects/:id/members/:kind/:principal      manage+, or the member herself (leave)
 //   GET    /api/projects/:id/files                         members: the list (no content) + what a chat reads of each (context)
 //   GET    /api/projects/:id/files/:fileId                 members: one file with its extracted text
-//   POST   /api/projects/:id/files                         manage+: multipart `files` (PROJECT_FILE_LIMITS) → 201
+//   POST   /api/projects/:id/files                         manage+: multipart `files` (PROJECT_FILE_LIMITS) → 201. A `.zip` (ARCHIVE_UPLOADS not off) is
+//                                                          extracted by the archive pool and each readable member becomes a row named `archive/path`:
+//                                                          200 { files, skipped: [{ path, reason }] } (members past the free slots are skipped
+//                                                          `over_count`), 409 too_many_files only when the project is already full, a refused
+//                                                          archive 400 { error: zip_* } (413 zip_too_large, 503 zip_busy|zip_unavailable) with no row
 //   DELETE /api/projects/:id/files/:fileId                 manage+
 //   GET    /api/projects/:id/sessions                      members: the project's chats
 //   POST   /api/projects/:id/sessions                      view+: { sessionId, acknowledge? } moves the caller's own chat in (409
@@ -44,6 +48,9 @@ import { extractText, SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } from '../files.
 import { memoryTokens } from '../memory.ts'
 import { PROJECT_CONTEXT_LIMITS, installProjectContext, projectContextDeps } from '../projectContext.ts'
 import { logger } from '../log.ts'
+import { runExtraction } from '../archive/pool.ts'
+import { ArchiveError } from '../archive/zipGuard.ts'
+import type { SkippedMember } from '../archive/zipGuard.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 const LIMITS: Record<string, number> = { name: 200, description: 2000, instructions: 20000 }
@@ -82,6 +89,39 @@ export function safeFileName(raw: unknown): string | null {
   if (!base || base === '.' || base === '..') return null
   return base.slice(0, 255)
 }
+
+/** ARCHIVE_UPLOADS=off turns the archive path off (design B.8). B31-2 owns the shared flag; this reads the same variable. */
+function archiveUploadsOn(): boolean {
+  return String(process.env.ARCHIVE_UPLOADS ?? 'on').trim().toLowerCase() !== 'off'
+}
+
+const MEMBER_MIME: Record<string, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
+  json: 'application/json',
+  xml: 'application/xml',
+  html: 'text/html',
+  yaml: 'application/yaml',
+  yml: 'application/yaml',
+}
+
+/** The row name of an archive member: `<archive stem>/<validated relative path>`, never above the column's 512 characters. */
+export function archiveMemberName(archiveName: string, memberPath: string): string {
+  // eslint-disable-next-line no-control-regex
+  const stem = (safeFileName(archiveName) ?? 'arquivo').replace(/\.zip$/i, '').replace(/[\u0000-\u001f\u007f]/g, '') || 'arquivo'
+  const full = `${stem}/${memberPath}`
+  if (full.length <= 512) return full
+  // keep the tail (the file name and its extension) when the path is too long
+  return `${stem.slice(0, 60)}/…${memberPath.slice(-(512 - Math.min(stem.length, 60) - 2))}`
+}
+
+const ARCHIVE_STATUS: Record<string, number> = { zip_too_large: 413, zip_busy: 503, zip_unavailable: 503, zip_timeout: 504 }
 
 function member(req: Request) {
   const kind = (req.params.kind as string)
@@ -285,14 +325,51 @@ export default function registerProjectRoutes(app: Express) {
       const uploads: UploadedFile[] = (req as Request & { files?: UploadedFile[] }).files || [] // multer (untyped) puts the files here
       if (!uploads.length) return res.status(400).json({ error: 'no_files' })
       const files: Array<{ name: string; mime: string | null; sizeBytes: number; contentText: string; contextTokens: number }> = []
+      const skipped: SkippedMember[] = []
+      let sawArchive = false
+      let slots: number | null = null
       for (const f of uploads) {
         const name = safeFileName(f.originalname)
         const ext = name && name.includes('.') ? path.extname(name).slice(1).toLowerCase() : ''
+        if (ext === 'zip' && name && archiveUploadsOn()) {
+          sawArchive = true
+          if (slots === null) {
+            const s = await projects.fileSlots(authed(req).email, authed(req).token, (req.params.id as string))
+            if ('status' in s) return send(res, s)
+            slots = s.slots
+          }
+          const free = slots - files.length
+          if (free <= 0) return res.status(409).json({ error: 'too_many_files' })
+          const ac = new AbortController()
+          const onClose = () => ac.abort()
+          res.once('close', onClose)
+          let result
+          try {
+            result = await runExtraction({ buf: f.buffer, maxMembers: free, textChars: MAX_CHARS_PER_FILE * free, email: authed(req).email }, ac.signal)
+          } catch (e) {
+            if (!(e instanceof ArchiveError)) throw e
+            logger.info('archive_ingest', { route: 'project', outcome: `refused:${e.code}` })
+            if (e.retryAfter) res.setHeader('Retry-After', String(e.retryAfter))
+            return res.status(e.status ?? ARCHIVE_STATUS[e.code] ?? 400).json({ error: e.code, ...(e.skipped?.length ? { skipped: e.skipped } : {}) })
+          } finally {
+            res.off('close', onClose)
+          }
+          for (const m of result.members) {
+            files.push({ name: archiveMemberName(name, m.path), mime: MEMBER_MIME[m.ext] || 'text/plain', sizeBytes: m.bytes, contentText: m.text, contextTokens: memoryTokens(m.text) })
+          }
+          skipped.push(...result.skipped)
+          logger.info('archive_ingest', { route: 'project', outcome: 'ok', entries: result.entries, read: result.members.length, skipped: result.skipped.length, inflated_bytes: result.inflatedBytes })
+          continue
+        }
         if (!name || !SUPPORTED_EXTENSIONS.includes(ext)) return res.status(400).json({ error: 'unsupported_file', name: name || null })
         const contentText = await extractText(name, f.buffer)
         files.push({ name, mime: f.mimetype || null, sizeBytes: f.size, contentText, contextTokens: memoryTokens(contentText) })
       }
-      send(res, await projects.addFiles(authed(req).email, authed(req).token, (req.params.id as string), files), 201)
+      const result = await projects.addFiles(authed(req).email, authed(req).token, (req.params.id as string), files, { partial: sawArchive })
+      if ('status' in result && result.status) return send(res, result)
+      const { files: stored, overflow } = result as { files: unknown[]; overflow: string[] }
+      if (!sawArchive) return res.status(201).json({ files: stored })
+      send(res, { files: stored, skipped: [...skipped, ...overflow.map((p) => ({ path: p, reason: 'over_count' }))] }, 200)
     } catch (e) {
       fail(res, e, 'files add')
     }

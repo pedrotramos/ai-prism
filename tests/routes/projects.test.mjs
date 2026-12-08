@@ -502,7 +502,7 @@ test('zip: refusals return the design codes and write no row', { skip: SKIP }, a
     ['traversal', craftZip([{ name: '../../etc/passwd', data: 'x' }]), 400, 'zip_unsafe_path'],
     ['absolute', craftZip([{ name: '/etc/x.txt', data: 'x' }]), 400, 'zip_unsafe_path'],
     ['encrypted', craftZip([{ name: 'e.txt', data: 'x', encrypted: true }]), 400, 'zip_encrypted'],
-    ['bomb', craftZip([{ name: 'bomb.txt', data: Buffer.alloc(30 * 1024 * 1024) }]), 400, 'zip_bomb'],
+    ['bomb', craftZip([{ name: 'bomb.txt', data: Buffer.alloc(10 * 1024 * 1024) }]), 400, 'zip_bomb'],
     ['forged', craftZip([{ name: 'f.txt', data: Buffer.alloc(8 * 1024 * 1024), forgedUncompressedSize: 1024 }]), 400, 'zip_bomb'],
     ['entries', many, 400, 'zip_too_many_entries'],
     ['method', craftZip([{ name: 'm.txt', data: 'x', method: 12 }]), 400, 'zip_unsupported'],
@@ -543,7 +543,9 @@ test('migration 0048: project_files.name may carry "/" up to 512 chars, never "\
   const down = fs.readFileSync(path.join(REPO, 'server', 'migrations', '0048_project_files_path_names.down.sql'), 'utf8')
   await raw.query(up) // idempotent: a second run changes nothing
   await ins('d/e.txt')
-  await q(`DELETE FROM project_files WHERE project_id = $1`, [pid])
+  // the down refuses while any row carries '/' (other tests of this file stored archive members): it names the check and loses nothing
+  await assert.rejects(raw.query(down), /project_files_name_check/)
+  await q(`DELETE FROM project_files WHERE strpos(name, '/') > 0 OR length(name) > 255`)
   await raw.query(down)
   await assert.rejects(ins('a/b.txt'), /project_files_name_check/)
   await ins('flat.txt')
