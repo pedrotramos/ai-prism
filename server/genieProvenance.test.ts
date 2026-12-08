@@ -137,3 +137,10 @@ test('QA r2: a fourth SQL part that starts with a digit, $ or -, plain or backti
   }
   assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql: 'SELECT * FROM a.b.c x WHERE x.n = 1' }] }).tables, ['a.b.c'], 'an alias or a number after a three-part name still works')
 })
+
+test('QA r3: a trailing dot after a three-part name is malformed, not truncated into a table citation', () => {
+  for (const sql of ['SELECT * FROM a.b.c.', 'SELECT * FROM a.b.c. WHERE 1=1', 'SELECT * FROM a.b.c .']) {
+    assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql }] }).tables, [], sql)
+  }
+  assert.deepEqual(parseGenieAssets({ ...base, text: '', queryItems: [{ sql: 'SELECT a.b.c.x FROM a.b.c' }] }).tables, ['a.b.c'], 'a column path in the select list does not hide the table')
+})
