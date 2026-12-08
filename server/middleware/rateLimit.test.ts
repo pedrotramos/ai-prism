@@ -256,3 +256,25 @@ test('archive quota: 0 turns a limit off; junk keeps the default', () => {
     if (r.ok) r.finish(10 ** 12)
   }
 })
+
+test('archive quota: refusals are bounded per user in the same bucket (RATE_LIMIT_ARCHIVE_REFUSALS_PER_HOUR)', () => {
+  const clock = fakeClock()
+  const q = createArchiveQuota({ env: { RATE_LIMIT_ARCHIVES_PER_10MIN: '0', RATE_LIMIT_ARCHIVE_REFUSALS_PER_HOUR: '3' }, now: clock.now })
+  for (let i = 0; i < 3; i++) {
+    const r = q.begin('user:a')
+    assert.equal(r.ok, true, `refusal ${i + 1}`)
+    if (r.ok) r.finish(1, { refused: true })
+  }
+  const over = q.begin('user:a')
+  assert.equal(over.ok, false)
+  if (!over.ok) {
+    assert.equal(over.reason, 'refusals')
+    assert.ok(over.retryAfterSec >= 1)
+  }
+  const ok = q.begin('user:b')
+  assert.equal(ok.ok, true, 'another user is not affected')
+  if (ok.ok) ok.finish(1) // an accepted archive is not a refusal
+  assert.equal(q.begin('user:b').ok, true)
+  clock.advance(61 * 60_000)
+  assert.equal(q.begin('user:a').ok, true, 'the window slides')
+})

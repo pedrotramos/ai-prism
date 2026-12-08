@@ -37,6 +37,7 @@ env.ARCHIVE_IN_PROCESS = '1'
 env.ARCHIVE_MAX_BYTES = '6000'
 env.ARCHIVE_TEXT_CHARS = '300'
 env.RATE_LIMIT_ARCHIVES_PER_10MIN = '4'
+env.RATE_LIMIT_ARCHIVE_INFLATED_PER_HOUR = String(512 * 1024)
 delete env.DATABRICKS_CLIENT_ID
 delete env.DATABRICKS_CLIENT_SECRET
 delete env.DATABRICKS_APP_NAME
@@ -257,6 +258,18 @@ test('the archive bucket: past the per-10-min count the answer is 429 zip_rate_l
   // another user is not affected, and a message without a zip is never charged
   assert.equal((await chat(who('rate-other'), { prompt: 'ok' }, [zipFile(zip)])).status, 200)
   assert.equal((await chat(user, { prompt: 'sem zip' }, [{ name: 'a.txt', data: Buffer.from('a') }])).status, 200)
+})
+
+test('a refused zip bomb consumes inflated-byte quota, not only compressed bytes', { skip: SKIP }, async () => {
+  const user = who('bomb-quota')
+  const bomb = await benignZip({ 'bomb.txt': 'x'.repeat(2 * 1024 * 1024) })
+  assert.ok(bomb.length < 512 * 1024, `compressed fixture should fit below byte quota (${bomb.length})`)
+  const first = await chat(user, { prompt: 'x' }, [zipFile(bomb)])
+  assert.equal(first.status, 200)
+  assert.equal(errorEvent(first)?.code, 'zip_bomb')
+  const second = await chat(user, { prompt: 'x' }, [zipFile(bomb)])
+  assert.equal(second.status, 429)
+  assert.equal(second.body.code, 'zip_rate_limited')
 })
 
 test('a busy pool answers 503 zip_busy with Retry-After 5 (before the stream)', { skip: SKIP }, async () => {
