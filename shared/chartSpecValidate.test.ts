@@ -1190,3 +1190,56 @@ test('keys sweep: a series-scoped label needs a label table for that series (hea
   assert.equal(box.spec.format?.highlight, undefined)
   assert.ok(hasIssue(box, 'unknown_label_ref', 'format.highlight.points[0]'))
 })
+
+// ---- C6 QA r1: map row caps -----------------------------------------------------------------------------------------------------------------
+// The choropleth cap is the largest layer a map can draw (5,570 municipalities: a region is one row, so more rows than regions cannot be real data).
+// The point map has its own, smaller cap (a point is a mark, not a region). A cut is never silent: the issue carries how many rows were dropped.
+import fs from 'node:fs'
+import { CHART_LIMITS, MAX_SPEC_BYTES, maxSpecBytes } from './chartSpec.ts'
+const GEO_DIR = new URL('./geo/data/', import.meta.url)
+const munKeys = (): Array<{ k: string; name: string; uf: string }> => JSON.parse(fs.readFileSync(new URL(fs.readdirSync(GEO_DIR).find((f) => f.startsWith('keys.br-mun'))!, GEO_DIR), 'utf8'))
+
+test('C6: a São Paulo choropleth keeps data for all 645 municipalities (QA r1)', () => {
+  const sp = munKeys().filter((m) => m.uf === 'SP')
+  assert.equal(sp.length, 645)
+  const r = v(spec('choropleth', { geo: sp.map((m, i) => [`${m.name} - SP`, (i * 37) % 100]) }, { title: 'Municípios de São Paulo' }))
+  assert.equal(r.fatal, false)
+  assert.equal(r.spec?.data.geo.length, 645)
+  assert.deepEqual(codes(r), [])
+})
+
+test('C6: the choropleth cap is the number of municipalities in the largest layer, the point map keeps its own cap', () => {
+  assert.equal(CHART_LIMITS.choropleth.points, munKeys().length)
+  assert.equal(CHART_LIMITS.choropleth.points, 5570)
+  assert.equal(CHART_LIMITS.pointmap.points, 500)
+})
+
+test('C6: rows beyond a map cap are cut in order and the issue says how many (never silent)', () => {
+  const geo = Array.from({ length: 560 }, (_, i) => [-23 + (i % 40) * 0.01, -46 + Math.floor(i / 40) * 0.01, i + 1])
+  const r = v(spec('pointmap', { geo }))
+  assert.equal(r.fatal, false)
+  assert.equal(r.spec.data.geo.length, 500)
+  assert.deepEqual(r.spec.data.geo[0].slice(0, 3), geo[0])
+  assert.deepEqual(r.issues, [{ code: 'too_many_points', path: 'data.geo', dropped: 60 }])
+})
+
+test('C6 D83: every municipality of Brazil (5,570 rows, ~137 KB) validates in full; the byte limit is per type', () => {
+  const all = munKeys()
+  const geo = all.map((m, i) => [`${m.name} - ${m.uf}`, i % 100])
+  assert.equal(geo.length, 5570)
+  assert.ok(JSON.stringify(geo).length > MAX_SPEC_BYTES, 'over the 48 KB every other type keeps')
+  const r = v(spec('choropleth', { geo }, { title: 'Brasil' }))
+  assert.equal(r.fatal, false)
+  assert.equal(r.spec.data.geo.length, 5570)
+  assert.deepEqual(codes(r), [])
+  assert.equal(maxSpecBytes('choropleth'), 144 * 1024)
+  for (const t of CHART_TYPES.filter((t) => t !== 'choropleth')) assert.equal(maxSpecBytes(t), MAX_SPEC_BYTES, t)
+})
+
+test('C6 D83: a choropleth over ITS byte limit is fatal (a table), never a quietly smaller map', () => {
+  const fat = munKeys().map((m, i) => [`${m.name} - ${m.uf} ${'x'.repeat(30)}`, i % 100])
+  assert.ok(JSON.stringify(fat).length > maxSpecBytes('choropleth'))
+  const r = v(spec('choropleth', { geo: fat }))
+  assert.equal(r.fatal, true)
+  assert.deepEqual(codes(r), ['too_large'])
+})

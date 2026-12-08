@@ -120,12 +120,18 @@ export const CHART_LIMITS: Record<ChartType, { series: number; points: number }>
   bullet: { series: 1, points: 12 },
   slope: { series: 20, points: 2 },
   dumbbell: { series: 2, points: 30 },
-  choropleth: { series: 1, points: 250 },
+  // a choropleth row is one REGION and a region is drawn once: the cap is the largest layer there is (the 5,570 IBGE municipalities, pinned to the geometry by
+  // shared/geo/geoData.test.ts), so a row beyond it cannot be real data. A point map has its own, smaller cap: a point is a mark, 500 already overdraw a country.
+  choropleth: { series: 1, points: 5570 },
   pointmap: { series: 1, points: 500 },
 }
 export const MAX_RAW_VALUES = 5000 // raw values of a histogram distribution
 export const MAX_SANKEY_NODES = 60
 export const MAX_ANNOTATIONS = 8
 export const MAX_SPEC_BYTES = 48 * 1024 // a serialized spec (the deck figure attribute shares it)
+/** The byte limit of a serialized spec, per type. Only a choropleth differs: a whole-Brazil municipality map is 5,570 rows, 136,597 B measured with names (the longest label of
+ *  the bundled keys is 37 chars), so its limit is 144 KB (8% margin). Every other type keeps MAX_SPEC_BYTES. */
+export const MAX_SPEC_BYTES_BY_TYPE: Partial<Record<ChartType, number>> = { choropleth: 144 * 1024 }
+export const maxSpecBytes = (type: ChartType): number => MAX_SPEC_BYTES_BY_TYPE[type] ?? MAX_SPEC_BYTES
 export const MAX_RAW_BYTES = 256 * 1024 // the input guard: anything larger is not even walked
 export const TEXT_MAX = { title: 120, subtitle: 160, source: 120, caption: 200, label: 60, name: 60, axisTitle: 60, note: 80, unit: 8 } as const
