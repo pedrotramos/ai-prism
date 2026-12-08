@@ -74,6 +74,22 @@ test('a stale revision serves the CURRENT head with no-store', async () => {
   })
 })
 
+test('a head moving between access and content is not cached immutable under the old revision', async () => {
+  let revision = 5
+  await withApp({
+    readAccess: async () => ({ revision, versionNo: 3, title: 'Deck' }),
+    readSource: async (_c: unknown, _e: string, kind: string) => {
+      revision = 6
+      return { kind, title: 'Deck', slide: '<section><h1>revision 6</h1></section>' }
+    },
+  }, async (url) => {
+    const response = await fetch(`${url}/api/artifacts/deck/7/thumbnail?r=5`)
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), /revision 6/)
+    assert.equal(response.headers.get('cache-control'), 'private, no-store')
+  })
+})
+
 test('a sealed version is immutable and reads THAT version, not the head', async () => {
   await withApp({}, async (url) => {
     const r = await fetch(`${url}/api/artifacts/deck/7/thumbnail?v=2`)
@@ -138,7 +154,10 @@ test('nothing to draw is a 204 (no body, no-store) and the client falls back to 
   await withApp({ readSource: async () => ({ kind: 'deck', title: 'Empty', slide: null }) }, async (url) => {
     const r = await fetch(`${url}/api/artifacts/deck/7/thumbnail?r=5`)
     assert.equal(r.status, 204)
+    assert.equal(r.headers.get('content-type'), 'image/svg+xml; charset=utf-8')
     assert.equal(r.headers.get('cache-control'), 'private, no-store')
+    assert.equal(r.headers.get('content-security-policy'), CSP)
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
     assert.equal(await r.text(), '')
   })
 })
@@ -150,6 +169,32 @@ test('spreadsheet and document artifacts compose too', async () => {
       assert.equal(r.status, 200, kind)
       assert.match(await r.text(), /^<svg\b/)
     }
+  })
+})
+
+test('the served deck SVG re-sanitizes scripts, handlers, and external fetches', async () => {
+  const hostileSlide = '<section onclick="alert(1)" style="background:url(https://evil.test/bg.png)"><script>alert(1)</script><img src="https://evil.test/pixel.png" onerror="alert(1)"><h1>safe text</h1></section>'
+  await withApp({ readSource: async () => ({ kind: 'deck', title: 'Deck', slide: hostileSlide }) }, async (url) => {
+    const response = await fetch(`${url}/api/artifacts/deck/7/thumbnail?r=5`)
+    assert.equal(response.status, 200)
+    const svg = await response.text()
+    assert.match(svg, /safe text/)
+    assert.doesNotMatch(svg, /<script\b|on(?:error|load|click)=|evil\.test|javascript:/i)
+  })
+})
+
+test('a large design-system data URL is boxed before the 600 KB SVG cap', async () => {
+  const hugeAsset = `data:image/png;base64,${'A'.repeat(600_000)}`
+  await withApp({
+    getTemplate: async () => ({ ...TPL, iconAssets: [{ id: 'huge', dataUrl: hugeAsset }] }),
+    readSource: async () => ({ kind: 'deck', title: 'Deck', slide: '<section><p>keep this text</p><img data-ds-asset-id="huge" width="200" height="100"></section>' }),
+  }, async (url) => {
+    const response = await fetch(`${url}/api/artifacts/deck/7/thumbnail?r=5`)
+    assert.equal(response.status, 200)
+    const svg = await response.text()
+    assert.ok(Buffer.byteLength(svg) <= 600_000)
+    assert.match(svg, /keep this text/)
+    assert.equal(svg.includes('data:image/png;base64,'), false)
   })
 })
 
@@ -224,6 +269,9 @@ test('share: revalidation re-checks access (304 only while the share is readable
     await first.text()
     const again = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=3`, { headers: { 'if-none-match': etag } })
     assert.equal(again.status, 304)
+    assert.equal(again.headers.get('content-type'), 'image/svg+xml; charset=utf-8')
+    assert.equal(again.headers.get('content-security-policy'), CSP)
+    assert.equal(again.headers.get('x-content-type-options'), 'nosniff')
     assert.equal(opened, 2, 'the share was checked again')
     open = false
     const revoked = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=3`, { headers: { 'if-none-match': etag } })
@@ -244,6 +292,17 @@ test('share: a version the share does not list, the head of a versions share, a 
   })
 })
 
+test('share: a versions grant is checked before a cached version is served', async () => {
+  await withApp({}, async (url) => {
+    const ownerResponse = await fetch(`${url}/api/artifacts/deck/7/thumbnail?v=4`)
+    assert.equal(ownerResponse.status, 200)
+    assert.match(await ownerResponse.text(), /V4/)
+    const r = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=4`)
+    assert.equal(r.status, 404)
+    assert.doesNotMatch(await r.text(), /private-v4/)
+  })
+})
+
 test('share: a live share of an artifact serves the head (no version asked), through the artifact read rule', async () => {
   await withApp({ openShare: async () => ({ shareId: '9', kind: 'deck', artifactId: '7', access: 'live' }) }, async (url, n) => {
     const r = await fetch(`${url}/api/shares/${TOKEN}/thumbnail`)
@@ -251,5 +310,19 @@ test('share: a live share of an artifact serves the head (no version asked), thr
     assert.equal(r.headers.get('cache-control'), 'private, no-cache')
     assert.match(await r.text(), /Receita/)
     assert.deepEqual([n.access, n.source], [1, 1])
+  })
+})
+
+test('share: an all_versions grant serves the requested sealed version', async () => {
+  // openThumbShare maps an all_versions grant to access: live; the route must still honor v.
+  await withApp({
+    openShare: async () => ({ shareId: '9', kind: 'deck', artifactId: '7', access: 'live' }),
+    readSource: async (_c: unknown, _e: string, kind: string, _id: string, o: { versionNo: number | null }) => ({
+      kind, title: 'Deck', slide: o.versionNo ? `<section><h1>V${o.versionNo}</h1></section>` : '<section><h1>HEAD</h1></section>',
+    }),
+  }, async (url) => {
+    const r = await fetch(`${url}/api/shares/${TOKEN}/thumbnail?v=3`)
+    assert.equal(r.status, 200)
+    assert.match(await r.text(), /V3/)
   })
 })
