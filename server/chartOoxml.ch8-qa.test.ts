@@ -27,3 +27,29 @@ test('sankey: edge-list vs matrix is decided by the table, and skipped rows are 
   const m = t([['A', 3, 4]])?.data as { links: Array<{ to: string }> }
   assert.deepEqual(m.links.map((l) => l.to), ['t:Destino', 't:Valor'])
 })
+
+const edge = (rows: unknown[][]) => sheetChartSpec({ columns: [{ header: 'Origem' }, { header: 'Destino' }, { header: 'Valor' }], rows }, { kind: 'sankey', categoryColumn: 0, valueColumns: [1, 2] })
+const linksOf = (spec: ReturnType<typeof edge>) => (spec?.data as { links: unknown[] }).links
+
+test('sankey preserves numeric-looking text destinations in a sparse edge list (QA r2)', () => {
+  const spec = edge([['A', '123', 10], ['B', null, 20]])
+  assert.deepEqual(linksOf(spec), [{ from: 's:A', to: 't:123', value: 10 }])
+  assert.equal(skippedRows(spec), 1)
+})
+
+test('sankey: destinations that are all numeric-looking text are still labels', () => {
+  const spec = edge([['A', '123', 10], ['B', '456', 20], ['A', '456', 5]])
+  assert.deepEqual(linksOf(spec), [{ from: 's:A', to: 't:123', value: 10 }, { from: 's:B', to: 't:456', value: 20 }, { from: 's:A', to: 't:456', value: 5 }])
+  assert.equal(skippedRows(spec), 0)
+})
+
+test('sankey: mixed text and numeric destinations are labels, a blank one is skipped and counted', () => {
+  const spec = edge([['North', '123', 10], ['South', 456, 20], ['East', 'West', 5], ['Far', null, 7]])
+  assert.deepEqual(linksOf(spec), [{ from: 's:North', to: 't:123', value: 10 }, { from: 's:South', to: 't:456', value: 20 }, { from: 's:East', to: 't:West', value: 5 }])
+  assert.equal(skippedRows(spec), 1)
+})
+
+test('sankey: a matrix of real numbers stays a matrix, with a stray blank cell', () => {
+  const spec = edge([['A', 3, 4], ['B', null, 6]])
+  assert.deepEqual((linksOf(spec) as Array<{ to: string }>).map((l) => l.to), ['t:Destino', 't:Valor', 't:Valor'])
+})
