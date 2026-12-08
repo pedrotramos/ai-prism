@@ -2,8 +2,8 @@
 // the one chart pipeline (resolveChartBlock, the same as a chat fence) and rewritten to its canonical form. The model's type and format are kept as written; a part
 // that cannot be drawn is removed; a spec that cannot be drawn at all becomes a `<table>` of its data (a figure with nothing to show is removed). What a renderer
 // injected into the figure is taken out: the stored slide carries the attribute and nothing else. Pure; never throws on model markup.
-import { findChartFigures, withChartAttr, withTruncatedAttr, withoutChartSvg, CHART_ATTR } from '../shared/deckChartPlaceholders.ts'
-import { fatalTableHtml } from '../shared/chartTable.ts'
+import { findChartFigures, withChartAttr, withTruncatedAttr, withoutChartSvg, CHART_ATTR, ROWS_HIDDEN_ATTR } from '../shared/deckChartPlaceholders.ts'
+import { fatalTableHtml, fatalTableSeries } from '../shared/chartTable.ts'
 import { resolveChartBlock } from './chartBlock.ts'
 import { isMapType } from '../shared/chart/support.ts'
 
@@ -60,7 +60,7 @@ export function canonicalizeDeckCharts(html: string): string {
   return out + html.slice(cursor)
 }
 
-const isMapFigure = (spec: string | null): boolean => {
+const mapType = (spec: string | null): boolean => {
   try {
     const t = (JSON.parse(spec ?? 'null') as Rec | null)?.type
     return typeof t === 'string' && isMapType(t)
@@ -69,18 +69,45 @@ const isMapFigure = (spec: string | null): boolean => {
   }
 }
 
+/** A map as its data table (the first rows fatalTableSeries keeps), stamped with how many rows it hides: the paint adds the localized note (shared/deckChartPlaceholders.ts). */
+function budgetTableHtml(spec: string | null): string {
+  try {
+    const parsed = JSON.parse(spec ?? 'null') as Rec
+    const data = parsed.data as Rec
+    const total = Array.isArray(data?.geo) ? data.geo.length : 0
+    const title = isRec(parsed.format) && typeof parsed.format.title === 'string' ? parsed.format.title : undefined
+    const table = fatalTableHtml(data, title)
+    if (!table) return ''
+    const shown = (fatalTableSeries(data)?.[0]?.data.length ?? 0)
+    const hidden = total - shown
+    return hidden > 0 ? table.replace('<table data-prism-chart-table ', `<table data-prism-chart-table ${ROWS_HIDDEN_ATTR}="${hidden}" `) : table
+  } catch {
+    return ''
+  }
+}
+
 /**
- * A slide held to `base` characters, plus the room its MAP figures need (at most `budget`, the deck's remaining allowance). A cut never lands inside a figure: one the cap would
- * split is dropped whole, with everything after it, so no half attribute reaches the sanitizer. `extra` is what the slide used of the budget.
+ * A slide held to `base` characters, plus the room its MAP figures need (at most `budget`, the deck's remaining allowance). A map the room cannot hold is not dropped: it becomes
+ * its data table with the count of hidden rows (largest first, until the rest fits). A cut never lands inside a figure: one the cap would split is dropped whole, with everything
+ * after it, so no half attribute reaches the sanitizer. `extra` is what the slide used of the budget.
  */
 export function capSlideHtml(html: string, base: number, budget: number): { html: string; extra: number } {
   if (html.length <= base) return { html, extra: 0 }
-  const figures = findChartFigures(html)
-  const mapChars = figures.reduce((n, f) => (isMapFigure(f.spec) ? n + (f.end - f.start) : n), 0)
+  let h = html
+  for (;;) {
+    const maps = findChartFigures(h).filter((f) => mapType(f.spec))
+    const mapChars = maps.reduce((n, f) => n + (f.end - f.start), 0)
+    if (h.length <= base + Math.min(mapChars, budget) || mapChars <= budget) break
+    const big = maps.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
+    h = h.slice(0, big.start) + budgetTableHtml(big.spec) + h.slice(big.end)
+  }
+  if (h.length <= base) return { html: h, extra: 0 }
+  const figures = findChartFigures(h)
+  const mapChars = figures.reduce((n, f) => (mapType(f.spec) ? n + (f.end - f.start) : n), 0)
   const room = Math.max(0, Math.min(mapChars, budget))
-  if (html.length <= base + room) return { html, extra: html.length - base }
+  if (h.length <= base + room) return { html: h, extra: h.length - base }
   let cut = base + room
   const inside = figures.find((f) => f.start < cut && cut < f.end)
   if (inside) cut = inside.start
-  return { html: html.slice(0, cut), extra: Math.max(0, Math.min(cut - base, room)) }
+  return { html: h.slice(0, cut), extra: Math.max(0, Math.min(cut - base, room)) }
 }

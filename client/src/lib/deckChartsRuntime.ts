@@ -22,7 +22,7 @@ export function makeResolver(template: ChartTemplate | null | undefined, t: TFn,
   // maps draw from geometry that loads after the first paint (deckMaps.ts): their figures wait as the stored placeholder until `preload` has it
   const maps = createDeckMaps()
   const render = (spec: Parameters<typeof renderChartSvg>[0], ctx: Parameters<typeof renderChartSvg>[1]) => (isMapType(spec.type) ? maps.render(spec, ctx) : renderChartSvg(spec, ctx))
-  const resolve = (html: string) => (html.includes('data-prism-chart=') ? resolveDeckCharts(html, theme, { render, pending: (spec) => isMapType(spec.type) && maps.pending(spec), strings, locale }) : html)
+  const resolve = (html: string) => (html.includes('data-prism-chart=') || html.includes('data-prism-rows-hidden=') ? resolveDeckCharts(html, theme, { render, pending: (spec) => isMapType(spec.type) && maps.pending(spec), strings, locale }) : html)
   // the export's half: the figures it finds are rasterized to PNG (chartRaster.ts), lazy with this module
   return Object.assign(resolve, {
     preload: maps.preload,

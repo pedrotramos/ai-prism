@@ -28,6 +28,7 @@ export interface ChartStrings {
   decrease: string
   value: string
   truncated: string // {dropped}: the note of a figure whose rows were cut
+  mapBudget: string // {kept} {dropped}: the note under a map that did not fit the deck's room for maps and is its table
 }
 
 export const DEFAULT_CHART_STRINGS: ChartStrings = {
@@ -58,6 +59,7 @@ export const DEFAULT_CHART_STRINGS: ChartStrings = {
   decrease: 'Decrease',
   value: 'Value',
   truncated: 'Rows beyond the limit not drawn: {dropped}.',
+  mapBudget: 'This deck has no more room for maps: the first {kept} rows are shown as a table. Rows not shown: {dropped}.',
 }
 
 /** Fills `{name}` placeholders. A replacement is inserted as text (never re-scanned for placeholders). */

@@ -170,6 +170,7 @@ const catalog: Record<keyof typeof en, string> = {
   'chart.loading': 'Carregando gráfico…',
   'chart.fallbackNote': 'Não foi possível desenhar este gráfico; aqui estão os dados.',
   'chart.truncated': 'Linhas além do limite sem desenhar: {dropped}.',
+  'chart.mapBudget': 'Este deck não tem mais espaço para mapas: as primeiras {kept} linhas aparecem em tabela. Linhas não exibidas: {dropped}.',
   'chart.renderError': 'Não foi possível carregar o gráfico; aqui estão os dados.',
   'table.moreRows': '+ {count} linhas',
   'table.export': 'Exportar tabela',

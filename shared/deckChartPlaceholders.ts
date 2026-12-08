@@ -24,6 +24,10 @@ export const CHART_SVG_ATTR = 'data-prism-chart-svg'
 /** The server's count of rows a map lost to its row cap (stamped on save, read at paint): the drawing says so. */
 export const TRUNCATED_ATTR = 'data-prism-truncated'
 export const CHART_NOTE_ATTR = 'data-prism-chart-note'
+/** A map past the deck's room for maps is stored as its data table, stamped with the rows it hides; the note under it is added at paint and taken out on save. */
+export const ROWS_HIDDEN_ATTR = 'data-prism-rows-hidden'
+export const FALLBACK_NOTE_ATTR = 'data-prism-fallback-note'
+const FALLBACK_NOTE_RE = new RegExp(`<p ${FALLBACK_NOTE_ATTR}[^>]*>[^<]*</p>`, 'g')
 const MAX_TRUNCATED = 1_000_000
 const CHART_TAGS = new Set(['figure', 'div'])
 const RAW_TEXT = new Set(['style', 'script', 'textarea', 'title'])
@@ -201,6 +205,7 @@ export function withoutChartSvg(inner: string): string {
 
 /** The stored form of a slide: every drawing a renderer injected into a chart figure is taken out, the attribute stays. */
 export function stripResolvedDeckCharts(html: string | null | undefined): string {
+  if (typeof html === 'string' && html.includes(FALLBACK_NOTE_ATTR)) html = html.replace(FALLBACK_NOTE_RE, '')
   if (typeof html !== 'string' || !html.includes(CHART_SVG_ATTR)) return html || ''
   let out = ''
   let cursor = 0
@@ -271,7 +276,42 @@ function markSvg(svg: string, label: string, index: number): string {
  * the figure's data. Anything else in the slide, hand-drawn SVG included, is returned byte for byte. Idempotent: an earlier drawing is replaced, not doubled.
  */
 export function resolveDeckCharts(html: string | null | undefined, theme: ChartTheme, opts: ResolveChartsOptions): string {
-  if (typeof html !== 'string' || !html.includes(CHART_ATTR)) return html || ''
+  if (typeof html !== 'string') return ''
+  return withBudgetNotes(html.includes(CHART_ATTR) ? resolveFigures(html, theme, opts) : html, opts.strings)
+}
+
+/** The note after every budget table (`data-prism-rows-hidden`): the localized text, with how many rows the table shows and how many it hides. Idempotent: an earlier note is replaced. */
+function withBudgetNotes(html: string, strings: ChartStrings): string {
+  if (!html.includes(ROWS_HIDDEN_ATTR) && !html.includes(FALLBACK_NOTE_ATTR)) return html
+  const src = html.replace(FALLBACK_NOTE_RE, '')
+  if (!src.includes(ROWS_HIDDEN_ATTR) || !strings.mapBudget) return src
+  const toks = scanTags(src)
+  let out = ''
+  let cursor = 0
+  for (let t = 0; t < toks.length; t++) {
+    const k = toks[t] as Tok
+    if (k.closing || k.name !== 'table' || k.start < cursor) continue
+    const hidden = asCount(attrValue(k.attrs, ROWS_HIDDEN_ATTR))
+    if (!hidden) continue
+    let depth = 1
+    let close: Tok | null = null
+    for (let u = t + 1; u < toks.length && !close; u++) {
+      const c = toks[u] as Tok
+      if (c.name !== 'table') continue
+      depth += c.closing ? -1 : c.selfClose ? 0 : 1
+      if (depth === 0) close = c
+    }
+    if (!close) continue
+    const body = src.slice(k.end, close.start)
+    const kept = (body.slice(Math.max(0, body.toLowerCase().indexOf('<tbody'))).match(/<tr[\s>]/gi) || []).length
+    const note = `<p ${FALLBACK_NOTE_ATTR} style="margin:8px 0 0;font-size:14px;opacity:.75">${esc(fill(strings.mapBudget, { kept, dropped: hidden }))}</p>`
+    out += src.slice(cursor, close.end) + note
+    cursor = close.end
+  }
+  return out + src.slice(cursor)
+}
+
+function resolveFigures(html: string, theme: ChartTheme, opts: ResolveChartsOptions): string {
   let out = ''
   let cursor = 0
   const figures = findChartFigures(html)

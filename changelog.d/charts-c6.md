@@ -14,7 +14,8 @@
   pontos mantém o seu limite de 500. Linhas além do limite não somem em silêncio: o chat e a figura do slide mostram quantas
   ficaram sem desenhar. Um mapa dos 5.570 municípios do Brasil (cerca de 137 KB) cabe no slide e vai para o .pptx: o limite de tamanho da especificação
   do coroplético passou de 48 KB para 144 KB (os demais tipos mantêm 48 KB) e um slide com mapa pode passar dos 60.000 caracteres,
-  com uma folga de 1,5 milhão de caracteres no total do deck. Um corte nunca cai no meio de uma figura.
+  com uma folga de 1,5 milhão de caracteres no total do deck. Um corte nunca cai no meio de uma figura. Um mapa que não cabe mais na folga do deck não some: vira a tabela
+  com as primeiras linhas e uma nota (pt/en/es) dizendo quantas linhas ficaram de fora.
 
 ### Fixed
 

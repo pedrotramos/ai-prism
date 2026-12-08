@@ -13,7 +13,7 @@ const load = () => import('./deckChartsRuntime.ts')
 export function useResolvedDeckCharts(html: string | null | undefined, template: ChartTemplate | null | undefined): string {
   const { t, locale } = useI18n()
   const [drawn, setDrawn] = useState<[string, string] | null>(null)
-  const has = !!html && html.includes('data-prism-chart=')
+  const has = !!html && (html.includes('data-prism-chart=') || html.includes('data-prism-rows-hidden=')) // a figure, or a map stored as its table (the note is added at paint)
   useEffect(() => {
     if (!has) return
     let live = true
