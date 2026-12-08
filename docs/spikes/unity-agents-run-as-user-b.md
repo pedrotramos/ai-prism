@@ -1,3 +1,5 @@
+> **Status (D105/D106):** no second person took part. User B was replaced by the same person without admin in a throwaway workspace, see `unity-agents.md`. This file is kept for a future run with a real second person, ideally against a workspace that has a real `agent/*` endpoint.
+
 # Run the agents-t0 probe as user B (jose.soares)
 
 You run this on your own machine, with your own login. Nothing here asks for a token to be shared: the script reads your short-lived token in memory only and the result file holds statuses and error codes, never tokens, bodies or your e-mail (a short hash only).
