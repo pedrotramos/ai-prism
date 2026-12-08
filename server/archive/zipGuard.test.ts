@@ -151,6 +151,7 @@ describe('B.5 attack table', () => {
     ['C0 (NUL)', '\u0000'], ['C0 (ESC)', '\u001b'], ['DEL', '\u007f'],
     ['C1 (NEL)', '\u0085'], ['C1 (first)', '\u0080'], ['C1 (last)', '\u009f'],
     ['line separator', '\u2028'], ['paragraph separator', '\u2029'],
+    ['zero-width space', '\u200b'], ['ZWNJ', '\u200c'], ['ZWJ', '\u200d'], ['LRM', '\u200e'], ['RLM', '\u200f'], ['BOM / ZWNBSP', '\ufeff'], ['soft hyphen', '\u00ad'],
     ['bidi embedding/override', '\u202e'], ['bidi LRE', '\u202a'], ['bidi isolate', '\u2066'], ['bidi PDI', '\u2069'],
   ]
   for (const [label, ch] of UNSAFE_NAME_CHARS) {

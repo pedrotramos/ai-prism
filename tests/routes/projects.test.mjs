@@ -519,7 +519,7 @@ test('zip: refusals return the design codes and write no row', { skip: SKIP }, a
 
 test('zip: control, C1, line-separator and bidi characters in a member name refuse the archive and store nothing', { skip: SKIP }, async () => {
   const { pid } = await projectWithChat('zip-ctrl')
-  for (const [label, ch] of [['C0', '\u001b'], ['DEL', '\u007f'], ['C1 NEL', '\u0085'], ['C1 last', '\u009f'], ['LS', '\u2028'], ['PS', '\u2029'], ['bidi override', '\u202e'], ['bidi isolate', '\u2066']]) {
+  for (const [label, ch] of [['C0', '\u001b'], ['DEL', '\u007f'], ['C1 NEL', '\u0085'], ['C1 last', '\u009f'], ['LS', '\u2028'], ['PS', '\u2029'], ['ZWSP', '\u200b'], ['ZWNJ', '\u200c'], ['ZWJ', '\u200d'], ['LRM', '\u200e'], ['RLM', '\u200f'], ['BOM', '\ufeff'], ['soft hyphen', '\u00ad'], ['bidi override', '\u202e'], ['bidi isolate', '\u2066']]) {
     const r = await call('POST', `/api/projects/${pid}/files`, OWNER, zipForm(`ctrl.zip`, craftZip([{ name: 'ok.txt', data: 'fine' }, { name: `bad${ch}.txt`, data: 'x' }])))
     assert.equal(r.status, 400, `${label}: ${r.text}`)
     assert.equal(r.body.error, 'zip_unsafe_path', label)
