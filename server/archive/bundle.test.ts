@@ -3,7 +3,8 @@
 //   node --test server/archive/bundle.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildBundle } from './bundle.ts'
+import { buildBundle, sanitizeName } from './bundle.ts'
+import { UNSAFE_NAME_CHARS } from './memberPolicy.ts'
 import type { ExtractResult } from './zipGuard.ts'
 
 const res = (over: Partial<ExtractResult> = {}): ExtractResult => ({
@@ -15,6 +16,16 @@ const res = (over: Partial<ExtractResult> = {}): ExtractResult => ({
   inflatedBytes: 30,
   entries: 3,
   ...over,
+})
+
+describe('sanitizeName follows memberPolicy UNSAFE_NAME_CHARS', () => {
+  test('C1 controls, soft hyphen, zero-width, bidi and BOM characters never reach the prompt or the manifest', () => {
+    for (const ch of ['\u0085', '\u009f', '\u00ad', '\u200b', '\u200f', '\u202a', '\u202e', '\u2066', '\u2069', '\ufeff', '\u2028']) {
+      const out = sanitizeName(`a${ch}b`)
+      assert.ok(!UNSAFE_NAME_CHARS.test(out), `U+${ch.charCodeAt(0).toString(16)} survived: ${JSON.stringify(out)}`)
+      assert.equal(out.replace(/\s+/g, ''), 'ab')
+    }
+  })
 })
 
 describe('buildBundle', () => {

@@ -272,6 +272,25 @@ test('a refused zip bomb consumes inflated-byte quota, not only compressed bytes
   assert.equal(second.body.code, 'zip_rate_limited')
 })
 
+test('a malformed-after-inflation zip is charged the bytes it inflated: the next attempt is 429 (small upload, 512 KiB/hour)', { skip: SKIP }, async () => {
+  const user = who('invalid-quota')
+  const bad = craftZip([{ name: 'payload.txt', data: Buffer.alloc(1024 * 1024, 0x78), forgedUncompressedSize: 1024 * 1024 + 1 }])
+  assert.ok(bad.length < 6000, `the upload stays under the archive cap (${bad.length})`)
+  const first = await chat(user, { prompt: 'x' }, [zipFile(bad)])
+  assert.equal(first.status, 200)
+  assert.equal(errorEvent(first)?.code, 'zip_invalid')
+  const second = await chat(user, { prompt: 'x' }, [zipFile(bad)])
+  assert.equal(second.status, 429)
+  assert.equal(second.body.code, 'zip_rate_limited')
+})
+
+test('one honest bad zip (encrypted) does not lock the user out: the next valid archive is accepted', { skip: SKIP }, async () => {
+  const user = who('honest-bad')
+  const first = await chat(user, { prompt: 'x' }, [zipFile(craftZip([{ name: 'a.txt', data: 'x', encrypted: true }]))])
+  assert.equal(errorEvent(first)?.code, 'zip_encrypted')
+  assert.equal((await chat(user, { prompt: 'x' }, [zipFile(await benignZip({ 'a.md': 'x' }))])).status, 200)
+})
+
 test('a busy pool answers 503 zip_busy with Retry-After 5 (before the stream)', { skip: SKIP }, async () => {
   const user = who('busy')
   const { ArchiveError } = await import('../../server/archive/zipGuard.ts')
