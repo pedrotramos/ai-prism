@@ -517,6 +517,16 @@ test('zip: refusals return the design codes and write no row', { skip: SKIP }, a
   assert.deepEqual(await names(pid), [], 'no refusal writes a row')
 })
 
+test('zip: control, C1, line-separator and bidi characters in a member name refuse the archive and store nothing', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-ctrl')
+  for (const [label, ch] of [['C0', '\u001b'], ['DEL', '\u007f'], ['C1 NEL', '\u0085'], ['C1 last', '\u009f'], ['LS', '\u2028'], ['PS', '\u2029'], ['bidi override', '\u202e'], ['bidi isolate', '\u2066']]) {
+    const r = await call('POST', `/api/projects/${pid}/files`, OWNER, zipForm(`ctrl.zip`, craftZip([{ name: 'ok.txt', data: 'fine' }, { name: `bad${ch}.txt`, data: 'x' }])))
+    assert.equal(r.status, 400, `${label}: ${r.text}`)
+    assert.equal(r.body.error, 'zip_unsafe_path', label)
+  }
+  assert.deepEqual(await names(pid), [])
+})
+
 test('zip: ARCHIVE_UPLOADS=off answers 400 unsupported_file and a mixed upload is all-or-nothing on a plain file refusal', { skip: SKIP }, async () => {
   const { pid } = await projectWithChat('zip-off')
   const zip = await benignZip({ 'a.txt': 'a' })

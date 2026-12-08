@@ -146,6 +146,22 @@ describe('B.5 attack table', () => {
     await refused(run(craftZip([{ name: 'a\u0000b.txt', data: 'x' }])), 'zip_unsafe_path')
     await refused(run(craftZip([{ name: 'a\u001bb.txt', data: 'x' }])), 'zip_unsafe_path')
   })
+  // ADR-31.3: a control or direction-spoofing character in a name refuses the whole archive, whichever class it belongs to
+  const UNSAFE_NAME_CHARS: Array<[string, string]> = [
+    ['C0 (NUL)', '\u0000'], ['C0 (ESC)', '\u001b'], ['DEL', '\u007f'],
+    ['C1 (NEL)', '\u0085'], ['C1 (first)', '\u0080'], ['C1 (last)', '\u009f'],
+    ['line separator', '\u2028'], ['paragraph separator', '\u2029'],
+    ['bidi embedding/override', '\u202e'], ['bidi LRE', '\u202a'], ['bidi isolate', '\u2066'], ['bidi PDI', '\u2069'],
+  ]
+  for (const [label, ch] of UNSAFE_NAME_CHARS) {
+    test(`${label} (U+${ch.codePointAt(0)!.toString(16).padStart(4, '0')}) in a name refuses the whole archive`, async () => {
+      await refused(run(craftZip([{ name: 'ok.txt', data: 'fine' }, { name: `a${ch}b.txt`, data: 'x' }])), 'zip_unsafe_path')
+    })
+  }
+  test('ordinary non-ASCII names (accents, CJK, emoji, NBSP) are still read', async () => {
+    const r = await run(craftZip([{ name: 'rela\u00e7\u00e3o/\u6587\u4ef6 \ud83d\ude00.txt', data: 'ok' }, { name: 'a\u00a0b.txt', data: 'ok' }]))
+    assert.equal(r.members.length, 2)
+  })
   test('symlink entry (mode 0120777) is skipped, never resolved', async () => {
     const r = await run(craftZip([{ name: 'link.txt', data: '/etc/passwd', symlink: true }, { name: 'ok.txt', data: 'fine' }]))
     assert.equal(skippedReason(r, 'link.txt'), 'symlink')
