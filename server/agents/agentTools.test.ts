@@ -180,3 +180,19 @@ test('the chip of an agent call reads @name · what was asked', async () => {
   assert.equal(toolCallLabel({ kind: 'agent', label: 'Relatório' }, { message: 'resuma a semana' }, 'agent_s_1', 'pt'), '@Relatório · resuma a semana')
   assert.equal(toolCallLabel({ kind: 'agent' }, {}, 'agent_s_1', 'en'), '@agent')
 })
+
+test('a stale agent ref is refused at call time once agents_catalog_enabled flips off, in the user language, without reaching the source', async () => {
+  let on = true
+  let invoked = 0
+  const base = registry([card(1)], async (_c, key) => { invoked++; return { text: 'x', meta: { source: 'studio', key }, untrusted: true } })
+  const adapter = base.reg.adapter('studio')!
+  adapter.catalogEnabled = async () => on
+  const b = await build(refs(1), base.reg)
+  assert.deepEqual(names(b), ['agent_s_1'], 'offered while on')
+  on = false // the switch flips after the turn built its tools
+  for (const [lang, re] of [['pt', /desativados/], ['en', /turned off/], ['es', /desactivados/]] as const) {
+    await assert.rejects(() => invokeTool('t', b.resolvers.get('agent_s_1')!, { message: 'oi' }, { email: 'a@x.com', lang } as never), re, lang)
+  }
+  assert.equal(invoked, 0)
+  assert.deepEqual(names(await build(refs(1), base.reg)), [], 'and not offered to a new turn')
+})

@@ -57,7 +57,8 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
   async function runnable(c: UserCtx, key: AgentKey) {
     const id = idOf(key)
     if (id === null) return null
-    if (!(await store.settings(who(c))).studio) return null
+    const s = await store.settings(who(c))
+    if (!s.studio || !s.catalog) return null
     const target = await store.runnable(who(c), id)
     return target && target.version ? { id, target, version: target.version } : null
   }
@@ -65,8 +66,13 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
   return {
     source: 'studio',
 
+    async catalogEnabled(c) {
+      return (await store.settings(who(c))).catalog
+    },
+
     async list(c) {
-      if (!(await store.settings(who(c))).studio) return []
+      const s = await store.settings(who(c))
+      if (!s.studio || !s.catalog) return []
       const rows = await store.list(who(c))
       // only what she can run: an agent with no published version has nothing to call
       return rows.filter((r) => r.agent.publishedVersion !== null && r.rank > 0).map((r) => cardOf(r.agent, r.rank as 1 | 2 | 3))
@@ -82,6 +88,8 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
       if (id === null) throw coded('not_found')
       const settings = await store.settings(who(c))
       if (!settings.studio) throw coded('agents_disabled')
+      // the global switch: refused before any run row, model call or token is spent (a direct call, or a stale ref)
+      if (!settings.catalog) return { text: runErrorMessage('agents_disabled', c.lang), meta: { source: 'studio', key, state: 'unavailable' }, untrusted: true }
       const target = await store.runnable(who(c), id)
       if (!target) throw coded('not_found')
       if (!target.version) throw coded('not_published')

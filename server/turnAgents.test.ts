@@ -197,6 +197,22 @@ describe('agent tools on every turn route', { skip: SKIP }, () => {
     assert.deepEqual(result.toolNames, [`agent:${key}`])
   })
 
+  test('headless: a guessed agent:<key> of an agent the caller cannot reach is not offered and nothing runs', async () => {
+    const tag = `hn-${randomUUID().slice(0, 6)}`
+    const sessionId = String(await db.createSession(STRANGER, SP, `agent · ${RUN}`, MODEL, '', []))
+    await db.addMessage(STRANGER, SP, { sessionId, role: 'user', content: prompt(tag, 'seis'), attachments: null })
+    const before = Number((await query(`SELECT count(*) AS n FROM studio_agent_runs WHERE agent_id = $1`, [agentId]))[0].n)
+    const result = await withRunIdentity({ runAs: 'app_sp' }, () =>
+      usage.runWithUsageScope({ email: STRANGER, token: SP, kind: 'scheduled', sessionId }, () =>
+        turn.runTurnHeadless({ email: STRANGER, token: SP, requestId: `req-${tag}`, sessionId, userText: prompt(tag, 'seis'), opts: { model: MODEL, systemPrompt: '', reasoningEffort: null, toolRefs: [`agent:${key}`], lang: 'en' }, signal: new AbortController().signal })
+      )
+    )
+    assert.equal(result.status, 'ok')
+    assert.ok(!(offeredFor(tag)[0] ?? []).includes(fn))
+    assert.deepEqual(result.toolNames, [])
+    assert.equal(Number((await query(`SELECT count(*) AS n FROM studio_agent_runs WHERE agent_id = $1`, [agentId]))[0].n), before)
+  })
+
   test('every call left a studio run row of the invoker, from chat', async () => {
     const rows = await query(`SELECT trigger, runner_email, status FROM studio_agent_runs WHERE agent_id = $1 ORDER BY id`, [agentId])
     assert.ok(rows.length >= 5)

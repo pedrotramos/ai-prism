@@ -44,7 +44,10 @@ export default function registerAgentCatalogRoutes(app: Express, deps: AgentCata
       const policy = await (deps.toolPolicy ?? defaultToolPolicy)(who).catch(() => ({}) as ToolPolicy)
       const lang: Lang = asLang(String(req.headers['accept-language'] ?? '').slice(0, 2).toLowerCase())
       const registry = deps.registry ?? (await defaultAgentRegistry())
-      const out = await registry.list({ email: who.email, groups: [], token: who.token, isAdmin: a.isAdmin === true, lang }, { source: source as never, q }, { policy })
+      const ctx = { email: who.email, groups: [], token: who.token, isAdmin: a.isAdmin === true, lang }
+      // agents_catalog_enabled=false: the same 404 agents_disabled the Studio routes answer
+      if (!(await registry.catalogEnabled(ctx))) return void res.status(404).json({ error: 'agents_disabled', code: 'agents_disabled' })
+      const out = await registry.list(ctx, { source: source as never, q }, { policy })
       res.setHeader('Cache-Control', 'private, no-store')
       res.json(out)
     } catch (e) {

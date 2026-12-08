@@ -32,6 +32,11 @@ export interface InvokeOpts {
 }
 export interface AgentSourceAdapter {
   source: AgentSource
+  /**
+   * The global kill switch `agents_catalog_enabled` (design §6.8), read as the caller. Only an explicit `false` is off. A source that can read
+   * the setting implements it; the registry refuses list, resolve and invoke for EVERY source while any of them reports it off.
+   */
+  catalogEnabled?(ctx: UserCtx): Promise<boolean>
   list(ctx: UserCtx, q?: { search?: string }): Promise<AgentCard[]>
   resolve(ctx: UserCtx, key: AgentKey): Promise<AgentCard | null>
   invoke(ctx: UserCtx, key: AgentKey, input: { message: string }, opts: InvokeOpts): Promise<AgentToolResult>
@@ -61,6 +66,8 @@ export interface CatalogResult {
 }
 export interface AgentRegistry {
   register(adapter: AgentSourceAdapter): void
+  /** false when the global catalog switch is off: nothing is listed, resolved or invoked. A failed read leaves it on (default-on, like every setting). */
+  catalogEnabled(ctx: UserCtx): Promise<boolean>
   adapters(): AgentSourceAdapter[]
   list(ctx: UserCtx, q?: { source?: AgentSource; q?: string }, o?: { budgetMs?: number; policy?: ToolPolicy | null }): Promise<CatalogResult>
   resolve(ctx: UserCtx, key: AgentKey, policy?: ToolPolicy | null): Promise<{ card: AgentCard; adapter: AgentSourceAdapter } | null>
@@ -84,7 +91,12 @@ export function createAgentRegistry(initial: AgentSourceAdapter[] = []): AgentRe
     register: (a) => void bySource.set(a.source, a),
     adapters: () => [...bySource.values()],
     adapter: (s) => bySource.get(s) ?? null,
+    async catalogEnabled(ctx) {
+      const reads = await Promise.all(reg.adapters().map((a) => a.catalogEnabled?.(ctx).catch(() => true) ?? true))
+      return reads.every((on) => on !== false)
+    },
     async list(ctx, q = {}, o = {}) {
+      if (!(await reg.catalogEnabled(ctx))) return { agents: [], sources: [] }
       const budget = o.budgetMs ?? AGENT_LIST_BUDGET_MS
       const live = reg.adapters().filter((a) => (!q.source || a.source === q.source) && agentSourceAllowed(o.policy, a.source))
       const settled = await Promise.all(
@@ -114,6 +126,7 @@ export function createAgentRegistry(initial: AgentSourceAdapter[] = []): AgentRe
       const source = sourceOfKey(key)
       const adapter = bySource.get(source)
       if (!adapter || !agentSourceAllowed(policy, source)) return null
+      if (!(await reg.catalogEnabled(ctx))) return null
       try {
         const card = await adapter.resolve(ctx, key)
         return card ? { card, adapter } : null
@@ -202,6 +215,11 @@ const ERR: Record<string, Record<Lang, string>> = {
     en: 'The "message" parameter is required (text of up to 20,000 characters).',
     es: 'El parámetro "message" es obligatorio (texto de hasta 20.000 caracteres).',
   },
+  agents_disabled_catalog: {
+    pt: 'Os agentes foram desativados por um administrador. Responda sem chamar esta ferramenta.',
+    en: 'Agents were turned off by an administrator. Answer without calling this tool.',
+    es: 'Los agentes fueron desactivados por un administrador. Responde sin llamar a esta herramienta.',
+  },
   not_found: { pt: 'Este agente não está disponível para você.', en: 'This agent is not available to you.', es: 'Este agente no está disponible para ti.' },
   agents_disabled: { pt: 'Os agentes estão desativados neste espaço.', en: 'Agents are turned off in this workspace.', es: 'Los agentes están desactivados en este espacio.' },
   not_published: { pt: 'Este agente ainda não foi publicado.', en: 'This agent has not been published yet.', es: 'Este agente aún no ha sido publicado.' },
@@ -232,6 +250,8 @@ export async function invokeAgentTool(registry: AgentRegistry, key: AgentKey, ar
   const adapter = registry.adapter(sourceOfKey(key))
   if (!adapter) throw new Error(errText('not_found', tc.lang))
   const ctx: UserCtx = { email: tc.email, groups: [], token: tc.token, isAdmin: false, lang: tc.lang }
+  // a ref from a turn that started before the switch flipped (a stale `agent:<key>`) is refused here, at the call
+  if (!(await registry.catalogEnabled(ctx))) throw new Error(errText('agents_disabled_catalog', tc.lang))
   const startedAt = Date.now()
   const steps: AgentProgress[] = []
   const meta = { source: sourceOfKey(key), key }

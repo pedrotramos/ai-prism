@@ -145,3 +145,20 @@ test('the result text is capped at 60,000 characters', async () => {
   const out = await s.source.invoke(ctxOf(OWNER), s.key, { message: 'x' }, callOpts())
   assert.equal(out.text.length, 60_000)
 })
+
+test('the default usage tagger gives the chat turn its ledger kind back after a run that throws', async () => {
+  const { runWithUsageScope, currentUsageScope } = await import('../usage.ts')
+  const store = fakeStore()
+  const who = { email: OWNER, token: 't' }
+  const a = (await store.create(who, { name: 'x' })) as { id: number }
+  const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 1)) as { revision: number }
+  await store.publish(who, a.id, { revision: saved.revision, validate: () => [] })
+  const source = createStudioSource({ store, runGraph: async () => { throw new Error('boom') }, modelDeps: () => ({ llm: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }), agent: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }) }), defaultModel: () => 'm', priceUsage: () => null })
+  const kinds: (string | null)[] = []
+  await runWithUsageScope({ email: OWNER, token: 't', kind: 'chat' as never, sessionId: null }, async () => {
+    kinds.push(currentUsageScope()?.kind ?? null)
+    await source.invoke(ctxOf(OWNER), `studio:${a.id}`, { message: 'x' }, callOpts())
+    kinds.push(currentUsageScope()?.kind ?? null)
+  })
+  assert.deepEqual(kinds, ['chat', 'chat'])
+})
