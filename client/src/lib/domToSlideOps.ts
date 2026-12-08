@@ -311,6 +311,8 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     }
   }
 
+  // A list item whose own text lives in an inline child (<li><strong>Title</strong><ul>…): its marker goes to the first text op below it.
+  let pendingMarker: { bullet: Bullet; inside: boolean } | undefined
   const visit = (el: Element, backdrop: string, inheritedOpacity = 1): void => {
     const cs = win.getComputedStyle(el)
     if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return
@@ -436,10 +438,14 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         const pb = (parseFloat(cs.paddingBottom) || 0) * sy
         // vertical centering matches CSS line-box centering in cells/kickers
         const valign = /middle|center/.test(cs.display) || cs.display === 'flex' || cs.alignItems === 'center' ? 'middle' : 'top'
+        const own = listBullet(el, cs, win, sx, opacity, backdrop)
+        const carried = !own && cs.display !== 'list-item' ? pendingMarker : undefined
+        if (cs.display === 'list-item') pendingMarker = undefined // an item that has its own text (or its own marker) ends the carry
+        if (carried) pendingMarker = undefined
         const g = withBulletGutter(
           { x: Math.round(b.x + pl), w: Math.max(Math.round(b.w - pl - pr), 8) },
-          listBullet(el, cs, win, sx, opacity, backdrop),
-          cs.listStylePosition === 'inside',
+          own || carried?.bullet,
+          (own ? cs.listStylePosition : carried?.inside ? 'inside' : '') === 'inside',
         )
         ops.push({
           type: 'text',
@@ -509,7 +515,9 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         /* range unsupported — skip */
       }
     }
+    if (itemBullet) pendingMarker = { bullet: itemBullet, inside: cs.listStylePosition === 'inside' }
     for (const child of el.children) visit(child, childBackdrop, opacity)
+    if (itemBullet) pendingMarker = undefined // never leaks past its own item
   }
 
   // start from the slide root's children (the root itself is the full-bleed bg,
