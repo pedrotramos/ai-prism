@@ -1,0 +1,329 @@
+// agents-t4: the persistence behind the Studio routes (server/db/studioAgentsApi.ts) on a real Postgres, as the non-owner app role under
+// FORCE/ENABLE RLS, with the identity set the way withTx sets it. Proves what the route fake cannot: a stranger reaches nothing through any
+// store method, each rank sees what it should, the runnable version of a run-only user follows the member / broad rules, runs and
+// notifications are private, and the admin queue works through the definer function. Skipped without a local Postgres with pgvector.
+//
+//   node --test server/db/studioAgentsApi.pg.test.ts
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import pg from 'pg'
+
+import { migrateUp } from './migrate.ts'
+import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
+import { createAdminShareStore, createNotificationStore, createStudioStore } from './studioAgentsApi.ts'
+import type { Who } from './studioAgentsApi.ts'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+
+const env = process.env
+env.PGHOST ||= '127.0.0.1'
+requirePgPort(env)
+env.PGUSER ||= 'ai_prism'
+env.PGPASSWORD ||= 'ai_prism'
+env.PGSSLMODE ||= 'disable'
+const ADMIN_DB = env.PGDATABASE || 'ai_prism'
+const SUPERUSER = env.PGUSER
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+const createdDbs: string[] = []
+const createdRoles: string[] = []
+let seq = 0
+const opts = (database: string, user: string = SUPERUSER) => ({ host: env.PGHOST, port: Number(env.PGPORT), user, password: env.PGPASSWORD, database, ssl: false, connectionTimeoutMillis: 2000 })
+
+async function skipReason(): Promise<string | null> {
+  if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
+  const c = new pg.Client(opts(ADMIN_DB))
+  try {
+    await c.connect()
+    const ext = await c.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`)
+    return ext.rows.length ? null : 'pgvector is not installed on this Postgres'
+  } catch (e) {
+    return `no Postgres at ${env.PGHOST}:${env.PGPORT} (${(e as { code?: string }).code || (e as Error).message})`
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const SKIP = (await skipReason()) || false
+
+async function admin(sql: string, database = ADMIN_DB) {
+  const c = new pg.Client(opts(database))
+  await c.connect()
+  try {
+    return await c.query(sql)
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+async function role(kind: string, extra = '') {
+  const name = `sap_${kind}_${stamp}_${++seq}`
+  await admin(`CREATE ROLE ${name} LOGIN PASSWORD '${env.PGPASSWORD}' ${extra}`)
+  createdRoles.push(name)
+  return name
+}
+async function as<T>(database: string, user: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const c = new pg.Client(opts(database, user))
+  await c.connect()
+  try {
+    await c.query(`SET search_path TO ai_prism, public`)
+    return await fn(c)
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const quiet = { log() {}, warn() {}, info() {}, error() {}, debug() {} }
+
+after(async () => {
+  if (SKIP) return
+  for (const db of createdDbs) {
+    await admin(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid()`).catch(() => {})
+    await admin(`DROP DATABASE IF EXISTS ${db}`).catch(() => {})
+  }
+  for (const r of createdRoles.reverse()) await admin(`DROP ROLE IF EXISTS ${r}`).catch(() => {})
+})
+
+async function deployment() {
+  const dep = await role('dep', 'CREATEROLE')
+  const sp = await role('sp')
+  const owner = `sap_owner_${stamp}_${++seq}`
+  createdRoles.push(owner)
+  const db = `sap_db_${stamp}_${++seq}`
+  await admin(`CREATE DATABASE ${db} OWNER ${dep}`)
+  createdDbs.push(db)
+  await admin(`CREATE EXTENSION IF NOT EXISTS vector`, db)
+  await as(db, dep, (c) => prepareOwnerHandoff(c, { role: sp, owner }))
+  await as(db, sp, (c) => migrateUp(c, { log: quiet, ownerRole: owner }))
+  await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
+  return { db, sp }
+}
+type Dep = Awaited<ReturnType<typeof deployment>>
+
+const GROUPS: Record<string, string[]> = { 'bob@test.invalid': ['users'], 'grp@test.invalid': ['analysts'] }
+const ANA: Who = { email: 'ana@test.invalid', token: 't' }
+const EDI: Who = { email: 'edi@test.invalid', token: 't' }
+const USR: Who = { email: 'usr@test.invalid', token: 't' }
+const BOB: Who = { email: 'bob@test.invalid', token: 't' } // workspace user: only a broad approval reaches him
+const GRP: Who = { email: 'grp@test.invalid', token: 't' } // member through the group 'analysts'
+const STR: Who = { email: 'str@test.invalid', token: 't' }
+const ADM: Who = { email: 'adm@test.invalid', token: 't' }
+
+// the same transaction identity withTx sets: app.user_email, app.is_admin, app.user_groups
+function storesOf(d: Dep) {
+  const tx = (who: Who, fn: (c: any) => Promise<any>, o: { admin?: boolean } = {}) =>
+    as(d.db, d.sp, async (c) => {
+      await c.query('BEGIN')
+      try {
+        await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true), set_config('app.user_groups', $3, true)`, [who.email, o.admin ? 'on' : 'off', JSON.stringify(GROUPS[who.email] ?? [])])
+        const r = await fn(c)
+        await c.query('COMMIT')
+        return r
+      } catch (e) {
+        await c.query('ROLLBACK').catch(() => {})
+        throw e
+      }
+    })
+  return { studio: createStudioStore(tx), adminShares: createAdminShareStore(tx), notes: createNotificationStore(tx) }
+}
+const G1 = { nodes: [{ id: 't', type: 'trigger_manual', config: {} }, { id: 'o', type: 'output_reply', config: { template: '1' } }], edges: [{ source: 't', target: 'o' }] }
+const G2 = { nodes: [{ id: 't', type: 'trigger_manual', config: {} }, { id: 'o', type: 'output_reply', config: { template: '2' } }], edges: [{ source: 't', target: 'o' }] }
+const ok = () => [] as { code: string; path: string }[]
+
+async function seeded(s: ReturnType<typeof storesOf>['studio']) {
+  const a = (await s.create(ANA, { name: 'Weekly', description: 'd' })) as { id: number; revision: number }
+  await s.replaceMembers(ANA, a.id, [
+    { kind: 'user', principal: EDI.email, role: 'editor' },
+    { kind: 'user', principal: USR.email, role: 'user' },
+    { kind: 'group', principal: 'analysts', role: 'user' },
+  ])
+  const saved = (await s.putGraph(ANA, a.id, G1, a.revision)) as { revision: number }
+  const pub = (await s.publish(ANA, a.id, { revision: saved.revision, validate: ok })) as { version: number; graphHash: string }
+  return { id: a.id, pub }
+}
+
+test('rank: owner 3, editor 2, user and group member 1, stranger and workspace user 0; list and get follow it; a stranger reaches nothing through any method', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const { id } = await seeded(s)
+  const rank = async (w: Who) => (await s.get(w, id))?.rank ?? 0
+  assert.deepEqual([await rank(ANA), await rank(EDI), await rank(USR), await rank(GRP), await rank(BOB), await rank(STR)], [3, 2, 1, 1, 0, 0])
+  assert.deepEqual((await s.list(ANA)).map((x) => [x.agent.id, x.rank]), [[id, 3]])
+  assert.deepEqual((await s.list(GRP)).map((x) => [x.agent.id, x.rank]), [[id, 1]])
+  for (const w of [STR, BOB]) {
+    assert.deepEqual(await s.list(w), [])
+    assert.equal(await s.get(w, id), null)
+    assert.equal(await s.patch(w, id, { name: 'hax', revision: 99 }), null)
+    assert.equal(await s.putGraph(w, id, G2, 99), null)
+    assert.deepEqual(await s.versions(w, id), [])
+    assert.equal(await s.version(w, id, 1), null)
+    assert.equal(await s.publish(w, id, { revision: 99, validate: ok }), null)
+    assert.equal(await s.duplicate(w, id), null)
+    assert.equal(await s.runnable(w, id), null)
+    assert.equal(await s.replaceMembers(w, id, []), null)
+    assert.equal(await s.remove(w, id), false)
+    assert.equal(await s.listBroad(w, id), null)
+    assert.equal(await s.requestBroad(w, id, { version: 1, scope: 'workspace' }), null)
+  }
+  assert.equal((await s.get(ANA, id))!.agent.name, 'Weekly', 'nothing a stranger tried changed it')
+  assert.deepEqual((await s.members(ANA, id)).map((m) => m.principal).sort(), ['analysts', EDI.email, USR.email].sort())
+})
+
+test('writes: editor edits (CAS on revision) but not members, share or delete; a user changes nothing; the owner limit is 25', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const { id } = await seeded(s)
+  const cur = (await s.get(ANA, id))!.agent
+  assert.equal(await s.patch(EDI, id, { name: 'by editor', revision: cur.revision - 1 }), 'conflict')
+  assert.equal(((await s.patch(EDI, id, { name: 'by editor', revision: cur.revision })) as { name: string }).name, 'by editor')
+  assert.equal(await s.patch(USR, id, { name: 'hax', revision: 99 }), null)
+  assert.equal(await s.putGraph(USR, id, G2, 99), null)
+  assert.equal(await s.putGraph(EDI, id, G2, 1), 'conflict')
+  assert.equal(await s.replaceMembers(EDI, id, []), null, 'an editor cannot change members')
+  assert.equal(await s.remove(EDI, id), false)
+  assert.equal(await s.requestBroad(EDI, id, { version: 1, scope: 'workspace' }), null)
+  assert.equal(await s.remove(ANA, id), true)
+  for (let i = 0; i < 25; i++) assert.ok(typeof ((await s.create(STR, { name: `a${i}` })) as { id: number }).id === 'number')
+  assert.equal(await s.create(STR, { name: 'one more' }), 'limit')
+  assert.ok(typeof ((await s.create(BOB, { name: 'mine' })) as { id: number }).id === 'number', 'the limit is per owner')
+})
+
+test('publish validates inside the transaction (nothing frozen on error), is CAS on the revision and numbers versions; versions are readable by owner and editor only', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const a = (await s.create(ANA, { name: 'P' })) as { id: number; revision: number }
+  const bad = await s.publish(ANA, a.id, { revision: a.revision, validate: () => [{ code: 'output_missing', path: 'nodes' }] })
+  assert.deepEqual(bad, { invalid: [{ code: 'output_missing', path: 'nodes' }] })
+  assert.deepEqual(await s.versions(ANA, a.id), [])
+  const saved = (await s.putGraph(ANA, a.id, G1, a.revision)) as { revision: number }
+  assert.equal(await s.publish(ANA, a.id, { revision: saved.revision - 1, validate: ok }), 'conflict')
+  const v1 = (await s.publish(ANA, a.id, { revision: saved.revision, validate: ok })) as { version: number; graphHash: string }
+  assert.equal(v1.version, 1)
+  assert.match(v1.graphHash, /^[0-9a-f]{64}$/)
+  const again = (await s.publish(ANA, a.id, { revision: saved.revision, validate: ok })) as { version: number }
+  assert.equal(again.version, 2, 'publishing the same draft again freezes the next version')
+  assert.deepEqual((await s.versions(ANA, a.id)).map((v) => v.version), [1, 2])
+  assert.deepEqual((await s.version(ANA, a.id, 1))!.graph, G1)
+})
+
+test('runnable: a run-only member gets the published version, never the draft; the owner and editor get the published one and the draft; a stranger null', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const { id, pub } = await seeded(s)
+  const cur = (await s.get(ANA, id))!.agent
+  await s.putGraph(ANA, id, G2, cur.revision) // an unpublished draft
+  const asUser = (await s.runnable(USR, id))!
+  assert.equal(asUser.rank, 1)
+  assert.equal(asUser.version!.version, pub.version)
+  assert.deepEqual(asUser.version!.graph, G1)
+  assert.equal((await s.runnable(GRP, id))!.version!.version, 1)
+  const asEditor = (await s.runnable(EDI, id))!
+  assert.equal(asEditor.rank, 2)
+  assert.deepEqual(asEditor.agent.draftGraph, G2)
+  assert.equal(await s.runnable(STR, id), null)
+  // a freshly created agent with no published version has nothing to run
+  const fresh = (await s.create(ANA, { name: 'new' })) as { id: number }
+  await s.replaceMembers(ANA, fresh.id, [{ kind: 'user', principal: USR.email, role: 'user' }])
+  assert.equal((await s.runnable(USR, fresh.id))!.version, null)
+})
+
+test('duplicate: a run-only user copies the published version into an agent that is hers alone; the owner copies the draft', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const { id } = await seeded(s)
+  const cur = (await s.get(ANA, id))!.agent
+  await s.putGraph(ANA, id, G2, cur.revision)
+  const copy = (await s.duplicate(USR, id)) as { id: number; ownerEmail: string; draftGraph: unknown }
+  assert.equal(copy.ownerEmail, USR.email)
+  assert.deepEqual(copy.draftGraph, G1)
+  assert.equal(await s.get(ANA, copy.id), null, 'the original owner does not reach the copy')
+  assert.equal((await s.members(USR, copy.id)).length, 0)
+  const own = (await s.duplicate(ANA, id)) as { draftGraph: unknown }
+  assert.deepEqual(own.draftGraph, G2)
+})
+
+test('members are replaced as a whole and the list is the owner own', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const { id } = await seeded(s)
+  const next = [{ kind: 'user' as const, principal: BOB.email, role: 'editor' as const }]
+  assert.deepEqual(await s.replaceMembers(ANA, id, next), next)
+  assert.deepEqual(await s.members(ANA, id), next)
+  assert.equal((await s.get(USR, id)), null, 'a removed member lost access')
+  assert.equal((await s.get(BOB, id))!.rank, 2)
+})
+
+test('runs are the runner own: the owner never reads a run of a user, steps keep codes and timings only, a stranger lists nothing', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  const { id } = await seeded(s)
+  const rid = await s.startRun(USR, { agentId: id, version: 1, trigger: 'manual' })
+  assert.equal(await s.finishRun(USR, rid, { status: 'failed', steps: [{ node: 't', status: 'ok', ms: 3, prompt: 'SECRET PROMPT' }], output: { text: 'hi' }, errorCode: 'approval_timeout', costUsd: 0.01 }), true)
+  const row = (await s.getRun(USR, rid))!
+  assert.equal(row.status, 'failed')
+  assert.equal(row.errorCode, 'approval_timeout')
+  assert.deepEqual(row.steps, [{ node: 't', status: 'ok', ms: 3 }])
+  assert.equal(await s.getRun(ANA, rid), null, 'the agent owner is not the runner')
+  assert.equal(await s.getRun(STR, rid), null)
+  assert.equal(await s.finishRun(ANA, rid, { status: 'succeeded', steps: [], output: null, errorCode: null, costUsd: null }), false)
+  assert.deepEqual((await s.listRuns(USR, id)).map((r) => r.id), [rid])
+  assert.deepEqual(await s.listRuns(ANA, id), [])
+  assert.deepEqual(await s.listRuns(STR, id), [])
+})
+
+test('settings: every switch is on until an admin turns it off (only an explicit false disables)', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s } = storesOf(d)
+  assert.deepEqual(await s.settings(ANA), { studio: true, broadShare: true, catalog: true, wallBudgetMs: 570_000 })
+  await as(d.db, d.sp, async (c) => {
+    await c.query('BEGIN')
+    await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true), set_config('app.user_groups', '[]', true)`, [ADM.email])
+    await c.query(`INSERT INTO app_settings (key, value, updated_by_hash) VALUES ('agent_studio_enabled', 'false'::jsonb, 'h'), ('agent_broad_share_enabled', '"no"'::jsonb, 'h'), ('agent_studio_wall_budget_ms', '60000'::jsonb, 'h')`)
+    await c.query('COMMIT')
+  })
+  assert.deepEqual(await s.settings(STR), { studio: false, broadShare: true, catalog: true, wallBudgetMs: 60_000 }, 'a junk value is not "false"')
+})
+
+test('the admin queue: request, one pending per agent, the admin reads the version graph, decides with the reviewed hash, the owner is notified, B cannot read it', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s, adminShares: q, notes } = storesOf(d)
+  const { id, pub } = await seeded(s)
+  const req = (await s.requestBroad(ANA, id, { version: 1, scope: 'workspace', note: 'please' })) as { id: number; versionHash: string; status: string }
+  assert.equal(req.status, 'pending')
+  assert.equal(req.versionHash, pub.graphHash)
+  assert.equal(await s.requestBroad(ANA, id, { version: 1, scope: 'account' }), 'pending_exists')
+  assert.equal(await s.requestBroad(ANA, id, { version: 9, scope: 'account' }), 'version_not_found')
+  assert.deepEqual((await s.listBroad(ANA, id))!.map((r) => r.status), ['pending'])
+  assert.deepEqual(await s.listBroad(STR, id), null)
+  // the admin reads the definition under review (never a run)
+  const queue = await q.listShareRequests(ADM, 'pending')
+  assert.deepEqual(queue.map((r) => [r.id, r.agentName, r.version]), [[req.id, 'Weekly', 1]])
+  assert.deepEqual((await q.getShareRequest(ADM, req.id))!.graph, G1)
+  assert.equal(await q.getShareRequest(ADM, 987654), null)
+  assert.deepEqual(await q.listShareRequests(STR, 'pending'), [], 'a non-admin sees no queue')
+  assert.equal(await q.getShareRequest(STR, req.id), null)
+  // decisions: a wrong hash is stale and changes nothing; the owner acting as admin is refused
+  assert.equal(await q.decideShare(ADM, { id: req.id, decision: 'approve', expectedHash: '0'.repeat(64), reason: null }), 'stale')
+  assert.equal(await q.decideShare(ANA, { id: req.id, decision: 'approve', expectedHash: pub.graphHash, reason: null }), 'self_review', 'the owner never decides her own request, even as an admin')
+  assert.equal(await q.decideShare(ADM, { id: req.id, decision: 'approve', expectedHash: pub.graphHash, reason: null }), 'approved')
+  assert.equal((await s.get(BOB, id))!.rank, 1, 'a workspace user now runs the approved version')
+  assert.equal((await s.runnable(BOB, id))!.version!.version, 1)
+  // the owner hears about it; nobody else does
+  const mine = await notes.list(ANA, { unreadOnly: true })
+  assert.deepEqual(mine.map((n) => n.kind), ['agent.share.approved'])
+  assert.deepEqual(await notes.list(STR, { unreadOnly: false }), [])
+  assert.equal(await notes.markRead(STR, mine[0]!.id), false)
+  assert.equal(await notes.markRead(ANA, mine[0]!.id), true)
+  assert.deepEqual(await notes.list(ANA, { unreadOnly: true }), [])
+  // an approved request is closed to the owner here (only an admin revokes), a pending one is withdrawn
+  assert.equal(await s.withdrawBroad(ANA, id, req.id), 'not_pending')
+  assert.equal(await q.decideShare(ADM, { id: req.id, decision: 'revoke', expectedHash: pub.graphHash, reason: 'policy' }), 'revoked')
+  assert.equal((await s.get(BOB, id)), null)
+  const again = (await s.requestBroad(ANA, id, { version: 1, scope: 'account' })) as { id: number }
+  assert.equal(await s.withdrawBroad(ANA, id, again.id), 'ok')
+  assert.equal(await s.withdrawBroad(ANA, id, 99999), 'not_found')
+})
+
+test('a self-review is reported as self_review when the owner is also an admin', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s, adminShares: q } = storesOf(d)
+  const { id, pub } = await seeded(s)
+  const req = (await s.requestBroad(ANA, id, { version: 1, scope: 'workspace' })) as { id: number }
+  assert.equal(await q.decideShare(ANA, { id: req.id, decision: 'approve', expectedHash: pub.graphHash, reason: null }), 'self_review')
+})
