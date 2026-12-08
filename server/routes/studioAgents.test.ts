@@ -467,12 +467,14 @@ test('a rejected approval ends the run as failed/rejected; the runner failing un
 })
 
 test('approval over HTTP: awaiting_approval is streamed, only the runner answers it (404 for anyone else), a bad decision is 400, none pending is 409', async () => {
-  let release: (() => void) | null = null
+  let release: () => void = () => {}
+  const hold = new Promise<void>((r) => (release = r))
   const h = await start({
     runGraph: async (_g, o) => {
       const sends = [{ nodeId: 'a', kind: 'web-search', target: null, sends: true as const, payload: { q: 1 } }]
       o.onEvent?.({ type: 'awaiting_approval', stepId: 'ap', sends, waitLeftMs: 300_000 })
       const decision = await o.deps.requestApproval({ stepId: 'ap', sends })
+      await hold // the run stays live until the test has asked again
       return okResult({ output: `decided ${decision}` })
     },
   })
@@ -490,6 +492,7 @@ test('approval over HTTP: awaiting_approval is streamed, only the runner answers
     const yes = await h.call(USER, 'POST', path, { decision: 'approve' })
     assert.equal(yes.status, 200)
     assert.equal((await h.call(USER, 'POST', path, { decision: 'approve' })).json.code, 'no_pending_approval')
+    release()
     const body = await (await pending).text()
     const ev = events(body)
     const aw = ev.find((e) => e.type === 'awaiting_approval')
@@ -497,7 +500,6 @@ test('approval over HTTP: awaiting_approval is streamed, only the runner answers
     assert.equal(aw.sends[0].payload.q, 1, 'the approver sees the exact payload')
     assert.equal(ev.at(-1).output, 'decided approve')
     assert.equal((await h.call(USER, 'POST', path, { decision: 'approve' })).status, 404, 'a finished run answers like a missing one')
-    release?.()
   } finally {
     await h.close()
   }

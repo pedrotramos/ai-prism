@@ -36,7 +36,7 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
     const m = a.members.find((x) => x.kind === 'user' && x.principal === who.email)
     return m ? (m.role === 'editor' ? 2 : 1) : 0
   }
-  const store = {
+  const store: StudioStore & { calls: string[]; cfg: AgentSettings; agents: typeof agents; runs: typeof runs } = {
     calls,
     cfg: settings,
     agents,
@@ -99,7 +99,7 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
       a.agent = { ...a.agent, publishedVersion: version }
       return { version, graphHash: hash }
     },
-    async duplicate(who: Who, id: number) {
+    async duplicate(who: Who, id: number): Promise<StudioAgent | 'limit' | null> {
       const r = await store.runnable(who, id)
       if (!r) return null
       const graph = r.rank >= 2 ? r.agent.draftGraph : r.version?.graph
@@ -156,6 +156,6 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
       row.status = 'withdrawn'
       return 'ok' as const
     },
-  } satisfies StudioStore
+  }
   return store
 }

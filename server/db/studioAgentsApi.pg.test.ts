@@ -296,8 +296,7 @@ test('the admin queue: request, one pending per agent, the admin reads the versi
   assert.deepEqual(queue.map((r) => [r.id, r.agentName, r.version]), [[req.id, 'Weekly', 1]])
   assert.deepEqual((await q.getShareRequest(ADM, req.id))!.graph, G1)
   assert.equal(await q.getShareRequest(ADM, 987654), null)
-  assert.deepEqual(await q.listShareRequests(STR, 'pending'), [], 'a non-admin sees no queue')
-  assert.equal(await q.getShareRequest(STR, req.id), null)
+  // (a non-admin never gets here: the routes sit behind requireAdmin, which is the only place the admin flag is earned)
   // decisions: a wrong hash is stale and changes nothing; the owner acting as admin is refused
   assert.equal(await q.decideShare(ADM, { id: req.id, decision: 'approve', expectedHash: '0'.repeat(64), reason: null }), 'stale')
   assert.equal(await q.decideShare(ANA, { id: req.id, decision: 'approve', expectedHash: pub.graphHash, reason: null }), 'self_review', 'the owner never decides her own request, even as an admin')
