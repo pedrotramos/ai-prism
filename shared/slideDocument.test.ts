@@ -115,7 +115,7 @@ test('every mode keeps the stage rules and the asset fallback, tokens first in h
   }
 })
 
-test('assets resolve inside the builder: edit keeps the symbolic marker, the other modes drop it', () => {
+test('assets resolve inside the builder: edit and check keep the symbolic marker, the other modes drop it', () => {
   const html = '<section><img data-ds-asset-id="logo" alt=""><img data-ds-asset-id="nope" alt=""></section>'
   const view = buildSlideDocument(html, TEMPLATE, { version: 1, mode: 'view' })
   assert.ok(view.includes('src="data:image/svg+xml;base64,PHN2Zy8+"'))
@@ -124,6 +124,11 @@ test('assets resolve inside the builder: edit keeps the symbolic marker, the oth
   const edit = buildSlideDocument(html, TEMPLATE, { version: 1, mode: 'edit' })
   assert.ok(edit.includes('data-ds-asset-id="logo"'))
   assert.ok(edit.includes('src="data:image/svg+xml;base64,PHN2Zy8+"'))
+})
+
+test('check mode keeps the asset marker (the checker treats a resolved DS asset as artwork) and the resolved src', () => {
+  const c = buildSlideDocument('<section><img data-ds-asset-id="logo" alt=""></section>', TEMPLATE, { version: 1, mode: 'check' })
+  assert.ok(c.includes('data-ds-asset-id="logo"') && c.includes('src="data:image/svg+xml;base64,PHN2Zy8+"'))
 })
 
 test('a null template renders tokenless, like a deck with no design system', () => {

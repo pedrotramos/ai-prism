@@ -22,9 +22,13 @@ function load(kind) {
     const html = readFileSync(join(ROOT, kind, file), 'utf8')
     const expect = (html.match(/<!--\s*expect:\s*([^>]*?)\s*-->/)?.[1] || '').split(/\s+/).filter(Boolean)
     const opts = JSON.parse(html.match(/<!--\s*opts:\s*(\{.*?\})\s*-->/)?.[1] || '{}')
-    return { file, html, expect, opts: { dsFontFamilies: [], ...opts } }
+    const needsDs = /<!--\s*ds:\s*tokens\s*-->/.test(html)
+    return { file, html, expect, needsDs, opts: { dsFontFamilies: [], ...opts } }
   })
 }
+// Two unrelated, generic token sets (no copy of any real DS): a light look and a dark one.
+const DS_A = { primaryColor: '#0b5fff', secondaryColor: '#44506b', backgroundColor: '#ffffff', headingFont: 'Georgia', palette: [{ varName: '--ink', value: '#14213d' }, { varName: '--panel', value: '#eef3ff' }] }
+const DS_B = { primaryColor: '#ff7a1a', secondaryColor: '#b8b8c8', backgroundColor: '#16161d', bodyFont: 'Verdana', palette: [{ varName: '--ink', value: '#f5f5f5' }, { varName: '--panel', value: '#262633' }] }
 const pos = load('pos')
 const neg = load('neg')
 
@@ -42,10 +46,10 @@ before(async () => {
 })
 after(async () => { await browser?.close() })
 
-async function run(fx) {
+async function run(fx, template = null) {
   const page = await ctx.newPage()
   try {
-    await page.setContent(buildSlideDocument(fx.html, null, { version: 1, mode: 'check' }), { waitUntil: 'load' })
+    await page.setContent(buildSlideDocument(fx.html, template, { version: 1, mode: 'check' }), { waitUntil: 'load' })
     return await lintInPage(page, fx.opts)
   } finally {
     await page.close()
@@ -56,6 +60,7 @@ test('fixture inventory: at least 2 positives per rule and 6 clean negatives', (
   for (const r of RULES) assert.ok(pos.filter((f) => f.expect.includes(r)).length >= 2, `rule ${r} needs >= 2 positive fixtures`)
   for (const f of pos) assert.ok(f.expect.length && f.expect.every((r) => RULES.includes(r)), `${f.file} has a valid expect label`)
   assert.ok(neg.filter((f) => f.file.startsWith('clean-')).length >= 6)
+  assert.ok(neg.filter((f) => f.needsDs).length >= 2, 'token-driven clean slides exist')
 })
 
 for (const fx of pos) {
@@ -69,12 +74,28 @@ for (const fx of pos) {
   })
 }
 
+// Clean slides render under no DS, and under two different token sets: 0 findings across both looks.
 for (const fx of neg) {
-  test(`negative: ${fx.file} reports nothing`, async () => {
-    const rep = await run(fx)
-    assert.deepEqual(rep.findings.map((f) => [f.rule, f.path, f.detail]), [])
-  })
+  const looks = fx.needsDs ? [['A', DS_A], ['B', DS_B]] : [['none', null], ['A', DS_A], ['B', DS_B]]
+  for (const [name, tpl] of looks) {
+    test(`negative: ${fx.file} reports nothing (DS ${name})`, async () => {
+      const rep = await run(fx, tpl)
+      assert.deepEqual(rep.findings.map((f) => [f.rule, f.path, f.detail]), [])
+    })
+  }
 }
+
+test('a resolved DS asset placed past the stage edge is artwork, not a finding; an unresolved one is broken', async () => {
+  const tpl = { iconAssets: [{ id: 'decorative-motif', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }] }
+  const html = (id) => `<section style="position:relative;font:20px sans-serif"><p style="margin:80px">Body</p><img alt="" data-ds-asset-id="${id}" style="position:absolute;left:-400px;top:0;width:700px;height:720px"></section>`
+  const ok = await run({ html: html('decorative-motif'), opts: { dsFontFamilies: [] } }, tpl)
+  assert.deepEqual(ok.findings.filter((f) => f.rule === 'out_of_bounds'), [])
+  const missing = await run({ html: html('nope'), opts: { dsFontFamilies: [] } }, tpl)
+  assert.ok(missing.findings.some((f) => f.rule === 'broken_asset'))
+  // a plain image (no DS marker) bleeding the same way still warns
+  const plain = await run({ html: html('x').replace(/ data-ds-asset-id="x"/, ' src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="'), opts: { dsFontFamilies: [] } })
+  assert.ok(plain.findings.some((f) => f.rule === 'out_of_bounds'))
+})
 
 test('severity: out_of_bounds is an error for text and a warn for an image', async () => {
   const text = await run(pos.find((f) => f.file === 'out-of-bounds-text-right.html'))

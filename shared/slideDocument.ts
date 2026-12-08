@@ -126,7 +126,7 @@ ${
  */
 export function buildSlideDocument(sectionHtml: string | null | undefined, template: SlideDocTemplate | null | undefined, opts: SlideDocOptions): string {
   const tokenStyle = buildDeckTokenStyle(template)
-  const body = resolveDeckAssets(sectionHtml, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' })
+  const body = resolveDeckAssets(sectionHtml, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || opts.mode === 'check' })
   const csp = opts.mode === 'check' ? `<meta http-equiv="Content-Security-Policy" content="${CHECK_CSP}">\n` : ''
   return `<!doctype html><html><head><meta charset="utf-8">
 ${csp}<style data-ds-tokens>${tokenStyle}</style>

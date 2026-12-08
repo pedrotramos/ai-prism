@@ -108,6 +108,9 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
     if (over > tol) add('out_of_bounds', 'error', it.el, rectOf({ left: x, top: y, width: w, height: h }), { by: r1(over) })
   }
   const decorative = (img: Element) => {
+    // a resolved DS asset (its id marker survives `check` rendering) is artwork the DS
+    // placed on purpose: it may bleed past the stage. An unresolved one is broken_asset.
+    if ((img.hasAttribute('data-ds-asset-id') || img.hasAttribute('data-ds-logo')) && !img.hasAttribute('data-ds-missing') && img.getAttribute('src')) return true
     for (let n: Element | null = img; n; n = n.parentElement) {
       if (n.getAttribute('aria-hidden') === 'true') return true
       const role = n.getAttribute('role')
