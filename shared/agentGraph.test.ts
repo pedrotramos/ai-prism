@@ -22,13 +22,19 @@ test('the v1 node set is exactly the nine nodes of the design', () => {
 })
 
 test('run limits: the §2 defaults and caps', () => {
-  assert.deepEqual(RUN_LIMIT_DEFAULTS, { maxSteps: 200, nodeTimeoutMs: 120_000, runTimeoutMs: 270_000, concurrency: 4, maxOutputChars: 2_000_000 })
-  assert.deepEqual(RUN_LIMIT_CAPS, { maxSteps: 1000, nodeTimeoutMs: 600_000, runTimeoutMs: 3_600_000, concurrency: 8, maxOutputChars: 2_000_000 })
+  assert.deepEqual(RUN_LIMIT_DEFAULTS, { maxSteps: 200, nodeTimeoutMs: 120_000, runTimeoutMs: 270_000, concurrency: 4, maxOutputChars: 2_000_000, maxWaitMs: 300_000, maxApprovals: 20 })
+  assert.deepEqual(RUN_LIMIT_CAPS, { maxSteps: 1000, nodeTimeoutMs: 600_000, runTimeoutMs: 3_600_000, concurrency: 8, maxOutputChars: 2_000_000, maxWaitMs: 3_600_000, maxApprovals: 100 })
   assert.equal(clampRunLimits({ maxSteps: 5000, concurrency: 99, runTimeoutMs: 1e9 }).maxSteps, 1000)
   assert.equal(clampRunLimits({ concurrency: 99 }).concurrency, 8)
   assert.equal(clampRunLimits({ runTimeoutMs: 1e9 }).runTimeoutMs, 3_600_000)
   assert.deepEqual(clampRunLimits({}), RUN_LIMIT_DEFAULTS)
   assert.equal(clampRunLimits({ maxSteps: -3 }).maxSteps, RUN_LIMIT_DEFAULTS.maxSteps)
+  // R18: the wait budget and the approval count clamp like the rest; junk falls back to the default
+  assert.equal(clampRunLimits({ maxWaitMs: 1e12 }).maxWaitMs, 3_600_000)
+  assert.equal(clampRunLimits({ maxApprovals: 5000 }).maxApprovals, 100)
+  assert.equal(clampRunLimits({ maxWaitMs: 'x', maxApprovals: NaN }).maxWaitMs, 300_000)
+  assert.equal(clampRunLimits({ maxWaitMs: 'x', maxApprovals: NaN }).maxApprovals, 20)
+  assert.equal(clampRunLimits({ maxApprovals: 7 }).maxApprovals, 7)
 })
 
 test('a linear graph is valid for the manual trigger', () => {

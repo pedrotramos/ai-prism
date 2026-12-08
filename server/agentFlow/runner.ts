@@ -5,9 +5,13 @@
 // approval, cancel. Nothing here persists; the route (T4) writes the run row from the result and the events.
 //
 // Caps (RUN_LIMIT_DEFAULTS / RUN_LIMIT_CAPS in shared/agentGraph.ts): steps, a per-node and a per-run time budget, the
-// number of nodes in flight and the size of any output. Time is read from `deps.now` so a test drives it with a fake
-// clock; the only real timer is the abort of a node that overruns its own budget.
+// number of nodes in flight and the size of any output. TIME (design-agents §6.10): every limit reads ONE run clock
+// (./runClock.ts). nodeTimeoutMs and runTimeoutMs meter ACTIVE time; waiting for a human has its own budget (maxWaitMs, the
+// union of all waits) and count (maxApprovals); the caller's wallBudgetMs is never paused. `deps.now`, `deps.setTimer` and
+// `deps.clearTimer` are injected together so a test drives time and timers with one virtual clock.
 import { clampRunLimits, outwardSends, validateGraph } from '../../shared/agentGraph.ts'
+import { createRunClock } from './runClock.ts'
+import type { Expiry, RunTiming } from './runClock.ts'
 import type { Graph, GraphEdge, GraphError, GraphNode, RunLimits, RunTrigger } from '../../shared/agentGraph.ts'
 
 export interface Usage {
@@ -28,8 +32,16 @@ export interface ApprovalRequest {
   /** aborted when the run is cancelled or times out: a resolver should stop waiting */
   signal?: AbortSignal
 }
+/**
+ * Everything a run reaches goes through here.
+ * CONTRACT: `llm` and `agent` are server code and must not do work while they await `approveCall` (the clock counts that
+ * time as waiting, and a wait buys no work). Production passes `now: () => performance.now()` (monotonic).
+ */
 export interface RunDeps {
   now: () => number
+  /** default: the global setTimeout / clearTimeout. A test that fakes `now` fakes these with it (./fakeTime.ts) */
+  setTimer?: (fn: () => void, ms: number) => unknown
+  clearTimer?: (h: unknown) => void
   llm: (cfg: { prompt: string; system?: string; model?: string; temperature?: number }, o: { signal: AbortSignal; ctx: RunCtx }) => Promise<{ text: string; usage: Usage }>
   agent: (
     cfg: { instructions: string; prompt: string; model?: string; temperature?: number; tools: { kind: string }[] },
@@ -39,14 +51,17 @@ export interface RunDeps {
 }
 export type RunEvent =
   | { type: 'step.start'; nodeId: string }
-  | { type: 'step.end'; nodeId: string; ms: number; status: StepStatus }
-  | { type: 'awaiting_approval'; stepId: string; sends: ApprovalSend[] }
+  | { type: 'step.end'; nodeId: string; ms: number; activeMs: number; waitMs: number; status: StepStatus }
+  | { type: 'awaiting_approval'; stepId: string; sends: ApprovalSend[]; waitLeftMs: number }
 export type StepStatus = 'ok' | 'skipped' | 'error' | 'rejected'
 export interface RunStep {
   nodeId: string
   type: string
   status: StepStatus
+  /** wall time of the step; always activeMs + waitMs */
   ms: number
+  activeMs: number
+  waitMs: number
   errorCode?: string
 }
 export type RunStatus = 'succeeded' | 'failed' | 'cancelled' | 'rejected'
@@ -58,6 +73,8 @@ export interface RunResult {
   usage: Usage
   artifacts: { kind: string; title: string; body: string }[]
   limits: RunLimits
+  /** wallMs === activeMs + waitMs, exactly; `waitMs` counts overlapping waits once */
+  timing: RunTiming & { approvals: number }
   errorCode?: string
   errorMessage?: string
   errors?: GraphError[]
@@ -68,6 +85,8 @@ export interface RunOpts {
   ctx: RunCtx
   deps: RunDeps
   limits?: Partial<Record<keyof RunLimits, unknown>>
+  /** the caller's remaining wall time, waits included (never paused); none if absent. The chat turn passes what is left of its ceiling */
+  wallBudgetMs?: number
   signal?: AbortSignal
   onEvent?: (e: RunEvent) => void
 }
@@ -85,7 +104,7 @@ const cap = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s)
 
 export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult> {
   const limits = clampRunLimits(opts.limits)
-  const result: RunResult = { status: 'succeeded', output: '', truncated: false, steps: [], usage: { prompt_tokens: 0, completion_tokens: 0 }, artifacts: [], limits }
+  const result: RunResult = { status: 'succeeded', output: '', truncated: false, steps: [], usage: { prompt_tokens: 0, completion_tokens: 0 }, artifacts: [], limits, timing: { wallMs: 0, activeMs: 0, waitMs: 0, approvals: 0 } }
   const fail = (code: string, message?: string): RunResult => ({ ...result, status: 'failed', errorCode: code, ...(message ? { errorMessage: message.slice(0, 300) } : {}) })
 
   const verdict = validateGraph(graph, { trigger: opts.trigger })
@@ -108,19 +127,28 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     tpl.replace(REF, (_m, isInput: string | undefined, id: string | undefined) => (isInput ? opts.input : outputs.get(id!) ?? ''))
 
   const runAbort = new AbortController()
-  const onExternalAbort = () => runAbort.abort()
-  opts.signal?.addEventListener('abort', onExternalAbort, { once: true })
   const cancelled = () => !!opts.signal?.aborted
-
-  const t0 = deps.now()
-  let pausedMs = 0 // time spent waiting for a human does not spend the run budget
-  const runElapsed = () => deps.now() - t0 - pausedMs
+  const onExternalAbort = () => halt('cancelled')
+  opts.signal?.addEventListener('abort', onExternalAbort, { once: true })
 
   let stop: { status: RunStatus; code?: string; message?: string } | null = null
   const halt = (status: RunStatus, code?: string, message?: string) => {
     if (!stop) stop = { status, code, message }
     runAbort.abort()
   }
+  // cancelled beats every expiry; the first stop wins
+  const expire = (e: Expiry) => {
+    if (stop) return
+    if (cancelled()) return halt('cancelled')
+    halt('failed', e.code)
+  }
+  let approvals = 0
+  const wallMs = typeof opts.wallBudgetMs === 'number' && Number.isFinite(opts.wallBudgetMs) ? Math.max(0, opts.wallBudgetMs) : Infinity
+  const clock = createRunClock(
+    { now: deps.now, setTimer: deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)), clearTimer: deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>)) },
+    { nodeMs: limits.nodeTimeoutMs, runActiveMs: limits.runTimeoutMs, waitMs: limits.maxWaitMs, wallMs },
+    expire
+  )
   let usedSteps = 0
   const inflight = new Map<string, Promise<void>>()
 
@@ -133,23 +161,30 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     tpl.replace(REF, (m, isInput: string | undefined, id: string | undefined) => (isInput ? opts.input : outputs.has(id!) ? outputs.get(id!)! : m))
 
   let callSeq = 0
-  // per running node: stop and restart its timeout around a human wait (the remaining budget carries over, it is not reset)
-  const nodeClocks = new Map<string, { pause: () => void; resume: () => void; heldMs: () => number }>()
-  // a human wait is neither a node overrun nor spent from the run budget; cancelling the run settles it
-  async function askApproval(stepId: string, message: string | undefined, sends: ApprovalSend[], signal: AbortSignal): Promise<'approve' | 'reject'> {
-    opts.onEvent?.({ type: 'awaiting_approval', stepId, sends })
-    const paused = deps.now()
+  // The ONE path of every approval, approval nodes and per-call approvals alike. The wait is metered by the run clock (it
+  // pauses the node's and the run's active budgets and spends maxWaitMs); a halt, a cancel or an expiry aborts `signal`, which
+  // ends the wait at that reading. Over maxApprovals nothing is shown or sent.
+  async function askApproval(nodeId: string, stepId: string, message: string | undefined, sends: ApprovalSend[], signal: AbortSignal): Promise<'approve' | 'reject'> {
+    if (signal.aborted) throw new NodeError('aborted')
+    if (approvals >= limits.maxApprovals) {
+      halt('failed', 'approval_cap')
+      throw new NodeError('approval_cap')
+    }
+    approvals++
+    const h = clock.beginWait(nodeId)
     let onAbort: (() => void) | undefined
-    const aborted = new Promise<never>((_res, rej) => {
-      onAbort = () => rej(new Error('aborted'))
-      if (signal.aborted) onAbort()
-      else signal.addEventListener('abort', onAbort, { once: true })
-    })
     try {
-      return await Promise.race([deps.requestApproval({ stepId, ...(message ? { message } : {}), sends, signal }), aborted])
+      opts.onEvent?.({ type: 'awaiting_approval', stepId, sends, waitLeftMs: clock.waitLeftMs() })
+      const aborted = new Promise<never>((_res, rej) => {
+        onAbort = () => rej(new NodeError('aborted'))
+        if (signal.aborted) onAbort()
+        else signal.addEventListener('abort', onAbort, { once: true })
+      })
+      const asked = (async () => deps.requestApproval({ stepId, ...(message ? { message } : {}), sends, signal }))()
+      return await Promise.race([asked, aborted])
     } finally {
       if (onAbort) signal.removeEventListener('abort', onAbort)
-      pausedMs += deps.now() - paused
+      clock.endWait(h)
     }
   }
 
@@ -167,16 +202,7 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
       case 'agent': {
         const r = await deps.agent(
           { instructions: render(c.instructions ?? ''), prompt: render(c.prompt), ...(c.model ? { model: c.model } : {}), ...(c.temperature !== undefined ? { temperature: c.temperature } : {}), tools: c.tools ?? [] },
-          { signal, ctx, sendsApproved: approved.has(node.id), nodeId: node.id, approveCall: async (send) => {
-              // the invoker reading a payload is not the node working: its timer stands still until the answer
-              const hold = nodeClocks.get(node.id)
-              hold?.pause()
-              try {
-                return (await askApproval(`${node.id}:call:${++callSeq}`, undefined, [send], signal)) === 'approve'
-              } finally {
-                hold?.resume()
-              }
-            } }
+          { signal, ctx, sendsApproved: approved.has(node.id), nodeId: node.id, approveCall: async (send) => (await askApproval(node.id, `${node.id}:call:${++callSeq}`, undefined, [send], signal)) === 'approve' }
         )
         return { text: r.text, usage: r.usage }
       }
@@ -198,7 +224,7 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
         const sends = outwardSends({ nodes })
           .filter((s) => reaches(node.id, s.nodeId))
           .map((s) => ({ ...s, payload: { prompt: renderKnown(String((byId.get(s.nodeId)!.config as Record<string, unknown>).prompt ?? '')) } }))
-        const decision = await askApproval(node.id, c.message, sends, signal)
+        const decision = await askApproval(node.id, node.id, c.message, sends, signal)
         if (decision !== 'approve') throw new NodeError('rejected')
         approved.add(node.id)
         return { text: opts.input }
@@ -231,48 +257,40 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     return seen.has(to) && from !== to
   }
 
+  // a dep that ignores its signal must not hang the run: the node ends when its signal is aborted
+  function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(new NodeError('aborted'))
+      if (signal.aborted) {
+        p.catch(() => {})
+        return onAbort()
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      p.then(
+        (v) => (signal.removeEventListener('abort', onAbort), resolve(v)),
+        (e) => (signal.removeEventListener('abort', onAbort), reject(e))
+      )
+    })
+  }
+
   async function runNode(node: GraphNode): Promise<void> {
     opts.onEvent?.({ type: 'step.start', nodeId: node.id })
-    const start = deps.now()
-    const budget = Math.min(limits.nodeTimeoutMs, Math.max(1, limits.runTimeoutMs - runElapsed()))
+    clock.startActive(node.id)
     const nodeAbort = new AbortController()
     const forward = () => nodeAbort.abort()
     runAbort.signal.addEventListener('abort', forward, { once: true })
-    let timedOut = false
-    // a human wait is not a node overrun: the `approval` node has no timer, and a per-call approval inside another node
-    // pauses it (nodeClocks)
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let remaining = budget
-    let armedAt = 0
-    let held = 0
-    let heldSince = 0
-    const arm = () => {
-      armedAt = deps.now()
-      timer = setTimeout(() => ((timedOut = true), nodeAbort.abort()), Math.max(1, remaining))
-    }
-    if (node.type !== 'approval') {
-      arm()
-      nodeClocks.set(node.id, {
-        pause: () => {
-          if (timer) clearTimeout(timer)
-      nodeClocks.delete(node.id)
-          timer = null
-          remaining -= deps.now() - armedAt
-          heldSince = deps.now()
-        },
-        resume: () => {
-          held += deps.now() - heldSince
-          if (!timedOut && !nodeAbort.signal.aborted) arm()
-        },
-        heldMs: () => held,
-      })
-    }
+    if (runAbort.signal.aborted) forward()
     let status: StepStatus = 'ok'
     let errorCode: string | undefined
     try {
-      const r = await execute(node, nodeAbort.signal)
-      const ms = deps.now() - start - (nodeClocks.get(node.id)?.heldMs() ?? 0)
-      if (timedOut || (node.type !== 'approval' && ms > limits.nodeTimeoutMs)) throw new NodeError('node_timeout')
+      const r = await raceAbort(execute(node, nodeAbort.signal), nodeAbort.signal)
+      // a reading past a budget fails the node even if no timer fired, and its output is discarded
+      const t = clock.stopActive(node.id)
+      if (!stop) {
+        const e: Expiry | null = clock.check() ?? (t.activeMs > limits.nodeTimeoutMs ? { code: 'node_timeout', nodeId: node.id } : null)
+        if (e) expire(e)
+      }
+      if (stop) throw new NodeError('halted')
       if (r.usage) {
         result.usage.prompt_tokens += r.usage.prompt_tokens || 0
         result.usage.completion_tokens += r.usage.completion_tokens || 0
@@ -283,34 +301,33 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
       state.set(node.id, 'ok')
     } catch (e) {
       status = 'error'
+      const halted = stop as { status: RunStatus; code?: string } | null
       if (cancelled()) {
-        status = 'error'
         errorCode = 'cancelled'
         halt('cancelled')
       } else if (e instanceof NodeError && e.code === 'rejected') {
         status = 'rejected'
         halt('rejected')
-      } else if (timedOut || (e instanceof NodeError && e.code === 'node_timeout')) {
-        errorCode = timedOut && limits.runTimeoutMs - runElapsed() <= 0 ? 'run_timeout' : 'node_timeout'
-        halt('failed', errorCode)
+      } else if (halted) {
+        // the code of the stop (an expiry or a cap), recorded once, never recomputed
+        errorCode = halted.code ?? 'halted'
       } else {
         errorCode = 'node_failed'
         halt('failed', 'node_failed', e instanceof Error ? e.message : String(e))
       }
       state.set(node.id, 'skipped')
     } finally {
-      if (timer) clearTimeout(timer)
       runAbort.signal.removeEventListener('abort', forward)
     }
-    const ms = deps.now() - start
-    result.steps.push({ nodeId: node.id, type: node.type, status, ms, ...(errorCode ? { errorCode } : {}) })
-    opts.onEvent?.({ type: 'step.end', nodeId: node.id, ms, status })
+    const t = clock.stopActive(node.id)
+    result.steps.push({ nodeId: node.id, type: node.type, status, ms: t.wallMs, activeMs: t.activeMs, waitMs: t.waitMs, ...(errorCode ? { errorCode } : {}) })
+    opts.onEvent?.({ type: 'step.end', nodeId: node.id, ms: t.wallMs, activeMs: t.activeMs, waitMs: t.waitMs, status })
   }
 
   const skip = (node: GraphNode) => {
     state.set(node.id, 'skipped')
-    result.steps.push({ nodeId: node.id, type: node.type, status: 'skipped', ms: 0 })
-    opts.onEvent?.({ type: 'step.end', nodeId: node.id, ms: 0, status: 'skipped' })
+    result.steps.push({ nodeId: node.id, type: node.type, status: 'skipped', ms: 0, activeMs: 0, waitMs: 0 })
+    opts.onEvent?.({ type: 'step.end', nodeId: node.id, ms: 0, activeMs: 0, waitMs: 0, status: 'skipped' })
   }
 
   try {
@@ -332,8 +349,15 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
             continue
           }
           if (inflight.size >= limits.concurrency) continue
-          if (runElapsed() >= limits.runTimeoutMs) return finish(fail('run_timeout'))
-          if (usedSteps >= limits.maxSteps) return finish(fail('step_cap'))
+          const due = clock.check()
+          if (due) {
+            expire(due)
+            break
+          }
+          if (usedSteps >= limits.maxSteps) {
+            halt('failed', 'step_cap')
+            break
+          }
           started.add(node.id)
           usedSteps++
           if (lives.some((e) => approved.has(e.source))) approved.add(node.id)
@@ -348,17 +372,19 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
   } finally {
     await Promise.allSettled(inflight.values())
   }
-  return finish(null)
+  return finish()
 
-  function finish(early: RunResult | null): RunResult {
+  function finish(): RunResult {
     opts.signal?.removeEventListener('abort', onExternalAbort)
     runAbort.abort()
+    const tm = clock.run()
+    clock.dispose()
+    const timing = { ...tm, approvals }
     const s = stop as { status: RunStatus; code?: string; message?: string } | null
-    if (early) return early
-    if (s) return { ...result, status: s.status, ...(s.code ? { errorCode: s.code } : {}), ...(s.message ? { errorMessage: s.message.slice(0, 300) } : {}), output: cap(replies.join('\n\n'), Math.max(0, limits.maxOutputChars - artifactChars)) }
     const joined = replies.join('\n\n')
     const output = cap(joined, Math.max(0, limits.maxOutputChars - artifactChars))
+    if (s) return { ...result, timing, status: s.status, ...(s.code ? { errorCode: s.code } : {}), ...(s.message ? { errorMessage: s.message.slice(0, 300) } : {}), output }
     if (output.length < joined.length) result.truncated = true
-    return { ...result, output }
+    return { ...result, timing, output }
   }
 }

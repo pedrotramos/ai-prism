@@ -36,9 +36,14 @@ export interface RunLimits {
   runTimeoutMs: number
   concurrency: number
   maxOutputChars: number
+  /** longest the run may spend waiting for humans (union of all waits, counted once); design-agents §6.10 */
+  maxWaitMs: number
+  /** approvals one run may ask for, approval nodes and per-call approvals together */
+  maxApprovals: number
 }
-export const RUN_LIMIT_DEFAULTS: RunLimits = { maxSteps: 200, nodeTimeoutMs: 120_000, runTimeoutMs: 270_000, concurrency: 4, maxOutputChars: 2_000_000 }
-export const RUN_LIMIT_CAPS: RunLimits = { maxSteps: 1000, nodeTimeoutMs: 600_000, runTimeoutMs: 3_600_000, concurrency: 8, maxOutputChars: 2_000_000 }
+// nodeTimeoutMs and runTimeoutMs meter ACTIVE time only (waiting for an approval does not spend them); the wait has maxWaitMs
+export const RUN_LIMIT_DEFAULTS: RunLimits = { maxSteps: 200, nodeTimeoutMs: 120_000, runTimeoutMs: 270_000, concurrency: 4, maxOutputChars: 2_000_000, maxWaitMs: 300_000, maxApprovals: 20 }
+export const RUN_LIMIT_CAPS: RunLimits = { maxSteps: 1000, nodeTimeoutMs: 600_000, runTimeoutMs: 3_600_000, concurrency: 8, maxOutputChars: 2_000_000, maxWaitMs: 3_600_000, maxApprovals: 100 }
 
 /** Anything that is not a positive number falls back to the default; anything above the cap is lowered to it. */
 export function clampRunLimits(want: Partial<Record<keyof RunLimits, unknown>> = {}): RunLimits {

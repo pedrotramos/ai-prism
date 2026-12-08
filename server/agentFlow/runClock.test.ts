@@ -102,13 +102,14 @@ test('C7: no expiry during a wait; node_timeout exactly 10 after the resume', as
   await ft.advance(10)
   const h = clock.beginWait('a')
   await ft.advance(1000)
-  assert.deepEqual(expired, [])
+  assert.equal(expired.length, 0)
   clock.endWait(h)
   const resumedAt = ft.now()
   await ft.advance(50)
-  assert.equal(expired.length, 1)
-  assert.deepEqual(expired[0]!.e, { code: 'node_timeout', nodeId: 'a' })
-  assert.equal(expired[0]!.at - resumedAt, 10)
+  const got = [...expired]
+  assert.equal(got.length, 1)
+  assert.deepEqual(got[0]!.e, { code: 'node_timeout', nodeId: 'a' })
+  assert.equal(got[0]!.at - resumedAt, 10)
 })
 
 test('C8: an alarm that fires while now is frozen expires nothing and re-arms', () => {
