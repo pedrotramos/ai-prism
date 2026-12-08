@@ -1,11 +1,10 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import Markdown from '../message/Markdown.tsx'
-import HtmlSlideFrame, { buildDeckTokenStyle } from '../deck/HtmlSlideFrame.tsx'
+import HtmlSlideFrame from '../deck/HtmlSlideFrame.tsx'
 import type { FrameTemplate } from '../deck/HtmlSlideFrame.tsx'
 import { getJSON } from '../../api.ts'
 import { makeDeckChartResolver } from '../../lib/deckCharts.ts'
-import { buildDeckAssetMap } from '../../lib/deckAssets.ts'
 import { useI18n } from '../../lib/i18n.tsx'
 import { shortMessageDate } from '../../lib/date.ts'
 import { ghostBtn, primaryBtn, selectCls } from '../projects/ui.tsx'
@@ -98,7 +97,7 @@ export default function SharedVersionsView({ token, share, header, onOpenArtifac
       // the ops come off THIS version's rendered slides (never the head's), as the server's slide-count guard expects
       const chartResolver = await makeDeckChartResolver(template, t, locale, slides) // the geometry of any map loads first: never rasterized empty
       const { extractOpsFromSlides } = await import('../../lib/domToSlideOps.ts') // export-only: loaded on demand
-      const ops = await extractOpsFromSlides(slides, () => buildDeckTokenStyle(template), { fontMode, assetMap: buildDeckAssetMap(template), chartResolver })
+      const ops = await extractOpsFromSlides(slides, template, { fontMode, chartResolver })
       download(await shareApi.exportDeckVersion(token, no, ops, fontMode === 'brand'), `${safeName(version?.title ?? share.title ?? '', 'apresentacao')}.pptx`)
     })
   const exportGet = (format: string | undefined, ext: string) =>
