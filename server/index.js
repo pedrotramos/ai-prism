@@ -50,6 +50,7 @@ import registerArtifactRoutes from './routes/artifacts.ts'
 import registerArtifactVersionRoutes from './routes/artifactVersions.ts'
 import registerAdminShareRoutes from './routes/adminShares.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
+import registerBrandingRoutes from './routes/branding.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
@@ -119,6 +120,7 @@ const routes = [
   registerGenieExportRoutes,
   registerPreferencesRoutes,
   registerOauthConnectionRoutes,
+  registerBrandingRoutes,
 ]
 for (const register of routes) register(app)
 

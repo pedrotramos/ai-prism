@@ -254,4 +254,9 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/web-search/engine': 'web_search.engine',
   // SH6: aip_admin_revoke_share + its audit row (share.revoke { by: 'admin' }) in one transaction (server/db/adminShares.ts)
   'DELETE /api/admin/shares/:id': 'share.revoke',
+  // White-label UI branding: saveUiBranding / resetUiBranding write the row and audit in one transaction
+  'PUT /api/admin/branding': 'branding.update',
+  'DELETE /api/admin/branding': 'branding.reset',
+  'POST /api/admin/branding/extract-url': null, // AI Branding Agent extraction preview (no persisted mutation)
+  'POST /api/admin/branding/extract-folder': null, // AI Branding Agent extraction preview (no persisted mutation)
 })

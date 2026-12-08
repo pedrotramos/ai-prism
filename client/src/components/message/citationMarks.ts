@@ -10,7 +10,20 @@
 import { createContext } from 'react'
 import { UNC_VALUE_MAX, codeRanges, scanMarks } from '../../../../shared/citations.ts'
 
-export type SourceKind = 'uc-table' | 'genie' | 'document' | 'index' | 'web' | 'file' | 'uc-function' | 'mcp'
+export type SourceKind =
+  | 'uc-table'
+  | 'uc-view'
+  | 'uc-metric-view'
+  | 'genie'
+  | 'genie-agent'
+  | 'genie-thread'
+  | 'knowledge'
+  | 'document'
+  | 'index'
+  | 'web'
+  | 'file'
+  | 'uc-function'
+  | 'mcp'
 
 /** One entry of the turn's source registry as the client reads it (server MessageSource). */
 export interface ClientSource {
@@ -25,6 +38,8 @@ export interface ClientSource {
   host?: string
   publishedAt?: string
   rows?: number
+  /** knowledge only: how many Genie knowledge snippets the answer used (integer 1..99) */
+  count?: number
   explorerUrl?: string
   toolCallId?: string | null
 }
@@ -154,6 +169,67 @@ export function uncItemsFromBlocks(blocks: unknown): Map<string, UncItem> {
       })
     }
   }
+  return out
+}
+
+export type KindIcon = 'database' | 'view' | 'metric' | 'genie' | 'agent' | 'thread' | 'knowledge' | 'document' | 'web' | 'function' | 'mcp' | 'unknown'
+
+// label keys and icon family per kind. Rows older than the kind list (and kinds a newer server may add) fall to
+// the neutral entry: never the "external tool" label, which would state something false.
+const KIND_META: Record<string, { key: string; icon: KindIcon }> = {
+  'uc-table': { key: 'sourceKind.%', icon: 'database' },
+  genie: { key: 'sourceKind.%', icon: 'database' },
+  document: { key: 'sourceKind.%', icon: 'document' },
+  index: { key: 'sourceKind.%', icon: 'database' },
+  web: { key: 'sourceKind.%', icon: 'web' },
+  file: { key: 'sourceKind.%', icon: 'document' },
+  'uc-function': { key: 'sourceKind.%', icon: 'function' },
+  mcp: { key: 'sourceKind.%', icon: 'mcp' },
+  'uc-view': { key: 'source.kind.%', icon: 'view' },
+  'uc-metric-view': { key: 'source.kind.%', icon: 'metric' },
+  'genie-agent': { key: 'source.kind.%', icon: 'agent' },
+  'genie-thread': { key: 'source.kind.%', icon: 'thread' },
+  knowledge: { key: 'source.kind.%', icon: 'knowledge' },
+}
+const KIND_SUFFIX: Record<string, string> = {
+  'uc-table': 'ucTable',
+  'uc-view': 'ucView',
+  'uc-metric-view': 'ucMetricView',
+  'genie-agent': 'genieAgent',
+  'genie-thread': 'genieThread',
+  'uc-function': 'ucFunction',
+}
+
+/** Locale keys (full and short) and icon family of a kind; an unknown kind gets the neutral entry. */
+export function kindMeta(kind: string): { full: string; short: string; icon: KindIcon } {
+  const m = typeof kind === 'string' && Object.hasOwn(KIND_META, kind) ? KIND_META[kind] : null
+  if (!m) return { full: 'message.source.kind.unknown', short: 'message.source.kind.unknownShort', icon: 'unknown' }
+  const suffix = KIND_SUFFIX[kind] ?? kind
+  if (m.key.startsWith('sourceKind.')) return { full: `message.sourceKind.${suffix}`, short: `message.sourceKindShort.${suffix}`, icon: m.icon }
+  return { full: `message.source.kind.${suffix}`, short: `message.source.kind.${suffix}Short`, icon: m.icon }
+}
+
+/** The knowledge count the card shows: an integer 1..99, knowledge only; anything else is not shown. */
+export function sourceCount(s: ClientSource): number | null {
+  const c = s.count
+  return s.kind === 'knowledge' && typeof c === 'number' && Number.isInteger(c) && c >= 1 && c <= 99 ? c : null
+}
+
+const WORKSPACE_KINDS = new Set<string>(['uc-view', 'uc-metric-view', 'genie-agent', 'genie-thread'])
+
+/** The outbound links of a source, with their label key. The new Databricks kinds say "Open in Databricks", and only with a safe link. */
+export function sourceLinks(s: ClientSource): Array<{ href: string; labelKey: string }> {
+  const out: Array<{ href: string; labelKey: string }> = []
+  const explorer = safeHttpUrl(s.explorerUrl)
+  const page = safeHttpUrl(s.url)
+  if (WORKSPACE_KINDS.has(s.kind)) {
+    // the contract of these kinds is https only (the server already filters; the UI does not trust it)
+    const href = [page, explorer].find((u) => u?.startsWith('https:')) ?? null
+    if (href) out.push({ href, labelKey: 'message.source.openDatabricks' })
+    return out
+  }
+  if (explorer) out.push({ href: explorer, labelKey: 'message.source.openExplorer' })
+  if (page) out.push({ href: page, labelKey: 'message.source.openPage' })
   return out
 }
 

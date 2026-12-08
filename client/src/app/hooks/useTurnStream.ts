@@ -1,5 +1,7 @@
-import { useCallback, useRef } from 'react'
-import { getJSON, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate } from '../../api.ts'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
+import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
+import type { OnFrame } from '../../lib/turnFollow.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
@@ -396,9 +398,32 @@ interface UseTurnStreamArgs {
   uiLang: string
 }
 
+/** waits between the retries of a failed cancel (ms) */
+const STOP_RETRY_MS = [1000, 2000]
+/** a Stop clicked before the run id exists looks for the run this often (ms), this many times */
+const STOP_CHASE_MS = 1000
+const STOP_CHASE_TRIES = 15
+
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
+  // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
+  const runIdRef = useRef<string | null>(null)
+  // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
+  // tells the legacy runner (frames with no `run` first: dropping the connection IS the stop) from a run that has not announced itself yet.
+  const stopPendingRef = useRef(false)
+  const stopBusyRef = useRef(false)
+  const sawFrameRef = useRef(false)
+  // the POST connection of the turn (dropped on a visibilitychange, the turn goes on) and the armed re-attach of the follower
+  const legRef = useRef<AbortController | null>(null)
+  const kickRef = useRef<{ current: (() => void) | null }>({ current: null })
+  // the chat whose last run ended `interrupted` (the server stopped before it finished): ChatView offers Continue
+  const [interruptedId, setInterruptedId] = useState<Id | null>(null)
+  // live copies for the callbacks that outlive a render (the probe, the visibility listener, the end of a turn)
+  const currentIdRef = useRef<Id | null>(null)
+  const streamingRef = useRef(false)
   const { currentId, streaming, setStreaming, setMessages, messagesRef, stickToBottomRef, setCurrentId, setSessions, loadSessions, systemPrompt, enabledTools, setInput, setFiles } = s
+  currentIdRef.current = currentId
+  streamingRef.current = streaming
   const { imageModel, responseLang, notify } = cfg
   // 'auto' is sent only while routing is available; otherwise the catalog default (the admin may turn it off under an open chat)
   const model = resolveChatModel(cfg.model, cfg.routing, cfg.models)
@@ -420,6 +445,62 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   const handlerFor = (setTarget: SetTarget, extra: Pick<SSEHandlerArgs, 'onMeta' | 'onTitle'> = {}) =>
     makeSSEHandler({ setTarget, accRef: { value: '' }, onError: notifyError, setDeckStudioId, setStreamingDeck, deckFailMsg: t('message.deck.failed'), ...extra })
 
+  // Runs one turn's connection and, when it drops before the turn's own `done` (a network blip, a dropped tab, a server that restarted), keeps
+  // following the run from the last seq seen: the turn runs on the server, the connection is only how we watch it. Resolves to what finishTurn
+  // calls `thrown`: null when the turn ended (whichever way), an Error for a failure to show.
+  //   start(onFrame, signal) opens the POST of the route; `resume` skips it and attaches to a run that is already going (a reload).
+  const driveTurn = async (
+    handler: ReturnType<typeof makeSSEHandler>,
+    ctrl: AbortController,
+    { start, resume }: { start?: (onFrame: OnFrame, signal: AbortSignal) => Promise<void>; resume?: { runId: string } }
+  ): Promise<Error | null> => {
+    const tracker = createRunTracker()
+    if (resume) tracker.runId = resume.runId
+    runIdRef.current = tracker.runId
+    stopPendingRef.current = false
+    sawFrameRef.current = false
+    setInterruptedId(null)
+    const onFrame: OnFrame = (ev, id) => {
+      if (!tracker.onFrame(ev, id)) return // a replayed seq
+      sawFrameRef.current = true
+      if (tracker.runId) runIdRef.current = tracker.runId
+      if (stopPendingRef.current && tracker.runId) {
+        stopPendingRef.current = false
+        // the id just arrived: the Stop clicked before it goes out now. A frame without one (`meta`) changes nothing: the lookup running since the
+        // click takes the chat id from it, and a legacy run (no run frame ever) ends that lookup by its own cutoff.
+        void cancelRun(tracker.runId!)
+      }
+      handler(ev as RawStreamEvent)
+    }
+    let thrown: Error | null = null
+    if (start) {
+      const leg = new AbortController()
+      const onUserAbort = () => leg.abort()
+      ctrl.signal.addEventListener('abort', onUserAbort, { once: true })
+      legRef.current = leg
+      try {
+        await start(onFrame, leg.signal)
+      } catch (e) {
+        thrown = e as Error
+      } finally {
+        ctrl.signal.removeEventListener('abort', onUserAbort)
+        legRef.current = null
+      }
+    }
+    if (ctrl.signal.aborted) return thrown // the user's own abort (a turn that never got a run, or the legacy runner)
+    // an HTTP answer (409 busy, 429 limit, 5xx before the stream) is a refusal to show; anything else with a run behind it is a dropped connection
+    const refused = thrown != null && (thrown as { status?: number }).status != null
+    if (tracker.runId && !tracker.done && !refused) {
+      const end = await followRun(
+        { attach: streamTurnEvents, sleep: (ms, signal) => new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(h); r() }, { once: true }) }) },
+        { runId: tracker.runId, after: tracker.lastSeq, onFrame, signal: ctrl.signal, kick: kickRef.current }
+      )
+      thrown = null
+      if (end.status === 'interrupted') setInterruptedId(currentIdRef.current)
+      else if (end.status === 'unreachable') thrown = new Error(t('turn.unreachable'))
+    }
+    return thrown
+  }
   // shared tail of the three routes: paint the last tokens, reload the thread
   // (server ids, blocks, variants) and, if the turn failed, rebuild the failure
   // on top of the reloaded thread
@@ -436,6 +517,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     handler.finalize()
     setStreaming(false)
     abortRef.current = null
+    runIdRef.current = null
+    stopPendingRef.current = false
     await beforeReload?.()
     const failed = detectTurnFailure({ thrown, streamErrors: handler.streamErrors, text: handler.text() })
     const id = typeof sessionId === 'function' ? sessionId() : sessionId
@@ -563,12 +646,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
         },
         onTitle: (ev) => setSessions((prev) => prev.map((x) => (x.id === ev.sessionId ? { ...x, title: ev.title } : x))),
       })
-      let thrown: Error | null = null
-      try {
-        await streamChat(fd, handler, ctrl.signal)
-      } catch (e) {
-        thrown = e as Error // only .name / .message are read
-      }
+      const thrown = await driveTurn(handler, ctrl, { start: (onFrame, signal) => streamChat(fd, onFrame, signal) })
       // reload the thread so the just-streamed user + assistant rows pick up
       // their server-assigned ids (and blocks/tool_calls/variants). Without
       // this, the locally-appended messages have no id, so a later edit/
@@ -617,12 +695,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       const ctrl = new AbortController()
       abortRef.current = ctrl
       const handler = handlerFor(setTarget)
-      let thrown: Error | null = null
-      try {
-        await streamRegenerate(currentId, messageId, turnBody, handler, ctrl.signal)
-      } catch (e) {
-        thrown = e as Error
-      }
+      const thrown = await driveTurn(handler, ctrl, { start: (onFrame, signal) => streamRegenerate(currentId, messageId, turnBody, onFrame, signal) })
       await finishTurn(handler, { thrown, sessionId: currentId, failure: { route: 'regenerate', messageId } })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -649,12 +722,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
         return next
       })
     const handler = handlerFor(setLast)
-    let thrown: Error | null = null
-    try {
-      await streamContinue(currentId, turnBody, handler, ctrl.signal)
-    } catch (e) {
-      thrown = e as Error
-    }
+    const thrown = await driveTurn(handler, ctrl, { start: (onFrame, signal) => streamContinue(currentId, turnBody, onFrame, signal) })
     await finishTurn(handler, { thrown, sessionId: currentId, failure: { route: 'continue', knownIds } })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, model, imageModel, systemPrompt, responseLang, uiLang, enabledTools, streaming, notifyError])
@@ -753,12 +821,149 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     [streaming, regenerateMessage, continueMessage, sendMessage, setMessages, messagesRef]
   )
 
-  const stop = () => {
+  // Stop asks the server to end the run: it keeps the partial answer (with its "you stopped this reply" notice) and the stream ends by itself,
+  // so the thread reloads to what was stored. The turn runs detached, so dropping our connection would NOT stop it: Stop never drops the stream
+  // until the server has the cancel. A failed request is retried, then reported, and Stop stays on screen (click again). Only a run the server
+  // no longer knows (404), or the legacy runner (no run at all), ends by dropping the connection.
+  function hardStop() {
     abortRef.current?.abort()
     setStreaming(false)
   }
+  async function cancelRun(runId: string) {
+    if (stopBusyRef.current) return
+    stopBusyRef.current = true
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await cancelTurn(runId)
+          return // 202: the run ends by itself, the stream carries its end
+        } catch (e) {
+          if ((e as { status?: number }).status === 404) return hardStop() // not ours or swept: nothing left to cancel
+          if (attempt >= STOP_RETRY_MS.length) return notifyError(e)
+          await new Promise<void>((r) => setTimeout(r, STOP_RETRY_MS[attempt]))
+          if (runIdRef.current !== runId) return // the turn ended meanwhile
+        }
+      }
+    } finally {
+      stopBusyRef.current = false
+    }
+  }
+  const stop = () => {
+    const runId = runIdRef.current
+    if (runId) return void cancelRun(runId)
+    if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
+    // Nothing has arrived yet: the run may already exist on the server. Keep the stream attached (Stop stays on screen) and look for the run:
+    // the `run` frame sends the cancel itself the moment it arrives, and the lookup does the same when the chat reports a running run. Only the
+    // server's own word that there is NO run (204, the chat is accessible and has no running turn, for a while) lets go; a 404 (no access) ends the lookup but keeps the stream of the connection; a lookup that keeps
+    // failing never does, because an accepted run that nobody watches keeps spending.
+    if (stopPendingRef.current) return // already looking
+    stopPendingRef.current = true
+    const turnCtrl = abortRef.current
+    const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
+    void (async () => {
+      let confirmedNone = 0
+      while (live()) {
+        // A NEW chat has no id yet. The server announces the run (`run` frame, which sends the cancel from onFrame) BEFORE `meta` (the chat id), so
+        // nothing here may let go of the stream: wait for either frame, and read the id fresh every round (`meta` sets it). The stream ending with
+        // no run clears the pending stop (finishTurn); frames with no run first mean the legacy runner (onFrame).
+        const id = currentIdRef.current
+        if (id != null) {
+          try {
+            const found = await lookupActiveTurn(id)
+            if (!live()) return
+            if (found === 'no_access') {
+              // 404: the chat is gone or no longer accessible to us. That says nothing about the accepted run (it may still be live), so it is never
+              // evidence of "no run": no cutoff, no hardStop, no cancel. Tell the user once and END the chase (no endless polling for a chat we
+              // cannot read). The stream stays attached and the run state unknown; stopPending stays set so a `run` frame arriving later still
+              // delivers the user's Stop, and the stream's own end (finishTurn) clears it.
+              pushToast(t('turn.stopNoAccess'))
+              return
+            }
+            const active = found === 'none' ? null : found
+            if (active?.status === 'running') {
+              stopPendingRef.current = false
+              runIdRef.current = runIdRef.current || active.runId
+              return void cancelRun(active.runId)
+            }
+            if (active) {
+              // a run that already ended (interrupted, failed, cancelled): nothing to cancel, and the stream still open carries its end (run_end)
+              // to driveTurn, which shows Continue for `interrupted`. Dropping the stream here would hide that state.
+              stopPendingRef.current = false
+              return
+            }
+            // 204: the chat has no run. Give it a few more looks (the run may still be starting), then let go.
+            if (++confirmedNone >= STOP_CHASE_TRIES) {
+              stopPendingRef.current = false
+              return hardStop()
+            }
+          } catch {
+            confirmedNone = 0 // an unavailable lookup proves nothing: keep listening
+          }
+        }
+        await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
+      }
+    })()
+  }
 
-  return { sendMessage, regenerateMessage, continueMessage, switchVariant, editUserMessage, submitQuestionAnswers, retryTurn, stop, compactCurrentConversation }
+  // Opening a chat (or reloading the page on it): is a run of this chat still going? Then the answer comes back (replayed from the start, so the
+  // bubble is built once) and the turn completes as if it never left; a run that was cut off (`interrupted`) offers Continue.
+  const loadingSession = s.loadingSession
+  useEffect(() => {
+    if (currentId == null || loadingSession || streamingRef.current) return undefined
+    const id = currentId
+    const probe = new AbortController()
+    ;(async () => {
+      let active
+      try {
+        active = await getActiveTurn(id, probe.signal)
+      } catch {
+        return // a failed probe is the old behaviour: the thread as stored
+      }
+      if (!active || probe.signal.aborted || streamingRef.current || String(currentIdRef.current) !== String(id)) return
+      if (active.status === 'interrupted') return setInterruptedId(id)
+      if (active.status !== 'running') return // failed / cancelled: whatever was kept is already in the thread
+      const knownIds = messagesRef.current.filter((m) => m.id != null).map((m) => m.id) as Id[] // filtered non-null above
+      stickToBottomRef.current = true
+      setMessages((prev) => [...prev, { role: 'assistant', content: '', model, streaming: true }])
+      setStreaming(true)
+      streamingRef.current = true
+      const ctrl = new AbortController()
+      abortRef.current = ctrl
+      const setLast: SetTarget = (patch) =>
+        setMessages((prev) => {
+          const next = [...prev]
+          const last = next[next.length - 1]! // the bubble appended above
+          next[next.length - 1] = typeof patch === 'function' ? patch(last) : { ...last, ...patch }
+          return next
+        })
+      const handler = handlerFor(setLast, { onTitle: (ev) => setSessions((prev) => prev.map((x) => (x.id === ev.sessionId ? { ...x, title: ev.title } : x))) })
+      const thrown = await driveTurn(handler, ctrl, { resume: { runId: active.runId } })
+      await finishTurn(handler, {
+        thrown,
+        sessionId: id,
+        failure: { route: 'continue', knownIds },
+        beforeReload: async () => {
+          notifyTurnDone(notify, t)
+          await loadSessions()
+        },
+      })
+    })()
+    return () => probe.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentId, loadingSession])
+
+  // A tab that comes back to the foreground re-attaches from the last seq: a backgrounded page may have lost its connection without being told.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !streamingRef.current || !runIdRef.current) return
+      if (kickRef.current.current) kickRef.current.current() // following: drop the connection and attach again at once
+      else legRef.current?.abort() // still on the POST: drop it, driveTurn follows the run from the last seq
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+
+  return { sendMessage, regenerateMessage, continueMessage, switchVariant, editUserMessage, submitQuestionAnswers, retryTurn, stop, compactCurrentConversation, interrupted: interruptedId != null && String(interruptedId) === String(currentId) }
 }
 
 export type TurnActions = ReturnType<typeof useTurnStream>
