@@ -261,46 +261,46 @@ test('there is NO admin policy on shares: the admin flag alone reads nothing of 
   assert.deepEqual(pol.map((p) => p.polname), ['aips_delete', 'aips_insert', 'aips_maint_delete', 'aips_maint_read', 'aips_read', 'aips_source_owner_read', 'aips_source_owner_revoke', 'aips_update'])
 })
 
-test('aip_admin_list_shares: an admin gets metadata columns only, for active shares, newest first, as a keyset page', { skip: SKIP }, async () => {
+test('aip_admin_list_shares_v2: an admin gets metadata columns only, for active shares, newest first, as a keyset page', { skip: SKIP }, async () => {
   await asIdentity(ADMIN, async (c) => {
-    const r = await c.query(`SELECT * FROM aip_admin_list_shares()`)
-    assert.deepEqual(Object.keys(r.rows[0]).sort(), ['artifact_kind', 'created_at', 'created_by', 'expires_at', 'id', 'kind', 'mode', 'recipients'])
+    const r = await c.query(`SELECT * FROM aip_admin_list_shares_v2(101, NULL, NULL, 'active', NULL)`)
+    assert.deepEqual(Object.keys(r.rows[0]).sort(), ['artifact_id', 'artifact_kind', 'created_at', 'created_by', 'expires_at', 'id', 'kind', 'last_viewed_at', 'mode', 'recipients', 'recipients_total', 'revoked_at', 'status', 'version_nos'])
     assert.ok(!JSON.stringify(r.rows).includes('SECRET'), 'no title, no snapshot')
     assert.deepEqual(ids(r), [fx.byPm, fx.byOwner, fx.byStranger].sort(), 'active only: the expired and the revoked are not listed')
-    assert.equal(r.rows.find((x) => String(x.id) === fx.byPm).recipients, 1)
+    assert.equal(r.rows.find((x) => String(x.id) === fx.byPm).recipients_total, 1)
     for (let i = 1; i < r.rows.length; i++) assert.ok(new Date(r.rows[i - 1].created_at) >= new Date(r.rows[i].created_at), 'newest first')
     // the cursor carries the timestamp as text at microsecond precision (a JS Date would cut it to milliseconds)
-    const first = (await c.query(`SELECT id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ts FROM aip_admin_list_shares(1)`)).rows
+    const first = (await c.query(`SELECT id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ts FROM aip_admin_list_shares_v2(1, NULL, NULL, 'active', NULL)`)).rows
     assert.equal(first.length, 1)
-    const next = (await c.query(`SELECT * FROM aip_admin_list_shares(10, $1::timestamptz, $2::bigint)`, [first[0].ts, first[0].id])).rows
+    const next = (await c.query(`SELECT * FROM aip_admin_list_shares_v2(10, $1::timestamptz, $2::bigint, 'active', NULL)`, [first[0].ts, first[0].id])).rows
     assert.ok(next.length >= 2 && !next.some((x) => String(x.id) === String(first[0].id)))
   }, { admin: true })
 })
 
-test('aip_admin_list_shares and aip_admin_revoke_share called by a NON-admin (or with no identity) return nothing and change nothing', { skip: SKIP }, async () => {
+test('aip_admin_list_shares_v2 and aip_admin_revoke_share_v2 called by a NON-admin (or with no identity) return nothing and change nothing', { skip: SKIP }, async () => {
   for (const [email, admin] of [[STRANGER, false], [OWNER, false], [PM, false], ['', true]]) {
     await asIdentity(email, async (c) => {
-      assert.equal((await c.query(`SELECT * FROM aip_admin_list_shares()`)).rows.length, 0, `${email || '(none)'} admin=${admin}`)
-      assert.equal((await c.query(`SELECT aip_admin_revoke_share($1) AS ok`, [fx.byStranger])).rows[0].ok, false)
+      assert.equal((await c.query(`SELECT * FROM aip_admin_list_shares_v2(101, NULL, NULL, 'active', NULL)`)).rows.length, 0, `${email || '(none)'} admin=${admin}`)
+      assert.equal((await c.query(`SELECT revoked AS ok FROM aip_admin_revoke_share_v2($1, 'because')`, [fx.byStranger])).rows[0].ok, false)
     }, { admin })
   }
   assert.equal((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [fx.byStranger]))[0].revoked_at, null)
 })
 
-test('aip_admin_revoke_share: an admin revokes (revoked_at only, through the guard); a second call, an unknown id and a revoked share answer false', { skip: SKIP }, async () => {
+test('aip_admin_revoke_share_v2: an admin revokes (revoked_at only, through the guard); a second call, an unknown id and a revoked share answer false', { skip: SKIP }, async () => {
   await asIdentity(ADMIN, async (c) => {
-    assert.equal((await c.query(`SELECT aip_admin_revoke_share($1) AS ok`, [fx.byStranger])).rows[0].ok, true)
-    assert.equal((await c.query(`SELECT aip_admin_revoke_share($1) AS ok`, [fx.byStranger])).rows[0].ok, false, 'idempotent: nothing left to revoke')
-    assert.equal((await c.query(`SELECT aip_admin_revoke_share($1) AS ok`, [fx.revoked])).rows[0].ok, false)
-    assert.equal((await c.query(`SELECT aip_admin_revoke_share(999999999) AS ok`)).rows[0].ok, false)
-    assert.ok(!(await c.query(`SELECT * FROM aip_admin_list_shares()`)).rows.some((x) => String(x.id) === fx.byStranger), 'gone from the list')
+    assert.equal((await c.query(`SELECT revoked AS ok FROM aip_admin_revoke_share_v2($1, 'because')`, [fx.byStranger])).rows[0].ok, true)
+    assert.equal((await c.query(`SELECT revoked AS ok FROM aip_admin_revoke_share_v2($1, 'because')`, [fx.byStranger])).rows[0].ok, false, 'idempotent: nothing left to revoke')
+    assert.equal((await c.query(`SELECT revoked AS ok FROM aip_admin_revoke_share_v2($1, 'because')`, [fx.revoked])).rows[0].ok, false)
+    assert.equal((await c.query(`SELECT revoked AS ok FROM aip_admin_revoke_share_v2(999999999, 'because')`)).rows[0].ok, false)
+    assert.ok(!(await c.query(`SELECT * FROM aip_admin_list_shares_v2(101, NULL, NULL, 'active', NULL)`)).rows.some((x) => String(x.id) === fx.byStranger), 'gone from the list')
   }, { admin: true })
   // the revoke changed that column and no other (fixture check as superuser, inside one transaction we roll back)
   await raw.query('BEGIN')
   try {
     await raw.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [ADMIN])
     const before = (await raw.query(`SELECT token, title, snapshot, expires_at, created_by FROM shares WHERE id = $1`, [fx.byOwner])).rows[0]
-    await raw.query(`SELECT aip_admin_revoke_share($1)`, [fx.byOwner])
+    await raw.query(`SELECT * FROM aip_admin_revoke_share_v2($1, 'because')`, [fx.byOwner])
     const after = (await raw.query(`SELECT token, title, snapshot, expires_at, created_by, revoked_at FROM shares WHERE id = $1`, [fx.byOwner])).rows[0]
     assert.ok(after.revoked_at)
     assert.deepEqual({ ...after, revoked_at: undefined }, { ...before, revoked_at: undefined })
@@ -313,7 +313,7 @@ test('the two admin functions are SECURITY DEFINER with a pinned search_path, ow
   const r = await q(
     `SELECT p.proname, p.prosecdef, p.proconfig::text AS cfg, pg_get_userbyid(p.proowner) = pg_get_userbyid(c.relowner) AS owner_ok
        FROM pg_proc p, pg_class c WHERE p.pronamespace = 'ai_prism'::regnamespace AND c.oid = 'ai_prism.shares'::regclass
-        AND p.proname IN ('aip_admin_list_shares', 'aip_admin_revoke_share') ORDER BY 1`
+        AND p.proname IN ('aip_admin_list_shares_v2', 'aip_admin_revoke_share_v2') ORDER BY 1`
   )
   assert.equal(r.length, 2)
   for (const f of r) {

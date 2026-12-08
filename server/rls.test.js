@@ -506,11 +506,13 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // studio_agent_runs 1 (the runner's) = 11.
     // 0044 (agents-t1): agent_share_requests 4 (owner select / insert / withdraw, admin select), user_notifications 3 (recipient select / update /
     // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the studio_agents / _versions select policies are replaced in place).
-    // 0045 (agents-t2): agent_catalog 4 (read, admin insert / update / delete), user_agent_state 1, agent_contexts 1, user_oauth_tokens 1 = 7 (the last term).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7, 'exactly 220 policies')
+    // 0045 (agents-t2): agent_catalog 4 (read, admin insert / update / delete), user_agent_state 1, agent_contexts 1, user_oauth_tokens 1 = 7.
+    // 0047 (obs-o2): aipo_definer_read on chat_sessions, chat_messages, chat_tool_calls, artifact_versions and share_versions = 5 (the last term; the definer-only
+    // admin read of 0046 on admin_audit and usage_ledger was a swap, not an addition).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7 + 5, 'exactly 225 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      220,
+      225,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
@@ -1095,4 +1097,58 @@ test('0046 the admin flag alone, outside a definer function, reads no admin_audi
   assert.deepEqual(await fn(OWNER, true, LIST, [50, null, null, null]), [], 'an app-owned audit lists nothing')
   assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_audit_count($1)`, ['admins.add']), [{ total: 0, last24h: 0, last7d: 0 }], 'an app-owned audit counts zero')
   assert.equal((await raw(OWNER, true)).audit, 0, 'and the raw read is still closed to the flag')
+})
+
+// O2 (0047_observability, ADR-obs-1): the admin metadata reads of the Observability Center sit behind ONE definer-only policy, and only the
+// aip_admin_* functions use the admin flag on those tables.
+// the triggers and guards that name a definer-read table (none of them reads the admin flag: asserted below)
+const NAMING_ALLOWLIST = ['aip_my_shared_version_ids', 'aipa_agent_share_audit', 'aipa_artifact_deleted', 'aipe_session_guard', 'aipj_session_guard', 'aips_live_share_chat_lock', 'aipv_head_after', 'aipv_head_before', 'aipv_head_delete']
+test('0047 every aipo_definer_read requires current_user <> session_user and the admin flag; only aip_admin_* functions pair the admin flag with those tables; every reader fails soft', { skip: SKIP }, async () => {
+  const { sp, db, owner } = await deployment()
+  await as(db, sp, async (c) => {
+    const pol = (await c.query(`SELECT k.relname, pg_get_expr(p.polqual, p.polrelid) AS q, p.polcmd FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
+                                  WHERE k.relnamespace = 'ai_prism'::regnamespace AND p.polname = 'aipo_definer_read' ORDER BY 1`)).rows
+    const TABLES = ['admin_audit', 'artifact_versions', 'chat_messages', 'chat_sessions', 'chat_tool_calls', 'share_versions', 'usage_ledger']
+    assert.deepEqual(pol.map((x) => x.relname), TABLES, 'exactly these seven tables carry it')
+    for (const p of pol) {
+      assert.equal(p.polcmd, 'r', `${p.relname}: SELECT only`)
+      assert.match(p.q, /current_user.*session_user/i, `${p.relname}: only inside a definer function`)
+      assert.match(p.q, /app\.is_admin/, `${p.relname}: and only with the admin flag`)
+    }
+    // design-observability §6: EVERY function body that names a protected table is accounted for. The aip_admin_* functions are the admin reads;
+    // the others are the table's own triggers and guards, listed here so a new function that names one must be added on purpose (and reviewed).
+    const fns = (await c.query(`SELECT p.proname, p.prosrc FROM pg_proc p WHERE p.pronamespace = 'ai_prism'::regnamespace`)).rows
+    const naming = fns.filter((f) => TABLES.some((t) => new RegExp(`\\b${t}\\b`).test(f.prosrc)))
+    const strangers = [...new Set(naming.filter((f) => !f.proname.startsWith('aip_admin_')).map((f) => f.proname))].sort()
+    assert.deepEqual(strangers, NAMING_ALLOWLIST, 'no unreviewed function names a definer-read table')
+    assert.ok(naming.some((f) => f.proname === 'aip_admin_activity_days') && naming.some((f) => f.proname === 'aip_admin_list_shares_v2'), 'the center functions are among them')
+    // and none of those outside the admin family reads the admin flag
+    assert.deepEqual(naming.filter((f) => !f.proname.startsWith('aip_admin_') && f.prosrc.includes('app.is_admin')).map((f) => f.proname), [], 'only aip_admin_* pair the admin flag with those tables')
+  })
+
+  // QA O1 r1 carried over: every reader returns no rows, not an error, when the function owner can no longer read its table (an ownership
+  // transfer after the migration). Data first, so an empty answer is not vacuous.
+  await as(db, SUPERUSER, async (c) => {
+    const sid = (await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [A])).rows[0].id
+    await c.query(`INSERT INTO usage_ledger (user_email, session_id, kind, model, cost_usd) VALUES ($1, $2, 'chat', 'm', 0.5)`, [A, sid])
+    await c.query(`INSERT INTO chat_decks (session_id, user_email, title, slides) VALUES ($1, $2, 't', '[]')`, [sid, A])
+    await c.query(`INSERT INTO shares (token, mode, kind, session_id, title, created_by, expires_at) VALUES ('rls0047tokenxxxxxxxxxx', 'live', 'chat', $1, 't', $2, NULL)`, [sid, A])
+  })
+  const read = (sql, params) => asApp(db, sp, 'rls-admin@test.invalid', async (c) => (await c.query(sql, params)).rows, { admin: true })
+  const today = new Date().toISOString().slice(0, 10)
+  const READERS = [
+    ['usage_ledger', `SELECT * FROM aip_admin_activity_breakdown($1::date, $1::date, 'kind', NULL)`],
+    ['usage_ledger', `SELECT * FROM aip_admin_activity_days($1::date, $1::date, NULL)`],
+    ['chat_tool_calls', `SELECT * FROM aip_admin_activity_breakdown($1::date, $1::date, 'tool', NULL)`],
+    ['artifact_versions', `SELECT * FROM aip_admin_activity_breakdown($1::date, $1::date, 'artifact_kind', NULL)`],
+    ['shares', `SELECT * FROM aip_admin_list_shares_v2(10, NULL, NULL, 'all', NULL) WHERE $1::date IS NOT NULL`],
+    ['artifact_versions', `SELECT aip_admin_first_artifact_version() AS first WHERE $1::date IS NOT NULL`, [{ first: null }]],
+  ]
+  assert.ok((await read(READERS[0][1], [today])).length > 0 && (await read(READERS[1][1], [today])).length > 0 && (await read(READERS[4][1], [today])).length > 0, 'the readers see the fixture first')
+  assert.ok((await read(READERS[5][1], [today]))[0]?.first, 'the first-version reader sees its fixture')
+  for (const [table, sql, empty = []] of READERS) {
+    await as(db, SUPERUSER, (c) => c.query(`ALTER TABLE ${table} OWNER TO ${sp}`))
+    assert.deepEqual(await read(sql, [today]), empty, `${table} owned by the app role: ${sql.slice(0, 48)}… fails soft`)
+    await as(db, SUPERUSER, (c) => c.query(`ALTER TABLE ${table} OWNER TO ${owner}`))
+  }
 })

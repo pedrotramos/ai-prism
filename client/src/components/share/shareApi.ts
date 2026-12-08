@@ -89,7 +89,8 @@ export interface AdminShareRow {
   createdBy: string
   createdAt: string
   expiresAt: string | null
-  recipients: number
+  /** the count of recipients (the center's list also carries `recipients`, the people; O4 replaces this card) */
+  recipientsCount: number
 }
 
 export const shareApi = {

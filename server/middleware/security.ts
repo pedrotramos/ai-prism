@@ -207,6 +207,7 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
   route('PUT', '/api/admin/settings', 'default'),
+  route('POST', '/api/admin/shares/:id/revoke', 'default'),
   route('POST', '/api/admin/web-search/verify', 'default'),
   route('PUT', '/api/admin/web-search/engine', 'default'),
   // models, sessions, messages
