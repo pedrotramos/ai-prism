@@ -9,6 +9,7 @@ export default {
   'settings.tab.skills': 'Skills',
   'settings.tab.templates': 'Design system',
   'settings.tab.mcp': 'MCP connections',
+  'settings.tab.branding': 'Branding & UI',
   'settings.tab.models': 'Models (LLM)',
   'settings.tab.tools': 'Tools',
   'settings.tab.mcpCatalog': 'MCP catalog',

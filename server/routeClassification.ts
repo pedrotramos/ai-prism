@@ -124,6 +124,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/skills(\/|$)/,
   /^GET \/api\/(models|image-models|tool-policy|usage\/summary|costs|costs\/meta|health|me|keepalive)$/, // usage/summary sums the caller's own ledger rows
   /^PUT \/api\/image-models\/selected$/,
+  /^GET \/api\/branding(\/fonts\.css|\/fonts\/s\/:family\/:version\/:file)?$/, // the org's white-label look and its proxied brand fonts (global, no identity)
   /^GET \/api\/geo\/:file$/, // public reference geometry (Natural Earth, IBGE): no chat, no artifact, no identity (charts C3)
   /^(GET|PUT) \/api\/preferences$/, // the caller's own display preferences
   /^GET \/api\/oauth-connection$/, // the caller's own view of the optional OAuth connection (org state and her own grant)

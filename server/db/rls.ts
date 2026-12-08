@@ -80,7 +80,17 @@ export const RLS_0007_TABLES = Object.freeze([...RLS_SETTINGS_TABLES, ...RLS_AUD
 export const RLS_PROJECT_TABLES = Object.freeze(['projects', 'project_members', 'project_files'])
 export const RLS_0005_TABLES = RLS_PROJECT_TABLES
 // RLS on (ENABLE) but not FORCE: see 'project' above
-export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members', 'shares', 'share_recipients', 'oauth_connection_health'])
+export const RLS_NOT_FORCED_TABLES = Object.freeze([
+  'project_members',
+  'shares',
+  'share_recipients',
+  'oauth_connection_health',
+  'studio_agents',
+  'studio_agent_versions',
+  'studio_agent_members',
+  'agent_share_requests',
+  'user_notifications',
+])
 // created with their policies by 0006_user_memories (direct family: own rows only)
 export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_state'])
 
@@ -116,6 +126,18 @@ export const RLS_0039_TABLES = Object.freeze(['turn_runs', 'turn_events'])
 // SELECT policy, no write policy), see RLS_NOT_FORCED_TABLES.
 export const RLS_0042_TABLES = Object.freeze(['oauth_connection_health'])
 
+// created with their policies by 0043_studio_agents (v2-scope agents-t1): Studio agents, their immutable versions, members and runs. The first three
+// are read by the SECURITY DEFINER rank functions as their owner (see RLS_NOT_FORCED_TABLES); the runner's runs are FORCE.
+export const RLS_0043_TABLES = Object.freeze(['studio_agents', 'studio_agent_versions', 'studio_agent_members', 'studio_agent_runs'])
+
+// created with their policies by 0044_agent_sharing (v2-scope agents-t1): the admin-curated share requests and the notification inbox
+// (both written by definer functions as their owner, so not FORCE).
+export const RLS_0044_TABLES = Object.freeze(['agent_share_requests', 'user_notifications'])
+
+// created with their policies by 0045_agent_catalog (v2-scope agents-t2): the admin-curated agent catalog (everyone reads, an admin writes), each user's
+// per-agent state, the A2A context ids of a chat session and the encrypted per-user OAuth tokens. All ENABLE + FORCE (no definer reads them).
+export const RLS_0045_TABLES = Object.freeze(['agent_catalog', 'user_agent_state', 'agent_contexts', 'user_oauth_tokens'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -132,4 +154,7 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0034_TABLES,
   ...RLS_0039_TABLES,
   ...RLS_0042_TABLES,
+  ...RLS_0043_TABLES,
+  ...RLS_0044_TABLES,
+  ...RLS_0045_TABLES,
 ])

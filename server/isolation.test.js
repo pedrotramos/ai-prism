@@ -179,6 +179,11 @@ async function cleanup() {
   await raw.query(`DELETE FROM user_template_selection WHERE user_email = ANY($1)`, [[A, B]])
   await raw.query(`DELETE FROM deck_templates WHERE user_email = ANY($1)`, [[A, B]])
   await raw.query(`DELETE FROM user_image_model_selection WHERE user_email = ANY($1)`, [[A, B]])
+  await raw.query(`DELETE FROM studio_agent_runs WHERE runner_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM studio_agents WHERE owner_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_notifications WHERE recipient_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_agent_state WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_oauth_tokens WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM app_admins WHERE principal = ANY($1)`, [[ADMIN_ROW, B]])
   await raw.query(`DELETE FROM app_tool_policy WHERE tool_key = $1`, [TOOL_KEY])
   await raw.query(`DELETE FROM app_mcp_catalog WHERE service_name = $1`, [MCP_SVC])
@@ -622,4 +627,97 @@ test('conexão OAuth opcional (D60): o estado de saúde é da organização e n�
     await app.end().catch(() => {})
   }
   assert.equal((await q(`SELECT last_error_code FROM oauth_connection_health WHERE id = 1`))[0].last_error_code, 'timeout')
+})
+
+test("agents: B never reaches A's private agent, versions, members, runs, requests, notifications or tokens", { skip }, async () => {
+  const sa = await import('./db/studioAgents.ts')
+  const sh = await import('./db/agentSharing.ts')
+  const { withTx } = await import('./db/pool.ts')
+  // A builds a private agent, publishes it, runs it, asks to share it, and a decision notifies her
+  const ag = await withTx(A, 'token-a', async (c) => {
+    const a = await sa.createStudioAgent(c, A, { name: `Agente da Ana ${stamp}`, description: 'privado' })
+    await sa.saveDraft(c, a.id, { nodes: [{ id: 'n1' }], edges: [] }, a.revision)
+    await sa.setMember(c, a.id, { kind: 'user', principal: `iso-c-${stamp}@test.invalid`, role: 'user' }, A)
+    const v = await sa.publishVersion(c, a.id, A)
+    await sa.startRun(c, { agentId: a.id, version: v.version, runnerEmail: A, trigger: 'manual' })
+    await sh.requestShare(c, { agentId: a.id, version: v.version, scope: 'workspace', requestedBy: A, requestedByHash: 'h-a' })
+    return { id: a.id, hash: v.graphHash }
+  })
+  // the owner reads her own: otherwise the negative checks prove nothing
+  assert.ok(await withTx(A, 'token-a', (c) => sa.getStudioAgent(c, ag.id)))
+  assert.equal((await withTx(A, 'token-a', (c) => sa.listVersions(c, ag.id))).length, 1)
+  assert.equal((await withTx(A, 'token-a', (c) => sh.listShareRequests(c))).length, 1)
+  // B through the real functions
+  assert.equal(await withTx(B, 'token-b', (c) => sa.getStudioAgent(c, ag.id)), null)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => sa.listStudioAgents(c)), [])
+  assert.deepEqual(await withTx(B, 'token-b', (c) => sa.listVersions(c, ag.id)), [])
+  assert.deepEqual(await withTx(B, 'token-b', (c) => sh.listShareRequests(c)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => sh.withdrawShare(c, 1)), false)
+  assert.equal(await withTx(B, 'token-b', (c) => sa.saveDraft(c, ag.id, { nodes: [], edges: [] }, 2)), null)
+  assert.equal(await withTx(B, 'token-b', (c) => sa.removeMember(c, ag.id, 'user', `iso-c-${stamp}@test.invalid`)), 0)
+  await assert.rejects(withTx(B, 'token-b', (c) => sa.publishVersion(c, ag.id, B)))
+  // raw SQL as the app role, as B, with and without the admin flag: 0 rows of A's anywhere, no write
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      // the admin's curation read is the one exception: the version under a pending request
+      assert.equal((await app.query(`SELECT 1 FROM studio_agent_versions`)).rowCount, flag === 'on' ? 1 : 0, `studio_agent_versions: B (admin ${flag})`)
+      for (const t of ['studio_agent_members', 'studio_agent_runs', 'user_notifications']) {
+        assert.equal((await app.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
+      }
+      const seen = (await app.query(`SELECT id FROM studio_agents WHERE id = $1`, [ag.id])).rowCount
+      const req = (await app.query(`SELECT id FROM agent_share_requests WHERE agent_id = $1`, [ag.id])).rowCount
+      // an admin may read the agent under review and its request: that is the curation read, and only while the request is pending
+      assert.equal(seen, flag === 'on' ? 1 : 0, `studio_agents: B (admin ${flag})`)
+      assert.equal(req, flag === 'on' ? 1 : 0, `agent_share_requests: B (admin ${flag})`)
+      assert.equal((await app.query(`UPDATE studio_agents SET name = 'invadido' WHERE id = $1`, [ag.id])).rowCount, 0)
+      assert.equal((await app.query(`DELETE FROM studio_agents WHERE id = $1`, [ag.id])).rowCount, 0)
+      assert.equal((await app.query(`UPDATE agent_share_requests SET status = 'approved' WHERE agent_id = $1`, [ag.id]).catch(() => ({ rowCount: 0 }))).rowCount, 0)
+      await app.query('ROLLBACK')
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  assert.equal((await q(`SELECT name FROM studio_agents WHERE id = $1`, [ag.id]))[0].name, `Agente da Ana ${stamp}`)
+
+  // agents-t2 (0045): A's per-agent state, A2A context ids of her chat and OAuth token (ciphertext only); B reaches none of them
+  const cat = await import('./db/agentCatalog.ts')
+  const key = Buffer.alloc(32, 5)
+  const secret = ['at', 'iso', stamp, 'zq'].join('_')
+  await withTx(A, 'token-a', async (c) => {
+    await cat.setAgentState(c, A, 'unity:iso-svc', { status: 'no_access', reasonCode: 'http_403' })
+    await cat.saveAgentContext(c, A, fx.sA, 'a2a:iso', { contextId: 'ctx-iso', taskId: null })
+    await cat.saveOAuthToken(c, A, 'iso-idp', { accessToken: secret, subject: 'sub-a' }, key)
+  })
+  assert.equal((await withTx(A, 'token-a', (c) => cat.listAgentStates(c, A))).length, 1, 'the owner reads her own state')
+  assert.ok(await withTx(A, 'token-a', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')))
+  assert.equal((await withTx(A, 'token-a', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)))?.accessToken, secret)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listAgentStates(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')), null)
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)), null)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listOAuthConnections(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.deleteOAuthToken(c, A, 'iso-idp')), false)
+  const app2 = new pg.Client(connectionOptions(APP_ROLE))
+  await app2.connect()
+  try {
+    await app2.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app2.query('BEGIN')
+      await app2.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      for (const t of ['user_agent_state', 'agent_contexts', 'user_oauth_tokens']) {
+        assert.equal((await app2.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
+        assert.equal((await app2.query(`DELETE FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) deletes nothing`)
+      }
+      assert.equal((await app2.query(`UPDATE user_oauth_tokens SET expires_at = now()`)).rowCount, 0)
+      await app2.query('ROLLBACK')
+    }
+  } finally {
+    await app2.end().catch(() => {})
+  }
+  // at rest it is ciphertext: the raw bytes hold no plaintext
+  assert.equal((await q(`SELECT position(convert_to($1, 'UTF8') IN enc_access) AS p FROM user_oauth_tokens WHERE user_email = $2`, [secret, A]))[0].p, 0)
 })

@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # megabrain/ui-revamp is the 2.0.0 integration branch: its PRs are gated by this
+    # workflow too (docs/operations.md "Fast iteration loop").
+    branches: [main, megabrain/ui-revamp]
     # labeled/unlabeled: adding the "release" (dist check) or "skip-changelog"
     # label re-runs the checks that depend on it
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -69,35 +71,6 @@ jobs:
         # anywhere. Hash based, so the shallow checkout is enough. No pipe and no
         # `|| true`: the checker's exit code is the step's exit code.
         run: node scripts/check-docs-i18n.mjs --ci
-
-      - name: Postgres roles fixture (W2-1, row-level security)
-        # The service user above is a SUPERUSER, which skips row-level security: a
-        # suite running db.js as it would prove nothing about the policies.
-        # scripts/ci/pg-roles.sql creates ai_prism_app (LOGIN, no SUPERUSER, no
-        # BYPASSRLS, owns nothing), the shape of the app's service principal on
-        # Lakebase; server/isolation.test.js runs db.js as that role. Idempotent.
-        # The password is the service's throwaway one (see services.postgres).
-        env:
-          PGPASSWORD: ai_prism
-        run: |
-          psql -h 127.0.0.1 -p 55432 -U ai_prism -d ai_prism -v ON_ERROR_STOP=1 -f scripts/ci/pg-roles.sql
-          psql -h 127.0.0.1 -p 55432 -U ai_prism -d ai_prism -v ON_ERROR_STOP=1 -tAc \
-            "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'ai_prism_app'"
-
-      - name: Unit tests (G-unit, G-iso)
-        # tests/run.mjs discovers every *.test.js / *.test.mjs / *.test.ts / *.test.mts
-        # under server, shared, scripts, tests and client/src and passes them to
-        # node --test as an explicit list (an empty list would make node fall back to
-        # its default glob and run scripts/load-test.mjs). .test.ts runs natively
-        # (Node >= 22.18 strips the types); tests/runner.test.mjs fails the job if a
-        # tracked *.test.* file is not in that list, so none can silently never run.
-        # --fail-on-skip: the suites that need Postgres
-        # (isolation, rls, routes) must run here, against the service above.
-        # --expect: the two-user isolation suite (as the non-owner app role, under
-        # FORCE ROW LEVEL SECURITY) must pass all 25 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 20.
-        env:
-          PGPORT: '55432' # the service container's published port; tests never default it
-        run: node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=25 --expect server/rls.test.js=20 --expect server/db/oauthConnection.rls.test.ts=2 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3 --expect server/isolation.charts.test.js=4
 
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
@@ -221,6 +194,73 @@ jobs:
           npm audit --omit=dev --audit-level=high || true
           npm audit --audit-level=high || true
 
+  unit:
+    name: Unit tests (G-unit, G-iso) ${{ matrix.shard }}/4
+    # The node suite is split into 4 shards (tests/run.mjs --shard i/4: a deterministic
+    # partition by file size, every file in exactly one shard). Each shard has its own
+    # Postgres service, so the DB suites never share a database. --expect is passed
+    # whole to every shard; run.mjs enforces each count in the shard that runs the file.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ai_prism
+          POSTGRES_PASSWORD: ai_prism
+          POSTGRES_DB: ai_prism
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U ai_prism"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev --ignore-scripts
+
+      - name: Postgres roles fixture (W2-1, row-level security)
+        # The service user above is a SUPERUSER, which skips row-level security: a
+        # suite running db.js as it would prove nothing about the policies.
+        # scripts/ci/pg-roles.sql creates ai_prism_app (LOGIN, no SUPERUSER, no
+        # BYPASSRLS, owns nothing), the shape of the app's service principal on
+        # Lakebase; server/isolation.test.js runs db.js as that role. Idempotent.
+        # The password is the service's throwaway one (see services.postgres).
+        env:
+          PGPASSWORD: ai_prism
+        run: |
+          psql -h 127.0.0.1 -p 55432 -U ai_prism -d ai_prism -v ON_ERROR_STOP=1 -f scripts/ci/pg-roles.sql
+          psql -h 127.0.0.1 -p 55432 -U ai_prism -d ai_prism -v ON_ERROR_STOP=1 -tAc \
+            "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'ai_prism_app'"
+
+      - name: Unit tests (G-unit, G-iso)
+        # tests/run.mjs discovers every *.test.js / *.test.mjs / *.test.ts / *.test.mts
+        # under server, shared, scripts, tests and client/src and passes them to
+        # node --test as an explicit list (an empty list would make node fall back to
+        # its default glob and run scripts/load-test.mjs). .test.ts runs natively
+        # (Node >= 22.18 strips the types); tests/runner.test.mjs fails the job if a
+        # tracked *.test.* file is not in that list, so none can silently never run.
+        # --fail-on-skip: the suites that need Postgres
+        # (isolation, rls, routes) must run here, against the service above.
+        # --expect: the two-user isolation suite (as the non-owner app role, under
+        # FORCE ROW LEVEL SECURITY) must pass all 26 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 21.
+        env:
+          PGPORT: '55432' # the service container's published port; tests never default it
+        run: node tests/run.mjs --shard ${{ matrix.shard }}/4 --fail-on-skip --expect server/isolation.test.js=26 --expect server/rls.test.js=21 --expect server/studioAgents.rls.test.ts=7 --expect server/agentSharing.rls.test.ts=7 --expect server/agentCatalog.rls.test.ts=6 --expect server/db/oauthConnection.rls.test.ts=2 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3 --expect server/isolation.charts.test.js=4
+
   typecheck:
     name: Typecheck (tsc --noEmit)
     # tsc --noEmit with `strict` over every .ts under server, shared, client/src and
@@ -291,7 +331,7 @@ jobs:
         run: databricks bundle plan -t "$BUNDLE_TARGET"
 
   e2e:
-    name: E2E + accessibility (G-e2e)
+    name: E2E + accessibility (G-e2e) ${{ matrix.shard }}/4
     # The built client against recorded /api fixtures (client/e2e): user flows,
     # axe on 4 screens x 2 themes x 2 widths, Lighthouse accessibility, touch
     # targets and one-off styles. Fails when any count rises above
@@ -299,10 +339,23 @@ jobs:
     # any serious/critical axe node; it is meant to be turned on once the UX
     # waves have cleared the baseline.
     runs-on: ubuntu-latest
-    # The suite is one job on purpose: the baseline counts are aggregated across
-    # the whole run. It took 23-24 min at ~777 tests and every wave adds specs, so
-    # keep headroom instead of letting a timeout cancel a green run.
-    timeout-minutes: 45
+    # Sharded 4 ways (playwright --shard=i/4, whole files). The baseline counts are
+    # aggregated inside a11y.spec.mjs, a serial describe that Playwright never splits,
+    # so the regression bar is still computed in one shard, from the whole spec.
+    # Each shard builds the client itself (~1 min) instead of sharing an artifact:
+    # an upload + download per shard costs about as much and adds a job dependency.
+    timeout-minutes: 25
+    # The official Playwright image, pinned to the @playwright/test version in
+    # package.json (keep them equal): it ships Chromium and every system library, so
+    # there is no browser download and no apt step. `playwright install-deps` on a
+    # browser-cache hit took 713 s on a runner (PR #287), the whole variance of the job.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --ipc=host
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       E2E_STRICT: ${{ vars.E2E_STRICT || '0' }}
     steps:
@@ -317,14 +370,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --include=dev --ignore-scripts
 
-      - name: Install Chromium for Playwright
-        run: npx playwright install --with-deps chromium
-
       - name: Build the client
         run: npm run build:client
 
       - name: Playwright (flows + a11y regression bar)
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
 
       - name: Upload report
         if: always()
@@ -333,7 +383,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-report
+          name: e2e-report-${{ matrix.shard }}
           path: client/e2e/.output/
           include-hidden-files: true # .output/ is a dot folder; v4 skips those by default
           retention-days: 14
@@ -360,3 +410,26 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/changelog-fragments.mjs check --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  # The single required check: branch protection requires "CI gate" only, so the
+  # matrix can be re-sharded without touching the repository settings. bundle-validate
+  # and changelog may be skipped (no credentials / skip-changelog label); every other
+  # job must have succeeded.
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [build-and-qa, unit, typecheck, e2e, changelog, bundle-validate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every required job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad="$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')"
+          # skipped is only acceptable for the two optional jobs
+          req="$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "skipped") | .key' | grep -Ev '^(changelog|bundle-validate)$' || true)"
+          if [ -n "$bad" ] || [ -n "$req" ]; then
+            echo "::error::not green: $bad $req"
+            exit 1
+          fi
