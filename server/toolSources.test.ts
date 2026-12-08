@@ -5,7 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  genieSourceSeeds,
+  genieAssetSeeds,
+  genieOneSeeds,
   vectorSourceSeeds,
   ucFunctionSourceSeeds,
   mcpSourceSeeds,
@@ -17,49 +18,118 @@ import {
 import { webSearchSourceSeeds } from './webSearch/index.ts'
 import { queryVectorIndexRows } from './vectorSearch.ts'
 import { stripBlockPlaceholders } from './blocks.ts'
-import { registerToolSources, createSourceRegistry } from './citations.ts'
+import { registerToolSources, createSourceRegistry, type SourceSeed } from './citations.ts'
+import type { GenieAssetRefs } from './genieProvenance.ts'
+import type { verifyAssets } from './assetVerify.ts'
 
 const HOST = { DATABRICKS_HOST: 'adb-123.4.azuredatabricks.net' }
 const sqlText = (sql: string) => `A margem caiu.\n\nSQL executado pelo Genie:\n\`\`\`sql\n${sql}\n\`\`\`\n\nResultado:\n| a |\n|---|\n| 1 |`
 
-test('Genie: one uc-table source per table read, CTEs, comments and literals excluded, explorerUrl from the configured host', () => {
-  const seeds = genieSourceSeeds({
-    title: 'Vendas Varejo',
-    resultText: sqlText(
-      "WITH x AS (SELECT * FROM varejo_prd.vendas.fato_margem_regional) -- FROM nope.fake.comment\nSELECT 'FROM y.z.literal' AS s, * FROM x JOIN `logistica_prd`.`frete`.`custo_pedido_mensal` c ON 1=1"
-    ),
-    rowCount: 12,
+const ROOM = '0123456789abcdef0123456789abcdef'
+const OLD = 'fedcba9876543210fedcba9876543210'
+const refs = (o: Partial<GenieAssetRefs> = {}): GenieAssetRefs => ({ agents: [], tables: [], threads: [], snippets: 0, deepLink: null, unclassified: 0, ...o })
+const ver = (o: Partial<Awaited<ReturnType<typeof verifyAssets>>> = {}) => ({ tables: [], agents: [], failed: 0, ms: 1, ...o })
+const vt = (fullName: string, kind: 'uc-table' | 'uc-view' | 'uc-metric-view' = 'uc-table', visible = true) => ({ fullName, kind, visible })
+const kinds = (seeds: SourceSeed[]) => seeds.map((s) => s.kind)
+
+test('Genie One routed to an agent: agent first (linked when visible), then the typed assets (metric view, view, table), knowledge, thread, Genie One itself', () => {
+  const seeds = genieAssetSeeds({
+    refs: refs({
+      agents: [{ spaceId: ROOM, linkText: 'Fraude (texto do link)' }],
+      tables: ['c.s.tab', 'c.s.vw', 'c.s.mv'],
+      threads: [{ threadId: OLD, linkText: 'conversa anterior' }],
+      snippets: 3,
+      deepLink: 'https://adb-123.4.azuredatabricks.net/one/chat/threads/' + 'a'.repeat(32),
+    }),
+    verified: ver({ agents: [{ spaceId: ROOM, title: 'Assistente de Fraude', visible: true }], tables: [vt('c.s.tab'), vt('c.s.vw', 'uc-view'), vt('c.s.mv', 'uc-metric-view')] }),
+    via: 'Genie One',
+    self: { kind: 'genie', title: 'Genie One', url: 'https://adb-123.4.azuredatabricks.net/one/chat/threads/' + 'a'.repeat(32) },
+    rows: 7,
+    env: { ...HOST, DATABRICKS_WORKSPACE_ID: '555' },
+  })
+  assert.deepEqual(kinds(seeds), ['genie-agent', 'uc-metric-view', 'uc-view', 'uc-table', 'knowledge', 'genie-thread', 'genie'])
+  assert.equal(seeds[0]!.title, 'Assistente de Fraude')
+  assert.equal(seeds[0]!.explorerUrl, `https://adb-123.4.azuredatabricks.net/genie/rooms/${ROOM}?o=555`)
+  assert.ok(seeds.slice(1, 4).every((s) => s.via === 'Genie Agent Assistente de Fraude'), 'one routed agent names the via')
+  assert.equal(seeds[1]!.explorerUrl, 'https://adb-123.4.azuredatabricks.net/explore/data/c/s/mv')
+  assert.equal(seeds[1]!.rows, 7)
+  assert.equal(seeds[2]!.rows, undefined, 'rows only on the first asset')
+  assert.deepEqual([seeds[4]!.title, seeds[4]!.count], ['Assistente de Fraude', 3])
+  assert.equal(seeds[5]!.url, `https://adb-123.4.azuredatabricks.net/one/chat/threads/${OLD}`)
+  assert.equal(seeds[6]!.url?.endsWith('a'.repeat(32)), true)
+})
+
+test('links only for assets the user token confirmed: an unseen asset keeps its name, type uc-table and no link', () => {
+  const seeds = genieAssetSeeds({
+    refs: refs({ agents: [{ spaceId: ROOM, linkText: 'Fraude' }], tables: ['c.s.hidden', 'c.s.failed'] }),
+    verified: ver({ agents: [{ spaceId: ROOM, title: 'Fraude', visible: false }], tables: [vt('c.s.hidden', 'uc-table', false)] }),
+    via: 'Genie One',
     env: HOST,
   })
-  assert.deepEqual(seeds.map((s) => s.fullName), ['varejo_prd.vendas.fato_margem_regional', 'logistica_prd.frete.custo_pedido_mensal'])
-  assert.ok(seeds.every((s) => s.kind === 'uc-table' && s.via === 'Genie Agent Vendas Varejo' && s.rows === 12))
-  assert.equal(seeds[0]!.title, 'fato_margem_regional')
-  assert.equal(seeds[0]!.explorerUrl, 'https://adb-123.4.azuredatabricks.net/explore/data/varejo_prd/vendas/fato_margem_regional')
+  const [agent, hidden, failed] = seeds
+  assert.equal(agent!.explorerUrl, undefined)
+  assert.equal(agent!.title, 'Fraude', 'the link text is the fallback title')
+  assert.deepEqual([hidden!.kind, hidden!.explorerUrl, hidden!.fullName], ['uc-table', undefined, 'c.s.hidden'])
+  assert.deepEqual([failed!.kind, failed!.explorerUrl], ['uc-table', undefined])
+  assert.equal(hidden!.via, 'Genie Agent Fraude')
 })
 
-test('Genie: a two-part name is kept as written and gets no explorerUrl; no host means no explorerUrl', () => {
-  const [two] = genieSourceSeeds({ title: 'V', resultText: sqlText('SELECT * FROM vendas.fato'), rowCount: 1, env: HOST })
-  assert.equal(two!.fullName, 'vendas.fato')
-  assert.equal(two!.explorerUrl, undefined)
-  const [noHost] = genieSourceSeeds({ title: 'V', resultText: sqlText('SELECT * FROM a.b.c'), rowCount: 1, env: {} })
-  assert.equal(noHost!.explorerUrl, undefined)
+test('several routed agents or none: assets are attributed to Genie One', () => {
+  const two = genieAssetSeeds({ refs: refs({ agents: [{ spaceId: ROOM, linkText: 'A' }, { spaceId: OLD, linkText: 'B' }], tables: ['c.s.t'] }), verified: ver(), via: 'Genie One', env: HOST })
+  assert.equal(two.find((s) => s.kind === 'uc-table')!.via, 'Genie One')
+  const none = genieAssetSeeds({ refs: refs({ tables: ['c.s.t'] }), verified: ver({ tables: [vt('c.s.t')] }), via: 'Genie One', env: HOST })
+  assert.equal(none[0]!.via, 'Genie One')
 })
 
-test('Genie: SQL that does not parse (or no SQL) gives ONE genie source titled with the space, never a guessed table', () => {
-  for (const resultText of ['sem sql aqui', sqlText('SELECT 1'), sqlText('')]) {
-    const seeds = genieSourceSeeds({ title: 'Vendas Varejo', resultText, rowCount: 0, env: HOST })
-    assert.equal(seeds.length, 1)
-    assert.equal(seeds[0]!.kind, 'genie')
-    assert.equal(seeds[0]!.title, 'Vendas Varejo')
-  }
+test('the 10-per-call cap drops threads and the self entry before an asset', () => {
+  const tables = Array.from({ length: 8 }, (_, i) => `c.s.t${i}`)
+  const seeds = genieAssetSeeds({
+    refs: refs({ agents: [{ spaceId: ROOM, linkText: 'A' }], tables, threads: [{ threadId: OLD, linkText: 't' }], snippets: 2 }),
+    verified: ver({ tables: tables.map((t) => vt(t)) }),
+    via: 'Genie One',
+    self: { kind: 'genie', title: 'Genie One', url: 'https://adb-123.4.azuredatabricks.net/one/chat/threads/' + 'a'.repeat(32) },
+    env: HOST,
+  })
+  const reg = createSourceRegistry([])
+  const added = registerToolSources(reg, 'c1', seeds)
+  assert.equal(added.length, 10)
+  assert.equal(added.filter((s) => s.kind === 'uc-table').length, 8)
+  assert.ok(added.some((s) => s.kind === 'knowledge'))
+  assert.ok(!added.some((s) => s.kind === 'genie'), 'self is last, so the cap cuts it')
 })
 
-test('Genie One: a sql fence yields uc-table sources, otherwise one genie source "Genie One"', () => {
-  const withSql = genieSourceSeeds({ title: 'Genie One', one: true, resultText: sqlText('SELECT * FROM c.s.t'), rowCount: 3, env: HOST })
-  assert.equal(withSql[0]!.kind, 'uc-table')
-  assert.equal(withSql[0]!.via, 'Genie One')
-  const without = genieSourceSeeds({ title: 'Genie One', one: true, resultText: '| a |\n|---|\n| 1 |', rowCount: 1, env: HOST })
-  assert.deepEqual(without.map((s) => [s.kind, s.title]), [['genie', 'Genie One']])
+test('direct per-space call: the tables, then the space itself as a genie-agent (R3), never a guessed table', () => {
+  const seeds = genieAssetSeeds({
+    refs: refs({ tables: ['varejo.vendas.fato'] }),
+    verified: ver({ tables: [vt('varejo.vendas.fato')], agents: [{ spaceId: ROOM, title: 'Vendas Varejo', visible: true }] }),
+    via: { agentTitle: 'Vendas Varejo' },
+    self: { kind: 'genie-agent', spaceId: ROOM, title: 'Vendas Varejo' },
+    rows: 12,
+    env: HOST,
+  })
+  assert.deepEqual(kinds(seeds), ['uc-table', 'genie-agent'])
+  assert.deepEqual([seeds[0]!.via, seeds[0]!.rows, seeds[0]!.title], ['Genie Agent Vendas Varejo', 12, 'fato'])
+  assert.equal(seeds[1]!.explorerUrl, `https://adb-123.4.azuredatabricks.net/genie/rooms/${ROOM}`)
+  const noSql = genieAssetSeeds({ refs: refs(), verified: ver(), via: { agentTitle: 'Vendas Varejo' }, self: { kind: 'genie-agent', spaceId: ROOM, title: 'Vendas Varejo' }, env: HOST })
+  assert.deepEqual(noSql.map((s) => [s.kind, s.title, s.explorerUrl]), [['genie-agent', 'Vendas Varejo', undefined]])
+})
+
+test('Genie One with nothing found: just Genie One itself, with the deep link', () => {
+  const url = 'https://adb-123.4.azuredatabricks.net/one/chat/threads/' + 'a'.repeat(32)
+  const seeds = genieAssetSeeds({ refs: refs(), verified: ver(), via: 'Genie One', self: { kind: 'genie', title: 'Genie One', url }, env: HOST })
+  assert.deepEqual(seeds.map((s) => [s.kind, s.title, s.url]), [['genie', 'Genie One', url]])
+})
+
+test('genieSeedsFor: GENIE_ONE_LINK_SOURCES=off seeds SQL tables and self only, and verifies only what it will link', async () => {
+  const fetched: string[] = []
+  const fetchImpl = (async (u: string) => { fetched.push(String(u)); return new Response(JSON.stringify({ table_type: 'METRIC_VIEW' }), { status: 200 }) }) as unknown as typeof fetch
+  const text = `[Fraude](https://adb-123.4.azuredatabricks.net/genie/rooms/${ROOM}) [k](#snippet-11111111-1111-4111-8111-111111111111)`
+  const state = { conversation_id: 'a'.repeat(32), deep_link: 'https://adb-123.4.azuredatabricks.net/one/chat/threads/' + 'a'.repeat(32), query_items: [{ sql: 'SELECT * FROM c.s.t' }] }
+  const off = await genieOneSeeds({ token: 'tok', text, state, rowCount: 1, env: { ...HOST, GENIE_ONE_LINK_SOURCES: 'off' }, fetchImpl })
+  assert.deepEqual(kinds(off), ['uc-metric-view', 'genie'])
+  const on = await genieOneSeeds({ token: 'tok', text, state, rowCount: 1, env: HOST, fetchImpl })
+  assert.deepEqual(kinds(on), ['genie-agent', 'uc-metric-view', 'knowledge', 'genie'])
+  assert.ok(fetched.every((u) => new URL(u).host === 'adb-123.4.azuredatabricks.net'))
 })
 
 test('explorerUrlFor: three-part names only, each part percent-encoded, https workspace host', () => {

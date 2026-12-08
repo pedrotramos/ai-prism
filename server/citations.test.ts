@@ -203,3 +203,66 @@ test('genieSqlTables caps at 5 and tolerates junk', () => {
   assert.deepEqual(genieSqlTables(null as unknown as string), [])
   assert.deepEqual(genieSqlTables('SELECT 1'), [])
 })
+
+test('A30-2: the new kinds pass cleanSeed; count is kept only on knowledge, as an integer 1..99', () => {
+  const reg = createSourceRegistry([])
+  const added = registerToolSources(reg, 'c1', [
+    { kind: 'uc-view', title: 'v', fullName: 'a.b.v' },
+    { kind: 'uc-metric-view', title: 'mv', fullName: 'a.b.mv' },
+    { kind: 'genie-agent', title: 'Agente' },
+    { kind: 'genie-thread', title: 'Conversa' },
+    { kind: 'knowledge', title: 'Genie One', count: 3 },
+    { kind: 'knowledge', title: 'Outro', count: 0 },
+    { kind: 'knowledge', title: 'Mais', count: 1000 },
+    { kind: 'knowledge', title: 'Frac', count: 2.5 },
+    { kind: 'uc-table', title: 't', count: 5 },
+  ])
+  assert.equal(added.length, 9)
+  assert.equal(added[4]!.count, 3)
+  assert.deepEqual(added.slice(5).map((s) => s.count), [undefined, undefined, undefined, undefined])
+})
+
+test('A30-2: explorerUrl and url of a Databricks kind must be https on the workspace host; another host is dropped', () => {
+  const prev = process.env.DATABRICKS_HOST
+  process.env.DATABRICKS_HOST = 'https://adb-1.cloud.databricks.com'
+  try {
+    const reg = createSourceRegistry([])
+    const added = registerToolSources(reg, 'c1', [
+      { kind: 'uc-table', title: 'ok', explorerUrl: 'https://adb-1.cloud.databricks.com/explore/data/a/b/c' },
+      { kind: 'uc-table', title: 'bad', explorerUrl: 'https://evil.example.com/explore/data/a/b/c' },
+      { kind: 'genie-agent', title: 'ag', explorerUrl: 'https://adb-1.cloud.databricks.com.evil.com/genie/rooms/x' },
+      { kind: 'genie', title: 'Genie One', url: 'https://adb-1.cloud.databricks.com/one/chat/threads/' + 'a'.repeat(32) },
+      { kind: 'genie-thread', title: 'T', url: 'https://evil.example.com/one/chat/threads/x' },
+      { kind: 'web', title: 'Notícia', url: 'https://news.example.com/a' },
+    ])
+    assert.equal(added[0]!.explorerUrl, 'https://adb-1.cloud.databricks.com/explore/data/a/b/c')
+    assert.equal(added[1]!.explorerUrl, undefined)
+    assert.equal(added[2]!.explorerUrl, undefined)
+    assert.equal(added[3]!.url, 'https://adb-1.cloud.databricks.com/one/chat/threads/' + 'a'.repeat(32))
+    assert.equal(added[4]!.url, undefined)
+    assert.equal(added[5]!.url, 'https://news.example.com/a', 'web sources keep their own host')
+    delete process.env.DATABRICKS_HOST
+    const reg2 = createSourceRegistry([])
+    const [none] = registerToolSources(reg2, 'c1', [{ kind: 'uc-table', title: 'x', explorerUrl: 'https://adb-1.cloud.databricks.com/explore/data/a/b/c' }])
+    assert.equal(none!.explorerUrl, undefined, 'no workspace host configured: no link')
+  } finally {
+    if (prev === undefined) delete process.env.DATABRICKS_HOST
+    else process.env.DATABRICKS_HOST = prev
+  }
+})
+
+test('A30-2: sourcesTag labels the new kinds', () => {
+  const reg = createSourceRegistry([])
+  const tag = sourcesTag(registerToolSources(reg, 'c1', [
+    { kind: 'uc-metric-view', title: 'mv', fullName: 'a.b.mv' },
+    { kind: 'uc-view', title: 'v', fullName: 'a.b.v' },
+    { kind: 'genie-agent', title: 'Agente' },
+    { kind: 'genie-thread', title: 'Conversa' },
+    { kind: 'knowledge', title: 'Genie One', count: 2 },
+  ]))
+  assert.match(tag, /metric view a\.b\.mv/)
+  assert.match(tag, /view a\.b\.v/)
+  assert.match(tag, /Genie Agent Agente/)
+  assert.match(tag, /conversa anterior do Genie One Conversa/)
+  assert.match(tag, /conhecimento do Genie Genie One/)
+})
