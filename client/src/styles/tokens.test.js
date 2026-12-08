@@ -290,7 +290,8 @@ test('IBM Plex Sans, Serif and Mono replace Inter and JetBrains Mono', async () 
   assert.match(ff.serif[0], /IBM Plex Serif/)
   assert.match(ff.mono[0], /IBM Plex Mono/)
   assert.doesNotMatch(JSON.stringify(ff), /Inter|JetBrains/)
-  assert.match(css, /font-family:\s*'IBM Plex Sans'/, 'body uses Plex Sans')
+  // a white-label brand font may override it through --font-body (shared/branding.ts); Plex stays the fallback
+  assert.match(css, /font-family:\s*(?:var\(--font-body,\s*)?'IBM Plex Sans'/, 'body uses Plex Sans')
   assert.doesNotMatch(css, /Inter|JetBrains/)
 })
 

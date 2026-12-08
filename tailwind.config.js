@@ -103,7 +103,7 @@ export default {
         emphasized: 'var(--ease-emphasized)',
       },
       fontFamily: {
-        sans: ['"IBM Plex Sans"', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        sans: ['var(--font-body, "IBM Plex Sans")', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
         serif: ['"IBM Plex Serif"', 'Georgia', '"Times New Roman"', 'serif'],
         mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
