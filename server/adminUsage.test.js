@@ -268,13 +268,17 @@ test('0010: aipa_admin_read (SELECT, permissive, admin flag) + the (kind, create
     const { migrateDown, migrateUp, loadMigrations } = await import('./db/migrate.ts')
     const versions = loadMigrations(MIGRATIONS).map((m) => m.version)
     assert.ok(versions.includes(10))
-    const u1 = await migrateUp(c, { log: quiet })
+    // only the migrations up to 0010: 0046 (O1) later replaces aipa_admin_read by aipo_definer_read, which this test is not about
+    const dir10 = fs.mkdtempSync(path.join(os.tmpdir(), 'n2-mig10-'))
+    tmpDirs.push(dir10)
+    for (const f of fs.readdirSync(MIGRATIONS)) if (Number.parseInt(f, 10) <= 10) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(dir10, f))
+    const u1 = await migrateUp(c, { log: quiet, dir: dir10 })
     assert.ok(u1.applied.includes(10))
     assert.deepEqual(await policySnapshot(c), after)
-    const d = await migrateDown(c, { to: 9, log: quiet })
+    const d = await migrateDown(c, { to: 9, log: quiet, dir: dir10 })
     assert.ok(d.reverted.includes(10))
     assert.deepEqual(await policySnapshot(c), before, 'down --to 9 restores the previous policy set exactly')
-    const u2 = await migrateUp(c, { log: quiet })
+    const u2 = await migrateUp(c, { log: quiet, dir: dir10 })
     assert.ok(u2.applied.includes(10))
     assert.deepEqual(await policySnapshot(c), after, 'up again gives the same policy set')
   } finally {
@@ -284,18 +288,24 @@ test('0010: aipa_admin_read (SELECT, permissive, admin flag) + the (kind, create
 
 // ---- semantics under RLS ---------------------------------------------------------
 
-test('RLS: with the admin flag every user\'s ledger rows are readable, without it only your own, with no identity none', { skip: SKIP }, async () => {
+test('RLS (0046): the admin flag alone reads only your own ledger rows; the rollup function reads every user\'s; no identity none', { skip: SKIP }, async () => {
   await clearLedger()
   await ledger(A)
   await ledger(B)
   await ledger(B)
   const mine = `SELECT user_email, count(*)::int AS n FROM usage_ledger WHERE user_email LIKE '${'n2-%-' + stamp + '@test.invalid'}' GROUP BY 1 ORDER BY 1`
   const asAdmin = await asIdentity(OWNER, (c) => c.query(mine), { admin: true })
-  assert.deepEqual(asAdmin.rows.map((r) => [r.user_email, r.n]), [[A, 1], [B, 2]])
+  assert.deepEqual(asAdmin.rows, [], 'an admin flag with another identity reads none of A\'s or B\'s rows raw')
   const plainB = await asIdentity(B, (c) => c.query(mine))
-  assert.deepEqual(plainB.rows.map((r) => [r.user_email, r.n]), [[B, 2]], 'the flag off: own rows only (the pre-0010 behaviour)')
+  assert.deepEqual(plainB.rows.map((r) => [r.user_email, r.n]), [[B, 2]], 'the flag off: own rows only')
+  const adminB = await asIdentity(B, (c) => c.query(mine), { admin: true })
+  assert.deepEqual(adminB.rows.map((r) => [r.user_email, r.n]), [[B, 2]], 'the flag on, raw: still own rows only')
   const noOne = await asIdentity('', (c) => c.query(mine), { admin: true })
   assert.deepEqual(noOne.rows, [], 'no identity fails closed, even with the flag')
+  const roll = await asIdentity(OWNER, (c) => c.query(`SELECT user_email, sum(calls)::int AS n FROM aip_admin_ledger_rollup(now() - interval '2 days', now() + interval '2 days', 'web_search', NULL) WHERE user_email LIKE '${'n2-%-' + stamp + '@test.invalid'}' GROUP BY 1 ORDER BY 1`), { admin: true })
+  assert.deepEqual(roll.rows.map((r) => [r.user_email, r.n]), [[A, 1], [B, 2]], 'through the definer function the admin reads every user\'s aggregate')
+  const rollNoFlag = await asIdentity(OWNER, (c) => c.query(`SELECT * FROM aip_admin_ledger_rollup(now() - interval '2 days', now() + interval '2 days', NULL, NULL)`))
+  assert.deepEqual(rollNoFlag.rows, [], 'the function needs the flag')
 })
 
 test('RLS: the admin flag does not widen sessions, messages or writes on the ledger', { skip: SKIP }, async () => {

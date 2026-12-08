@@ -1,14 +1,11 @@
 // Admin read of the usage ledger (N2, migration 0010) and the fixed-cost tool
 // price book of the admin screen.
 //
-// toolUsageAggregate is the ONLY module that reads usage_ledger with the admin
-// flag. It runs withTx(..., { admin: true }), so the aipa_admin_read policy lets
-// the transaction see every user's rows, and it returns AGGREGATES: counts and
-// money per day, provider and user. Its one per-user result (topUsers) carries
-// the e-mail as the grouping key for the route to hash; the route never returns
-// it (server/routes/adminUsage.js). Every other ledger query of the app keeps
-// its own WHERE user_email; this one deliberately has none (an admin who lost
-// the flag would read only their own rows: wrong numbers, nothing leaked).
+// toolUsageAggregate is the ONLY module that reads usage_ledger across users. Since 0046 (ADR-obs-2) it does so through the
+// SECURITY DEFINER function aip_admin_ledger_rollup, never through a raw SELECT: the admin flag alone reads no foreign row
+// (the old aipa_admin_read policy is gone). It returns AGGREGATES: counts and money per day, provider and user. Its one per-user
+// result (topUsers) carries the e-mail as the grouping key for the route to hash; the route never returns it
+// (server/routes/adminUsage.js). Every other ledger query of the app keeps its own WHERE user_email.
 //
 // Days are UTC dates of created_at; `from` and `to` are inclusive ISO days.
 import { withTx } from './pool.ts'
@@ -30,50 +27,48 @@ function bounds(from: string, to: string): [string, string] {
   return [start.toISOString(), end.toISOString()]
 }
 
-const WHERE = `WHERE kind = $1 AND created_at >= $2::timestamptz AND created_at < $3::timestamptz`
-const AGG = `count(*)::int AS calls,
-             count(*) FILTER (WHERE cost_usd IS NULL)::int AS unpriced,
-             coalesce(sum(cost_usd), 0) AS cost`
+type RollupRow = { day: Date | string; user_email: string; model: string | null; calls: number; unpriced: number; cost_usd: unknown }
+type Bucket = { calls: number; unpriced: number; cost: number }
+const bucket = (): Bucket => ({ calls: 0, unpriced: 0, cost: 0 })
+function add(b: Bucket, r: RollupRow): void {
+  b.calls += num(r.calls)
+  b.unpriced += num(r.unpriced)
+  b.cost += num(r.cost_usd)
+}
+const dayKey = (d: Date | string): string => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10))
 
 /**
  * One kind (an allowlisted string) over a period → { totals, byDay, byProvider, topUsers }.
- * Zeros and empty lists on an empty ledger.
+ * Zeros and empty lists on an empty ledger. Reads through aip_admin_ledger_rollup (0046), the only admin read of
+ * the ledger: it needs the admin flag and an identity, else it returns no rows.
  */
 export async function toolUsageAggregate(adminEmail: Ident, adminToken: Ident, { kind, from, to }: { kind: string; from: string; to: string }) {
   if (!TOOL_USAGE_KINDS.includes(kind)) throw new Error('unsupported kind')
   const [start, end] = bounds(from, to)
-  const args = [kind, start, end]
-  return withTx(
+  const rows = (await withTx(
     adminEmail,
     adminToken,
-    async (c) => {
-      const total = (await c.query(`SELECT ${AGG} FROM usage_ledger ${WHERE}`, args)).rows[0] as Record<string, unknown>
-      const byDay = await c.query(
-        `SELECT to_char((created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, ${AGG}
-           FROM usage_ledger ${WHERE} GROUP BY 1 ORDER BY 1`,
-        args
-      )
-      const byProvider = await c.query(
-        `SELECT coalesce(model, '') AS provider, ${AGG}
-           FROM usage_ledger ${WHERE} GROUP BY 1 ORDER BY calls DESC, provider`,
-        args
-      )
-      const top = await c.query(
-        `SELECT user_email, ${AGG}
-           FROM usage_ledger ${WHERE} GROUP BY user_email ORDER BY calls DESC, cost DESC, user_email LIMIT ${TOP_USERS}`,
-        args
-      )
-      const calls = num(total.calls)
-      const unpricedCalls = num(total.unpriced)
-      return {
-        totals: { calls, pricedCalls: calls - unpricedCalls, unpricedCalls, costUsd: usd(total.cost) },
-        byDay: byDay.rows.map((r) => ({ day: r.day, calls: num(r.calls), unpricedCalls: num(r.unpriced), costUsd: usd(r.cost) })),
-        byProvider: byProvider.rows.map((r) => ({ provider: r.provider, calls: num(r.calls), unpricedCalls: num(r.unpriced), costUsd: usd(r.cost) })),
-        topUsers: top.rows.map((r) => ({ userEmail: r.user_email, calls: num(r.calls), costUsd: usd(r.cost) })),
-      }
-    },
+    async (c) => (await c.query(`SELECT day, user_email, model, calls, unpriced, cost_usd FROM aip_admin_ledger_rollup($1::timestamptz, $2::timestamptz, $3, NULL)`, [start, end, kind])).rows,
     { admin: true }
-  )
+  )) as RollupRow[]
+  const total = bucket()
+  const days = new Map<string, Bucket>()
+  const providers = new Map<string, Bucket>()
+  const users = new Map<string, Bucket>()
+  const into = (m: Map<string, Bucket>, k: string, r: RollupRow) => add(m.get(k) ?? m.set(k, bucket()).get(k)!, r)
+  for (const r of rows) {
+    add(total, r)
+    into(days, dayKey(r.day), r)
+    into(providers, r.model ?? '', r)
+    into(users, r.user_email, r)
+  }
+  const byCallsThenCost = (a: [string, Bucket], b: [string, Bucket]) => b[1].calls - a[1].calls || b[1].cost - a[1].cost || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+  return {
+    totals: { calls: total.calls, pricedCalls: total.calls - total.unpriced, unpricedCalls: total.unpriced, costUsd: usd(total.cost) },
+    byDay: [...days].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([day, b]) => ({ day, calls: b.calls, unpricedCalls: b.unpriced, costUsd: usd(b.cost) })),
+    byProvider: [...providers].sort(byCallsThenCost).map(([provider, b]) => ({ provider, calls: b.calls, unpricedCalls: b.unpriced, costUsd: usd(b.cost) })),
+    topUsers: [...users].sort(byCallsThenCost).slice(0, TOP_USERS).map(([userEmail, b]) => ({ userEmail, calls: b.calls, costUsd: usd(b.cost) })),
+  }
 }
 
 // ---- the fixed-cost tool price book ('tool:<kind>[:<provider>]' rows of model_catalog_overrides) ----
