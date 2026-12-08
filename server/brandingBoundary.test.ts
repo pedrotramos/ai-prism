@@ -35,6 +35,9 @@ const ENCODINGS: Array<[string, (u: string) => string]> = [
   ['dec-entity', (u) => u.replace(/\?/g, '&#63;').replace(/#/g, '&#35;')],
   ['hex-entity', (u) => u.replace(/\?/g, '&#x3f;').replace(/\//g, '&#x2F;')],
   ['css-escape', (u) => u.replace(/\?/g, '\\3f ').replace(/:/g, '\\3a ')],
+  ['unicode-escape', (u) => u.replace(/[:/?#@;]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)],
+  ['unicode-braces', (u) => u.replace(/[:/?#@;]/g, (ch) => `\\u{${ch.charCodeAt(0).toString(16)}}`)],
+  ['hex-escape', (u) => u.replace(/[:/?#@;]/g, (ch) => `\\x${ch.charCodeAt(0).toString(16)}`)],
 ]
 
 interface Page { html: string; files?: Record<string, { type: string; body: string }>; submit?: string; finalUrl?: string }
@@ -45,6 +48,10 @@ const wrap = (head: string, body = '') => `<!doctype html><html><head><title>Acm
 const URL_VECTORS: Vector[] = [
   { name: 'submitted-url', build: (c) => ({ html: wrap(''), submit: `https://u:p@brand.example/?q=${c}#f=${c}` }) },
   { name: 'redirect-final-url', build: (c) => ({ html: wrap(''), finalUrl: `https://brand.example/home;sid=${c}?code=${c}#f` }) },
+  { name: 'split-query-description', build: (c, e) => ({ html: `<!doctype html><html><head><title>Acme</title><meta property="og:site_name" content="https://cdn.example/assets/logo.svg"><meta name="description" content="${e(`?access_token=${c}`)}"></head></html>` }) },
+  { name: 'split-fragment-description', build: (c, e) => ({ html: `<!doctype html><html><head><title>Acme</title><meta name="description" content="${e(`#access_token=${c}`)}"></head></html>` }) },
+  { name: 'split-param-description', build: (c, e) => ({ html: `<!doctype html><html><head><title>Acme</title><meta name="description" content="${e(`&api_key=${c}`)}"></head></html>` }) },
+  { name: 'bare-credential-pair', build: (c) => ({ html: `<!doctype html><html><head><title>Acme</title><meta name="description" content="session_token=${c}"></head></html>` }) },
   { name: 'icon-href', build: (c, e) => ({ html: wrap(`<link rel="icon" href="${e(U(c))}">`), files: { [U(c)]: { type: 'image/svg+xml', body: TINY_SVG } } }) },
   { name: 'img-src', build: (c, e) => ({ html: wrap('', `<header><a href="/" class="brand-logo"><img src="${e(U(c, '/logo.svg'))}" alt="Acme logo"></a></header>`), files: { [U(c, '/logo.svg')]: { type: 'image/svg+xml', body: TINY_SVG } } }) },
   { name: 'srcset', build: (c, e) => ({ html: wrap('', `<header><img srcset="${e(U(c, '/l1.svg'))} 1x, ${e(U(c, '/l2.svg'))} 2x" alt="Acme logo"></header>`) }) },
@@ -314,3 +321,30 @@ test('stripRemoteCssUrls({ fragmentOnly }) keeps url(#id) and nothing else; clea
   assert.ok(cleaned.favicon && sanitizeBrandSvg(Buffer.from(cleaned.favicon.split(',')[1]!, 'base64').toString()))
   assert.doesNotMatch(expand(JSON.stringify(cleaned)), /e\.example|script/)
 })
+
+// QA r3 repros: the model echoes the evidence back as plain copy; the stored form must stay clean
+for (const [name, description, canary] of [
+  ['split query-only fragment', '?access_token=splitfieldcanary', 'splitfieldcanary'],
+  ['fully unicode-escaped URL', String.raw`https\u003a\u002f\u002fcdn.example\u002flogo.svg\u003faccess_token=unicodecanary`, 'unicodecanary'],
+  ['unicode-escaped URL, braces form', String.raw`https\u{3a}\u{2f}\u{2f}cdn.example\u{2f}logo.svg\u{3f}access_token=bracescanary`, 'bracescanary'],
+  ['double-escaped (JSON in JSON)', String.raw`https\\u003a\\u002f\\u002fcdn.example\\u002flogo.svg\\u003faccess_token=doublecanary`, 'doublecanary'],
+] as Array<[string, string, string]>) {
+  test(`AC-R1/R3 (QA r3): ${name} never reaches prompt, API or stored branding, even when the model echoes it`, async () => {
+    const messages: Msg[] = []
+    const html = `<!doctype html><html><head><title>Acme</title><meta property="og:site_name" content="https://cdn.example/assets/logo.svg"><meta name="description" content="${description}"></head><body></body></html>`
+    const result = await extractBrandingFromUrl('https://brand.example/', { email: 'qa@example.invalid', token: 'synthetic-token', language: 'en' }, {
+      fetcher: (async (input: string | URL) => ({ status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(html), url: String(input) })) as never,
+      pickModel: async () => ({ id: 'synthetic-model', vision: false }),
+      llmComplete: (async (_t: string, _m: string, seen: Msg[]) => {
+        messages.push(...seen)
+        // the model echoes what it saw, and also what the page said (a model may decode escapes on its own)
+        const echoed = JSON.stringify(seen).includes(canary) ? description : 'not-present'
+        return JSON.stringify({ appName: `Acme ${echoed}`, welcomeSubtitle: `Echo ${echoed} ${canary}`, rationale: `Copied ${echoed}`, accentColor: '#336699' })
+      }) as never,
+    })
+    const stored = normalizeBranding(cleanBrandingImages(result.branding))
+    for (const [sink, text] of [['prompt', JSON.stringify(messages)], ['api', JSON.stringify(result)], ['stored', JSON.stringify(stored)]]) {
+      assert.ok(!text!.includes(canary), `${sink} leaked ${canary}`)
+    }
+  })
+}
