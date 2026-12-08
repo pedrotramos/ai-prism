@@ -9,7 +9,7 @@ import { matchSheetCategory } from './sheetGeo.ts'
 import { describeCandidates } from './analysis.ts'
 import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
 import { isChatChartId } from './chartTools.ts'
-import { canonicalizeDeckCharts } from './deckCharts.ts'
+import { canonicalizeDeckCharts, capSlideHtml, MAX_MAP_EXTRA_DECK_CHARS } from './deckCharts.ts'
 import { logger } from './log.ts'
 import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
 
@@ -77,6 +77,7 @@ const MAX_HTML_DECK_SLIDES = 40
 const MAX_HTML_SLIDE_CHARS = 60_000
 export function sanitizeHtmlDeck(raw: Json) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
@@ -86,8 +87,10 @@ export function sanitizeHtmlDeck(raw: Json) {
       html = canonicalizeDeckCharts(html)
       // cap first (bounds the work), then neutralize: handlers, script URLs, meta/base/link/frames/forms,
       // ping and every remote src/srcset/poster/url()/@import (md-exfil T5). A cut tag is closed by the parser.
-      if (html.length > MAX_HTML_SLIDE_CHARS) html = html.slice(0, MAX_HTML_SLIDE_CHARS)
-      html = sanitizeDeckSlideHtml(html)
+      // a slide with a map may be as long as the map needs (a deck-wide allowance); the cut never lands inside a figure
+      const capped = capSlideHtml(html, MAX_HTML_SLIDE_CHARS, mapRoom)
+      mapRoom -= capped.extra
+      html = sanitizeDeckSlideHtml(capped.html)
       // the sanitizer re-serializes every attribute (double quotes, &quot;): the figure goes back to its canonical form, and a cap that cut a figure is a table or nothing
       html = canonicalizeDeckCharts(html)
       return html.trim() ? html : null
@@ -115,6 +118,7 @@ const OUTLINE_SLIDE_KINDS = new Set([
 export function sanitizeDeckOutline(raw: Json) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
   const str = (v: Json, cap: Json) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, cap) : undefined)
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
@@ -254,10 +258,13 @@ export function extractDeckOutline(fullText: Json) {
 export function clientWorkingSlides(rawSlides: Json) {
   if (!Array.isArray(rawSlides) || !rawSlides.length) return null
   const out = []
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS
   for (const s of rawSlides.slice(0, MAX_HTML_DECK_SLIDES)) {
     const html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : null
     if (typeof html !== 'string' || !html.trim() || !/<section/i.test(html)) return null
-    const capped = html.length > MAX_HTML_SLIDE_CHARS ? html.slice(0, MAX_HTML_SLIDE_CHARS) : html
+    const cap = capSlideHtml(html, MAX_HTML_SLIDE_CHARS, mapRoom)
+    mapRoom -= cap.extra
+    const capped = cap.html
     const notes = s && typeof s === 'object' && typeof s.notes === 'string' ? s.notes : undefined
     out.push(notes ? { html: capped, notes } : capped)
   }

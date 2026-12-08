@@ -29,7 +29,7 @@ test('a whole-Brazil municipality map is saved with all 5,570 rows and a reload 
 test('a slide without a map is still capped at 60,000 characters', () => {
   const [out] = save(slide('', 90_000))
   assert.ok(out!.length <= 60_000 + CLOSERS, `${out!.length}`)
-  assert.equal(clientWorkingSlides([slide('', 90_000)])![0]!.length <= 60_000, true)
+  assert.equal((clientWorkingSlides([slide('', 90_000)])![0] as string).length <= 60_000, true)
 })
 
 test('around a map the slide keeps its 60,000 characters of other content, and not more', () => {

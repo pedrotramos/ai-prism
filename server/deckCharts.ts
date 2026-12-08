@@ -5,6 +5,14 @@
 import { findChartFigures, withChartAttr, withTruncatedAttr, withoutChartSvg, CHART_ATTR } from '../shared/deckChartPlaceholders.ts'
 import { fatalTableHtml } from '../shared/chartTable.ts'
 import { resolveChartBlock } from './chartBlock.ts'
+import { isMapType } from '../shared/chart/support.ts'
+
+/**
+ * The room a deck's map figures get beyond the 60,000-char slide cap, across the whole deck. A whole-Brazil municipality map is ~137 KB of spec (~148 KB on the wire: JSON escapes
+ * the attribute quotes). 1.5M chars is ten of them: with it the worst studio body (4 x 6 MiB attachments + a 9 MiB note + 40 full slides = 45.4 MB) is still inside the 46 MiB
+ * studioMedia class (server/middleware/security.test.ts pins it).
+ */
+export const MAX_MAP_EXTRA_DECK_CHARS = 1_500_000
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -50,4 +58,29 @@ export function canonicalizeDeckCharts(html: string): string {
     cursor = f.end
   }
   return out + html.slice(cursor)
+}
+
+const isMapFigure = (spec: string | null): boolean => {
+  try {
+    const t = (JSON.parse(spec ?? 'null') as Rec | null)?.type
+    return typeof t === 'string' && isMapType(t)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A slide held to `base` characters, plus the room its MAP figures need (at most `budget`, the deck's remaining allowance). A cut never lands inside a figure: one the cap would
+ * split is dropped whole, with everything after it, so no half attribute reaches the sanitizer. `extra` is what the slide used of the budget.
+ */
+export function capSlideHtml(html: string, base: number, budget: number): { html: string; extra: number } {
+  if (html.length <= base) return { html, extra: 0 }
+  const figures = findChartFigures(html)
+  const mapChars = figures.reduce((n, f) => (isMapFigure(f.spec) ? n + (f.end - f.start) : n), 0)
+  const room = Math.max(0, Math.min(mapChars, budget))
+  if (html.length <= base + room) return { html, extra: html.length - base }
+  let cut = base + room
+  const inside = figures.find((f) => f.start < cut && cut < f.end)
+  if (inside) cut = inside.start
+  return { html: html.slice(0, cut), extra: Math.max(0, Math.min(cut - base, room)) }
 }

@@ -7,7 +7,7 @@
 //
 // Pure: no I/O, no clock, never throws (a bug in here is reported as a fatal shape_mismatch, not an exception in the turn).
 import {
-  CHART_LIMITS, CHART_TYPES, MAX_ANNOTATIONS, MAX_RAW_BYTES, MAX_RAW_VALUES, MAX_SANKEY_NODES, MAX_SPEC_BYTES, TEXT_MAX,
+  CHART_LIMITS, CHART_TYPES, MAX_ANNOTATIONS, MAX_RAW_BYTES, MAX_RAW_VALUES, MAX_SANKEY_NODES, maxSpecBytes, TEXT_MAX,
   type Annotation, type AxisFormat, type ChartData, type ChartFormat, type ChartSpec, type ChartType, type GeoRows, type NumberFormat,
   type ScatterPoint, type SeriesFormat,
 } from './chartSpec.ts'
@@ -1240,7 +1240,7 @@ export function validateChartSpec(raw: unknown, ctx: ValidateContext): ChartVali
       if (!(m.total > 0) || m.matched / m.total < GEO_MIN_SHARE) return fail(R, 'geo_unmatched', 'data.geo')
     }
     const spec: ChartSpec = { v: 2, type: t, data, ...(format ? { format } : {}) }
-    if (encoder.encode(JSON.stringify(spec)).length > MAX_SPEC_BYTES) return fail(R, 'too_large', '')
+    if (encoder.encode(JSON.stringify(spec)).length > maxSpecBytes(spec.type)) return fail(R, 'too_large', '')
     return { spec, issues: R.issues, fatal: false }
   } catch (e) {
     if (isFatal(e)) return fail(R, e.code, e.path)

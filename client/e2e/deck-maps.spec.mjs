@@ -21,6 +21,7 @@ const MAPS = {
   'br-uf': { v: 2, type: 'choropleth', data: { geo: Object.entries(UFS) }, format: { title: 'Vendas por estado' } },
   world: { v: 2, type: 'choropleth', data: { geo: [['Brasil', 210], ['Argentina', 45], ['Chile', 19], ['Estados Unidos', 330], ['Canada', 38], ['Germany', 83], ['France', 67], ['India', 1380], ['China', 1400], ['Japan', 125], ['Australia', 26], ['Nigeria', 206], ['Indonesia', 270], ['Russia', 146]] }, format: { title: 'População por país' } },
   points: { v: 2, type: 'pointmap', data: { geo: [[-23.55, -46.63, 12.4, 'São Paulo'], [-22.91, -43.17, 6.7, 'Rio de Janeiro'], [-12.97, -38.5, 3.1, 'Salvador'], [-30.03, -51.23, 2.2, 'Porto Alegre'], [-3.73, -38.52, 2.8, 'Fortaleza'], [-15.79, -47.88, 3.0, 'Brasília'], [-3.12, -60.02, 2.1, 'Manaus']] }, format: { title: 'Lojas por cidade' } },
+  'brasil-municipalities': { v: 2, type: 'choropleth', data: { geo: munKeys.map((m, i) => [`${m.name} - ${m.uf}`, (i * 37) % 100]) }, format: { title: 'Municípios do Brasil' } },
   'sp-municipalities': { v: 2, type: 'choropleth', data: { geo: munKeys.filter((m) => m.uf === 'SP').map((m, i) => [`${m.name} - SP`, (i * 37) % 100]) }, format: { title: 'Municípios de São Paulo' } },
 }
 const LOST = { v: 2, type: 'choropleth', data: { geo: [['Foo', 1], ['Bar', 2], ['Baz', 3]] }, format: { title: 'Sem região' } }
@@ -57,7 +58,8 @@ for (const [name, spec] of Object.entries(MAPS)) {
       await expect(svg).toBeVisible({ timeout: 30_000 })
       await expect(slideFrame(studio).locator('figure[data-prism-chart] svg path, figure[data-prism-chart] svg circle').first()).toBeAttached()
       expect(await slideFrame(studio).locator('figure[data-prism-chart]').getAttribute('data-prism-chart')).toBe(JSON.stringify(spec)) // stored: the attribute only
-      expect(hits.some((n) => /^(br-uf|world|br-mun-SP)\./.test(n)), `geometry requested: ${hits.join(',')}`).toBe(true)
+      if (name === 'brasil-municipalities') expect(await slideFrame(studio).locator('figure[data-prism-chart] svg path').count(), 'all 5,570 regions are drawn').toBeGreaterThanOrEqual(5570)
+      expect(hits.some((n) => /^(br-uf|world|br-mun-SP|br-mun)\./.test(n)), `geometry requested: ${hits.join(',')}`).toBe(true)
       if (EVIDENCE) {
         mkdirSync(EVIDENCE, { recursive: true })
         await slideFrame(studio).locator('section.slide').screenshot({ path: path.join(EVIDENCE, `${name}.preview.png`) })

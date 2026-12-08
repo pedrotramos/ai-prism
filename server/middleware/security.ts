@@ -160,6 +160,8 @@ export function security({ env = process.env, log = (line: string) => logger.war
 //     base64 + one 9 MiB note + 2.4M chars of slides + a 2,000-char
 //     instruction = 45,393,959 bytes. studioMedia is that plus ~6% headroom
 //     (JSON escaping of attribute quotes, a selection's outerHTML): 46 MiB.
+//     Map figures may add up to MAX_MAP_EXTRA_DECK_CHARS (1.5M, server/deckCharts.ts) to the slides of a deck (a whole-Brazil municipality map is ~137 KB
+//     of spec); the worst body with that on top is pinned by security.test.ts and is still inside this class.
 //     A body with two maxed notes is over the class and gets the generic 413.
 //   - workbook save at the sanitizer caps (8 sheets x 500 rows x 20 cols):
 //     0.94 MB with plain cells, about twice that with styled cells.
