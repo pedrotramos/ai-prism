@@ -9,6 +9,7 @@ import {
   deriveThemeVars,
   matchCuratedFont,
   normalizeBranding,
+  redactSourceUrl,
   pickBrandLogo,
   sanitizeImageDataUrl,
   sanitizeSvgMarkup,
@@ -146,4 +147,27 @@ test('the AI word follows the user language; an empty sidebar label shows it nex
   assert.equal(brandSidebarLabel({ ...b, sidebarTitle: 'IA' }, true, 'AI'), 'AI', 'a saved "IA" is translated too')
   assert.equal(brandSidebarLabel({ ...b, sidebarTitle: 'Beleza' }, true, 'AI'), 'Beleza')
   assert.equal(brandSidebarLabel({ ...b, enabled: false }, true, 'AI'), '')
+})
+
+test('branding provenance drops URL query, fragment and userinfo before persistence', () => {
+  const result = validateBrandingPayload({
+    enabled: true,
+    sourceUrl: 'https://user:pw@brand.example/path/x?access_token=secret#fragment',
+  })
+  assert.equal(result.error, undefined)
+  assert.equal(result.branding?.sourceUrl, 'https://brand.example/path/x')
+  assert.doesNotMatch(JSON.stringify(result.branding), /access_token|secret|user:pw/)
+  assert.equal(redactSourceUrl('https://brand.example/?a=1#b'), 'https://brand.example/')
+  assert.equal(redactSourceUrl('not a url'), undefined)
+})
+
+test('SVG sanitizer drops external href and xlink:href but keeps same-document fragments', () => {
+  const clean = sanitizeSvgMarkup(
+    '<svg><image href="https://assets.example/t.svg"/><image xlink:href=\'//assets.example/t.svg\'/><use href="#a"/><use xlink:href="#b"/></svg>',
+  )
+  assert.ok(clean)
+  assert.doesNotMatch(clean, /assets\.example/)
+  assert.match(clean, /href="#a"/)
+  assert.match(clean, /xlink:href="#b"/)
+  assert.ok(clean.includes('xmlns="http://www.w3.org/2000/svg"'))
 })

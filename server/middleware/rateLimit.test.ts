@@ -157,6 +157,8 @@ test('isTurnRequest: the routes that start a model call', () => {
     '/api/spreadsheets/5/tweak',
     '/api/documents/5/tweak',
     '/api/chat/',
+    '/api/admin/branding/extract-url',
+    '/api/admin/branding/extract-folder',
   ]) {
     assert.equal(isTurnRequest({ method: 'POST', path: p }), true, p)
   }
