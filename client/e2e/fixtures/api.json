@@ -124,11 +124,6 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"enabled\":true}"
   },
-  "GET /api/branding": {
-   "status": 200,
-   "contentType": "application/json; charset=utf-8",
-   "body": "{\"branding\":{\"version\":1,\"enabled\":false,\"appName\":\"\",\"sidebarTitle\":\"\",\"hideSidebarTitle\":false,\"browserTitle\":\"\",\"welcomeTitle\":\"\",\"welcomeTitleItalic\":false,\"welcomeSubtitle\":\"\",\"poweredByText\":\"\",\"hidePoweredBy\":false,\"logoLight\":null,\"logoDark\":null,\"heroLogoLight\":null,\"heroLogoDark\":null,\"iconMark\":null,\"favicon\":null,\"accentColor\":\"#FF3621\",\"accentColorDark\":\"\",\"linkColor\":\"\",\"defaultTheme\":\"dark\",\"buttonRadius\":\"rounded\",\"headingFont\":\"IBM Plex Sans\",\"bodyFont\":\"IBM Plex Sans\",\"lightSurfaces\":{},\"darkSurfaces\":{}}}"
-  },
   "GET /api/projects/3": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
