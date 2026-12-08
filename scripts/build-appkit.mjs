@@ -90,7 +90,6 @@ function buildLegacy(outfile) {
   return build({
     entryPoints: [path.join(root, 'server/index.js')],
     outfile,
-    plugins: [legacyVendorPlugin],
     bundle: true,
     platform: 'node',
     format: 'cjs',
@@ -102,6 +101,7 @@ function buildLegacy(outfile) {
     external: ['pg-native', 'pg-cloudflare'],
     // the rollback bundle is at the Apps 10 MB file limit: it leaves out the chart rasterizer (ECharts + zrender), see the stub
     plugins: [
+      legacyVendorPlugin,
       {
         name: 'legacy-no-chart-raster',
         setup(b) {
