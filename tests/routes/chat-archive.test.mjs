@@ -206,10 +206,12 @@ test('the text budget: members past it are named as not read in the context and 
   assert.equal(r.status, 200, r.text.slice(0, 300))
   const [row] = await userRows(user)
   const att = JSON.parse(row.attachments)[0]
-  assert.equal(att.read, 2)
-  assert.equal(att.skipped, 3)
+  // 300 characters: m0 and m1 whole (240), m2 cut at the remaining 60, m3 and m4 not read
+  assert.equal(att.read, 3)
+  assert.equal(att.members[2].truncated, true)
+  assert.equal(att.skipped, 2)
   assert.ok(att.skippedList.every((s) => s.reason === 'over_text_budget'))
-  assert.match(row.content, /Não lidos \(3\)/)
+  assert.match(row.content, /Não lidos \(2\)/)
   assert.match(row.content, /d\/m4\.txt \(over_text_budget\)/)
 })
 

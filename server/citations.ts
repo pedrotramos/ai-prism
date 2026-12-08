@@ -21,6 +21,8 @@ export interface SourceSeed {
   host?: string
   publishedAt?: string
   rows?: number
+  /** Members behind a `file` source that stands for a whole bundle (ZIP/folder). */
+  count?: number
   explorerUrl?: string
 }
 
@@ -69,6 +71,7 @@ function cleanSeed(seed: SourceSeed): Omit<MessageSource, 'id' | 'n' | 'toolCall
     out.host = url.hostname // derived, never taken from the seed
   }
   if (Number.isFinite(seed.rows) && (seed.rows as number) >= 0) out.rows = Math.floor(seed.rows as number)
+  if (seed.kind === 'file' && Number.isFinite(seed.count) && (seed.count as number) >= 0) out.count = Math.floor(seed.count as number)
   const explorer = httpUrl(seed.explorerUrl)
   if (explorer && explorer.protocol === 'https:') out.explorerUrl = explorer.href
   return out
@@ -87,13 +90,51 @@ function push(reg: SourceRegistry, clean: Omit<MessageSource, 'id' | 'n' | 'tool
   return src
 }
 
-/** One registry per turn. Attachments of the last user message are seeded first (S1...), identical on every route. */
-export function createSourceRegistry(attachmentNames: string[]): SourceRegistry {
+/** The stored object form of a ZIP/folder attachment (chat_messages.attachments), as far as the registry reads it. */
+export interface BundleAttachment {
+  name: string
+  kind?: string
+  read?: number
+  skipped?: number
+  members: Array<{ path: string; chars?: number }>
+}
+
+/** At most this many read members of one bundle are citable on their own; the rest are covered by the bundle source. */
+export const MAX_BUNDLE_MEMBER_SOURCES = 8
+
+const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+/**
+ * One registry per turn. Attachments of the last user message are seeded first (S1...), identical on every route.
+ * A string is one `file` source. A bundle (object form) seeds one `file` source per read member, at most 8 (titled by the
+ * member's basename, `via` = the archive name), plus one `file` source for the archive itself (`count` = members read)
+ * when more than 8 were read: the rest are not citable one by one, their text is in the context anyway.
+ */
+export function createSourceRegistry(attachments: ReadonlyArray<string | BundleAttachment>): SourceRegistry {
   const reg: SourceRegistry = { sources: [] }
-  for (const name of Array.isArray(attachmentNames) ? attachmentNames : []) {
-    if (reg.sources.length >= MAX_SOURCES_PER_TURN) break
-    const clean = cleanSeed({ kind: 'file', title: String(name ?? ''), via: 'Anexo' })
+  const add = (seed: SourceSeed): void => {
+    if (reg.sources.length >= MAX_SOURCES_PER_TURN) return
+    const clean = cleanSeed(seed)
     if (clean && !reg.sources.some((s) => sameSource(clean, s))) push(reg, clean, null)
+  }
+  for (const att of Array.isArray(attachments) ? attachments : []) {
+    if (reg.sources.length >= MAX_SOURCES_PER_TURN) break
+    if (att && typeof att === 'object') {
+      const name = typeof att.name === 'string' ? att.name : ''
+      if (!name || !Array.isArray(att.members)) continue
+      let seeded = 0
+      for (const m of att.members) {
+        if (seeded >= MAX_BUNDLE_MEMBER_SOURCES) break
+        const path = m && typeof m.path === 'string' ? m.path : ''
+        if (!path) continue
+        add({ kind: 'file', title: baseName(path), fullName: path, via: name })
+        seeded++
+      }
+      const read = Number.isFinite(att.read) ? Math.floor(att.read as number) : att.members.length
+      if (read > MAX_BUNDLE_MEMBER_SOURCES) add({ kind: 'file', title: name, via: 'Anexo', count: read })
+      continue
+    }
+    if (typeof att === 'string') add({ kind: 'file', title: att, via: 'Anexo' })
   }
   return reg
 }

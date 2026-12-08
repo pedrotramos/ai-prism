@@ -802,10 +802,10 @@ describe('turn routes', { skip: SKIP }, () => {
     // the registry reaches the model as the "Anexos: S1 = …" line of the citation policy
     const registries = gw.requests
       .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(tag))
-      .map((r: Loose) => (r.body.messages as Loose[]).filter((m) => m.role === 'system').map((m) => String(m.content)).find((c) => c.includes('Anexos:')))
+      .map((r: Loose) => JSON.stringify((r.body.messages as Loose[]).filter((m) => m.role === 'system').map((m) => m.content)).match(/Anexos: [^"\\]*/)?.[0])
     assert.equal(registries.length, 3, 'one streaming model call per route')
     assert.ok(registries[0], 'the policy lists the attachment sources')
-    assert.match(registries[0], /S1 = a\.md; S2 = b\.txt; S3 = c\.py/)
+    assert.equal(registries[0], 'Anexos: S1 = a.md; S2 = b.txt; S3 = c.py')
     assert.deepEqual(registries[1], registries[0], 'regenerate seeds the same registry')
     assert.deepEqual(registries[2], registries[0], 'continue seeds the same registry')
   })
