@@ -86,9 +86,9 @@ export function craftZip(entries, opts = {}) {
   }
   for (let i = 0; i < (opts.overlap ?? 0); i++) {
     if (!written[0]) break
-    // a new name each time, every record reading entry 0's local header and data
+    // the same name (a different one would be a local/central mismatch), every record reading entry 0's local header and data
     const w = written[0]
-    centrals.push(centralRecord({ ...w, name: Buffer.from(`overlap${i}.txt`) }))
+    centrals.push(centralRecord({ ...w }))
   }
   const cd = Buffer.concat(centrals)
   const count = opts.entryCountOverride ?? centrals.length

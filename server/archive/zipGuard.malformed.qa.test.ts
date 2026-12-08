@@ -121,13 +121,14 @@ test('rejects symlink-marked OOXML parts with zip_unsafe_path', async () => {
   await assert.rejects(assertSafeOoxml(zip, 'a.docx'), (error: unknown) => error instanceof ArchiveError && error.code === 'zip_unsafe_path')
 })
 
-test('records local and central filename mismatch parser behavior', async () => {
+// QA r2 recorded this as accepted (a parser differential: JSZip reads the local name). Refused since r3.
+test('refuses a local and central filename mismatch (parser differential)', async () => {
   const zip = craftZip([{ name: 'safe.txt', data: 'payload', method: 0 }])
   Buffer.from('../x.txt').copy(zip, 30)
-  await assertSafeZip(zip)
-  await assertSafeOoxml(zip, 'a.docx')
   const parsed = await JSZip.loadAsync(zip)
   assert.deepEqual(Object.keys(parsed.files), ['x.txt'])
+  await assert.rejects(assertSafeZip(zip), (e: unknown) => e instanceof ArchiveError && e.code === 'zip_unsafe_path')
+  await assert.rejects(assertSafeOoxml(zip, 'a.docx'), (e: unknown) => e instanceof ArchiveError && e.code === 'zip_unsafe_path')
 })
 
 test('rejects an entry range overlapping the next local entry through a local extra field', async () => {

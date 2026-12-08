@@ -101,10 +101,9 @@ const S_IFLNK = 0o120000
  */
 /**
  * Pass 1, before any byte is inflated: the local-file extents the central directory declares
- * (offset .. offset + 30 + name + declared compressed size, a lower bound that ignores the local
- * extra field) must not overlap each other nor run into the central directory. A forged compressed
+ * (offset .. the real data start from the local header, 30 + name + extra, plus the declared compressed size) must not overlap each other nor run into the central directory. A forged compressed
  * size is how one entry borrows another's bytes (or padding) to hide its real ratio; honest
- * archives never trip this.
+ * archives, with or without local extra fields, never trip this. Local and central names must match.
  */
 function preflight(buf: Buffer, lim: ScanLimits, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -121,7 +120,7 @@ function preflight(buf: Buffer, lim: ScanLimits, signal?: AbortSignal): Promise<
     let zf: yauzl.ZipFile | null = null
     if (signal?.aborted) return finish(new ArchiveError('zip_aborted'))
     signal?.addEventListener('abort', onAbort, { once: true })
-    yauzl.fromBuffer(buf, { lazyEntries: true, decodeStrings: true, validateEntrySizes: true, strictFileNames: false }, (err, z) => {
+    yauzl.fromBuffer(buf, { lazyEntries: true, decodeStrings: false, validateEntrySizes: true, strictFileNames: false }, (err, z) => {
       if (err || !z) return finish(err ?? new Error('zip_invalid'))
       zf = z
       if (z.entryCount > lim.maxEntries) return finish(new ArchiveError('zip_too_many_entries', `${z.entryCount} entries`))
@@ -129,7 +128,16 @@ function preflight(buf: Buffer, lim: ScanLimits, signal?: AbortSignal): Promise<
       const extents: Array<{ start: number; end: number }> = []
       z.on('error', finish)
       z.on('entry', (e: yauzl.Entry) => {
-        extents.push({ start: e.relativeOffsetOfLocalHeader, end: e.relativeOffsetOfLocalHeader + 30 + e.fileNameLength + e.compressedSize })
+        // the REAL data start: yauzl reads data after the local header's own name and extra field,
+        // which may differ from the central directory's lengths
+        const o = e.relativeOffsetOfLocalHeader
+        if (o + 30 > buf.length || buf.readUInt32LE(o) !== 0x04034b50) return finish(new ArchiveError('zip_invalid', 'bad local file header'))
+        const nameLen = buf.readUInt16LE(o + 26)
+        const extraLen = buf.readUInt16LE(o + 28)
+        const central = e.fileName as unknown as Buffer // decodeStrings: false
+        // a local name that differs from the central one is a parser differential (JSZip reads the local one)
+        if (nameLen !== central.length || !buf.subarray(o + 30, o + 30 + nameLen).equals(central)) return finish(new ArchiveError('zip_unsafe_path', 'local and central names differ'))
+        extents.push({ start: o, end: o + 30 + nameLen + extraLen + e.compressedSize })
         z.readEntry()
       })
       z.on('end', () => {
