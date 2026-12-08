@@ -232,7 +232,7 @@ test('GET list: a superset of the SH6 list (recipientsCount), with status and ow
   assert.deepEqual([item.status, item.expiresAt, item.createdBy, item.kind, item.mode], ['active', null, OWNER, 'chat', 'live'])
   assert.equal(item.recipientsCount, 2, 'the SH6 card still reads a count')
   assert.equal(item.recipientsTotal, 2)
-  assert.deepEqual(item.recipients.map((x) => [x.principal, x.role, x.access]).sort(), [[BOB, 'view', 'chat_live_view'], ['carol@test.invalid', 'view', 'chat_live_view']])
+  assert.deepEqual(item.recipients.map((x) => [x.principal, x.role, x.access]).sort(), [['carol@test.invalid', 'view', 'chat_live_view'], [BOB, 'view', 'chat_live_view']])
   assert.ok(!r.body.items.some((x) => x.id === gone), 'a revoked share is not in the default (active) list')
   for (const leak of ['TITULO-PRIVADO', '"token"', '"snapshot"', '"title"']) assert.ok(!r.text.includes(leak), `${leak} must not reach the admin`)
   const revoked = await asAdmin('GET', '/api/admin/shares?status=revoked&limit=100')

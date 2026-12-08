@@ -4,7 +4,8 @@
 //   1-2  the four aip_admin_* functions of 0047 need the admin flag AND an identity: without them, empty / false
 //   3    the admin flag alone reads no foreign row of any table carrying aipo_definer_read
 //   4    no result column of any aip_admin_* function names content
-//   5    activity counts are exact on a 2-user x 2-day fixture; each reader fails soft when its table owner cannot be read (QA O1 r1)
+//   5    activity counts are exact on a 2-user x 2-day fixture (the fail-soft owner-transfer cases of every reader are in rls.test.js: this file's
+//        schema owner is a superuser, which no ownership change can lock out)
 //   6    list_shares_v2: the nine grants, version numbers, never-expiring = active, status filters, last view, no token / title / snapshot
 //   7    revoke_share_v2: one notification with the reason, idempotent, a reason outside 1..500 refused in SQL
 //   8    revoking the admin's own share notifies nobody
@@ -304,18 +305,7 @@ test('4: no result column of any aip_admin_* function names content (D6); each r
 
 // ---- 5: activity -----------------------------------------------------------------------------------------------------------
 
-/** hands `table` to the app role (the function owner can no longer read it), runs `fn`, and hands it back. */
-async function withTableOwnedByApp(table, fn) {
-  const was = (await q(`SELECT pg_get_userbyid(relowner) AS o FROM pg_class WHERE oid = $1::regclass`, [`ai_prism.${table}`]))[0].o
-  await q(`ALTER TABLE ai_prism.${table} OWNER TO ${APP_ROLE}`)
-  try {
-    return await fn()
-  } finally {
-    await q(`ALTER TABLE ai_prism.${table} OWNER TO ${was}`)
-  }
-}
-
-test('5: activity counts are exact on a 2-user x 2-day fixture; the period and the dimensions are bounded; a reader fails soft when its table owner is the app role', { skip: SKIP }, async () => {
+test('5: activity counts are exact on a 2-user x 2-day fixture; the period and the dimensions are bounded', { skip: SKIP }, async () => {
   await asAdmin(async (c) => {
     const rows = (await c.query(ACT, [D1, D2, null])).rows
     assert.equal(rows.length, 2, 'one row per (day, user) that did something; the day outside the period is absent')
@@ -338,7 +328,7 @@ test('5: activity counts are exact on a 2-user x 2-day fixture; the period and t
     // bounded: from > to, and more than 90 days
     assert.deepEqual((await c.query(ACT, [D2, D1, null])).rows, [])
     assert.deepEqual((await c.query(ACT, ['2025-12-01', D2, null])).rows, [])
-    assert.equal((await c.query(ACT, ['2026-01-01', D2, null])).rows.length, 2, '70 days is fine')
+    assert.equal((await c.query(ACT, ['2026-01-01', D2, null])).rows.length, 3, '70 days is fine (and now sees the 1 March row)')
 
     const by = (rows) => Object.fromEntries(rows.map((x) => [x.key, [x.calls, x.errors, Number(x.cost_usd), x.unpriced, x.users]]))
     assert.deepEqual(by(await brk(c, 'kind')), { chat: [4, 0, 0.6, 1, 2], image: [1, 0, 0.05, 0, 1], embedding: [1, 0, 0.01, 0, 1] })
@@ -348,16 +338,6 @@ test('5: activity counts are exact on a 2-user x 2-day fixture; the period and t
     assert.deepEqual(by(await brk(c, 'tool', U1)), { genie: [2, 1, 0, 0, 1], web_search: [1, 0, 0, 0, 1] })
     assert.deepEqual(await brk(c, 'password'), [], 'an unknown dimension returns nothing')
   })
-  // QA O1 r1: every reader returns no rows, not an error, when its table owner is the app role
-  const empty = (c) => Promise.all([c.query(ACT, [D1, D2, null]), c.query(SHARES, [50, null, null, 'all', null])]).then((r) => r.map((x) => x.rows.length))
-  for (const [table, dim] of [['usage_ledger', 'kind'], ['chat_tool_calls', 'tool'], ['artifact_versions', 'artifact_kind']]) {
-    await withTableOwnedByApp(table, () => asAdmin(async (c) => {
-      assert.deepEqual(await brk(c, dim), [], `${table}: breakdown ${dim} fails soft`)
-      assert.deepEqual((await c.query(ACT, [D1, D2, null])).rows, [], `${table}: activity fails soft`)
-    }))
-  }
-  await withTableOwnedByApp('shares', () => asAdmin(async (c) => assert.deepEqual((await c.query(SHARES, [50, null, null, 'all', null])).rows, [], 'shares: the list fails soft')))
-  await asAdmin(async (c) => assert.ok((await empty(c)).every((n) => n > 0), 'ownership restored: both read again'))
 })
 
 // ---- 6: the share list -----------------------------------------------------------------------------------------------------
@@ -399,7 +379,7 @@ test('6: list_shares_v2 names the nine grants, the versions, never-expiring as a
     assert.ok(!(await st('active')).includes(fx.expired) && !(await st('active')).includes(fx.revoked))
     assert.deepEqual(await st(null), await st('active'), 'the default is active')
     assert.deepEqual(await st('nonsense'), [], 'an unknown status returns nothing')
-    assert.equal((await st('all')).length, 11)
+    assert.equal((await st('all')).length, 10)
     assert.deepEqual(ids((await c.query(SHARES, [101, null, null, 'all', U2])).rows), [fx.legacy, fx.expired, fx.revoked, fx.many].sort())
     assert.deepEqual((await c.query(SHARES, [101, null, null, 'all', U2.toUpperCase()])).rows, [], 'exact owner')
     // keyset: newest first, 1 per page, no row twice

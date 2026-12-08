@@ -1101,8 +1101,8 @@ test('0046 the admin flag alone, outside a definer function, reads no admin_audi
 
 // O2 (0047_observability, ADR-obs-1): the admin metadata reads of the Observability Center sit behind ONE definer-only policy, and only the
 // aip_admin_* functions use the admin flag on those tables.
-test('0047 every aipo_definer_read requires current_user <> session_user and the admin flag; only aip_admin_* functions pair the admin flag with those tables', { skip: SKIP }, async () => {
-  const { sp, db } = await deployment()
+test('0047 every aipo_definer_read requires current_user <> session_user and the admin flag; only aip_admin_* functions pair the admin flag with those tables; every reader fails soft', { skip: SKIP }, async () => {
+  const { sp, db, owner } = await deployment()
   await as(db, sp, async (c) => {
     const pol = (await c.query(`SELECT k.relname, pg_get_expr(p.polqual, p.polrelid) AS q, p.polcmd FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
                                   WHERE k.relnamespace = 'ai_prism'::regnamespace AND p.polname = 'aipo_definer_read' ORDER BY 1`)).rows
@@ -1115,9 +1115,32 @@ test('0047 every aipo_definer_read requires current_user <> session_user and the
     }
     // a function that reads the admin flag next to one of those tables is an aip_admin_* function (or a trigger-side definer that predates the center)
     const fns = (await c.query(`SELECT p.proname, p.prosrc FROM pg_proc p WHERE p.pronamespace = 'ai_prism'::regnamespace AND p.prosrc LIKE '%app.is_admin%'`)).rows
-    const naming = fns.filter((f) => TABLES.some((t) => new RegExp(`\\m${t}\\M`).test(f.prosrc)))
+    const naming = fns.filter((f) => TABLES.some((t) => new RegExp(`\\b${t}\\b`).test(f.prosrc)))
     const strangers = naming.filter((f) => !f.proname.startsWith('aip_admin_')).map((f) => f.proname)
     assert.deepEqual(strangers, [], 'no other function reads the admin flag next to a definer-read table')
     assert.ok(naming.some((f) => f.proname === 'aip_admin_activity_days') && naming.some((f) => f.proname === 'aip_admin_list_shares_v2'), 'the center functions are among them')
   })
+
+  // QA O1 r1 carried over: every reader returns no rows, not an error, when the function owner can no longer read its table (an ownership
+  // transfer after the migration). Data first, so an empty answer is not vacuous.
+  await as(db, SUPERUSER, async (c) => {
+    const sid = (await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [A])).rows[0].id
+    await c.query(`INSERT INTO usage_ledger (user_email, session_id, kind, model, cost_usd) VALUES ($1, $2, 'chat', 'm', 0.5)`, [A, sid])
+    await c.query(`INSERT INTO shares (token, mode, kind, session_id, title, created_by, expires_at) VALUES ('rls0047tokenxxxxxxxxxx', 'live', 'chat', $1, 't', $2, NULL)`, [sid, A])
+  })
+  const read = (sql, params) => asApp(db, sp, 'rls-admin@test.invalid', async (c) => (await c.query(sql, params)).rows, { admin: true })
+  const today = new Date().toISOString().slice(0, 10)
+  const READERS = [
+    ['usage_ledger', `SELECT * FROM aip_admin_activity_breakdown($1::date, $1::date, 'kind', NULL)`],
+    ['usage_ledger', `SELECT * FROM aip_admin_activity_days($1::date, $1::date, NULL)`],
+    ['chat_tool_calls', `SELECT * FROM aip_admin_activity_breakdown($1::date, $1::date, 'tool', NULL)`],
+    ['artifact_versions', `SELECT * FROM aip_admin_activity_breakdown($1::date, $1::date, 'artifact_kind', NULL)`],
+    ['shares', `SELECT * FROM aip_admin_list_shares_v2(10, NULL, NULL, 'all', NULL) WHERE $1::date IS NOT NULL`],
+  ]
+  assert.ok((await read(READERS[0][1], [today])).length > 0 && (await read(READERS[1][1], [today])).length > 0 && (await read(READERS[4][1], [today])).length > 0, 'the readers see the fixture first')
+  for (const [table, sql] of READERS) {
+    await as(db, SUPERUSER, (c) => c.query(`ALTER TABLE ${table} OWNER TO ${sp}`))
+    assert.deepEqual(await read(sql, [today]), [], `${table} owned by the app role: ${sql.slice(0, 48)}… fails soft`)
+    await as(db, SUPERUSER, (c) => c.query(`ALTER TABLE ${table} OWNER TO ${owner}`))
+  }
 })
