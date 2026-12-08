@@ -1044,6 +1044,13 @@ test('0046 the admin flag alone, outside a definer function, reads no admin_audi
   assert.deepEqual(rollAll.map((x) => [x.kind, x.calls, x.unpriced]).sort(), [['chat', 1, 1], ['web_search', 1, 0]])
   assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '500 days', now(), NULL, NULL)`), [], 'a window over 400 days is refused')
 
+  await as(db, SUPERUSER, async (c) => {
+    await c.query(`INSERT INTO usage_ledger (user_email, kind, model, cost_usd) VALUES ($1, 'web_search', 'owner-only', 1)`, [OWNER])
+    await c.query(`ALTER TABLE usage_ledger OWNER TO ${sp}`)
+  })
+  const appOwnedLedger = await asApp(db, sp, OWNER, async (c) => (await c.query(`SELECT user_email, calls FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', 'web_search', NULL)`)).rows, { admin: true })
+  assert.deepEqual(appOwnedLedger, [], 'an app-owned ledger must fail soft as an empty rollup')
+
   // each function needs the flag; all but the boot one need an identity too
   for (const [email, admin] of [[OWNER, false], ['', true], ['', false]]) {
     assert.deepEqual(await fn(email, admin, LIST, [50, null, null, null]), [], `list audit (${email || 'no identity'}, admin ${admin})`)
