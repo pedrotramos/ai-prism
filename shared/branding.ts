@@ -668,6 +668,35 @@ export function deriveThemeVars(branding: UiBranding, mode: 'light' | 'dark'): D
   }
 }
 
+/**
+ * Every token a brand preview canvas reads (the admin tab's mini app), as `--pv-*` custom properties: the revamp base
+ * palette with this brand's derived values on top. Scoped to the preview element, never to :root.
+ */
+export function previewThemeVars(branding: UiBranding, mode: 'light' | 'dark'): Record<string, string> {
+  const base = mode === 'dark' ? BASE_DARK : BASE_LIGHT
+  const { vars } = deriveThemeVars({ ...branding, enabled: true }, mode)
+  return {
+    '--pv-bg': vars['--bg'] || base.bg,
+    '--pv-surface': vars['--surface'] || base.surface,
+    '--pv-surface-2': vars['--surface-2'] || base.surface2,
+    '--pv-border': vars['--border'] || base.border,
+    '--pv-text': vars['--text'] || base.text,
+    '--pv-muted': vars['--muted'] || base.muted,
+    '--pv-accent': vars['--accent']!,
+    '--pv-accent-strong': vars['--accent-strong']!,
+    '--pv-accent-soft': vars['--accent-soft']!,
+    '--pv-on-accent': vars['--on-accent']!,
+    '--pv-radius-cta': vars['--radius-cta']!,
+    '--pv-font-heading': vars['--font-heading']!,
+    '--pv-font-body': vars['--font-body']!,
+  }
+}
+
+/** Backdrop behind a logo thumbnail, so a white logo and a black one both stay visible (the base surfaces). */
+export function logoBackdropHex(mode: 'light' | 'dark'): string {
+  return mode === 'dark' ? BASE_DARK.surface : BASE_LIGHT.surface
+}
+
 /** All CSS custom properties that `deriveThemeVars` can ever write (for clean reset). */
 export const BRAND_MANAGED_CSS_VARS = [
   '--accent',

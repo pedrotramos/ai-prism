@@ -5,6 +5,8 @@ import { useBranding } from '../lib/branding.tsx'
 import { collectBrandFolder, readLogoFileAsDataUrl } from '../lib/brandingFolder.ts'
 import { del, postJSON, putJSON } from '../api.ts'
 import { Disclosure, Switch } from './SettingsControls.tsx'
+import { PrismMark } from './Logo.tsx'
+import { useCssVars } from '../lib/cssVars.ts'
 import {
   BRAND_PRESETS,
   CURATED_BRAND_FONTS,
@@ -12,10 +14,11 @@ import {
   localizeAiWord,
   DEFAULT_BRANDING,
   deriveThemeVars,
-  fontStackCss,
+  logoBackdropHex,
   normalizeBranding,
   normalizeHex,
   pickBrandLogo,
+  previewThemeVars,
 } from '../../../shared/branding.ts'
 import type { BrandButtonRadius, BrandLogoField, BrandThemeMode, UiBranding } from '../../../shared/branding.ts'
 
@@ -68,24 +71,9 @@ function MiniBrandPreview({
   t: Translate
 }) {
   const effective = draft.enabled ? draft : { ...draft, enabled: true }
-  const { vars, contrast } = useMemo(() => deriveThemeVars(effective, mode), [effective, mode])
-  const isDark = mode === 'dark'
-
-  /* data:start brand preview fallback tokens */
-  const bg = vars['--bg'] || (isDark ? '#0B0D0F' : '#F7F8FA')
-  const surface = vars['--surface'] || (isDark ? '#111418' : '#FFFFFF')
-  const surface2 = vars['--surface-2'] || (isDark ? '#161A1F' : '#F1F3F5')
-  const border = vars['--border'] || (isDark ? '#272D35' : '#E2E6EA')
-  const text = vars['--text'] || (isDark ? '#E8EAED' : '#1A1F24')
-  const muted = vars['--muted'] || (isDark ? '#98A2B3' : '#5C6670')
-  const accent = vars['--accent'] || '#FF3621'
-  const accentStrong = vars['--accent-strong'] || '#CC2C18'
-  const accentSoft = vars['--accent-soft'] || 'rgba(255,54,33,0.12)'
-  const onAccent = vars['--on-accent'] || '#FFFFFF'
-  /* data:end */
-  const radiusCta = vars['--radius-cta'] || '8px'
-  const headingFont = fontStackCss(draft.headingFont)
-  const bodyFont = fontStackCss(draft.bodyFont)
+  const { contrast } = useMemo(() => deriveThemeVars(effective, mode), [effective, mode])
+  // the canvas reads the draft's tokens as scoped --pv-* variables (data: admin-chosen colors, not design tokens)
+  const canvasRef = useCssVars(useMemo(() => previewThemeVars(effective, mode), [effective, mode]))
 
   const sidebarLogo = pickBrandLogo(effective, 'sidebar', mode)
   const heroLogo = pickBrandLogo(effective, 'hero', mode)
@@ -124,82 +112,77 @@ function MiniBrandPreview({
       </div>
 
       {/* Miniature interactive AI Prism preview */}
-      {/* data:start brand preview canvas */}
       <div
-        className="rounded-control overflow-hidden border flex h-56 select-none shadow-raised"
-        style={{ background: bg, borderColor: border, color: text, fontFamily: bodyFont }}
+        ref={canvasRef}
+        className="rounded-control overflow-hidden border flex h-56 select-none shadow-raised bg-[var(--pv-bg)] border-[var(--pv-border)] text-[var(--pv-text)] [font-family:var(--pv-font-body)]"
       >
         {/* Mini Sidebar */}
-        <div
-          className="w-40 shrink-0 border-r flex flex-col p-2.5 gap-2"
-          style={{ background: surface, borderColor: border }}
-        >
-          <div className="flex items-center gap-1.5 min-h-7 pb-1.5 border-b" style={{ borderColor: border }}>
+        <div className="w-40 shrink-0 border-r flex flex-col p-2.5 gap-2 bg-[var(--pv-surface)] border-[var(--pv-border)]">
+          <div className="flex items-center gap-1.5 min-h-7 pb-1.5 border-b border-[var(--pv-border)]">
             {sidebarLogo ? (
-              <img src={sidebarLogo} alt="" className="h-5 max-w-[90px] w-auto object-contain" />
+              <img src={sidebarLogo} alt="" className="h-5 max-w-24 w-auto object-contain" />
             ) : (
-              <span className="w-5 h-5 rounded-md shrink-0 inline-block" style={{ background: accent }} />
+              <span className="w-5 h-5 rounded-md shrink-0 inline-block bg-[var(--pv-accent)]" />
             )}
-            {showSidebarLabel && (
-              <span className="text-caption font-bold truncate" style={{ fontFamily: headingFont }}>
-                {brandLabel}
-              </span>
-            )}
+            {showSidebarLabel && <span className="text-caption font-bold truncate [font-family:var(--pv-font-heading)]">{brandLabel}</span>}
           </div>
-          <div
-            className="h-7 px-2.5 flex items-center justify-center gap-1 text-caption font-semibold"
-            style={{ background: accentStrong, color: onAccent, borderRadius: radiusCta }}
-          >
+          <div className="h-7 px-2.5 flex items-center justify-center gap-1 text-caption font-semibold bg-[var(--pv-accent-strong)] text-[var(--pv-on-accent)] rounded-[var(--pv-radius-cta)]">
             <Icon.Plus size={12} />
             <span className="truncate">{t('sidebar.newChat')}</span>
           </div>
           <div className="space-y-1 mt-1">
-            <div className="h-2.5 w-24 rounded-sm opacity-45" style={{ background: muted }} />
-            <div className="h-2.5 w-28 rounded-sm opacity-25" style={{ background: muted }} />
-            <div className="h-2.5 w-20 rounded-sm opacity-25" style={{ background: muted }} />
+            <div className="h-2.5 w-24 rounded-sm opacity-45 bg-[var(--pv-muted)]" />
+            <div className="h-2.5 w-28 rounded-sm opacity-25 bg-[var(--pv-muted)]" />
+            <div className="h-2.5 w-20 rounded-sm opacity-25 bg-[var(--pv-muted)]" />
           </div>
           <div className="flex-1" />
           {!draft.hidePoweredBy && (
-            <div className="flex items-center gap-1 text-caption truncate" style={{ color: muted }}>
-              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: accent }} />
+            <div className="flex items-center gap-1 text-caption truncate text-[var(--pv-muted)]">
+              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--pv-accent)]" />
               <span className="truncate">{draft.poweredByText || t('sidebar.poweredBy')}</span>
             </div>
           )}
         </div>
 
-        {/* Mini Welcome canvas */}
-        <div className="flex-1 flex flex-col items-center justify-center p-4 text-center min-w-0">
+        {/* Mini Welcome canvas (left-aligned, like the revamp home) */}
+        <div className="flex-1 flex flex-col justify-center p-4 min-w-0">
           {heroLogo ? (
-            <img src={heroLogo} alt="" className="max-h-10 max-w-[140px] w-auto object-contain mb-2" />
+            <img src={heroLogo} alt="" className="max-h-10 max-w-36 w-auto object-contain object-left mb-2" />
           ) : (
-            <div className="w-8 h-8 rounded-lg mb-2 grid place-items-center" style={{ background: accentSoft, color: accent }}>
-              <Icon.Sparkle size={16} />
+            <div className="w-8 h-8 rounded-lg mb-2 grid place-items-center border bg-[var(--pv-surface)] border-[var(--pv-border)]">
+              <PrismMark size={18} />
             </div>
           )}
           <div
-            className={`text-title leading-tight max-w-[260px] truncate ${draft.welcomeTitleItalic ? 'italic font-semibold' : 'font-extrabold'}`}
-            style={{ fontFamily: headingFont }}
+            className={`text-title leading-tight max-w-64 truncate font-semibold [font-family:var(--pv-font-heading)] ${draft.welcomeTitleItalic ? 'italic' : ''}`}
           >
             {welcomeTitle}
           </div>
-          <div className="text-caption mt-1 max-w-[260px] line-clamp-2" style={{ color: muted }}>
-            {welcomeSubtitle}
-          </div>
-          <div
-            className="mt-3 w-full max-w-[240px] rounded-control border px-2.5 py-1.5 flex items-center justify-between text-caption"
-            style={{ background: surface2, borderColor: border, color: muted }}
-          >
+          <div className="text-caption mt-1 max-w-64 line-clamp-2 text-[var(--pv-muted)]">{welcomeSubtitle}</div>
+          <div className="mt-3 w-full max-w-60 rounded-control border px-2.5 py-1.5 flex items-center justify-between text-caption bg-[var(--pv-surface-2)] border-[var(--pv-border)] text-[var(--pv-muted)]">
             <span className="truncate">{t('branding.preview.composerPlaceholder')}</span>
-            <span
-              className="w-5 h-5 grid place-items-center shrink-0"
-              style={{ background: accentStrong, color: onAccent, borderRadius: radiusCta }}
-            >
+            <span className="w-5 h-5 grid place-items-center shrink-0 bg-[var(--pv-accent-strong)] text-[var(--pv-on-accent)] rounded-[var(--pv-radius-cta)]">
               <Icon.Send size={10} />
             </span>
           </div>
         </div>
       </div>
-      {/* data:end */}
+    </div>
+  )
+}
+
+/** A round color chip for a data value (a detected brand color, a preset's accent). */
+function Swatch({ color }: { color: string }) {
+  const ref = useCssVars({ '--swatch': color })
+  return <span ref={ref} className="w-3.5 h-3.5 rounded-full border border-[var(--border)] shrink-0 bg-[var(--swatch)]" />
+}
+
+/** A candidate logo thumbnail on the backdrop its tone needs. */
+function LogoBackdrop({ dark, className, children }: { dark: boolean; className: string; children: React.ReactNode }) {
+  const ref = useCssVars({ '--logo-backdrop': logoBackdropHex(dark ? 'dark' : 'light') })
+  return (
+    <div ref={ref} className={`${className} bg-[var(--logo-backdrop)]`}>
+      {children}
     </div>
   )
 }
@@ -222,6 +205,8 @@ function LogoSlotCard({
   t: Translate
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  // a fixed light or dark backdrop (not the theme's), so a white logo and a black one both stay visible
+  const backdropRef = useCssVars({ '--logo-backdrop': logoBackdropHex(darkBg ? 'dark' : 'light') })
   return (
     <div className="rounded-control border border-[var(--border)] bg-[var(--surface)] p-2.5 flex flex-col gap-2">
       <div className="min-w-0">
@@ -229,9 +214,8 @@ function LogoSlotCard({
         <div className="text-caption text-[var(--faint)] truncate">{hint}</div>
       </div>
       <div
-        className={`h-14 rounded-badge border border-dashed border-[var(--border)] grid place-items-center px-2 overflow-hidden ${
-          /* data: logo contrast backdrop */ darkBg ? 'bg-[#111418]' : 'bg-[#F7F8FA]'
-        }`}
+        ref={backdropRef}
+        className="h-14 rounded-badge border border-dashed border-[var(--border)] grid place-items-center px-2 overflow-hidden bg-[var(--logo-backdrop)]"
       >
         {value ? (
           <img src={value} alt={label} className="max-h-11 max-w-full object-contain" />
@@ -704,11 +688,7 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
                           : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)]'
                       }`}
                     >
-                      <span
-                        className="w-3.5 h-3.5 rounded-full border border-[var(--border)] shrink-0"
-                        /* data: extracted color swatch */
-                        style={{ backgroundColor: c.hex }}
-                      />
+                      <Swatch color={c.hex} />
                       {c.hex}
                     </button>
                   ))}
@@ -727,13 +707,9 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
                       key={cand.id}
                       className="rounded-control border border-[var(--border)] bg-[var(--surface-2)] p-2 space-y-1.5"
                     >
-                      <div
-                        className={`h-12 rounded-badge grid place-items-center px-2 overflow-hidden ${
-                          /* data: candidate logo contrast backdrop */ cand.toneHint === 'dark-bg' ? 'bg-[#111418]' : 'bg-[#F7F8FA]'
-                        }`}
-                      >
+                      <LogoBackdrop dark={cand.toneHint === 'dark-bg'} className="h-12 rounded-badge grid place-items-center px-2 overflow-hidden">
                         <img src={cand.dataUrl} alt={cand.label} className="max-h-10 max-w-full object-contain" />
-                      </div>
+                      </LogoBackdrop>
                       <div className="text-caption text-[var(--muted)] truncate" title={cand.label}>
                         {cand.label}
                       </div>
@@ -795,11 +771,7 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
               onClick={() => applyPreset(p)}
               className="inline-flex items-center gap-2 rounded-pill border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)] px-3 py-1.5 text-label font-medium text-[var(--text)] transition duration-fast"
             >
-              <span
-                className="w-3.5 h-3.5 rounded-full border border-[var(--border)] shrink-0"
-                /* data: preset color swatch */
-                style={{ backgroundColor: p.accentColor }}
-              />
+              <Swatch color={p.accentColor} />
               {p.label}
             </button>
           ))}
@@ -1156,7 +1128,7 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
                       <input
                         type="color"
                         /* data: surface color picker default */
-                        value={normalizeHex(draft[scheme][k]) || (scheme === 'lightSurfaces' ? '#F7F8FA' : '#111418')}
+                        value={normalizeHex(draft[scheme][k]) || logoBackdropHex(scheme === 'lightSurfaces' ? 'light' : 'dark')}
                         onChange={(e) => patchSurface(scheme, k, e.target.value.toUpperCase())}
                         className="w-7 h-8 rounded border border-[var(--border)] bg-transparent p-0.5 cursor-pointer shrink-0"
                       />
