@@ -250,7 +250,7 @@ test('Activity: loading, empty, timeout and error states, and Try again', async 
   await routeObs(page, {
     activity: (url) => {
       if (mode === 'slow') return { delayMs: 800 }
-      if (mode === 'empty') return { json: activity(url, { totals: totals({ activeUsers: 0, turns: 0, modelCalls: 0, toolCalls: 0, costUsd: 0, unpricedCalls: 0 }), byUser: [], notes: [], breakdowns: { kind: [], model: [], tool: [], artifactKind: [] } }) }
+      if (mode === 'empty') return { json: activity(url, { totals: totals({ activeUsers: 0, chatsCreated: 0, chatsActive: 0, turns: 0, artifactsCreated: 0, artifactEdits: 0, images: 0, modelCalls: 0, toolCalls: 0, toolErrors: 0, costUsd: 0, unpricedCalls: 0 }), byUser: [], notes: [], breakdowns: { kind: [], model: [], tool: [], artifactKind: [] } }) }
       if (mode === 'timeout') return { status: 503, json: { error: 'activity_timeout', code: 'activity_timeout' } }
       if (mode === 'error') return { status: 500, json: { error: 'internal_error', code: 'internal_error' } }
       return null
@@ -354,6 +354,7 @@ for (const theme of ['light', 'dark']) {
   for (const tab of ['activity', 'audit']) {
     test(`a11y and screenshot: ${tab} (${theme})`, async ({ browser, baseURL }) => {
       const { ctx, page } = await open(browser, { theme, mobile: false })
+      if (SHOTS) await page.setViewportSize({ width: 1440, height: 2000 }) // the page scrolls inside <main>: a tall viewport shows all of it
       await routeObs(page)
       await page.goto(`${baseURL}/#/observability/${tab}`)
       const main = page.getByRole('main')

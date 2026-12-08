@@ -129,6 +129,8 @@ interface SidebarProps {
   onOpenProject?: (id: number) => void
   onOpenCosts?: () => void
   costsActive: boolean
+  onOpenObservability?: () => void
+  observabilityActive?: boolean
   /** scheduled agents: Shell passes the opener only while the server says the feature is on */
   onOpenAgents?: () => void
   agentsActive?: boolean
@@ -187,6 +189,8 @@ export default function Sidebar({
   onOpenProject,
   onOpenCosts,
   costsActive,
+  onOpenObservability,
+  observabilityActive = false,
   onOpenAgents,
   agentsActive = false,
   projects = [],
@@ -601,6 +605,18 @@ export default function Sidebar({
               <Icon.Coins size={18} />
             </button>
           )}
+          {onOpenObservability && (
+            <button
+              type="button"
+              onClick={onOpenObservability}
+              className={railBtn}
+              aria-label={t('sidebar.observability')}
+              title={t('sidebar.observability')}
+              aria-current={observabilityActive ? 'page' : undefined}
+            >
+              <Icon.Activity size={18} />
+            </button>
+          )}
           <div className="flex-1" />
           <button
             type="button"
@@ -747,6 +763,11 @@ export default function Sidebar({
             {onOpenCosts && (
               <button type="button" onClick={go(onOpenCosts)} aria-current={costsActive ? 'page' : undefined} className={navItem(costsActive)}>
                 <Icon.Coins size={17} /> {t('sidebar.costs')}
+              </button>
+            )}
+            {onOpenObservability && (
+              <button type="button" onClick={go(onOpenObservability)} aria-current={observabilityActive ? 'page' : undefined} className={navItem(observabilityActive)}>
+                <Icon.Activity size={17} /> {t('sidebar.observability')}
               </button>
             )}
           </div>
