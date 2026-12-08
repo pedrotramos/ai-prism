@@ -26,6 +26,7 @@ import { trace, context, ROOT_CONTEXT } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 import { provisionalTitle } from './provisionalTitle.ts'
+import { benignZip } from '../tests/helpers/zipcraft.mjs'
 
 // Loose: express/db/gateway payloads are untyped JS; this conversion adds types without changing runtime.
 type Loose = any
@@ -65,6 +66,8 @@ env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
+// archive extraction in the calling thread: the route tests run without the built worker entry
+env.ARCHIVE_IN_PROCESS = '1'
 env.LOCAL_PGVECTOR = '1'
 // importing the server must not bind :8000 — the route tests listen on port 0
 env.APPKIT_BOOT = '1'
@@ -252,11 +255,11 @@ async function newSession(prompt = `Responda apenas com a palavra OK. (${RUN})`)
 }
 
 /** Appends an unanswered user message straight in the database (what /continue recovers). */
-async function appendUserMessage(sessionId: Loose, content: Loose) {
+async function appendUserMessage(sessionId: Loose, content: Loose, attachments: Loose = null) {
   const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
   await c.connect()
   try {
-    await c.query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', $2)`, [sessionId, content])
+    await c.query(`INSERT INTO chat_messages (session_id, role, content, attachments) VALUES ($1, 'user', $2, $3)`, [sessionId, content, attachments])
   } finally {
     await c.end()
   }
@@ -773,6 +776,38 @@ describe('turn routes', { skip: SKIP }, () => {
       assert.ok(doc?.documentId, 'document block persisted')
       assert.equal(doc.title, 'Paridade')
     }
+  })
+
+  test('B31-2 parity: a bundle attachment seeds the same source registry on /chat, /continue and /regenerate (the object form is re-read from the stored row)', async () => {
+    const tag = `bundle-${RUN}`
+    const zip = await benignZip({ 'proj/a.md': `alpha ${tag}`, 'proj/b.txt': 'beta', 'proj/c.py': 'print(1)' })
+    const form = new FormData()
+    form.append('payload', JSON.stringify({ model: MODEL, enabledTools: [], prompt: `Resuma o pacote. (${tag})` }))
+    form.append('files', new Blob([new Uint8Array(zip)], { type: 'application/zip' }), 'proj.zip')
+    const viaChat = await fetch(`${base}/api/chat`, as(USER, { method: 'POST', body: form })).then(readTurn)
+    assert.equal(viaChat.status, 200, JSON.stringify(viaChat.body))
+    const sessionId = String(viaChat.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const userRow = (await messages(sessionId)).find((m: Loose) => m.role === 'user')
+    assert.match(userRow.content, /### Arquivo: proj\.zip\/proj\/a\.md\nalpha/)
+    const stored = JSON.parse(userRow.attachments)
+    assert.equal(stored.length, 1)
+    assert.equal(stored[0].name, 'proj.zip')
+    assert.equal(stored[0].read, 3)
+
+    const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
+    await appendUserMessage(sessionId, userRow.content, userRow.attachments)
+    const viaCont = await cont(USER, sessionId)
+    for (const [name, r] of [['regenerate', viaRegen], ['continue', viaCont]] as Loose[]) assert.equal(r.status, 200, `${name}: ${JSON.stringify(r.body)}`)
+
+    // the registry reaches the model as the "Anexos: S1 = …" line of the citation policy
+    const registries = gw.requests
+      .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(tag))
+      .map((r: Loose) => (r.body.messages as Loose[]).filter((m) => m.role === 'system').map((m) => String(m.content)).find((c) => c.includes('Anexos:')))
+    assert.equal(registries.length, 3, 'one streaming model call per route')
+    assert.ok(registries[0], 'the policy lists the attachment sources')
+    assert.match(registries[0], /S1 = a\.md; S2 = b\.txt; S3 = c\.py/)
+    assert.deepEqual(registries[1], registries[0], 'regenerate seeds the same registry')
+    assert.deepEqual(registries[2], registries[0], 'continue seeds the same registry')
   })
 
   test('3-route parity with INTENT_ROUTER=race: the same single OpenJev request, the same skills and artifact on /chat, /continue and /regenerate', async () => {

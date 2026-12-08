@@ -203,3 +203,40 @@ test('genieSqlTables caps at 5 and tolerates junk', () => {
   assert.deepEqual(genieSqlTables(null as unknown as string), [])
   assert.deepEqual(genieSqlTables('SELECT 1'), [])
 })
+
+// ---- bundle attachments (B31-2): the object form seeds ≤ 8 member sources + 1 bundle source
+const bundle = (read: number, name = 'proj.zip') => ({
+  name,
+  kind: 'zip' as const,
+  read,
+  skipped: 0,
+  members: Array.from({ length: Math.min(read, 50) }, (_, i) => ({ path: `src/m${i}.md`, chars: 10 })),
+})
+
+test('a bundle seeds one file source per read member (≤ 8) titled by basename, via the archive name', () => {
+  const reg = createSourceRegistry([bundle(3)])
+  assert.equal(reg.sources.length, 3)
+  assert.deepEqual(reg.sources.map((s) => s.title), ['m0.md', 'm1.md', 'm2.md'])
+  assert.ok(reg.sources.every((s) => s.kind === 'file' && s.via === 'proj.zip' && s.toolCallId === null))
+})
+
+test('a bundle with more than 8 read members seeds 8 members plus one bundle source with count', () => {
+  const reg = createSourceRegistry([bundle(20)])
+  assert.equal(reg.sources.length, 9)
+  const last = reg.sources[8]!
+  assert.equal(last.kind, 'file')
+  assert.equal(last.title, 'proj.zip')
+  assert.equal((last as { count?: number }).count, 20)
+})
+
+test('strings and bundles mix; string behaviour is unchanged; same basenames in different folders stay distinct', () => {
+  const b = { ...bundle(0), read: 2, members: [{ path: 'a/x.md', chars: 1 }, { path: 'b/x.md', chars: 1 }] }
+  const reg = createSourceRegistry(['politica.pdf', b, 42 as never, null as never])
+  assert.deepEqual(reg.sources.map((s) => s.title), ['politica.pdf', 'x.md', 'x.md'])
+  assert.equal(reg.sources[0]!.via, 'Anexo')
+})
+
+test('a hostile bundle object (junk members, control characters) never throws and is sanitized', () => {
+  const reg = createSourceRegistry([{ name: 'z\n.zip', kind: 'zip', read: 1, skipped: 0, members: [{ path: 'a\n### x.md', chars: 1 }, null as never, { path: 7 as never, chars: 1 }] }])
+  assert.ok(reg.sources.every((s) => !/[\r\n]/.test(s.title) && !/[\r\n]/.test(s.via ?? '')))
+})
