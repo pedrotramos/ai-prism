@@ -12,7 +12,7 @@ const DROP_CONTENT = new Set(['script', 'style', 'foreignobject', 'iframe', 'obj
 const CANON: Record<string, string> = { clippath: 'clipPath', lineargradient: 'linearGradient', radialgradient: 'radialGradient' }
 const ATTRS = new Set([
   'xmlns', 'xmlns:xlink', 'version', 'width', 'height', 'viewbox', 'preserveaspectratio', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'd', 'points', 'transform', 'id', 'class',
-  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'opacity',
+  'fill', 'fill-opacity', 'fill-rule', 'paint-order', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'opacity',
   'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'dx', 'dy', 'letter-spacing', 'text-decoration', 'clip-path', 'mask', 'offset', 'stop-color', 'stop-opacity',
   'gradientunits', 'gradienttransform', 'patternunits', 'patterntransform', 'clippathunits', 'href', 'xlink:href', 'style', 'role', 'aria-label', 'aria-hidden', 'visibility', 'display', 'vector-effect', 'xml:space',
 ])
