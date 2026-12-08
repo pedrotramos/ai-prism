@@ -20,6 +20,7 @@ import { getSelectedDeckTemplate as realGetTemplate } from '../db.ts'
 import * as db from '../db/thumbnails.ts'
 import { composeThumbnail } from '../thumbnails/compose.ts'
 import type { ThumbSource } from '../thumbnails/compose.ts'
+import type { ThumbAccess } from '../db/thumbnails.ts'
 import { thumbnailCache, thumbnailKey } from '../thumbnails/cache.ts'
 import type { ThumbnailCache } from '../thumbnails/cache.ts'
 import { thumbnailFlag } from '../thumbnails/urls.ts'
@@ -69,6 +70,8 @@ export default function registerArtifactThumbnailRoutes(app: Express, deps: Thum
   } = deps
 
   const secure = (res: Response) => {
+    // every thumbnail response, the bodyless 204 and 304 included, declares the SVG type (§5.6)
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8')
     res.setHeader('Content-Security-Policy', THUMB_CSP)
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
@@ -86,7 +89,6 @@ export default function registerArtifactThumbnailRoutes(app: Express, deps: Thum
   }
   const svgBody = (res: Response, svg: string, cacheControl: string) => {
     secure(res)
-    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8')
     res.setHeader('Cache-Control', cacheControl)
     res.status(200).send(svg)
   }
@@ -112,12 +114,42 @@ export default function registerArtifactThumbnailRoutes(app: Express, deps: Thum
     return typeof v === 'string' && VERSION_RE.test(v) ? Number(v) : 'bad'
   }
 
-  /** Cache or compose: the SVG ('' = nothing to draw), stored under `key`. */
-  const render = (key: string, hit: string | undefined, source: ThumbSource | null, template: FrameTemplate | null): string => {
+  /** Cache or compose: the SVG ('' = nothing to draw), stored under `key` (null = not storable: nothing proves which revision the content is). */
+  const render = (key: string | null, hit: string | undefined, source: ThumbSource | null, template: FrameTemplate | null): string => {
     if (hit !== undefined) return hit
     const svg = source ? (composeThumbnail(source, template) ?? '') : ''
-    cache.set(key, svg)
+    if (key) cache.set(key, svg)
     return svg
+  }
+
+  interface Read {
+    head: ThumbAccess
+    /** a sealed version, or null for the head */
+    versionNo: number | null
+    key: string | null
+    hit: string | undefined
+    source: ThumbSource | null
+    /** the revision the HEAD content was read at (the content row's own); null for a version or when it is not known */
+    contentRevision: number | null
+  }
+  /**
+   * The artifact read of both routes: the ACCESS query, then the cache (only after it), then the CONTENT query. A head read is keyed and judged by the revision of the row the
+   * content came from, never by the access query's: the head can move between the two statements, and content newer than the key must not be stored or served as immutable.
+   */
+  async function readThumb(c: never, email: string, kind: ThumbKind, id: string, v: number | null, tkey: string): Promise<Read | null> {
+    const head = await readAccess(c, email, kind, id)
+    if (!head) return null
+    // a legacy row has no version rows: its v1 IS the head, and any other number is not there
+    if (head.versionNo === 0 && v != null && v !== 1) return null
+    const versionNo = v != null && head.versionNo !== 0 ? v : null
+    const key = thumbnailKey(kind, id, versionNo != null ? { versionNo } : { revision: head.revision }, tkey)
+    const hit = cache.get(key)
+    if (hit !== undefined) return { head, versionNo, key, hit, source: null, contentRevision: versionNo == null ? head.revision : null }
+    const source = await readSource(c, email, kind, id, { versionNo }) // the CONTENT query
+    if (!source) return null
+    if (versionNo != null) return { head, versionNo, key, hit: undefined, source, contentRevision: null }
+    const rev = typeof (source as { revision?: unknown }).revision === 'number' ? (source as { revision: number }).revision : null
+    return { head, versionNo, key: rev != null ? thumbnailKey(kind, id, { revision: rev }, tkey) : null, hit: undefined, source, contentRevision: rev }
   }
 
   app.get('/api/artifacts/:kind/:id/thumbnail', auth, async (req, res) => {
@@ -134,22 +166,13 @@ export default function registerArtifactThumbnailRoutes(app: Express, deps: Thum
       const template = await templateOf(req)
       const tkey = deckTemplateKey(template)
       const { email, token } = authed(req)
-      const out = await withTx(email, token, async (c) => {
-        const head = await readAccess(c, email, kind, id) // the ACCESS query: nothing below runs for a caller who cannot read
-        if (!head) return null
-        // a legacy row has no version rows: its v1 IS the head, and any other number is not there
-        if (head.versionNo === 0 && v != null && v !== 1) return null
-        const versionNo = v != null && head.versionNo !== 0 ? v : null
-        const key = thumbnailKey(kind, id, versionNo != null ? { versionNo } : { revision: head.revision }, tkey)
-        const hit = cache.get(key)
-        if (hit !== undefined) return { head, key, versionNo, hit, source: null }
-        const source = await readSource(c, email, kind, id, { versionNo }) // the CONTENT query
-        return source ? { head, key, versionNo, hit: undefined, source } : null
-      })
+      const out = await withTx(email, token, (c) => readThumb(c, email, kind, id, v, tkey))
       if (!out) return notFound(res, NF)
       const svg = render(out.key, out.hit, out.source, template)
       if (!svg) return empty(res)
-      const immutable = out.versionNo != null || (r != null && r === out.head.revision)
+      // immutable only when the content is PROVEN to be the revision the URL names (or a sealed version, or a legacy v1 that is still the head it was read from)
+      const legacyV1 = v === 1 && out.head.versionNo === 0 && out.contentRevision === out.head.revision
+      const immutable = out.versionNo != null || legacyV1 || (r != null && out.contentRevision != null && r === out.contentRevision)
       return svgBody(res, svg, immutable ? 'private, max-age=31536000, immutable' : 'private, no-store')
     } catch (e) {
       return fail(res, NF, 'artifact route', e)
@@ -171,22 +194,18 @@ export default function registerArtifactThumbnailRoutes(app: Express, deps: Thum
         const share = await openShare(c, email, shareToken)
         if (!share) return null
         if (share.access === 'versions') {
-          // a `versions` share has no head: only the versions it lists
+          // a `versions` share has no head: only the versions it lists. Its entries are scoped to THIS share (a version another route warmed is not served here), and the
+          // listing itself (share_versions, under RLS) is what a miss reads through.
           if (v == null) return null
-          const key = thumbnailKey(share.kind, share.artifactId, { versionNo: v }, tkey)
+          const key = thumbnailKey(share.kind, share.artifactId, { versionNo: v }, tkey, share.shareId)
           const hit = cache.get(key)
           if (hit !== undefined) return { kind: share.kind, key, hit, source: null }
           const source = await readShareSource(c, share.shareId, v)
           return source ? { kind: share.kind, key, hit: undefined, source } : null
         }
-        // a live artifact share reaches the head through the artifact read rule
-        const head = await readAccess(c, email, share.kind, share.artifactId)
-        if (!head) return null
-        const key = thumbnailKey(share.kind, share.artifactId, { revision: head.revision }, tkey)
-        const hit = cache.get(key)
-        if (hit !== undefined) return { kind: share.kind, key, hit, source: null }
-        const source = await readSource(c, email, share.kind, share.artifactId, { versionNo: null })
-        return source ? { kind: share.kind, key, hit: undefined, source } : null
+        // a live artifact share (view, all_versions, edit, manage) reaches the artifact through the owner read rule: the head, or the sealed version asked with ?v=
+        const read = await readThumb(c, email, share.kind, share.artifactId, v, tkey)
+        return read ? { kind: share.kind, key: read.key, hit: read.hit, source: read.source } : null
       })
       if (!out) return notFound(res, NF)
       if (!thumbnailsEnabled(out.kind, flag())) return empty(res)

@@ -44,6 +44,9 @@ function sourceOf(kind: VersionedKind, title: unknown, slice: unknown): ThumbSou
 
 const validKind = (kind: string): kind is VersionedKind => (VERSIONED_KINDS as readonly string[]).includes(kind)
 
+/** What the content query returns: the slice, and for a HEAD read the revision of the very row it was read from (one statement, so content and revision cannot disagree). */
+export type ThumbRead = ThumbSource & { revision?: number }
+
 export interface ThumbAccess {
   revision: number
   /** 0 = a LEGACY row: its v1 is the head */
@@ -63,12 +66,12 @@ export async function readThumbAccess(c: DbClient, email: string, kind: string, 
  * The CONTENT query: the slice a card draws, of the head (`versionNo` null) or of a sealed version. It repeats the read rule on its own, so it is safe without the access
  * query before it. null = not readable, or no such sealed version.
  */
-export async function readThumbSource(c: DbClient, email: string, kind: string, id: string, { versionNo }: { versionNo: number | null }): Promise<ThumbSource | null> {
+export async function readThumbSource(c: DbClient, email: string, kind: string, id: string, { versionNo }: { versionNo: number | null }): Promise<ThumbRead | null> {
   if (!validKind(kind) || !ID_RE.test(String(id))) return null
   if (versionNo == null) {
-    const r = await c.query(`SELECT d.title, ${HEAD_SLICE[kind]} AS slice FROM ${LEASE_TABLE[kind]} d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', kind)}`, [id, email])
+    const r = await c.query(`SELECT d.title, d.revision, ${HEAD_SLICE[kind]} AS slice FROM ${LEASE_TABLE[kind]} d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', kind)}`, [id, email])
     const x = r.rows[0] as Row | undefined
-    return x ? sourceOf(kind, x.title, x.slice) : null
+    return x ? { ...sourceOf(kind, x.title, x.slice), revision: Number(x.revision) } : null
   }
   if (!Number.isInteger(versionNo) || versionNo < 1) return null
   const r = await c.query(

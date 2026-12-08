@@ -30,7 +30,7 @@ async function withApp(over: Record<string, unknown>, fn: (url: string, n: Count
     ensureReady: async () => {},
     withTx: async (_e: string, _t: string, f: (c: unknown) => unknown) => f({}),
     readAccess: async (): Promise<Head> => (n.access++, { revision: 5, versionNo: 3, title: 'Deck' }),
-    readSource: async (_c: unknown, _e: string, kind: string, _id: string, o: { versionNo: number | null }) => (n.source++, kind === 'deck' ? { kind, title: 'Deck', slide: o.versionNo ? `<section><h1>V${o.versionNo}</h1></section>` : SLIDE } : kind === 'document' ? { kind, title: 'Doc', markdown: '# Plano' } : { kind, title: 'S', spec: { sheets: [] } }),
+    readSource: async (_c: unknown, _e: string, kind: string, _id: string, o: { versionNo: number | null }) => (n.source++, kind === 'deck' ? { kind, title: 'Deck', slide: o.versionNo ? `<section><h1>V${o.versionNo}</h1></section>` : SLIDE, ...(o.versionNo ? {} : { revision: 5 }) } : kind === 'document' ? { kind, title: 'Doc', markdown: '# Plano' } : { kind, title: 'S', spec: { sheets: [] } }),
     openShare: async () => (n.shareOpen++, { shareId: '9', kind: 'deck', artifactId: '7', access: 'versions' }),
     readShareSource: async (_c: unknown, _s: unknown, v: number) => (n.shareSource++, [3, 7].includes(v) ? { kind: 'deck', title: 'Deck', slide: `<section><h1>V${v}</h1></section>` } : null),
     getTemplate: async () => (n.template++, TPL),

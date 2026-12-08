@@ -5,9 +5,12 @@ import type { ThumbKind } from '../../shared/thumbnails.ts'
 export const CACHE_MAX_ENTRIES = 300
 export const CACHE_MAX_BYTES = 32 * 1024 * 1024
 
-/** `kind:id:(v<n>|r<rev>):t<template>` */
-export function thumbnailKey(kind: ThumbKind, id: string, ref: { versionNo?: number; revision?: number }, templateKey: string): string {
-  return `${kind}:${id}:${ref.versionNo != null ? `v${ref.versionNo}` : `r${ref.revision ?? 0}`}:t${templateKey}`
+/**
+ * `kind:id:(v<n>|r<rev>):t<template>`, with a `s<shareId>:` prefix for a `versions` share. That grant lists a fixed set of versions, so its entries live in their own scope:
+ * a version warmed through the owner route (or another share) is never served to a share that does not list it.
+ */
+export function thumbnailKey(kind: ThumbKind, id: string, ref: { versionNo?: number; revision?: number }, templateKey: string, scope?: string): string {
+  return `${scope ? `s${scope}:` : ''}${kind}:${id}:${ref.versionNo != null ? `v${ref.versionNo}` : `r${ref.revision ?? 0}`}:t${templateKey}`
 }
 
 export interface ThumbnailCache {

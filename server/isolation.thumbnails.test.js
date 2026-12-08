@@ -222,6 +222,8 @@ test('1 B reads A\'s deck thumbnail (the access query and the content query) -> 
   const mine = await readOwner(ALICE, 'deck', fx.a.deck)
   assert.equal(markerOf(mine.source), 'A-deck-v5')
   assert.equal(mine.head.revision >= 5, true)
+  assert.equal(mine.source.revision, mine.head.revision, 'the head content carries the revision of the row it was read from (one statement)')
+  assert.equal((await readOwner(ALICE, 'deck', fx.a.deck, 3)).source.revision, undefined, 'a sealed version has no revision to carry')
 })
 
 test('2 B reads A\'s spreadsheet thumbnail BY VERSION -> null, for every version and every kind', { skip: SKIP }, async () => {

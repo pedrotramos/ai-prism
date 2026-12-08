@@ -9,6 +9,14 @@ test('the key names the kind, the id, the version or the revision, and the templ
   assert.equal(thumbnailKey('document', '7', { versionNo: 3 }, '0'), 'document:7:v3:t0')
 })
 
+test('a share scope keeps its entries apart from the owner route and from other shares', () => {
+  const owner = thumbnailKey('deck', '7', { versionNo: 4 }, 't')
+  const share = thumbnailKey('deck', '7', { versionNo: 4 }, 't', '9')
+  assert.notEqual(owner, share)
+  assert.notEqual(share, thumbnailKey('deck', '7', { versionNo: 4 }, 't', '10'))
+  assert.equal(share, 's9:deck:7:v4:tt')
+})
+
 test('get after set; a miss is undefined; a stored empty string is a hit', () => {
   const c = createThumbnailCache()
   assert.equal(c.get('a'), undefined)
