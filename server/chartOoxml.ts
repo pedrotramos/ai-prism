@@ -649,9 +649,16 @@ export function sheetChartSpec(table: SheetTable, chart: SheetChartBinding): Cha
   if (type === 'sankey') {
     // flows from the category (source) to a target: when the first value column is text it names the target and the next column is the amount;
     // otherwise the table is a flow matrix: each value column's header is a target and each cell the amount. Sources and targets are distinct nodes (no cycle).
-    // edge list vs matrix is decided by the table, not by how complete it is: any text in the first value column makes it an edge list (a missing
-    // destination is then an incomplete row, skipped and counted), none makes it a matrix
-    const textual = vals[1] !== undefined && rows.some((r) => typeof cellValue(r?.[first]) === 'string' && numOf(r, first) === null)
+    // edge list vs matrix is decided by the SHAPE of the table, never by whether one cell parses as a number (a destination is a label even when it
+    // looks numeric, "123"): the first value column holds text cells (a real number there is a measure) and the next one holds the amounts. A column
+    // of text that is all numeric-looking is a destination column only when the amount column has real numbers (a matrix of numbers pasted as text
+    // has none). A missing destination is then an incomplete row, skipped and counted.
+    const isText = (r: unknown[], c: number): boolean => {
+      const v = cellValue(r?.[c])
+      return typeof v === 'string' && v.trim() !== ''
+    }
+    const amountIsNumeric = vals[1] !== undefined && rows.some((r) => typeof cellValue(r?.[vals[1] as number]) === 'number')
+    const textual = vals[1] !== undefined && rows.some((r) => isText(r, first) && (numOf(r, first) === null || amountIsNumeric))
     let skipped = 0
     const nodes = new Map<string, { id: string; label: string }>()
     const links: Array<{ from: string; to: string; value: number }> = []
