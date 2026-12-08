@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runGraph } from './runner.ts'
+import { runGraph } from './checkedRun.ts'
 import type { RunDeps } from './runner.ts'
 
 const base = { trigger: 'chat' as const, input: 'input', ctx: { email: 'user@example.com', token: 'token', lang: 'en' as const } }

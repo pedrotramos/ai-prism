@@ -2,17 +2,10 @@
 // The assertions count calls and events; none reads wall time.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runGraph as rawRunGraph } from './runner.ts'
+import { runGraph } from './checkedRun.ts'
 import type { RunDeps, RunEvent } from './runner.ts'
 import { fakeTime } from './fakeTime.ts'
-import { assertRunInvariants } from './invariants.ts'
-
-// R20: every result of this file also satisfies the run-time invariants I1, I2, I3 and I7
-const runGraph = async (...a: Parameters<typeof rawRunGraph>) => {
-  const r = await rawRunGraph(...a)
-  assertRunInvariants(r)
-  return r
-}
+// R20: every result of this file also satisfies the run-time invariants I1, I2, I3 and I7 (checkedRun.ts)
 
 type N = { id: string; type: string; config?: Record<string, unknown> }
 type E = { source: string; target: string; sourceHandle?: string }
@@ -460,4 +453,48 @@ test('R19: a run that only waits spends no run budget: 10 s of approval against 
 test('a result that fails before any step still carries zero timing', async () => {
   const r = await runGraph(g([{ id: 't', type: 'trigger_manual' }], []), { ...base, deps: deps() })
   assert.deepEqual(r.timing, { wallMs: 0, activeMs: 0, waitMs: 0, approvals: 0 })
+})
+
+// ---- round 5: an approval is honoured only if the reading taken as the wait ends says nothing is exhausted
+test('R21: an approval that lands after the wall deadline is discarded before the effect: run_deadline', async () => {
+  const ft = fakeTime()
+  let effects = 0
+  const d = ftDeps(ft, {
+    agent: async (_c, o) => ((await ask(o)) && effects++, { text: 'x', usage: usage0 }),
+    requestApproval: async () => (await ft.advance(150), 'approve' as const),
+  })
+  const r = await runGraph(linearAgent(), { ...chat, deps: { ...d, setTimer: () => 1, clearTimer: () => {} }, wallBudgetMs: 100 })
+  assert.equal(effects, 0)
+  assert.equal(r.status, 'failed')
+  assert.equal(r.errorCode, 'run_deadline')
+})
+
+test('R22: a cancel that arrives with the answer wins: the effect never happens', async () => {
+  const ft = fakeTime()
+  const ac = new AbortController()
+  let effects = 0
+  const d = ftDeps(ft, {
+    agent: async (_c, o) => ((await ask(o)) && effects++, { text: 'x', usage: usage0 }),
+    requestApproval: async () => (ac.abort(), 'approve' as const),
+  })
+  const r = await runGraph(linearAgent(), { ...chat, deps: d, signal: ac.signal })
+  assert.equal(effects, 0)
+  assert.equal(r.status, 'cancelled')
+})
+
+test('R23: an approval node answered after maxWaitMs does not mark its downstream approved', async () => {
+  let now = 0
+  const seen: boolean[] = []
+  const d: RunDeps = {
+    now: () => now,
+    setTimer: () => 1,
+    clearTimer: () => {},
+    llm: async () => ({ text: 'x', usage: usage0 }),
+    agent: async (_c, o) => (seen.push(o.sendsApproved), { text: 'x', usage: usage0 }),
+    requestApproval: async () => ((now = 101), 'approve' as const),
+  }
+  const gr = g([{ id: 't', type: 'trigger_chat' }, { id: 'ap', type: 'approval' }, agentN('a'), out('o', 'x')], [{ source: 't', target: 'ap' }, { source: 'ap', target: 'a' }, { source: 'a', target: 'o' }])
+  const r = await runGraph(gr, { ...chat, deps: d, limits: { maxWaitMs: 100 } })
+  assert.deepEqual(seen, [])
+  assert.equal(r.errorCode, 'approval_timeout')
 })

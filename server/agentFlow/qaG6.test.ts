@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { isOutwardSend } from '../../shared/agentGraph.ts'
-import { runGraph } from './runner.ts'
+import { runGraph } from './checkedRun.ts'
 import type { RunDeps } from './runner.ts'
 
 const graph = (nodes: { id: string; type: string; config?: Record<string, unknown> }[], edges: { source: string; target: string }[]) => ({

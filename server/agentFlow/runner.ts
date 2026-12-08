@@ -173,6 +173,7 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     approvals++
     const h = clock.beginWait(nodeId)
     let onAbort: (() => void) | undefined
+    let decision: 'approve' | 'reject'
     try {
       opts.onEvent?.({ type: 'awaiting_approval', stepId, sends, waitLeftMs: clock.waitLeftMs() })
       const aborted = new Promise<never>((_res, rej) => {
@@ -181,11 +182,25 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
         else signal.addEventListener('abort', onAbort, { once: true })
       })
       const asked = (async () => deps.requestApproval({ stepId, ...(message ? { message } : {}), sends, signal }))()
-      return await Promise.race([asked, aborted])
+      decision = await Promise.race([asked, aborted])
     } finally {
       if (onAbort) signal.removeEventListener('abort', onAbort)
       clock.endWait(h)
     }
+    // An answer is only honoured if, at the reading taken as the wait ended, nothing is exhausted. The alarm may be late (or
+    // never fire); the reading decides. Everything that can act on an approval (the guarded tool call, the approval node's
+    // `approved` flag) sits behind this return, so an expired approval is discarded before any effect.
+    if (cancelled()) {
+      halt('cancelled')
+      throw new NodeError('aborted')
+    }
+    if (stop) throw new NodeError('halted')
+    const due = clock.check()
+    if (due) {
+      expire(due)
+      throw new NodeError('halted')
+    }
+    return decision
   }
 
   async function execute(node: GraphNode, signal: AbortSignal): Promise<{ text: string; usage?: Usage }> {

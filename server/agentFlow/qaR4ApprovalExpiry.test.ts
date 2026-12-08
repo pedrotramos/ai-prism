@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runGraph } from './runner.ts'
+import { runGraph } from './checkedRun.ts'
 import type { RunDeps } from './runner.ts'
 
 test('an approval answered after maxWaitMs never invokes the guarded side effect', async () => {
@@ -41,3 +41,4 @@ test('an approval answered after maxWaitMs never invokes the guarded side effect
   assert.equal(toolInvocations, 0, `expired approval allowed a side effect before ${result.status}/${result.errorCode}`)
   assert.equal(result.status, 'failed')
   assert.equal(result.errorCode, 'approval_timeout')
+})
