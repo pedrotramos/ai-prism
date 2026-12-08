@@ -31,7 +31,13 @@ const neg = load('neg')
 let browser
 let ctx
 before(async () => {
-  browser = await chromium.launch()
+  // Playwright's own Chromium when installed (local, e2e jobs); else the Google Chrome the
+  // GitHub runners ship (the unit job does not download Playwright browsers).
+  try {
+    browser = await chromium.launch()
+  } catch {
+    browser = await chromium.launch({ channel: 'chrome' })
+  }
   ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' })
 })
 after(async () => { await browser?.close() })
