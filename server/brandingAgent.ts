@@ -22,10 +22,11 @@ import {
   matchCuratedFont,
   normalizeBranding,
   normalizeHex,
-  sanitizeImageDataUrl,
-  svgToDataUrl,
   redactSourceUrl,
+  redactUrlsDeep,
+  redactUrlsInText,
 } from '../shared/branding.ts'
+import { brandSvgToDataUrl, cleanBrandingImages, sanitizeBrandImageDataUrl } from './sanitizeDsHtml.ts'
 import type { BrandButtonRadius, BrandThemeMode, UiBranding } from '../shared/branding.ts'
 
 export interface LogoCandidate {
@@ -534,7 +535,7 @@ function discoverLogoCandidatesFromHtml(
   const pushExternal = (rawHref: string, c: Omit<RawUrlCandidate, 'url'>) => {
     if (!rawHref || rawHref.startsWith('javascript:')) return
     if (rawHref.startsWith('data:image/')) {
-      const clean = sanitizeImageDataUrl(rawHref)
+      const clean = sanitizeBrandImageDataUrl(rawHref)
       if (clean && inline.length < 4 && !inline.some((c) => c.dataUrl === clean)) {
         inline.push({
           id: `inline-data-${inline.length + 1}`,
@@ -611,7 +612,7 @@ function discoverLogoCandidatesFromHtml(
     // An unnamed small square glyph (home / cart / menu icon) is UI chrome, not the logo
     const vb = /viewBox=["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(openTag)
     if (!verdict.brandMatch && vb && Number(vb[1]) <= 32 && Number(vb[2]) <= 32 && Math.abs(Number(vb[1]) - Number(vb[2])) < 4) continue
-    const dataUrl = svgToDataUrl(resolveInlineSvgPaint(svg))
+    const dataUrl = brandSvgToDataUrl(resolveInlineSvgPaint(svg))
     if (!dataUrl) continue
     svgCount++
     inline.push({
@@ -842,7 +843,7 @@ function recolorMonochromeSvg(dataUrl: string, from: 'white' | 'black', to: stri
   }
   if (!replaced) return null
   svg = svg.replace(/\u0000(\d+)\u0000/g, (_all, i: string) => kept[Number(i)] || '')
-  return svgToDataUrl(svg)
+  return brandSvgToDataUrl(svg)
 }
 
 /**
@@ -899,6 +900,42 @@ function defaultAppName(siteName: string, language?: string): string {
 function redactAssetSource(src: string): string {
   if (!/^(?:https?:)?\/\//i.test(src)) return src
   return redactSourceUrl(src.startsWith('//') ? `https:${src}` : src) ?? ''
+}
+
+// Minimization (evidence hygiene, not the guarantee): a CSS value only reaches the signals when it is a plain token list
+// (colors, font stacks, radii, calc()): anything with `:`, `\\`, `?`, `&`, `=` or `@` (url(), escapes, URLs) is dropped.
+const SAFE_CSS_VALUE = /^[\p{L}\p{N}_#\s"',.%()+*/-]{1,160}$/u
+function safeCssValue(v: string): boolean {
+  return SAFE_CSS_VALUE.test(v) && !v.includes('//')
+}
+
+/** Branding copy has no reason to hold a link: drops every URL-shaped token (agent output only; admin-typed text is untouched). */
+function stripUrlsFromCopy(text: string): string {
+  if (typeof text !== 'string' || !text) return text
+  return redactUrlsInText(text)
+    .split(/\s+/)
+    .filter((tok) => tok && !/\/\/|(?:^|[^\w-])[\w-]+(?:\.[\w-]+)+\//.test(tok))
+    .join(' ')
+    .trim()
+}
+
+const COPY_FIELDS = ['appName', 'sidebarTitle', 'browserTitle', 'welcomeTitle', 'welcomeSubtitle', 'poweredByText'] as const
+
+/**
+ * S2: the only return of both extraction entry points. Scrubs URLs from everything the admin API sends back (signals,
+ * candidate labels and sources, copy, rationale) and re-checks every image with the server cleaner (idempotent).
+ */
+function finalizeExtraction(r: BrandingExtractionResult): BrandingExtractionResult {
+  const out = redactUrlsDeep(r)
+  const branding = cleanBrandingImages(out.branding) as UiBranding & Record<string, unknown>
+  for (const f of COPY_FIELDS) {
+    if (typeof branding[f] === 'string') (branding as Record<string, unknown>)[f] = stripUrlsFromCopy(branding[f] as string)
+  }
+  const candidates = out.candidates.flatMap((c) => {
+    const dataUrl = sanitizeBrandImageDataUrl(c.dataUrl)
+    return dataUrl ? [{ ...c, dataUrl }] : []
+  })
+  return { ...out, branding, candidates, rationale: stripUrlsFromCopy(out.rationale) }
 }
 
 function buildDeterministicBranding(
@@ -1138,10 +1175,11 @@ async function synthesizeWithLlm(
     const rawText = await runComplete(
       ctx.token,
       picked.id,
-      [
+      // S1: the only call to the model. Whatever the signals, labels or notes carry, no URL secret leaves in the prompt
+      redactUrlsDeep([
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userContent },
-      ],
+      ]),
       { maxTokens: 1200, temperature: 0.2, usageKind: 'branding_agent' },
     )
 
@@ -1314,10 +1352,10 @@ export async function extractBrandingFromUrl(
           if (!mime) return null
           let dataUrl: string | null = null
           if (mime === 'image/svg+xml') {
-            dataUrl = svgToDataUrl(res.body.toString('utf8'))
+            dataUrl = brandSvgToDataUrl(res.body.toString('utf8'))
           } else {
             const raw = `data:${mime};base64,${res.body.toString('base64')}`
-            dataUrl = sanitizeImageDataUrl(raw) || null
+            dataUrl = sanitizeBrandImageDataUrl(raw) || null
           }
           if (!dataUrl || dataUrl.length > BRAND_LOGO_MAX_CHARS) return null
           return {
@@ -1403,11 +1441,11 @@ export async function extractBrandingFromUrl(
     themeColor: themeColor || manifestTheme,
     backgroundColor: bgSample,
     colors: hist.top(12),
-    fonts: [...fonts.entries()].slice(0, 10).map(([name, role]) => ({ name, role })),
+    fonts: [...fonts.entries()].filter(([name]) => safeCssValue(name)).slice(0, 10).map(([name, role]) => ({ name, role })),
     buttonRadius,
     defaultTheme,
     italicHeading: stats.italicHeading,
-    cssVars: [...cssVars.entries()].slice(0, 30).map(([name, value]) => ({ name, value })),
+    cssVars: [...cssVars.entries()].filter(([, value]) => safeCssValue(value)).slice(0, 30).map(([name, value]) => ({ name, value })),
     notesExcerpt: '',
     logoColors,
     logoMonochrome,
@@ -1417,14 +1455,14 @@ export async function extractBrandingFromUrl(
   const safeUrl = redactSourceUrl(finalUrl) ?? ''
   const det = buildDeterministicBranding(signals, candidates, safeUrl || undefined, ctx.language)
   const synth = await synthesizeWithLlm(signals, candidates, det.branding, ctx, deps, `Website URL: ${safeUrl}`)
-  return {
+  return finalizeExtraction({
     branding: synth.branding,
     candidates,
     signals,
     rationale: synth.rationale || det.rationale,
     usedLlm: synth.usedLlm,
     modelUsed: synth.modelUsed,
-  }
+  })
 }
 
 /**
@@ -1435,7 +1473,8 @@ export async function extractBrandingFromFolder(
   ctx: AgentContext,
   deps: AgentDeps = {},
 ): Promise<BrandingExtractionResult> {
-  const folderName = typeof input.folderName === 'string' ? input.folderName.trim().slice(0, 80) : ''
+  // identifiers are scrubbed at the front door: later string surgery (`-`/`_` to spaces) can split a URL so that its query no longer looks like one
+  const folderName = typeof input.folderName === 'string' ? redactUrlsInText(input.folderName.trim().slice(0, 200)).slice(0, 80) : ''
   const files = Array.isArray(input.files) ? input.files.slice(0, 40) : []
   const rawAssets = Array.isArray(input.assets) ? input.assets.slice(0, 12) : []
   const pptx = input.pptxSummary || null
@@ -1458,7 +1497,7 @@ export async function extractBrandingFromFolder(
 
   for (const f of files) {
     if (!f || typeof f.content !== 'string') continue
-    const path = String(f.path || '').slice(0, 200)
+    const path = redactUrlsInText(String(f.path || '').slice(0, 200))
     const content = f.content.slice(0, 50_000)
     const lower = path.toLowerCase()
 
@@ -1515,10 +1554,10 @@ export async function extractBrandingFromFolder(
   for (let i = 0; i < rawAssets.length; i++) {
     const a = rawAssets[i]
     if (!a || typeof a.dataUrl !== 'string') continue
-    const clean = sanitizeImageDataUrl(a.dataUrl)
+    const clean = sanitizeBrandImageDataUrl(a.dataUrl)
     if (!clean) continue
-    const label = String(a.name || a.path || `Asset ${i + 1}`).slice(0, 100)
-    const meta = `${a.path || ''} ${label} ${a.hint || ''}`.toLowerCase()
+    const label = redactUrlsInText(String(a.name || a.path || `Asset ${i + 1}`).slice(0, 300)).slice(0, 100)
+    const meta = `${redactUrlsInText(String(a.path || ''))} ${label} ${redactUrlsInText(String(a.hint || ''))}`.toLowerCase()
     let kind: LogoCandidate['kind'] = 'logo'
     let score = 50
     if (/favicon/.test(meta)) {
@@ -1540,7 +1579,7 @@ export async function extractBrandingFromFolder(
       dataUrl: clean,
       kind,
       toneHint: guessToneFromLabel(meta),
-      source: String(a.path || label).slice(0, 200),
+      source: redactUrlsInText(String(a.path || label).slice(0, 400)).slice(0, 200),
       score,
       brandMatch: true,
       placement: 'upload',
@@ -1573,11 +1612,11 @@ export async function extractBrandingFromFolder(
     themeColor: '',
     backgroundColor: bgSample,
     colors: hist.top(12),
-    fonts: [...fonts.entries()].slice(0, 10).map(([name, role]) => ({ name, role })),
+    fonts: [...fonts.entries()].filter(([name]) => safeCssValue(name)).slice(0, 10).map(([name, role]) => ({ name, role })),
     buttonRadius,
     defaultTheme,
     italicHeading: stats.italicHeading,
-    cssVars: [...cssVars.entries()].slice(0, 30).map(([name, value]) => ({ name, value })),
+    cssVars: [...cssVars.entries()].filter(([, value]) => safeCssValue(value)).slice(0, 30).map(([name, value]) => ({ name, value })),
     notesExcerpt: noteChunks.join('\n\n').slice(0, 3500),
     logoColors,
     logoMonochrome,
@@ -1593,12 +1632,12 @@ export async function extractBrandingFromFolder(
     `Local brand folder: ${folderName || '(uploaded files)'} (${files.length} text files, ${candidates.length} visual assets)`,
   )
 
-  return {
+  return finalizeExtraction({
     branding: synth.branding,
     candidates,
     signals,
     rationale: synth.rationale || det.rationale,
     usedLlm: synth.usedLlm,
     modelUsed: synth.modelUsed,
-  }
+  })
 }

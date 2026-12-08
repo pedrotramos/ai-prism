@@ -120,7 +120,7 @@ export const DEFAULT_BRANDING: UiBranding = {
 export const BRAND_LOGO_MAX_CHARS = 550_000
 export const BRAND_TOTAL_MAX_CHARS = 2_600_000
 
-const LOGO_FIELDS = ['logoLight', 'logoDark', 'heroLogoLight', 'heroLogoDark', 'iconMark', 'favicon'] as const
+export const LOGO_FIELDS = ['logoLight', 'logoDark', 'heroLogoLight', 'heroLogoDark', 'iconMark', 'favicon'] as const
 export type BrandLogoField = (typeof LOGO_FIELDS)[number]
 
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -229,42 +229,186 @@ function fromBase64Utf8(b64: string): string {
   return new TextDecoder().decode(bytes)
 }
 
-/** Strips active content, scripts, event handlers, and external URLs from SVG. */
+// ---- URL scrubbing (the single function behind the three sinks) ------------------------------------------------------
+//
+// Credentials ride in URLs (userinfo, query, fragment, ;matrix params) and URLs arrive INSIDE content (CSS text, page
+// text, labels, SVG, model output), so redaction is applied to what LEAVES (prompt, API response, storage), not per
+// field at the source. Lexical and linear: no URL parsing, no scheme list, no word boundaries.
+
+export interface WorkMeter { reads: number }
+
+// encoded forms of / : ? # @ → the literal character (percent, HTML references, CSS escapes), so pass 2 sees them
+const PUNCT_ENCODED = new RegExp(
+  [
+    '%(?:2[fF]|3[aA]|3[fF]|23|40)',
+    '&#0*(?:47|58|63|35|64)(?:;|(?!\\d))',
+    '&#[xX]0*(?:2[fF]|3[aA]|3[fF]|23|40)(?:;|(?![0-9a-fA-F]))',
+    '&(?:sol|colon|quest|num|commat);',
+    '\\\\0{0,4}(?:2[fF]|3[aA]|3[fF]|23|40)(?:\\r\\n|[ \\t\\n\\r\\f]|(?![0-9a-fA-F]))',
+    '\\\\[/:?#@]',
+  ].join('|'),
+  'g',
+)
+const PUNCT_BY_CODE: Record<string, string> = { '2f': '/', '3a': ':', '3f': '?', '23': '#', '40': '@', '47': '/', '58': ':', '63': '?', '35': '#', '64': '@' }
+const PUNCT_BY_NAME: Record<string, string> = { sol: '/', colon: ':', quest: '?', num: '#', commat: '@' }
+
+function decodePunct(m: string): string {
+  if (m[0] === '%') return PUNCT_BY_CODE[m.slice(1).toLowerCase()]!
+  if (m[0] === '&') {
+    if (m[1] !== '#') return PUNCT_BY_NAME[m.slice(1, -1)]!
+    const hex = m[2] === 'x' || m[2] === 'X'
+    const digits = m.slice(hex ? 3 : 2).replace(/;$/, '').replace(/^0+/, '')
+    return PUNCT_BY_CODE[hex ? digits.toLowerCase() : digits]!
+  }
+  // CSS escape: backslash + literal char, or backslash + hex code (+ optional whitespace)
+  const body = m.slice(1)
+  if (body.length === 1 && '/:?#@'.includes(body)) return body
+  return PUNCT_BY_CODE[body.replace(/[ \t\n\r\f]+$/, '').replace(/^0+/, '').toLowerCase()] ?? m
+}
+
+const RUN_TERMINATOR = new Set([' ', '\t', '\n', '\r', '\f', '"', "'", '`', '\\', '<', '>', '(', ')', '[', ']', '{', '}', ',', '|', '^'])
+
+function scrubRun(run: string): string {
+  // userinfo: after each `//`, up to the last `@` that comes before the next `/`, `?` or `#`
+  let r = run
+  for (let from = 0; ;) {
+    const d = r.indexOf('//', from)
+    if (d < 0) break
+    let k = d + 2
+    let at = -1
+    while (k < r.length && r[k] !== '/' && r[k] !== '?' && r[k] !== '#') {
+      if (r[k] === '@') at = k
+      k++
+    }
+    if (at >= 0) r = r.slice(0, d + 2) + r.slice(at + 1)
+    from = d + 2
+  }
+  // `;params` up to the next `/`, `?` or `#`; the query and fragment to the end of the run
+  let out = ''
+  for (let i = 0; i < r.length; i++) {
+    const c = r[i]!
+    if (c === '?' || c === '#') break
+    if (c === ';') {
+      while (i + 1 < r.length && r[i + 1] !== '/' && r[i + 1] !== '?' && r[i + 1] !== '#') i++
+      continue
+    }
+    out += c
+  }
+  return out
+}
+
+/** Removes userinfo, `;params`, query and fragment from every URL-shaped run in `text` (idempotent, linear). */
+export function redactUrlsInText(text: string, meter?: WorkMeter): string {
+  if (typeof text !== 'string' || !text) return text
+  let t = text
+  for (let i = 0; i < 8; i++) {
+    if (meter) meter.reads += t.length
+    const next = t.replace(PUNCT_ENCODED, decodePunct)
+    if (next.length === t.length) break
+    t = next
+  }
+  if (meter) meter.reads += t.length
+  const parts: string[] = []
+  let start = 0
+  const n = t.length
+  for (let i = 0; i <= n; i++) {
+    if (i < n && !RUN_TERMINATOR.has(t[i]!)) continue
+    if (i > start) {
+      const run = t.slice(start, i)
+      parts.push(run.includes('/') ? scrubRun(run) : run)
+    }
+    if (i < n) parts.push(t[i]!)
+    start = i + 1
+  }
+  return parts.join('')
+}
+
+const SAFE_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/
+
+/** Deep copy of `value` with every string passed through redactUrlsInText (image data URLs are exempt by shape). */
+export function redactUrlsDeep<T>(value: T, depth = 0): T {
+  if (typeof value === 'string') {
+    if (value.length > 64 && SAFE_IMAGE_DATA_URL.test(value)) return value
+    return redactUrlsInText(value) as unknown as T
+  }
+  if (value === null || typeof value !== 'object') return value
+  if (depth >= 20) return null as unknown as T
+  if (Array.isArray(value)) return value.map((v) => redactUrlsDeep(v, depth + 1)) as unknown as T
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = redactUrlsDeep(v, depth + 1)
+  return out as T
+}
+
+// ---- SVG: reject-only gate (the server cleaner in server/sanitizeDsHtml.ts parses and allowlists) ---------------------
+
+/** Elements a branding SVG may contain (case-exact: it is an XML document). */
+export const BRAND_SVG_TAGS: readonly string[] = [
+  'svg', 'g', 'defs', 'symbol', 'use', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'pattern', 'marker',
+  'title', 'desc', 'style', 'image', 'filter', 'feGaussianBlur', 'feOffset', 'feBlend', 'feColorMatrix',
+  'feFlood', 'feComposite', 'feMerge', 'feMergeNode', 'feDropShadow',
+]
+const BRAND_SVG_TAG_SET = new Set(BRAND_SVG_TAGS)
+const SVG_NS_PAIRS = [
+  /\sxmlns\s*=\s*(?:"http:\/\/www\.w3\.org\/2000\/svg"|'http:\/\/www\.w3\.org\/2000\/svg')/g,
+  /\sxmlns:xlink\s*=\s*(?:"http:\/\/www\.w3\.org\/1999\/xlink"|'http:\/\/www\.w3\.org\/1999\/xlink')/g,
+]
+const RASTER_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/
+
+function decodeReferences(s: string): string | null {
+  const dec = (m: string, dn?: string, hx?: string, name?: string): string => {
+    if (name) return ({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", colon: ':', sol: '/', num: '#', quest: '?', commat: '@', Tab: '\t', NewLine: '\n' } as Record<string, string>)[name] ?? m
+    const cp = dn !== undefined ? Number(dn) : parseInt(hx!, 16)
+    return cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : ' '
+  }
+  let t = s
+  for (let i = 0; i < 6; i++) {
+    const next = t.replace(/&#(\d{1,7});?|&#[xX]([0-9a-fA-F]{1,6});?|&([A-Za-z]+);/g, (m, dn, hx, name) => dec(m, dn, hx, name))
+    if (next === t) return t
+    t = next
+  }
+  return null // nested deeper than any real file: fail closed
+}
+
+/** Reject-only: true when `svg` holds no active content and no external reference (it never edits). G1-G7 of the branding boundary note. */
+export function isSafeBrandSvg(svg: string): boolean {
+  if (typeof svg !== 'string' || !svg) return false
+  const t = decodeReferences(svg)
+  if (t === null) return false
+  if (t.includes('<!') || t.includes('<?')) return false // G1: DOCTYPE, ENTITY, comments, CDATA, PIs
+  for (const m of t.matchAll(/<\/?([A-Za-z_][^\s/>]*)/g)) if (!BRAND_SVG_TAG_SET.has(m[1]!)) return false // G2
+  if (/[\s/"']on[a-z]+\s*=/i.test(t)) return false // G3
+  let plain = t
+  for (const re of SVG_NS_PAIRS) plain = plain.replace(re, '')
+  if (plain.includes('://')) return false // G4
+  for (const m of t.matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+    const local = m[1]!.slice(m[1]!.lastIndexOf(':') + 1).toLowerCase()
+    if (local !== 'href' && local !== 'src') continue
+    const v = (m[2] ?? m[3] ?? m[4] ?? '').trim()
+    if (!v.startsWith('#') && !RASTER_DATA_URL.test(v)) return false // G5
+  }
+  const calls = t.match(/url\(/gi)?.length ?? 0
+  const local = t.match(/url\(\s*(["']?)#[^)"'\s]*\1\s*\)/gi)?.length ?? 0
+  if (calls !== local || /image-set\(|cross-fade\(|element\(|\bsrc\(/i.test(t)) return false // G6
+  if (/@import/i.test(t) || t.includes('\\')) return false // G7
+  return true
+}
+
+/** Cuts the `<svg>…</svg>` element out of `raw` and returns it unchanged when isSafeBrandSvg holds, else null. Never repairs. */
 export function sanitizeSvgMarkup(raw: string): string | null {
   if (typeof raw !== 'string') return null
-  let svg = raw.trim()
-  const start = svg.search(/<svg[\s>]/i)
+  const svg = raw.trim()
+  const start = svg.search(/<svg[\s>/]/)
   if (start < 0) return null
-  svg = svg.slice(start)
-  const end = svg.search(/<\/svg\s*>/i)
+  let end = -1
+  for (const m of svg.matchAll(/<\/svg\s*>/g)) end = m.index! + m[0].length
   if (end < 0) return null
-  svg = svg.slice(0, end + svg.slice(end).indexOf('>') + 1)
-
-  // Remove dangerous elements completely
-  svg = svg
-    .replace(/<(script|foreignObject|iframe|object|embed|audio|video|applet)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<(script|foreignObject|iframe|object|embed|audio|video|applet)\b[^>]*\/?>/gi, '')
-    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
-    .replace(/<!ENTITY[\s\S]*?>/gi, '')
-    // Strip inline event handlers (onload=, onclick=, onerror=, ...)
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    // Strip javascript:/vbscript:/data:text/html in href / xlink:href / src
-    .replace(/\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
-    // Keep only same-document references (href="#id"); external/relative/protocol-relative hrefs and src are dropped
-    .replace(/(?<![\w:.-])(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!["'#])[^\s>]+)/gi, '')
-    // Strip external @import or remote url(...) inside <style> blocks
-    .replace(/@import\s+[^;]+;?/gi, '')
-    .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:)[^)]*\)/gi, 'none')
-
-  // Ensure xmlns so <img> renders the SVG reliably across browsers
-  if (!/\bxmlns\s*=/i.test(svg.slice(0, svg.indexOf('>') + 1))) {
-    svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"')
-  }
-  return svg
+  const cut = svg.slice(start, end)
+  return isSafeBrandSvg(cut) ? cut : null
 }
 
 /**
- * Provenance form of a source URL: scheme + host + path only. Userinfo, query and fragment can carry
+ * Provenance form of a source URL: scheme + host + path only. Userinfo, ;matrix params, query and fragment can carry
  * signed tokens, so they never reach the model prompt, storage, audit or the shared branding API.
  */
 export function redactSourceUrl(raw: unknown): string | undefined {
@@ -272,7 +416,8 @@ export function redactSourceUrl(raw: unknown): string | undefined {
   let u: URL
   try { u = new URL(raw.trim()) } catch { return undefined }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined
-  return `${u.protocol}//${u.host}${u.pathname}`
+  const path = u.pathname.split('/').map((seg) => seg.split(';')[0]).join('/')
+  return `${u.protocol}//${u.host}${path}`
 }
 
 export function svgToDataUrl(rawSvg: string): string | null {
@@ -286,7 +431,7 @@ export function svgToDataUrl(rawSvg: string): string | null {
  * Validates and sanitizes an image data URL (PNG, JPEG, WebP, GIF, ICO, SVG).
  * Returns the cleaned data URL, null if empty, or undefined if invalid.
  */
-export function sanitizeImageDataUrl(raw: unknown): string | null | undefined {
+export function sanitizeImageDataUrl(raw: unknown, svgCleaner: (svg: string) => string | null = svgToDataUrl): string | null | undefined {
   if (raw === null || raw === undefined || raw === '') return null
   if (typeof raw !== 'string') return undefined
   const s = raw.trim()
@@ -306,7 +451,7 @@ export function sanitizeImageDataUrl(raw: unknown): string | null | undefined {
     } catch {
       return undefined
     }
-    const clean = svgToDataUrl(decoded)
+    const clean = svgCleaner(decoded)
     return clean ?? undefined
   }
 

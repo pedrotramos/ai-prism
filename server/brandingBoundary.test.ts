@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { extractBrandingFromFolder, extractBrandingFromUrl } from './brandingAgent.ts'
-import { brandSvgToDataUrl, cleanBrandingImages, sanitizeBrandImageDataUrl, sanitizeBrandSvg } from './sanitizeDsHtml.ts'
+import { brandSvgToDataUrl, cleanBrandingImages, sanitizeBrandImageDataUrl, sanitizeBrandSvg, stripRemoteCssUrls } from './sanitizeDsHtml.ts'
 import { rasterizeSvg } from './chartRaster.ts'
 import { isSafeBrandSvg, normalizeBranding, redactUrlsDeep, redactUrlsInText, sanitizeImageDataUrl } from '../shared/branding.ts'
 
@@ -43,8 +43,8 @@ const U = (c: string, p = '/a.svg') => `https://cdn.example${p}?access_token=${c
 const wrap = (head: string, body = '') => `<!doctype html><html><head><title>Acme</title>${head}</head><body>${body}</body></html>`
 
 const URL_VECTORS: Vector[] = [
-  { name: 'submitted-url', build: (c, e) => ({ html: wrap(''), submit: e(`https://u:p@brand.example/?q=${c}#f=${c}`) }) },
-  { name: 'redirect-final-url', build: (c, e) => ({ html: wrap(''), finalUrl: e(`https://brand.example/home;sid=${c}?code=${c}`) }) },
+  { name: 'submitted-url', build: (c) => ({ html: wrap(''), submit: `https://u:p@brand.example/?q=${c}#f=${c}` }) },
+  { name: 'redirect-final-url', build: (c) => ({ html: wrap(''), finalUrl: `https://brand.example/home;sid=${c}?code=${c}#f` }) },
   { name: 'icon-href', build: (c, e) => ({ html: wrap(`<link rel="icon" href="${e(U(c))}">`), files: { [U(c)]: { type: 'image/svg+xml', body: TINY_SVG } } }) },
   { name: 'img-src', build: (c, e) => ({ html: wrap('', `<header><a href="/" class="brand-logo"><img src="${e(U(c, '/logo.svg'))}" alt="Acme logo"></a></header>`), files: { [U(c, '/logo.svg')]: { type: 'image/svg+xml', body: TINY_SVG } } }) },
   { name: 'srcset', build: (c, e) => ({ html: wrap('', `<header><img srcset="${e(U(c, '/l1.svg'))} 1x, ${e(U(c, '/l2.svg'))} 2x" alt="Acme logo"></header>`) }) },
@@ -303,4 +303,14 @@ test('AC-R7: shared/branding.ts stays client-safe (no server/ or sanitize-html i
   for (const spec of imports) {
     assert.doesNotMatch(spec, /server\/|sanitize-html|node:/, `forbidden import ${spec}`)
   }
+})
+
+test('stripRemoteCssUrls({ fragmentOnly }) keeps url(#id) and nothing else; cleanBrandingImages drops a rejected SVG', () => {
+  const css = 'a{fill:url(#g)} b{fill:url(data:image/png;base64,AAAA)} c{fill:url(x.png)} d{fill:url(https://e.example/?t=1)}'
+  const out = stripRemoteCssUrls(css, { fragmentOnly: true })
+  assert.match(out, /url\(#g\)/)
+  assert.doesNotMatch(out, /data:|x\.png|e\.example/)
+  const cleaned = cleanBrandingImages({ logoLight: svgUrl('<svg><script>x</script><foreignObject/></svg>'), logoDark: svgUrl('<svg><image href="https://e.example/?t=1"/></svg>'), favicon: svgUrl(TINY_SVG) })
+  assert.ok(cleaned.favicon && sanitizeBrandSvg(Buffer.from(cleaned.favicon.split(',')[1]!, 'base64').toString()))
+  assert.doesNotMatch(expand(JSON.stringify(cleaned)), /e\.example|script/)
 })

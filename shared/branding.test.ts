@@ -54,7 +54,7 @@ test('disabled branding emits no CSS overrides', () => {
   assert.deepEqual(vars, {})
 })
 
-test('SVG sanitizer strips scripts, event handlers, foreignObject, and remote urls', () => {
+test('SVG gate rejects hostile markup (never repairs it) and accepts canonical SVG', () => {
   const dirty = `
     <svg viewBox="0 0 100 100" onload="alert(1)">
       <script>alert("xss")</script>
@@ -63,18 +63,11 @@ test('SVG sanitizer strips scripts, event handlers, foreignObject, and remote ur
       <a xlink:href="javascript:alert(2)"><rect width="50" height="50" onclick="evil()" fill="#F37021"/></a>
     </svg>
   `
-  const clean = sanitizeSvgMarkup(dirty)
-  assert.ok(clean)
-  assert.ok(clean.includes('xmlns="http://www.w3.org/2000/svg"'))
-  assert.ok(!/script/i.test(clean))
-  assert.ok(!/onload|onclick/i.test(clean))
-  assert.ok(!/foreignObject/i.test(clean))
-  assert.ok(!/javascript:/i.test(clean))
-  assert.ok(!/@import/i.test(clean))
-  assert.ok(!/evil\.test/i.test(clean))
-
-  const dataUrl = svgToDataUrl(dirty)
-  assert.ok(dataUrl?.startsWith('data:image/svg+xml;base64,'))
+  assert.equal(sanitizeSvgMarkup(dirty), null)
+  assert.equal(svgToDataUrl(dirty), null)
+  const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#F37021"/></svg>'
+  assert.equal(sanitizeSvgMarkup(`<?xml version="1.0"?>\n${ok}\n`), ok)
+  assert.ok(svgToDataUrl(ok)?.startsWith('data:image/svg+xml;base64,'))
   assert.equal(sanitizeImageDataUrl('data:text/html;base64,PHNjcmlwdD4='), undefined)
   assert.equal(sanitizeImageDataUrl('https://evil.test/logo.png'), undefined)
 })
@@ -161,32 +154,24 @@ test('branding provenance drops URL query, fragment and userinfo before persiste
   assert.equal(redactSourceUrl('not a url'), undefined)
 })
 
-test('SVG sanitizer drops external href and xlink:href but keeps same-document fragments', () => {
-  const clean = sanitizeSvgMarkup(
-    '<svg><image href="https://assets.example/t.svg"/><image xlink:href=\'//assets.example/t.svg\'/><use href="#a"/><use xlink:href="#b"/></svg>',
-  )
-  assert.ok(clean)
-  assert.doesNotMatch(clean, /assets\.example/)
-  assert.match(clean, /href="#a"/)
-  assert.match(clean, /xlink:href="#b"/)
-  assert.ok(clean.includes('xmlns="http://www.w3.org/2000/svg"'))
+test('SVG gate rejects external href and xlink:href but accepts same-document fragments', () => {
+  assert.equal(sanitizeSvgMarkup('<svg><image href="https://assets.example/t.svg"/></svg>'), null)
+  assert.equal(sanitizeSvgMarkup("<svg><image xlink:href='//assets.example/t.svg'/></svg>"), null)
+  assert.ok(sanitizeSvgMarkup('<svg><use href="#a"/><use xlink:href="#b"/></svg>'))
 })
 
-test('SVG href stripping tolerates case, whitespace and quoting variants', () => {
+test('SVG gate catches href case, whitespace, quoting and separator variants', () => {
   const variants = [
     'href = "http://evil.example/a"',
     "href\t=\n'http://evil.example/a'",
     'HREF=http://evil.example/a',
     'xlink:HREF = "//evil.example/a"',
-    'XLINK:href=\'https://evil.example/a\'',
-    'href="https://evil.example/a"',
+    "XLINK:href='https://evil.example/a'",
+    'h&#114;ef="https://evil.example/a"',
   ]
   for (const v of variants) {
     for (const sep of [' ', '\n', '/']) {
-      const clean = sanitizeSvgMarkup(`<svg><image${sep}${v}/><use href = "#ok"/></svg>`)
-      assert.ok(clean, v)
-      assert.doesNotMatch(clean, /evil\.example/, JSON.stringify(sep + v))
-      assert.match(clean, /href = "#ok"/)
+      assert.equal(sanitizeSvgMarkup(`<svg><image${sep}${v}/><use href = "#ok"/></svg>`), null, JSON.stringify(sep + v))
     }
   }
 })

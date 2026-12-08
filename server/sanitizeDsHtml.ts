@@ -23,6 +23,7 @@
 import sanitizeHtml from 'sanitize-html'
 import { classifyImageSrc, EMPTY_EGRESS_POLICY, externalUrlHosts } from '../shared/urlEgressPolicy.ts'
 import { logEgress } from './egressLog.ts'
+import { BRAND_LOGO_MAX_CHARS, BRAND_SVG_TAGS, LOGO_FIELDS, isSafeBrandSvg, redactUrlsInText, sanitizeImageDataUrl } from '../shared/branding.ts'
 
 // htmlparser2 reports SVG element names with the spec's camelCase
 // (linearGradient), attribute names in lower case (the browser re-cases them)
@@ -124,6 +125,8 @@ const isWs = (c: string | undefined): boolean => c === ' ' || c === '\t' || c ==
 // what the tests measure (cssScanWork) is the production path.
 interface Meter {
   reads: number
+  /** keep only url(#fragment) (branding SVG: no data:, no relative path) */
+  fragmentOnly?: boolean
 }
 type Attribs = Record<string, string>
 const newMeter = (): Meter => ({ reads: 0 })
@@ -220,12 +223,15 @@ function localUrlArg(t: string, open: number, meter: Meter): number {
   if (t[k] !== ')') return read(-1)
   // the value is read again by the slice and the scheme checks
   meter.reads += end - start
-  return read(localUrlValue(t.slice(start, end)) ? k : -1)
+  const v = t.slice(start, end)
+  return read((meter.fragmentOnly ? v[0] === '#' : localUrlValue(v)) ? k : -1)
 }
 
 // pass 2
-export function stripRemoteCssUrls(input: string): string {
-  return scanCss(input, newMeter())
+export function stripRemoteCssUrls(input: string, opts: { fragmentOnly?: boolean } = {}): string {
+  const meter = newMeter()
+  if (opts.fragmentOnly) meter.fragmentOnly = true
+  return scanCss(input, meter)
 }
 
 // For tests: the characters the CSS pass reads for `input` (see newMeter).
@@ -623,4 +629,126 @@ export function cleanStoredSlides(slides: unknown): unknown {
 export function cleanStoredBlocks<B>(blocks: B): B {
   if (!Array.isArray(blocks) || !blocks.some((b) => b && (b as { type?: unknown }).type === 'deck-html')) return blocks
   return blocks.map((b) => (b && (b as { type?: unknown }).type === 'deck-html' ? { ...b, slides: cleanStoredSlides((b as { slides?: unknown }).slides) } : b)) as unknown as B
+}
+
+// ---- branding SVG (logos, favicon) -------------------------------------------------------------------------------------
+//
+// A brand logo comes from a third-party site or an uploaded folder and is stored for every user. It is parsed (not
+// regex-repaired), allowlisted element by element and attribute by attribute on the DECODED values (htmlparser2 decodes
+// character references, so `h&#114;ef` is just an unknown attribute name), then checked by the shared reject-only gate
+// isSafeBrandSvg (shared/branding.ts), which is also what the client runs. Case matters in this XML profile (viewBox,
+// linearGradient), so unlike the DS thumbnail profile above, names are never lower-cased.
+
+const BRAND_SVG_NS = 'http://www.w3.org/2000/svg'
+const BRAND_SVG_ATTR_CASE: Record<string, string> = {
+  viewbox: 'viewBox', preserveaspectratio: 'preserveAspectRatio', gradientunits: 'gradientUnits',
+  gradienttransform: 'gradientTransform', patternunits: 'patternUnits', patterntransform: 'patternTransform',
+  clippathunits: 'clipPathUnits', markerwidth: 'markerWidth', markerheight: 'markerHeight', refx: 'refX',
+  refy: 'refY', textlength: 'textLength',
+}
+const BRAND_SVG_ATTRS = new Set([
+  ...SVG_ATTRS.filter((a) => !a.startsWith('xmlns')).map((a) => BRAND_SVG_ATTR_CASE[a] ?? a),
+  'id', 'class', 'style', 'width', 'height', 'xml:space', 'version', 'spreadMethod', 'marker-start', 'marker-mid', 'marker-end',
+  'stdDeviation', 'in', 'in2', 'result', 'mode', 'values', 'type', 'operator', 'k1', 'k2', 'k3', 'k4',
+  'flood-color', 'flood-opacity', 'color-interpolation-filters', 'filterUnits', 'primitiveUnits', 'filter',
+])
+const BRAND_ENCODED_PUNCT = /%(?:2[fF]|3[aA]|3[fF]|23|40)/
+const BRAND_RASTER_DATA = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/
+
+function cleanBrandSvgAttribs(tagName: string, attribs: Attribs, root: boolean): Attribs {
+  const out: Attribs = {}
+  if (root) out.xmlns = BRAND_SVG_NS
+  for (const [name, raw] of Object.entries(attribs)) {
+    const value = String(raw)
+    if (name === 'href' || name === 'xlink:href') {
+      const v = value.trim()
+      if (tagName === 'use' && v.startsWith('#')) out[name] = v
+      else if (tagName === 'image' && BRAND_RASTER_DATA.test(v)) out[name] = v
+      continue
+    }
+    if (!BRAND_SVG_ATTRS.has(name)) continue // unknown, namespaced, on*, src, entity-spelled names: gone
+    // a value that is (or hides) a URL with a query/userinfo/fragment is not a presentation value
+    if (BRAND_ENCODED_PUNCT.test(value) || (name !== 'style' && redactUrlsInText(value) !== value)) continue
+    if (CSS_URL_ATTRS.includes(name)) {
+      const clean = stripRemoteCssUrls(value, { fragmentOnly: true })
+      if (name === 'style') {
+        if (clean.trim()) out[name] = clean
+      } else out[name] = clean !== value ? 'none' : value
+      continue
+    }
+    out[name] = value
+  }
+  return out
+}
+
+function brandSvgOptions(): Parameters<typeof sanitizeHtml>[1] {
+  let seenRoot = false
+  // `parser` (htmlparser2 options) is accepted by sanitize-html but missing from its typings
+  return {
+    // decodeEntities off: a text node arrives whole (decoding splits it at every reference), so textFilter judges all of it;
+    // attribute values are then raw, which only makes the checks stricter (an entity-spelled scheme is not `#` nor a data: raster)
+    parser: { xmlMode: true, decodeEntities: false },
+    allowedTags: [...BRAND_SVG_TAGS],
+    disallowedTagsMode: 'discard',
+    allowedAttributes: false as unknown as Record<string, string[]>, // every attribute reaches cleanBrandSvgAttribs, which allowlists
+    allowedSchemes: ['data'],
+    allowedSchemesAppliedToAttributes: ['href', 'xlink:href'],
+    allowProtocolRelative: false,
+    allowVulnerableTags: true, // <style> only: its text is cleaned below
+    nonTextTags: ['script', 'textarea', 'option', 'foreignObject', 'metadata', 'iframe', 'object', 'embed'],
+    parseStyleAttributes: false,
+    textFilter: (text: string) => {
+      const r = redactUrlsInText(text)
+      return r.includes('://') || r !== text ? '' : text
+    },
+    transformTags: {
+      '*': (tagName: string, attribs: Attribs) => {
+        const root = tagName === 'svg' && !seenRoot
+        if (root) seenRoot = true
+        return { tagName, attribs: cleanBrandSvgAttribs(tagName, attribs, root) }
+      },
+    },
+  } as Parameters<typeof sanitizeHtml>[1]
+}
+
+/** The branding-safe form of `raw` SVG markup, or null when it is not an SVG or cannot be made safe. Idempotent. */
+export function sanitizeBrandSvg(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > BRAND_LOGO_MAX_CHARS) return null
+  const start = raw.search(/<svg[\s>/]/)
+  if (start < 0) return null
+  let end = -1
+  for (const m of raw.matchAll(/<\/svg\s*>/g)) end = m.index! + m[0].length
+  if (end < 0) return null
+  let out = sanitizeHtml(raw.slice(start, end), brandSvgOptions())
+  out = out.replace(STYLE_BLOCK, (_: string, open: string, css: string, close: string) => open + stripRemoteCssUrls(css, { fragmentOnly: true }) + close)
+  if (!out.startsWith('<svg')) return null
+  if (out.includes('xlink:href=')) out = out.replace('<svg ', `<svg xmlns:xlink="http://www.w3.org/1999/xlink" `)
+  return isSafeBrandSvg(out) ? out : null
+}
+
+export function brandSvgToDataUrl(raw: unknown): string | null {
+  const clean = sanitizeBrandSvg(raw)
+  if (!clean) return null
+  const url = `data:image/svg+xml;base64,${Buffer.from(clean, 'utf8').toString('base64')}`
+  return url.length <= BRAND_LOGO_MAX_CHARS ? url : null
+}
+
+/** The shared sanitizeImageDataUrl contract, with SVG going through the server cleaner. */
+export function sanitizeBrandImageDataUrl(raw: unknown): string | null | undefined {
+  return sanitizeImageDataUrl(raw, brandSvgToDataUrl)
+}
+
+/** Cleans every logo/icon/favicon field of a branding-shaped object (the original is kept when it cannot be cleaned: the shared gate decides). */
+export function cleanBrandingImages<T>(b: T): T {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return b
+  const out = { ...(b as Record<string, unknown>) }
+  for (const f of LOGO_FIELDS) {
+    const v = out[f]
+    if (typeof v !== 'string' || !v) continue
+    const clean = sanitizeBrandImageDataUrl(v)
+    if (clean) out[f] = clean
+    else if (clean === null) out[f] = null
+    else if (/^data:image\/svg/i.test(v.trim())) out[f] = null // an SVG the cleaner rejects is dropped, never passed through
+  }
+  return out as T
 }
