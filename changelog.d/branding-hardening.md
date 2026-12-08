@@ -1,0 +1,3 @@
+### Security
+
+- **Hardening do branding white-label após o #286.** A URL de origem do branding guarda só esquema, host e caminho (sem usuário, query nem fragmento), então tokens assinados não vão mais para o prompt do modelo, o `app_settings`, o `admin_audit` nem a API de branding. O sanitizador de SVG descarta `href`/`xlink:href` que não sejam referências `#id` do próprio documento. O texto extraído do site vai ao modelo cercado como dado não confiável, com instrução de sistema para tratá-lo só como dado. As rotas de extração por URL e por pasta passam a usar o limite de chamadas ao modelo (turnos), não só o limite geral da API.

@@ -250,6 +250,8 @@ export function sanitizeSvgMarkup(raw: string): string | null {
     .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     // Strip javascript:/vbscript:/data:text/html in href / xlink:href / src
     .replace(/\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
+    // Keep only same-document references (href="#id"); external/relative/protocol-relative hrefs and src are dropped
+    .replace(/\s+(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|(?!["'#])[^\s>]+)/gi, '')
     // Strip external @import or remote url(...) inside <style> blocks
     .replace(/@import\s+[^;]+;?/gi, '')
     .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:)[^)]*\)/gi, 'none')
@@ -259,6 +261,18 @@ export function sanitizeSvgMarkup(raw: string): string | null {
     svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"')
   }
   return svg
+}
+
+/**
+ * Provenance form of a source URL: scheme + host + path only. Userinfo, query and fragment can carry
+ * signed tokens, so they never reach the model prompt, storage, audit or the shared branding API.
+ */
+export function redactSourceUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  let u: URL
+  try { u = new URL(raw.trim()) } catch { return undefined }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined
+  return `${u.protocol}//${u.host}${u.pathname}`
 }
 
 export function svgToDataUrl(rawSvg: string): string | null {
@@ -360,7 +374,8 @@ export function normalizeBranding(raw: unknown): UiBranding {
     darkSurfaces: cleanSurfaces(r.darkSurfaces),
   }
   if (typeof r.sourceUrl === 'string' && /^https?:\/\//i.test(r.sourceUrl.trim())) {
-    out.sourceUrl = r.sourceUrl.trim().slice(0, 300)
+    const safe = redactSourceUrl(r.sourceUrl)
+    if (safe) out.sourceUrl = safe.slice(0, 300)
   }
   if (typeof r.updatedAt === 'string' && r.updatedAt.length <= 40) {
     out.updatedAt = r.updatedAt
