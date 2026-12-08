@@ -71,6 +71,17 @@ async function serve(page, calls) {
 
 const placeholder = (page, n) => page.getByRole('button', { name: /Open app/i }).nth(n)
 const viewFrame = (page, n = 0) => page.frameLocator('iframe[data-mcp-app]').nth(n)
+// the View is ready and the host applied the height it reported (the frame follows the View's content height)
+async function viewSettled(page, n) {
+  await expect(viewFrame(page, n).locator('#status')).toHaveText('ready')
+  await expect
+    .poll(async () => {
+      const frame = await page.locator('iframe[data-mcp-app]').nth(n).evaluate((el) => el.getBoundingClientRect().height)
+      const content = await viewFrame(page, n).locator('html').evaluate((el) => el.scrollHeight)
+      return Math.abs(frame - content) <= 2
+    })
+    .toBe(true)
+}
 
 test('AC1 with the feature off there is no placeholder, and the frame is never created', async ({ browser }) => {
   const { ctx, page, errors } = await open(browser)
@@ -181,11 +192,13 @@ test('AC5 ui/message puts the text in the composer and sends nothing', async ({ 
 test('AC5 a fourth View cannot open while three are active', async ({ browser }) => {
   const { ctx, page, errors } = await open(browser)
   await serve(page, [uiCall(1), uiCall(2), uiCall(3), uiCall(4)])
-  // each opened placeholder turns into the open state, so the next closed one is always the first
-  // and each click waits for its View, or a click lands on the placeholder that is still turning into one
+  // each opened placeholder turns into the open state, so the next closed one is always the first. A View is
+  // settled (its frame at the height the View reported) before the next click: the frame mounts at 240 px and
+  // grows once the View reports its size, which moves the next placeholder down and a click aimed at it can miss
   for (let i = 0; i < 3; i++) {
     await placeholder(page, 0).click()
     await expect(page.locator('iframe[data-mcp-app]')).toHaveCount(i + 1)
+    await viewSettled(page, i)
   }
   await expect(page.locator('iframe[data-mcp-app]')).toHaveCount(3)
   const fourth = page.getByRole('button', { name: /Open app/i }).last()

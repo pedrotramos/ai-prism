@@ -36,7 +36,7 @@ const MAX_KEYS = 50_000
 const API_PATH = /^\/api\//i
 const CSP_REPORT_PATH = /^\/api\/csp-report\/?$/i
 const TURN_PATH =
-  /^\/api\/(?:chat|sessions\/[^/]+\/(?:continue|compact|messages\/[^/]+\/regenerate)|(?:decks|spreadsheets|documents)\/[^/]+\/tweak)\/?$/i
+  /^\/api\/(?:chat|sessions\/[^/]+\/(?:continue|compact|messages\/[^/]+\/regenerate)|(?:decks|spreadsheets|documents)\/[^/]+\/tweak|admin\/branding\/extract-(?:url|folder))\/?$/i
 
 const TURN_ATTACH_PATH = /^\/api\/turns\/[^/]+\/events\/?$/i
 const TURN_CANCEL_PATH = /^\/api\/turns\/[^/]+\/cancel\/?$/i
