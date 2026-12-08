@@ -105,14 +105,58 @@ test('a map whose labels do not resolve becomes a table (not a map)', async () =
   assert.ok(!out.includes('data-prism-chart-svg'))
 })
 
-test('a geometry that failed to load: pending for the preview, a table once the export asks for a final answer', async () => {
+// A transient failure is retried with backoff (bounded); only then is the figure the table. Time is injected: no test sleeps.
+const noSleep = () => {
+  const waits: number[] = []
+  return { waits, sleep: async (ms: number) => void waits.push(ms) }
+}
+const flaky = (failFirst: number, log: string[] = []) => {
+  let calls = 0
+  const ok = fetcher(log)
+  return async (name: string): Promise<unknown> => {
+    if (calls++ < failFirst) throw new Error('HTTP 503')
+    return ok(name)
+  }
+}
+
+test('a transient geometry failure is retried with backoff and the map then draws (QA r1: the preview no longer stays blank)', async () => {
   resetGeoCache()
-  const maps = createDeckMaps(fetcher([], true))
+  const t = noSleep()
+  const maps = createDeckMaps(flaky(2), { sleep: t.sleep })
   const stored = slide(figure(uf))
-  await maps.preload([stored]) // never rejects: the preview keeps the placeholder
-  assert.equal(resolver(maps)(stored), stored)
-  await maps.preload([stored], { final: true })
+  assert.equal(await maps.preload([stored]), true)
+  assert.match(svgOf(resolver(maps)(stored)), /^<svg/)
+  assert.equal(t.waits.length, 2)
+  assert.ok(t.waits[1]! > t.waits[0]!, 'the backoff grows')
+})
+
+test('a geometry that keeps failing is tried a bounded number of times, then the figure is its table (preview and export alike)', async () => {
+  resetGeoCache()
+  const log: string[] = []
+  const t = noSleep()
+  const maps = createDeckMaps(fetcher(log, true), { sleep: t.sleep })
+  const stored = slide(figure(uf))
+  assert.equal(resolver(maps)(stored), stored, 'before the preload: the placeholder')
+  await maps.preload([stored]) // never rejects
+  assert.equal(log.filter((n) => n === 'manifest.json').length, 3, 'three attempts, then it gives up')
+  assert.equal(t.waits.length, 2)
   assert.match(resolver(maps)(stored), /<table/)
+  assert.ok(!resolver(maps)(stored).includes('data-prism-chart-svg'))
+})
+
+test('a later preload (another edit, another open) tries again: giving up is not forever', async () => {
+  resetGeoCache()
+  const t = noSleep()
+  let down = true
+  const ok = fetcher()
+  const maps = createDeckMaps(async (n) => (down ? Promise.reject(new Error('HTTP 503')) : ok(n)), { sleep: t.sleep })
+  const stored = slide(figure(uf))
+  await maps.preload([stored])
+  assert.match(resolver(maps)(stored), /<table/)
+  down = false
+  resetGeoCache()
+  await maps.preload([stored])
+  assert.match(svgOf(resolver(maps)(stored)), /^<svg/)
 })
 
 test('preload fetches only what a deck needs: no geometry for a deck without maps, one file per layer', async () => {

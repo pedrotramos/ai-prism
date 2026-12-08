@@ -87,3 +87,10 @@ test('hostile text in a title or a label is escaped in the shell', () => {
   const html = render({ type: 'chart', chartType: 'bar', title: hostile, series: [{ name: hostile, data: [{ label: hostile, value: 1 }] }] })
   assert.ok(!html.includes('<img src=x'), html)
 })
+
+test('a map the model sent with too many rows says how many were not drawn (C6 QA r1)', () => {
+  const spec = { v: 2, type: 'pointmap', data: { geo: [[-23.5, -46.6, 1, 'SP'], [-22.9, -43.2, 2, 'RJ']] }, format: { title: 'Stores' } }
+  const html = render({ type: 'chart', v: 2, spec, truncated: 60 })
+  assert.match(html, /data-chart-truncated[^>]*>[^<]*60/)
+  assert.doesNotMatch(render({ type: 'chart', v: 2, spec }), /data-chart-truncated/)
+})

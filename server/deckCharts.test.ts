@@ -96,3 +96,18 @@ test('a map spec is validated and stored as the canonical attribute, with no geo
   assert.deepEqual(JSON.parse(f!.spec as string).data, map.data)
   assert.ok(!/<svg|<path|data-prism-map/.test(out))
 })
+
+// C6 QA r1: a cut is visible. The canonical figure remembers how many rows were not drawn, so the drawing can say so (the stored spec is already cut).
+const pointsSpec = (n: number) => ({ v: 2, type: 'pointmap', data: { geo: Array.from({ length: n }, (_, i) => [-23 + (i % 40) * 0.01, -46 + Math.floor(i / 40) * 0.01, i + 1]) }, format: { title: 'Lojas' } })
+
+test('a map cut at save time is stamped with the number of rows not drawn, and the stamp is a fixed point', () => {
+  const once = save(fig(pointsSpec(560)))
+  assert.match(once, /data-prism-truncated="60"/)
+  assert.equal(save(once), once, 'saving again neither loses nor doubles the stamp')
+})
+
+test('a figure that was not cut carries no stamp, and a model-written stamp is not trusted', () => {
+  assert.doesNotMatch(save(fig(pointsSpec(20))), /data-prism-truncated/)
+  const forged = fig(pointsSpec(20)).replace('<figure ', '<figure data-prism-truncated="999999" ')
+  assert.doesNotMatch(save(forged), /data-prism-truncated/)
+})

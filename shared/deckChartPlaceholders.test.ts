@@ -140,3 +140,22 @@ test('a drawing that brings its own role and label does not double them', () => 
   assert.equal((open.match(/\baria-label=/g) || []).length, 1)
   assert.match(open, /aria-label="Receita|aria-label="[^"]*Sul lidera/, 'the description is the figure\'s own, not the renderer\'s')
 })
+
+// C6 QA r1: the drawing of a figure whose rows were cut says so (a note INSIDE the svg: the figure's children stay what the editor addresses by index).
+test('a truncated figure draws the localized note inside its svg; one that was not cut draws none', () => {
+  const stored = slide(figure(SPEC, 'class="prism-chart" data-size="half" data-prism-truncated="60"'))
+  const note = (locale: string, truncated: string) => resolveDeckCharts(stored, DEFAULT_CHART_THEME, { ...opts, locale, strings: { ...DEFAULT_CHART_STRINGS, truncated } })
+  assert.match(note('pt', 'Linhas além do limite sem desenhar: {dropped}.'), /<text[^>]*data-prism-chart-note[^>]*>Linhas além do limite sem desenhar: 60\.<\/text>/)
+  assert.match(note('en', 'Rows beyond the limit not drawn: {dropped}.'), /Rows beyond the limit not drawn: 60\./)
+  assert.ok(!resolveDeckCharts(slide(figure(SPEC)), DEFAULT_CHART_THEME, opts).includes('data-prism-chart-note'))
+  const out = note('pt', 'x {dropped}')
+  assert.equal((out.match(/<\/svg>/g) || []).length, 1)
+  assert.equal(stripResolvedDeckCharts(out), stored, 'stripping the drawing takes the note with it')
+})
+
+test('a malformed stamp draws no note', () => {
+  for (const bad of ['abc', '-3', '0', '1e9']) {
+    const out = resolveDeckCharts(slide(figure(SPEC, `class="prism-chart" data-prism-truncated="${bad}"`)), DEFAULT_CHART_THEME, { ...opts, strings: { ...DEFAULT_CHART_STRINGS, truncated: 'x {dropped}' } })
+    assert.ok(!out.includes('data-prism-chart-note'), bad)
+  }
+})
