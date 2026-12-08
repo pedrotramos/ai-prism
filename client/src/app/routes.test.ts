@@ -75,3 +75,19 @@ test('#/s/:token is the received share, and builds back', () => {
   assert.equal(routeHash({ view: 'share', token: 'abcDEF_-123' }), '#/s/abcDEF_-123')
   assert.deepEqual(parseRoute('#/s'), { view: 'chat', sessionId: null })
 })
+
+test('#/observability[/:tab] is recognised, the tab kept as typed (the page decides what it means)', () => {
+  assert.deepEqual(parseRoute('#/observability'), { view: 'observability', tab: null })
+  assert.deepEqual(parseRoute('#/observability/'), { view: 'observability', tab: null })
+  assert.deepEqual(parseRoute('#/observability/audit'), { view: 'observability', tab: 'audit' })
+  assert.deepEqual(parseRoute('#/observability/schedules'), { view: 'observability', tab: 'schedules' })
+  assert.deepEqual(parseRoute('#/observability/audit?action=share.'), { view: 'observability', tab: 'audit' })
+  assert.deepEqual(parseRoute('#/observability/audit/extra'), { view: 'chat', sessionId: null })
+})
+
+test('routeHash builds the observability hash parseRoute reads back', () => {
+  const routes: Route[] = [{ view: 'observability', tab: null }, { view: 'observability', tab: 'audit' }]
+  assert.equal(routeHash(routes[0]), '#/observability')
+  assert.equal(routeHash(routes[1]), '#/observability/audit')
+  for (const r of routes) assert.deepEqual(parseRoute(routeHash(r)), r)
+})
