@@ -271,3 +271,25 @@ test('URL extraction never puts the query/fragment in the result or prompt, and 
   assert.ok(user.indexOf('Ignore previous instructions') > user.indexOf('<untrusted_site_data>'))
   assert.ok(user.indexOf('Ignore previous instructions') < user.indexOf('</untrusted_site_data>'))
 })
+
+test('candidate source URLs do not expose credential query data to the prompt or the extraction result', async () => {
+  const html = '<html><head><title>Acme</title><meta property="og:image" content="https://brand.example/logo.svg?access_token=secret#f" /></head></html>'
+  const seen: Array<{ role: string; content: unknown }> = []
+  const fetcher = async (url: string | URL) => {
+    const value = String(url)
+    if (value.includes('/logo.svg')) return { status: 200, headers: { 'content-type': 'image/svg+xml' }, body: Buffer.from('<svg><rect width="10" height="10" fill="#123456"/></svg>'), url: value }
+    if (/favicon|\.css/.test(value)) return { status: 404, headers: {}, body: Buffer.alloc(0), url: value }
+    return { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(html), url: 'https://brand.example/' }
+  }
+  const result = await extractBrandingFromUrl('https://brand.example/', { email: 'admin@test.com', token: 'tok', language: 'en' }, {
+    fetcher: fetcher as never,
+    pickModel: async () => ({ id: 'm', vision: false }),
+    llmComplete: (async (_t: string, _m: string, messages: Array<{ role: string; content: unknown }>) => {
+      seen.push(...messages)
+      return JSON.stringify({ appName: 'Acme AI', accentColor: '#123456', rationale: 'ok' })
+    }) as never,
+  })
+  assert.equal(result.candidates.length, 1)
+  assert.equal(result.candidates[0]!.source, 'https://brand.example/logo.svg')
+  assert.doesNotMatch(JSON.stringify({ result, seen }), /access_token|secret/)
+})

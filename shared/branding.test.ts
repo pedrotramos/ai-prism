@@ -171,3 +171,22 @@ test('SVG sanitizer drops external href and xlink:href but keeps same-document f
   assert.match(clean, /xlink:href="#b"/)
   assert.ok(clean.includes('xmlns="http://www.w3.org/2000/svg"'))
 })
+
+test('SVG href stripping tolerates case, whitespace and quoting variants', () => {
+  const variants = [
+    'href = "http://evil.example/a"',
+    "href\t=\n'http://evil.example/a'",
+    'HREF=http://evil.example/a',
+    'xlink:HREF = "//evil.example/a"',
+    'XLINK:href=\'https://evil.example/a\'',
+    'href="https://evil.example/a"',
+  ]
+  for (const v of variants) {
+    for (const sep of [' ', '\n', '/']) {
+      const clean = sanitizeSvgMarkup(`<svg><image${sep}${v}/><use href = "#ok"/></svg>`)
+      assert.ok(clean, v)
+      assert.doesNotMatch(clean, /evil\.example/, JSON.stringify(sep + v))
+      assert.match(clean, /href = "#ok"/)
+    }
+  }
+})
