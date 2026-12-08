@@ -415,7 +415,8 @@ export function genieSqlTables(sql: string): string[] {
       const after = s.slice(pos).match(/^\s*(\()?/)
       if (after?.[1]) break // table function: range(10), explode(...)
       // a fourth part (a.b.c.d) is not a catalog.schema.table: NAME_RE stops at three, so taking it would cite a different asset
-      if (/^\s*\.\s*(?:`|[\w$-])/.test(s.slice(pos))) break // any identifier start of the design's grammar [\w$-], plain or backticked
+      // any dot after the name (a dangling one included) is malformed; the grammar's identifier start is [\w$-], plain or backticked
+      if (/^\s*\./.test(s.slice(pos))) break
       take(n[0])
       if (!isFrom) break
       // alias, then a comma list: FROM a x, b y
