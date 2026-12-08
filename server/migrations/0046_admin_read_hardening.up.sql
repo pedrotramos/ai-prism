@@ -17,6 +17,10 @@
 --   aip_admin_bootstrap_seen(targets, granted_at)                      the boot seed dedupe; runs with NO identity (db.ts boot path)
 --   aip_admin_ledger_rollup(from, to, kind, user)                      the ledger by UTC day, user, kind and model (≤ 400 days)
 --
+-- The three readers are plpgsql with an insufficient_privilege handler: if the table owner is not the function owner (an
+-- ownership transfer after the migration), the read finds no access and returns no rows / zero counts, never an error. The raw
+-- policy is untouched. aip_admin_bootstrap_seen stays SQL and loud: a false there would write a duplicate boot audit row.
+--
 -- Idempotent: DROP POLICY IF EXISTS + CREATE, CREATE OR REPLACE, CREATE INDEX IF NOT EXISTS. No row is touched.
 -- Down: 0046_admin_read_hardening.down.sql (roll the code back first: the previous release reads the raw tables).
 
@@ -35,10 +39,13 @@ CREATE INDEX IF NOT EXISTS idx_usage_ledger_created_at ON ai_prism.usage_ledger 
 
 CREATE OR REPLACE FUNCTION ai_prism.aip_admin_list_audit(p_limit int, p_before_id bigint, p_action_prefix text, p_actor_hash text)
   RETURNS TABLE (id bigint, at timestamptz, actor_hash text, action text, target text, details jsonb)
-  LANGUAGE sql STABLE SECURITY DEFINER
+  LANGUAGE plpgsql STABLE SECURITY DEFINER
   SET search_path = ai_prism, pg_temp
   SET statement_timeout = '10s'
   AS $fn$
+  #variable_conflict use_column
+  BEGIN
+    RETURN QUERY
     SELECT a.id, a.at, a.actor_hash, a.action, a.target, a.details
       FROM ai_prism.admin_audit a
      WHERE coalesce(current_setting('app.is_admin', true), '') = 'on'
@@ -48,22 +55,31 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_list_audit(p_limit int, p_before_i
        AND (coalesce(p_action_prefix, '') = '' OR starts_with(a.action, p_action_prefix)) -- literal: '_' is no wildcard
        AND (coalesce(p_actor_hash, '') = '' OR a.actor_hash = p_actor_hash)
      ORDER BY a.id DESC
-     LIMIT least(greatest(coalesce(p_limit, 50), 1), 201)
+     LIMIT least(greatest(coalesce(p_limit, 50), 1), 201);
+  EXCEPTION WHEN insufficient_privilege THEN
+    RETURN; -- the function's owner cannot read the table (it was handed to another role): no access, no rows, no error
+  END
   $fn$;
 
 CREATE OR REPLACE FUNCTION ai_prism.aip_admin_audit_count(p_action text)
   RETURNS TABLE (total int, last24h int, last7d int)
-  LANGUAGE sql STABLE SECURITY DEFINER
+  LANGUAGE plpgsql STABLE SECURITY DEFINER
   SET search_path = ai_prism, pg_temp
   SET statement_timeout = '10s'
   AS $fn$
+  #variable_conflict use_column
+  BEGIN
+    RETURN QUERY
     SELECT count(*)::int,
            (count(*) FILTER (WHERE a.at >= now() - interval '24 hours'))::int,
            (count(*) FILTER (WHERE a.at >= now() - interval '7 days'))::int
       FROM ai_prism.admin_audit a
      WHERE coalesce(current_setting('app.is_admin', true), '') = 'on'
        AND NULLIF(current_setting('app.user_email', true), '') IS NOT NULL
-       AND a.action = p_action
+       AND a.action = p_action;
+  EXCEPTION WHEN insufficient_privilege THEN
+    RETURN QUERY SELECT 0, 0, 0; -- no access: zero, not an error
+  END
   $fn$;
 
 -- the identity may be empty: the deploy's first-admin seed runs at boot with no user (server/audit.ts recordBootstrapAdminSeeds)
@@ -82,10 +98,13 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_bootstrap_seen(p_targets text[], p
 CREATE OR REPLACE FUNCTION ai_prism.aip_admin_ledger_rollup(p_from timestamptz, p_to timestamptz, p_kind text, p_user text)
   RETURNS TABLE (day date, user_email text, kind text, model text, calls int, unpriced int, cost_usd numeric,
                  prompt_tokens bigint, completion_tokens bigint, sessions int)
-  LANGUAGE sql STABLE SECURITY DEFINER
+  LANGUAGE plpgsql STABLE SECURITY DEFINER
   SET search_path = ai_prism, pg_temp
   SET statement_timeout = '10s'
   AS $fn$
+  #variable_conflict use_column
+  BEGIN
+    RETURN QUERY
     SELECT (l.created_at AT TIME ZONE 'UTC')::date, l.user_email, l.kind, l.model,
            count(*)::int,
            (count(*) FILTER (WHERE l.cost_usd IS NULL))::int,
@@ -101,5 +120,8 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_admin_ledger_rollup(p_from timestamptz, 
        AND (p_kind IS NULL OR l.kind = p_kind)
        AND (p_user IS NULL OR l.user_email = p_user)
      GROUP BY 1, 2, 3, 4
-     ORDER BY 1, 2, 3, 4
+     ORDER BY 1, 2, 3, 4;
+  EXCEPTION WHEN insufficient_privilege THEN
+    RETURN; -- the function's owner cannot read the table (it was handed to another role): no access, no rows, no error
+  END
   $fn$;

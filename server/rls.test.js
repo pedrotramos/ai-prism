@@ -1088,4 +1088,11 @@ test('0046 the admin flag alone, outside a definer function, reads no admin_audi
   assert.equal(await boot(), 0, 'the second boot finds the row and writes nothing')
   const adds = await as(db, SUPERUSER, async (c) => (await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'admins.add'`)).rows[0].n)
   assert.equal(adds, 1)
+
+  // owner-mode fail-soft (QA r1): when admin_audit is handed to the app role (the definers' owner can no longer read it), the list and
+  // the count return nothing / zero instead of an error, and the raw table stays closed to the flag
+  await as(db, SUPERUSER, (c) => c.query(`ALTER TABLE admin_audit OWNER TO ${sp}`))
+  assert.deepEqual(await fn(OWNER, true, LIST, [50, null, null, null]), [], 'an app-owned audit lists nothing')
+  assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_audit_count($1)`, ['admins.add']), [{ total: 0, last24h: 0, last7d: 0 }], 'an app-owned audit counts zero')
+  assert.equal((await raw(OWNER, true)).audit, 0, 'and the raw read is still closed to the flag')
 })
