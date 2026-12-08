@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { discoverTestFiles, summarizeEvents, evaluateRun, lastStartedFile, TEST_DIRS } from './run.mjs'
+import { discoverTestFiles, summarizeEvents, evaluateRun, hangCandidates, hangReport, TEST_DIRS } from './run.mjs'
 
 test('the suite covers server, shared, scripts, tests and client/src', () => {
   assert.deepEqual(TEST_DIRS, ['server', 'shared', 'scripts', 'tests', 'client/src'])
@@ -163,27 +163,32 @@ test('--list --shard prints only that shard, and rejects a malformed value', () 
   assert.throws(() => run('--shard', 'x'), /--shard needs/)
 })
 
-test('lastStartedFile names the file still running when the run is cut off, and start markers are not counted as tests', () => {
+test('hangCandidates: a started-and-unfinished test names its file; start markers are not counted as tests', () => {
   const line = (e) => JSON.stringify(e)
   const files = ['server/a.test.js', 'server/b.test.js', 'server/c.test.js']
   const done = [
     line({ event: 'start', file: '/repo/server/a.test.js', name: 'a', nesting: 0 }),
     line({ event: 'pass', file: '/repo/server/a.test.js', name: 'a', nesting: 0, type: 'test' }),
   ]
-  // b started a test and never finished it: b
-  const open = [...done, line({ event: 'start', file: '/repo/server/b.test.js', name: 'suite', nesting: 0 })]
-  assert.equal(lastStartedFile(open.join('\n'), '/repo', files), 'server/b.test.js')
-  // a finished and nothing from b: b is stuck before its first test
-  assert.equal(lastStartedFile(done.join('\n'), '/repo', files), 'server/b.test.js')
-  assert.equal(summarizeEvents(open.join('\n'), '/repo').totals.tests, 1)
-  assert.equal(lastStartedFile('', '/repo', files), 'server/a.test.js')
-  assert.equal(lastStartedFile('not json\n', '/repo'), null)
+  const open = [...done, line({ event: 'start', file: '/repo/server/b.test.js', name: 'suite', nesting: 0 })].join('\n')
+  assert.deepEqual(hangCandidates(open, '/repo', files), { open: ['server/b.test.js'], candidates: [] })
+  assert.equal(summarizeEvents(open, '/repo').totals.tests, 1)
+  assert.deepEqual(hangCandidates('', '/repo', files), { open: [], candidates: ['server/a.test.js'] })
+  assert.deepEqual(hangCandidates('not json\n', '/repo'), { open: [], candidates: [] })
 })
 
-test('lastStartedFile keeps the file whose tests passed but whose process still has an open handle', () => {
+test('hangCandidates: a file whose tests all passed but whose process stays alive is a candidate, next to the file after it (QA r1)', () => {
   const events = [
     JSON.stringify({ event: 'start', file: '/repo/server/finished.test.mjs', name: 'completed', nesting: 0 }),
     JSON.stringify({ event: 'pass', file: '/repo/server/finished.test.mjs', name: 'completed', nesting: 0, type: 'test' }),
   ].join('\n')
-  assert.equal(lastStartedFile(events, '/repo', ['server/finished.test.mjs', 'server/next.test.mjs']), 'server/finished.test.mjs')
+  const got = hangCandidates(events, '/repo', ['server/finished.test.mjs', 'server/next.test.mjs'])
+  assert.deepEqual(got, { open: [], candidates: ['server/finished.test.mjs', 'server/next.test.mjs'] })
+  const [msg] = hangReport(got)
+  assert.match(msg, /cannot tell which/)
+  assert.match(msg, /server\/finished\.test\.mjs \(every test finished: an open handle/)
+  assert.match(msg, /server\/next\.test\.mjs \(nothing reported yet/)
+  // the last file of the shard has no successor
+  assert.deepEqual(hangCandidates(events, '/repo', ['server/finished.test.mjs']).candidates, ['server/finished.test.mjs'])
+  assert.deepEqual(hangReport({ open: [], candidates: [] }), [])
 })
