@@ -1,7 +1,8 @@
 import { authed } from './authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
 import type { AuthedRequest } from './authed.ts'
-import JSZip from 'jszip'
+import { ARCHIVE_LIMITS } from '../archive/limits.ts'
+import { ArchiveError, readZipEntryText } from '../archive/zipGuard.ts'
 import { listSkills, getSkill, upsertSkill, deleteSkill, setSkillEmbedding } from '../db.ts'
 import { isAdmin } from '../authz.ts'
 import { embed } from '../llm.ts'
@@ -187,11 +188,17 @@ export default function registerSkillRoutes(app: Express) {
       const fname = fixFilename(file.originalname || '')
       let mdText = ''
       if (/\.(zip|skill)$/i.test(fname)) {
-        const zip = await JSZip.loadAsync(file.buffer)
-        // find a SKILL.md anywhere in the bundle (case-insensitive)
-        const entry = Object.keys(zip.files).find((p: string) => /(^|\/)SKILL\.md$/i.test(p))
-        if (!entry) return res.status(400).json({ error: 'o .zip/.skill precisa conter um arquivo SKILL.md' })
-        mdText = await zip.files[entry]!.async('string')
+        // E2: the bundle goes through the archive guard (real inflated bytes, ratio, entry cap,
+        // unsafe names) before anything is read; SKILL.md may sit anywhere (case-insensitive).
+        let found: string | null
+        try {
+          found = await readZipEntryText(file.buffer, (p) => /(^|\/)SKILL\.md$/i.test(p), ARCHIVE_LIMITS)
+        } catch (err) {
+          if (err instanceof ArchiveError) return res.status(400).json({ error: `arquivo zip recusado (${err.code})`, code: err.code })
+          throw err
+        }
+        if (found === null) return res.status(400).json({ error: 'o .zip/.skill precisa conter um arquivo SKILL.md' })
+        mdText = found
       } else if (/\.(md|markdown|txt)$/i.test(fname)) {
         mdText = file.buffer.toString('utf8')
       } else {
