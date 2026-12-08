@@ -87,6 +87,7 @@ const EXPECTED_ROUTES = [
   'GET /api/admin/web-search/status [auth,requireAdmin,webSearchStatusHandler]',
   'GET /api/admins [auth,requireAdmin,<anonymous>]',
   'GET /api/admins/candidates [auth,requireAdmin,<anonymous>]',
+  'GET /api/agent-catalog [auth,<anonymous>]',
   'GET /api/agents [auth,<anonymous>]',
   'GET /api/agents/:id [auth,<anonymous>]',
   'GET /api/agents/:id/runs [auth,<anonymous>]',
