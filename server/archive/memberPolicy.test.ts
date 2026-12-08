@@ -15,6 +15,10 @@ describe('normalizePath', () => {
     assert.equal(normalizePath('a\u001f.txt'), null)
     assert.equal(normalizePath('a\u007f.txt'), null)
   })
+  test('rejects C1 controls, line/paragraph separators and bidi controls', () => {
+    for (const ch of ['\u0080', '\u0085', '\u009f', '\u2028', '\u2029', '\u200b', '\u200c', '\u200d', '\u200e', '\u200f', '\ufeff', '\u00ad', '\u202a', '\u202e', '\u2066', '\u2069']) assert.equal(normalizePath(`a${ch}.txt`), null, `U+${ch.codePointAt(0)!.toString(16)}`)
+    assert.equal(normalizePath('a\u00a0b.txt'), 'a\u00a0b.txt')
+  })
 })
 
 describe('classifyPath', () => {
