@@ -29,7 +29,11 @@ export const TARGETS = {
   editsDataIdentical: 1,
 }
 
+import { chartDataSignature } from '../shared/chartSpecValidate.ts'
+
 const isRec = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+// the canonical signature of a spec's data, whatever its type or format (shared/chartSpecValidate.ts)
+const dataSignature = (spec) => chartDataSignature({ ...spec, type: 'bar' })
 
 // ---- fixtures -----------------------------------------------------------------------------------------------------------------------------
 /** @typedef {{id:string,lang:string,tags?:string[],prompt:string,inline?:string,rows?:object[],acceptable?:string[],avoid?:string[],basic?:boolean,story?:boolean,
@@ -87,7 +91,7 @@ export function scoreEdit(c, toolCalls, text, apply) {
   r.chartIdOk = chart_id === c.edit.chartId
   const res = apply(c.edit.stored, edit)
   r.valid = !!res.ok && r.chartIdOk
-  r.dataIdentical = !!res.ok && !rewroteData
+  r.dataIdentical = !!res.ok && !rewroteData && dataSignature(res.spec) === dataSignature(c.edit.stored)
   if (res.ok) {
     r.type = res.spec.type
     r.asked = c.edit.expect.every((e) => {
@@ -138,8 +142,11 @@ function userText(c) {
 async function candidatesOf(c) {
   if (!c.rows) return []
   const { chartCandidatesFromRows } = await import('../server/analysis.ts')
-  // production renumbers every candidate of a turn into one candidate_N namespace (server/analysis.ts analyzeWorkbook); the prompt teaches candidate_1
-  return chartCandidatesFromRows(`${c.id}.csv`, c.rows).map((k, i) => ({ ...k, id: `candidate_${i + 1}` }))
+  // the turn's own allocation (server/chartCandidateIds.ts, used by server/turn.ts): one session counter, arrival order
+  const { allocateCandidateIds } = await import('../server/chartCandidateIds.ts')
+  const state = { nextId: 1, items: [] }
+  allocateCandidateIds(state, chartCandidatesFromRows(`${c.id}.csv`, c.rows))
+  return state.items
 }
 
 async function buildTurn(c) {
@@ -200,7 +207,7 @@ async function withRetry(fn) {
 }
 
 // ---- report -------------------------------------------------------------------------------------------------------------------------------
-const pct = (r) => (r ? `${(r.rate * 100).toFixed(0)}% (${r.pass}/${r.n})` : 'n/a')
+const pct = (r) => (r ? `${(r.rate * 100).toFixed(1)}% (${r.pass}/${r.n})` : 'n/a')
 export function reportMarkdown({ label, model, runs, results, usage, price }) {
   const rows = results.flatMap((r) => r.runs)
   const s = summarize(rows)

@@ -55,6 +55,21 @@ test('scoreEdit: a tool call that applies keeps the data; a data key, a wrong id
   assert.equal(scoreEdit(c, call({ chart_id: 'c:1:0', format: { title: 'x' } }), '```prism-block\n{}', applyChartEdit).dataIdentical, false)
 })
 
+test('scoreEdit: a result whose data differs from the stored data is not data-identical, even when the apply says ok', () => {
+  const c = cases.find((x) => x.id === 'edit-horizontal-sort')
+  c.edit.chartId = 'c:1:0'
+  const calls = [{ function: { name: 'update_chart', arguments: JSON.stringify({ chart_id: 'c:1:0', format: { title: 'x' } }) } }]
+  const changed = { ...c.edit.stored, data: { series: [{ name: 'R', data: [{ label: 'a', value: 9 }] }] } }
+  assert.equal(scoreEdit(c, calls, '', () => ({ ok: true, spec: changed })).dataIdentical, false)
+})
+
+test('candidate ids come from the turn allocator: candidate_1..N per case', async () => {
+  const { allocateCandidateIds } = await import('../server/chartCandidateIds.ts')
+  const state = { nextId: 1, items: [] }
+  allocateCandidateIds(state, [{}, {}])
+  assert.deepEqual(state.items.map((x) => x.id), ['candidate_1', 'candidate_2'])
+})
+
 test('summarize and meets use the brief targets', () => {
   const rows = [{ valid: true, typeAcceptable: true }, { valid: true, typeAcceptable: false }, { isEdit: true, valid: true, dataIdentical: true }]
   const s = summarize(rows)
