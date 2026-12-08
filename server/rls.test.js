@@ -475,7 +475,7 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // chat_documents = 16; 0005: projects 4, project_members 4, project_files 3,
     // chat_sessions 3 (gate + member read/update), the 4 session tables 3 each,
     // chat_tool_calls 2, member inserts on usage_ledger + the 4 artifact tables 5
-    // = 33; 0006: user_memories 1, user_memory_state 1; 0010: usage_ledger aipa_admin_read 1;
+    // = 33; 0006: user_memories 1, user_memory_state 1; 0010: usage_ledger aipa_admin_read 1 (0046 replaces it, and 0007's aip_admin_read, by aipo_definer_read: -2, +2, so the total is unchanged);
     // 0011: one insert on admin_audit (the sweep policies of 0007 are replaced in place, not added);
     // 0012: aipj_member_read on chat_decks, chat_spreadsheets, chat_documents and chat_images = 4;
     // 0015: agents 5 (owner, admin read + decide, scheduler read + update), agent_runs 7 (owner select/insert/update,
@@ -673,7 +673,7 @@ test("app_settings 'model_routing' (routing T2): everyone reads it; a non-admin 
   // a non-admin: refused by RLS, and the transaction (write + audit) leaves nothing behind
   await assert.rejects(asApp(db, sp, B, (c) => writeRoutingPolicyTx(c, B, { mode: 'on', tiers })), isRlsViolation, 'a non-admin cannot set the routing policy')
   assert.equal(await asApp(db, sp, B, read), undefined)
-  const audits = (c) => c.query(`SELECT action, details FROM admin_audit WHERE action = 'model_routing.update'`).then((r) => r.rows)
+  const audits = (c) => c.query(`SELECT action, details FROM aip_admin_list_audit(200, NULL, 'model_routing.update', NULL)`).then((r) => r.rows) // 0046: the admin flag alone reads no raw row
   assert.equal((await asApp(db, sp, 'boss@test.invalid', audits, { admin: true })).length, 0, 'a refused write wrote no audit row')
   await asApp(db, sp, 'boss@test.invalid', (c) => writeRoutingPolicyTx(c, 'boss@test.invalid', { mode: 'on', tiers }), { admin: true })
   assert.deepEqual(await asApp(db, sp, B, read), { mode: 'on', tiers }, 'every user reads the admin value')
