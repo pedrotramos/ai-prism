@@ -117,6 +117,11 @@ describe('every refusal raised after inflation began carries the scan total', ()
       delete process.env.ARCHIVE_IN_PROCESS
     }
   })
+  test('a fractional worker byte count is malformed and charged the per-archive cap', async () => {
+    const pool = createPool({ workerUrl: fx('nocount-worker.mjs'), workers: 1, queue: 1, timeoutMs: 5000 })
+    const e = await refusalOf(() => pool.run({ buf: Buffer.from('x'), maxMembers: 1, textChars: 1, email: 'u@test.invalid', junk: 0.5 } as never))
+    assert.equal(e.inflatedBytes, ARCHIVE_LIMITS.maxTotalBytes)
+  })
   test('a worker reply with a missing, negative or non-numeric count is unknown work: the per-archive cap', async () => {
     for (const junk of [undefined, -5, 'many', null, Number.NaN]) {
       const pool = createPool({ workerUrl: fx('nocount-worker.mjs'), workers: 1, queue: 1, timeoutMs: 5000 })
