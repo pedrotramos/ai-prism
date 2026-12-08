@@ -20,6 +20,9 @@ import { renderPptxFromOps } from '../server/decks.ts'
 import { resolveDeckAssets } from '../client/src/lib/deckAssets.ts'
 import { resolveDeckCharts, findChartFigures, stripResolvedDeckCharts, encodeChartAttr } from '../shared/deckChartPlaceholders.ts'
 import { renderChartSvg } from '../shared/chart/svg.ts'
+import { createDeckMaps } from '../client/src/lib/deckMaps.ts'
+import { isMapType } from '../shared/chart/support.ts'
+import fs from 'node:fs'
 import { chartThemeFromTemplate } from '../shared/chart/theme.ts'
 import { DEFAULT_CHART_STRINGS } from '../shared/chart/describe.ts'
 import { zoneFromRatio, canDrop } from '../client/src/lib/treeDnd.ts'
@@ -457,6 +460,32 @@ const assert = (cond, msg) => {
 
   const legacy = '<section class="slide"><svg viewBox="0 0 10 10"><rect width="5" height="5" fill="#123456"/></svg></section>'
   assert(resolveDeckCharts(legacy, chartThemeFromTemplate(DS_A), opts) === legacy, 'a hand-drawn SVG slide is returned unchanged')
+}
+
+// ---- 1e. maps in a deck (charts C6, D41) ---------------------------------------
+// A map is the same placeholder: stored as the attribute only, drawn after its geometry has preloaded (a placeholder until then), a table when the labels do not
+// resolve. The .pptx gets it as an image like every chart (the export waits for the same preload): no geometry is ever stored in the slide.
+{
+  const DATA = new URL('../shared/geo/data/', import.meta.url)
+  const fetchJson = async (name) => JSON.parse(fs.readFileSync(new URL(name, DATA), 'utf8'))
+  const fig = (spec, size = 'full') => `<figure class="prism-chart" data-size="${size}" data-prism-chart='${encodeChartAttr(spec)}'></figure>`
+  const slide = (...figs) => `<section class="slide"><h2>Mapa</h2>${figs.join('')}</section>`
+  const uf = { v: 2, type: 'choropleth', data: { geo: [['SP', 120], ['RJ', 80], ['MG', 100], ['BA', 60], ['PR', 70], ['RS', 65], ['DF', 30], ['GO', 45]] }, format: { title: 'Receita por UF' } }
+  const pts = { v: 2, type: 'pointmap', data: { geo: [[-23.55, -46.63, 100, 'São Paulo'], [-22.9, -43.2, 80, 'Rio']] }, format: { title: 'Lojas' } }
+  const lost = { v: 2, type: 'choropleth', data: { geo: [['Foo', 1], ['Bar', 2]] }, format: { title: 'x' } }
+  const stored = sanitizeHtmlDeck({ title: 'D', slides: [slide(fig(uf, 'half'), fig(pts, 'half'))] })?.slides[0] || ''
+  assert(findChartFigures(stored).length === 2 && !/<svg|<path/.test(stored) && !stored.includes('data-prism-map'), 'maps are stored as the attribute only: no drawing, no geometry, never data-prism-map')
+  const maps = createDeckMaps(fetchJson)
+  const opts = { render: (s, c) => (isMapType(s.type) ? maps.render(s, c) : renderChartSvg(s, c)), pending: (s) => isMapType(s.type) && maps.pending(s), strings: DEFAULT_CHART_STRINGS, locale: 'pt' }
+  const theme = chartThemeFromTemplate({ primaryColor: '#0b6e4f', accentColor: '#d1495b', backgroundColor: '#fdfaf3' })
+  assert(resolveDeckCharts(stored, theme, opts) === stored, 'before the geometry preload a map is its stored placeholder (no table, no empty drawing)')
+  await maps.preload([stored])
+  const drawn = resolveDeckCharts(stored, theme, opts)
+  assert((drawn.match(/data-prism-chart-svg/g) || []).length === 2 && !drawn.includes('var('), 'after the preload both maps are drawn with resolved colours')
+  assert(stripResolvedDeckCharts(drawn) === stored, 'stripping the drawing returns the stored map slide')
+  const lostStored = slide(fig(lost))
+  await maps.preload([lostStored])
+  assert(/<table/.test(resolveDeckCharts(lostStored, theme, opts)), 'a map whose labels do not resolve is a table')
 }
 
 if (failures) {

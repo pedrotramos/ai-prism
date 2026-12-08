@@ -27,6 +27,8 @@ export interface ChartBlockData {
   v?: number
   chartId?: string
   spec?: unknown
+  /** map rows the row cap cut (server/chartBlock.ts): the shell says so */
+  truncated?: number
   title?: string
   caption?: string | null
   series?: ChartSeries[]
