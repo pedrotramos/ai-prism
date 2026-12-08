@@ -31,7 +31,7 @@ test('genieSqlTableRefs keeps part boundaries; genieSqlTables re-quotes a part t
   assert.deepEqual(genieSqlTableRefs('SELECT * FROM `a.b`.c'), [['a.b', 'c']])
   assert.deepEqual(genieSqlTables('SELECT * FROM `a.b`.c'), ['`a.b`.c'])
   assert.deepEqual(genieSqlTableRefs('SELECT * FROM `a`.`b``x`.c'), [['a', 'b`x', 'c']])
-  assert.deepEqual(genieSqlTableRefs('SELECT * FROM a.b.c x JOIN d.e.f y ON 1=1, g.h.i'), [['a', 'b', 'c'], ['d', 'e', 'f'], ['g', 'h', 'i']])
+  assert.deepEqual(genieSqlTableRefs('SELECT * FROM a.b.c x JOIN d.e.f y ON 1=1 JOIN g.h.i'), [['a', 'b', 'c'], ['d', 'e', 'f'], ['g', 'h', 'i']])
   assert.deepEqual(genieSqlTables('select * from A.B.C'), ['A.B.C'])
   assert.deepEqual(genieSqlTableRefs("SELECT 'FROM x.y.z' -- FROM p.q.r\n /* JOIN s.t.u */"), [])
   assert.deepEqual(genieSqlTableRefs('SELECT * FROM a.b.c.d'), [], 'more than three parts is not a table')

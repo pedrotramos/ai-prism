@@ -3,7 +3,7 @@
 // server/assetVerify.ts confirms with the user's own token, and every URL we emit is rebuilt from a validated id or name,
 // never copied from the text. Design: .kilobrain/v2-scope/design-sources-attachments.md A.4.
 
-import { genieSqlTables } from './citations.ts'
+import { genieSqlTableRefs } from './citations.ts'
 import { sanitizeLabel } from './toolMetadata.ts'
 
 export interface GenieAssetRefs {
@@ -43,12 +43,6 @@ function decodePart(p: string): string | null {
   }
 }
 
-/** A table name is exactly three valid parts. */
-function cleanTableName(raw: string): string | null {
-  const parts = raw.split('.').map((p) => p.trim().replace(/^`|`$/g, ''))
-  return parts.length === 3 && parts.every((p) => PART.test(p)) ? parts.join('.') : null
-}
-
 export function parseGenieAssets(input: {
   text: string
   queryItems: Array<{ sql?: string | null }>
@@ -62,9 +56,11 @@ export function parseGenieAssets(input: {
   const host = String(input.workspaceHost || '')
   const refs: GenieAssetRefs = { agents: [], tables: [], threads: [], snippets: 0, deepLink: null, unclassified: 0 }
   const seenTables = new Set<string>()
-  const addTable = (raw: string) => {
-    const name = cleanTableName(raw)
-    if (!name || seenTables.has(name.toLowerCase()) || refs.tables.length >= MAX_TABLES) return
+  // a table is exactly three parts, each a valid identifier part (so a quoted part with a dot or a space is no UC name)
+  const addTable = (parts: string[]) => {
+    if (parts.length !== 3 || !parts.every((p) => PART.test(p))) return
+    const name = parts.join('.')
+    if (seenTables.has(name.toLowerCase()) || refs.tables.length >= MAX_TABLES) return
     seenTables.add(name.toLowerCase())
     refs.tables.push(name)
   }
@@ -76,7 +72,7 @@ export function parseGenieAssets(input: {
     SQL_FENCE_RE.lastIndex = 0
     for (let m = SQL_FENCE_RE.exec(text); m && sqls.length < 20; m = SQL_FENCE_RE.exec(text)) sqls.push(m[1] ?? '')
   }
-  for (const sql of sqls) for (const t of genieSqlTables(sql)) addTable(t)
+  for (const sql of sqls) for (const t of genieSqlTableRefs(sql)) addTable(t)
 
   if (!host) return refs
   const deep = input.deepLink ? workspaceUrl(input.deepLink, host) : null
@@ -114,7 +110,7 @@ export function parseGenieAssets(input: {
     if (segs[0] === 'explore' && segs[1] === 'data') {
       if (segs.length === 5) {
         const parts = segs.slice(2).map(decodePart)
-        if (parts.every((p): p is string => !!p)) addTable(parts.join('.'))
+        if (parts.every((p): p is string => !!p)) addTable(parts)
       }
       continue
     }

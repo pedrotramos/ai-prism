@@ -171,7 +171,7 @@ const SQL_CASES: Array<[string, string[]]> = [
   ['SELECT * FROM `a`.`b.c`.d', []],
   ['SELECT * FROM `a`.`b`.`my table`', []],
   ['SELECT * FROM `a`.`b``x`.c', []],
-  ['SELECT * FROM `a--b`.c.d', []],
+  ['SELECT * FROM `a--b`.c.d', ['a--b.c.d']], // -- inside backticks is a hyphenated part, not a comment
   // quoted and unquoted parts mixed, whitespace and newlines around the dots, comments between parts
   ['SELECT * FROM `a`.`b`.`c`', ['a.b.c']],
   ['SELECT * FROM `a`.b.`c`', ['a.b.c']],
