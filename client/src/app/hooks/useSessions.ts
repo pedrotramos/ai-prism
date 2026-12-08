@@ -148,6 +148,8 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const [view, setView] = useState<Route['view']>('chat')
   // the token of the received share on screen (view 'share')
   const [shareToken, setShareToken] = useState<string | null>(null)
+  // the tab of #/observability[/:tab], as typed (the page decides what it means)
+  const [obsTab, setObsTab] = useState<string | null>(null)
   // Projects (W3-2): the project open on #/projects/:id, and the project the next new chat is created in
   const [projectId, setProjectId] = useState<string | null>(null)
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
@@ -246,6 +248,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     if (view === 'projects') return routeHash({ view: 'projects', projectId })
     if (view === 'chat') return routeHash({ view: 'chat', sessionId: currentId })
     if (view === 'share' && shareToken) return routeHash({ view: 'share', token: shareToken })
+    if (view === 'observability') return routeHash({ view: 'observability', tab: obsTab })
     return routeHash({ view } as Route)
   }
   // a navigation that closes studios, behind the guard. `go` runs from the latest render's closures (the state may have
@@ -345,6 +348,10 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
       setView('projects')
     } else if (route.view === 'history') setView('history')
     else if (route.view === 'costs') setView('costs')
+    else if (route.view === 'observability') {
+      setObsTab(route.tab)
+      setView('observability')
+    }
     // #/agents: the Shell shows the page only while the server says agents are on, otherwise it stays on the chat
     else if (route.view === 'agents') setView('agents')
     else if (route.view === 'artifacts') setView('artifacts')
@@ -491,6 +498,13 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     pushHash('#/costs')
   }
 
+  const openObservability = (tab: string | null = null) => {
+    setMissingId(null)
+    setObsTab(tab)
+    setView('observability')
+    pushHash(routeHash({ view: 'observability', tab }))
+  }
+
   const openAgents = () => {
     setMissingId(null)
     setView('agents')
@@ -587,7 +601,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects, newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
-    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents, openArtifacts, openShare, shareToken,
+    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openObservability, obsTab, openAgents, openArtifacts, openShare, shareToken,
     retryLoad, refreshMessages, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }

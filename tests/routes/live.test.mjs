@@ -237,6 +237,7 @@ const PROBES = {
   'DELETE /api/artifacts/:kind/:id': (w) => ['DELETE', `/api/artifacts/deck/${w.deck}`],
   // the versions API (versioning-v3): a version's reads are rank 1; save version and restore take the base revision from the If-Match HEADER only (a body baseRevision is refused: 428)
   'GET /api/artifacts/:kind/:id/state': (w) => ['GET', `/api/artifacts/deck/${w.deck}/state`],
+  'GET /api/artifacts/:kind/:id/thumbnail': (w) => ['GET', `/api/artifacts/deck/${w.deck}/thumbnail?r=1`],
   'GET /api/artifacts/:kind/:id/versions': (w) => ['GET', `/api/artifacts/document/${w.doc}/versions`],
   'GET /api/artifacts/:kind/:id/versions/:n': (w) => ['GET', `/api/artifacts/spreadsheet/${w.sheet}/versions/1`],
   'GET /api/artifacts/:kind/:id/versions/:n/export': (w) => ['GET', `/api/artifacts/document/${w.doc}/versions/1/export?format=md`],

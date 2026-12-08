@@ -315,7 +315,8 @@ test('artifacts shared_with_me / shared_by_me: the artifact shares the caller re
   assert.equal(inbox.status, 200, inbox.text)
   const byKind = Object.fromEntries(inbox.body.items.filter((x) => x.owner === sender).map((x) => [x.kind, x]))
   assert.deepEqual(Object.keys(byKind).sort(), ['deck', 'image'])
-  assert.deepEqual(byKind.deck, { kind: 'deck', id: chat.deck, title: 'Deck de vendas', updatedAt: byKind.deck.updatedAt, updatedBy: null, sessionId: null, projectId: null, share: { token: d.token, mode: 'snapshot', myRole: 'view' }, readOnly: true, owner: sender })
+  assert.deepEqual(byKind.deck, { kind: 'deck', id: chat.deck, title: 'Deck de vendas', updatedAt: byKind.deck.updatedAt, updatedBy: null, sessionId: null, projectId: null, share: { token: d.token, mode: 'snapshot', myRole: 'view' }, readOnly: true, owner: sender, thumbnailUrl: null })
+  // a legacy content snapshot has no thumbnail route: the listing says null, never a URL that would 404
   assert.ok(Number.isFinite(Date.parse(byKind.deck.updatedAt)))
   assert.deepEqual((await call('GET', '/api/artifacts?scope=shared_with_me&kind=image', BOB)).body.items.filter((x) => x.owner === sender).map((x) => x.kind), ['image'])
   assert.deepEqual((await call('GET', '/api/artifacts?scope=shared_with_me&q=vendas', BOB)).body.items.filter((x) => x.owner === sender).map((x) => x.kind), ['deck'])
