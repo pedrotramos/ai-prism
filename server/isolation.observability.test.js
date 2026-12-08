@@ -444,3 +444,33 @@ test('8: the admin revoking her OWN share notifies nobody', { skip: SKIP }, asyn
   assert.ok((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [mine]))[0].revoked_at)
   assert.equal((await q(`SELECT count(*)::int AS n FROM user_notifications WHERE payload ->> 'shareId' = $1 OR recipient_email = $2`, [mine, ADMIN]))[0].n, 0)
 })
+
+test('9: a revoke through the definer function ALWAYS leaves exactly one audit row (the wrapper cannot be skipped); a refused one leaves none', { skip: SKIP }, async () => {
+  const sid = await seedShare({ mode: 'live', sessionId: fx.s1, by: U1 })
+  const audits = () => q(`SELECT actor_hash, action, details FROM admin_audit WHERE target = $1`, [`share:${sid}`])
+  // no wrapper: the SQL function alone, with and without an actor hash
+  await asAdmin(async (c) => assert.equal((await c.query(`SELECT revoked FROM aip_admin_revoke_share_v2($1, 'direct call')`, [sid])).rows[0].revoked, true), { commit: true })
+  let rows = await audits()
+  assert.equal(rows.length, 1, 'one audit row')
+  assert.deepEqual([rows[0].action, rows[0].details.by, rows[0].details.reason], ['share.revoke', 'admin', 'direct call'])
+  assert.ok(rows[0].actor_hash && !rows[0].actor_hash.includes('@'), 'a hash, never the address')
+  await asAdmin(async (c) => assert.equal((await c.query(`SELECT revoked FROM aip_admin_revoke_share_v2($1, 'again')`, [sid])).rows[0].revoked, false), { commit: true })
+  assert.equal((await audits()).length, 1, 'a second call writes nothing more')
+  // the caller's own hash and details are kept (the route passes them)
+  const sid2 = await seedShare({ mode: 'live', sessionId: fx.s1, by: U1 })
+  await asAdmin(async (c) => c.query(`SELECT * FROM aip_admin_revoke_share_v2($1, 'with hash', 'h2:abcdef012345', '{"by":"admin","reason":"with hash"}'::jsonb)`, [sid2]), { commit: true })
+  rows = await q(`SELECT actor_hash, details FROM admin_audit WHERE target = $1`, [`share:${sid2}`])
+  assert.deepEqual([rows.length, rows[0].actor_hash, rows[0].details], [1, 'h2:abcdef012345', { by: 'admin', reason: 'with hash' }])
+  // a refused audit insert rolls the revoke back
+  const sid3 = await seedShare({ mode: 'live', sessionId: fx.s1, by: U1 })
+  await q(`CREATE FUNCTION ai_prism.obs9_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit refused'; END $$`)
+  await q(`CREATE TRIGGER obs9_refuse BEFORE INSERT ON ai_prism.admin_audit FOR EACH ROW WHEN (NEW.action = 'share.revoke') EXECUTE FUNCTION ai_prism.obs9_refuse()`)
+  try {
+    await assert.rejects(asAdmin((c) => c.query(`SELECT * FROM aip_admin_revoke_share_v2($1, 'x')`, [sid3]), { commit: true }), /audit refused/)
+  } finally {
+    await q(`DROP TRIGGER obs9_refuse ON ai_prism.admin_audit`)
+    await q(`DROP FUNCTION ai_prism.obs9_refuse()`)
+  }
+  assert.equal((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [sid3]))[0].revoked_at, null)
+  assert.equal((await q(`SELECT count(*)::int AS n FROM user_notifications WHERE payload ->> 'shareId' = $1`, [sid3]))[0].n, 0)
+})
