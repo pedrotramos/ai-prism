@@ -566,6 +566,10 @@ export const isFormulaCell = (cell: unknown): boolean => {
   return typeof raw === 'string' && raw.startsWith('=')
 }
 
+/** how many table rows a sheet chart's spec left out because they were incomplete (a sankey edge with no destination or no amount) */
+const SKIPPED_ROWS = new WeakMap<object, number>()
+export const skippedRows = (spec: object | null | undefined): number => (spec ? SKIPPED_ROWS.get(spec) ?? 0 : 0)
+
 /**
  * The spec of a sheet chart: the model's type (`kind`) and format over the DATA OF THE TABLE it points at. The data is read from the cells and is never
  * part of what the model sends for a chart, so a restyle cannot change it. Null when the binding does not fit the table.
@@ -645,7 +649,10 @@ export function sheetChartSpec(table: SheetTable, chart: SheetChartBinding): Cha
   if (type === 'sankey') {
     // flows from the category (source) to a target: when the first value column is text it names the target and the next column is the amount;
     // otherwise the table is a flow matrix: each value column's header is a target and each cell the amount. Sources and targets are distinct nodes (no cycle).
-    const textual = rows.filter((r) => typeof cellValue(r?.[first]) === 'string' && numOf(r, first) === null).length > rows.length / 2
+    // edge list vs matrix is decided by the table, not by how complete it is: any text in the first value column makes it an edge list (a missing
+    // destination is then an incomplete row, skipped and counted), none makes it a matrix
+    const textual = vals[1] !== undefined && rows.some((r) => typeof cellValue(r?.[first]) === 'string' && numOf(r, first) === null)
+    let skipped = 0
     const nodes = new Map<string, { id: string; label: string }>()
     const links: Array<{ from: string; to: string; value: number }> = []
     const node = (id: string, label: string): string => (nodes.has(id) || nodes.set(id, { id, label }), id)
@@ -654,7 +661,10 @@ export function sheetChartSpec(table: SheetTable, chart: SheetChartBinding): Cha
       rows.forEach((r, i) => {
         const v = numOf(r, amount)
         const to = cellValue(r?.[first])
-        if (v === null || v <= 0 || to === null) return
+        if (v === null || v <= 0 || to === null || !String(to).trim()) {
+          if (v !== null || to !== null) skipped++
+          return
+        }
         links.push({ from: node(`s:${labelOf(r, i)}`, labelOf(r, i)), to: node(`t:${clean(to, 60)}`, clean(to, 60)), value: v })
       })
     } else {
@@ -666,7 +676,9 @@ export function sheetChartSpec(table: SheetTable, chart: SheetChartBinding): Cha
         }
       })
     }
-    return withFormat({ nodes: [...nodes.values()], links })
+    const out = withFormat({ nodes: [...nodes.values()], links })
+    if (skipped) SKIPPED_ROWS.set(out, skipped)
+    return out
   }
   const series: Series[] = vals.map((c) => ({ name: nameOf(c), data: rows.map((r, i): ValuePoint => ({ label: labelOf(r, i), value: numOf(r, c) })) }))
   return withFormat({ series })

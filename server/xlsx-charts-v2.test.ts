@@ -378,3 +378,12 @@ test('CH8: the picture\'s title is in the cell above it and its note under it (t
   assert.equal(ws.getCell(row, col).value, 'Funil de vendas', 'title above the picture')
   assert.match(String(ws.getCell(row + 16, col).value), /Imagem estática do gráfico "funnel"/, 'the note under it')
 })
+
+test('CH8: a sankey table with an incomplete row draws the complete ones and says how many it left out', async () => {
+  const rows = [['A', 'X', 10], ['B', null, 20], ['C', 'Y', 5]]
+  const { buf } = await render({ title: 'T', sheets: [{ name: 'Fluxo', blocks: [{ kind: 'title', text: 'F' }, { kind: 'table', columns: [{ header: 'Origem' }, { header: 'Destino' }, { header: 'Valor' }], rows }], charts: [{ kind: 'sankey', tableBlock: 1, categoryColumn: 0, valueColumns: [1, 2], title: 'Fluxo' }] }] })
+  const ws = (await reopen(buf)).getWorksheet('Fluxo')!
+  const texts: string[] = []
+  ws.eachRow((row) => row.eachCell((c) => typeof c.value === 'string' && texts.push(c.value)))
+  assert.ok(texts.some((t) => /1 linha\(s\) incompleta/.test(t)), texts.join('|'))
+})

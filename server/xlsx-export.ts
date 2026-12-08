@@ -28,7 +28,7 @@ import type { DeckTemplate } from '../shared/deckTheme.js'
 import { resolveFormula, colKey } from '../shared/sheetModel.js'
 import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
 import { withGeoKeys } from './sheetGeo.ts'
-import { cellNumber, cellValue, chartSpaceXml, exportPlan, sheetChartSpec, type OoxmlRefs, type OoxmlSeriesRef } from './chartOoxml.ts'
+import { cellNumber, cellValue, chartSpaceXml, exportPlan, sheetChartSpec, skippedRows, type OoxmlRefs, type OoxmlSeriesRef } from './chartOoxml.ts'
 import { validateChartSpec } from '../shared/chartSpecValidate.ts'
 import { waterfallSteps } from '../shared/chartDerive.ts'
 import { chartThemeFromTemplate, type ChartTemplate, type ChartTheme } from '../shared/chart/theme.ts'
@@ -111,7 +111,7 @@ interface ResolvedChart {
   /** v2: the type has no native chart: the table stays and no chart part is written; with `raster` a picture is drawn next to it (CH8) */
   tableOnly?: boolean
   /** v2 (CH8): what to draw as a PNG when Excel cannot draw the type; filled into `image` by renderXlsx, left as the table plus the note if that fails */
-  raster?: { spec: ChartSpec; theme: ChartTheme; locale: string }
+  raster?: { spec: ChartSpec; theme: ChartTheme; locale: string; skipped: number }
   /** v2 (CH8): the drawn picture; the slot is then a picture, not a chart part */
   image?: { png: Buffer; width: number; height: number; alt: string }
 }
@@ -669,6 +669,12 @@ const PICTURE_WORDS: Record<string, string> = {
   en: 'Static picture of the "{t}" chart: Excel cannot draw this type; the data is in the table.',
   es: 'Imagen estática del gráfico "{t}": Excel no dibuja este tipo; los datos están en la tabla.',
 }
+/** the note when the table had rows the chart could not use (a flow with no destination or no amount) */
+const SKIPPED_WORDS: Record<string, string> = {
+  pt: '{n} linha(s) incompleta(s) da tabela ficaram fora do gráfico.',
+  en: '{n} incomplete table row(s) are not in the chart.',
+  es: '{n} fila(s) incompleta(s) de la tabla quedaron fuera del gráfico.',
+}
 /** the types the rasterizer draws when the plan says `table_image` (the map types and the single-number tile stay table plus note) */
 const RASTER_TYPES: ReadonlySet<string> = new Set(['box', 'treemap', 'funnel', 'sankey', 'bullet', 'dumbbell', 'waterfall'])
 /** the picture's box on the sheet, in CSS pixels: 8 columns by 15 rows at Excel's default sizes */
@@ -712,7 +718,7 @@ function resolveV2Chart(sheet: BuiltSheet, chart: XChartSpec, helper: ChartHelpe
   if (plan.mode !== 'native') {
     const t = table(spec.type, [note(spec.type), ...plan.caption].join(' '))
     // a type Excel cannot draw but the rasterizer can: the table stays, and a picture of the chart goes next to it (renderXlsx draws it)
-    return RASTER_TYPES.has(spec.type) ? { ...t, raster: { spec, theme, locale } } : t
+    return RASTER_TYPES.has(spec.type) ? { ...t, raster: { spec, theme, locale, skipped: skippedRows(derived) } } : t
   }
 
   const sn = sheet.name.replace(/'/g, "''")
@@ -1137,7 +1143,7 @@ export async function renderXlsx(input: XSpec, template?: DeckTemplate | null): 
         const w = (PICTURE_WORDS[rc.raster.locale.slice(0, 2).toLowerCase()] ?? (PICTURE_WORDS.pt as string)).replace('{t}', rc.raster.spec.type)
         rc.image = { png: r.png, width: PICTURE_W, height: PICTURE_H, alt: `${rc.raster.spec.type}: ${rc.title || rc.raster.spec.format?.title || ''}`.slice(0, 250) }
         rc.tableOnly = false
-        rc.caption = w
+        rc.caption = rc.raster.skipped ? `${w} ${(SKIPPED_WORDS[rc.raster.locale.slice(0, 2).toLowerCase()] ?? (SKIPPED_WORDS.pt as string)).replace('{n}', String(rc.raster.skipped))}` : w
       }
     }
     const anchorCol = (sheet.maxCols || 1) + 1
