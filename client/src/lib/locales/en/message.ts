@@ -166,6 +166,8 @@ export default {
   'chart.retry': 'Try again',
   'chart.loading': 'Loading chart…',
   'chart.fallbackNote': 'This chart could not be drawn; here is the data.',
+  'chart.truncated': 'Rows beyond the limit not drawn: {dropped}.',
+  'chart.mapBudget': 'This deck has no more room for maps: the first {kept} rows are shown as a table. Rows not shown: {dropped}.',
   'chart.renderError': 'The chart could not be loaded; here is the data.',
   'table.moreRows': '+ {count} rows',
   'table.export': 'Export table',

@@ -135,6 +135,11 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
       footer={
         spec || legacy ? (
           <>
+            {spec && Number.isInteger(block.truncated) && (block.truncated as number) > 0 && (
+              <span data-chart-truncated className="mr-auto">
+                {t('chart.truncated', { dropped: block.truncated as number })}
+              </span>
+            )}
             {!drawable && <span data-chart-note className="mr-auto">{t(loadFailed ? 'chart.renderError' : 'chart.fallbackNote')}</span>}
             {!drawable && loadFailed && (
               <button type="button" data-chart-retry onClick={() => (setFailure(null), setAttempt((a) => a + 1))} className={BTN}>

@@ -7,7 +7,7 @@
 //
 // Pure: no I/O, no clock, never throws (a bug in here is reported as a fatal shape_mismatch, not an exception in the turn).
 import {
-  CHART_LIMITS, CHART_TYPES, MAX_ANNOTATIONS, MAX_RAW_BYTES, MAX_RAW_VALUES, MAX_SANKEY_NODES, MAX_SPEC_BYTES, TEXT_MAX,
+  CHART_LIMITS, CHART_TYPES, MAX_ANNOTATIONS, MAX_RAW_BYTES, MAX_RAW_VALUES, MAX_SANKEY_NODES, maxSpecBytes, TEXT_MAX,
   type Annotation, type AxisFormat, type ChartData, type ChartFormat, type ChartSpec, type ChartType, type GeoRows, type NumberFormat,
   type ScatterPoint, type SeriesFormat,
 } from './chartSpec.ts'
@@ -20,7 +20,11 @@ export type ChartIssueCode =
 export interface ChartIssue {
   code: ChartIssueCode
   path: string // structural only: never a label, a value or a model-chosen key
+  /** `too_many_points` of a map: how many rows were cut (a count, never a label) */
+  dropped?: number
 }
+/** How many map rows a spec lost to its row cap (0 when none): what the figure's note says. */
+export const droppedRows = (issues: readonly ChartIssue[]): number => issues.reduce((n, i) => (i.code === 'too_many_points' && i.dropped ? n + i.dropped : n), 0)
 export interface ValidateContext {
   candidates?: Map<string, ChartData> // Mode 1: candidate_N -> its data
   locale: string
@@ -42,8 +46,8 @@ const GEO_MIN_SHARE = 0.8
 // ---- plumbing -----------------------------------------------------------------------------------------------------------------------------
 class Run {
   issues: ChartIssue[] = []
-  add(code: ChartIssueCode, path: string): void {
-    if (this.issues.length < MAX_ISSUES) this.issues.push({ code, path })
+  add(code: ChartIssueCode, path: string, dropped?: number): void {
+    if (this.issues.length < MAX_ISSUES) this.issues.push(dropped ? { code, path, dropped } : { code, path })
   }
 }
 interface Fatal {
@@ -675,7 +679,7 @@ function sanitizeGeo(R: Run, type: ChartType, d: Rec): Sanitized {
     }
   })
   if (rows.length > lim.points) {
-    R.add('too_many_points', 'data.geo')
+    R.add('too_many_points', 'data.geo', rows.length - lim.points) // never silent: the count reaches the figure (server/chartBlock.ts, server/deckCharts.ts)
     rows.length = lim.points
   }
   if (!rows.length) return fatal('shape_mismatch', 'data.geo')
@@ -1236,7 +1240,7 @@ export function validateChartSpec(raw: unknown, ctx: ValidateContext): ChartVali
       if (!(m.total > 0) || m.matched / m.total < GEO_MIN_SHARE) return fail(R, 'geo_unmatched', 'data.geo')
     }
     const spec: ChartSpec = { v: 2, type: t, data, ...(format ? { format } : {}) }
-    if (encoder.encode(JSON.stringify(spec)).length > MAX_SPEC_BYTES) return fail(R, 'too_large', '')
+    if (encoder.encode(JSON.stringify(spec)).length > maxSpecBytes(spec.type)) return fail(R, 'too_large', '')
     return { spec, issues: R.issues, fatal: false }
   } catch (e) {
     if (isFatal(e)) return fail(R, e.code, e.path)

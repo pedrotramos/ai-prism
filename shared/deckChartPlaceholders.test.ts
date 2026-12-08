@@ -115,3 +115,67 @@ test('state colours stay legible on the template\'s own surface: a dark design s
   for (const th of [dark, light]) for (const k of ['positive', 'negative'] as const) assert.ok(cr(th[k], th.surface) >= 3, `${k} on ${th.surface}`)
   assert.equal(light.positive, DEFAULT_CHART_THEME.positive, 'a light template keeps the app default')
 })
+
+// C6 (maps in decks): the geometry of a map loads after the first paint. A figure whose drawing is not ready yet (`pending`) stays the placeholder it is
+// stored as: never a table (that would be baked into the slide by the editor), never a stale drawing.
+test('a pending figure stays the stored placeholder: no drawing, no table', () => {
+  const stored = slide(figure(SPEC))
+  const out = resolveDeckCharts(stored, DEFAULT_CHART_THEME, { ...opts, pending: () => true })
+  assert.equal(out, stored)
+  assert.ok(!/<table|<svg/.test(out))
+  const drawn = resolveDeckCharts(stored, DEFAULT_CHART_THEME, opts)
+  assert.equal(resolveDeckCharts(drawn, DEFAULT_CHART_THEME, { ...opts, pending: () => true }), stored, 'a stale drawing is taken out while the figure is pending')
+})
+
+test('pending is asked per validated spec: only the figures it names wait', () => {
+  const html = slide(figure(SPEC) + figure({ ...SPEC, type: 'line' }))
+  const out = resolveDeckCharts(html, DEFAULT_CHART_THEME, { ...opts, pending: (s) => s.type === 'line' })
+  assert.equal((out.match(/data-prism-chart-svg/g) || []).length, 1)
+})
+
+test('a drawing that brings its own role and label does not double them', () => {
+  const out = resolveDeckCharts(slide(figure(SPEC)), DEFAULT_CHART_THEME, { ...opts, render: () => '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="x" width="10" height="10"></svg>' })
+  const open = /<svg[^>]*>/.exec(out)![0]
+  assert.equal((open.match(/\brole=/g) || []).length, 1)
+  assert.equal((open.match(/\baria-label=/g) || []).length, 1)
+  assert.match(open, /aria-label="Receita|aria-label="[^"]*Sul lidera/, 'the description is the figure\'s own, not the renderer\'s')
+})
+
+// C6 QA r1: the drawing of a figure whose rows were cut says so (a note INSIDE the svg: the figure's children stay what the editor addresses by index).
+test('a truncated figure draws the localized note inside its svg; one that was not cut draws none', () => {
+  const stored = slide(figure(SPEC, 'class="prism-chart" data-size="half" data-prism-truncated="60"'))
+  const note = (locale: string, truncated: string) => resolveDeckCharts(stored, DEFAULT_CHART_THEME, { ...opts, locale, strings: { ...DEFAULT_CHART_STRINGS, truncated } })
+  assert.match(note('pt', 'Linhas além do limite sem desenhar: {dropped}.'), /<text[^>]*data-prism-chart-note[^>]*>Linhas além do limite sem desenhar: 60\.<\/text>/)
+  assert.match(note('en', 'Rows beyond the limit not drawn: {dropped}.'), /Rows beyond the limit not drawn: 60\./)
+  assert.ok(!resolveDeckCharts(slide(figure(SPEC)), DEFAULT_CHART_THEME, opts).includes('data-prism-chart-note'))
+  const out = note('pt', 'x {dropped}')
+  assert.equal((out.match(/<\/svg>/g) || []).length, 1)
+  assert.equal(stripResolvedDeckCharts(out), stored, 'stripping the drawing takes the note with it')
+})
+
+test('a malformed stamp draws no note', () => {
+  for (const bad of ['abc', '-3', '0', '1e9']) {
+    const out = resolveDeckCharts(slide(figure(SPEC, `class="prism-chart" data-prism-truncated="${bad}"`)), DEFAULT_CHART_THEME, { ...opts, strings: { ...DEFAULT_CHART_STRINGS, truncated: 'x {dropped}' } })
+    assert.ok(!out.includes('data-prism-chart-note'), bad)
+  }
+})
+
+// D83 follow-up: a map that does not fit the deck's room for maps is stored as its data table, stamped with how many rows it hides. The localized note is added at paint
+// time (the stored slide carries no language) and taken out again on save, like the drawing.
+const budgetTable = (hidden: string) => `<table data-prism-chart-table data-prism-rows-hidden="${hidden}"><tbody><tr><td>SP</td><td>1</td></tr><tr><td>RJ</td><td>2</td></tr></tbody></table>`
+const withNote = (locale: string, mapBudget: string, html: string) => resolveDeckCharts(html, DEFAULT_CHART_THEME, { ...opts, locale, strings: { ...DEFAULT_CHART_STRINGS, mapBudget } })
+
+test('a budget table gets the note after it, even when the slide has no chart figure; resolving twice does not double it', () => {
+  const stored = slide(budgetTable('5510'))
+  const once = withNote('pt', 'Sem espaço para este mapa: {kept} linhas em tabela, {dropped} não exibidas.', stored)
+  assert.match(once, /<\/table><p data-prism-fallback-note[^>]*>Sem espaço para este mapa: 2 linhas em tabela, 5510 não exibidas\.<\/p>/)
+  assert.equal(withNote('pt', 'Sem espaço para este mapa: {kept} linhas em tabela, {dropped} não exibidas.', once), once)
+  assert.match(withNote('en', 'No room for this map: {kept} rows as a table, {dropped} not shown.', stored), /No room for this map: 2 rows as a table, 5510 not shown\./)
+  assert.equal(stripResolvedDeckCharts(once), stored, 'saving takes the note out')
+})
+
+test('a malformed hidden count draws no note; an ordinary table is untouched', () => {
+  for (const bad of ['abc', '0', '-1', '']) assert.ok(!withNote('en', 'x {dropped}', slide(budgetTable(bad))).includes('data-prism-fallback-note'), bad)
+  const plain = slide('<table><tbody><tr><td>a</td></tr></tbody></table>')
+  assert.equal(withNote('en', 'x {dropped}', plain), plain)
+})

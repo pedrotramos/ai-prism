@@ -7,7 +7,7 @@
 //
 // Pure apart from the geo key index (read once, memoized, fail-soft). Never throws on a model-authored fence.
 import { CHART_TYPES, type ChartData, type ChartSpec, type GeoRows } from '../shared/chartSpec.ts'
-import { chartDataSignature, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
+import { chartDataSignature, droppedRows, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
 import { downgradeChartBlock, upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
 import { isChartKind } from '../shared/chartValue.js'
 import { matchGeoRows } from '../shared/geo/match.ts'
@@ -132,8 +132,9 @@ function featuresOf(format: unknown): string[] {
 
 const typeName = (t: unknown): string => (typeof t === 'string' && (CHART_TYPES as readonly string[]).includes(t) ? t : 'unknown')
 
-/** CHART_SPEC=v1 stores the v1 block when the spec has a v1 form (the client renders v1 forever); a type with none stays v2. */
-export function resolveChartBlock(raw: Rec, byId: Map<string, Rec>, normalize: Normalize, opts: { v1?: boolean } = {}): ChartResolution | null {
+/** CHART_SPEC=v1 stores the v1 block when the spec has a v1 form (the client renders v1 forever); a type with none stays v2.
+ *  `sigs: false` skips the two data signatures (the chat's duplicate check): a deck figure never reads them, and for a 5,570-row map they are half the validation cost. */
+export function resolveChartBlock(raw: Rec, byId: Map<string, Rec>, normalize: Normalize, opts: { v1?: boolean; sigs?: boolean } = {}): ChartResolution | null {
   const input = specInput(raw, byId, normalize)
   if (!input) return null
   const { rawSpec, cand, mode } = input
@@ -147,10 +148,12 @@ export function resolveChartBlock(raw: Rec, byId: Map<string, Rec>, normalize: N
 
   if (!v.fatal && v.spec) {
     const spec: ChartSpec = v.spec
-    const sig = chartDataSignature(spec)
-    const dataSig = chartDataSignature({ ...spec, type: 'bar' })
+    const sigs = opts.sigs !== false
+    const sig = sigs ? chartDataSignature(spec) : ''
+    const dataSig = sigs ? chartDataSignature({ ...spec, type: 'bar' }) : ''
     const v1 = opts.v1 ? downgradeChartBlock(spec) : null
-    return { block: v1 ? { ...v1 } : { type: 'chart', v: 2, spec }, report, sig, dataSig }
+    const truncated = droppedRows(v.issues) // rows a map lost to its cap: the shell says so (never silent)
+    return { block: v1 ? { ...v1 } : { type: 'chart', v: 2, spec, ...(truncated ? { truncated } : {}) }, report, sig, dataSig }
   }
 
   // fatal: the data the model chose to show, as a table; with none (an unknown ref never gets here) the fence is dropped
