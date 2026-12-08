@@ -12,8 +12,10 @@ export const ARCHIVE_EXTENSIONS: readonly string[] = ['zip', 'jar', 'war', 'apk'
 const ARCHIVE_SET = new Set(ARCHIVE_EXTENSIONS)
 export const IGNORED_DIRS: readonly string[] = ['node_modules', '.git', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target']
 const IGNORED_SET = new Set(IGNORED_DIRS)
-const HIDDEN_NAMES = new Set(['__macosx', 'thumbs.db', 'desktop.ini'])
-const SECRET_EXT = new Set(['pem', 'key', 'p12', 'pfx', 'jks', 'kdbx'])
+export const HIDDEN_NAME_LIST: readonly string[] = ['__macosx', 'thumbs.db', 'desktop.ini']
+const HIDDEN_NAMES = new Set(HIDDEN_NAME_LIST)
+export const SECRET_EXTENSION_LIST: readonly string[] = ['pem', 'key', 'p12', 'pfx', 'jks', 'kdbx']
+const SECRET_EXT = new Set(SECRET_EXTENSION_LIST)
 
 export function extOf(path: string): string {
   const base = path.slice(path.lastIndexOf('/') + 1)

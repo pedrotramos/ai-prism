@@ -1,5 +1,6 @@
 // Archive members -> the text the model sees, plus the manifest persisted in
 // chat_messages.attachments (object form, design B.4 "Chat flow"). Pure.
+import { UNSAFE_NAME_CHARS } from './memberPolicy.ts'
 import type { ExtractResult, SkipReason, SkippedMember } from './zipGuard.ts'
 
 export interface BundleManifest {
@@ -13,9 +14,11 @@ export interface BundleManifest {
 
 const LIST_CAP = 50
 
-/** A name is data: no control characters, so it cannot open a heading or a new line in the prompt or the UI. */
+const UNSAFE_RUNS = new RegExp(`(?:${UNSAFE_NAME_CHARS.source})+`, 'g')
+
+/** A name is data: none of the characters the guard refuses in a name (controls, bidi, zero-width, BOM), so it cannot open a heading or a new line in the prompt or the UI, nor reorder it. */
 export function sanitizeName(s: string): string {
-  return s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
+  return s.replace(UNSAFE_RUNS, ' ').trim()
 }
 
 export function buildBundle(
