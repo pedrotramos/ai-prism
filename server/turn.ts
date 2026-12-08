@@ -53,6 +53,7 @@ import {
   extractDeckOutline,
   stripBlockPlaceholders,
 } from './blocks.ts'
+import { allocateCandidateIds } from './chartCandidateIds.ts'
 import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
@@ -2033,8 +2034,7 @@ export default function registerTurnRoutes(app: Loose) {
         listMessages(req.email, req.token, sessionId),
       ])
       if (fileCandidates.length) {
-        fileCandidates.forEach((c: Loose) => (c.id = `candidate_${chartState.nextId++}`))
-        chartState.items.push(...fileCandidates)
+        allocateCandidateIds(chartState, fileCandidates)
       }
 
       const ctx = await prepareTurn({

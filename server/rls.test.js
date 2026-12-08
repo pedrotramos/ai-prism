@@ -239,7 +239,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0042_TABLES], ['oauth_connection_health'])
   assert.deepEqual([...rls.RLS_0043_TABLES], ['studio_agents', 'studio_agent_versions', 'studio_agent_members', 'studio_agent_runs'])
   assert.deepEqual([...rls.RLS_0044_TABLES], ['agent_share_requests', 'user_notifications'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES]
+  assert.deepEqual([...rls.RLS_0045_TABLES], ['agent_catalog', 'user_agent_state', 'agent_contexts', 'user_oauth_tokens'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES, ...rls.RLS_0045_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -304,7 +305,7 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
     assert.ok(new RegExp(`ALTER TABLE ai_prism.${t} ENABLE ROW LEVEL SECURITY`).test(up42), `0042 up enables RLS on ${t}`)
     assert.equal(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up42), false, `0042 up leaves ${t} not forced (the definer function writes it)`)
   }
-  for (const [n, name, list] of [['0043', '0043_studio_agents', rls.RLS_0043_TABLES], ['0044', '0044_agent_sharing', rls.RLS_0044_TABLES]]) {
+  for (const [n, name, list] of [['0043', '0043_studio_agents', rls.RLS_0043_TABLES], ['0044', '0044_agent_sharing', rls.RLS_0044_TABLES], ['0045', '0045_agent_catalog', rls.RLS_0045_TABLES]]) {
     const src = fs.readFileSync(path.join(MIGRATIONS, `${name}.up.sql`), 'utf8')
     for (const t of list) {
       assert.ok(src.includes(`ai_prism.${t}`), `${n} up creates ${t}`)
@@ -504,11 +505,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0043 (agents-t1): studio_agents 4 (select, insert, update, delete), studio_agent_versions 2 (select, insert), studio_agent_members 4,
     // studio_agent_runs 1 (the runner's) = 11.
     // 0044 (agents-t1): agent_share_requests 4 (owner select / insert / withdraw, admin select), user_notifications 3 (recipient select / update /
-    // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the last term; the studio_agents / _versions select policies are replaced in place).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8, 'exactly 213 policies')
+    // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the studio_agents / _versions select policies are replaced in place).
+    // 0045 (agents-t2): agent_catalog 4 (read, admin insert / update / delete), user_agent_state 1, agent_contexts 1, user_oauth_tokens 1 = 7 (the last term).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7, 'exactly 220 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      213,
+      220,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

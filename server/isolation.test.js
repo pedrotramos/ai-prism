@@ -182,6 +182,8 @@ async function cleanup() {
   await raw.query(`DELETE FROM studio_agent_runs WHERE runner_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM studio_agents WHERE owner_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM user_notifications WHERE recipient_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_agent_state WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_oauth_tokens WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM app_admins WHERE principal = ANY($1)`, [[ADMIN_ROW, B]])
   await raw.query(`DELETE FROM app_tool_policy WHERE tool_key = $1`, [TOOL_KEY])
   await raw.query(`DELETE FROM app_mcp_catalog WHERE service_name = $1`, [MCP_SVC])
@@ -681,4 +683,41 @@ test("agents: B never reaches A's private agent, versions, members, runs, reques
     await app.end().catch(() => {})
   }
   assert.equal((await q(`SELECT name FROM studio_agents WHERE id = $1`, [ag.id]))[0].name, `Agente da Ana ${stamp}`)
+
+  // agents-t2 (0045): A's per-agent state, A2A context ids of her chat and OAuth token (ciphertext only); B reaches none of them
+  const cat = await import('./db/agentCatalog.ts')
+  const key = Buffer.alloc(32, 5)
+  const secret = ['at', 'iso', stamp, 'zq'].join('_')
+  await withTx(A, 'token-a', async (c) => {
+    await cat.setAgentState(c, A, 'unity:iso-svc', { status: 'no_access', reasonCode: 'http_403' })
+    await cat.saveAgentContext(c, A, fx.sA, 'a2a:iso', { contextId: 'ctx-iso', taskId: null })
+    await cat.saveOAuthToken(c, A, 'iso-idp', { accessToken: secret, subject: 'sub-a' }, key)
+  })
+  assert.equal((await withTx(A, 'token-a', (c) => cat.listAgentStates(c, A))).length, 1, 'the owner reads her own state')
+  assert.ok(await withTx(A, 'token-a', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')))
+  assert.equal((await withTx(A, 'token-a', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)))?.accessToken, secret)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listAgentStates(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')), null)
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)), null)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listOAuthConnections(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.deleteOAuthToken(c, A, 'iso-idp')), false)
+  const app2 = new pg.Client(connectionOptions(APP_ROLE))
+  await app2.connect()
+  try {
+    await app2.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app2.query('BEGIN')
+      await app2.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      for (const t of ['user_agent_state', 'agent_contexts', 'user_oauth_tokens']) {
+        assert.equal((await app2.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
+        assert.equal((await app2.query(`DELETE FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) deletes nothing`)
+      }
+      assert.equal((await app2.query(`UPDATE user_oauth_tokens SET expires_at = now()`)).rowCount, 0)
+      await app2.query('ROLLBACK')
+    }
+  } finally {
+    await app2.end().catch(() => {})
+  }
+  // at rest it is ciphertext: the raw bytes hold no plaintext
+  assert.equal((await q(`SELECT position(convert_to($1, 'UTF8') IN enc_access) AS p FROM user_oauth_tokens WHERE user_email = $2`, [secret, A]))[0].p, 0)
 })

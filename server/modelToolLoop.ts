@@ -7,6 +7,7 @@ import { streamChat as defaultStreamChat } from './llm.ts'
 import { invokeTool as defaultInvokeTool } from './tools.ts'
 import { toolCallLabel } from './toolLabels.ts'
 import { buildNewCandidatesHint } from './blocks.ts'
+import { allocateCandidateIds } from './chartCandidateIds.ts'
 import { registerToolSources, sourcesTag, stripForgedStructural } from './citations.ts'
 import { buildUrlProvenance } from './web.ts'
 import { makeSlideStreamScanner } from './deckHtmlStream.ts'
@@ -265,8 +266,7 @@ export async function runModelToolLoop({
 
         let modelContent = resultText
         if (newCandidates.length && chartState) {
-          newCandidates.forEach((c: Loose) => (c.id = `candidate_${chartState.nextId++}`))
-          chartState.items.push(...newCandidates)
+          allocateCandidateIds(chartState, newCandidates)
           modelContent += buildNewCandidatesHint(newCandidates)
         }
         if (added.length) modelContent += `\n\n${sourcesTag(added)}`

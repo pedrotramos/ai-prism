@@ -236,8 +236,8 @@ test('annotations Excel cannot draw become a caption cell under the chart; the c
   assert.equal((at as Loose).col, Number(anchor[1]) + 1, 'and starts at the chart\'s column')
 })
 
-test('a type Excel cannot draw keeps today\'s behaviour: the table, no chart part, and a note; the type is not replaced', async () => {
-  for (const type of ['box', 'treemap', 'funnel', 'sankey', 'bullet', 'dumbbell', 'kpi', 'pointmap']) {
+test('a type neither Excel nor the rasterizer draws (kpi, pointmap) keeps the table, no chart part and no picture, and a note; the type is not replaced', async () => {
+  for (const type of ['kpi', 'pointmap']) {
     const { buf, zip } = await render(book([chart(type)]))
     assert.equal(chartParts(zip).length, 0, type)
     const ws = (await reopen(buf)).getWorksheet('Vendas')!
@@ -268,4 +268,122 @@ test('colours are role-driven from the design system tokens: a template changes 
   const x = await chartXml(await JSZip.loadAsync(buf))
   assert.match(x, /srgbClr val="CC2244"/i)
   assert.match(x, /srgbClr val="2244CC"/i)
+})
+
+// ---- CH8: a PNG for the types Excel cannot draw ---------------------------------------------------------------------------------------------
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const media = (zip: JSZip) => Object.keys(zip.files).filter((f) => /^xl\/media\/.+\.png$/.test(f))
+const RASTER_TYPES = ['box', 'treemap', 'funnel', 'sankey', 'bullet', 'dumbbell'] as const
+
+test('CH8: box, treemap, funnel, sankey, bullet and dumbbell sheets carry the table plus a PNG, no chart part; the file reopens with ExcelJS', async () => {
+  for (const type of RASTER_TYPES) {
+    const { buf, zip } = await render(book([chart(type, { valueColumns: [1, 2] })]))
+    assert.equal(chartParts(zip).length, 0, `${type}: no native chart part`)
+    const pngs = media(zip)
+    assert.equal(pngs.length, 1, `${type}: one picture`)
+    const png = await zip.file(pngs[0] as string)!.async('nodebuffer')
+    assert.deepEqual(png.subarray(0, 8), PNG_MAGIC, type)
+    assert.ok(png.length > 2000 && png.length <= 2 * 1024 * 1024, `${type}: ${png.length} bytes`)
+    const wb = await reopen(buf)
+    const ws = wb.getWorksheet('Vendas')!
+    assert.equal(ws.getCell(3, 2).value, 10, `${type}: the table is intact`)
+    assert.equal(ws.getImages().length, 1, `${type}: ExcelJS sees the picture on the sheet`)
+    const drawing = await zip.file('xl/drawings/drawing1.xml')!.async('string')
+    wellFormed(drawing)
+    assert.match(drawing, /<xdr:pic>/)
+    const types = await zip.file('[Content_Types].xml')!.async('string')
+    assert.match(types, /Extension="png"/)
+    wellFormed(types)
+  }
+})
+
+test('CH8: the picture sits where the chart would: to the right of the table, and a native chart on the same sheet gets its own slot below it', async () => {
+  const { zip } = await render(book([chart('box', { valueColumns: [1, 2] }), chart('bar')]))
+  assert.equal(chartParts(zip).length, 1)
+  assert.equal(media(zip).length, 1)
+  const d = await zip.file('xl/drawings/drawing1.xml')!.async('string')
+  wellFormed(d)
+  const rows = [...d.matchAll(/<xdr:from><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/g)].map((m) => [Number(m[1]), Number(m[2])])
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0]![0], rows[1]![0], 'same column')
+  assert.notEqual(rows[0]![1], rows[1]![1], 'different rows: no overlap')
+  const rels = await zip.file('xl/drawings/_rels/drawing1.xml.rels')!.async('string')
+  assert.match(rels, /relationships\/image/)
+  assert.match(rels, /relationships\/chart/)
+})
+
+test('CH8: two sheets with pictures, and a sheet with a picture beside one with native charts, each keep their own drawing part', async () => {
+  const { zip, buf } = await render(book([chart('treemap')], undefined, [{ name: 'Outra', blocks: [table()], charts: [{ kind: 'bar', tableBlock: 0, categoryColumn: 0, valueColumns: [1] }, { kind: 'funnel', tableBlock: 0, categoryColumn: 0, valueColumns: [1] }] }]))
+  assert.equal(media(zip).length, 2)
+  assert.equal(chartParts(zip).length, 1)
+  const wb = await reopen(buf)
+  assert.equal(wb.getWorksheet('Vendas')!.getImages().length, 1)
+  assert.equal(wb.getWorksheet('Outra')!.getImages().length, 1)
+})
+
+test('CH8: the picture\'s alt text names the type and the title (the table has the data; a screen reader gets the type)', async () => {
+  const { zip } = await render(book([chart('funnel', { title: 'Funil de vendas' })]))
+  const d = await zip.file('xl/drawings/drawing1.xml')!.async('string')
+  assert.match(d, /descr="[^"]*funnel[^"]*"/i)
+  assert.match(d, /Funil de vendas/)
+})
+
+test('CH8: the series colours come from the design system template tokens, not from a fixed palette', async () => {
+  const tpl = { primaryColor: '#112233', secondaryColor: '#445566', accentColor: '#AA3355', backgroundColor: '#FFFFFF', palette: [{ varName: '--chart-1', value: '#CC2244' }, { varName: '--chart-2', value: '#2244CC' }] }
+  const a = await renderXlsx(sanitizeSpreadsheet(book([chart('funnel')]))!, tpl as Loose)
+  const b = await renderXlsx(sanitizeSpreadsheet(book([chart('funnel')]))!)
+  const pa = await (await JSZip.loadAsync(a)).file(media(await JSZip.loadAsync(a))[0] as string)!.async('nodebuffer')
+  const pb = await (await JSZip.loadAsync(b)).file(media(await JSZip.loadAsync(b))[0] as string)!.async('nodebuffer')
+  assert.notDeepEqual(pa, pb, 'a template changes the picture')
+})
+
+test('CH8: a chart whose PNG is over the cap becomes the table plus a note (no picture, no part)', async () => {
+  const prev = process.env.AI_PRISM_CHART_PNG_MAX_BYTES
+  process.env.AI_PRISM_CHART_PNG_MAX_BYTES = '300'
+  try {
+    const { buf, zip } = await render(book([chart('box', { valueColumns: [1, 2] })]))
+    assert.equal(media(zip).length, 0)
+    assert.equal(chartParts(zip).length, 0)
+    const ws = (await reopen(buf)).getWorksheet('Vendas')!
+    assert.equal(ws.getCell(3, 2).value, 10)
+    let note = ''
+    ws.eachRow((row) => row.eachCell((c) => typeof c.value === 'string' && /gráfico/i.test(c.value) && (note = c.value)))
+    assert.match(note, /box/)
+  } finally {
+    if (prev === undefined) delete process.env.AI_PRISM_CHART_PNG_MAX_BYTES
+    else process.env.AI_PRISM_CHART_PNG_MAX_BYTES = prev
+  }
+})
+
+test('CH8: a picture for the model\'s own text with markup in it leaves the xlsx well-formed and reopenable', async () => {
+  const { buf, zip } = await render(book([chart('funnel', { title: '<b>"x" & y</b>' })], [['<script>', 10, 3], ['a&b', 40, 8]]))
+  assert.equal(media(zip).length, 1)
+  wellFormed(await zip.file('xl/drawings/drawing1.xml')!.async('string'))
+  await reopen(buf)
+})
+
+test('CH8: a native type is still a native chart (the rasterizer is only for the types Excel cannot draw)', async () => {
+  const { zip } = await render(book([chart('bar'), chart('line')]))
+  assert.equal(chartParts(zip).length, 2)
+  assert.equal(media(zip).length, 0)
+})
+
+test('CH8: the picture\'s title is in the cell above it and its note under it (the drawing itself carries no title)', async () => {
+  const { buf, zip } = await render(book([chart('funnel', { title: 'Funil de vendas' })]))
+  const ws = (await reopen(buf)).getWorksheet('Vendas')!
+  const d = await zip.file('xl/drawings/drawing1.xml')!.async('string')
+  const m = d.match(/<xdr:from><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/)!
+  const col = Number(m[1]) + 1
+  const row = Number(m[2])
+  assert.equal(ws.getCell(row, col).value, 'Funil de vendas', 'title above the picture')
+  assert.match(String(ws.getCell(row + 16, col).value), /Imagem estática do gráfico "funnel"/, 'the note under it')
+})
+
+test('CH8: a sankey table with an incomplete row draws the complete ones and says how many it left out', async () => {
+  const rows = [['A', 'X', 10], ['B', null, 20], ['C', 'Y', 5]]
+  const { buf } = await render({ title: 'T', sheets: [{ name: 'Fluxo', blocks: [{ kind: 'title', text: 'F' }, { kind: 'table', columns: [{ header: 'Origem' }, { header: 'Destino' }, { header: 'Valor' }], rows }], charts: [{ kind: 'sankey', tableBlock: 1, categoryColumn: 0, valueColumns: [1, 2], title: 'Fluxo' }] }] })
+  const ws = (await reopen(buf)).getWorksheet('Fluxo')!
+  const texts: string[] = []
+  ws.eachRow((row) => row.eachCell((c) => typeof c.value === 'string' && texts.push(c.value)))
+  assert.ok(texts.some((t) => /1 linha\(s\) incompleta/.test(t)), texts.join('|'))
 })

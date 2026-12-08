@@ -18,17 +18,17 @@ const sources = (count) =>
   Array.from({ length: count }, (_, i) => ({
     id: `S${i + 1}`, n: i + 1, kind: 'document', title: `Documento ${i + 1}.pdf`, page: String(i + 1), toolCallId: `c${i + 1}`,
   }))
-const assistant = (count) => ({
+const assistant = (count, list = sources(count)) => ({
   id: '9300', role: 'assistant', content: 'Resposta com fontes.', attachments: null, model: MODEL, prompt_tokens: 1, completion_tokens: 1,
   blocks: null, tool_calls: null, created_at: '2026-11-17T07:09:00.000Z', media_processing: null, intent_classify: null, reasoning: null,
-  sources: sources(count),
+  sources: list,
 })
 
-async function open(browser, count, variant = { theme: 'dark', mobile: false }) {
+async function open(browser, count, variant = { theme: 'dark', mobile: false }, list) {
   const ctx = await newVariantContext(browser, variant)
   const page = await ctx.newPage()
   const body = sessionBody(ids.s3)
-  body.messages = [body.messages[0], assistant(count)]
+  body.messages = [body.messages[0], assistant(count, list)]
   await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
   await page.goto(`/#/chat/${ids.s3}`)
   const strip = page.getByRole('region', { name: 'Sources' })
@@ -208,3 +208,62 @@ test('narrow message columns reduce the number of full cards', async ({ browser 
     await ctx.close()
   }
 })
+
+// ---- the kinds of item 30 (A30-3): Genie One routed to an agent, read views and knowledge, never invented labels ----
+const HOST = 'https://example.cloud.databricks.com'
+const KINDS = [
+  { id: 'S1', n: 1, kind: 'genie-agent', title: 'Vendas Brasil', explorerUrl: `${HOST}/genie/rooms/0123456789abcdef0123456789abcdef`, toolCallId: 'c1' },
+  { id: 'S2', n: 2, kind: 'uc-view', title: 'vw_receita', fullName: 'main.vendas.vw_receita', explorerUrl: `${HOST}/explore/data/main/vendas/vw_receita`, toolCallId: 'c1' },
+  { id: 'S3', n: 3, kind: 'uc-metric-view', title: 'mv_margem', fullName: 'main.vendas.mv_margem', toolCallId: 'c1' },
+  { id: 'S4', n: 4, kind: 'genie-thread', title: 'Receita por região', url: `${HOST}/one/chat/threads/fedcba9876543210fedcba9876543210`, toolCallId: 'c1' },
+  { id: 'S5', n: 5, kind: 'knowledge', title: 'Conhecimento do Genie', count: 4, toolCallId: 'c1' },
+  { id: 'S6', n: 6, kind: 'quantum-ledger', title: 'Fonte futura', toolCallId: 'c1' },
+]
+const card = (strip, title) => strip.locator('[data-source-card]', { hasText: title })
+
+for (const variant of [
+  { name: 'dark', theme: 'dark', mobile: false },
+  { name: 'light', theme: 'light', mobile: false },
+]) {
+  test(`new source kinds: labels, count, links and neutral fallback (${variant.name})`, async ({ browser }) => {
+    const { ctx, page, strip } = await open(browser, KINDS.length, variant, KINDS)
+    await expect(card(strip, 'Vendas Brasil').locator('.src-kind')).toHaveText('Genie Agent')
+    await expect(card(strip, 'vw_receita').locator('.src-kind')).toHaveText('View')
+    await expect(card(strip, 'mv_margem').locator('.src-kind')).toHaveText('Metric view')
+    await expect(card(strip, 'Receita por região').locator('.src-kind')).toHaveText('Genie One chat')
+    await expect(card(strip, 'Conhecimento do Genie').locator('.src-kind')).toHaveText('Knowledge')
+    await expect(card(strip, 'Conhecimento do Genie').locator('.src-via')).toHaveText('4 knowledge snippets')
+    // unknown kind: neutral label, not "Tool"
+    await expect(card(strip, 'Fonte futura').locator('.src-kind')).toHaveText('Source')
+    // the five new kinds draw five different icons, and the unknown one a sixth
+    const glyphs = await strip.locator('[data-source-card] .src-top svg').evaluateAll((els) => els.map((e) => e.innerHTML))
+    expect(new Set(glyphs).size).toBe(6)
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
+    await shot(page, strip, `kinds-${variant.name}`)
+    await strip.locator('[role="list"]').evaluate((el) => el.scrollTo({ left: el.scrollWidth, behavior: 'instant' }))
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await shot(page, strip, `kinds-${variant.name}-end`)
+    // "Open in Databricks" only where a link exists
+    const links = async (title) => {
+      await card(strip, title).click()
+      const pop = page.locator('[data-source-popover]')
+      await expect(pop).toBeVisible()
+      const out = await pop.getByRole('link', { name: 'Open in Databricks' }).evaluateAll((a) => a.map((x) => x.getAttribute('href')))
+      await page.keyboard.press('Escape')
+      return out
+    }
+    await strip.locator('[role="list"]').evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }))
+    await card(strip, 'Vendas Brasil').click()
+    await expect(page.locator('[data-source-popover]')).toBeVisible()
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/kinds-${variant.name}-popover.png` })
+    await page.keyboard.press('Escape')
+    expect(await links('Vendas Brasil')).toEqual([KINDS[0].explorerUrl])
+    expect(await links('vw_receita')).toEqual([KINDS[1].explorerUrl])
+    expect(await links('mv_margem')).toEqual([])
+    expect(await links('Conhecimento do Genie')).toEqual([])
+    // axe reads the painted colors
+    const axe = await new AxeBuilder({ page }).include('[data-msg-role="assistant"]').withTags(AXE_TAGS).analyze()
+    expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([])
+    await ctx.close()
+  })
+}

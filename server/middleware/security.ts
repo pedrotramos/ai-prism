@@ -304,6 +304,12 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/admin/agents/:id/reject', 'default'),
   route('POST', '/api/admin/agents/:id/revoke', 'default'),
   route('PUT', '/api/admin/agents/settings', 'default'),
+  // white-label UI branding: save carries sanitized data-URL logos (<= 2.6 MB);
+  // folder extraction may carry brand kit files and visual references
+  route('PUT', '/api/admin/branding', 'workbook'),
+  route('DELETE', '/api/admin/branding', 'default'),
+  route('POST', '/api/admin/branding/extract-url', 'default'),
+  route('POST', '/api/admin/branding/extract-folder', 'deckTemplates'),
 ]
 
 // Express path → regex with Express's matching rules here: case-insensitive,
