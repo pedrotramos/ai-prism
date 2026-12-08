@@ -61,6 +61,7 @@ import {
   stripBlockPlaceholders,
   buildNewCandidatesHint,
 } from './blocks.ts'
+import { allocateCandidateIds } from './chartCandidateIds.ts'
 import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import type { BundleAttachment } from './citations.ts'
@@ -920,8 +921,7 @@ async function runAssistantTurn({
 
         let modelContent = resultText
         if (newCandidates.length && chartState) {
-          newCandidates.forEach((c: Loose) => (c.id = `candidate_${chartState.nextId++}`))
-          chartState.items.push(...newCandidates)
+          allocateCandidateIds(chartState, newCandidates)
           modelContent += buildNewCandidatesHint(newCandidates)
         }
         if (added.length) modelContent += `\n\n${sourcesTag(added)}`
@@ -2467,8 +2467,7 @@ export default function registerTurnRoutes(app: Loose) {
         listMessages(req.email, req.token, sessionId),
       ])
       if (fileCandidates.length) {
-        fileCandidates.forEach((c: Loose) => (c.id = `candidate_${chartState.nextId++}`))
-        chartState.items.push(...fileCandidates)
+        allocateCandidateIds(chartState, fileCandidates)
       }
 
       const ctx = await prepareTurn({

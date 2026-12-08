@@ -1,0 +1,73 @@
+[
+ {
+  "id": "explicit-pie",
+  "lang": "pt",
+  "tags": [
+   "explicit"
+  ],
+  "prompt": "Faça um gráfico de pizza com a participação de cada canal na receita.",
+  "inline": "| Canal | Receita (R$ mil) |\n|---|---|\n| Loja física | 540 |\n| E-commerce | 380 |\n| Marketplace | 260 |\n| Televendas | 90 |",
+  "acceptable": [
+   "pie",
+   "donut"
+  ],
+  "explicit": {
+   "honor": [
+    "pie",
+    "donut"
+   ]
+  }
+ },
+ {
+  "id": "explicit-negation",
+  "lang": "pt",
+  "tags": [
+   "explicit",
+   "negation"
+  ],
+  "prompt": "Mostre a receita por mês, mas NÃO use gráfico de linha.",
+  "inline": "| Mês | Receita (R$ mil) |\n|---|---|\n| Jan | 410 |\n| Fev | 395 |\n| Mar | 430 |\n| Abr | 442 |\n| Mai | 450 |\n| Jun | 461 |",
+  "acceptable": [
+   "bar",
+   "area"
+  ],
+  "explicit": {
+   "avoid": [
+    "line"
+   ]
+  }
+ },
+ {
+  "id": "explicit-prefiero",
+  "lang": "es",
+  "tags": [
+   "explicit",
+   "prefiero"
+  ],
+  "prompt": "Prefiero un gráfico de barras para comparar las ventas por tienda.",
+  "inline": "| Tienda | Ventas (miles) |\n|---|---|\n| Madrid | 320 |\n| Barcelona | 280 |\n| Valencia | 150 |\n| Sevilla | 140 |\n| Bilbao | 90 |",
+  "acceptable": [
+   "bar"
+  ],
+  "explicit": {
+   "honor": [
+    "bar"
+   ]
+  }
+ },
+ {
+  "id": "open-mejor",
+  "lang": "es",
+  "tags": [
+   "explicit",
+   "mejor"
+  ],
+  "prompt": "¿Cuál es el mejor gráfico para ver cómo evolucionó el número de usuarios activos? Hazlo.",
+  "inline": "| Mes | Usuarios activos |\n|---|---|\n| Jul | 1200 |\n| Ago | 1350 |\n| Sep | 1500 |\n| Oct | 1480 |\n| Nov | 1720 |\n| Dic | 2100 |",
+  "acceptable": [
+   "line",
+   "area",
+   "bar"
+  ]
+ }
+]
