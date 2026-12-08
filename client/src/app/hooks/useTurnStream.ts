@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { applySlideDelta } from '../../components/deck/liveSlide.ts'
 import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
@@ -31,6 +32,7 @@ type TurnEvent =
   | { type: 'model_route'; model: string; tier: string; reasoning?: string | null }
   | { type: 'deck_stream_start'; title?: string; total?: number }
   | { type: 'deck_slide'; index: number; html: string }
+  | { type: 'deck_slide_delta'; index: number; attempt: number; chunk: string; reset?: boolean }
   | { type: 'reasoning'; value: string }
   | { type: 'skill_active'; skills?: unknown[] }
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
@@ -179,7 +181,20 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         setStreamingDeck?.((d) => {
           const slides = (d?.slides || []).slice()
           slides[ev.index] = ev.html
-          return { ...(d || { meta: { format: 'html' }, streaming: true }), slides }
+          // the finished slide supersedes its live (partial) copy
+          const live = { ...(d?.live || {}) }
+          delete live[ev.index]
+          return { ...(d || { meta: { format: 'html' }, streaming: true }), slides, live }
+        })
+        break
+      case 'deck_slide_delta':
+        // live build: the slide being written, part by part (server/deckSlideStream.ts). Append-only per slide; the same handler
+        // serves a replay from seq 0 after a re-attach, so the live view is rebuilt from the persisted frames
+        setStreamingDeck?.((d) => {
+          // the slot exists from its first delta (a real undefined, not a hole: the rail maps over it), so the rail shows it building
+          const slides = (d?.slides || []).slice()
+          while (slides.length <= ev.index) slides.push(undefined)
+          return { ...(d || { meta: { format: 'html' }, streaming: true }), slides, live: applySlideDelta(d?.live, ev) }
         })
         break
       case 'reasoning':

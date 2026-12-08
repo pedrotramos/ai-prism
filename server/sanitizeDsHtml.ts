@@ -557,8 +557,13 @@ const READ_MEMO_MAX_CHARS = 8_000_000
 const readMemo = new Map<string, string>()
 let readMemoChars = 0
 
-export function sanitizeDeckSlideHtml(html: string): string {
+/**
+ * `partial` is for a slide still streaming (live build): the same allowlist, but neither memoized (every snapshot is a new
+ * input, it would evict the stored slides) nor written to the egress log (the finished slide is sanitized and logged once).
+ */
+export function sanitizeDeckSlideHtml(html: string, opts: { partial?: boolean } = {}): string {
   if (typeof html !== 'string' || !html) return ''
+  if (opts.partial) return sanitizeDeckSlideHtmlUncached(html, true)
   const hit = readMemo.get(html)
   if (hit !== undefined) return hit
   const out = sanitizeDeckSlideHtmlUncached(html)
@@ -574,7 +579,7 @@ export function sanitizeDeckSlideHtml(html: string): string {
   return out
 }
 
-function sanitizeDeckSlideHtmlUncached(html: string): string {
+function sanitizeDeckSlideHtmlUncached(html: string, quiet = false): string {
   const removed: DeckRemoved = { image: [], css: [], url: [], handler: [] }
   // `false` (allow all) is valid for sanitize-html but missing from its typings
   const opts: Parameters<typeof sanitizeHtml>[1] & Record<string, unknown> = {
@@ -607,10 +612,12 @@ function sanitizeDeckSlideHtmlUncached(html: string): string {
     }
     return open + clean + close
   })
+  if (!quiet) {
   if (removed.image.length) logEgress({ surface: 'deck', kind: 'image', hosts: removed.image })
   if (removed.css.length) logEgress({ surface: 'deck', kind: 'css', hosts: removed.css })
   if (removed.url.length) logEgress({ surface: 'deck', kind: 'url', hosts: removed.url })
   if (removed.handler.length || removed.truncated) logEgress({ surface: 'deck', kind: 'handler', hosts: removed.handler, ...(removed.truncated ? { truncated: true } : {}) })
+  }
   // sanitize-html drops the doctype; without it a full document renders in quirks mode
   return /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype html/i.test(html) ? `<!doctype html>${out}` : out
 }

@@ -251,6 +251,8 @@ export default {
   'deckStudio.htmlEdit.tool.arrow': 'Arrow',
   'deckStudio.htmlEdit.tool.image': 'Image',
   'deckStudio.building': 'Building the slides…',
+  'deckStudio.live.title': 'Slide {n}, being built',
+  'deckStudio.live.chip': 'building',
   'deckStudio.revertSemanticTitle': 'Discards the elements and returns to the original structured layout',
   'deckStudio.revertSemantic': 'Revert to semantic layout',
   'deckStudio.field.background': 'Background',

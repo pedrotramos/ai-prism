@@ -385,6 +385,7 @@ async function buildSlides(
     usageKind: ARTIFACT_USAGE_KIND,
     onTitle,
     onSlide: (html: string, j: number) => ctx.send?.({ type: 'deck_slide', html, index: targets ? targets[j] : j }),
+    onSlideDelta: (j: number, chunk: string, reset?: boolean) => ctx.send?.({ type: 'deck_slide_delta', index: targets ? targets[j] : j, attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
   })
   if (built?.cancelled || ctx.signal?.aborted) throw abortError(ctx.signal)
   return built

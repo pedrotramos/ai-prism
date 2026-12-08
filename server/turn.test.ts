@@ -210,7 +210,7 @@ function within(p: Loose, ms: Loose, what: Loose) {
 }
 
 /** The per-slide materialization calls of the deck expansion (server/deckHtmlGenerate.js). */
-const isSlideCall = (r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body && !r.body.stream && /<section> do slide \d+:\s*$/.test(lastUser(r.body))
+const isSlideCall = (r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body && /<section> do slide \d+:\s*$/.test(userText(r.body))
 
 async function query(sql: Loose, params?: Loose): Promise<Loose> {
   const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
@@ -266,6 +266,12 @@ async function appendUserMessage(sessionId: Loose, content: Loose, attachments: 
 }
 
 /** The text of the last user message in a model request. */
+// the user turn as plain text: a prompt-cached message (the streaming slide calls) arrives as text blocks
+function userText(body: Loose) {
+  const m = [...(body?.messages || [])].reverse().find((x) => x.role === 'user')
+  return typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((b: Loose) => b?.text || '').join('') : ''
+}
+
 function lastUser(body: Loose) {
   const m = [...(body?.messages || [])].reverse().find((x) => x.role === 'user')
   return typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content || '')
@@ -273,7 +279,7 @@ function lastUser(body: Loose) {
 
 /** Streaming model calls (the turn's tool rounds) whose current user message contains `marker`. */
 function roundsFor(marker: Loose) {
-  return gw.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(marker))
+  return gw.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && !isSlideCall(r) && lastUser(r.body).includes(marker))
 }
 
 /**
@@ -801,7 +807,7 @@ describe('turn routes', { skip: SKIP }, () => {
 
     // the registry reaches the model as the "Anexos: S1 = …" line of the citation policy
     const registries = gw.requests
-      .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && lastUser(r.body).includes(tag))
+      .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && !isSlideCall(r) && lastUser(r.body).includes(tag))
       .map((r: Loose) => JSON.stringify((r.body.messages as Loose[]).filter((m) => m.role === 'system').map((m) => m.content)).match(/Anexos: [^"\\]*/)?.[0])
     assert.equal(registries.length, 3, 'one streaming model call per route')
     assert.ok(registries[0], 'the policy lists the attachment sources')
@@ -995,7 +1001,8 @@ describe('turn routes', { skip: SKIP }, () => {
   test('W2-12 parity: a create_deck tool call creates one deck row, streams the slides and emits the block on all three routes', async () => {
     const { viaChat, viaRegen, viaCont, core } = await threeRoutes(`Crie uma apresentação curta sobre vendas [fake:tool:create_deck] (${RUN})`)
     // pinned: the tool round, the live build inside the tool call, the answer, the block
-    assert.deepEqual(core, ['skill_active', 'reasoning', 'tool_call', 'artifact_phase', 'deck_stream_start', 'deck_slide', 'artifact_phase', 'tool_result', 'reasoning', 'token', 'blocks', 'artifact_version', 'usage', 'done'])
+    // (the live-build `deck_slide_delta` frames interleave with the slides by timing: the parity test below pins them)
+    assert.deepEqual(core.filter((t: string, i: number, a: string[]) => t !== 'deck_slide_delta' && a.slice(0, i).filter((x) => x !== 'deck_slide_delta').at(-1) !== t), ['skill_active', 'reasoning', 'tool_call', 'artifact_phase', 'deck_stream_start', 'deck_slide', 'artifact_phase', 'tool_result', 'reasoning', 'token', 'blocks', 'artifact_version', 'usage', 'done'])
     const sessionId = String(viaChat.events.find((e: Loose) => e.type === 'meta').sessionId)
     for (const [name, r] of [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]]) {
       const call = r.events.find((e: Loose) => e.type === 'tool_call')

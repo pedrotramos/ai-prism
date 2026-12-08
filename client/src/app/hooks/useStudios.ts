@@ -12,6 +12,8 @@ interface StreamingDeck {
   title?: string
   total?: number | null
   slides: (string | undefined)[]
+  /** live build: partial HTML of the slides still being written, by index (cleared per slide when its deck_slide lands) */
+  live?: Record<number, string>
   meta: { format: string }
   streaming: boolean
 }

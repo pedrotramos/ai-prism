@@ -23,7 +23,11 @@ after(async () => {
 
 const MODEL = 'databricks-claude-sonnet-5-5'
 const OUTLINE = { title: 'Live deck', slides: Array.from({ length: 4 }, (_, i) => ({ kind: 'content', headline: `Slide ${i + 1}` })) }
-const lastUser = (b: Loose) => String([...(b?.messages || [])].reverse().find((m: Loose) => m.role === 'user')?.content || '')
+const lastUser = (b: Loose) => {
+  const c = [...(b?.messages || [])].reverse().find((m: Loose) => m.role === 'user')?.content
+  // a prompt-cached message arrives as text blocks
+  return typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: Loose) => x?.text || '').join('') : ''
+}
 const isSlideCall = (r: Loose) => r.body && /<section> do slide \d+:\s*$/.test(lastUser(r.body))
 
 test('every slide call streams, and its deltas arrive before its finished slide', async () => {
@@ -37,12 +41,13 @@ test('every slide call streams, and its deltas arrive before its finished slide'
     onSlide: (_html: string, i: number) => log.push(`slide:${i}`),
   })
   assert.equal(built.slides.length, 4)
+  assert.equal(gw.requests.filter(isSlideCall).length, 4)
   assert.ok(gw.requests.filter(isSlideCall).every((r: Loose) => r.body.stream === true), 'the slide calls are streaming requests')
   for (let i = 0; i < 4; i++) {
     const firstDelta = log.indexOf(`delta:${i}`)
     assert.ok(firstDelta >= 0, `slide ${i} has deltas`)
     assert.ok(firstDelta < log.indexOf(`slide:${i}`), `slide ${i}: delta before the finished slide`)
-    assert.ok(built.slides[i].startsWith(chunks[i].replace(/<\/section>$/, '')), `slide ${i}: the deltas are a prefix of the final slide`)
+    assert.ok((built.slides[i] as string).startsWith((chunks[i] as string).replace(/<\/section>$/, '')), `slide ${i}: the deltas are a prefix of the final slide`)
   }
 })
 

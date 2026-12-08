@@ -36,7 +36,7 @@ test('coalesces: at most one delta per interval (10 per second), the tail goes o
   const first = r.deltas.length
   assert.equal(first, 1)
   for (let i = 0; i < 20; i++) {
-    r.tick(5) // 20 tokens inside 100 ms
+    r.tick(4) // 20 tokens inside 100 ms
     raw += `<p>${i}</p>`
     r.s.push(raw)
   }
