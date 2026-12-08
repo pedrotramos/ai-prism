@@ -26,10 +26,13 @@ interface Box { x: number; y: number; w: number; h: number }
 interface ParsedColor { hex: string; a: number; rgb: number[] }
 interface RunStyle { font: string; size: number; color: string; bold: boolean; italic: boolean; transform?: string; tracking: number }
 interface Run extends RunStyle { text: string }
+// A CSS list marker (ul/ol item) as a native PowerPoint bullet: the marker is not DOM text, so it rides on the item's text op.
+// `indent` is the stage-px hanging gutter; `start` is that item's own counter value (each item is its own text box).
+interface Bullet { kind: 'char' | 'num'; char?: string; style?: string; start?: number; color: string; indent: number; level: number }
 type Op =
   | (Box & { type: 'rect'; fill: string | null; radius: number; line: { color: string | null; width: number } | null })
   | (Box & { type: 'image'; dataUrl: string; fit?: 'cover' | 'contain'; transparency?: number })
-  | (Box & { type: 'text'; runs: Run[]; align: 'center' | 'right' | 'left'; valign: 'middle' | 'top'; lineHeight: number })
+  | (Box & { type: 'text'; runs: Run[]; align: 'center' | 'right' | 'left'; valign: 'middle' | 'top'; lineHeight: number; bullet?: Bullet })
 interface SlideOps { w: number; h: number; ops: Op[] }
 
 // parse "rgb(a)(…)" → { hex, a, rgb:[r,g,b] }; null for transparent/none.
@@ -176,6 +179,61 @@ function buildRuns(el: Element, win: Win, fontMode: string): Run[] {
     } else merged.push({ ...r })
   }
   return merged.filter((r) => r.text.length)
+}
+
+// list-style-type → the PowerPoint bullet: a character for the symbol styles, an auto-number scheme for the counter styles.
+// Unknown or custom counter names read as the default disc; a quoted string marker uses its first character.
+const NUM_STYLES: Record<string, string> = {
+  decimal: 'arabicPeriod', 'decimal-leading-zero': 'arabicPeriod',
+  'lower-alpha': 'alphaLcPeriod', 'lower-latin': 'alphaLcPeriod', 'upper-alpha': 'alphaUcPeriod', 'upper-latin': 'alphaUcPeriod',
+  'lower-roman': 'romanLcPeriod', 'upper-roman': 'romanUcPeriod',
+}
+const CHAR_STYLES: Record<string, string> = { disc: '•', circle: '◦', square: '▪' }
+
+// The item's own counter value: the list's `start` (or its item count when `reversed`), stepped per item, reset by a `value` attribute.
+function listOrdinal(el: Element, win: Win): number {
+  const parent = el.parentElement
+  if (!parent) return 1
+  const items = [...parent.children].filter((c) => win.getComputedStyle(c).display === 'list-item')
+  const reversed = parent.hasAttribute('reversed')
+  const startAttr = parseInt(parent.getAttribute('start') || '', 10)
+  let n = Number.isFinite(startAttr) ? startAttr : reversed ? items.length : 1
+  for (const it of items) {
+    const v = parseInt(it.getAttribute('value') || '', 10)
+    if (Number.isFinite(v)) n = v
+    if (it === el) break
+    n += reversed ? -1 : 1
+  }
+  return n
+}
+
+// Bullet info for a list item (display:list-item), or undefined for anything else / list-style none. Reads only computed style,
+// so any DS's list styling carries over; the marker colour is the ::marker's, else the item's own colour.
+function listBullet(el: Element, cs: CSSStyleDeclaration, win: Win, sx: number, opacity: number, backdrop: string): Bullet | undefined {
+  if (cs.display !== 'list-item') return undefined
+  const type = (cs.listStyleType || '').trim()
+  if (!type || type === 'none') return undefined
+  const fontPx = parseFloat(cs.fontSize) || 16
+  const marker = parseColor(win.getComputedStyle(el, '::marker').color) || parseColor(cs.color)
+  let level = -1
+  for (let p: Element | null = el.parentElement; p; p = p.parentElement) if (/^(UL|OL|MENU)$/i.test(p.tagName)) level++
+  const base = {
+    color: fadeHex(marker?.hex || '000000', opacity, backdrop),
+    indent: Math.max(Math.round(fontPx * 1.3 * sx), 6),
+    level: Math.max(level, 0),
+  }
+  const num = NUM_STYLES[type]
+  if (num) return { kind: 'num', style: num, start: listOrdinal(el, win), ...base }
+  const quoted = /^["'](.)/u.exec(type)
+  return { kind: 'char', char: CHAR_STYLES[type] || quoted?.[1] || CHAR_STYLES.disc!, ...base }
+}
+
+// An outside marker sits in the gutter left of the item box: grow the text box over it so the text stays where the browser puts it.
+function withBulletGutter(box: { x: number; w: number }, bullet: Bullet | undefined, inside: boolean): { x: number; w: number; bullet?: Bullet } {
+  if (!bullet) return box
+  if (inside) return { ...box, bullet }
+  const gutter = Math.min(bullet.indent, Math.max(box.x, 0))
+  return { x: box.x - gutter, w: box.w + gutter, bullet: { ...bullet, indent: gutter || bullet.indent } }
 }
 
 // Serialize an inline <svg> with its COMPUTED colors baked in, so token-based
@@ -378,12 +436,18 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         const pb = (parseFloat(cs.paddingBottom) || 0) * sy
         // vertical centering matches CSS line-box centering in cells/kickers
         const valign = /middle|center/.test(cs.display) || cs.display === 'flex' || cs.alignItems === 'center' ? 'middle' : 'top'
+        const g = withBulletGutter(
+          { x: Math.round(b.x + pl), w: Math.max(Math.round(b.w - pl - pr), 8) },
+          listBullet(el, cs, win, sx, opacity, backdrop),
+          cs.listStylePosition === 'inside',
+        )
         ops.push({
           type: 'text',
-          x: Math.round(b.x + pl),
+          x: g.x,
           y: Math.round(b.y + pt),
-          w: Math.max(Math.round(b.w - pl - pr), 8),
+          w: g.w,
           h: Math.max(Math.round(b.h - pt - pb), 8),
+          ...(g.bullet ? { bullet: g.bullet } : {}),
           runs,
           align: cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' || cs.textAlign === 'end' ? 'right' : 'left',
           valign,
@@ -397,6 +461,8 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     // flex row like `<div><svg/> texto</div>` drops "texto" (the icon makes the
     // div a non-leaf, and el.children skips text nodes). We measure the exact
     // text box with a Range so it's positioned right next to the icon.
+    // a list item that also holds a nested list keeps its marker on its own first text
+    let itemBullet = listBullet(el, cs, win, sx, opacity, backdrop)
     for (const node of el.childNodes) {
       if (node.nodeType !== 3) continue
       if (!node.textContent!.trim()) continue
@@ -425,12 +491,15 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
         const maxRight = (parentR.right - rootRect.left) * sx
         const x = Math.round((r.left - rootRect.left) * sx)
         const w = Math.max(Math.min(Math.round(r.width * sx * 1.12 + 6), Math.round(maxRight - x)), 8)
+        const g = withBulletGutter({ x, w }, itemBullet, cs.listStylePosition === 'inside')
+        itemBullet = undefined
         ops.push({
           type: 'text',
-          x,
+          x: g.x,
           y: Math.round((r.top - rootRect.top) * sy),
-          w,
+          w: g.w,
           h: Math.max(Math.round(r.height * sy), 8),
+          ...(g.bullet ? { bullet: g.bullet } : {}),
           runs: [{ ...style, text: applyTransform(node.textContent!.replace(/\s+/g, ' '), cs.textTransform) }],
           align: cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' || cs.textAlign === 'end' ? 'right' : 'left',
           valign: 'middle',
