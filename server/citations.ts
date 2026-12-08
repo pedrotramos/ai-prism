@@ -8,8 +8,15 @@
 
 import { badMarkText, codeRanges, scanBadUncMarks, scanMarks, type MarkToken } from '../shared/citations.ts'
 import { sanitizeLabel } from './toolMetadata.ts'
+import { blankSqlNoise, maskQuoted, quotePart, readSqlName } from './sqlIdent.ts'
 
-export type SourceKind = 'uc-table' | 'genie' | 'document' | 'index' | 'web' | 'file' | 'uc-function' | 'mcp'
+export type SourceKind =
+  | 'uc-table' | 'uc-view' | 'uc-metric-view' // a UC asset typed by tables/get.table_type
+  | 'genie' // Genie One itself (the conversation; url = deep link)
+  | 'genie-agent' // a Genie Agent (space): routed to by Genie One, or called directly
+  | 'genie-thread' // an earlier Genie One conversation it reused
+  | 'knowledge' // Genie knowledge snippets (not linkable; count)
+  | 'document' | 'index' | 'web' | 'file' | 'uc-function' | 'mcp'
 
 export interface SourceSeed {
   kind: SourceKind
@@ -22,6 +29,8 @@ export interface SourceSeed {
   publishedAt?: string
   rows?: number
   explorerUrl?: string
+  /** knowledge only: how many snippets, an integer 1..99 */
+  count?: number
 }
 
 export interface MessageSource extends SourceSeed {
@@ -36,7 +45,20 @@ export interface SourceRegistry {
 
 export const MAX_SOURCES_PER_TURN = 24
 export const MAX_SOURCES_PER_CALL = 10
-const KINDS = new Set<string>(['uc-table', 'genie', 'document', 'index', 'web', 'file', 'uc-function', 'mcp'])
+const KINDS = new Set<string>(['uc-table', 'uc-view', 'uc-metric-view', 'genie', 'genie-agent', 'genie-thread', 'knowledge', 'document', 'index', 'web', 'file', 'uc-function', 'mcp'])
+// the kinds whose links lead into the workspace: their url / explorerUrl must be https on the workspace host
+const WORKSPACE_LINK_KINDS = new Set<string>(['uc-table', 'uc-view', 'uc-metric-view', 'genie', 'genie-agent', 'genie-thread', 'knowledge', 'uc-function', 'index'])
+
+/** The workspace host (no scheme, no path) from DATABRICKS_HOST, or null. Never taken from a link. */
+export function workspaceHostOf(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!raw) return null
+  try {
+    return new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`).host.toLowerCase() || null
+  } catch {
+    return null
+  }
+}
 
 const citationsEnabled = (): boolean => !/^(off|0|false)$/i.test(String(process.env.CITATIONS ?? '').trim())
 
@@ -52,7 +74,10 @@ function httpUrl(value: unknown): URL | null {
 
 function cleanSeed(seed: SourceSeed): Omit<MessageSource, 'id' | 'n' | 'toolCallId'> | null {
   if (!seed || !KINDS.has(seed.kind)) return null
-  const url = httpUrl(seed.url)
+  const workspaceKind = WORKSPACE_LINK_KINDS.has(seed.kind)
+  const wsHost = workspaceKind ? workspaceHostOf() : null
+  const onWorkspace = (u: URL | null): URL | null => (u && u.protocol === 'https:' && wsHost && u.host.toLowerCase() === wsHost ? u : null)
+  const url = workspaceKind ? onWorkspace(httpUrl(seed.url)) : httpUrl(seed.url)
   const title = sanitizeLabel(seed.title, 120) || sanitizeLabel(seed.fullName, 120) || (url ? url.hostname : '')
   if (!title) return null
   const out: Omit<MessageSource, 'id' | 'n' | 'toolCallId'> = { kind: seed.kind, title }
@@ -69,8 +94,10 @@ function cleanSeed(seed: SourceSeed): Omit<MessageSource, 'id' | 'n' | 'toolCall
     out.host = url.hostname // derived, never taken from the seed
   }
   if (Number.isFinite(seed.rows) && (seed.rows as number) >= 0) out.rows = Math.floor(seed.rows as number)
+  if (seed.kind === 'knowledge' && Number.isInteger(seed.count) && (seed.count as number) >= 1 && (seed.count as number) <= 99) out.count = seed.count
   const explorer = httpUrl(seed.explorerUrl)
-  if (explorer && explorer.protocol === 'https:') out.explorerUrl = explorer.href
+  const okExplorer = workspaceKind ? onWorkspace(explorer) : explorer && explorer.protocol === 'https:' ? explorer : null
+  if (okExplorer) out.explorerUrl = okExplorer.href
   return out
 }
 
@@ -122,7 +149,12 @@ export function registerToolSources(reg: SourceRegistry, toolCallId: string, see
 
 const KIND_LABEL: Record<SourceKind, string> = {
   'uc-table': 'tabela',
+  'uc-view': 'view',
+  'uc-metric-view': 'metric view',
   genie: 'Genie',
+  'genie-agent': 'Genie Agent',
+  'genie-thread': 'conversa anterior do Genie One',
+  knowledge: 'conhecimento do Genie',
   document: 'documento',
   index: 'índice',
   web: 'web',
@@ -287,54 +319,13 @@ export function resolveCitations(
 
 // ---- Genie SQL -> table names ----
 
-const IDENT = '(?:`[^`]+`|[A-Za-z_][\\w$]*)'
-const NAME_RE = new RegExp(`${IDENT}(?:\\s*\\.\\s*${IDENT}){0,2}`, 'y')
+const CTE_NAME = '(`(?:[^`]|``)+`|[A-Za-z_][\\w$]*)'
 const FUNC_CALL_PAREN_RE = /([A-Za-z_]\w*)\s*$/
 const NOT_TABLE_PARENT = new Set(['extract', 'trim', 'substring', 'substr', 'overlay', 'position'])
 const ALIAS_STOP = new Set([
   'where', 'group', 'order', 'having', 'limit', 'union', 'intersect', 'except', 'join', 'inner', 'left', 'right', 'full', 'cross', 'natural',
   'on', 'using', 'lateral', 'window', 'qualify', 'tablesample', 'pivot', 'unpivot', 'select', 'from', 'with', 'as',
 ])
-
-// comments and string literals replaced by a space / empty literal; backticked identifiers kept
-function blankSqlNoise(sql: string): string {
-  let out = ''
-  for (let i = 0; i < sql.length; ) {
-    const c = sql[i]!
-    const two = sql.slice(i, i + 2)
-    if (two === '--') {
-      const e = sql.indexOf('\n', i)
-      i = e === -1 ? sql.length : e
-      out += ' '
-    } else if (two === '/*') {
-      const e = sql.indexOf('*/', i + 2)
-      i = e === -1 ? sql.length : e + 2
-      out += ' '
-    } else if (c === "'" || c === '"') {
-      let j = i + 1
-      while (j < sql.length) {
-        if (sql[j] === '\\') j += 2
-        else if (sql[j] === c) {
-          if (sql[j + 1] === c) j += 2
-          else break
-        } else j++
-      }
-      i = j + 1
-      out += "''"
-    } else if (c === '`') {
-      const e = sql.indexOf('`', i + 1)
-      const stop = e === -1 ? sql.length : e + 1
-      out += sql.slice(i, stop)
-      i = stop
-    } else {
-      out += c
-      i++
-    }
-  }
-  return out
-}
-
-const nameParts = (raw: string): string[] => raw.split('.').map((p) => p.trim().replace(/^`|`$/g, ''))
 
 function enclosingFunction(sql: string, at: number): string {
   let depth = 0
@@ -349,23 +340,25 @@ function enclosingFunction(sql: string, at: number): string {
   return ''
 }
 
-/** Up to 5 table names a Genie statement reads (as written, backticks removed); CTE names and noise are excluded. */
-export function genieSqlTables(sql: string): string[] {
+/** Up to 5 table references a Genie statement reads, each as its list of parts (backticks removed, `` unescaped); CTE names and noise are excluded. */
+export function genieSqlTableRefs(sql: string): string[][] {
   if (typeof sql !== 'string' || !sql.trim()) return []
-  const s = blankSqlNoise(sql.slice(0, 20000))
+  // `noise` (comments and strings blanked, identifiers whole) is where names are read; `s` has the identifier contents masked too, so
+  // the keyword search, the alias and comma scans run over structure only. Same length: one index serves both.
+  const noise = blankSqlNoise(sql.slice(0, 20000))
+  const s = maskQuoted(noise)
   const ctes = new Set<string>()
-  const cteRe = new RegExp(`(?:\\bwith\\b|,)\\s*(?:recursive\\s+)?(${IDENT})\\s*(?:\\([^)]*\\)\\s*)?as\\s*\\(`, 'gi')
-  for (let m = cteRe.exec(s); m; m = cteRe.exec(s)) ctes.add(nameParts(m[1]!)[0]!.toLowerCase())
+  const cteRe = new RegExp(`(?:\\bwith\\b|,)\\s*(?:recursive\\s+)?${CTE_NAME}\\s*(?:\\([^)]*\\)\\s*)?as\\s*\\(`, 'gi')
+  for (let m = cteRe.exec(noise); m; m = cteRe.exec(noise)) ctes.add(m[1]!.replace(/^`|`$/g, '').replace(/``/g, '`').toLowerCase())
 
-  const found: string[] = []
+  const found: string[][] = []
   const seen = new Set<string>()
-  const take = (raw: string) => {
-    const parts = nameParts(raw)
+  const take = (parts: string[]) => {
     if (parts.length === 1 && ctes.has(parts[0]!.toLowerCase())) return
-    const name = parts.join('.')
-    if (!seen.has(name.toLowerCase())) {
-      seen.add(name.toLowerCase())
-      found.push(name)
+    const key = JSON.stringify(parts.map((p) => p.toLowerCase()))
+    if (!seen.has(key)) {
+      seen.add(key)
+      found.push(parts)
     }
   }
   const kw = /\b(from|join)\b\s*/gi
@@ -377,13 +370,13 @@ export function genieSqlTables(sql: string): string[] {
     }
     let pos = m.index + m[0].length
     for (;;) {
-      NAME_RE.lastIndex = pos
-      const n = NAME_RE.exec(s)
+      const n = readSqlName(noise, pos)
       if (!n) break
-      pos = NAME_RE.lastIndex
-      const after = s.slice(pos).match(/^\s*(\()?/)
-      if (after?.[1]) break // table function: range(10), explode(...)
-      take(n[0])
+      pos = n.end
+      // a dangling dot or a part that is no identifier makes the name unusable; so does a fourth part (not catalog.schema.table)
+      if (n.malformed || n.parts.length > 3) break
+      if (/^\s*\(/.test(s.slice(pos))) break // table function: range(10), explode(...)
+      take(n.parts)
       if (!isFrom) break
       // alias, then a comma list: FROM a x, b y
       const alias = s.slice(pos).match(/^\s+(?:as\s+)?([A-Za-z_]\w*)/i)
@@ -396,4 +389,9 @@ export function genieSqlTables(sql: string): string[] {
     kw.lastIndex = Math.max(kw.lastIndex, pos)
   }
   return found.slice(0, 5)
+}
+
+/** The same names as strings (backticks only where a part is not a plain identifier, so a dotted part stays unambiguous). */
+export function genieSqlTables(sql: string): string[] {
+  return genieSqlTableRefs(sql).map((parts) => parts.map(quotePart).join('.'))
 }
