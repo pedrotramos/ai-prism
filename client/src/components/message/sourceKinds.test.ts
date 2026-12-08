@@ -52,6 +52,9 @@ test('"Open in Databricks" only when a safe link exists', () => {
   assert.deepEqual(sourceLinks(src('knowledge')), [])
   assert.deepEqual(sourceLinks(src('genie-agent', { url: 'javascript:alert(1)' })), [])
   assert.deepEqual(sourceLinks(src('uc-view', { explorerUrl: 'data:text/html,x' })), [])
+  assert.deepEqual(sourceLinks(src('genie-agent', { explorerUrl: 'http://w.cloud.databricks.com/genie/rooms/abc' })), [])
+  assert.deepEqual(sourceLinks(src('uc-view', { explorerUrl: 'http://w.cloud.databricks.com/explore/data/c/s/v' })), [])
+  assert.deepEqual(sourceLinks(src('genie-thread', { url: 'http://w.cloud.databricks.com/one/chat/threads/abc' })), [])
   assert.deepEqual(sourceLinks(src('genie-agent', { url: 'https://w.cloud.databricks.com/genie/rooms/abc' })), [
     { href: 'https://w.cloud.databricks.com/genie/rooms/abc', labelKey: 'message.source.openDatabricks' },
   ])
