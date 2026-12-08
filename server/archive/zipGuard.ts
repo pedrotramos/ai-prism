@@ -331,7 +331,7 @@ export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: Ex
       }
     }
     const { entries, inflatedBytes } = await scan(buf, limits, visit, signal, (info, reason) => skip(info.path, reason))
-    if (members.length === 0) throw new ArchiveError('zip_empty', undefined, { skipped })
+    if (members.length === 0) throw new ArchiveError('zip_empty', undefined, { skipped, inflatedBytes })
     return { members, skipped, inflatedBytes, entries }
   }
 }
