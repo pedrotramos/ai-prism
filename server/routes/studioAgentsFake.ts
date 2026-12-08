@@ -82,10 +82,13 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
       return a.agent
     },
     async versions(who: Who, id: number) {
-      return rankOf(who, id) >= 2 ? agents.get(id)!.versions : []
+      const rank = rankOf(who, id)
+      const a = agents.get(id)
+      if (!a || !rank) return []
+      return rank >= 2 ? a.versions : a.versions.filter((x) => x.version === a.agent.publishedVersion)
     },
     async version(who: Who, id: number, v: number) {
-      return rankOf(who, id) >= 2 ? (agents.get(id)!.versions.find((x) => x.version === v) ?? null) : null
+      return (await store.versions(who, id)).find((x) => x.version === v) ?? null
     },
     async publish(who: Who, id: number, o: { revision: number; validate: (g: unknown) => { code: string; path: string }[] }) {
       if (rankOf(who, id) < 2) return null

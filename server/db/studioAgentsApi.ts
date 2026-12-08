@@ -127,6 +127,12 @@ const shapeRequest = (r: any): ShareRequest => ({
 /** Only an explicit `false` turns a switch off (the app_tool_policy rule); a missing or junk value leaves it on. */
 const on = (v: unknown): boolean => v !== false
 
+/** What a run-only user may read of an agent: the version she can run (the member's published one, or the one a broad approval names), never a draft. */
+async function runnableVersions(c: DbClient, id: number): Promise<StudioAgentVersion[]> {
+  const r = await c.query(`SELECT * FROM studio_agent_versions WHERE agent_id = $1 AND id = ANY ((SELECT ai_prism.aip_my_agent_version_ids())::bigint[]) ORDER BY version DESC LIMIT 1`, [id])
+  return r.rows.map((row) => ({ id: Number(row.id), agentId: Number(row.agent_id), version: row.version, graph: row.graph, graphHash: row.graph_hash, createdBy: row.created_by, createdAt: ms(row.created_at) }))
+}
+
 export function createStudioStore(tx: Tx = realTx): StudioStore {
   const ownedCount = async (c: DbClient, email: string) => Number((await c.query(`SELECT count(*) AS n FROM studio_agents WHERE owner_email = lower($1)`, [email])).rows[0].n)
   async function insertAgent(c: DbClient, email: string, i: { name: string; description?: string; icon?: string | null; graph?: unknown }): Promise<StudioAgent> {
@@ -213,13 +219,19 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
     },
 
     async versions(who, id) {
-      return tx(who, async (c) => ((await agentRank(c, id)) >= 2 ? listVersions(c, id) : []))
+      return tx(who, async (c) => {
+        const rank = await agentRank(c, id)
+        if (rank >= 2) return listVersions(c, id)
+        return rank === 1 ? runnableVersions(c, id) : []
+      })
     },
 
     async version(who, id, v) {
       return tx(who, async (c) => {
-        if ((await agentRank(c, id)) < 2) return null
-        return (await listVersions(c, id)).find((x) => x.version === v) ?? null
+        const rank = await agentRank(c, id)
+        if (!rank) return null
+        const rows = rank >= 2 ? await listVersions(c, id) : await runnableVersions(c, id)
+        return rows.find((x) => x.version === v) ?? null
       })
     },
 
@@ -358,6 +370,8 @@ export interface AdminShareRow {
   graph: unknown | null
 }
 export interface AdminShareStore {
+  /** agent_broad_share_enabled: only an explicit false turns the queue off */
+  broadShareEnabled(who: Who): Promise<boolean>
   listShareRequests(who: Who, status: ShareStatus): Promise<AdminShareRow[]>
   getShareRequest(who: Who, id: number): Promise<AdminShareRow | null>
   decideShare(who: Who, d: { id: number; decision: ShareDecision; expectedHash: string; reason: string | null }): Promise<DecideOutcome>
@@ -382,6 +396,9 @@ const ADMIN_SELECT = `SELECT r.*, a.name AS agent_name, a.owner_email, v.graph
 
 export function createAdminShareStore(tx: Tx = realTx): AdminShareStore {
   return {
+    async broadShareEnabled(who) {
+      return tx(who, async (c) => on((await c.query(`SELECT value FROM app_settings WHERE key = 'agent_broad_share_enabled'`)).rows[0]?.value))
+    },
     async listShareRequests(who, status) {
       return tx(who, async (c) => (await c.query(`${ADMIN_SELECT} WHERE r.status = $1 ORDER BY r.id DESC LIMIT 200`, [status])).rows.map(shapeAdmin), { admin: true })
     },
@@ -405,8 +422,8 @@ export interface NotificationStore {
 }
 export function createNotificationStore(tx: Tx = realTx): NotificationStore {
   return {
-    list: (who, o) => tx(who, (c) => listNotifications(c, { unreadOnly: o.unreadOnly })),
-    markRead: (who, id) => tx(who, (c) => markNotificationRead(c, id)),
+    list: (who, o) => tx(who, (c) => listNotifications(c, { recipient: who.email, unreadOnly: o.unreadOnly })),
+    markRead: (who, id) => tx(who, (c) => markNotificationRead(c, id, who.email)),
   }
 }
 

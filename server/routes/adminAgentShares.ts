@@ -62,6 +62,8 @@ export default function registerAdminAgentShareRoutes(app: Express, deps: AdminA
     async (req, res) => {
       try {
         await ensureReady(authed(req))
+        // agent_broad_share_enabled off turns the whole queue off (design-agents §6.8); a non-admin never gets this far
+        if (!(await store.broadShareEnabled(who(req)))) return code(res, 404, 'agents_disabled')
         await fn(req, res)
       } catch (e) {
         logger.warn(`admin agent shares: ${what} failed`, { err: e })

@@ -185,7 +185,7 @@ test('ranks: a run-only user reads and writes nothing of the definition (404); a
   const h = await start()
   try {
     const id = await seeded(h)
-    for (const [m, s, b] of [['GET', ''], ['PATCH', '', { name: 'x', revision: 3 }], ['PUT', '/graph', { graph: GOOD_GRAPH, baseVersion: 3 }], ['GET', '/versions'], ['POST', '/publish', { version: 3 }]] as [string, string, unknown?][]) {
+    for (const [m, s, b] of [['GET', ''], ['PATCH', '', { name: 'x', revision: 3 }], ['PUT', '/graph', { graph: GOOD_GRAPH, baseVersion: 3 }], ['POST', '/publish', { version: 3 }]] as [string, string, unknown?][]) {
       assert.equal((await h.call(USER, m, `/api/studio-agents/${id}${s}`, b)).status, 404, `user ${m} ${s}`)
     }
     const detail = await h.call(EDITOR, 'GET', `/api/studio-agents/${id}`)

@@ -161,7 +161,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
   const now = deps.now ?? (() => performance.now())
   const maxActive = deps.maxActiveRuns ?? MAX_ACTIVE_RUNS_PER_USER
   const live = new Map<number, Live>()
-  const activeOf = (email: string) => [...live.values()].filter((l) => l.email === email).length
+  const active = new Map<string, number>() // live runs (and starts in flight) per user
 
   type Ctx = { who: Who; settings: Settings }
   type Handler = (req: Request, res: Response, c: Ctx) => Promise<unknown>
@@ -293,21 +293,23 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
   }))
 
   // ---- versions --------------------------------------------------------------------------------------------------------------------
+  // owner and editor read every version; a run-only user reads only the one she may run (§6.2), and not who made it
   app.get('/api/studio-agents/:id/versions', auth, route('versions', 'studio', async (req, res, { who }) => {
-    const a = await need(req, res, who, 2)
+    const a = await need(req, res, who, 1)
     if (!a) return
     const rows = await store.versions(who, a.id)
-    res.json({ versions: rows.map((v) => ({ version: v.version, graphHash: v.graphHash, createdBy: v.createdBy, createdAt: v.createdAt })), publishedVersion: a.agent.publishedVersion })
+    const full = a.rank >= 2
+    res.json({ versions: rows.map((v) => ({ version: v.version, graphHash: v.graphHash, ...(full ? { createdBy: v.createdBy } : {}), createdAt: v.createdAt })), ...(full ? { publishedVersion: a.agent.publishedVersion } : {}) })
   }))
 
   app.get('/api/studio-agents/:id/versions/:v', auth, route('version', 'studio', async (req, res, { who }) => {
-    const a = await need(req, res, who, 2)
+    const a = await need(req, res, who, 1)
     if (!a) return
     const n = /^[0-9]{1,9}$/.test(String(req.params.v)) ? Number(req.params.v) : 0
     if (n < 1) return code(res, 400, 'invalid_version')
     const v = await store.version(who, a.id, n)
     if (!v) return notFound(res)
-    res.json({ version: v.version, graph: v.graph, graphHash: v.graphHash, createdBy: v.createdBy, createdAt: v.createdAt })
+    res.json({ version: v.version, graph: v.graph, graphHash: v.graphHash, ...(a.rank >= 2 ? { createdBy: v.createdBy } : {}), createdAt: v.createdAt })
   }))
 
   app.post('/api/studio-agents/:id/publish', auth, route('publish', 'studio', async (req, res, { who }) => {
@@ -375,14 +377,14 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     if (!out) return notFound(res)
     res.status(201).json({ requestId: out.id })
   }))
-  app.get(base, auth, route('broad history', 'studio', async (req, res, { who }) => {
+  app.get(base, auth, route('broad history', 'broad', async (req, res, { who }) => {
     const a = await need(req, res, who, 3)
     if (!a) return
     const rows = await store.listBroad(who, a.id)
     if (!rows) return notFound(res)
     res.json({ requests: rows.map(requestItem) })
   }))
-  app.delete(`${base}/:rid`, auth, route('broad withdraw', 'studio', async (req, res, { who }) => {
+  app.delete(`${base}/:rid`, auth, route('broad withdraw', 'broad', async (req, res, { who }) => {
     const a = await need(req, res, who, 3)
     if (!a) return
     if (!ID.test(String(req.params.rid))) return notFound(res)
@@ -450,10 +452,26 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     const trigger = triggerOf(version.graph)
     const verdict = validateGraph(version.graph, { trigger })
     if (!verdict.ok) return code(res, 422, 'invalid_graph', { errors: verdict.errors })
-    if (activeOf(who.email) >= maxActive) return code(res, 429, 'too_many_runs')
+    // the slot is taken in the same synchronous step as the check: nothing is awaited between them, so simultaneous starts cannot all pass
+    if ((active.get(who.email) ?? 0) >= maxActive) return code(res, 429, 'too_many_runs')
+    active.set(who.email, (active.get(who.email) ?? 0) + 1)
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      const n = (active.get(who.email) ?? 1) - 1
+      if (n > 0) active.set(who.email, n)
+      else active.delete(who.email)
+    }
 
     const lang = langOf(req)
-    const runId = await store.startRun(who, { agentId: a.id, version: version.version, trigger: trigger === 'chat' ? 'test' : 'manual' })
+    let runId: number
+    try {
+      runId = await store.startRun(who, { agentId: a.id, version: version.version, trigger: trigger === 'chat' ? 'test' : 'manual' })
+    } catch (e) {
+      release()
+      throw e
+    }
     const entry: Live = { email: who.email, ac: new AbortController(), pending: new Map() }
     live.set(runId, entry)
     openSse(res)
@@ -465,63 +483,76 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     })
     send({ type: 'run.start', runId })
 
-    const model = await (deps.defaultModel ?? defaultModelId)()
+    // from here on nothing may leave the run open: the row is finished, the slot released and a run.end sent whatever fails
+    let model = ''
     let result: RunResult | null = null
+    let status: 'succeeded' | 'failed' | 'cancelled' = 'failed'
+    let errorCode: string | undefined = 'internal_error'
+    let output = ''
+    let costUsd: number | null = null
+    let timing = { wallMs: 0, activeMs: 0, waitMs: 0, approvals: 0 }
     try {
-      const modelDeps = await (deps.modelDeps ?? defaultModelDeps)(model, who)
-      const runDeps: RunDeps = {
-        now,
-        ...modelDeps,
-        requestApproval: (r) =>
-          new Promise((resolve) => {
-            entry.pending.set(r.stepId, resolve)
-            r.signal?.addEventListener('abort', () => entry.pending.delete(r.stepId), { once: true })
-          }),
+      try {
+        model = await (deps.defaultModel ?? defaultModelId)()
+        const modelDeps = await (deps.modelDeps ?? defaultModelDeps)(model, who)
+        const runDeps: RunDeps = {
+          now,
+          ...modelDeps,
+          requestApproval: (r) =>
+            new Promise((resolve) => {
+              entry.pending.set(r.stepId, resolve)
+              r.signal?.addEventListener('abort', () => entry.pending.delete(r.stepId), { once: true })
+            }),
+        }
+        const onEvent = (e: RunEvent) => {
+          if (e.type === 'step.start') send({ type: 'step.start', nodeId: e.nodeId })
+          else if (e.type === 'step.end') send({ type: 'step.end', nodeId: e.nodeId, ms: e.ms, activeMs: e.activeMs, waitMs: e.waitMs, status: e.status })
+          else send({ type: 'awaiting_approval', stepId: e.stepId, sends: e.sends, waitLeftMs: e.waitLeftMs })
+        }
+        result = await (deps.tagUsage ?? defaultTagUsage)({ kind: 'studio_agent', agentId: a.id, runId }, () =>
+          runGraph(version.graph, { trigger, input: b.input as string, ctx: { email: who.email, token: who.token, lang }, deps: runDeps, wallBudgetMs: settings.wallBudgetMs, signal: entry.ac.signal, onEvent })
+        )
+        status = result.status === 'rejected' ? 'failed' : result.status
+        errorCode = result.errorCode ?? (result.status === 'rejected' ? 'rejected' : undefined)
+        output = result.output ?? ''
+        timing = result.timing ?? timing
+      } catch (e) {
+        logger.warn('studio agents: run failed', { err: e }) // the text can carry a host or a path: logged, never sent
       }
-      const onEvent = (e: RunEvent) => {
-        if (e.type === 'step.start') send({ type: 'step.start', nodeId: e.nodeId })
-        else if (e.type === 'step.end') send({ type: 'step.end', nodeId: e.nodeId, ms: e.ms, activeMs: e.activeMs, waitMs: e.waitMs, status: e.status })
-        else send({ type: 'awaiting_approval', stepId: e.stepId, sends: e.sends, waitLeftMs: e.waitLeftMs })
+      try {
+        costUsd = await (deps.priceUsage ?? defaultPrice)(model, result?.usage ?? { prompt_tokens: 0, completion_tokens: 0 })
+      } catch {
+        costUsd = null
       }
-      result = await (deps.tagUsage ?? defaultTagUsage)({ kind: 'studio_agent', agentId: a.id, runId }, () =>
-        runGraph(version.graph, { trigger, input: b.input as string, ctx: { email: who.email, token: who.token, lang }, deps: runDeps, wallBudgetMs: settings.wallBudgetMs, signal: entry.ac.signal, onEvent })
-      )
-    } catch (e) {
-      logger.warn('studio agents: run failed', { err: e })
-    }
-
-    const status = result ? (result.status === 'rejected' ? 'failed' : result.status) : 'failed'
-    const errorCode = result ? (result.errorCode ?? (result.status === 'rejected' ? 'rejected' : undefined)) : 'internal_error'
-    const usage = result?.usage ?? { prompt_tokens: 0, completion_tokens: 0 }
-    const costUsd = await Promise.resolve((deps.priceUsage ?? defaultPrice)(model, usage)).catch(() => null)
-    const output = result?.output ?? ''
-    // the stored step is a code and a timing, never a payload (the column refuses anything else)
-    const steps = (result?.steps ?? []).map((s) => ({ node: s.nodeId, status: s.status, ms: s.ms, ...(s.errorCode && /^[a-z_0-9.]{1,64}$/.test(s.errorCode) ? { code: s.errorCode } : {}) }))
-    const timing = result?.timing ?? { wallMs: 0, activeMs: 0, waitMs: 0, approvals: 0 }
-    logger.info('[studio] run_end', { status, steps: steps.length, ms: timing.wallMs, activeMs: timing.activeMs, waitMs: timing.waitMs, approvals: timing.approvals, code: errorCode ?? null })
-    await store
-      .finishRun(who, runId, {
+      // the stored step is a code and a timing, never a payload (the column refuses anything else)
+      const steps = (result?.steps ?? []).map((s) => ({ node: s.nodeId, status: s.status, ms: s.ms, ...(s.errorCode && /^[a-z_0-9.]{1,64}$/.test(s.errorCode) ? { code: s.errorCode } : {}) }))
+      logger.info('[studio] run_end', { status, steps: steps.length, ms: timing.wallMs, activeMs: timing.activeMs, waitMs: timing.waitMs, approvals: timing.approvals, code: errorCode ?? null })
+      await store
+        .finishRun(who, runId, {
+          status,
+          steps,
+          output: { text: output.slice(0, MAX_STORED_OUTPUT_CHARS), truncated: !!result?.truncated || output.length > MAX_STORED_OUTPUT_CHARS, artifacts: (result?.artifacts ?? []).map((x) => ({ kind: x.kind, title: x.title })) },
+          errorCode: errorCode ?? null,
+          costUsd,
+        })
+        .catch((e) => logger.warn('studio agents: finishing the run row failed', { err: e }))
+    } finally {
+      finished = true
+      live.delete(runId)
+      release()
+      stopPing()
+      if (output && status !== 'cancelled') send({ type: 'token', text: output })
+      send({
+        type: 'run.end',
         status,
-        steps,
-        output: { text: output.slice(0, MAX_STORED_OUTPUT_CHARS), truncated: !!result?.truncated || output.length > MAX_STORED_OUTPUT_CHARS, artifacts: (result?.artifacts ?? []).map((x) => ({ kind: x.kind, title: x.title })) },
-        errorCode: errorCode ?? null,
+        output,
         costUsd,
+        truncated: !!result?.truncated,
+        artifacts: result?.artifacts ?? [],
+        timing,
+        ...(errorCode ? { errorCode, message: runErrorMessage(errorCode, lang) } : {}),
       })
-      .catch((e) => logger.warn('studio agents: finishing the run row failed', { err: e }))
-    finished = true
-    live.delete(runId)
-    stopPing()
-    if (output && status !== 'cancelled') send({ type: 'token', text: output })
-    send({
-      type: 'run.end',
-      status,
-      output,
-      costUsd,
-      truncated: !!result?.truncated,
-      artifacts: result?.artifacts ?? [],
-      timing,
-      ...(errorCode ? { errorCode, message: runErrorMessage(errorCode, lang) } : {}),
-    })
-    res.end()
+      res.end()
+    }
   }))
 }
