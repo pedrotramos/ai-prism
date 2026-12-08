@@ -28,3 +28,19 @@ test('a keyword is only a keyword outside quotes, strings and comments', () => {
   ]
   for (const [sql, expected] of cases) assert.deepEqual(tables(sql), expected, sql)
 })
+
+test('nested block comments (Databricks SQL) end at the matching */, not the first one (QA r6)', () => {
+  const cases: Array<[string, string[]]> = [
+    ['SELECT 1 /* a /* b */ FROM fake.cat.table */ FROM real.cat.table', ['real.cat.table']], // QA's repro
+    ['SELECT 1 /* a /* b /* c */ FROM fake.cat.t1 */ JOIN fake.cat.t2 */ FROM real.cat.table', ['real.cat.table']], // depth 3
+    ['SELECT 1 /* a /* b */ FROM fake.cat.table', []], // unterminated nested: blanks to the end
+    ['SELECT 1 /* a /* b FROM fake.cat.table', []],
+    ["SELECT '/*' AS s FROM real.cat.table", ['real.cat.table']], // '/*' in a string is not an opener
+    ['SELECT "/*" AS s FROM real.cat.table', ['real.cat.table']],
+    ['SELECT `/*` AS s FROM real.cat.table', ['real.cat.table']], // nor in a backtick identifier
+    ['SELECT 1 */ FROM real.cat.table', ['real.cat.table']], // */ at depth 0 is plain text
+    ["SELECT 1 /* it's `x */ FROM real.cat.table", ['real.cat.table']], // quotes inside a comment are comment text
+    ['SELECT 1 /* a /* b */ c */ /* d */ FROM real.cat.table', ['real.cat.table']], // siblings after a nest
+  ]
+  for (const [sql, expected] of cases) assert.deepEqual(tables(sql), expected, sql)
+})
