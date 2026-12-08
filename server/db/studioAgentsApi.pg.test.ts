@@ -326,3 +326,37 @@ test('a self-review is reported as self_review when the owner is also an admin',
   const req = (await s.requestBroad(ANA, id, { version: 1, scope: 'workspace' })) as { id: number }
   assert.equal(await q.decideShare(ANA, { id: req.id, decision: 'approve', expectedHash: pub.graphHash, reason: null }), 'self_review')
 })
+
+test('notification queries are recipient-scoped in the application even when the connection bypasses RLS', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { studio: s, adminShares: q } = storesOf(d)
+  const { id: anaAgent, pub: anaPub } = await seeded(s)
+  const anaRequest = (await s.requestBroad(ANA, anaAgent, { version: 1, scope: 'workspace' })) as { id: number }
+  assert.equal(await q.decideShare(ADM, { id: anaRequest.id, decision: 'approve', expectedHash: anaPub.graphHash, reason: null }), 'approved')
+
+  const bobDraft = (await s.create(USR, { name: 'Second owner' })) as { id: number; revision: number }
+  const bobSaved = (await s.putGraph(USR, bobDraft.id, G1, bobDraft.revision)) as { revision: number }
+  const bobPub = (await s.publish(USR, bobDraft.id, { revision: bobSaved.revision, validate: ok })) as { version: number; graphHash: string }
+  const bobRequest = (await s.requestBroad(USR, bobDraft.id, { version: bobPub.version, scope: 'workspace' })) as { id: number }
+  assert.equal(await q.decideShare(ADM, { id: bobRequest.id, decision: 'approve', expectedHash: bobPub.graphHash, reason: null }), 'approved')
+
+  const otherNote = await admin(`SELECT id FROM ai_prism.user_notifications WHERE recipient_email = '${USR.email}' ORDER BY id DESC LIMIT 1`, d.db)
+  assert.equal(otherNote.rows.length, 1)
+  const elevatedTx = async (who: Who, fn: (c: pg.Client) => Promise<any>) =>
+    as(d.db, SUPERUSER, async (c) => {
+      await c.query('BEGIN')
+      try {
+        await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true), set_config('app.user_groups', '[]', true)`, [who.email])
+        const result = await fn(c)
+        await c.query('COMMIT')
+        return result
+      } catch (error) {
+        await c.query('ROLLBACK').catch(() => {})
+        throw error
+      }
+    })
+  const notes = createNotificationStore(elevatedTx)
+  const ownNotes = await notes.list(ANA, { unreadOnly: false })
+  const markedOther = await notes.markRead(ANA, Number(otherNote.rows[0]!.id))
+  assert.deepEqual({ visible: ownNotes.length, changedAnotherRecipientsRow: markedOther }, { visible: 1, changedAnotherRecipientsRow: false })
+})

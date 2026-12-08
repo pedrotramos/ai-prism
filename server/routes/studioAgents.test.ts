@@ -29,7 +29,7 @@ const okResult = (over: Partial<RunResult> = {}): RunResult => ({
 })
 
 type Harness = Awaited<ReturnType<typeof start>>
-async function start(opts: { store?: ReturnType<typeof fakeStore>; runGraph?: (g: unknown, o: RunOpts) => Promise<RunResult>; validatePrincipal?: (kind: unknown, p: unknown) => Promise<string> } = {}) {
+async function start(opts: { store?: ReturnType<typeof fakeStore>; runGraph?: (g: unknown, o: RunOpts) => Promise<RunResult>; validatePrincipal?: (kind: unknown, p: unknown) => Promise<string>; defaultModel?: () => string | Promise<string> } = {}) {
   const store = opts.store ?? fakeStore()
   const seen: { graph: unknown; opts: RunOpts }[] = []
   const tagged: { kind: string; agentId: number; runId: number }[] = []
@@ -51,7 +51,7 @@ async function start(opts: { store?: ReturnType<typeof fakeStore>; runGraph?: (g
       return (opts.runGraph ?? (async () => okResult()))(graph, o)
     },
     modelDeps: () => ({ llm: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }), agent: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }) }),
-    defaultModel: () => 'test-model',
+    defaultModel: opts.defaultModel ?? (() => 'test-model'),
     tagUsage: async (t: { kind: string; agentId: number; runId: number }, fn: () => Promise<unknown>) => {
       tagged.push(t)
       return fn()
@@ -585,4 +585,95 @@ test('every write route of the studio has a class in JSON_ROUTE_LIMITS', () => {
   for (const w of want) assert.ok(have.has(w), `${w} has no body-limit class`)
   // a graph is at most 60 nodes and 200 edges of small configs: the default class is enough, a bigger one would be a mistake
   for (const r of JSON_ROUTE_LIMITS.filter((x) => want.includes(`${x.method} ${x.path}`))) assert.equal(r.class, 'default', r.path)
+})
+
+test('a run-only member can read only the version she is allowed to run', async () => {
+  const h = await start()
+  try {
+    const id = await seeded(h)
+    const list = await h.call(USER, 'GET', `/api/studio-agents/${id}/versions`)
+    assert.equal(list.status, 200)
+    assert.deepEqual(list.json.versions.map((v: { version: number }) => v.version), [1])
+    const version = await h.call(USER, 'GET', `/api/studio-agents/${id}/versions/1`)
+    assert.equal(version.status, 200)
+    assert.deepEqual(version.json.graph, GOOD_GRAPH)
+  } finally {
+    await h.close()
+  }
+})
+
+test('turning broad shares off disables history and withdrawal as well as request creation', async () => {
+  const h = await start()
+  try {
+    const id = await seeded(h)
+    const path = `/api/studio-agents/${id}/broad-share-requests`
+    const created = await h.call(OWNER, 'POST', path, { version: 1, scope: 'workspace' })
+    assert.equal(created.status, 201)
+    h.store.cfg.broadShare = false
+    for (const [method, route] of [['GET', path], ['DELETE', `${path}/${created.json.requestId}`]] as const) {
+      const response = await h.call(OWNER, method, route)
+      assert.equal(response.status, 404, `${method} ${route}`)
+      assert.equal(response.json.code, 'agents_disabled')
+    }
+  } finally {
+    await h.close()
+  }
+})
+
+test('four simultaneous starts cannot pass the three-run cap', { timeout: 10_000 }, async () => {
+  let startArrivals = 0
+  let runnerArrivals = 0
+  let releaseStarts!: () => void
+  let releaseRunners!: () => void
+  let fourthStart!: () => void
+  let fourthRunner!: () => void
+  const startsReleased = new Promise<void>((resolve) => { releaseStarts = resolve })
+  const runnersReleased = new Promise<void>((resolve) => { releaseRunners = resolve })
+  const fourStarts = new Promise<void>((resolve) => { fourthStart = resolve })
+  const fourRunners = new Promise<void>((resolve) => { fourthRunner = resolve })
+  const h = await start({ runGraph: async () => {
+    if (++runnerArrivals === 4) fourthRunner()
+    await runnersReleased
+    return okResult()
+  } })
+  const originalStart = h.store.startRun.bind(h.store)
+  h.store.startRun = async (who, input) => {
+    const id = await originalStart(who, input)
+    if (++startArrivals === 4) fourthStart()
+    await startsReleased
+    return id
+  }
+  try {
+    const id = await seeded(h)
+    const requests = Array.from({ length: 4 }, () => h.call(USER, 'POST', `/api/studio-agents/${id}/run`, { input: 'go' }))
+    const fourthResponse = requests[3]!
+    const failSafe = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 3000))
+    const observed = await Promise.race([fourStarts.then(() => 'four-starts' as const), fourthResponse.then(() => 'fourth-response' as const), failSafe])
+    assert.notEqual(observed, 'timeout', 'requests either reach the reservation barrier or the capped request returns')
+    releaseStarts()
+    if (observed === 'four-starts') await fourRunners
+    releaseRunners()
+    const results = await Promise.all(requests)
+    assert.equal(results.filter((result) => result.status === 200).length, 3)
+    assert.equal(results.filter((result) => result.status === 429 && result.json.code === 'too_many_runs').length, 1)
+  } finally {
+    releaseStarts()
+    releaseRunners()
+    await h.close()
+  }
+})
+
+test('a default-model lookup failure finalizes the run and releases its active slot', async () => {
+  const h = await start({ defaultModel: async () => { throw new Error('model lookup failed') } })
+  try {
+    const id = await seeded(h)
+    const response = await h.call(USER, 'POST', `/api/studio-agents/${id}/run`, { input: 'go' })
+    const sent = events(response.text)
+    assert.deepEqual(
+      { runEndFailed: sent.some((event) => event.type === 'run.end' && event.status === 'failed'), storedStatuses: [...h.store.runs.values()].map((run) => run.status) },
+      { runEndFailed: true, storedStatuses: ['failed'] },
+    )
+  } finally {
+    await h.close()
+  }
 })

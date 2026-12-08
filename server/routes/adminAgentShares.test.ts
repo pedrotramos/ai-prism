@@ -29,9 +29,13 @@ const GRAPH = {
 }
 const row = (over: Record<string, unknown> = {}) => ({ id: 5, agentId: 9, agentName: 'Weekly', ownerLabel: 'owner@example.com', version: 2, versionHash: HASH, scope: 'workspace', note: 'n', status: 'pending', createdAt: 1, graph: GRAPH, ...over })
 
-function start(outcome: string = 'approved') {
+function start(outcome: string = 'approved', broadShare = true) {
   const calls: { fn: string; who: { email: string; token: string }; args: unknown[] }[] = []
   const store = {
+    async broadShareEnabled() {
+      calls.push({ fn: 'switch', who: { email: '', token: '' }, args: [] })
+      return broadShare
+    },
     async listShareRequests(who: any, status: string) {
       calls.push({ fn: 'list', who, args: [status] })
       return [row()]
@@ -182,4 +186,19 @@ test('the decisions are classified for the admin audit and for the body limit', 
   assert.equal(ADMIN_MUTATION_ROUTES['POST /api/admin/agent-share-requests/:id/revoke'], 'agent.share.revoke')
   const have = new Set(JSON_ROUTE_LIMITS.map((r) => `${r.method} ${r.path}`))
   for (const a of ['approve', 'reject', 'revoke']) assert.ok(have.has(`POST /api/admin/agent-share-requests/:id/${a}`))
+})
+
+test('with agent_broad_share_enabled off the whole queue answers 404 agents_disabled and decides nothing', async () => {
+  const h = await start('approved', false)
+  try {
+    for (const [m, p, b] of [['GET', '/api/admin/agent-share-requests'], ['GET', '/api/admin/agent-share-requests/5'], ['POST', '/api/admin/agent-share-requests/5/approve', { expectedHash: HASH }], ['POST', '/api/admin/agent-share-requests/5/reject', { reason: 'no' }], ['POST', '/api/admin/agent-share-requests/5/revoke', { reason: 'no' }]] as [string, string, unknown?][]) {
+      const r = await h.call(ADMIN, m, p, b)
+      assert.equal(r.status, 404, `${m} ${p}`)
+      assert.equal(r.json.code, 'agents_disabled')
+    }
+    assert.deepEqual([...new Set(h.calls.map((c) => c.fn))], ['switch'], 'only the switch was read')
+    assert.equal((await h.call(USER, 'GET', '/api/admin/agent-share-requests')).status, 403, 'a non-admin is still refused first')
+  } finally {
+    await h.close()
+  }
 })
