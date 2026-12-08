@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { startDbKeepAlive, KEEPALIVE_INTERVAL_MS } from './keepAlive.ts'
+import { startDbKeepAlive, KEEPALIVE_INTERVAL_MS, KEEPALIVE_INPUT_EVENTS } from './keepAlive.ts'
+
+const IDLE_MS = 10 * 60 * 1000
 
 // Minimal fake of the window/document surface the module uses.
 function fakeEnv() {
@@ -101,8 +103,88 @@ test('a failed ping is retried on the next opportunity', async () => {
 test('stop clears the timer and the listener', () => {
   const { doc, win } = fakeEnv()
   const stop = startDbKeepAlive({ doc, win, now: () => 0, ping: async () => {} })
-  assert.equal(doc.listenerCount(), 1)
+  assert.equal(doc.listenerCount(), 1 + KEEPALIVE_INPUT_EVENTS.length) // visibilitychange + the input events
   stop()
   assert.equal(doc.listenerCount(), 0)
   assert.equal(win.timers[0], null)
+})
+
+// D52: a tab left open must stop pinging once the user is idle, so Lakebase can suspend.
+test('after the idle window with no input the ticks stop pinging (requests counted, not timed)', async () => {
+  const { doc, win } = fakeEnv()
+  let clock = 0
+  let pings = 0
+  startDbKeepAlive({ doc, win, now: () => clock, ping: async () => pings++, idleMs: IDLE_MS })
+  for (let i = 0; i < 12; i++) {
+    clock += KEEPALIVE_INTERVAL_MS
+    win.tick()
+    await flush()
+  }
+  // 48 min with no input: pings at 4 and 8 min only (the third tick, at 12 min, is past the 10 min window)
+  assert.equal(pings, 2)
+})
+
+test('input keeps the tab alive: pings continue while the user is active', async () => {
+  const { doc, win } = fakeEnv()
+  let clock = 0
+  let pings = 0
+  startDbKeepAlive({ doc, win, now: () => clock, ping: async () => pings++, idleMs: IDLE_MS })
+  for (let i = 0; i < 6; i++) {
+    clock += KEEPALIVE_INTERVAL_MS
+    doc.fire('keydown')
+    win.tick()
+    await flush()
+  }
+  assert.equal(pings, 6)
+})
+
+test('input after being idle resumes the keep-alive at once, not at the next tick', async () => {
+  const { doc, win } = fakeEnv()
+  let clock = 0
+  let pings = 0
+  startDbKeepAlive({ doc, win, now: () => clock, ping: async () => pings++, idleMs: IDLE_MS })
+  for (let i = 0; i < 6; i++) {
+    clock += KEEPALIVE_INTERVAL_MS
+    win.tick()
+    await flush()
+  }
+  const idlePings = pings
+  clock += KEEPALIVE_INTERVAL_MS
+  win.tick()
+  await flush()
+  assert.equal(pings, idlePings, 'idle: the tick pings nothing')
+  doc.fire('pointerdown')
+  await flush()
+  assert.equal(pings, idlePings + 1, 'the first input pings immediately')
+  doc.fire('pointerdown')
+  await flush()
+  assert.equal(pings, idlePings + 1, 'and the ping stays throttled')
+})
+
+test('the input listeners are removed by the stop function', () => {
+  const { doc, win } = fakeEnv()
+  const stop = startDbKeepAlive({ doc, win, ping: async () => {}, idleMs: IDLE_MS })
+  assert.ok(doc.listenerCount() > 1)
+  stop()
+  assert.equal(doc.listenerCount(), 0)
+})
+
+test('input at the idle threshold resumes immediately even when the previous ping is still inside the interval', async () => {
+  const { doc, win } = fakeEnv()
+  let clock = 0
+  let pings = 0
+  startDbKeepAlive({ doc, win, now: () => clock, ping: async () => pings++, idleMs: IDLE_MS })
+
+  clock += KEEPALIVE_INTERVAL_MS
+  win.tick()
+  await flush()
+  clock += KEEPALIVE_INTERVAL_MS
+  win.tick()
+  await flush()
+  assert.equal(pings, 2)
+
+  clock += 2 * 60 * 1000 // exactly 10 minutes since the last input; only 2 minutes since the last ping
+  doc.fire('pointerdown')
+  await flush()
+  assert.equal(pings, 3, 'the first input after idle resumes the keep-alive immediately')
 })
