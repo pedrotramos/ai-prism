@@ -3,7 +3,8 @@
 //   server-dist/index.cjs   launcher (server/boot.cjs, copied as is): AppKit unless APPKIT_BOOT=0
 //   server-dist/appkit.mjs  AppKit boot (server/appkit.js), ESM, Node 22, plus its split
 //                           chunks server-dist/appkit-*.mjs (our Express app is one of them)
-//   server-dist/legacy.cjs  legacy Express listener (server/index.js), CJS — the rollback path
+//   server-dist/legacy.cjs  legacy Express listener (server/index.js), CJS — the rollback path,
+//                           plus server-dist/legacy-vendor-*.cjs (heavy deps it require()s, see LEGACY_VENDOR)
 //   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/archive/worker.ts)
 //
 //   node scripts/build-appkit.mjs [outdir]       (default: server-dist)
@@ -38,10 +39,50 @@ const VERSION_DEFINE = {
   __AI_PRISM_VERSION__: JSON.stringify(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version),
 }
 
+// Heavy vendor packages the legacy bundle loads from their own CJS files instead of
+// inlining (the rollback listener alone was 9.53 MB, 1.4 KB under the 9.5 MB file gate).
+// legacy.cjs `require('./legacy-vendor-<name>.cjs')`, resolved relative to itself, and each
+// vendor file is a self-contained bundle of one package: same code, split across files.
+// Add a package here when legacy.cjs grows back toward the gate (see tests/appkit-boot.test.mjs).
+const LEGACY_VENDOR = [
+  { name: 'pdf-parse', request: 'pdf-parse/lib/pdf-parse.js' }, // ~4.1 MB: server/files.ts
+  { name: 'xlsx', request: 'xlsx' }, // ~1.3 MB: server/files.ts, server/analysis.ts
+]
+
+const legacyVendorFile = (v) => `legacy-vendor-${v.name}.cjs`
+
+// Rewrites an import of a vendor package (from our own code) to a runtime require of its file.
+const legacyVendorPlugin = {
+  name: 'legacy-vendor-split',
+  setup(b) {
+    for (const v of LEGACY_VENDOR) {
+      const filter = new RegExp(`^${v.request.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`)
+      b.onResolve({ filter }, () => ({ path: `./${legacyVendorFile(v)}`, external: true }))
+    }
+  },
+}
+
+function buildLegacyVendor(outdir, v) {
+  return build({
+    stdin: { contents: `module.exports = require(${JSON.stringify(v.request)})`, resolveDir: root, loader: 'js' },
+    outfile: path.join(outdir, legacyVendorFile(v)),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node18',
+    minify: true,
+    logLevel: 'warning',
+    define: VERSION_DEFINE,
+    logOverride: quietImportMeta,
+    external: ['pg-native', 'pg-cloudflare'],
+  })
+}
+
 function buildLegacy(outfile) {
   return build({
     entryPoints: [path.join(root, 'server/index.js')],
     outfile,
+    plugins: [legacyVendorPlugin],
     bundle: true,
     platform: 'node',
     format: 'cjs',
@@ -114,7 +155,7 @@ export async function buildServer({ outdir = path.join(root, 'server-dist') } = 
   mkdirSync(outdir, { recursive: true })
   // chunk names are content-hashed: drop the previous build's, or they pile up
   for (const f of readdirSync(outdir)) if (isChunk(f)) rmSync(path.join(outdir, f))
-  await Promise.all([buildLegacy(path.join(outdir, 'legacy.cjs')), buildAppkit(outdir), buildArchiveWorker(outdir)])
+  await Promise.all([buildLegacy(path.join(outdir, 'legacy.cjs')), ...LEGACY_VENDOR.map((v) => buildLegacyVendor(outdir, v)), buildAppkit(outdir), buildArchiveWorker(outdir)])
   copyFileSync(path.join(root, 'server/boot.cjs'), path.join(outdir, 'index.cjs'))
   const sizes = {}
   for (const f of readdirSync(outdir).sort()) sizes[f] = statSync(path.join(outdir, f)).size
