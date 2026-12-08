@@ -1,6 +1,6 @@
 // The admin share list and revoke of the Observability Center (item 28, O2): GET /api/admin/shares (a superset of the SH6 list: status and
 // owner filters, recipients with their grant, versions, last view) and POST /api/admin/shares/:id/revoke (a reason of 1..500; the revoke, the
-// owner's notification and the audit row in ONE transaction). The transitional DELETE stays until O4. Scratch database, the routes as the
+// owner's notification and the audit row in ONE transaction). The transitional DELETE was removed by O4 (it answers 404). Scratch database, the routes as the
 // NON-OWNER app role, like shares.sh6.test.mjs.
 //
 //   node --test --test-timeout=300000 tests/routes/adminShares.revoke.test.mjs
@@ -211,14 +211,14 @@ test('POST revoke: the admin revoking her own share notifies nobody; a refused a
   }
 })
 
-test('DELETE (transitional until O4) still revokes with no reason, audited {by:"admin"} only, and still notifies', { skip: SKIP }, async () => {
+test('DELETE /api/admin/shares/:id no longer exists (O4): 404 for an admin and for anyone, and the share is untouched', { skip: SKIP }, async () => {
   const id = await liveShare()
-  assert.equal((await call('DELETE', `/api/admin/shares/${id}`, OWNER)).status, 403)
-  assert.equal((await asAdmin('DELETE', `/api/admin/shares/${id}`)).status, 204)
-  assert.deepEqual((await audits(id))[0].details, { by: 'admin' })
-  assert.equal((await notes(id)).length, 1)
-  assert.deepEqual((await asAdmin('DELETE', `/api/admin/shares/${id}`)).body, { error: 'share_not_found' })
-  assert.equal((await asAdmin('DELETE', '/api/admin/shares/abc')).status, 400)
+  assert.equal((await call('DELETE', `/api/admin/shares/${id}`, OWNER)).status, 404)
+  const r = await asAdmin('DELETE', `/api/admin/shares/${id}`)
+  assert.equal(r.status, 404, 'route not found, not a revoke')
+  assert.equal((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [id]))[0].revoked_at, null, 'still active')
+  assert.deepEqual(await notes(id), [])
+  assert.deepEqual(await audits(id), [])
 })
 
 test('GET list: a superset of the SH6 list (recipientsCount), with status and owner filters, recipients and their grant, no token / title; bad parameters are 400', { skip: SKIP }, async () => {

@@ -350,15 +350,213 @@ test('the page is in Portuguese and Spanish too (no English left in the shell)',
   }
 })
 
+// ---- Shares tab (O4) ---------------------------------------------------------------------------------------------------------------
+const ADMIN_EMAIL = 'admin@example.com'
+const user = (principal, access, role = 'view') => ({ kind: 'user', principal, role, access })
+const SHARES = () => [
+  { id: '41', mode: 'snapshot', kind: 'chat', artifactKind: null, artifactId: null, createdBy: 'ana.lima@example.com', createdAt: '2026-11-15T10:00:00Z', expiresAt: '2026-12-20T10:00:00Z', revokedAt: null, status: 'active',
+    recipients: [user('bruno@example.com', 'chat_snapshot'), user('carla@example.com', 'chat_snapshot'), { kind: 'group', principal: 'finance', role: 'view', access: 'chat_snapshot' }, user('dani@example.com', 'chat_snapshot'), user('edu@example.com', 'chat_snapshot')], recipientsTotal: 5,
+    versionNos: null, lastViewedAt: '2026-11-17T00:00:00Z', recipientsCount: 5 },
+  { id: '42', mode: 'snapshot', kind: 'artifact', artifactKind: 'deck', artifactId: '9', createdBy: 'bob@example.com', createdAt: '2026-11-16T10:00:00Z', expiresAt: null, revokedAt: null, status: 'active',
+    recipients: [user('ana.lima@example.com', 'versions')], recipientsTotal: 1, versionNos: [7, 3], lastViewedAt: null, recipientsCount: 1 },
+  { id: '43', mode: 'live', kind: 'chat', artifactKind: null, artifactId: null, createdBy: ADMIN_EMAIL, createdAt: '2026-11-17T10:00:00Z', expiresAt: null, revokedAt: null, status: 'active',
+    recipients: [user('bob@example.com', 'chat_live_edit', 'edit')], recipientsTotal: 1, versionNos: null, lastViewedAt: '2026-11-18T00:00:00Z', recipientsCount: 1 },
+  { id: '30', mode: 'snapshot', kind: 'artifact', artifactKind: 'document', artifactId: '2', createdBy: 'bob@example.com', createdAt: '2026-10-01T10:00:00Z', expiresAt: '2026-10-10T10:00:00Z', revokedAt: null, status: 'expired',
+    recipients: [], recipientsTotal: 0, versionNos: null, lastViewedAt: null, recipientsCount: 0 },
+  { id: '20', mode: 'snapshot', kind: 'chat', artifactKind: null, artifactId: null, createdBy: 'ana.lima@example.com', createdAt: '2026-09-01T10:00:00Z', expiresAt: null, revokedAt: '2026-09-05T10:00:00Z', status: 'revoked',
+    recipients: [user('bruno@example.com', 'chat_snapshot')], recipientsTotal: 1, versionNos: null, lastViewedAt: null, recipientsCount: 1 },
+]
+
+/** A stateful fake of GET /api/admin/shares and POST .../revoke: it filters, pages and keeps the owner notifications the database function writes. */
+async function routeShares(page, { pageSize, failRevoke } = {}) {
+  const db = { rows: SHARES(), list: [], revokes: [], deletes: [], notifications: [], other: [] }
+  await page.route('**/api/admin/shares**', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (req.method() === 'GET') {
+      db.list.push(url)
+      const status = url.searchParams.get('status') ?? 'active'
+      const owner = url.searchParams.get('owner')
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? 25), pageSize ?? 100)
+      const from = Number(url.searchParams.get('cursor')?.replace('c', '') ?? 0)
+      const all = db.rows.filter((r) => (status === 'all' || r.status === status) && (!owner || r.createdBy === owner))
+      const items = all.slice(from, from + limit)
+      return route.fulfill({ json: { items, nextCursor: from + limit < all.length ? `c${from + limit}` : null } })
+    }
+    if (req.method() === 'DELETE') {
+      db.deletes.push(url.pathname)
+      return route.fulfill({ status: 404, json: { error: 'not found' } })
+    }
+    const id = url.pathname.split('/').at(-2)
+    const body = req.postDataJSON()
+    db.revokes.push({ id, body })
+    if (failRevoke) return route.fulfill({ status: failRevoke.status, json: { error: failRevoke.code, code: failRevoke.code } })
+    const row = db.rows.find((r) => r.id === id && r.status === 'active')
+    if (!row) return route.fulfill({ status: 404, json: { error: 'share_not_found' } })
+    row.status = 'revoked'
+    row.revokedAt = NOW
+    if (row.createdBy !== ADMIN_EMAIL) db.notifications.push({ recipient: row.createdBy, kind: 'share.revoked', payload: { shareId: id, reason: String(body.reason).trim() } })
+    return route.fulfill({ status: 204, body: '' })
+  })
+  return db
+}
+
+test('Shares tab: the table carries the columns of the request (owner, people, item, versions, access, expiry, created, status, last viewed)', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser)
+  await routeObs(page)
+  const db = await routeShares(page)
+  await page.goto(`${baseURL}/#/observability/shares`)
+  const main = page.getByRole('main')
+  await expect(main.getByRole('tab', { name: 'Shares' })).toHaveAttribute('aria-selected', 'true')
+  const table = main.getByRole('table', { name: 'Shared items' })
+  await expect(table).toBeVisible()
+  for (const c of ['Owner', 'Recipients', 'Item', 'Versions', 'Access', 'Expires', 'Created', 'Status', 'Last viewed']) await expect(table.getByRole('columnheader', { name: c })).toBeVisible()
+  const rows = table.getByRole('row')
+  await expect(rows).toHaveCount(1 + 3) // the active ones by default
+  const chat = rows.filter({ hasText: 'ana.lima@example.com' })
+  await expect(chat).toContainText('bruno@example.com')
+  await expect(chat).toContainText('+2') // 5 recipients, 3 chips
+  await expect(chat).toContainText('Snapshot of the chat')
+  await expect(chat).toContainText('Active')
+  const deck = rows.filter({ hasText: 'bob@example.com' })
+  await expect(deck).toContainText('v3, v7')
+  await expect(deck).toContainText('Deck')
+  await expect(deck).toContainText('Never')
+  await expect(deck).toContainText('Selected versions')
+  expect(db.list[0].searchParams.get('status')).toBe('active')
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('Shares tab: filters by status and owner, and pages with the keyset cursor', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeObs(page)
+  const db = await routeShares(page, { pageSize: 2 })
+  await page.goto(`${baseURL}/#/observability/shares`)
+  const main = page.getByRole('main')
+  const table = main.getByRole('table', { name: 'Shared items' })
+  await expect(table.getByRole('row')).toHaveCount(1 + 2)
+  await main.getByRole('button', { name: 'Load more' }).click()
+  await expect(table.getByRole('row')).toHaveCount(1 + 3)
+  expect(db.list.at(-1).searchParams.get('cursor')).toBe('c2')
+  await expect(main.getByRole('button', { name: 'Load more' })).toHaveCount(0)
+  await main.getByLabel('Status').selectOption('revoked')
+  await expect(table.getByRole('row')).toHaveCount(1 + 1)
+  await expect(table).toContainText('Revoked')
+  await main.getByLabel('Status').selectOption('all')
+  await main.getByLabel('Owner').fill('bob@example.com')
+  await main.getByRole('button', { name: 'Apply' }).click()
+  await expect(table.getByRole('row')).toHaveCount(1 + 2)
+  expect(db.list.at(-1).searchParams.get('owner')).toBe('bob@example.com')
+  await ctx.close()
+})
+
+test('Shares tab: revoking needs a reason (counter to 500), sends it, refreshes the row, and the owner gets a notification; DELETE is never called', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeObs(page)
+  const db = await routeShares(page)
+  await page.goto(`${baseURL}/#/observability/shares`)
+  const main = page.getByRole('main')
+  const table = main.getByRole('table', { name: 'Shared items' })
+  await table.getByRole('button', { name: 'Revoke Deck shared by bob@example.com' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Revoke this share?' })
+  await expect(dialog).toBeVisible()
+  const reason = dialog.getByRole('textbox', { name: 'Reason' })
+  await expect(reason).toBeFocused()
+  const submit = dialog.getByRole('button', { name: 'Revoke share' })
+  await expect(submit).toBeDisabled()
+  await expect(dialog).toContainText('0/500')
+  await reason.fill('   ')
+  await expect(submit).toBeDisabled()
+  await reason.fill('left the company')
+  await expect(dialog).toContainText('16/500')
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect(dialog).toHaveCount(0)
+  expect(db.revokes).toEqual([{ id: '42', body: { reason: 'left the company' } }])
+  const row = table.getByRole('row').filter({ hasText: 'bob@example.com' })
+  await expect(row).toContainText('Revoked')
+  await expect(row.getByRole('button', { name: /^Revoke/ })).toHaveCount(0)
+  expect(db.notifications).toEqual([{ recipient: 'bob@example.com', kind: 'share.revoked', payload: { shareId: '42', reason: 'left the company' } }])
+  expect(db.deletes).toEqual([])
+  await ctx.close()
+})
+
+test('Shares tab: a server refusal stays in the dialog, in words; Escape closes it; the share is not changed', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeObs(page)
+  const db = await routeShares(page, { failRevoke: { status: 404, code: 'share_not_found' } })
+  await page.goto(`${baseURL}/#/observability/shares`)
+  const table = page.getByRole('main').getByRole('table', { name: 'Shared items' })
+  await table.getByRole('button', { name: 'Revoke Deck shared by bob@example.com' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Revoke this share?' })
+  await dialog.getByRole('textbox', { name: 'Reason' }).fill('cleanup')
+  await dialog.getByRole('button', { name: 'Revoke share' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('no longer active')
+  expect(db.revokes).toHaveLength(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(table.getByRole('row').filter({ hasText: 'bob@example.com' })).toContainText('Active')
+  await ctx.close()
+})
+
+test('Shares tab: metadata only (no title, token or content is requested), and the notification of an admin revoking her own share is not written', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeObs(page)
+  const db = await routeShares(page)
+  const asked = []
+  page.on('request', (r) => { if (r.url().includes('/api/')) asked.push(new URL(r.url()).pathname) })
+  await page.goto(`${baseURL}/#/observability/shares`)
+  const table = page.getByRole('main').getByRole('table', { name: 'Shared items' })
+  await expect(table).toBeVisible()
+  expect(asked.filter((p) => /\/api\/(shares|sessions|artifacts|messages)/.test(p))).toEqual([])
+  await table.getByRole('button', { name: /^Revoke Chat shared by admin@example.com/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Revoke this share?' })
+  await dialog.getByRole('textbox', { name: 'Reason' }).fill('tidy up')
+  await dialog.getByRole('button', { name: 'Revoke share' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(db.notifications).toEqual([])
+  await ctx.close()
+})
+
+test('Shares tab in Portuguese and Spanish: no English left in the table', async ({ browser, baseURL }) => {
+  for (const [locale, tab, table] of [['pt-BR', 'Compartilhamentos', 'Itens compartilhados'], ['es-ES', 'Compartidos', 'Elementos compartidos']]) {
+    const ctx = await browser.newContext({ locale, timezoneId: 'UTC', viewport: { width: 1440, height: 900 } })
+    await ctx.clock.setFixedTime(NOW)
+    const page = await ctx.newPage()
+    await routeObs(page)
+    await routeShares(page)
+    await page.goto(`${baseURL}/#/observability/shares`)
+    await expect(page.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('table', { name: table })).toBeVisible()
+    await expect(page.getByRole('main')).not.toContainText(/Recipients|Last viewed|Never|Load more|Snapshot of/)
+    await ctx.close()
+  }
+})
+
+test('Activity users table on a phone: emails stay on one line and the table scrolls sideways instead of crushing', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, { theme: 'light', mobile: true })
+  await routeObs(page)
+  await page.goto(`${baseURL}/#/observability/activity`)
+  const table = page.getByRole('main').getByRole('table', { name: 'Users' })
+  await expect(table).toBeVisible()
+  const cell = table.getByRole('button', { name: /ana@example.com/ })
+  const box = await cell.boundingBox()
+  expect(box.height).toBeLessThan(60) // one line, not a column of fragments
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await ctx.close()
+})
+
 for (const theme of ['light', 'dark']) {
-  for (const tab of ['activity', 'audit']) {
+  for (const tab of ['activity', 'shares', 'audit']) {
     test(`a11y and screenshot: ${tab} (${theme})`, async ({ browser, baseURL }) => {
       const { ctx, page } = await open(browser, { theme, mobile: false })
       if (SHOTS) await page.setViewportSize({ width: 1440, height: 2000 }) // the page scrolls inside <main>: a tall viewport shows all of it
       await routeObs(page)
+      await routeShares(page)
       await page.goto(`${baseURL}/#/observability/${tab}`)
       const main = page.getByRole('main')
-      await expect(tab === 'activity' ? main.getByTestId('obs-total-turns') : main.getByRole('table', { name: 'Audit trail' })).toBeVisible()
+      await expect(tab === 'activity' ? main.getByTestId('obs-total-turns') : tab === 'shares' ? main.getByRole('table', { name: 'Shared items' }) : main.getByRole('table', { name: 'Audit trail' })).toBeVisible()
       if (tab === 'activity') await expect(main.getByTestId('obs-day-chart').locator('[data-chart-type="bar"]')).toBeVisible()
       await page.waitForTimeout(500) // chart animation
       const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()

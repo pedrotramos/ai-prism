@@ -41,7 +41,6 @@ const EXPECTED_ROUTES = [
   'DELETE /api/admin/branding [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/model-endpoints/:endpointId [auth,requireAdmin,<anonymous>]',
-  'DELETE /api/admin/shares/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/uc-skills/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admins/:principal [auth,requireAdmin,<anonymous>]',
   'DELETE /api/agents/:id [auth,<anonymous>]',
