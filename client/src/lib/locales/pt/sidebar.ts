@@ -19,6 +19,7 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.rename': 'Renomear',
   'sidebar.search': 'Buscar conversas',
   'sidebar.costs': 'Custos',
+  'sidebar.observability': 'Observabilidade',
   'sidebar.close': 'Fechar barra lateral',
   'sidebar.navLabel': 'Conversas',
   'sidebar.drawerLabel': 'Navegação',

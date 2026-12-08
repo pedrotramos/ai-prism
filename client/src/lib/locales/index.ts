@@ -23,6 +23,7 @@ import ptProjects from './pt/projects.ts'
 import ptAgents from './pt/agents.ts'
 import ptMcpApps from './pt/mcpApps.ts'
 import ptOauthConnection from './pt/oauthConnection.ts'
+import ptObservability from './pt/observability.ts'
 import enCommon from './en/common.ts'
 import enComposer from './en/composer.ts'
 import enMessage from './en/message.ts'
@@ -36,6 +37,7 @@ import enProjects from './en/projects.ts'
 import enAgents from './en/agents.ts'
 import enMcpApps from './en/mcpApps.ts'
 import enOauthConnection from './en/oauthConnection.ts'
+import enObservability from './en/observability.ts'
 import esCommon from './es/common.ts'
 import esComposer from './es/composer.ts'
 import esMessage from './es/message.ts'
@@ -49,8 +51,9 @@ import esProjects from './es/projects.ts'
 import esAgents from './es/agents.ts'
 import esMcpApps from './es/mcpApps.ts'
 import esOauthConnection from './es/oauthConnection.ts'
+import esObservability from './es/observability.ts'
 
-export const DOMAINS = ['common', 'composer', 'message', 'sidebar', 'welcome', 'settings', 'admin', 'studios', 'errors', 'projects', 'agents', 'mcpApps', 'oauthConnection']
+export const DOMAINS = ['common', 'composer', 'message', 'sidebar', 'welcome', 'settings', 'admin', 'studios', 'errors', 'projects', 'agents', 'mcpApps', 'oauthConnection', 'observability']
 
 // Per-language, per-domain catalogs (used by the tests; the UI reads the merged ones).
 export const PARTS = {
@@ -68,6 +71,7 @@ export const PARTS = {
     agents: ptAgents,
     mcpApps: ptMcpApps,
     oauthConnection: ptOauthConnection,
+    observability: ptObservability,
   },
   en: {
     common: enCommon,
@@ -83,6 +87,7 @@ export const PARTS = {
     agents: enAgents,
     mcpApps: enMcpApps,
     oauthConnection: enOauthConnection,
+    observability: enObservability,
   },
   es: {
     common: esCommon,
@@ -98,6 +103,7 @@ export const PARTS = {
     agents: esAgents,
     mcpApps: esMcpApps,
     oauthConnection: esOauthConnection,
+    observability: esObservability,
   },
 }
 
