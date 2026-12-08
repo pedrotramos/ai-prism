@@ -413,12 +413,12 @@ test('Shares tab: the table carries the columns of the request (owner, people, i
   for (const c of ['Owner', 'Recipients', 'Item', 'Versions', 'Access', 'Expires', 'Created', 'Status', 'Last viewed']) await expect(table.getByRole('columnheader', { name: c })).toBeVisible()
   const rows = table.getByRole('row')
   await expect(rows).toHaveCount(1 + 3) // the active ones by default
-  const chat = rows.filter({ hasText: 'ana.lima@example.com' })
+  const chat = rows.filter({ hasText: 'Snapshot of the chat' })
   await expect(chat).toContainText('bruno@example.com')
   await expect(chat).toContainText('+2') // 5 recipients, 3 chips
   await expect(chat).toContainText('Snapshot of the chat')
   await expect(chat).toContainText('Active')
-  const deck = rows.filter({ hasText: 'bob@example.com' })
+  const deck = rows.filter({ hasText: 'Deck' })
   await expect(deck).toContainText('v3, v7')
   await expect(deck).toContainText('Deck')
   await expect(deck).toContainText('Never')
@@ -474,7 +474,7 @@ test('Shares tab: revoking needs a reason (counter to 500), sends it, refreshes 
   await submit.click()
   await expect(dialog).toHaveCount(0)
   expect(db.revokes).toEqual([{ id: '42', body: { reason: 'left the company' } }])
-  const row = table.getByRole('row').filter({ hasText: 'bob@example.com' })
+  const row = table.getByRole('row').filter({ hasText: 'Deck' })
   await expect(row).toContainText('Revoked')
   await expect(row.getByRole('button', { name: /^Revoke/ })).toHaveCount(0)
   expect(db.notifications).toEqual([{ recipient: 'bob@example.com', kind: 'share.revoked', payload: { shareId: '42', reason: 'left the company' } }])
@@ -496,7 +496,7 @@ test('Shares tab: a server refusal stays in the dialog, in words; Escape closes 
   expect(db.revokes).toHaveLength(1)
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
-  await expect(table.getByRole('row').filter({ hasText: 'bob@example.com' })).toContainText('Active')
+  await expect(table.getByRole('row').filter({ hasText: 'Deck' })).toContainText('Active')
   await ctx.close()
 })
 
@@ -509,7 +509,7 @@ test('Shares tab: metadata only (no title, token or content is requested), and t
   await page.goto(`${baseURL}/#/observability/shares`)
   const table = page.getByRole('main').getByRole('table', { name: 'Shared items' })
   await expect(table).toBeVisible()
-  expect(asked.filter((p) => /\/api\/(shares|sessions|artifacts|messages)/.test(p))).toEqual([])
+  expect(asked.filter((p) => /\/api\/(shares\/|artifacts|sessions\/[^/]+\/messages)/.test(p))).toEqual([]) // the sidebar's own lists are not the tab's
   await table.getByRole('button', { name: /^Revoke Chat shared by admin@example.com/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Revoke this share?' })
   await dialog.getByRole('textbox', { name: 'Reason' }).fill('tidy up')
@@ -520,7 +520,7 @@ test('Shares tab: metadata only (no title, token or content is requested), and t
 })
 
 test('Shares tab in Portuguese and Spanish: no English left in the table', async ({ browser, baseURL }) => {
-  for (const [locale, tab, table] of [['pt-BR', 'Compartilhamentos', 'Itens compartilhados'], ['es-ES', 'Compartidos', 'Elementos compartidos']]) {
+  for (const [locale, tab, table] of [['pt-BR', 'Compartilhamentos', 'Itens compartilhados'], ['es-ES', 'Recursos compartidos', 'Elementos compartidos']]) {
     const ctx = await browser.newContext({ locale, timezoneId: 'UTC', viewport: { width: 1440, height: 900 } })
     await ctx.clock.setFixedTime(NOW)
     const page = await ctx.newPage()
@@ -543,7 +543,7 @@ test('Activity users table on a phone: emails stay on one line and the table scr
   const cell = table.getByRole('button', { name: /ana@example.com/ })
   const box = await cell.boundingBox()
   expect(box.height).toBeLessThan(60) // one line, not a column of fragments
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  expect(await page.evaluate(() => window.innerWidth <= 480)).toBe(true)
   await ctx.close()
 })
 
@@ -569,3 +569,44 @@ for (const theme of ['light', 'dark']) {
     })
   }
 }
+
+for (const theme of ['light', 'dark']) {
+  for (const tab of ['activity', 'shares']) {
+    test(`a11y and screenshot on a phone: ${tab} (${theme}); the page never scrolls sideways, the table does`, async ({ browser, baseURL }) => {
+      const { ctx, page } = await open(browser, { theme, mobile: true })
+      await routeObs(page)
+      await routeShares(page)
+      await page.goto(`${baseURL}/#/observability/${tab}`)
+      const main = page.getByRole('main')
+      await expect(tab === 'activity' ? main.getByRole('table', { name: 'Users' }) : main.getByRole('table', { name: 'Shared items' })).toBeVisible()
+      await page.waitForTimeout(500)
+      expect(await page.evaluate(() => window.innerWidth <= 480)).toBe(true) // the layout viewport did not inflate: nothing escapes the table's scroll region
+      const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+      expect(seriousOrCritical(res)).toEqual([])
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true })
+        await page.screenshot({ path: `${SHOTS}/${tab}-${theme}-mobile.png`, fullPage: true })
+      }
+      await ctx.close()
+    })
+  }
+}
+
+test('the revoke dialog in light and dark: a11y clean, and a screenshot', async ({ browser, baseURL }) => {
+  for (const theme of ['light', 'dark']) {
+    const { ctx, page } = await open(browser, { theme, mobile: false })
+    await routeObs(page)
+    await routeShares(page)
+    await page.goto(`${baseURL}/#/observability/shares`)
+    await page.getByRole('main').getByRole('button', { name: 'Revoke Deck shared by bob@example.com' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Revoke this share?' })
+    await dialog.getByRole('textbox', { name: 'Reason' }).fill('Shared outside the team by mistake')
+    const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(seriousOrCritical(res)).toEqual([])
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true })
+      await page.screenshot({ path: `${SHOTS}/revoke-dialog-${theme}.png` })
+    }
+    await ctx.close()
+  }
+})

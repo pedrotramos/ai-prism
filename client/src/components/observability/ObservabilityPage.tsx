@@ -8,6 +8,7 @@ import type { ObservabilityMeta, ObservabilityTab } from '../../../../shared/obs
 import { pickObsTab, visibleObsTabs } from '../../lib/observabilityUi.ts'
 import ActivityTab from './ActivityTab.tsx'
 import AuditTab from './AuditTab.tsx'
+import SharesTab from './SharesTab.tsx'
 import { LoadingRows, StatePanel, getObsJson, primaryBtn, segBtn, segWell } from './parts.tsx'
 
 // Admin Observability page (#/observability[/:tab], item 28): what is happening on the platform, for administrators. It replaces the chat
@@ -15,8 +16,8 @@ import { LoadingRows, StatePanel, getObsJson, primaryBtn, segBtn, segWell } from
 // (OBSERVABILITY_TAB_SUPPORTED, D66: schedules stays hidden; `globalThis.__AI_PRISM_OBS_TABS__` reveals it for the e2e). A non-admin who
 // opens the link gets "admins only" (the server answers 403), and no other request is made.
 
-// The tabs this build has a panel for. Shares (O4) and Agent approvals (O5) add theirs; until then the tab is not offered.
-const PANELS: ReadonlySet<ObservabilityTab> = new Set<ObservabilityTab>(['activity', 'audit', 'schedules'])
+// The tabs this build has a panel for. Agent approvals (O5) adds its own; until then the tab is not offered.
+const PANELS: ReadonlySet<ObservabilityTab> = new Set<ObservabilityTab>(['activity', 'shares', 'audit', 'schedules'])
 
 type Meta = { state: 'loading' } | { state: 'ok'; meta: ObservabilityMeta } | { state: 'notAdmin' } | { state: 'error' }
 
@@ -129,7 +130,7 @@ export default function ObservabilityPage({ tab, onTab, onBack }: { tab: string 
               </div>
               {active && (
                 <div role="tabpanel" id={`${base}-panel`} aria-labelledby={`${base}-tab-${active}`} className="pt-4">
-                  {active === 'activity' ? <ActivityTab /> : active === 'audit' ? <AuditTab /> : <StatePanel title={t('obs.tab.schedules')} hint={t('obs.schedules.planned')} />}
+                  {active === 'activity' ? <ActivityTab /> : active === 'shares' ? <SharesTab /> : active === 'audit' ? <AuditTab /> : <StatePanel title={t('obs.tab.schedules')} hint={t('obs.schedules.planned')} />}
                 </div>
               )}
             </div>

@@ -4,13 +4,13 @@
 //                                              200 { items: AdminShareRow[], nextCursor|null }   (shared/observability.ts)
 //                                              status active (default) | expired | revoked | all; owner an exact e-mail; limit 1..100 (25).
 //                                              No title, no token, no snapshot: the database function returns none of them (0047).
-//                                              `recipientsCount` keeps the SH6 card working until O4 replaces it.
+//                                              `recipientsCount` is kept for API compatibility; no client reads it since O4.
 //                                              400 invalid_limit | invalid_cursor | invalid_status | invalid_owner
 //   POST   /api/admin/shares/:id/revoke       body { reason } (1..500 characters after trimming)
 //                                              204 revoked: the revoke, the owner's notification and the audit row share.revoke
 //                                              { by: 'admin', reason } commit together (nothing, if any of them fails)
 //                                              400 invalid_id | reason_required | reason_too_long; 404 share_not_found (unknown, expired or already revoked)
-//   DELETE /api/admin/shares/:id              TRANSITIONAL (removed by O4 with the SH6 card): the same revoke with no reason
+//   (The transitional DELETE /api/admin/shares/:id was removed by O4: it answers 404 route-not-found.)
 //
 // Admin gate: requireAdmin (the app's admin check) hands the transaction the app.is_admin flag; the database functions read that flag.
 import { authed } from './authed.ts'
@@ -67,7 +67,11 @@ export default function registerAdminShareRoutes(app: Express, deps: AdminShareR
     }
   })
 
-  async function revoke(req: import('express').Request, res: import('express').Response, reason: string | null) {
+  app.post('/api/admin/shares/:id/revoke', auth, requireAdmin, async (req, res) => {
+    if (!adminShares.isShareId(req.params.id)) return res.status(400).json({ error: 'invalid_id' })
+    const reason = cleanAdminReason((req.body as { reason?: unknown } | undefined)?.reason)
+    if (reason === 'too_long') return res.status(400).json({ error: 'reason_too_long' })
+    if (reason === null) return res.status(400).json({ error: 'reason_required' })
     const id = req.params.id as string
     try {
       await ensureReady(authed(req))
@@ -79,18 +83,5 @@ export default function registerAdminShareRoutes(app: Express, deps: AdminShareR
       logger.warn('admin shares: revoke failed', { err: e })
       res.status(500).json({ error: 'internal_error' })
     }
-  }
-
-  app.post('/api/admin/shares/:id/revoke', auth, requireAdmin, async (req, res) => {
-    if (!adminShares.isShareId(req.params.id)) return res.status(400).json({ error: 'invalid_id' })
-    const reason = cleanAdminReason((req.body as { reason?: unknown } | undefined)?.reason)
-    if (reason === 'too_long') return res.status(400).json({ error: 'reason_too_long' })
-    if (reason === null) return res.status(400).json({ error: 'reason_required' })
-    await revoke(req, res, reason)
-  })
-
-  app.delete('/api/admin/shares/:id', auth, requireAdmin, async (req, res) => {
-    if (!adminShares.isShareId(req.params.id)) return res.status(400).json({ error: 'invalid_id' })
-    await revoke(req, res, null)
   })
 }

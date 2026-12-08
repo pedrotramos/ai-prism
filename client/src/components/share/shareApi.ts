@@ -1,6 +1,8 @@
 // Calls to /api/shares. Like projectsApi and artifactsApi it keeps the HTTP status, the server's code and Retry-After (the shared helpers
 // in api.ts drop them), because the dialog tells a 409 from a 503 and honours the retry delay.
 import { previewUrl, retryAfterSeconds } from './shareLogic.ts'
+import type { AdminShareRow } from '../../../../shared/observability.ts'
+import { sharesQuery } from '../../lib/observabilityUi.ts'
 import type { LiveRole, Preview, ReceivedAccess, Recipient, ShareSummary, Source } from './shareLogic.ts'
 
 export class ShareApiError extends Error {
@@ -16,10 +18,10 @@ export class ShareApiError extends Error {
   }
 }
 
-async function call<T>(method: string, url: string, json?: unknown): Promise<T> {
+async function call<T>(method: string, url: string, json?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response
   try {
-    r = await fetch(url, { method, headers: json !== undefined ? { 'Content-Type': 'application/json' } : undefined, body: json !== undefined ? JSON.stringify(json) : undefined })
+    r = await fetch(url, { method, signal, headers: json !== undefined ? { 'Content-Type': 'application/json' } : undefined, body: json !== undefined ? JSON.stringify(json) : undefined })
   } catch {
     throw new ShareApiError(0, 'network')
   }
@@ -80,18 +82,8 @@ export interface ReceivedShare {
   sessionId?: string
   artifact?: { kind: string; id: string }
 }
-// metadata only (arch review #10): no title, no token, never content
-export interface AdminShareRow {
-  id: string
-  mode: 'snapshot' | 'live'
-  kind: 'chat' | 'artifact'
-  artifactKind: string | null
-  createdBy: string
-  createdAt: string
-  expiresAt: string | null
-  /** the count of recipients (the center's list also carries `recipients`, the people; O4 replaces this card) */
-  recipientsCount: number
-}
+/** The admin rows are the Observability Center's (shared/observability.ts): metadata only, never a title, a token or content. */
+export type { AdminShareRow } from '../../../../shared/observability.ts'
 
 export const shareApi = {
   preview: (source: Source) => call<Preview>('GET', previewUrl(source)),
@@ -124,6 +116,9 @@ export const shareApi = {
   artifactState: (kind: string, id: string) => call<{ revision: number; versionNo: number; draft: boolean }>('GET', `/api/artifacts/${enc(kind)}/${enc(id)}/state`),
   imageUrl: (token: string, id: string) => `/api/shares/${enc(token)}/images/${enc(id)}`,
   chatSnapshots: (url: string) => call<{ count: number }>('GET', url),
-  adminList: (cursor?: string | null) => call<{ items: AdminShareRow[]; nextCursor: string | null }>('GET', `/api/admin/shares?limit=25${cursor ? `&cursor=${enc(cursor)}` : ''}`),
-  adminRevoke: (id: string) => call<void>('DELETE', `/api/admin/shares/${enc(id)}`),
+  /** Admin: every share of the workspace as metadata (GET /api/admin/shares), filtered and keyset-paged. */
+  adminList: (q: { status?: string; owner?: string; cursor?: string | null }, signal?: AbortSignal) =>
+    call<{ items: AdminShareRow[]; nextCursor: string | null }>('GET', `/api/admin/shares?${sharesQuery(q)}`, undefined, signal),
+  /** Admin: revoke a share with a reason (1..500); the owner is notified and the audit row is written by the server. */
+  adminRevoke: (id: string, reason: string) => call<void>('POST', `/api/admin/shares/${enc(id)}/revoke`, { reason }),
 }
