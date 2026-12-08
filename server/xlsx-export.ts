@@ -28,11 +28,12 @@ import type { DeckTemplate } from '../shared/deckTheme.js'
 import { resolveFormula, colKey } from '../shared/sheetModel.js'
 import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
 import { withGeoKeys } from './sheetGeo.ts'
-import { cellNumber, cellValue, chartSpaceXml, exportPlan, sheetChartSpec, type OoxmlRefs, type OoxmlSeriesRef } from './chartOoxml.ts'
+import { cellNumber, cellValue, chartSpaceXml, exportPlan, sheetChartSpec, skippedRows, type OoxmlRefs, type OoxmlSeriesRef } from './chartOoxml.ts'
 import { validateChartSpec } from '../shared/chartSpecValidate.ts'
 import { waterfallSteps } from '../shared/chartDerive.ts'
 import { chartThemeFromTemplate, type ChartTemplate, type ChartTheme } from '../shared/chart/theme.ts'
 import type { ChartFormat, ChartSpec } from '../shared/chartSpec.ts'
+import { rasterizeChart } from './chartRaster.ts'
 
 // The spec is sanitized model output (sanitizeSpreadsheet in blocks.js): these
 // describe only the fields this module reads, loosely, like the sanitizer's shape.
@@ -107,8 +108,12 @@ interface ResolvedChart {
   v2?: { spec: ChartSpec; refs: OoxmlRefs; theme: ChartTheme }
   /** v2: the text under the chart (annotations Excel cannot draw), or the note that the type is not drawn */
   caption?: string
-  /** v2: the type has no native chart: the table stays, no part is written (CH8 adds a PNG here) */
+  /** v2: the type has no native chart: the table stays and no chart part is written; with `raster` a picture is drawn next to it (CH8) */
   tableOnly?: boolean
+  /** v2 (CH8): what to draw as a PNG when Excel cannot draw the type; filled into `image` by renderXlsx, left as the table plus the note if that fails */
+  raster?: { spec: ChartSpec; theme: ChartTheme; locale: string; skipped: number }
+  /** v2 (CH8): the drawn picture; the slot is then a picture, not a chart part */
+  image?: { png: Buffer; width: number; height: number; alt: string }
 }
 interface BuiltSheet {
   name: string
@@ -658,6 +663,25 @@ class ChartHelper {
   }
 }
 
+/** the note under a picture: Excel does not draw this type, so the sheet carries a static image next to the table */
+const PICTURE_WORDS: Record<string, string> = {
+  pt: 'Imagem estática do gráfico "{t}": o Excel não desenha este tipo; os dados estão na tabela.',
+  en: 'Static picture of the "{t}" chart: Excel cannot draw this type; the data is in the table.',
+  es: 'Imagen estática del gráfico "{t}": Excel no dibuja este tipo; los datos están en la tabla.',
+}
+/** the note when the table had rows the chart could not use (a flow with no destination or no amount) */
+const SKIPPED_WORDS: Record<string, string> = {
+  pt: '{n} linha(s) incompleta(s) da tabela ficaram fora do gráfico.',
+  en: '{n} incomplete table row(s) are not in the chart.',
+  es: '{n} fila(s) incompleta(s) de la tabla quedaron fuera del gráfico.',
+}
+/** the types the rasterizer draws when the plan says `table_image` (the map types and the single-number tile stay table plus note) */
+const RASTER_TYPES: ReadonlySet<string> = new Set(['box', 'treemap', 'funnel', 'sankey', 'bullet', 'dumbbell', 'waterfall'])
+/** the picture's box on the sheet, in CSS pixels: 8 columns by 15 rows at Excel's default sizes */
+const PICTURE_W = 640
+const PICTURE_H = 300
+const EMU_PER_PX = 9525
+
 const CAPTION_WORDS: Record<string, string> = {
   pt: 'Gráfico "{t}" não disponível no Excel: os dados estão na tabela.',
   en: 'Chart type "{t}" cannot be drawn natively in Excel: the data is in the table.',
@@ -691,7 +715,11 @@ function resolveV2Chart(sheet: BuiltSheet, chart: XChartSpec, helper: ChartHelpe
   // a scatter or a bubble over a category column with no numbers has nothing to place: the table stays, with the note
   if ((spec.type === 'scatter' || spec.type === 'bubble') && !('points' in spec.data && spec.data.points.length)) return table(spec.type, note(spec.type))
   const plan = exportPlan(spec, 'xlsx')
-  if (plan.mode !== 'native') return table(spec.type, [note(spec.type), ...plan.caption].join(' '))
+  if (plan.mode !== 'native') {
+    const t = table(spec.type, [note(spec.type), ...plan.caption].join(' '))
+    // a type Excel cannot draw but the rasterizer can: the table stays, and a picture of the chart goes next to it (renderXlsx draws it)
+    return RASTER_TYPES.has(spec.type) ? { ...t, raster: { spec, theme, locale, skipped: skippedRows(derived) } } : t
+  }
 
   const sn = sheet.name.replace(/'/g, "''")
   const first = geom.dataStart
@@ -906,6 +934,19 @@ function drawingXml(anchors: (ResolvedChart & { rId: string })[]): string {
       const fromRow = a.anchor!.row
       const toCol = fromCol + (a.anchor!.w || 8)
       const toRow = fromRow + (a.anchor!.h || 15)
+      if (a.image) {
+        // a picture (CH8): its own size, anchored at the slot's corner; the alt text names the type and the title for a screen reader
+        const alt = xmlEscape(a.image.alt.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''))
+        return (
+          `<xdr:oneCellAnchor>` +
+          `<xdr:from><xdr:col>${fromCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
+          `<xdr:ext cx="${a.image.width * EMU_PER_PX}" cy="${a.image.height * EMU_PER_PX}"/>` +
+          `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Chart ${i + 1}" descr="${alt}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+          `<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${a.rId}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
+          `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${a.image.width * EMU_PER_PX}" cy="${a.image.height * EMU_PER_PX}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>` +
+          `<xdr:clientData/></xdr:oneCellAnchor>`
+        )
+      }
       return (
         `<xdr:twoCellAnchor>` +
         `<xdr:from><xdr:col>${fromCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
@@ -970,6 +1011,7 @@ async function injectCharts(buffer: Buffer, built: BuiltSheet[], chartColors: st
 
   let drawingSeq = 0
   let chartSeq = 0
+  let imageSeq = 0
   const ctOverrides: string[] = []
 
   for (const sheet of withCharts) {
@@ -985,6 +1027,16 @@ async function injectCharts(buffer: Buffer, built: BuiltSheet[], chartColors: st
     const drawingRelEntries: string[] = []
     const anchors: (ResolvedChart & { rId: string })[] = []
     for (const resolved of sheet.resolvedCharts!) {
+      if (resolved.image) {
+        // a picture (CH8): the PNG is a media part, the drawing points at it
+        imageSeq++
+        const imageName = `image${imageSeq}.png`
+        zip.file(`xl/media/${imageName}`, resolved.image.png)
+        const rId = `rId${drawingRelEntries.length + 1}`
+        drawingRelEntries.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${imageName}"/>`)
+        anchors.push({ ...resolved, rId })
+        continue
+      }
       chartSeq++
       const chartName = `chart${chartSeq}.xml`
       const chartPath = `xl/charts/${chartName}`
@@ -1038,6 +1090,8 @@ async function injectCharts(buffer: Buffer, built: BuiltSheet[], chartColors: st
     zip.file(wsPath, wsXml)
   }
 
+  // a PNG part needs its extension declared (ExcelJS wrote none: the workbook had no pictures)
+  if (imageSeq && !/Extension="png"/i.test(contentTypes)) contentTypes = contentTypes.replace(/(<Types\b[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>')
   contentTypes = contentTypes.replace('</Types>', ctOverrides.join('') + '</Types>')
   zip.file('[Content_Types].xml', contentTypes)
 
@@ -1081,9 +1135,30 @@ export async function renderXlsx(input: XSpec, template?: DeckTemplate | null): 
       })
     }
     const slots = all.filter((rc) => !isScale(rc))
+    // CH8: the types Excel cannot draw get a picture; if it cannot be had (no assets, over the cap) the slot stays the table plus its note
+    for (const rc of slots) {
+      if (!rc.raster) continue
+      const r = await rasterizeChart(rc.raster.spec, { theme: rc.raster.theme, locale: rc.raster.locale, width: PICTURE_W, height: PICTURE_H })
+      if (r) {
+        const w = (PICTURE_WORDS[rc.raster.locale.slice(0, 2).toLowerCase()] ?? (PICTURE_WORDS.pt as string)).replace('{t}', rc.raster.spec.type)
+        rc.image = { png: r.png, width: PICTURE_W, height: PICTURE_H, alt: `${rc.raster.spec.type}: ${rc.title || rc.raster.spec.format?.title || ''}`.slice(0, 250) }
+        rc.tableOnly = false
+        rc.caption = rc.raster.skipped ? `${w} ${(SKIPPED_WORDS[rc.raster.locale.slice(0, 2).toLowerCase()] ?? (SKIPPED_WORDS.pt as string)).replace('{n}', String(rc.raster.skipped))}` : w
+      }
+    }
     const anchorCol = (sheet.maxCols || 1) + 1
     slots.forEach((rc, i) => {
       rc.anchor = { col: anchorCol, row: 1 + i * 18, w: 8, h: 15 }
+      if (rc.image) {
+        // the picture carries no title of its own (a chart's title is the page's, not the drawing's): it goes in the cell above it
+        const t = rc.title || rc.raster?.spec.format?.title || ''
+        if (t) {
+          const tc = sheet.ws.getCell(rc.anchor.row, rc.anchor.col + 1)
+          tc.value = t
+          tc.font = { bold: true, size: 11 }
+          tc.alignment = { vertical: 'bottom', horizontal: 'left' }
+        }
+      }
       if (rc.caption) {
         // under the chart (its 15 rows), or at the top of its slot when the type is not drawn; the text overflows to the right, no row is resized
         const r = (rc.tableOnly ? rc.anchor.row : rc.anchor.row + 15) + 1
