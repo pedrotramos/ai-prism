@@ -212,7 +212,7 @@ test('narrow message columns reduce the number of full cards', async ({ browser 
 // ---- the kinds of item 30 (A30-3): Genie One routed to an agent, read views and knowledge, never invented labels ----
 const HOST = 'https://example.cloud.databricks.com'
 const KINDS = [
-  { id: 'S1', n: 1, kind: 'genie-agent', title: 'Vendas Brasil', url: `${HOST}/genie/rooms/0123456789abcdef0123456789abcdef`, toolCallId: 'c1' },
+  { id: 'S1', n: 1, kind: 'genie-agent', title: 'Vendas Brasil', explorerUrl: `${HOST}/genie/rooms/0123456789abcdef0123456789abcdef`, toolCallId: 'c1' },
   { id: 'S2', n: 2, kind: 'uc-view', title: 'vw_receita', fullName: 'main.vendas.vw_receita', explorerUrl: `${HOST}/explore/data/main/vendas/vw_receita`, toolCallId: 'c1' },
   { id: 'S3', n: 3, kind: 'uc-metric-view', title: 'mv_margem', fullName: 'main.vendas.mv_margem', toolCallId: 'c1' },
   { id: 'S4', n: 4, kind: 'genie-thread', title: 'Receita por região', url: `${HOST}/one/chat/threads/fedcba9876543210fedcba9876543210`, toolCallId: 'c1' },
@@ -257,7 +257,7 @@ for (const variant of [
     await expect(page.locator('[data-source-popover]')).toBeVisible()
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/kinds-${variant.name}-popover.png` })
     await page.keyboard.press('Escape')
-    expect(await links('Vendas Brasil')).toEqual([KINDS[0].url])
+    expect(await links('Vendas Brasil')).toEqual([KINDS[0].explorerUrl])
     expect(await links('vw_receita')).toEqual([KINDS[1].explorerUrl])
     expect(await links('mv_margem')).toEqual([])
     expect(await links('Conhecimento do Genie')).toEqual([])

@@ -222,9 +222,9 @@ export function sourceLinks(s: ClientSource): Array<{ href: string; labelKey: st
   const out: Array<{ href: string; labelKey: string }> = []
   const explorer = safeHttpUrl(s.explorerUrl)
   const page = safeHttpUrl(s.url)
-  const ws = WORKSPACE_KINDS.has(s.kind)
-  if (ws) {
-    const href = page ?? explorer
+  if (WORKSPACE_KINDS.has(s.kind)) {
+    // the contract of these kinds is https only (the server already filters; the UI does not trust it)
+    const href = [page, explorer].find((u) => u?.startsWith('https:')) ?? null
     if (href) out.push({ href, labelKey: 'message.source.openDatabricks' })
     return out
   }
