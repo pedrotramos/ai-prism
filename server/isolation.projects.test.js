@@ -526,6 +526,7 @@ test('AC-P2: 0005 up is idempotent, down → up round-trips with 0003 + 0007 pre
     await c.query(read('0026_artifact_audit.up.sql')) // and 0026 its aipa_artifact_audit_insert
     await c.query(read('0027_shares.up.sql')) // and 0027 its aipa_share_audit_insert (and, idempotently, every aips_ policy of its own)
     await c.query(read('0044_agent_sharing.up.sql')) // and 0044 its aipa_agent_audit_insert (and, idempotently, its own policies and functions)
+    await c.query(read('0046_admin_read_hardening.up.sql')) // and 0046 its aipo_definer_read (dropping the aip_admin_read that 0007 up recreates)
     await c.query('COMMIT')
     assert.deepEqual(await state(), before, 're-running 0003 and 0007 leaves the aipj_ policies in place')
 

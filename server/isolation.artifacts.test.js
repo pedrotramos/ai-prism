@@ -331,11 +331,11 @@ test('the owner deletes: the row goes, ONE artifact.delete audit row lands in th
     assert.equal(img.status, 'deleted')
     assert.match(img.imagePath, /^\/Volumes\/c\/s\/v\/a cat\.png$/)
     await c.query(`SELECT set_config('app.is_admin', 'on', true)`)
-    const rows = (await c.query(`SELECT action, target, details FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2) ORDER BY target`, [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`])).rows
+    const rows = (await c.query(`SELECT action, target, details FROM aip_admin_list_audit(200, NULL, 'artifact.delete', NULL) WHERE target IN ($1, $2) ORDER BY target`, [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`])).rows
     assert.equal(rows.length, 2)
     assert.deepEqual(rows.map((r) => r.target).sort(), [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`].sort())
     for (const r of rows) assert.deepEqual(r.details, {}, 'counts and kinds only, never content')
-    const actors = (await c.query(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target IN ($1, $2)`, [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`])).rows
+    const actors = (await c.query(`SELECT actor_hash FROM aip_admin_list_audit(200, NULL, 'artifact.delete', NULL) WHERE target IN ($1, $2)`, [`artifact:deck:${fx.a.deck}`, `artifact:image:${fx.a.image}`])).rows
     for (const r of actors) assert.match(r.actor_hash, /^(h2:)?[0-9a-f]{12}$/, 'a hash of the caller, never the e-mail')
     const raw = JSON.stringify(rows)
     assert.ok(!raw.includes(ALICE) && !raw.includes('a cat'), 'no e-mail and no title in the audit row')
@@ -411,7 +411,7 @@ test('the chat creator deletes an artifact another member made, and the audit ro
   await asIdentity(ALICE, async (c) => {
     assert.deepEqual(await deleteArtifactTx(c, ALICE, 'deck', fx.bProjDeck), { status: 'deleted' })
     await c.query(`SELECT set_config('app.is_admin', 'on', true)`)
-    const n = (await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.bProjDeck}`])).rows[0].n
+    const n = (await c.query(`SELECT count(*)::int AS n FROM aip_admin_list_audit(200, NULL, 'artifact.delete', NULL) WHERE target = $1`, [`artifact:deck:${fx.bProjDeck}`])).rows[0].n
     assert.equal(n, 1)
   })
 })
@@ -561,7 +561,7 @@ test('QA RED: app-role SQL can copy another user h2 audit hash and misattribute 
   let copied
   try {
     await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true), set_config('app.user_groups', '[]', true)`, [ALICE])
-    copied = (await app.query(`SELECT actor_hash FROM admin_audit WHERE action = 'artifact.delete' AND target = $1`, [`artifact:deck:${fx.b.deck}`])).rows[0]?.actor_hash
+    copied = (await app.query(`SELECT actor_hash FROM aip_admin_list_audit(200, NULL, 'artifact.delete', NULL) WHERE target = $1`, [`artifact:deck:${fx.b.deck}`])).rows[0]?.actor_hash
     await app.query('COMMIT')
   } catch (e) {
     await app.query('ROLLBACK').catch(() => {})
