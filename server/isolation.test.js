@@ -182,6 +182,8 @@ async function cleanup() {
   await raw.query(`DELETE FROM studio_agent_runs WHERE runner_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM studio_agents WHERE owner_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM user_notifications WHERE recipient_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_agent_state WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_oauth_tokens WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM app_admins WHERE principal = ANY($1)`, [[ADMIN_ROW, B]])
   await raw.query(`DELETE FROM app_tool_policy WHERE tool_key = $1`, [TOOL_KEY])
   await raw.query(`DELETE FROM app_mcp_catalog WHERE service_name = $1`, [MCP_SVC])
@@ -507,10 +509,9 @@ test('SQL cru como o papel do app: 0 linhas alheias em toda tabela por usuário;
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [B])
       const asB = await app.query(`SELECT count(*)::int AS n FROM ${t} WHERE ${where}`, [A])
       await app.query('COMMIT')
-      // the one table an admin may READ across users is the usage ledger (0010,
-      // aipa_admin_read: aggregates for the admin cost tile); every other
-      // per-user table stays closed to the admin flag
-      assert.equal(asB.rows[0].n, t === 'usage_ledger' ? total : 0, `${t}: como a outra usuária (admin inclusive), ${t === 'usage_ledger' ? 'o admin só LÊ o razão' : '0 linhas'}`)
+      // 0046 (O1): the admin flag alone reads no foreign row of ANY per-user table, the usage
+      // ledger included; the admin aggregates go through the aip_admin_* definer functions
+      assert.equal(asB.rows[0].n, 0, `${t}: como a outra usuária (admin inclusive), 0 linhas`)
       // the same identity without the flag sees none of A's rows, ledger included
       await app.query('BEGIN')
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [B])
@@ -681,4 +682,67 @@ test("agents: B never reaches A's private agent, versions, members, runs, reques
     await app.end().catch(() => {})
   }
   assert.equal((await q(`SELECT name FROM studio_agents WHERE id = $1`, [ag.id]))[0].name, `Agente da Ana ${stamp}`)
+
+  // agents-t2 (0045): A's per-agent state, A2A context ids of her chat and OAuth token (ciphertext only); B reaches none of them
+  const cat = await import('./db/agentCatalog.ts')
+  const key = Buffer.alloc(32, 5)
+  const secret = ['at', 'iso', stamp, 'zq'].join('_')
+  await withTx(A, 'token-a', async (c) => {
+    await cat.setAgentState(c, A, 'unity:iso-svc', { status: 'no_access', reasonCode: 'http_403' })
+    await cat.saveAgentContext(c, A, fx.sA, 'a2a:iso', { contextId: 'ctx-iso', taskId: null })
+    await cat.saveOAuthToken(c, A, 'iso-idp', { accessToken: secret, subject: 'sub-a' }, key)
+  })
+  assert.equal((await withTx(A, 'token-a', (c) => cat.listAgentStates(c, A))).length, 1, 'the owner reads her own state')
+  assert.ok(await withTx(A, 'token-a', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')))
+  assert.equal((await withTx(A, 'token-a', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)))?.accessToken, secret)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listAgentStates(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')), null)
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)), null)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listOAuthConnections(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.deleteOAuthToken(c, A, 'iso-idp')), false)
+  const app2 = new pg.Client(connectionOptions(APP_ROLE))
+  await app2.connect()
+  try {
+    await app2.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app2.query('BEGIN')
+      await app2.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      for (const t of ['user_agent_state', 'agent_contexts', 'user_oauth_tokens']) {
+        assert.equal((await app2.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
+        assert.equal((await app2.query(`DELETE FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) deletes nothing`)
+      }
+      assert.equal((await app2.query(`UPDATE user_oauth_tokens SET expires_at = now()`)).rowCount, 0)
+      await app2.query('ROLLBACK')
+    }
+  } finally {
+    await app2.end().catch(() => {})
+  }
+  // at rest it is ciphertext: the raw bytes hold no plaintext
+  assert.equal((await q(`SELECT position(convert_to($1, 'UTF8') IN enc_access) AS p FROM user_oauth_tokens WHERE user_email = $2`, [secret, A]))[0].p, 0)
+})
+
+test("O1 (0046): an admin flag with user A's identity reads no admin_audit row directly and only A's ledger rows", { skip }, async () => {
+  const ACTION = `iso.o1.${stamp}`
+  await q(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ('iso', $1, 'x')`, [ACTION])
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [A])
+    assert.equal((await app.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = $1`, [ACTION])).rows[0].n, 0, 'no raw admin_audit row, flag on')
+    const ledger = (await app.query(`SELECT DISTINCT user_email FROM usage_ledger`)).rows.map((r) => r.user_email)
+    assert.deepEqual(ledger, [A], 'only the identity\'s own ledger rows')
+    // the audited path still works: the definer function lists the row for an admin, and only for one
+    const listed = (await app.query(`SELECT action FROM aip_admin_list_audit(200, NULL, $1, NULL)`, [`iso.o1.${stamp}`])).rows
+    assert.deepEqual(listed.map((r) => r.action), [ACTION])
+    await app.query('ROLLBACK')
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [A])
+    assert.equal((await app.query(`SELECT count(*)::int AS n FROM aip_admin_list_audit(200, NULL, $1, NULL)`, [ACTION])).rows[0].n, 0, 'no flag, no rows from the function')
+    await app.query('ROLLBACK')
+  } finally {
+    await app.end().catch(() => {})
+    await q(`DELETE FROM admin_audit WHERE action = $1`, [ACTION]).catch(() => {})
+  }
 })

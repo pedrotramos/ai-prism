@@ -9,7 +9,8 @@ import { matchSheetCategory } from './sheetGeo.ts'
 import { describeCandidates } from './analysis.ts'
 import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
 import { isChatChartId } from './chartTools.ts'
-import { canonicalizeDeckCharts } from './deckCharts.ts'
+import { canonicalizeDeckCharts, capDeckSlide, MAX_MAP_EXTRA_DECK_CHARS } from './deckCharts.ts'
+import type { CapStats } from '../shared/deckChartPlaceholders.ts'
 import { logger } from './log.ts'
 import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
 
@@ -49,6 +50,7 @@ function scanJsonObject(text: Json, start: Json) {
   let depth = 0
   let inStr = false
   let escaped = false
+  const open: string[] = [] // the closers still owed, innermost last (for the end-of-fence recovery below)
   for (; i < text.length; i++) {
     const ch = text[i]
     if (inStr) {
@@ -58,10 +60,25 @@ function scanJsonObject(text: Json, start: Json) {
       continue
     }
     if (ch === '"') inStr = true
-    else if (ch === '{') depth++
+    else if (ch === '{') {
+      depth++
+      open.push('}')
+    } else if (ch === '[') open.push(']')
+    else if (ch === ']') open.pop()
     else if (ch === '}') {
       depth--
+      open.pop()
       if (depth === 0) return { json: text.slice(objStart, i + 1), end: i + 1 }
+    } else if (ch === '`' && text.startsWith('```', i)) {
+      // the fence closes while the object is still open (a model slip: the last closers are missing). Only that is repaired: the closers owed are added
+      // and the result must parse; a truncated value, an open string or a stray closer fails the parse and drops the block as ever. The block ends at the fence.
+      const body = text.slice(objStart, i).trimEnd() + open.slice().reverse().join('')
+      try {
+        JSON.parse(body)
+        return { json: body, end: i }
+      } catch {
+        return null
+      }
     }
   }
   return null // never balanced — truncated mid-generation
@@ -75,21 +92,22 @@ const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-q
 // (the iframe renders sandboxed; sanitizeDeckSlideHtml also strips every no-click egress path).
 const MAX_HTML_DECK_SLIDES = 40
 const MAX_HTML_SLIDE_CHARS = 60_000
-export function sanitizeHtmlDeck(raw: Json) {
+export function sanitizeHtmlDeck(raw: Json, stats?: CapStats) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
       let html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : ''
       if (!html.trim()) return null
-      // chart placeholders first (design-charts CH5): a valid spec shrinks to its canonical attribute before the cap can cut a tag in half
-      html = canonicalizeDeckCharts(html)
-      // cap first (bounds the work), then neutralize: handlers, script URLs, meta/base/link/frames/forms,
-      // ping and every remote src/srcset/poster/url()/@import (md-exfil T5). A cut tag is closed by the parser.
-      if (html.length > MAX_HTML_SLIDE_CHARS) html = html.slice(0, MAX_HTML_SLIDE_CHARS)
-      html = sanitizeDeckSlideHtml(html)
+      // ONE pass (design-c6-slide-cap.md): every chart figure is canonicalized (design-charts CH5) and the slide is held to the 60,000 chars of its own content plus the deck's
+      // room for maps, in document order; a map past the room is its table, the cut never lands inside a figure and nothing after it is parsed.
+      // Then neutralize: handlers, script URLs, meta/base/link/frames/forms, ping and every remote src/srcset/poster/url()/@import (md-exfil T5). A cut tag is closed by the parser.
+      const capped = capDeckSlide(html, MAX_HTML_SLIDE_CHARS, mapRoom, stats)
+      mapRoom -= capped.extra
+      html = sanitizeDeckSlideHtml(capped.html)
       // the sanitizer re-serializes every attribute (double quotes, &quot;): the figure goes back to its canonical form, and a cap that cut a figure is a table or nothing
-      html = canonicalizeDeckCharts(html)
+      html = canonicalizeDeckCharts(html, stats)
       return html.trim() ? html : null
     })
     .filter(Boolean)
@@ -115,6 +133,7 @@ const OUTLINE_SLIDE_KINDS = new Set([
 export function sanitizeDeckOutline(raw: Json) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
   const str = (v: Json, cap: Json) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, cap) : undefined)
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
@@ -251,13 +270,16 @@ export function extractDeckOutline(fullText: Json) {
 // title and meta still come from the DB deck — the body only supplies content.
 // Returns null (→ caller falls back to the persisted slides) when the payload
 // is absent or unusable, so a malformed body can never wipe the deck.
-export function clientWorkingSlides(rawSlides: Json) {
+export function clientWorkingSlides(rawSlides: Json, stats?: CapStats) {
   if (!Array.isArray(rawSlides) || !rawSlides.length) return null
   const out = []
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS
   for (const s of rawSlides.slice(0, MAX_HTML_DECK_SLIDES)) {
     const html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : null
     if (typeof html !== 'string' || !html.trim() || !/<section/i.test(html)) return null
-    const capped = html.length > MAX_HTML_SLIDE_CHARS ? html.slice(0, MAX_HTML_SLIDE_CHARS) : html
+    const cap = capDeckSlide(html, MAX_HTML_SLIDE_CHARS, mapRoom, stats)
+    mapRoom -= cap.extra
+    const capped = cap.html
     const notes = s && typeof s === 'object' && typeof s.notes === 'string' ? s.notes : undefined
     out.push(notes ? { html: capped, notes } : capped)
   }
@@ -623,7 +645,7 @@ const CHART_SKILL =
   'umas 3 anotações, e linha de referência só para meta ou média reais ("mean"/"median" o app calcula).\n' +
   '- Escolha da forma: comparar categorias = "bar" (horizontal com rótulos longos, ordenada por valor, a menos que tenham ordem natural); tendência = ' +
   '"line" ("area" para acumulado); composição de poucas partes = "pie"/"donut" (até ~5 fatias; senão "bar" ordenada ou "treemap"); composição ao ' +
-  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram", ' +
+  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram" (um candidato descrito como "faixas … distribuição de uma medida" já vem agrupado: use "histogram" com o ref dele, não "bar"), ' +
   'comparar distribuições = "box"; matriz = "heatmap"; ponte entre dois totais = "waterfall"; etapas = "funnel"; antes/depois em muitas ' +
   'categorias = "slope"; diferença entre dois valores por categoria = "dumbbell"; fluxo = "sankey"; um número que importa = "kpi"; realizado vs ' +
   'meta = "bullet"; duas unidades = "combo" com y2; valor por estado/país onde o lugar é a pergunta = "choropleth" (regiões como no dado, nunca ' +

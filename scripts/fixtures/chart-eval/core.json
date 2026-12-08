@@ -1,0 +1,627 @@
+[
+ {
+  "id": "img1-leaders-ranking",
+  "lang": "pt",
+  "tags": [
+   "img1",
+   "ranking"
+  ],
+  "basic": true,
+  "prompt": "Conte quantas rodadas cada time liderou no Brasileirão 2026 e me mostre num gráfico.",
+  "inline": "| Time | Rodadas na liderança |\n|---|---|\n| Palmeiras | 19 |\n| Flamengo | 14 |\n| São Paulo | 2 |\n| Botafogo | 1 |\n| Bragantino | 1 |\n| Bahia | 1 |",
+  "acceptable": [
+   "bar"
+  ],
+  "avoid": [
+   "line",
+   "area"
+  ]
+ },
+ {
+  "id": "time-monthly-story",
+  "lang": "pt",
+  "tags": [
+   "time"
+  ],
+  "story": true,
+  "prompt": "Mostre a evolução da receita mensal e conte a história do pico de dezembro.",
+  "inline": "| Mês | Receita (R$ mil) |\n|---|---|\n| 2025-01 | 410 |\n| 2025-02 | 395 |\n| 2025-03 | 430 |\n| 2025-04 | 442 |\n| 2025-05 | 450 |\n| 2025-06 | 461 |\n| 2025-07 | 470 |\n| 2025-08 | 488 |\n| 2025-09 | 495 |\n| 2025-10 | 520 |\n| 2025-11 | 610 |\n| 2025-12 | 905 |",
+  "acceptable": [
+   "line",
+   "area",
+   "bar",
+   "combo"
+  ]
+ },
+ {
+  "id": "time-rows-monthly",
+  "lang": "en",
+  "tags": [
+   "time",
+   "candidate"
+  ],
+  "basic": true,
+  "prompt": "I attached sales.csv (columns: month, revenue). Chart the revenue over time.",
+  "rows": [
+   {
+    "month": "2025-01",
+    "revenue": 321.7
+   },
+   {
+    "month": "2025-02",
+    "revenue": 328.5
+   },
+   {
+    "month": "2025-03",
+    "revenue": 355.5
+   },
+   {
+    "month": "2025-04",
+    "revenue": 350.2
+   },
+   {
+    "month": "2025-05",
+    "revenue": 376.1
+   },
+   {
+    "month": "2025-06",
+    "revenue": 383.0
+   },
+   {
+    "month": "2025-07",
+    "revenue": 385.7
+   },
+   {
+    "month": "2025-08",
+    "revenue": 411.2
+   },
+   {
+    "month": "2025-09",
+    "revenue": 409.1
+   },
+   {
+    "month": "2025-10",
+    "revenue": 433.0
+   },
+   {
+    "month": "2025-11",
+    "revenue": 434.1
+   },
+   {
+    "month": "2025-12",
+    "revenue": 446.7
+   }
+  ],
+  "acceptable": [
+   "line",
+   "area",
+   "bar"
+  ]
+ },
+ {
+  "id": "two-units-combo",
+  "lang": "en",
+  "tags": [
+   "time",
+   "two-units"
+  ],
+  "prompt": "Show quarterly revenue (USD M) and operating margin (%) together so I can see whether growth is costing us profitability.",
+  "inline": "| Quarter | Revenue (USD M) | Operating margin (%) |\n|---|---|---|\n| 2024-Q1 | 12.1 | 18.2 |\n| 2024-Q2 | 13.4 | 17.5 |\n| 2024-Q3 | 15.0 | 16.1 |\n| 2024-Q4 | 17.2 | 14.8 |\n| 2025-Q1 | 18.9 | 13.0 |\n| 2025-Q2 | 21.5 | 12.2 |\n| 2025-Q3 | 24.0 | 11.1 |\n| 2025-Q4 | 27.3 | 9.8 |",
+  "acceptable": [
+   "combo",
+   "line"
+  ]
+ },
+ {
+  "id": "part-few",
+  "lang": "en",
+  "tags": [
+   "part-to-whole",
+   "candidate"
+  ],
+  "basic": true,
+  "prompt": "I attached segments.csv (columns: segment, share of revenue). Show how revenue splits across segments.",
+  "rows": [
+   {
+    "segment": "Enterprise",
+    "share_pct": 46
+   },
+   {
+    "segment": "Mid-market",
+    "share_pct": 31
+   },
+   {
+    "segment": "SMB",
+    "share_pct": 17
+   },
+   {
+    "segment": "Public sector",
+    "share_pct": 6
+   }
+  ],
+  "acceptable": [
+   "pie",
+   "donut",
+   "bar",
+   "treemap"
+  ]
+ },
+ {
+  "id": "part-many",
+  "lang": "pt",
+  "tags": [
+   "part-to-whole"
+  ],
+  "basic": true,
+  "prompt": "Como a receita se divide entre estas 12 categorias de produto?",
+  "inline": "| Categoria | Receita (R$ mil) |\n|---|---|\n| Eletrônicos | 820 |\n| Moda | 610 |\n| Casa | 540 |\n| Beleza | 410 |\n| Esportes | 380 |\n| Brinquedos | 300 |\n| Livros | 240 |\n| Pet | 210 |\n| Jardim | 150 |\n| Automotivo | 130 |\n| Saúde | 90 |\n| Outros | 60 |",
+  "acceptable": [
+   "bar",
+   "treemap"
+  ],
+  "avoid": [
+   "pie",
+   "donut"
+  ]
+ },
+ {
+  "id": "composition-over-time",
+  "lang": "es",
+  "tags": [
+   "composition"
+  ],
+  "prompt": "Muéstrame cómo cambió la mezcla de ventas por producto a lo largo de los trimestres de 2025.",
+  "inline": "| Trimestre | Producto A | Producto B | Producto C |\n|---|---|---|---|\n| 2025-T1 | 120 | 80 | 40 |\n| 2025-T2 | 130 | 95 | 45 |\n| 2025-T3 | 125 | 120 | 60 |\n| 2025-T4 | 118 | 150 | 90 |",
+  "acceptable": [
+   "bar",
+   "area"
+  ]
+ },
+ {
+  "id": "distribution-single",
+  "lang": "en",
+  "tags": [
+   "distribution",
+   "candidate"
+  ],
+  "basic": true,
+  "prompt": "I attached orders.csv (one row per order, column: order_value). What does the distribution of order values look like?",
+  "rows": [
+   {
+    "order_value": 26.69
+   },
+   {
+    "order_value": 114.93
+   },
+   {
+    "order_value": 102.72
+   },
+   {
+    "order_value": 102.46
+   },
+   {
+    "order_value": 25.8
+   },
+   {
+    "order_value": 23.96
+   },
+   {
+    "order_value": 53.86
+   },
+   {
+    "order_value": 68.61
+   },
+   {
+    "order_value": 95.69
+   },
+   {
+    "order_value": 83.39
+   },
+   {
+    "order_value": 103.23
+   },
+   {
+    "order_value": 62.52
+   },
+   {
+    "order_value": 95.8
+   },
+   {
+    "order_value": 98.8
+   },
+   {
+    "order_value": 61.86
+   },
+   {
+    "order_value": 145.11
+   },
+   {
+    "order_value": 104.48
+   },
+   {
+    "order_value": 126.9
+   },
+   {
+    "order_value": 63.29
+   },
+   {
+    "order_value": 59.12
+   },
+   {
+    "order_value": 72.96
+   },
+   {
+    "order_value": 81.28
+   },
+   {
+    "order_value": 107.12
+   },
+   {
+    "order_value": 93.69
+   },
+   {
+    "order_value": 69.34
+   },
+   {
+    "order_value": 51.51
+   },
+   {
+    "order_value": 66.78
+   },
+   {
+    "order_value": 127.73
+   },
+   {
+    "order_value": 56.72
+   },
+   {
+    "order_value": 93.57
+   },
+   {
+    "order_value": 99.93
+   },
+   {
+    "order_value": 32.86
+   },
+   {
+    "order_value": 86.7
+   },
+   {
+    "order_value": 130.72
+   },
+   {
+    "order_value": 14.5
+   },
+   {
+    "order_value": 73.74
+   },
+   {
+    "order_value": 81.29
+   },
+   {
+    "order_value": 56.4
+   },
+   {
+    "order_value": 102.41
+   },
+   {
+    "order_value": 82.82
+   },
+   {
+    "order_value": 33.74
+   },
+   {
+    "order_value": 113.97
+   },
+   {
+    "order_value": 108.43
+   },
+   {
+    "order_value": 118.1
+   },
+   {
+    "order_value": 135.42
+   },
+   {
+    "order_value": 97.68
+   },
+   {
+    "order_value": 89.17
+   },
+   {
+    "order_value": 39.53
+   },
+   {
+    "order_value": 106.54
+   },
+   {
+    "order_value": 63.59
+   },
+   {
+    "order_value": 69.16
+   },
+   {
+    "order_value": 40.73
+   },
+   {
+    "order_value": 51.13
+   },
+   {
+    "order_value": 66.41
+   },
+   {
+    "order_value": 130.11
+   },
+   {
+    "order_value": 13.89
+   },
+   {
+    "order_value": 33.98
+   },
+   {
+    "order_value": 93.38
+   },
+   {
+    "order_value": 135.52
+   },
+   {
+    "order_value": 105.25
+   }
+  ],
+  "acceptable": [
+   "histogram",
+   "box"
+  ]
+ },
+ {
+  "id": "distribution-compare",
+  "lang": "pt",
+  "tags": [
+   "distribution"
+  ],
+  "prompt": "Compare a distribuição do tempo de entrega (em dias) entre as três transportadoras.",
+  "inline": "Transportadora A: 2,3,3,3,4,4,4,4,5,5,5,6,6,7,9\nTransportadora B: 1,2,2,2,3,3,3,3,3,4,4,4,5,5,6\nTransportadora C: 3,4,5,5,6,6,7,7,8,8,9,10,12,14,18",
+  "acceptable": [
+   "box",
+   "histogram"
+  ]
+ },
+ {
+  "id": "correlation",
+  "lang": "en",
+  "tags": [
+   "correlation",
+   "candidate"
+  ],
+  "basic": true,
+  "prompt": "I attached campaigns.csv (columns: ad_spend, signups). Is there a relationship between ad spend and signups?",
+  "rows": [
+   {
+    "ad_spend": 58.7,
+    "signups": 21.6
+   },
+   {
+    "ad_spend": 60.2,
+    "signups": 38.2
+   },
+   {
+    "ad_spend": 64.9,
+    "signups": 45.4
+   },
+   {
+    "ad_spend": 65.3,
+    "signups": 48.2
+   },
+   {
+    "ad_spend": 78.5,
+    "signups": 64.2
+   },
+   {
+    "ad_spend": 42.0,
+    "signups": 28.5
+   },
+   {
+    "ad_spend": 18.2,
+    "signups": 21.3
+   },
+   {
+    "ad_spend": 12.7,
+    "signups": -7.0
+   },
+   {
+    "ad_spend": 118.0,
+    "signups": 111.5
+   },
+   {
+    "ad_spend": 76.9,
+    "signups": 57.7
+   },
+   {
+    "ad_spend": 25.6,
+    "signups": 35.1
+   },
+   {
+    "ad_spend": 14.7,
+    "signups": 13.1
+   },
+   {
+    "ad_spend": 29.3,
+    "signups": 23.6
+   },
+   {
+    "ad_spend": 60.0,
+    "signups": 51.0
+   },
+   {
+    "ad_spend": 57.3,
+    "signups": 53.8
+   },
+   {
+    "ad_spend": 79.7,
+    "signups": 51.6
+   },
+   {
+    "ad_spend": 64.0,
+    "signups": 44.3
+   },
+   {
+    "ad_spend": 39.2,
+    "signups": 20.0
+   },
+   {
+    "ad_spend": 119.7,
+    "signups": 118.7
+   },
+   {
+    "ad_spend": 87.3,
+    "signups": 69.2
+   },
+   {
+    "ad_spend": 43.3,
+    "signups": 35.9
+   },
+   {
+    "ad_spend": 15.9,
+    "signups": 22.6
+   },
+   {
+    "ad_spend": 93.8,
+    "signups": 56.2
+   },
+   {
+    "ad_spend": 51.3,
+    "signups": 54.7
+   }
+  ],
+  "acceptable": [
+   "scatter",
+   "bubble"
+  ]
+ },
+ {
+  "id": "flow",
+  "lang": "pt",
+  "tags": [
+   "flow"
+  ],
+  "prompt": "Mostre de onde vêm os clientes e para quais planos eles migraram.",
+  "inline": "Fluxos (clientes): Site→Gratuito 500; Site→Pro 120; Indicação→Pro 200; Indicação→Enterprise 40; Gratuito→Pro 180; Gratuito→Cancelou 320; Pro→Enterprise 60; Pro→Cancelou 90",
+  "acceptable": [
+   "sankey"
+  ]
+ },
+ {
+  "id": "before-after",
+  "lang": "es",
+  "tags": [
+   "before-after"
+  ],
+  "prompt": "Compara el NPS por región antes y después del rediseño del soporte.",
+  "inline": "| Región | NPS antes | NPS después |\n|---|---|---|\n| Norte | 32 | 41 |\n| Sur | 45 | 44 |\n| Este | 28 | 47 |\n| Oeste | 51 | 62 |\n| Centro | 39 | 38 |\n| Costa | 44 | 58 |\n| Valle | 36 | 49 |\n| Andes | 30 | 35 |",
+  "acceptable": [
+   "slope",
+   "dumbbell",
+   "bar"
+  ]
+ },
+ {
+  "id": "bridge",
+  "lang": "pt",
+  "tags": [
+   "bridge"
+  ],
+  "prompt": "Faça uma ponte do lucro de 2024 para o de 2025 mostrando o que somou e o que tirou.",
+  "inline": "| Etapa | Valor (R$ mi) |\n|---|---|\n| Lucro 2024 | 100 |\n| Volume | 30 |\n| Preço | 18 |\n| Custos de insumos | -22 |\n| Logística | -9 |\n| Câmbio | 5 |\n| Lucro 2025 | 122 |",
+  "acceptable": [
+   "waterfall"
+  ]
+ },
+ {
+  "id": "single-kpi",
+  "lang": "en",
+  "tags": [
+   "kpi"
+  ],
+  "prompt": "What was our NPS this quarter? It was 62, versus 55 last quarter. Put the headline number up for a status page.",
+  "acceptable": [
+   "kpi"
+  ]
+ },
+ {
+  "id": "geo-br",
+  "lang": "pt",
+  "tags": [
+   "geo",
+   "candidate"
+  ],
+  "basic": true,
+  "prompt": "Anexei vendas_uf.csv (colunas: uf, vendas). Mostre as vendas por estado.",
+  "rows": [
+   {
+    "uf": "SP",
+    "vendas": 1200
+   },
+   {
+    "uf": "RJ",
+    "vendas": 800
+   },
+   {
+    "uf": "MG",
+    "vendas": 650
+   },
+   {
+    "uf": "RS",
+    "vendas": 420
+   },
+   {
+    "uf": "PR",
+    "vendas": 400
+   },
+   {
+    "uf": "BA",
+    "vendas": 380
+   },
+   {
+    "uf": "SC",
+    "vendas": 300
+   },
+   {
+    "uf": "PE",
+    "vendas": 260
+   },
+   {
+    "uf": "CE",
+    "vendas": 240
+   },
+   {
+    "uf": "GO",
+    "vendas": 230
+   },
+   {
+    "uf": "DF",
+    "vendas": 210
+   },
+   {
+    "uf": "ES",
+    "vendas": 190
+   }
+  ],
+  "acceptable": [
+   "choropleth",
+   "bar"
+  ]
+ },
+ {
+  "id": "story-leader",
+  "lang": "en",
+  "tags": [
+   "story"
+  ],
+  "story": true,
+  "prompt": "Make a chart that shows the South is carrying our growth this year.",
+  "inline": "| Region | Growth vs last year (%) |\n|---|---|\n| North | 1.2 |\n| Northeast | 2.4 |\n| Southeast | 3.1 |\n| South | 14.8 |\n| Center-West | 2.9 |",
+  "acceptable": [
+   "bar"
+  ]
+ }
+]

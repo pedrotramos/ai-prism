@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import { Disclosure, SourceDetails, SourceKindIcon, kindLabel } from './SourcePopover.tsx'
+import { sourceCount } from './citationMarks.ts'
 import type { ClientSource } from './citationMarks.ts'
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -17,7 +18,8 @@ const FIT_TWO_MAX = 640
 
 function Card({ source }: { source: ClientSource }) {
   const t = useT() as Translate
-  const detail = source.via || source.page || source.host || source.fullName || ''
+  const count = sourceCount(source)
+  const detail = (count != null ? t('message.source.snippetsCount', { count }) : '') || source.via || source.page || source.host || source.fullName || ''
   return (
     <Disclosure
       panelLabel={source.title}

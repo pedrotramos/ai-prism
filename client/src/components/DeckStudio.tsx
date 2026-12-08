@@ -1291,7 +1291,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       // and POST them; the server assembles the .pptx with pptxgenjs.
       const slidesHtml = (deck!.slides || []).map((s) => (typeof s === 'string' ? s : s?.html)) as string[] // a slide without html is passed through as before
       // the chart figures are drawn with the template's theme before the frame is measured: the export carries the same chart the preview shows
-      const chartResolver = await makeDeckChartResolver(template, t, i18n.locale)
+      const chartResolver = await makeDeckChartResolver(template, t, i18n.locale, slidesHtml) // the geometry of any map loads first: never rasterized empty
       // the extractor is export-only: it loads when Export is clicked, not with the studio
       const { extractOpsFromSlides } = await import('../lib/domToSlideOps.ts')
       const buildOps = () =>

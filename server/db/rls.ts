@@ -134,6 +134,10 @@ export const RLS_0043_TABLES = Object.freeze(['studio_agents', 'studio_agent_ver
 // (both written by definer functions as their owner, so not FORCE).
 export const RLS_0044_TABLES = Object.freeze(['agent_share_requests', 'user_notifications'])
 
+// created with their policies by 0045_agent_catalog (v2-scope agents-t2): the admin-curated agent catalog (everyone reads, an admin writes), each user's
+// per-agent state, the A2A context ids of a chat session and the encrypted per-user OAuth tokens. All ENABLE + FORCE (no definer reads them).
+export const RLS_0045_TABLES = Object.freeze(['agent_catalog', 'user_agent_state', 'agent_contexts', 'user_oauth_tokens'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -152,4 +156,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0042_TABLES,
   ...RLS_0043_TABLES,
   ...RLS_0044_TABLES,
+  ...RLS_0045_TABLES,
 ])

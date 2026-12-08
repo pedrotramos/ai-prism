@@ -17,6 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { benignZip, craftZip } from '../helpers/zipcraft.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..', '..')
@@ -34,6 +35,7 @@ env.LOCAL_PGVECTOR = '1'
 env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
+env.ARCHIVE_IN_PROCESS = '1' // the archive guard runs in this thread (no built worker entry in the test)
 delete env.DATABRICKS_CLIENT_ID
 delete env.DATABRICKS_CLIENT_SECRET
 delete env.DATABRICKS_APP_NAME
@@ -419,6 +421,147 @@ test('files: the multer limits (size per file, files per request) answer 413, no
   const many = Array.from({ length: PROJECT_FILE_LIMITS.files + 1 }, (_, i) => [`f${i}.txt`, 'x'])
   assert.equal((await call('POST', `/api/projects/${pid}/files`, MANAGER, filesForm(many))).status, 413)
   assert.equal((await q(`SELECT count(*)::int AS n FROM project_files WHERE project_id = $1`, [pid]))[0].n, 0)
+})
+
+// ---- ZIP reference files (B31-3) ---------------------------------------------------
+
+function zipForm(name, buf) {
+  const form = new FormData()
+  form.append('files', new Blob([buf]), name)
+  return form
+}
+const names = async (pid) => (await q(`SELECT name FROM project_files WHERE project_id = $1 ORDER BY name`, [pid])).map((r) => r.name)
+
+test('zip: members become rows named archive/path, mime from the extension, size = inflated bytes; direct uploads still flatten', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-ok')
+  const zip = await benignZip({ 'docs/a.md': '# A\nalfa', 'docs/deep/b.csv': 'x,y\n1,2', 'c.txt': 'ccc' })
+  const up = await call('POST', `/api/projects/${pid}/files`, MANAGER, zipForm('pacote.zip', zip))
+  assert.equal(up.status, 200, up.text)
+  assert.deepEqual(up.body.files.map((f) => f.name).sort(), ['pacote/c.txt', 'pacote/docs/a.md', 'pacote/docs/deep/b.csv'])
+  assert.deepEqual(up.body.skipped, [])
+  assert.deepEqual(await names(pid), ['pacote/c.txt', 'pacote/docs/a.md', 'pacote/docs/deep/b.csv'])
+  const row = (await q(`SELECT mime, size_bytes, content_text, uploaded_by FROM project_files WHERE project_id = $1 AND name = 'pacote/docs/a.md'`, [pid]))[0]
+  assert.match(row.content_text, /alfa/)
+  assert.equal(Number(row.size_bytes), Buffer.byteLength('# A\nalfa'))
+  assert.equal(row.uploaded_by, MANAGER)
+  assert.ok(row.mime && row.mime !== 'application/zip', 'a member carries its own type, not the archive’s')
+  // a direct upload keeps flattening a path-like name
+  const direct = await call('POST', `/api/projects/${pid}/files`, MANAGER, filesForm([['../../x/y.md', 'yy']]))
+  assert.equal(direct.status, 201)
+  assert.equal(direct.body.files[0].name, 'y.md')
+})
+
+test('zip: skipped members come back with a reason; the readable ones are stored', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-skip')
+  const zip = await benignZip({ 'ok.md': 'texto', '.env': 'SECRET=1', 'img/logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'node_modules/x.js': 'x' })
+  const up = await call('POST', `/api/projects/${pid}/files`, OWNER, zipForm('misto.zip', zip))
+  assert.equal(up.status, 200, up.text)
+  assert.deepEqual(up.body.files.map((f) => f.name), ['misto/ok.md'])
+  const by = Object.fromEntries(up.body.skipped.map((s) => [s.path, s.reason]))
+  assert.equal(by['.env'], 'secret_like')
+  assert.equal(by['img/logo.png'], 'unsupported_type')
+  assert.equal(by['node_modules/x.js'], 'ignored_dir')
+  assert.deepEqual(await names(pid), ['misto/ok.md'])
+})
+
+test('zip: slots are respected (200 with the rest skipped as over_count); 409 only when the project is already full', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-slots')
+  const { MAX_FILES_PER_PROJECT } = await import('../../server/db/projects.ts')
+  for (let i = 0; i < MAX_FILES_PER_PROJECT - 2; i++) await q(`INSERT INTO project_files (project_id, name, size_bytes, content_text, uploaded_by) VALUES ($1, $2, 1, 'x', $3)`, [pid, `pre${i}.txt`, OWNER])
+  const zip = await benignZip({ 'a.txt': 'a', 'b.txt': 'b', 'c.txt': 'c', 'd.txt': 'd' })
+  const up = await call('POST', `/api/projects/${pid}/files`, MANAGER, zipForm('cheio.zip', zip))
+  assert.equal(up.status, 200, up.text)
+  assert.equal(up.body.files.length, 2)
+  assert.equal(up.body.skipped.length, 2)
+  assert.ok(up.body.skipped.every((s) => s.reason === 'over_count'))
+  assert.equal((await q(`SELECT count(*)::int AS n FROM project_files WHERE project_id = $1`, [pid]))[0].n, MAX_FILES_PER_PROJECT)
+  const full = await call('POST', `/api/projects/${pid}/files`, MANAGER, zipForm('mais.zip', await benignZip({ 'z.txt': 'z' })))
+  assert.equal(full.status, 409)
+  assert.equal(full.body.error, 'too_many_files')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM project_files WHERE project_id = $1`, [pid]))[0].n, MAX_FILES_PER_PROJECT)
+})
+
+test('zip: the 403/404 matrix is unchanged (viewer 403, non-member 404 and no bytes read) and a member of another project cannot read the rows', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-matrix')
+  const zip = await benignZip({ 'a.txt': 'a' })
+  assert.equal((await call('POST', `/api/projects/${pid}/files`, VIEWER, zipForm('v.zip', zip))).status, 403)
+  assert.equal((await call('POST', `/api/projects/${pid}/files`, OUTSIDER, zipForm('o.zip', zip))).status, 404)
+  assert.equal((await call('POST', `/api/projects/${pid}/files`, ADMIN, zipForm('a.zip', zip))).status, 404)
+  assert.equal((await call('POST', `/api/projects/99999999/files`, MANAGER, zipForm('n.zip', zip))).status, 404)
+  assert.deepEqual(await names(pid), [])
+  const up = await call('POST', `/api/projects/${pid}/files`, MANAGER, zipForm('ok.zip', zip))
+  assert.equal(up.status, 200)
+  assert.equal((await call('GET', `/api/projects/${pid}/files/${up.body.files[0].id}`, OUTSIDER)).status, 404)
+  assert.equal((await call('GET', `/api/projects/${pid}/files/${up.body.files[0].id}`, VIEWER)).status, 200)
+})
+
+test('zip: refusals return the design codes and write no row', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-refuse')
+  const many = craftZip(Array.from({ length: 1001 }, (_, i) => ({ name: `d${i}/`, directory: true })))
+  const cases = [
+    ['traversal', craftZip([{ name: '../../etc/passwd', data: 'x' }]), 400, 'zip_unsafe_path'],
+    ['absolute', craftZip([{ name: '/etc/x.txt', data: 'x' }]), 400, 'zip_unsafe_path'],
+    ['encrypted', craftZip([{ name: 'e.txt', data: 'x', encrypted: true }]), 400, 'zip_encrypted'],
+    ['bomb', craftZip([{ name: 'bomb.txt', data: Buffer.alloc(10 * 1024 * 1024) }]), 400, 'zip_bomb'],
+    ['forged', craftZip([{ name: 'f.txt', data: Buffer.alloc(8 * 1024 * 1024), forgedUncompressedSize: 1024 }]), 400, 'zip_bomb'],
+    ['entries', many, 400, 'zip_too_many_entries'],
+    ['method', craftZip([{ name: 'm.txt', data: 'x', method: 12 }]), 400, 'zip_unsupported'],
+    ['empty', await benignZip({ '.env': 'S=1' }), 400, 'zip_empty'],
+    ['not a zip', Buffer.from('this is not a zip'), 400, 'zip_invalid'],
+  ]
+  for (const [label, buf, status, code] of cases) {
+    const r = await call('POST', `/api/projects/${pid}/files`, MANAGER, zipForm(`${label.replace(/ /g, '-')}.zip`, buf))
+    assert.equal(r.status, status, `${label}: ${r.text}`)
+    assert.equal(r.body.error, code, label)
+  }
+  assert.deepEqual(await names(pid), [], 'no refusal writes a row')
+})
+
+test('zip: control, C1, line-separator and bidi characters in a member name refuse the archive and store nothing', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-ctrl')
+  for (const [label, ch] of [['C0', '\u001b'], ['DEL', '\u007f'], ['C1 NEL', '\u0085'], ['C1 last', '\u009f'], ['LS', '\u2028'], ['PS', '\u2029'], ['ZWSP', '\u200b'], ['ZWNJ', '\u200c'], ['ZWJ', '\u200d'], ['LRM', '\u200e'], ['RLM', '\u200f'], ['BOM', '\ufeff'], ['soft hyphen', '\u00ad'], ['bidi override', '\u202e'], ['bidi isolate', '\u2066']]) {
+    const r = await call('POST', `/api/projects/${pid}/files`, OWNER, zipForm(`ctrl.zip`, craftZip([{ name: 'ok.txt', data: 'fine' }, { name: `bad${ch}.txt`, data: 'x' }])))
+    assert.equal(r.status, 400, `${label}: ${r.text}`)
+    assert.equal(r.body.error, 'zip_unsafe_path', label)
+  }
+  assert.deepEqual(await names(pid), [])
+})
+
+test('zip: ARCHIVE_UPLOADS=off answers 400 unsupported_file and a mixed upload is all-or-nothing on a plain file refusal', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('zip-off')
+  const zip = await benignZip({ 'a.txt': 'a' })
+  env.ARCHIVE_UPLOADS = 'off'
+  try {
+    const r = await call('POST', `/api/projects/${pid}/files`, MANAGER, zipForm('x.zip', zip))
+    assert.equal(r.status, 400)
+    assert.equal(r.body.error, 'unsupported_file')
+  } finally {
+    delete env.ARCHIVE_UPLOADS
+  }
+  assert.deepEqual(await names(pid), [])
+})
+
+test('migration 0048: project_files.name may carry "/" up to 512 chars, never "\\" or empty; the down restores the flat rule', { skip: SKIP }, async () => {
+  const { pid } = await projectWithChat('mig48')
+  const ins = (name) => q(`INSERT INTO project_files (project_id, name, size_bytes, content_text, uploaded_by) VALUES ($1, $2, 1, 'x', $3)`, [pid, name, OWNER])
+  await ins('a/b/c.txt')
+  await ins('x'.repeat(512))
+  await assert.rejects(ins('x'.repeat(513)), /project_files_name_check/)
+  await assert.rejects(ins('a\\b.txt'), /project_files_name_check/)
+  await assert.rejects(ins(''), /project_files_name_check/)
+  const up = fs.readFileSync(path.join(REPO, 'server', 'migrations', '0048_project_files_path_names.up.sql'), 'utf8')
+  const down = fs.readFileSync(path.join(REPO, 'server', 'migrations', '0048_project_files_path_names.down.sql'), 'utf8')
+  await raw.query(up) // idempotent: a second run changes nothing
+  await ins('d/e.txt')
+  // the down refuses while any row carries '/' (other tests of this file stored archive members): it names the check and loses nothing
+  await assert.rejects(raw.query(down), /project_files_name_check/)
+  await q(`DELETE FROM project_files WHERE strpos(name, '/') > 0 OR length(name) > 255`)
+  await raw.query(down)
+  await assert.rejects(ins('a/b.txt'), /project_files_name_check/)
+  await ins('flat.txt')
+  await q(`DELETE FROM project_files WHERE project_id = $1`, [pid])
+  await raw.query(up)
+  await ins('a/b.txt')
 })
 
 // ---- sessions in a project --------------------------------------------------------

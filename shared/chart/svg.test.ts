@@ -53,3 +53,10 @@ test('sanitizeChartSvg returns an empty string for anything that is not an svg',
   assert.equal(sanitizeChartSvg(''), '')
   assert.equal(sanitizeChartSvg(undefined as unknown as string), '')
 })
+
+test('paint-order survives the allowlist: a label with a halo (stroke painted first) is not drawn with the stroke over its glyphs', () => {
+  const out = sanitizeChartSvg('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text x="1" y="5" fill="#111111" stroke="#ffffff" stroke-width="3" paint-order="stroke">Ops</text></svg>')
+  assert.match(out, /paint-order="stroke"/)
+  const sankey = renderChartSvg(FIXTURES.sankey, CTX)
+  assert.match(sankey, /paint-order="stroke"/, 'the real sankey labels carry their halo order')
+})

@@ -239,7 +239,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0042_TABLES], ['oauth_connection_health'])
   assert.deepEqual([...rls.RLS_0043_TABLES], ['studio_agents', 'studio_agent_versions', 'studio_agent_members', 'studio_agent_runs'])
   assert.deepEqual([...rls.RLS_0044_TABLES], ['agent_share_requests', 'user_notifications'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES]
+  assert.deepEqual([...rls.RLS_0045_TABLES], ['agent_catalog', 'user_agent_state', 'agent_contexts', 'user_oauth_tokens'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES, ...rls.RLS_0045_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -304,7 +305,7 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
     assert.ok(new RegExp(`ALTER TABLE ai_prism.${t} ENABLE ROW LEVEL SECURITY`).test(up42), `0042 up enables RLS on ${t}`)
     assert.equal(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up42), false, `0042 up leaves ${t} not forced (the definer function writes it)`)
   }
-  for (const [n, name, list] of [['0043', '0043_studio_agents', rls.RLS_0043_TABLES], ['0044', '0044_agent_sharing', rls.RLS_0044_TABLES]]) {
+  for (const [n, name, list] of [['0043', '0043_studio_agents', rls.RLS_0043_TABLES], ['0044', '0044_agent_sharing', rls.RLS_0044_TABLES], ['0045', '0045_agent_catalog', rls.RLS_0045_TABLES]]) {
     const src = fs.readFileSync(path.join(MIGRATIONS, `${name}.up.sql`), 'utf8')
     for (const t of list) {
       assert.ok(src.includes(`ai_prism.${t}`), `${n} up creates ${t}`)
@@ -474,7 +475,7 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // chat_documents = 16; 0005: projects 4, project_members 4, project_files 3,
     // chat_sessions 3 (gate + member read/update), the 4 session tables 3 each,
     // chat_tool_calls 2, member inserts on usage_ledger + the 4 artifact tables 5
-    // = 33; 0006: user_memories 1, user_memory_state 1; 0010: usage_ledger aipa_admin_read 1;
+    // = 33; 0006: user_memories 1, user_memory_state 1; 0010: usage_ledger aipa_admin_read 1 (0046 replaces it, and 0007's aip_admin_read, by aipo_definer_read: -2, +2, so the total is unchanged);
     // 0011: one insert on admin_audit (the sweep policies of 0007 are replaced in place, not added);
     // 0012: aipj_member_read on chat_decks, chat_spreadsheets, chat_documents and chat_images = 4;
     // 0015: agents 5 (owner, admin read + decide, scheduler read + update), agent_runs 7 (owner select/insert/update,
@@ -504,11 +505,12 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0043 (agents-t1): studio_agents 4 (select, insert, update, delete), studio_agent_versions 2 (select, insert), studio_agent_members 4,
     // studio_agent_runs 1 (the runner's) = 11.
     // 0044 (agents-t1): agent_share_requests 4 (owner select / insert / withdraw, admin select), user_notifications 3 (recipient select / update /
-    // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the last term; the studio_agents / _versions select policies are replaced in place).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8, 'exactly 213 policies')
+    // delete) and aipa_agent_audit_insert on admin_audit 1 = 8 (the studio_agents / _versions select policies are replaced in place).
+    // 0045 (agents-t2): agent_catalog 4 (read, admin insert / update / delete), user_agent_state 1, agent_contexts 1, user_oauth_tokens 1 = 7 (the last term).
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7, 'exactly 220 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      213,
+      220,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it
@@ -671,7 +673,7 @@ test("app_settings 'model_routing' (routing T2): everyone reads it; a non-admin 
   // a non-admin: refused by RLS, and the transaction (write + audit) leaves nothing behind
   await assert.rejects(asApp(db, sp, B, (c) => writeRoutingPolicyTx(c, B, { mode: 'on', tiers })), isRlsViolation, 'a non-admin cannot set the routing policy')
   assert.equal(await asApp(db, sp, B, read), undefined)
-  const audits = (c) => c.query(`SELECT action, details FROM admin_audit WHERE action = 'model_routing.update'`).then((r) => r.rows)
+  const audits = (c) => c.query(`SELECT action, details FROM aip_admin_list_audit(200, NULL, 'model_routing.update', NULL)`).then((r) => r.rows) // 0046: the admin flag alone reads no raw row
   assert.equal((await asApp(db, sp, 'boss@test.invalid', audits, { admin: true })).length, 0, 'a refused write wrote no audit row')
   await asApp(db, sp, 'boss@test.invalid', (c) => writeRoutingPolicyTx(c, 'boss@test.invalid', { mode: 'on', tiers }), { admin: true })
   assert.deepEqual(await asApp(db, sp, B, read), { mode: 'on', tiers }, 'every user reads the admin value')
@@ -979,4 +981,118 @@ test('AC-R1 end to end: a real RLS violation through the SP wrapper is rethrown,
   } finally {
     await pool.end().catch(() => {})
   }
+})
+
+// O1 (0046_admin_read_hardening, ADR-obs-2): the admin flag alone reads no admin_audit and no foreign usage_ledger row. The only admin
+// reads are the four SECURITY DEFINER aip_admin_* functions, over the definer-only policy aipo_definer_read.
+test('0046 the admin flag alone, outside a definer function, reads no admin_audit and no foreign usage_ledger row; the four functions work; the boot seed check still dedupes with no identity', { skip: SKIP }, async () => {
+  const { sp, db } = await deployment()
+  const OWNER = 'rls-owner@test.invalid'
+  await as(db, SUPERUSER, async (c) => {
+    await c.query(`INSERT INTO app_admins (principal, kind, added_by) VALUES ('boot-admin@test.invalid', 'user', 'auto-config')`)
+    for (const [actor, action, target] of [
+      ['h2:aaaaaaaaaaaa', 'share.revoked', 'share:1'],
+      ['h2:aaaaaaaaaaaa', 'share.created', 'share:2'],
+      ['h2:bbbbbbbbbbbb', 'settings.update', 'app_settings'],
+      ['system', 'ephemeral.started', null],
+      ['system', 'ephemeral.started', null],
+    ]) await c.query(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ($1, $2, $3)`, [actor, action, target])
+    await c.query(`INSERT INTO usage_ledger (user_email, kind, model, cost_usd, prompt_tokens, completion_tokens) VALUES ($1, 'web_search', 'p', 0.5, 0, 0), ($2, 'web_search', 'p', 0.25, 0, 0), ($2, 'chat', 'm', NULL, 10, 5)`, [A, B])
+  })
+
+  await as(db, sp, async (c) => {
+    // the policy swap: the two raw admin-flag reads are gone, the definer-only one is on both tables
+    const pol = (await c.query(`SELECT k.relname, p.polname, pg_get_expr(p.polqual, p.polrelid) AS q FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
+                                  WHERE k.relnamespace = 'ai_prism'::regnamespace AND p.polcmd IN ('r', '*') AND k.relname IN ('admin_audit', 'usage_ledger') ORDER BY 1, 2`)).rows
+    assert.ok(!pol.some((x) => x.polname === 'aip_admin_read' || x.polname === 'aipa_admin_read'), 'no admin-flag-only SELECT policy remains')
+    for (const t of ['admin_audit', 'usage_ledger']) {
+      const p = pol.find((x) => x.relname === t && x.polname === 'aipo_definer_read')
+      assert.ok(p, `${t}: aipo_definer_read`)
+      assert.match(p.q, /current_user.*session_user/i, `${t}: only inside a definer function`)
+      assert.match(p.q, /app\.is_admin/)
+    }
+  })
+
+  // the flag alone (and the flag with an identity) reads nothing raw
+  const raw = (email, admin) => asApp(db, sp, email, async (c) => ({
+    audit: (await c.query(`SELECT count(*)::int AS n FROM admin_audit`)).rows[0].n,
+    foreign: (await c.query(`SELECT count(*)::int AS n FROM usage_ledger WHERE user_email <> $1`, [email ?? ''])).rows[0].n,
+    own: (await c.query(`SELECT count(*)::int AS n FROM usage_ledger WHERE user_email = $1`, [email ?? ''])).rows[0].n,
+  }), { admin })
+  assert.deepEqual(await raw(A, true), { audit: 0, foreign: 0, own: 1 })
+  assert.deepEqual(await raw(B, true), { audit: 0, foreign: 0, own: 2 })
+  assert.deepEqual(await raw('', true), { audit: 0, foreign: 0, own: 0 })
+
+  const fn = (email, admin, sql, params = []) => asApp(db, sp, email, async (c) => (await c.query(sql, params)).rows, { admin })
+  const LIST = `SELECT * FROM aip_admin_list_audit($1, $2, $3, $4)`
+  // list: newest first, ephemeral.started never listed, the filters, the keyset
+  const all = await fn(OWNER, true, LIST, [50, null, null, null])
+  assert.deepEqual(all.map((x) => x.action), ['settings.update', 'share.created', 'share.revoked'])
+  assert.ok(all[0].id > all[1].id && all[1].id > all[2].id)
+  assert.deepEqual((await fn(OWNER, true, LIST, [50, null, 'share.', null])).map((x) => x.action), ['share.created', 'share.revoked'])
+  assert.deepEqual((await fn(OWNER, true, LIST, [50, null, 'share_', null])).map((x) => x.action), [], 'the prefix is literal, "_" is not a wildcard')
+  assert.deepEqual((await fn(OWNER, true, LIST, [50, null, null, 'h2:bbbbbbbbbbbb'])).map((x) => x.action), ['settings.update'])
+  assert.deepEqual((await fn(OWNER, true, LIST, [1, all[1].id, null, null])).map((x) => x.action), ['share.revoked'], 'before-id keyset')
+  assert.equal((await fn(OWNER, true, LIST, [100000, null, null, null])).length, 3)
+  // count
+  const cnt = await fn(OWNER, true, `SELECT * FROM aip_admin_audit_count($1)`, ['ephemeral.started'])
+  assert.deepEqual(cnt, [{ total: 2, last24h: 2, last7d: 2 }])
+  // rollup: every user's ledger, grouped by UTC day / user / kind / model
+  const roll = await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', $1, NULL)`, ['web_search'])
+  assert.deepEqual(roll.map((x) => [x.user_email, x.kind, x.calls, Number(x.cost_usd)]).sort(), [[A, 'web_search', 1, 0.5], [B, 'web_search', 1, 0.25]].sort())
+  const rollAll = await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', NULL, $1)`, [B])
+  assert.deepEqual(rollAll.map((x) => [x.kind, x.calls, x.unpriced]).sort(), [['chat', 1, 1], ['web_search', 1, 0]])
+  assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '500 days', now(), NULL, NULL)`), [], 'a window over 400 days is refused')
+
+  await as(db, SUPERUSER, async (c) => {
+    await c.query(`INSERT INTO usage_ledger (user_email, kind, model, cost_usd) VALUES ($1, 'web_search', 'owner-only', 1)`, [OWNER])
+    await c.query(`ALTER TABLE usage_ledger OWNER TO ${sp}`)
+  })
+  const appOwnedLedger = await asApp(db, sp, OWNER, async (c) => (await c.query(`SELECT user_email, calls FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', 'web_search', NULL)`)).rows, { admin: true })
+  assert.deepEqual(appOwnedLedger, [], 'an app-owned ledger must fail soft as an empty rollup')
+
+  // each function needs the flag; all but the boot one need an identity too
+  for (const [email, admin] of [[OWNER, false], ['', true], ['', false]]) {
+    assert.deepEqual(await fn(email, admin, LIST, [50, null, null, null]), [], `list audit (${email || 'no identity'}, admin ${admin})`)
+    assert.deepEqual(await fn(email, admin, `SELECT * FROM aip_admin_audit_count($1)`, ['ephemeral.started']), [{ total: 0, last24h: 0, last7d: 0 }])
+    assert.deepEqual(await fn(email, admin, `SELECT * FROM aip_admin_ledger_rollup(now() - interval '1 day', now() + interval '1 day', NULL, NULL)`), [])
+  }
+  const seen = (email, admin) => fn(email, admin, `SELECT aip_admin_bootstrap_seen($1::text[], $2) AS seen`, [['nobody'], null]).then((r) => r[0].seen)
+  assert.equal(await seen('', true), false, 'the boot function admits an empty identity')
+  assert.equal(await seen('', false), false)
+
+  // a function of this family runs as its owner, never as the app role
+  await as(db, sp, async (c) => {
+    const f = (await c.query(`SELECT p.proname, p.prosecdef, p.proconfig, p.provolatile, p.proargnames, p.proargmodes FROM pg_proc p WHERE p.pronamespace = 'ai_prism'::regnamespace AND p.proname LIKE 'aip\\_admin\\_%' ORDER BY 1`)).rows
+    const mine = f.filter((x) => ['aip_admin_list_audit', 'aip_admin_audit_count', 'aip_admin_bootstrap_seen', 'aip_admin_ledger_rollup'].includes(x.proname))
+    assert.equal(mine.length, 4)
+    for (const x of mine) {
+      assert.equal(x.prosecdef, true, `${x.proname}: SECURITY DEFINER`)
+      assert.equal(x.provolatile, 's', `${x.proname}: STABLE`)
+      assert.ok(x.proconfig.includes('search_path=ai_prism, pg_temp'), `${x.proname}: pinned search_path`)
+      assert.ok(x.proconfig.includes('statement_timeout=10s'), `${x.proname}: statement_timeout`)
+      // D6, metadata only: no result column of any aip_admin_* names content
+      const cols = (x.proargnames || []).filter((_, i) => ['t', 'o'].includes((x.proargmodes || [])[i]))
+      for (const col of cols) assert.ok(!/^(title|content|system_prompt|arguments|result|snapshot|token|data_sources)$/.test(col), `${x.proname} returns ${col}`)
+    }
+    for (const x of f) {
+      const cols = (x.proargnames || []).filter((_, i) => ['t', 'o'].includes((x.proargmodes || [])[i]))
+      for (const col of cols) assert.ok(!/^(title|content|system_prompt|arguments|result|snapshot|token|data_sources)$/.test(col), `${x.proname} returns ${col}`)
+    }
+  })
+
+  // the boot seed check dedupes with NO identity: two boots, one admins.add row
+  const { recordBootstrapAdminSeeds } = await import('./audit.ts')
+  const boot = () => asApp(db, sp, '', (c) => recordBootstrapAdminSeeds(c), { admin: true })
+  assert.equal(await boot(), 1)
+  assert.equal(await boot(), 0, 'the second boot finds the row and writes nothing')
+  const adds = await as(db, SUPERUSER, async (c) => (await c.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = 'admins.add'`)).rows[0].n)
+  assert.equal(adds, 1)
+
+  // owner-mode fail-soft (QA r1): when admin_audit is handed to the app role (the definers' owner can no longer read it), the list and
+  // the count return nothing / zero instead of an error, and the raw table stays closed to the flag
+  await as(db, SUPERUSER, (c) => c.query(`ALTER TABLE admin_audit OWNER TO ${sp}`))
+  assert.deepEqual(await fn(OWNER, true, LIST, [50, null, null, null]), [], 'an app-owned audit lists nothing')
+  assert.deepEqual(await fn(OWNER, true, `SELECT * FROM aip_admin_audit_count($1)`, ['admins.add']), [{ total: 0, last24h: 0, last7d: 0 }], 'an app-owned audit counts zero')
+  assert.equal((await raw(OWNER, true)).audit, 0, 'and the raw read is still closed to the flag')
 })

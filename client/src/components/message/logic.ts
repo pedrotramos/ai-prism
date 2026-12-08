@@ -148,10 +148,19 @@ export function showActionToolbar({
 // --- W1-2: the reasoning card (steps timeline) ---------------------------
 
 /** The family a tool call belongs to; drives its icon, the header chips and the reveal link. */
-export type StepKind = 'python' | 'genie' | 'genieOne' | 'vector' | 'mcp' | 'web' | 'image' | 'uc'
+export type StepKind = 'python' | 'genie' | 'genieOne' | 'vector' | 'mcp' | 'web' | 'image' | 'uc' | 'artifact' | 'tool'
 
+const ARTIFACT_TOOL = /^(create|update)_(deck|document|spreadsheet)$/
+
+/** deck, document or spreadsheet for the artifact create/update tools; null for anything else. */
+export function artifactType(name: string | null | undefined): 'deck' | 'document' | 'spreadsheet' | null {
+  const m = name ? ARTIFACT_TOOL.exec(name) : null
+  return m ? (m[2] as 'deck' | 'document' | 'spreadsheet') : null
+}
+
+/** Positive rules only: `uc` is just the `uc__*` tools (server/tools.ts); an unknown or missing name is a neutral `tool`. */
 export function stepKind(name: string | null | undefined): StepKind {
-  if (!name) return 'uc'
+  if (!name) return 'tool'
   if (name === 'execute_python') return 'python'
   if (name === 'ask_genie_one') return 'genieOne'
   if (name.startsWith('genie__')) return 'genie'
@@ -160,7 +169,9 @@ export function stepKind(name: string | null | undefined): StepKind {
   if (name.startsWith('mcp_') || name.startsWith('mcpext__')) return 'mcp'
   if (name === 'web_search' || name === 'web_fetch') return 'web'
   if (name === 'generate_image') return 'image'
-  return 'uc'
+  if (name.startsWith('uc__')) return 'uc'
+  if (artifactType(name)) return 'artifact'
+  return 'tool'
 }
 
 const SQL_FENCE = /```sql[^\S\n]*\n([\s\S]*?)\n?```/i
@@ -262,6 +273,8 @@ export function toolKindCounts(calls: Array<{ name?: string }>): Array<{ kind: S
   const counts = new Map<StepKind, number>()
   for (const c of calls) {
     const k = stepKind(c.name)
+    // chips name the data families consulted; the step row already names an artifact or neutral tool
+    if (k === 'artifact' || k === 'tool') continue
     if (!counts.has(k)) order.push(k)
     counts.set(k, (counts.get(k) ?? 0) + 1)
   }

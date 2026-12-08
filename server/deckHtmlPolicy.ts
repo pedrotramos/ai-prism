@@ -204,7 +204,9 @@ export const SLIDE_MATERIALIZE_POLICY =
   'desenhar vira uma tabela). Tipos e "data": "bar" "line" "area" "combo" "waterfall" "funnel" "pie" "donut" "heatmap" "slope" "dumbbell": ' +
   '{"series":[{"name","data":[{"label","value"}]}]} (pie/donut/waterfall/funnel: 1 série; combo: a marca de cada série em format.series); ' +
   '"scatter" "bubble": {"points":[{"x","y","size"?,"label"?,"group"?}]}; "histogram" "box": {"distributions":[{"name","values":[números]}]}; ' +
-  '"treemap": {"items":[{"label","value","parent"?}]}; "sankey": {"nodes":[{"id"}],"links":[{"from","to","value"}]}; "kpi": {"kpi":{"value","label",' +
+  '"treemap": {"items":[{"label","value","parent"?}]}; "sankey": {"nodes":[{"id"}],"links":[{"from","to","value"}]}; "choropleth": {"geo":[["SP",120],["RJ",80]]} ' +
+  '(região, valor: UF como "SP", país por nome ou ISO; precisa de ≥ 80% das regiões reconhecidas, senão vira tabela) e "pointmap": {"geo":[[lat,lng,valor,"rótulo"?]]} ' +
+  '(mapas usam o MESMO espaço reservado, nunca desenhe caminhos nem escreva geometria); "kpi": {"kpi":{"value","label",' +
   '"previous"?,"target"?}}; "bullet": {"bullets":[{"label","value","target"?}]}. "format" é opcional: title (a conclusão do slide), subtitle, ' +
   'orientation, stack, axes.{x,y,y2}, labels, legend, sort, highlight, annotations, numbers. Comece simples; destaque só o que o texto do slide discute. ' +
   'O exemplo de gráfico do design system orienta só a COMPOSIÇÃO ao redor da figura (título, legenda, posição, respiro), não as marcas.\n' +

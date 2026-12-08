@@ -570,7 +570,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
     <div data-msg-role="assistant" className="animate-fade-in">
       <div className="flex items-center gap-2 mb-3 text-label">
         <div className="ai-mark" aria-hidden>
-          <Logo size={16} />
+          <Logo size={16} variant="mark" />
         </div>
         <span className="font-semibold text-fg">{t('message.aiName')}</span>
         {withLine && <span className="text-muted min-w-0 truncate">{withLine}</span>}
