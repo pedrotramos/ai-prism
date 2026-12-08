@@ -17,6 +17,9 @@ import SlashMenu, { SlashHelp, slashItemId } from './composer/SlashMenu.tsx'
 import PlusMenu from './composer/PlusMenu.tsx'
 import AttachmentChips from './composer/AttachmentChips.tsx'
 import ToolChips from './composer/ToolChips.tsx'
+import { AgentChips, AgentMentionMenu, agentOptionId } from './composer/AgentMention.tsx'
+import { applyMention, filterAgents, mentionQuery } from '../lib/agentMention.ts'
+import type { CatalogAgent } from '../lib/agentCatalog.ts'
 
 // The message composer: text box, "/" command menu, "+" menu (files, images,
 // audio/video, commands), attachment and pinned-skill chips, dictation, voice
@@ -41,6 +44,9 @@ import ToolChips from './composer/ToolChips.tsx'
 // parses it) and /ajuda (answered here). `models` feeds the second step of
 // /modelo; `skills` lets "/<skill>" pin an authored skill for the next message,
 // sent as `opts.skills` (skill ids) to onSend(text, files, opts).
+//
+// "@" lists the agents the caller can run (`agents`, from /api/agent-catalog) and picking one adds a chip; the chips' keys are sent as `opts.agents`
+// (the turn's `mentionedAgents`). The chip is state, not text in the message.
 
 const DICTATION_LANG: Record<string, string> = { pt: 'pt-BR', en: 'en-US', es: 'es-ES' }
 
@@ -77,7 +83,7 @@ type MenuItems = NonNullable<ReturnType<typeof slashMenuItems<ComposerSkill, Com
 interface ComposerProps {
   value: string
   onChange: (value: string) => void
-  onSend: (text: string, files: File[], opts?: { skills: (string | number)[] }) => void
+  onSend: (text: string, files: File[], opts?: { skills?: (string | number)[]; agents?: string[] }) => void
   onStop: () => void
   streaming: boolean
   files: File[]
@@ -89,6 +95,8 @@ interface ComposerProps {
   commands?: Iterable<string>
   models?: ComposerModel[]
   skills?: ComposerSkill[]
+  /** the agents the caller can run: the `@` list; none (or absent) turns the mention off */
+  agents?: CatalogAgent[]
   onStartTemporary?: () => void
   /** Selected sources, shown as removable chips above the message box. */
   sourceChips?: ReactNode
@@ -117,6 +125,7 @@ export default function Composer({
   commands,
   models,
   skills,
+  agents,
   onStartTemporary,
   sourceChips,
   toolsButton,
@@ -139,6 +148,11 @@ export default function Composer({
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const [pinned, setPinned] = useState<ComposerSkill[]>([])
+  // agents mentioned with `@` for the next message, and the "@" menu state
+  const [mentioned, setMentioned] = useState<CatalogAgent[]>([])
+  const [caret, setCaret] = useState(0)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
 
   const media = mediaExt || []
   const available = useMemo(() => availableCommandIds({ hasHandler: !!onCommand, commands }), [onCommand, commands])
@@ -148,10 +162,20 @@ export default function Composer({
   )
   const items = dismissedFor === value ? null : allItems
   const menuOpen = !!items
+  // the "@" suggestions: only while the "/" menu is closed and there is a mention under the caret
+  const mentionAt = !menuOpen && agents?.length ? mentionQuery(value, caret) : null
+  const suggestions = useMemo(
+    () => (mentionAt ? filterAgents((agents || []).filter((a) => !mentioned.some((m) => m.key === a.key)), mentionAt.query) : []),
+    [mentionAt?.start, mentionAt?.query, agents, mentioned] // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const mentionOpen = !!mentionAt && suggestions.length > 0 && mentionDismissed !== value
+  const mentionActive = mentionOpen ? Math.min(mentionIndex, suggestions.length - 1) : -1
+  const popupOpen = menuOpen || mentionOpen
   const activeIndex = menuOpen ? Math.min(menuIndex, items.length - 1) : -1
 
   // a new filter result starts at the top
   useEffect(() => setMenuIndex(0), [allItems])
+  useEffect(() => setMentionIndex(0), [mentionAt?.query])
 
   // auto-grow the textarea with its content (up to max-h-48) — a fixed
   // one-line box feels cramped, especially in the narrow focus-mode column
@@ -281,6 +305,20 @@ export default function Composer({
     focusBox()
   }
 
+  const pickMention = (agent: CatalogAgent) => {
+    if (!mentionAt) return
+    const next = applyMention(value, mentionAt)
+    setMentioned((prev) => (prev.some((m) => m.key === agent.key) ? prev : [...prev, agent]))
+    onChange(next.text)
+    setCaret(next.caret)
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (!ta) return
+      ta.focus()
+      ta.setSelectionRange(next.caret, next.caret)
+    })
+  }
+
   const doSend = () => {
     if (streaming) return
     const command = parseSlashCommand(value)
@@ -301,13 +339,32 @@ export default function Composer({
       }
     }
     if (!text.trim() && files.length === 0) return
-    onSend(text, files, pins.length ? { skills: pins.map((s) => s.id) } : undefined)
+    const opts = { ...(pins.length ? { skills: pins.map((s) => s.id) } : {}), ...(mentioned.length ? { agents: mentioned.map((a) => a.key) } : {}) }
+    onSend(text, files, Object.keys(opts).length ? opts : undefined)
     setPinned([])
+    setMentioned([])
     setHelpOpen(false)
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return // IME candidate selection, not a send
+    if (mentionOpen) {
+      if (['ArrowDown', 'ArrowUp'].includes(e.key) || (e.key === 'Home' && e.ctrlKey) || (e.key === 'End' && e.ctrlKey)) {
+        e.preventDefault()
+        setMentionIndex(nextIndex(mentionActive, suggestions.length, e.key))
+        return
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault()
+        pickMention(suggestions[mentionActive]!)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setMentionDismissed(value)
+        return
+      }
+    }
     if (menuOpen) {
       if (['ArrowDown', 'ArrowUp'].includes(e.key) || (e.key === 'Home' && e.ctrlKey) || (e.key === 'End' && e.ctrlKey)) {
         e.preventDefault()
@@ -409,8 +466,9 @@ export default function Composer({
         }`}
       >
         {menuOpen && <SlashMenu id={listId} items={items} activeIndex={activeIndex} onPick={pick} onHover={setMenuIndex} />}
+        {mentionOpen && <AgentMentionMenu id={listId} items={suggestions} activeIndex={mentionActive} onPick={pickMention} onHover={setMentionIndex} />}
         <div role="status" aria-live="polite" className="sr-only">
-          {menuOpen ? t(items.length === 1 ? 'composer.slash.countOne' : 'composer.slash.count', { n: items.length }) : ''}
+          {menuOpen ? t(items.length === 1 ? 'composer.slash.countOne' : 'composer.slash.count', { n: items.length }) : mentionOpen ? t(suggestions.length === 1 ? 'composer.agents.countOne' : 'composer.agents.count', { n: suggestions.length }) : ''}
         </div>
         {!menuOpen && helpOpen && (
           <SlashHelp
@@ -432,6 +490,7 @@ export default function Composer({
         )}
 
         {sourceChips}
+        <AgentChips agents={mentioned} onRemove={(key: string) => setMentioned((prev) => prev.filter((a) => a.key !== key))} />
         <ToolChips skills={pinned} onRemove={(id: string | number) => setPinned((prev) => prev.filter((s) => s.id !== id))} />
         <AttachmentChips files={files} mediaExt={media} onRemove={(i: number) => setFiles((prev) => prev.filter((_, j) => j !== i))} />
 
@@ -442,23 +501,26 @@ export default function Composer({
           role="combobox"
           aria-label={t('composer.inputLabel')}
           aria-haspopup="listbox"
-          aria-expanded={menuOpen}
-          aria-owns={menuOpen ? listId : undefined}
-          aria-controls={menuOpen ? listId : undefined}
+          aria-expanded={popupOpen}
+          aria-owns={popupOpen ? listId : undefined}
+          aria-controls={popupOpen ? listId : undefined}
           className="px-3 pt-2 pb-1"
         >
           <textarea
             ref={taRef}
             rows={1}
             aria-label={t('composer.inputLabel')}
-            aria-controls={menuOpen ? listId : undefined}
-            aria-activedescendant={menuOpen ? slashItemId(listId, activeIndex) : undefined}
+            aria-controls={popupOpen ? listId : undefined}
+            aria-activedescendant={menuOpen ? slashItemId(listId, activeIndex) : mentionOpen ? agentOptionId(listId, mentionActive) : undefined}
             aria-autocomplete="list"
             value={value}
             onChange={(e) => {
               setDismissedFor(null)
+              setMentionDismissed(null)
+              setCaret(e.target.selectionStart ?? e.target.value.length)
               onChange(e.target.value)
             }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={listening ? t('composer.listening') : t('composer.placeholder')}

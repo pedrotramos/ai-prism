@@ -101,6 +101,7 @@ const catalog: Record<keyof typeof en, string> = {
   'tools.noToolCalling': 'Este modelo no admite tool calling.',
   'tools.addHeading': 'Añadir tools',
   'tools.catGenieSpaces': 'Genie Agents',
+  'tools.catAgents': 'Agentes',
   'tools.catUcFunctions': 'Unity Catalog Functions',
   'tools.catVectorSearch': 'Vector Search Indexes',
   'tools.catExternalMcp': 'MCPs externos',

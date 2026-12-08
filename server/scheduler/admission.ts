@@ -8,6 +8,7 @@
 // `mcp-external:<service>` (the picker's { kind: 'mcp-external', connectionName }). parseTurnToolRefs is its inverse,
 // used by runTurnHeadless, so a ref cannot be admitted without being understood by the turn.
 import type { AgentDefinition, AgentToolRef } from '../agents/definition.ts'
+import { isAgentKey } from '../agents/sources.ts'
 
 export type AdmissionCode = 'tool_not_allowed' | 'mcp_not_in_catalog' | 'mcp_class_refused' | 'web_search_off' | 'model_not_allowed'
 
@@ -32,6 +33,9 @@ export const FIXED_TOOL_REFS = {
 
 const MCP_PREFIX = 'mcp:'
 export const TURN_MCP_PREFIX = 'mcp-external:'
+// an explicit grant of one catalog agent (T5): `agent:<key>`. No agent definition lists one today (admitAgentTools never emits it); the turn understands it
+// so that the headless run offers an agent tool exactly as the three interactive routes do.
+export const TURN_AGENT_PREFIX = 'agent:'
 
 const isFixed = (t: string): t is keyof typeof FIXED_TOOL_REFS => Object.hasOwn(FIXED_TOOL_REFS, t)
 // FAIL CLOSED: a policy that is not an object (an unreadable one) switches every group off; only a policy that was
@@ -66,7 +70,7 @@ export function admitAgentTools(def: Pick<AgentDefinition, 'tools'>, ctx: Admiss
 
 export interface ParsedTurnRefs {
   /** the refs buildToolDefs takes (the ToolsPicker's objects) */
-  refs: { kind: string; connectionName?: string }[]
+  refs: { kind: string; connectionName?: string; key?: string }[]
   /** the capabilities the turn's tools hang on; everything not granted is off, whatever the prompt says */
   caps: { deck: boolean; spreadsheet: boolean; document: boolean; image: boolean }
   webSearch: boolean
@@ -82,6 +86,7 @@ export function parseTurnToolRefs(turnRefs: readonly string[]): ParsedTurnRefs {
     else if (r === 'artifact:deck') out.caps.deck = true
     else if (r === 'artifact:spreadsheet') out.caps.spreadsheet = true
     else if (r === 'artifact:document') out.caps.document = true
+    else if (r.startsWith(TURN_AGENT_PREFIX) && isAgentKey(r.slice(TURN_AGENT_PREFIX.length))) out.refs.push({ kind: 'agent', key: r.slice(TURN_AGENT_PREFIX.length) })
     else if (r.startsWith(TURN_MCP_PREFIX) && r.length > TURN_MCP_PREFIX.length) out.refs.push({ kind: 'mcp-external', connectionName: r.slice(TURN_MCP_PREFIX.length) })
     else throw Object.assign(new Error(`tool_not_admitted: ${r}`), { code: 'tool_not_admitted' })
   }

@@ -129,11 +129,11 @@ function langOf(req: Request): Lang {
 }
 
 // ---- defaults, built on first use so that importing this module costs nothing -------------------------------------------------
-async function defaultModelDeps(model: string): Promise<Pick<RunDeps, 'llm' | 'agent'>> {
+export async function defaultModelDeps(model: string): Promise<Pick<RunDeps, 'llm' | 'agent'>> {
   const { makeModelDeps } = await import('../agentFlow/agentNode.ts')
   return makeModelDeps(model)
 }
-async function defaultModelId(): Promise<string> {
+export async function defaultModelId(): Promise<string> {
   const { resolveModelId } = await import('../models.ts')
   return resolveModelId(undefined)
 }
@@ -143,7 +143,7 @@ async function defaultTagUsage<T>(tag: { kind: 'studio_agent'; agentId: number; 
   setUsageKind(tag.kind) // the request's ledger rows are 'studio_agent', not 'chat'
   return withUsageTags({ ai_prism_run_kind: tag.kind, ai_prism_agent_id: String(tag.agentId), ai_prism_agent_run_id: String(tag.runId) }, fn)
 }
-async function defaultPrice(model: string, usage: { prompt_tokens: number; completion_tokens: number }): Promise<number | null> {
+export async function defaultPrice(model: string, usage: { prompt_tokens: number; completion_tokens: number }): Promise<number | null> {
   const { priceUsage } = await import('../usage.ts')
   return priceUsage(model, usage)?.costUsd ?? null
 }

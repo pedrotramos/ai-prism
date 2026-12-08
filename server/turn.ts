@@ -36,6 +36,7 @@ import { modelById, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, 
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
 import { parseTurnToolRefs } from './scheduler/admission.ts'
+import { mentionedKeys, selectAgentRefs, toolChoiceFor } from './agents/sources.ts'
 import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
 import { extractText } from './files.ts'
 import { ARCHIVE_LIMITS } from './archive/limits.ts'
@@ -470,7 +471,7 @@ function msgLang(responseLang: Loose, uiLang: Loose) {
 // supports tools and provisioning succeeded) plus whichever Genie/UC refs the
 // session has enabled. Shared by /api/chat and the regenerate endpoint so
 // both attach tools identically.
-async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose, { includeImage = false, suppressDataTools = false, artifacts = null, toolPolicy: policy = null, webSearch = null, headless = false }: Loose = {}) {
+async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose, { includeImage = false, suppressDataTools = false, artifacts = null, toolPolicy: policy = null, webSearch = null, headless = false, agentLang = 'pt' }: Loose = {}) {
   const modelInfo = modelById(model)!
   if (!modelInfo.tools) return { toolDefs: null, toolResolvers: null }
   // an unattended run offers only what its agent lists: the built-in Python tool is not an agent tool
@@ -504,6 +505,8 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
     artifacts,
     // the turn's one web search decision (prepareTurn), also behind the blocks directive
     webSearch,
+    // the language of an agent call's own texts (errors, the declined approval)
+    agentLang,
   })
   if (!built.tools.length) return { toolDefs: null, toolResolvers: null, toolGuide: '' }
   return { toolDefs: built.tools, toolResolvers: built.resolvers, toolGuide: built.guide || '' }
@@ -861,6 +864,8 @@ function readTurnOptions(body: Loose = {}) {
     responseLang: body.responseLang,
     uiLang: body.uiLang,
     enabledToolRefs: Array.isArray(body.enabledTools) ? body.enabledTools : [],
+    // agents (T5): the `@` mentions of the turn; read here, so chat, continue and regenerate share one rule (junk is dropped, never a 400)
+    mentionedAgents: mentionedKeys(body.mentionedAgents),
     skills: body.skills,
     imageModel: cleanImageModelParam(body.imageModel),
   }
@@ -1367,7 +1372,10 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // process; additional tools are whichever UC Functions the user attached
   // to this session. Skip entirely for models flagged tools:false or if
   // provisioning failed (e.g. no SQL_WAREHOUSE_ID / no CREATE FUNCTION grant).
-  const { toolDefs, toolResolvers, toolGuide } = await resolveToolDefs(req, model, opts.enabledToolRefs, {
+  const lang = msgLang(opts.responseLang, opts.uiLang)
+  // agents (T5): mentioned agents first, then the toggled ones, at most 8; an `@` works even with nothing toggled
+  const { toolDefs, toolResolvers, toolGuide } = await resolveToolDefs(req, model, selectAgentRefs(opts.enabledToolRefs, opts.mentionedAgents), {
+    agentLang: lang,
     includeImage: caps.image && !!imageModel,
     suppressDataTools: caps.suppressDataTools,
     artifacts: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document, known: knownArtifacts(history) },
@@ -1380,6 +1388,11 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // whether/how to call a tool
   // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
+  // one `@mention`: the catalog flag `toolChoice` forces that function on round 1; a model without it gets a directive (design-agents §6.2)
+  const offeredAgents = [...(toolResolvers?.entries() ?? [])].filter(([, r]: Loose) => r?.kind === 'agent').map(([toolName, r]: Loose) => ({ key: r.key, toolName, name: r.label || toolName }))
+  const agentChoice = toolChoiceFor(modelById(model), opts.mentionedAgents, offeredAgents, lang)
+  // evidence: none
+  if (agentChoice.directive) apiMessages.push({ role: 'system', content: agentChoice.directive })
   // citations (C2): the policy exists only on a turn that can have a source (a source-producing tool or an attachment), at
   // a stable position right after the tool policy so the cached prefix does not move; '' on a plain chat turn
   const sourceRegistry = citationsOn() ? createSourceRegistry(attachmentsOf(history)) : null
@@ -1409,12 +1422,13 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     apiMessages,
     toolDefs,
     toolResolvers,
+    toolChoice: agentChoice.toolChoice ?? null,
     sessionId,
     chartState,
     imageModel,
     imageFallback: imageChoice.fallback,
     baseImages: imageAttachments,
-    lang: msgLang(opts.responseLang, opts.uiLang),
+    lang,
     signal,
     sourceRegistry,
     // for finishTurn
@@ -1721,6 +1735,7 @@ function headlessToolId(resolver: Loose): string | null {
   if (!resolver) return null // a name the model made up has no resolver
   if (resolver.kind === 'mcp-external' && resolver.ref?.connectionName) return `mcp:${resolver.ref.connectionName}`
   if (resolver.kind === 'mcp-external-error' && resolver.connectionName) return `mcp:${resolver.connectionName}`
+  if (resolver.kind === 'agent' && typeof resolver.key === 'string') return `agent:${resolver.key}` // the catalog key the server resolved, never the model's text
   return typeof resolver.toolName === 'string' ? resolver.toolName : null // set by buildToolDefs from the server's own tool names
 }
 

@@ -53,6 +53,7 @@ import registerAdminObservabilityRoutes from './routes/adminObservability.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
 import registerBrandingRoutes from './routes/branding.ts'
 import registerStudioAgentRoutes from './routes/studioAgents.ts'
+import registerAgentCatalogRoutes from './routes/agentCatalog.ts'
 import registerAdminAgentShareRoutes from './routes/adminAgentShares.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
@@ -127,6 +128,7 @@ const routes = [
   registerOauthConnectionRoutes,
   registerBrandingRoutes,
   registerStudioAgentRoutes,
+  registerAgentCatalogRoutes,
   registerAdminAgentShareRoutes,
   registerNotificationRoutes,
 ]

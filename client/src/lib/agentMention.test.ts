@@ -7,7 +7,7 @@ import { applyMention, filterAgents, mentionQuery } from './agentMention.ts'
 test('mentionQuery: an @ at the start or after whitespace, up to the caret; never inside a word or an e-mail', () => {
   assert.deepEqual(mentionQuery('@rel', 4), { start: 0, query: 'rel' })
   assert.deepEqual(mentionQuery('oi @', 4), { start: 3, query: '' })
-  assert.deepEqual(mentionQuery('oi\n@ana x', 6), { start: 3, query: 'ana' })
+  assert.deepEqual(mentionQuery('oi\n@ana x', 7), { start: 3, query: 'ana' })
   assert.equal(mentionQuery('a@b.com', 7), null)
   assert.equal(mentionQuery('oi @rel texto', 13), null, 'a space after the query closes it')
   assert.equal(mentionQuery('sem arroba', 5), null)

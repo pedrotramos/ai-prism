@@ -174,3 +174,9 @@ test('tool_progress and tool_result carry meta.source / meta.key (and the steps)
   assert.deepEqual([progress.meta, progress.steps], [{ source: 'studio', key: 'studio:1' }, [{ step: 'n1', status: 'start' }]])
   assert.deepEqual((events.find((e) => e.type === 'tool_result')!.meta as { key: string }).key, 'studio:1')
 })
+
+test('the chip of an agent call reads @name · what was asked', async () => {
+  const { toolCallLabel } = await import('../toolLabels.ts')
+  assert.equal(toolCallLabel({ kind: 'agent', label: 'Relatório' }, { message: 'resuma a semana' }, 'agent_s_1', 'pt'), '@Relatório · resuma a semana')
+  assert.equal(toolCallLabel({ kind: 'agent' }, {}, 'agent_s_1', 'en'), '@agent')
+})

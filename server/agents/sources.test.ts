@@ -2,7 +2,7 @@
 //   node --test server/agents/sources.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentSourceAllowed, agentToolResultText, createAgentRegistry, isAgentKey, MAX_AGENT_TOOLS, mentionDirective, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
+import { agentSourceAllowed, agentToolResultText, createAgentRegistry, isAgentKey, MAX_AGENT_TOOLS, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
 import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
 
