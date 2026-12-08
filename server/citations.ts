@@ -8,7 +8,7 @@
 
 import { badMarkText, codeRanges, scanBadUncMarks, scanMarks, type MarkToken } from '../shared/citations.ts'
 import { sanitizeLabel } from './toolMetadata.ts'
-import { blankSqlNoise, quotePart, readSqlName } from './sqlIdent.ts'
+import { blankSqlNoise, maskQuoted, quotePart, readSqlName } from './sqlIdent.ts'
 
 export type SourceKind =
   | 'uc-table' | 'uc-view' | 'uc-metric-view' // a UC asset typed by tables/get.table_type
@@ -343,10 +343,13 @@ function enclosingFunction(sql: string, at: number): string {
 /** Up to 5 table references a Genie statement reads, each as its list of parts (backticks removed, `` unescaped); CTE names and noise are excluded. */
 export function genieSqlTableRefs(sql: string): string[][] {
   if (typeof sql !== 'string' || !sql.trim()) return []
-  const s = blankSqlNoise(sql.slice(0, 20000))
+  // `noise` (comments and strings blanked, identifiers whole) is where names are read; `s` has the identifier contents masked too, so
+  // the keyword search, the alias and comma scans run over structure only. Same length: one index serves both.
+  const noise = blankSqlNoise(sql.slice(0, 20000))
+  const s = maskQuoted(noise)
   const ctes = new Set<string>()
   const cteRe = new RegExp(`(?:\\bwith\\b|,)\\s*(?:recursive\\s+)?${CTE_NAME}\\s*(?:\\([^)]*\\)\\s*)?as\\s*\\(`, 'gi')
-  for (let m = cteRe.exec(s); m; m = cteRe.exec(s)) ctes.add(m[1]!.replace(/^`|`$/g, '').replace(/``/g, '`').toLowerCase())
+  for (let m = cteRe.exec(noise); m; m = cteRe.exec(noise)) ctes.add(m[1]!.replace(/^`|`$/g, '').replace(/``/g, '`').toLowerCase())
 
   const found: string[][] = []
   const seen = new Set<string>()
@@ -367,7 +370,7 @@ export function genieSqlTableRefs(sql: string): string[][] {
     }
     let pos = m.index + m[0].length
     for (;;) {
-      const n = readSqlName(s, pos)
+      const n = readSqlName(noise, pos)
       if (!n) break
       pos = n.end
       // a dangling dot or a part that is no identifier makes the name unusable; so does a fourth part (not catalog.schema.table)

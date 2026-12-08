@@ -15,40 +15,63 @@ export interface SqlName {
 const WORD = /[\w$]/
 const SPACE = /\s/
 
-// comments and string literals replaced by a space / empty literal; backticked identifiers kept whole (with `` escapes)
+/**
+ * Comments and string literals blanked, LENGTH-PRESERVING (every character becomes a space, newlines stay), so an index in the
+ * result is an index in the input. Backtick identifiers are kept whole (with `` escapes). An unterminated comment, string or
+ * backtick blanks to the end of input: nothing after it is SQL we can trust.
+ */
 export function blankSqlNoise(sql: string): string {
+  const blank = (from: number, to: number) => sql.slice(from, to).replace(/[^\n]/g, ' ')
   let out = ''
   for (let i = 0; i < sql.length; ) {
     const c = sql[i]!
     const two = sql.slice(i, i + 2)
+    let stop = i + 1
     if (two === '--') {
       const e = sql.indexOf('\n', i)
-      i = e === -1 ? sql.length : e
-      out += ' '
+      stop = e === -1 ? sql.length : e
+      out += blank(i, stop)
     } else if (two === '/*') {
       const e = sql.indexOf('*/', i + 2)
-      i = e === -1 ? sql.length : e + 2
-      out += ' '
+      stop = e === -1 ? sql.length : e + 2
+      out += blank(i, stop)
     } else if (c === "'" || c === '"') {
       let j = i + 1
+      let closed = false
       while (j < sql.length) {
         if (sql[j] === '\\') j += 2
         else if (sql[j] === c) {
           if (sql[j + 1] === c) j += 2
-          else break
+          else {
+            closed = true
+            break
+          }
         } else j++
       }
-      i = j + 1
-      out += "''"
+      stop = closed ? j + 1 : sql.length
+      out += blank(i, stop)
     } else if (c === '`') {
       const q = readQuoted(sql, i)
-      const stop = q ? q.end : sql.length
-      out += sql.slice(i, stop)
-      i = stop
+      stop = q ? q.end : sql.length
+      out += q ? sql.slice(i, stop) : blank(i, stop)
     } else {
       out += c
-      i++
     }
+    i = stop
+  }
+  return out
+}
+
+/** The same text with the CONTENT of every backtick identifier replaced by underscores (same length): what is left is SQL structure, so a keyword search over it can never match inside an identifier. */
+export function maskQuoted(noise: string): string {
+  let out = ''
+  for (let i = 0; i < noise.length; ) {
+    if (noise[i] === '`') {
+      const q = readQuoted(noise, i)
+      const stop = q ? q.end : noise.length
+      out += '`' + '_'.repeat(Math.max(0, stop - i - 2)) + '`'
+      i = stop
+    } else out += noise[i++]
   }
   return out
 }
