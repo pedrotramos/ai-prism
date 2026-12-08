@@ -340,15 +340,35 @@ export async function getFile(userEmail: Ident, userToken: Ident, projectId: Id,
   })
 }
 
-/** files: [{ name, mime, sizeBytes, contentText, contextTokens }] — all or nothing. */
-export async function addFiles(userEmail: Ident, userToken: Ident, projectId: Id, files: { name: string; mime?: string | null; sizeBytes: number; contentText: string; contextTokens?: number | null }[]) {
+type NewFile = { name: string; mime?: string | null; sizeBytes: number; contentText: string; contextTokens?: number | null }
+
+/** Free file slots of a project (manage+; the same owner/role scoping as every write here). Advisory: addFiles re-counts under the project lock. */
+export async function fileSlots(userEmail: Ident, userToken: Ident, projectId: Id) {
+  return withRole(userEmail, userToken, projectId, 'manageFiles', async (c) => {
+    const have = (await c.query(`SELECT count(*)::int AS n FROM project_files WHERE project_id = $1`, [projectId])).rows[0].n
+    return { slots: Math.max(0, MAX_FILES_PER_PROJECT - have) }
+  })
+}
+
+/**
+ * files: [{ name, mime, sizeBytes, contentText, contextTokens }] — all or nothing (409 too_many_files past the cap).
+ * `partial` (archives): keep what fits in the remaining slots and return the rest as `overflow` (names only); 409 only when the
+ * project is already full.
+ */
+export async function addFiles(userEmail: Ident, userToken: Ident, projectId: Id, files: NewFile[], opts: { partial?: boolean } = {}) {
   const me = String(userEmail || '').trim().toLowerCase()
   return withRole(userEmail, userToken, projectId, 'manageFiles', async (c) => {
     await c.query(`SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, [projectId])
     const have = (await c.query(`SELECT count(*)::int AS n FROM project_files WHERE project_id = $1`, [projectId])).rows[0].n
-    if (have + files.length > MAX_FILES_PER_PROJECT) return refuse(409, 'too_many_files')
+    let keep = files
+    let overflow: string[] = []
+    if (have + files.length > MAX_FILES_PER_PROJECT) {
+      if (!opts.partial || have >= MAX_FILES_PER_PROJECT) return refuse(409, 'too_many_files')
+      keep = files.slice(0, MAX_FILES_PER_PROJECT - have)
+      overflow = files.slice(keep.length).map((f) => f.name)
+    }
     const out: ReturnType<typeof shapeFile>[] = []
-    for (const f of files) {
+    for (const f of keep) {
       const r = await c.query(
         `INSERT INTO project_files (project_id, name, mime, size_bytes, content_text, uploaded_by, context_tokens) VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id, name, mime, size_bytes, uploaded_by, created_at, context_tokens`,
@@ -356,7 +376,7 @@ export async function addFiles(userEmail: Ident, userToken: Ident, projectId: Id
       )
       out.push(shapeFile(r.rows[0]))
     }
-    return { files: out }
+    return { files: out, overflow }
   })
 }
 

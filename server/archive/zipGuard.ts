@@ -13,7 +13,7 @@ import * as yauzl from 'yauzl'
 import zlib from 'node:zlib'
 import { ARCHIVE_LIMITS, MiB, OOXML_LIMITS } from './limits.ts'
 import type { ArchiveLimits, OoxmlLimits } from './limits.ts'
-import { DOCUMENT_EXTENSIONS, classifyPath, looksBinary, magicMatches, normalizePath, extOf } from './memberPolicy.ts'
+import { DOCUMENT_EXTENSIONS, classifyPath, looksBinary, magicMatches, normalizePath, extOf, UNSAFE_NAME_CHARS } from './memberPolicy.ts'
 
 export type ArchiveRefusal =
   | 'zip_invalid'
@@ -203,7 +203,7 @@ function scanEntries(buf: Buffer, lim: ScanLimits, visit: Visit, signal?: AbortS
       const next = () => { if (!finished) zf.readEntry() }
 
       const handle = async (entry: yauzl.Entry): Promise<void> => {
-        if (/[\u0000-\u001f\u007f]/.test(entry.fileName)) throw new ArchiveError('zip_unsafe_path', 'control character in an entry name')
+        if (UNSAFE_NAME_CHARS.test(entry.fileName)) throw new ArchiveError('zip_unsafe_path', 'control or direction character in an entry name')
         if (entry.isEncrypted()) throw new ArchiveError('zip_encrypted')
         if (!lim.methods.includes(entry.compressionMethod)) throw new ArchiveError('zip_unsupported', `method ${entry.compressionMethod}`)
         const isDir = entry.fileName.endsWith('/')

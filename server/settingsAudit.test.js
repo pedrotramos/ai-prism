@@ -446,6 +446,8 @@ test('AC-S2: 0007 creates app_settings + admin_audit under FORCE RLS; the body i
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0027_shares.up.sql'), 'utf8'))
     // and 0044 its aipa_agent_audit_insert (the owner's agent.share.request / withdraw rows)
     await c.query(fs.readFileSync(path.join(MIGRATIONS, '0044_agent_sharing.up.sql'), 'utf8'))
+    // and 0046 its aipo_definer_read (0007 up recreates the admin-flag read aip_admin_read, which 0046 drops again)
+    await c.query(fs.readFileSync(path.join(MIGRATIONS, '0046_admin_read_hardening.up.sql'), 'utf8'))
     await c.query('COMMIT')
     assert.deepEqual(await state(), before, 'running the up body twice changes nothing')
 
@@ -1091,7 +1093,30 @@ test('GET/PUT /api/admin/settings: admin only, validated, audited; GET /api/admi
   assert.equal(p3.body.nextCursor, null)
   assert.deepEqual(items.map((r) => r.action), ['tool_policy.set', 'tool_policy.set', 'tool_policy.set', 'tool_policy.set', 'settings.update'])
   assert.equal((await call('GET', '/api/admin/audit?cursor=garbage', OWNER)).status, 400)
-  assert.ok(!JSON.stringify(items).includes('@'))
+  // admins see who acted, but only for a CURRENT admin (here the owner); every hash and every other field stays e-mail free
+  assert.ok(items.every((r) => r.actorLabel === OWNER))
+  assert.ok(!JSON.stringify(items.map(({ actorLabel, ...r }) => r)).includes('@'))
+})
+
+test('GET /api/admin/audit?action&actor filters by a literal action prefix and an exact actor hash; actorLabel only for current admins; bad filters are 400', { skip: SKIP }, async () => {
+  await clearAudit()
+  const gone = `w25-gone-${stamp}@test.invalid`
+  await q(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ($1, 'share.revoked', 's:1'), ($1, 'share.created', 's:2'), ($2, 'settings.update', 'app_settings'), ($3, 'share.revoked', 's:3')`, [audit.actorHash(OWNER), 'h2:ffffffffffff', audit.actorHash(gone)])
+  const list = async (qs) => (await call('GET', `/api/admin/audit${qs}`, OWNER)).body
+  assert.deepEqual((await list('?action=share.')).items.map((r) => r.target), ['s:3', 's:2', 's:1'])
+  assert.deepEqual((await list('?action=share.revoked')).items.map((r) => r.target), ['s:3', 's:1'])
+  assert.deepEqual((await list('?action=share_')).items, [], 'the prefix is literal: "_" is not a wildcard')
+  assert.deepEqual((await list(`?actor=${encodeURIComponent('h2:ffffffffffff')}`)).items.map((r) => r.target), ['app_settings'])
+  assert.deepEqual((await list(`?action=share.&actor=${encodeURIComponent(audit.actorHash(OWNER))}`)).items.map((r) => r.target), ['s:2', 's:1'])
+  const all = (await list('')).items
+  const label = (t) => all.find((r) => r.target === t).actorLabel
+  assert.equal(label('s:1'), OWNER, 'the owner is a current admin')
+  assert.equal(label('app_settings'), undefined, 'an unknown hash stays a hash')
+  assert.equal(label('s:3'), undefined, 'a hash of somebody who is not an admin stays a hash')
+  assert.equal((await call('GET', '/api/admin/audit?action=Share.', OWNER)).status, 400)
+  assert.equal((await call('GET', '/api/admin/audit?action=' + 'a'.repeat(49), OWNER)).status, 400)
+  assert.equal((await call('GET', `/api/admin/audit?actor=${encodeURIComponent("x'; drop")}`, OWNER)).status, 400)
+  assert.equal((await call('GET', '/api/admin/audit?action=share.', A)).status, 403)
 })
 
 test('org instructions reach the model on a chat turn through the context-provider registry; cleared → absent', { skip: SKIP }, async () => {
