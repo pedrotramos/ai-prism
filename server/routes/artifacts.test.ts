@@ -18,6 +18,7 @@ async function withApp(deps: Record<string, unknown>, fn: (url: string, calls: C
   registerArtifactRoutes(app, {
     auth,
     ensureReady: async () => {},
+    getTemplate: async () => null,
     listArtifacts: async (...a: unknown[]) => (calls.list.push(a), { items: [], nextCursor: null }),
     deleteArtifact: async (...a: unknown[]) => (calls.remove.push(a), { status: 'deleted' }),
     deleteImageFiles: async (...a: unknown[]) => (calls.files.push(a), { total: 1, failed: 0 }),
@@ -122,5 +123,19 @@ test('DELETE: a database failure is a 500 internal_error and cleans no file', as
     assert.equal(r.status, 500)
     assert.deepEqual(await r.json(), { error: 'internal_error' })
     assert.equal(calls.files.length, 0)
+  })
+})
+
+test('GET /api/artifacts hands the caller\'s design-system key to the listing (it goes into every thumbnail URL)', async () => {
+  const tpl = { id: 3, primaryColor: '#123456' }
+  await withApp({ getTemplate: async () => tpl }, async (url, calls) => {
+    assert.equal((await fetch(`${url}/api/artifacts?scope=mine`)).status, 200)
+    const opts = calls.list[0]?.[3] as { templateKey?: string }
+    const { deckTemplateKey } = await import('../../shared/deckTokenStyle.ts')
+    assert.equal(opts.templateKey, deckTemplateKey(tpl))
+  })
+  await withApp({ getTemplate: async () => { throw new Error('db down') } }, async (url, calls) => {
+    assert.equal((await fetch(`${url}/api/artifacts?scope=mine`)).status, 200, 'a template that cannot be read draws with the defaults')
+    assert.equal((calls.list[0]?.[3] as { templateKey?: string }).templateKey, '0')
   })
 })

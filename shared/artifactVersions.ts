@@ -31,6 +31,8 @@ export interface ArtifactVersionMeta {
   review: VersionReview
   baseVersionNo: number | null
   bytes: number
+  /** the version's preview (server/routes/artifactThumbnails.ts, `?v=`); null when ARTIFACT_THUMBNAILS is off for the kind. Added by the routes, never stored. */
+  thumbnailUrl?: string | null
 }
 
 export interface ArtifactVersion extends ArtifactVersionMeta {
