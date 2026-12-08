@@ -83,7 +83,7 @@ export function createPool(opts: PoolOpts) {
     }
     worker.once('message', (m: { ok: boolean; result?: ExtractResult; code?: ArchiveRefusal; message?: string; skipped?: ArchiveError['skipped']; inflatedBytes?: number }) => {
       if (m.ok) settle(() => w.resolve(m.result as ExtractResult), true)
-      else settle(() => w.reject(new ArchiveError(m.code ?? 'zip_invalid', m.message?.replace(/^zip_[a-z_]+: ?/, ''), { ...(m.skipped ? { skipped: m.skipped } : {}), inflatedBytes: Number.isFinite(m.inflatedBytes) && (m.inflatedBytes as number) >= 0 ? (m.inflatedBytes as number) : limits.maxTotalBytes })), true) // a reply without a valid count is unknown work: the cap
+      else settle(() => w.reject(new ArchiveError(m.code ?? 'zip_invalid', m.message?.replace(/^zip_[a-z_]+: ?/, ''), { ...(m.skipped ? { skipped: m.skipped } : {}), inflatedBytes: Number.isInteger(m.inflatedBytes) && (m.inflatedBytes as number) >= 0 ? (m.inflatedBytes as number) : limits.maxTotalBytes })), true) // a reply without a valid count is unknown work: the cap
     })
     worker.once('error', (e: Error & { code?: string }) => {
       if (e.code === 'ERR_WORKER_OUT_OF_MEMORY') settle(() => w.reject(new ArchiveError('zip_bomb', 'worker out of memory', { inflatedBytes: limits.maxTotalBytes })), true)
