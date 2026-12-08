@@ -109,3 +109,24 @@ test('a non-list text leaf stays bullet-free', () => {
   const p = el('P', { left: 100, top: 100, width: 600, height: 30 }, {}, ['texto'])
   assert.equal(textOps(slideOf(p))[0]!.bullet, undefined)
 })
+
+test('an item whose text sits in an inline element and that also holds a nested list keeps its marker on that text', () => {
+  const strong = el('STRONG', { left: 140, top: 100, width: 60, height: 30 }, { display: 'inline' }, ['pai'])
+  const inner = el('UL', { left: 180, top: 130, width: 600, height: 30 }, { paddingLeft: '40px' }, [li(130, 'filho')])
+  inner.children[0]!.rect = { left: 220, top: 130, width: 560, height: 30 }
+  const outer = el('LI', { left: 140, top: 100, width: 640, height: 60 }, { ...LI }, [strong, inner])
+  const ops = textOps(slideOf(el('UL', { left: 100, top: 100, width: 700, height: 60 }, { paddingLeft: '40px' }, [outer])))
+  const byText = Object.fromEntries(ops.map((o) => [o.runs[0]!.text.trim(), o]))
+  assert.equal(byText['pai']!.bullet?.level, 0)
+  assert.equal(byText['filho']!.bullet?.level, 1)
+  assert.equal(ops.filter((o) => o.bullet).length, 2) // one marker per item, never doubled
+})
+
+test('an item with no text at all (only a nested list) gives its marker to nobody else', () => {
+  const inner = el('UL', { left: 180, top: 130, width: 600, height: 30 }, { paddingLeft: '40px' }, [li(130, 'filho')])
+  inner.children[0]!.rect = { left: 220, top: 130, width: 560, height: 30 }
+  const outer = el('LI', { left: 140, top: 100, width: 640, height: 60 }, { ...LI }, [inner])
+  const ops = textOps(slideOf(el('UL', { left: 100, top: 100, width: 700, height: 60 }, { paddingLeft: '40px' }, [outer])))
+  assert.equal(ops.length, 1)
+  assert.equal(ops[0]!.bullet?.level, 1)
+})
