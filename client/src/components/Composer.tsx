@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import * as Icon from './Icons.tsx'
 import { createRecognizer, dictationSupported } from '../lib/speech.ts'
@@ -153,6 +153,15 @@ export default function Composer({
   const [caret, setCaret] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
+  // where the caret goes once the text without the picked `@query` is rendered (set in the same commit, so fast typing cannot race it)
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const ta = taRef.current
+    if (pendingCaret.current === null || !ta) return
+    ta.focus()
+    ta.setSelectionRange(pendingCaret.current, pendingCaret.current)
+    pendingCaret.current = null
+  }, [value])
 
   const media = mediaExt || []
   const available = useMemo(() => availableCommandIds({ hasHandler: !!onCommand, commands }), [onCommand, commands])
@@ -309,14 +318,9 @@ export default function Composer({
     if (!mentionAt) return
     const next = applyMention(value, mentionAt)
     setMentioned((prev) => (prev.some((m) => m.key === agent.key) ? prev : [...prev, agent]))
+    pendingCaret.current = next.caret
     onChange(next.text)
     setCaret(next.caret)
-    requestAnimationFrame(() => {
-      const ta = taRef.current
-      if (!ta) return
-      ta.focus()
-      ta.setSelectionRange(next.caret, next.caret)
-    })
   }
 
   const doSend = () => {

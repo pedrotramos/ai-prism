@@ -24,6 +24,11 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"status\":\"completed\",\"step\":6}"
   },
+  "GET /api/agent-catalog": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"agents\":[],\"sources\":[{\"source\":\"studio\",\"ok\":true}]}"
+  },
   "GET /api/usage/summary": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
