@@ -17,3 +17,5 @@
 - `tool_choice`: com uma única menção, o turno força a ferramenta na primeira rodada se o modelo tem a flag
   `toolChoice` no catálogo; sem a flag, uma diretiva de sistema pede o uso da ferramenta.
 - Seção **Agentes** no seletor de ferramentas (desligados por padrão) e textos em pt, en e es.
+
+- Interruptor global `agents_catalog_enabled`: desligado, `GET /api/agent-catalog` responde `404 agents_disabled` e o registro de fontes não lista, não resolve e não executa agentes (inclusive referências antigas `agent:<key>` de um turno iniciado antes da troca), nos três caminhos do turno e na execução sem supervisão.
