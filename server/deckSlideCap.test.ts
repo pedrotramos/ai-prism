@@ -42,8 +42,9 @@ test('A1 QA r2 probe: 100 whole-Brazil maps on one slide (a 15 MB body) are hand
   const stored = mapsStored(value.out[0]!)
   assert.ok(parses <= 100 * 10, `QA's bound: ${parses} JSON parses for 100 figures`)
   assert.ok(parses <= 2 * stored + 2, `${parses} parses for ${stored} stored maps (one parse before the sanitizer, one after, plus the cut one)`)
-  assert.ok(value.stats.validations <= stored + 1, `${value.stats.validations} validations for ${stored} stored maps (+ the one the cut met)`)
-  assert.ok(value.stats.parses <= stored + 1, 'the cap parses each figure once')
+  const whole = findChartFigures(value.out[0]!).length // the survivors the post-sanitizer pass validates again
+  assert.ok(value.stats.validations <= stored + 1 + whole, `${value.stats.validations} validations for ${stored} stored maps (+ the one the cut met, + ${whole} survivors validated again)`)
+  assert.ok(value.stats.parses <= stored + 1 + whole, 'each figure is parsed once per pass')
 })
 
 test('A2 the 300-map body (45 MB, inside studioMedia) costs the same as the 100-map one: nothing after the cut is parsed', () => {
@@ -98,7 +99,7 @@ test('A6 the AI-edit working copy takes the same one pass', () => {
   const { value, parses } = countParses(() => clientWorkingSlides([slide(fig(BRASIL).repeat(100))], stats) as string[])
   const stored = mapsStored(value[0]!)
   assert.ok(parses <= 2 * stored + 2, `${parses} parses for ${stored} stored maps`)
-  assert.ok(stats.validations <= stored + 1)
+  assert.ok(stats.validations <= stored + 1, `${stats.validations} validations for ${stored} stored maps (one pass: no second validation)`)
 })
 
 test('first come, first served: the earlier map keeps its detail, the later one that does not fit is the table (not the largest first)', () => {

@@ -32,6 +32,15 @@ const MAX_TRUNCATED = 1_000_000
 const CHART_TAGS = new Set(['figure', 'div'])
 const RAW_TEXT = new Set(['style', 'script', 'textarea', 'title'])
 
+/** Counted work of the slide cap (design-c6-slide-cap.md): tests assert these, never wall time. Passed in; there are no module globals. */
+export interface CapStats {
+  parses: number
+  validations: number
+  figureScans: number
+  tokenVisits: number
+}
+export const newCapStats = (): CapStats => ({ parses: 0, validations: 0, figureScans: 0, tokenVisits: 0 })
+
 interface Tok {
   name: string
   closing: boolean
@@ -45,6 +54,7 @@ interface Tok {
 function scanTags(html: string): Tok[] {
   const out: Tok[] = []
   const n = html.length
+  let lower: string | null = null // lowercased once, the first time a raw-text element needs it (not once per <style>)
   let i = 0
   while (i < n) {
     i = html.indexOf('<', i)
@@ -78,7 +88,7 @@ function scanTags(html: string): Tok[] {
     out.push({ name, closing, selfClose, start: i, end: j + 1, attrs })
     i = j + 1
     if (!closing && !selfClose && RAW_TEXT.has(name)) {
-      const k = html.toLowerCase().indexOf(`</${name}`, i)
+      const k = (lower ??= html.toLowerCase()).indexOf(`</${name}`, i)
       i = k < 0 ? n : k
     }
   }
@@ -121,31 +131,40 @@ export interface ChartFigure {
 }
 
 /** The chart placeholders of a slide, outermost only, in document order. Placeholders inside a comment or a <style> are not placeholders. */
-export function findChartFigures(html: string | null | undefined): ChartFigure[] {
+export function findChartFigures(html: string | null | undefined, stats?: CapStats): ChartFigure[] {
   if (typeof html !== 'string' || !html.includes(CHART_ATTR)) return []
   const toks = scanTags(html)
-  const out: ChartFigure[] = []
-  let covered = 0
+  if (stats) {
+    stats.figureScans++
+    stats.tokenVisits += toks.length
+  }
+  // every open tag's close in ONE pass, a stack per tag name: an open tag that never closes costs nothing more (it is simply never popped)
+  const closeOf = new Map<number, number>()
+  const stacks = new Map<string, number[]>()
   for (let t = 0; t < toks.length; t++) {
     const k = toks[t] as Tok
+    if (k.selfClose) continue
+    let stack = stacks.get(k.name)
+    if (!stack) stacks.set(k.name, (stack = []))
+    if (!k.closing) stack.push(t)
+    else {
+      const open = stack.pop()
+      if (open !== undefined) closeOf.set(open, t)
+    }
+  }
+  const out: ChartFigure[] = []
+  let covered = 0
+  const hasAttr = new RegExp(`(?:^|\\s)${CHART_ATTR}(?:\\s|=|$)`, 'i')
+  for (let t = 0; t < toks.length; t++) {
+    const k = toks[t] as Tok
+    if (stats) stats.tokenVisits++
     if (k.closing || k.start < covered || !CHART_TAGS.has(k.name)) continue
     const spec = attrValue(k.attrs, CHART_ATTR)
-    if (spec === null && !new RegExp(`(?:^|\\s)${CHART_ATTR}(?:\\s|=|$)`, 'i').test(k.attrs)) continue
-    let depth = 1
-    let close: Tok | null = null
-    if (!k.selfClose) {
-      for (let u = t + 1; u < toks.length; u++) {
-        const c = toks[u] as Tok
-        if (c.name !== k.name) continue
-        depth += c.closing ? -1 : c.selfClose ? 0 : 1
-        if (depth === 0) {
-          close = c
-          break
-        }
-      }
-    }
+    if (spec === null && !hasAttr.test(k.attrs)) continue
+    const closeAt = k.selfClose ? undefined : closeOf.get(t)
     // an element that never closes is not trusted as a figure: it would swallow the rest of the slide
-    if (!k.selfClose && !close) continue
+    if (!k.selfClose && closeAt === undefined) continue
+    const close = closeAt === undefined ? null : (toks[closeAt] as Tok)
     const end = close ? close.end : k.end
     out.push({ tag: k.name, start: k.start, end, openEnd: k.end, closeStart: close ? close.start : k.end, spec })
     covered = end
