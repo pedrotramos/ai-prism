@@ -940,6 +940,27 @@ describe('turn routes', { skip: SKIP }, () => {
     }
   })
 
+  test('live build parity: each slide streams deck_slide_delta chunks before its deck_slide on all three routes (outline and create_deck tool)', async () => {
+    for (const [label, prompt] of [
+      ['outline', `Crie uma apresentação curta sobre vendas [fake:deck] (${RUN})`],
+      ['tool', `Crie uma apresentação curta sobre vendas [fake:tool:create_deck] (${RUN})`],
+    ] as const) {
+      const { viaChat, viaRegen, viaCont } = await threeRoutes(prompt)
+      for (const [name, r] of [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]] as const) {
+        const ev = r.events.filter((e: Loose) => e.type === 'deck_slide' || e.type === 'deck_slide_delta')
+        const slides = ev.filter((e: Loose) => e.type === 'deck_slide')
+        assert.equal(slides.length, 3, `${label}/${name}: 3 slides`)
+        for (const s of slides) {
+          const mine = ev.filter((e: Loose) => e.type === 'deck_slide_delta' && e.index === s.index)
+          assert.ok(mine.length >= 1, `${label}/${name}: slide ${s.index} streamed deltas`)
+          assert.ok(ev.indexOf(mine[0]) < ev.indexOf(s), `${label}/${name}: slide ${s.index}: delta before the finished slide`)
+          assert.ok(mine.every((d: Loose) => d.attempt === 0 && typeof d.chunk === 'string'))
+          assert.ok(s.html.startsWith(mine.map((d: Loose) => d.chunk).join('').replace(/<\/section>$/, '')), `${label}/${name}: deltas are a prefix of the final slide`)
+        }
+      }
+    }
+  })
+
   test('CH3 3-route parity: a v2 chart fence yields the same chart block (type, format, data, chartId of its own message) on /chat, /continue and /regenerate', async () => {
     const fence = { type: 'chart', v: 2, spec: { type: 'line', data: { series: [{ name: 'receita', data: [{ label: 'Jan', value: 10 }, { label: 'Fev', value: 14 }, { label: 'Mar', value: 9 }] }] }, format: { title: 'Fevereiro foi o pico', highlight: { points: [{ label: 'Fev' }] }, annotations: [{ kind: 'line', axis: 'y', value: 'mean' }] } } }
     const fenceTag = `[fake:fence:${Buffer.from(JSON.stringify(fence)).toString('base64url')}]`
