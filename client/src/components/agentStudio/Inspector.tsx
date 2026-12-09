@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import { dangerBtn, ghostBtn, inputCls } from '../projects/ui.tsx'
-import { disconnect, fieldsOf, isOutwardTool, setField, toggleTool } from './studioLogic.ts'
+import ToolTargets from './ToolTargets.tsx'
+import { STUDIO_TOOL_KINDS, TARGETED_TOOL_KINDS, disconnect, fieldsOf, isOutwardTool, setField, toggleTool } from './studioLogic.ts'
 import type { Field, Graph, GraphNode, NodeCatalog } from './studioLogic.ts'
 
 // The inspector of the selected node, generated from the node catalog's JSON Schema (fieldsOf): one labelled control per config field, the node's
@@ -126,6 +127,8 @@ export default function Inspector({ node, graph, catalog, errors, focusToken, re
 
 function FieldControl({ id, field: f, nodeType, value, config, catalog, readOnly, onConfig }: { id: string; field: Field; nodeType: string; value: unknown; config: Record<string, unknown>; catalog: NodeCatalog; readOnly?: boolean; onConfig: (c: Record<string, unknown>) => void }) {
   const t = useT()
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+  const refs = (Array.isArray(config.tools) ? config.tools : []) as { kind?: string }[]
   const label = t(`agentStudio.field.${nodeType}.${f.key}`)
   const hint = t(`agentStudio.fieldHint.${nodeType}.${f.key}`)
   const hasHint = hint !== `agentStudio.fieldHint.${nodeType}.${f.key}`
@@ -142,8 +145,8 @@ function FieldControl({ id, field: f, nodeType, value, config, catalog, readOnly
     </p>
   ) : null
   if (f.kind === 'tools') {
-    const refs = (Array.isArray(config.tools) ? config.tools : []) as { kind?: string }[]
-    const picks = catalog.pickers.tools.filter((p) => p.key !== 'agents' && p.key !== 'agent')
+    // only the groups an agent node can run (STUDIO_TOOL_KINDS), in the catalog's order; a group the org policy turned off cannot be added
+    const picks = catalog.pickers.tools.filter((p) => STUDIO_TOOL_KINDS.includes(p.key))
     const known = new Set(picks.map((p) => p.key))
     const extra = refs.filter((r) => r?.kind && !known.has(r.kind))
     return (
@@ -151,16 +154,31 @@ function FieldControl({ id, field: f, nodeType, value, config, catalog, readOnly
         <legend className="text-label font-semibold text-[var(--text)]">{label}</legend>
         {hasHint && <p className="text-label text-[var(--muted)]">{hint}</p>}
         {picks.map((p) => {
-          const on = refs.some((r) => r?.kind === p.key)
+          const targeted = TARGETED_TOOL_KINDS.includes(p.key)
+          const has = refs.some((r) => r?.kind === p.key)
+          // a group that needs a target is open while it has targets, or after its box was ticked (the picker adds the first one)
+          const on = targeted ? has || openGroups[p.key] === true : has
           return (
-            <label key={p.key} className={`flex items-start gap-2 min-h-8 text-label text-[var(--text)] ${p.disabled ? 'opacity-60' : ''}`}>
-              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--accent)]" checked={on} disabled={readOnly || (p.disabled && !on)} onChange={(e) => onConfig(toggleTool(config, p.key, e.target.checked))} />
-              <span>
-                {t(`agentStudio.tool.${p.key}`)}
-                {isOutwardTool(p.key) && <span className="text-[var(--warning)]"> · {t('agentStudio.tool.outward')}</span>}
-                {p.disabled && <span className="text-[var(--muted)]"> · {t('agentStudio.tool.policyOff')}</span>}
-              </span>
-            </label>
+            <div key={p.key}>
+              <label className={`flex items-start gap-2 min-h-8 text-label text-[var(--text)] ${p.disabled ? 'opacity-60' : ''}`}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+                  checked={on}
+                  disabled={readOnly || (p.disabled && !on)}
+                  onChange={(e) => {
+                    if (targeted) setOpenGroups((g) => ({ ...g, [p.key]: e.target.checked }))
+                    onConfig(toggleTool(config, p.key, e.target.checked))
+                  }}
+                />
+                <span>
+                  {t(`agentStudio.tool.${p.key}`)}
+                  {isOutwardTool(p.key) && <span className="text-[var(--warning)]"> · {t('agentStudio.tool.outward')}</span>}
+                  {p.disabled && <span className="text-[var(--muted)]"> · {t('agentStudio.tool.policyOff')}</span>}
+                </span>
+              </label>
+              {targeted && on && !p.disabled && <ToolTargets kind={p.key} config={config} readOnly={readOnly} onConfig={onConfig} />}
+            </div>
           )
         })}
         {extra.length > 0 && (

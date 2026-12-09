@@ -55,6 +55,8 @@
     "agentsHub.state.ready": "Pronto",
     "agentsHub.state.unavailable": "Indisponível",
     "agentsHub.studio.back": "Voltar aos agentes",
+    "agentsHub.studio.edit": "Editar no Studio",
+    "agentsHub.studio.loading": "Abrindo o Studio…",
     "agentsHub.studio.title": "Agent Studio",
     "agentsHub.title": "Agentes",
     "agentsHub.useInChat": "Usar no chat"
@@ -115,6 +117,8 @@
     "agentsHub.state.ready": "Ready",
     "agentsHub.state.unavailable": "Unavailable",
     "agentsHub.studio.back": "Back to agents",
+    "agentsHub.studio.edit": "Edit in Studio",
+    "agentsHub.studio.loading": "Opening the Studio…",
     "agentsHub.studio.title": "Agent Studio",
     "agentsHub.title": "Agents",
     "agentsHub.useInChat": "Use in chat"
@@ -175,6 +179,8 @@
     "agentsHub.state.ready": "Listo",
     "agentsHub.state.unavailable": "No disponible",
     "agentsHub.studio.back": "Volver a los agentes",
+    "agentsHub.studio.edit": "Editar en el Studio",
+    "agentsHub.studio.loading": "Abriendo el Studio…",
     "agentsHub.studio.title": "Agent Studio",
     "agentsHub.title": "Agentes",
     "agentsHub.useInChat": "Usar en el chat"

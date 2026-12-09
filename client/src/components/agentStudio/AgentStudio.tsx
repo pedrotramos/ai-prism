@@ -1,4 +1,6 @@
+import './locale.ts'
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
+import type { MutableRefObject } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { dangerBtn, ghostBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
@@ -8,9 +10,10 @@ import Palette from './Palette.tsx'
 import RunPanel from './RunPanel.tsx'
 import Versions from './Versions.tsx'
 import { useStudioTour } from './StudioTour.tsx'
+import { useModalDialog } from '../../lib/useModalDialog.ts'
 import { StudioApiError, studioApi } from './studioApi.ts'
 import type { AgentDetail, VersionRow } from './studioApi.ts'
-import { addNode, classifyApiError, connect, errorsByNode, initialRun, layoutMissing, reapply, reduceRun, removeNode, sameGraph } from './studioLogic.ts'
+import { addNode, classifyApiError, connect, errorsByNode, initialRun, layoutMissing, reapplyWithConflicts, reduceRun, removeNode, sameGraph } from './studioLogic.ts'
 import type { Graph, GraphError, NodeCatalog } from './studioLogic.ts'
 
 // The Agent Studio page (#/agents/studio/:id): palette | canvas | inspector, run and versions. The server owns every rule (POST /validate, the CAS on
@@ -19,7 +22,7 @@ import type { Graph, GraphError, NodeCatalog } from './studioLogic.ts'
 
 type Tab = 'inspector' | 'run' | 'versions'
 type Load = { status: 'loading' } | { status: 'ready' } | { status: 'gone' } | { status: 'disabled' } | { status: 'error' }
-type Save = { status: 'idle' } | { status: 'saving' } | { status: 'saved'; revision: number } | { status: 'conflict' } | { status: 'invalid' } | { status: 'error' }
+type Save = { status: 'idle' } | { status: 'saving' } | { status: 'saved'; version: number } | { status: 'conflict' } | { status: 'invalid' } | { status: 'error' }
 
 interface Props {
   id: string
@@ -27,11 +30,44 @@ interface Props {
   onOpenMenu: () => void
   /** T8 plugs the sharing dialog in here; without it no Share button is drawn */
   onShare?: (id: string) => void
+  /** The Shell's registry of "the screen that holds unsaved work" (useSessions viewLeaveRef): every way out of the Studio asks through it. */
+  leaveRef?: MutableRefObject<ViewLeaveHandle | null>
+}
+export interface ViewLeaveHandle {
+  dirty: () => boolean
+  /** resolves true when the person chose to discard the unsaved changes */
+  confirm: () => Promise<boolean>
+}
+
+/** "Leave without saving?": the Studio's own prompt (focus moves in, Tab wraps, Esc keeps editing). */
+function LeaveDialog({ onAnswer }: { onAnswer: (discard: boolean) => void }) {
+  const { t } = useI18n()
+  const ref = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  useModalDialog(ref, { onClose: () => onAnswer(false), initialFocus: (el) => el.querySelector<HTMLElement>('[data-leave-keep]') })
+  return (
+    <div className="fixed inset-0 z-modal grid place-items-center bg-scrim p-4">
+      <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="w-full max-w-sm rounded-card border border-[var(--border)] bg-raised p-5 shadow-modal space-y-3" data-leave-dialog>
+        <h2 id={titleId} className="text-body font-semibold text-[var(--text)]">
+          {t('agentStudio.leave.title')}
+        </h2>
+        <p className="text-label text-[var(--muted)]">{t('agentStudio.leave.body')}</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={ghostBtn} onClick={() => onAnswer(true)} data-leave-discard>
+            {t('agentStudio.leave.discard')}
+          </button>
+          <button type="button" className={primaryBtn} onClick={() => onAnswer(false)} data-leave-keep>
+            {t('agentStudio.leave.keep')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 const VALIDATE_DELAY_MS = 350
 
-export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) {
+export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef }: Props) {
   const { t, locale } = useI18n()
   const uid = useId()
   const [load, setLoad] = useState<Load>({ status: 'loading' })
@@ -39,7 +75,10 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
   const [detail, setDetail] = useState<AgentDetail | null>(null)
   const [graph, setGraph] = useState<Graph>({ nodes: [], edges: [] })
   const [base, setBase] = useState<Graph>({ nodes: [], edges: [] })
-  const [revision, setRevision] = useState(1)
+  const [revision, setRevision] = useState(1) // the metadata revision (PATCH)
+  const [latestVersion, setLatestVersion] = useState(0) // the newest saved version: the base of the next save
+  const [kept, setKept] = useState<string[]>([]) // fields both sides changed in the last reapply: mine was kept
+  const [leave, setLeave] = useState<{ resolve: (discard: boolean) => void } | null>(null)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [saved, setSaved] = useState({ name: '', description: '' })
@@ -67,6 +106,8 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
   approvalRef.current = run.approval
 
   const dirty = load.status === 'ready' && (!sameGraph(graph, base) || name.trim() !== saved.name || description !== saved.description)
+  // a draft that was never saved as a version (an agent created with a graph, or copied) has nothing to run or publish yet
+  const needsFirstSave = load.status === 'ready' && latestVersion === 0 && graph.nodes.length > 0
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
 
@@ -77,6 +118,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
     setGraph(laid)
     setBase(laid)
     setRevision(d.revision)
+    setLatestVersion(d.latestVersion ?? 0)
     setName(d.agent.name)
     setDescription(d.agent.description ?? '')
     setSaved({ name: d.agent.name, description: d.agent.description ?? '' })
@@ -217,10 +259,11 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
     return 'error'
   }
 
-  /** Saves the name, the description and the graph; resolves with the new revision, or null when it did not go through (the state says why). */
+  /** Saves the name and description (PATCH on the revision) and the graph as the NEXT version (PUT on the latest version held); resolves with the version the draft is at, or null when it did not go through (the state says why). */
   const saveDraft = useCallback(async (): Promise<number | null> => {
     setSave({ status: 'saving' })
     let rev = revision
+    let ver = latestVersion
     try {
       if (name.trim() !== saved.name || description !== saved.description) {
         if (!name.trim()) {
@@ -229,44 +272,47 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
         }
         const r = await studioApi.patch(id, { name: name.trim(), description, revision: rev })
         rev = r.revision
+        setRevision(rev)
         setSaved({ name: r.name, description: r.description })
         setName(r.name)
       }
-      if (!sameGraph(graph, base)) {
-        const r = await studioApi.saveGraph(id, graph, rev)
-        rev = r.version
+      if (!sameGraph(graph, base) || (ver === 0 && graph.nodes.length > 0)) {
+        const r = await studioApi.saveGraph(id, graph, ver)
+        ver = r.version
+        setLatestVersion(ver)
         setBase(graph)
+        void loadVersions()
       }
-      setRevision(rev)
-      setSave({ status: 'saved', revision: rev })
-      say(t('agentStudio.notice.saved', { n: rev }))
-      return rev
+      setSave({ status: 'saved', version: ver })
+      say(t('agentStudio.notice.saved', { n: ver }))
+      return ver
     } catch (e) {
       if (!alive.current) return null
       problemFrom(e)
       return null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, revision, name, description, saved, graph, base, t])
+  }, [id, revision, latestVersion, name, description, saved, graph, base, t, loadVersions])
 
   const reload = async (keepMine: boolean) => {
     try {
       const d = await studioApi.get(id)
-      const mineGraph = graph
-      const mineName = name
-      const mineDesc = description
       const theirs = layoutMissing(d.draftGraph ?? { nodes: [], edges: [] })
-      const merged = keepMine ? reapply(base, mineGraph, theirs) : theirs
+      const m = keepMine ? reapplyWithConflicts(base, graph, theirs) : { graph: theirs, conflicts: [] }
+      const nameBothChanged = keepMine && name !== saved.name && d.agent.name !== saved.name && name !== d.agent.name
+      const descBothChanged = keepMine && description !== saved.description && (d.agent.description ?? '') !== saved.description && description !== (d.agent.description ?? '')
       setDetail(d)
       setBase(theirs)
-      setGraph(merged)
+      setGraph(m.graph)
       setRevision(d.revision)
+      setLatestVersion(d.latestVersion ?? 0)
       setPublished(d.publishedVersion ?? null)
       setSaved({ name: d.agent.name, description: d.agent.description ?? '' })
-      setName(keepMine && mineName !== saved.name ? mineName : d.agent.name)
-      setDescription(keepMine && mineDesc !== saved.description ? mineDesc : (d.agent.description ?? ''))
+      setName(keepMine && name !== saved.name ? name : d.agent.name)
+      setDescription(keepMine && description !== saved.description ? description : (d.agent.description ?? ''))
+      setKept([...m.conflicts.map((c) => (c.field === '*' ? c.nodeId : `${c.nodeId}.${c.field}`)), ...(nameBothChanged ? [t('agentStudio.name.label')] : []), ...(descBothChanged ? [t('agentStudio.settings.description')] : [])])
       setSave({ status: 'idle' })
-      if (selectedId && !merged.nodes.some((n) => n.id === selectedId)) setSelectedId(null)
+      if (selectedId && !m.graph.nodes.some((n) => n.id === selectedId)) setSelectedId(null)
       say(t(keepMine ? 'agentStudio.notice.reapplied' : 'agentStudio.notice.reloaded'))
       void loadVersions()
     } catch {
@@ -274,19 +320,18 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
     }
   }
 
-  const publish = async () => {
+  /** Pins a saved version as the published one: `v` when given, else the latest (saved first when the canvas has changes). It never makes a version by itself. */
+  const publish = async (v?: number) => {
     if (!catalog) return
     setPublishing(true)
     try {
-      let rev = revision
-      if (dirty) {
-        const r = await saveDraft()
-        if (r === null) return
-        rev = r
+      let target: number | null = v ?? null
+      if (target === null) {
+        target = dirty || needsFirstSave ? await saveDraft() : latestVersion
+        if (!target) return
       }
-      const out = await studioApi.publish(id, rev)
+      const out = await studioApi.publish(id, target)
       setPublished(out.publishedVersion)
-      setPickedVersion(null)
       say(t('agentStudio.notice.published', { n: out.publishedVersion }))
       await loadVersions()
     } catch (e) {
@@ -309,12 +354,20 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
   }
 
   // ---- run -----------------------------------------------------------------------------------------------------------------------------
-  const runVersion = pickedVersion ?? published
+  // a run executes a SAVED version: the one picked in Versions, else the latest saved. The owner and the editor may run any version, published or not.
+  const runVersion = pickedVersion ?? (latestVersion > 0 ? latestVersion : null)
+  const saveFirst = pickedVersion === null && (dirty || needsFirstSave)
   const startRun = async () => {
-    if (!runVersion || !runInput.trim()) return
+    if ((!runVersion && !saveFirst) || !runInput.trim()) return
     setRunProblem(null)
     setRunBusy(true)
     setTab('run')
+    let version = runVersion
+    if (saveFirst) {
+      // unsaved edits are never run silently as an older version: they are saved first, as the next version
+      version = await saveDraft()
+      if (!version) return void setRunBusy(false)
+    }
     const ac = new AbortController()
     abort.current = ac
     dispatch({ type: 'run.start', runId: null })
@@ -322,7 +375,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
     try {
       await studioApi.run(
         id,
-        { input: runInput, version: runVersion, lang: locale },
+        { input: runInput, version: version!, lang: locale },
         (e) => {
           if (e.type === 'run.end') {
             ended = true
@@ -371,10 +424,26 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
     setTab(to)
     document.getElementById(`${uid}-tab-${to}`)?.focus()
   }
-  const goBack = () => {
-    if (dirtyRef.current && !window.confirm(t('agentStudio.leave.confirm'))) return
-    onBack()
+  // every way out (this button, the sidebar, Back) asks through the Shell's registry; the prompt below is the Studio's own
+  const goBack = onBack
+  const confirmLeave = useCallback(() => new Promise<boolean>((resolve) => setLeave({ resolve })), [])
+  const answerLeave = (discard: boolean) => {
+    setLeave((cur) => {
+      cur?.resolve(discard)
+      return null
+    })
   }
+  useEffect(() => {
+    if (!leaveRef) return
+    const handle: ViewLeaveHandle = { dirty: () => dirtyRef.current, confirm: confirmLeave }
+    leaveRef.current = handle
+    return () => {
+      if (leaveRef.current === handle) leaveRef.current = null
+    }
+  }, [leaveRef, confirmLeave])
+  const leaveRefState = useRef(leave)
+  leaveRefState.current = leave
+  useEffect(() => () => leaveRefState.current?.resolve(false), [])
 
   const header = (
     <header className="shrink-0 min-h-14 flex flex-wrap items-center gap-2 px-2 md:px-4 py-1.5 border-b border-[var(--border)]">
@@ -394,7 +463,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
             <input id={`${uid}-name`} className={`${inputCls} font-semibold`} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-agent-name />
           </div>
           <span className="text-label text-[var(--muted)]" data-save-state>
-            {save.status === 'saving' ? t('agentStudio.save.saving') : dirty ? t('agentStudio.save.dirty') : save.status === 'saved' ? t('agentStudio.save.saved', { n: save.revision }) : t('agentStudio.save.clean')}
+            {save.status === 'saving' ? t('agentStudio.save.saving') : dirty ? t('agentStudio.save.dirty') : save.status === 'saved' ? t('agentStudio.save.saved', { n: save.version }) : t('agentStudio.save.clean')}
             {validating ? ` · ${t('agentStudio.validating')}` : problemCount ? ` · ${t('agentStudio.problems', { n: problemCount })}` : ''}
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2" data-tour="studio-save">
@@ -406,7 +475,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
                 <Icon.Users size={16} /> {t('agentStudio.share')}
               </button>
             )}
-            <button type="button" className={primaryBtn} onClick={() => void saveDraft()} disabled={!dirty || save.status === 'saving'} data-save>
+            <button type="button" className={primaryBtn} onClick={() => void saveDraft()} disabled={(!dirty && !needsFirstSave) || save.status === 'saving'} data-save>
               <Icon.Check size={16} /> {t('agentStudio.save.button')}
             </button>
           </div>
@@ -443,6 +512,14 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
       <p role="status" aria-live="polite" className="sr-only" data-studio-announce>
         {notice}
       </p>
+      {kept.length > 0 && (
+        <div role="status" className="shrink-0 mx-3 md:mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-control border border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-2 text-label text-[var(--text)]" data-kept>
+          <span className="min-w-0 flex-1">{t('agentStudio.conflict.kept', { list: kept.join(', ') })}</span>
+          <button type="button" className={ghostBtn} onClick={() => setKept([])}>
+            {t('agentStudio.conflict.dismiss')}
+          </button>
+        </div>
+      )}
       {(save.status === 'conflict' || save.status === 'invalid' || save.status === 'error' || generalMsgs.length > 0) && (
         <div className="shrink-0 px-3 md:px-4 py-2 space-y-2 border-b border-[var(--border)]">
           {save.status === 'conflict' && (
@@ -569,7 +646,8 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
                 input={runInput}
                 onInput={setRunInput}
                 version={runVersion}
-                stale={dirty || (published !== null && runVersion === published && versions.length > 0 && !sameGraph(graph, base))}
+                picked={pickedVersion !== null}
+                saveFirst={saveFirst}
                 busy={runBusy}
                 problem={runProblem}
                 onRun={() => void startRun()}
@@ -585,12 +663,15 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
               <Versions
                 versions={versions}
                 published={published}
+                latest={latestVersion}
                 runVersion={runVersion}
                 loading={versionsLoading}
-                canPublish={graph.nodes.length > 0 && problemCount === 0 && !validating}
+                canPublish={(graph.nodes.length > 0 || latestVersion > 0) && problemCount === 0 && !validating}
+                checking={validating}
                 publishing={publishing}
                 dirty={dirty}
                 onPublish={() => void publish()}
+                onPublishVersion={(v) => void publish(v)}
                 onLoad={(v) => void loadVersion(v)}
                 onPick={(v) => {
                   setPickedVersion(v)
@@ -602,6 +683,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
         </aside>
       </div>
       {tour.overlay}
+      {leave && <LeaveDialog onAnswer={answerLeave} />}
     </main>
   )
 }

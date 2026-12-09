@@ -2,6 +2,8 @@
 // Namespaces owned by this file: agentsHub.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
+  'agentsHub.studio.edit': 'Edit in Studio',
+  'agentsHub.studio.loading': 'Opening the Studio…',
   'agentsHub.nav': 'Agents',
   'agentsHub.schedulesNav': 'Scheduled agents',
   'agentsHub.title': 'Agents',

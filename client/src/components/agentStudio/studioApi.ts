@@ -33,7 +33,10 @@ export interface AgentDetail {
   agent: { key: string; name: string; description: string; icon?: string; publishedVersion?: number }
   access: 'owner' | 'editor'
   draftGraph: Graph
+  /** the metadata revision (PATCH) */
   revision: number
+  /** the newest saved version, 0 when none: the `baseVersion` of the next save */
+  latestVersion: number
   publishedVersion: number | null
 }
 export interface VersionRow {

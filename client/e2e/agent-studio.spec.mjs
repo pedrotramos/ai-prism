@@ -17,6 +17,7 @@ import { AXE_TAGS, newVariantContext } from './lib.mjs'
 import { NODE_CATALOG, validateGraph } from '../../shared/agentGraph.ts'
 
 const SHOTS = process.env.AGENT_STUDIO_SHOTS
+const V1 = { version: 1, graph: null, graphHash: 'abcdef0123456789', createdBy: 'me@example.com', createdAt: '2026-12-01T00:00:00.000Z' }
 const ID = 12
 const TOURKEY = 'aiPrism.agentStudioTour.v1'
 const CATALOG = {
@@ -42,9 +43,11 @@ const GOOD = {
   ],
 }
 
+V1.graph = GOOD
+
 /** The in-test backend. `state` is what the tests read and tweak. */
 async function backend(page, init = {}) {
-  const st = { revision: 1, graph: { nodes: [], edges: [] }, name: 'Weekly report', description: '', versions: [], published: null, conflictNext: false, calls: [], approvals: [], created: [], ...init }
+  const st = { revision: 1, graph: { nodes: [], edges: [] }, name: 'Weekly report', description: '', versions: [], published: null, conflictNext: false, calls: [], approvals: [], created: [], puts: [], publishes: [], ...init }
   const trig = (g) => (g.nodes.some((n) => n.type === 'trigger_chat') ? 'chat' : 'manual')
   await page.route('**/api/agents/status', (r) => json(r, 200, { enabled: false, reason: 'env_off' }))
   await page.route('**/api/agent-catalog**', (r) => json(r, 200, { agents: [card], sources: [{ source: 'studio', ok: true }] }))
@@ -67,7 +70,7 @@ async function backend(page, init = {}) {
       st.created.push(req.postDataJSON())
       return json(r, 201, { id: ID })
     }
-    if (path === `/${ID}` && m === 'GET') return json(r, 200, { agent: { ...card, name: st.name, description: st.description }, access: 'owner', draftGraph: st.graph, revision: st.revision, publishedVersion: st.published })
+    if (path === `/${ID}` && m === 'GET') return json(r, 200, { agent: { ...card, name: st.name, description: st.description }, access: 'owner', draftGraph: st.graph, revision: st.revision, latestVersion: st.versions.length, publishedVersion: st.published })
     if (path === `/${ID}` && m === 'PATCH') {
       const b = req.postDataJSON()
       if (b.revision !== st.revision) return json(r, 409, { error: 'conflict', code: 'conflict' })
@@ -78,13 +81,18 @@ async function backend(page, init = {}) {
     }
     if (path === `/${ID}/graph` && m === 'PUT') {
       const b = req.postDataJSON()
-      if (st.conflictNext || b.baseVersion !== st.revision) {
+      st.puts.push(b)
+      // every save is the next immutable version, by compare-and-set on the latest version the client holds
+      if (st.conflictNext || b.baseVersion !== st.versions.length) {
         st.conflictNext = false
         return json(r, 409, { error: 'version_conflict', code: 'version_conflict' })
       }
-      st.revision += 1
+      const last = st.versions[st.versions.length - 1]
+      if (last && JSON.stringify(last.graph) === JSON.stringify(b.graph)) return json(r, 200, { version: last.version, hash: last.graphHash })
+      const n = st.versions.length + 1
+      st.versions.push({ version: n, graph: b.graph, graphHash: `abcdef${n}0123456789`, createdBy: 'me@example.com', createdAt: new Date(2026, 11, n).toISOString() })
       st.graph = b.graph
-      return json(r, 200, { version: st.revision, hash: 'h' + st.revision })
+      return json(r, 200, { version: n, hash: `h${n}` })
     }
     if (path === `/${ID}/versions` && m === 'GET') return json(r, 200, { versions: st.versions.map(({ graph: _g, ...v }) => v), publishedVersion: st.published })
     const vm = path.match(new RegExp(`^/${ID}/versions/(\\d+)$`))
@@ -94,11 +102,10 @@ async function backend(page, init = {}) {
     }
     if (path === `/${ID}/publish` && m === 'POST') {
       const b = req.postDataJSON()
-      if (b.version !== st.revision) return json(r, 409, { error: 'version_conflict', code: 'version_conflict' })
-      const n = st.versions.length + 1
-      st.versions.push({ version: n, graph: st.graph, graphHash: `abcdef${n}0123456789`, createdBy: 'me@example.com', createdAt: new Date(2026, 11, n).toISOString() })
-      st.published = n
-      return json(r, 200, { publishedVersion: n, hash: 'h' })
+      st.publishes.push(b.version)
+      if (!st.versions.some((v) => v.version === b.version)) return json(r, 404, { error: 'not_found', code: 'not_found' })
+      st.published = b.version // pins an existing version; makes none
+      return json(r, 200, { publishedVersion: b.version, hash: 'h' })
     }
     return json(r, 404, { error: 'not_found', code: 'not_found' })
   })
@@ -208,30 +215,44 @@ test('AC2: build a graph with the keyboard; the errors show on the node that has
   await ctx.close()
 })
 
-test('AC3: Save, then Publish gives v1; another save and publish gives v2; an older version loads as the draft', async ({ browser }) => {
+test('AC3: every Save is the next version (v1, then v2); Publish pins one of them; an older version loads as the draft', async ({ browser }) => {
   const { ctx, page, st } = await open(browser, LIGHT, { graph: GOOD })
   await expect(node(page, 'llm_1')).toBeVisible()
-  await expect(page.locator('[data-save]')).toBeDisabled() // nothing changed yet
+  // a draft that was never saved as a version can be saved as it is
+  await expect(page.locator('[data-save]')).toBeEnabled()
   await node(page, 'llm_1').click()
   await field(page, 'Prompt').fill('Summarise {{input}} in one line')
   await expect(page.locator('[data-save-state]')).toContainText('Unsaved changes')
   await page.locator('[data-save]').click()
-  await expect(page.locator('[data-save-state]')).toContainText('Saved · draft 2')
+  await expect(page.locator('[data-save-state]')).toContainText('Saved · v1')
+  expect(st.puts.map((p) => p.baseVersion)).toEqual([0])
+  expect(st.published).toBe(null) // saving does not publish
+  await expect(page.locator('[data-save]')).toBeDisabled()
   await page.getByRole('tab', { name: 'Versions' }).click()
+  await expect(page.locator('[data-version="1"]')).toContainText('latest')
+  await expect(page.locator('[data-version="1"]')).not.toContainText('published')
   await page.locator('[data-publish]').click()
   await expect(page.locator('[data-version="1"]')).toContainText('published')
   expect(st.published).toBe(1)
-  // a second change: Publish saves first, and the new version is v2
+  // a second change: Save makes v2 and leaves v1 published
   await node(page, 'llm_1').click()
   await field(page, 'Prompt').fill('Summarise {{input}} in two lines')
-  await page.getByRole('tab', { name: 'Versions' }).click()
-  await expect(page.locator('[data-publish]')).toHaveText('Save and publish')
-  await page.locator('[data-publish]').click()
-  await expect(page.locator('[data-version="2"]')).toContainText('published')
-  expect(st.published).toBe(2)
+  await page.locator('[data-save]').click()
+  await expect(page.locator('[data-save-state]')).toContainText('Saved · v2')
+  expect(st.puts.map((p) => p.baseVersion)).toEqual([0, 1])
   expect(st.versions.map((v) => v.version)).toEqual([1, 2])
-  expect(st.graph.nodes.find((n) => n.id === 'llm_1').config.prompt).toBe('Summarise {{input}} in two lines')
+  expect(st.published).toBe(1)
+  await page.getByRole('tab', { name: 'Versions' }).click()
+  await expect(page.locator('[data-version="2"]')).toContainText('latest')
+  await expect(page.locator('[data-version="1"]')).toContainText('published')
+  await expect(page.locator('[data-save-state]')).not.toContainText('checking') // the validation settled
+  await expect(page.locator('[data-publish]')).toBeEnabled()
   await shot(page, 'versions-light')
+  // pin v2 (it makes no version), then v1 again
+  await page.getByRole('button', { name: 'Publish version 2' }).click()
+  await expect(page.locator('[data-version="2"]')).toContainText('published')
+  expect(st.publishes).toEqual([1, 2])
+  expect(st.versions.length).toBe(2)
   // v1 as the draft
   await page.getByRole('button', { name: 'Load as draft (v1)' }).click()
   await expect(page.locator('[data-save-state]')).toContainText('Unsaved changes')
@@ -240,13 +261,14 @@ test('AC3: Save, then Publish gives v1; another save and publish gives v2; an ol
   await ctx.close()
 })
 
-test('AC4: a 409 on save offers "Reload and reapply", which keeps my changes on top of the other draft', async ({ browser }) => {
-  const { ctx, page, st } = await open(browser, LIGHT, { graph: GOOD })
+test('AC4: a 409 on save offers "Reload and reapply": my edit stays on top, their edits to other fields stay, a field we both changed keeps mine and is listed', async ({ browser }) => {
+  const { ctx, page, st } = await open(browser, LIGHT, { graph: GOOD, versions: [V1] })
   await node(page, 'llm_1').click()
   await field(page, 'Prompt').fill('Mine')
-  // meanwhile someone else saved: a new node and a new revision
-  st.revision = 5
-  st.graph = { ...GOOD, nodes: [...GOOD.nodes, { id: 'merge_1', type: 'merge', config: {}, position: { x: 340, y: 260 } }] }
+  // meanwhile someone else saved v2: a new node, a system prompt on the same node, and their own prompt
+  const theirs = { ...GOOD, nodes: [...GOOD.nodes.map((n) => (n.id === 'llm_1' ? { ...n, config: { prompt: 'Theirs', system: 'their system' } } : n)), { id: 'merge_1', type: 'merge', config: {}, position: { x: 340, y: 260 } }] }
+  st.versions.push({ ...V1, version: 2, graph: theirs, graphHash: 'fedcba9876543210' })
+  st.graph = theirs
   await page.locator('[data-save]').click()
   const banner = page.locator('[data-conflict]')
   await expect(banner).toContainText('Someone else saved this agent')
@@ -256,11 +278,16 @@ test('AC4: a 409 on save offers "Reload and reapply", which keeps my changes on 
   await expect(banner).toHaveCount(0)
   await expect(node(page, 'merge_1')).toBeVisible() // theirs
   await node(page, 'llm_1').click()
-  await expect(field(page, 'Prompt')).toHaveValue('Mine') // mine, on top
+  await expect(field(page, 'Prompt')).toHaveValue('Mine') // both changed it: mine is kept...
+  await expect(field(page, 'System instructions')).toHaveValue('their system') // ...and their edit of another field of the same node is not reverted
+  await expect(page.locator('[data-kept]')).toContainText('llm_1.prompt') // ...and the field we both changed is listed
+  await expect(page.locator('[data-kept]')).not.toContainText('system')
   await expect(page.locator('[data-save-state]')).toContainText('Unsaved changes')
   await page.locator('[data-save]').click()
-  await expect(page.locator('[data-save-state]')).toContainText('Saved · draft 6')
-  expect(st.graph.nodes.find((n) => n.id === 'llm_1').config.prompt).toBe('Mine')
+  await expect(page.locator('[data-save-state]')).toContainText('Saved · v3')
+  expect(st.puts.at(-1).baseVersion).toBe(2)
+  const saved = st.graph.nodes.find((n) => n.id === 'llm_1').config
+  expect(saved).toEqual({ prompt: 'Mine', system: 'their system' })
   expect(st.graph.nodes.some((n) => n.id === 'merge_1')).toBe(true)
   await ctx.close()
 })
@@ -268,7 +295,7 @@ test('AC4: a 409 on save offers "Reload and reapply", which keeps my changes on 
 test('AC5: a run shows live steps with their times, asks for approval, and ends with the output', async ({ browser }) => {
   const { ctx, page, st } = await open(browser, LIGHT, { graph: GOOD, revision: 3, versions: [{ version: 1, graph: GOOD, graphHash: 'abcdef0123456789', createdBy: 'me@example.com', createdAt: '2026-12-01T00:00:00.000Z' }], published: 1 })
   await page.getByRole('tab', { name: 'Run' }).click()
-  await expect(page.locator('[data-run-version]')).toHaveText('Runs version v1.')
+  await expect(page.locator('[data-run-version]')).toHaveText('Runs the latest saved version, v1.')
   await expect(page.locator('[data-run-start]')).toBeDisabled() // no input yet
   await page.getByLabel('Input', { exact: true }).fill('the week')
   await page.locator('[data-run-start]').click()
@@ -385,6 +412,7 @@ for (const variant of [
   { theme: 'light', mobile: false },
   { theme: 'dark', mobile: false },
   { theme: 'light', mobile: true },
+  { theme: 'dark', mobile: true },
 ]) {
   const tag = `${variant.theme}-${variant.mobile ? 'mobile' : 'desktop'}`
   test(`AC7: axe is clean and the screens look right (${tag})`, async ({ browser }) => {
@@ -455,3 +483,112 @@ test('QA RED: parameterized tool groups expose resource pickers', async ({ brows
 })
 
 
+
+test('keyboard only: the whole graph is built and wired without a pointer (palette Enter, inspector fields, Connections selects by typing)', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT)
+  const pressAdd = async (name) => {
+    await add(page, name).focus()
+    await page.keyboard.press('Enter')
+  }
+  await pressAdd('Manual trigger')
+  await pressAdd('Model call')
+  await page.keyboard.type('Summarise {{input}}') // the new node's Prompt has the focus
+  await pressAdd('Reply')
+  await page.keyboard.type('{{llm_1.output}}')
+  // the select of the Connections section: focus it, type the option's name; no pointer, no selectOption
+  for (const [from, to] of [['trigger_manual_1', 'Model call'], ['llm_1', 'Reply']]) {
+    await page.locator(`.react-flow__node[data-id="${from}"]`).focus() // a canvas node is a focusable element: Enter selects it
+    await page.keyboard.press('Enter')
+    const sel = page.locator('[data-connect-select="out"]')
+    await sel.focus()
+    await page.keyboard.type(to)
+    await expect(page.locator('[data-edge-row]')).toContainText(to === 'Reply' ? 'output_reply_1' : 'llm_1')
+  }
+  await expect(page.locator('[data-node-errors]')).toHaveCount(0)
+  await expect(page.locator('[data-general-errors]')).toHaveCount(0)
+  await ctx.close()
+})
+
+const GENIE = [{ kind: 'genie', spaceId: 'sp-sales', title: 'Sales space', description: 'Revenue by region' }, { kind: 'genie', spaceId: 'sp-ops', title: 'Ops space', description: '' }]
+
+test('tool pickers: a Genie space is picked from the caller\'s own list and the ref carries its spaceId; removable; a failed list says so and retries; python and web search are not offered', async ({ browser }) => {
+  const { ctx, page, st } = await open(browser, LIGHT, { graph: { nodes: [{ id: 'trigger_manual_1', type: 'trigger_manual', config: {} }, { id: 'agent_1', type: 'agent', config: { instructions: '', prompt: 'p', tools: [] }, position: { x: 300, y: 80 } }, { id: 'output_reply_1', type: 'output_reply', config: { template: '{{agent_1.output}}' }, position: { x: 600, y: 80 } }], edges: [{ id: 'a', source: 'trigger_manual_1', target: 'agent_1' }, { id: 'b', source: 'agent_1', target: 'output_reply_1' }] }, versions: [V1] })
+  let fail = true
+  await page.route('**/api/tools/genie/search**', (r) => (fail ? r.fulfill({ status: 500, json: { error: 'boom' } }) : r.fulfill({ status: 200, json: { results: GENIE } })))
+  await node(page, 'agent_1').click()
+  // only what an agent node can run
+  await expect(page.getByRole('checkbox', { name: /Python|Web search|Image generation|Memory/ })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Genie One (company data)' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Genie spaces' }).check()
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load the list.' })).toBeVisible()
+  fail = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  const pick = page.getByRole('combobox', { name: /Genie space/ })
+  await expect(pick.locator('option')).toHaveCount(3) // the prompt line and two spaces
+  await pick.selectOption({ label: 'Sales space' })
+  const list = page.getByRole('list', { name: /Selected Genie spaces/ })
+  await expect(list).toContainText('Sales space')
+  await shot(page, 'tool-picker-light')
+  await expect(pick.locator('option')).toHaveCount(2) // a chosen one is not offered again
+  await page.locator('[data-save]').click()
+  await expect(page.locator('[data-save-state]')).toContainText('Saved · v2')
+  const refs = st.graph.nodes.find((n) => n.id === 'agent_1').config.tools
+  expect(refs).toEqual([{ kind: 'genie', spaceId: 'sp-sales', title: 'Sales space', description: 'Revenue by region' }])
+  await list.getByRole('button', { name: 'Remove Sales space' }).click()
+  await expect(list).toHaveCount(0)
+  // unticking the group removes its refs; a bare {kind:'genie'} is never written
+  await page.getByRole('checkbox', { name: 'Genie spaces' }).uncheck()
+  await page.locator('[data-save]').click()
+  await expect(page.locator('[data-save-state]')).toContainText('Saved · v3')
+  expect(st.graph.nodes.find((n) => n.id === 'agent_1').config.tools).toEqual([])
+  await ctx.close()
+})
+
+test('leaving a dirty Studio asks first: the sidebar and a hash change keep it open on "Keep editing", and leave on "Discard and leave"', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT, { graph: GOOD, versions: [V1] })
+  await page.getByLabel('Agent name').fill('Unsaved report')
+  const dialog = page.getByRole('alertdialog', { name: 'Leave without saving?' })
+  await page.getByRole('button', { name: 'Projects', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Keep editing' })).toBeFocused()
+  await shot(page, 'leave-dialog-light')
+  await page.keyboard.press('Escape') // Esc keeps editing
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(/#\/agents\/studio\/12$/)
+  await expect(page.getByLabel('Agent name')).toHaveValue('Unsaved report')
+  // a hash change (what Back and a typed URL do) asks too, and a refusal puts the Studio's URL back
+  await page.evaluate(() => { location.hash = '#/history' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(page).toHaveURL(/#\/agents\/studio\/12$/)
+  await page.getByRole('button', { name: 'Back to agents' }).click()
+  await dialog.getByRole('button', { name: 'Discard and leave' }).click()
+  await expect(page).toHaveURL(/#\/agents$/)
+  await ctx.close()
+})
+
+test('a clean Studio leaves without asking', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT, { graph: GOOD, versions: [V1] })
+  await expect(node(page, 'llm_1')).toBeVisible()
+  await page.getByRole('button', { name: 'Projects', exact: true }).click()
+  await expect(page).toHaveURL(/#\/projects/)
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('Run with unsaved changes saves them first as the next version and runs THAT one', async ({ browser }) => {
+  const { ctx, page, st } = await open(browser, LIGHT, { graph: GOOD, versions: [V1] })
+  await node(page, 'llm_1').click()
+  await field(page, 'Prompt').fill('Changed {{input}}')
+  await page.getByRole('tab', { name: 'Run' }).click()
+  await expect(page.locator('[data-run-version]')).toContainText('your changes are saved first')
+  await expect(page.locator('[data-run-start]')).toContainText('Save and run')
+  await page.getByLabel('Input', { exact: true }).fill('go')
+  await page.locator('[data-run-start]').click()
+  await expect.poll(() => page.evaluate(() => window.__runBodies.length)).toBe(1)
+  expect(st.puts.map((p) => p.baseVersion)).toEqual([1])
+  expect(await page.evaluate(() => window.__runBodies)).toEqual([{ input: 'go', version: 2, lang: 'en' }])
+  expect(st.published).toBe(null) // running never publishes
+  await page.evaluate(() => window.__run.end())
+  await ctx.close()
+})

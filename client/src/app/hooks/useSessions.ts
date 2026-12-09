@@ -244,18 +244,46 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
       leavingRef.current = false
     }
   }
+  // A screen that holds unsaved work of its own (the Agent Studio) registers itself here while it is open. Every way out of it goes through
+  // passesViewGuard: the sidebar, the openers below, the chat entry points and the browser's Back/forward (hash change). The screen owns the prompt;
+  // `confirm` resolves true only when the person chose to discard. One ask at a time: a second navigation meanwhile is refused.
+  const viewLeaveRef = useRef<{ dirty: () => boolean; confirm: () => Promise<boolean> } | null>(null)
+  const viewAskingRef = useRef(false)
+  const passesViewGuard = async (): Promise<boolean> => {
+    const h = viewLeaveRef.current
+    if (!h || !h.dirty()) return true
+    if (viewAskingRef.current) return false
+    viewAskingRef.current = true
+    try {
+      return (await h.confirm()) === true
+    } catch {
+      return false
+    } finally {
+      viewAskingRef.current = false
+    }
+  }
+  /** An opener that first asks the screen being left (a no-op wrapper while nothing is registered or dirty). */
+  const viewGuarded =
+    <A extends unknown[]>(go: (...a: A) => void) =>
+    (...a: A): void => {
+      const h = viewLeaveRef.current
+      if (!h || !h.dirty()) return go(...a)
+      void passesViewGuard().then((ok) => ok && go(...a))
+    }
   // the hash of what is on screen now (what the URL must say once a Back/forward was refused)
   const hashOfScreen = () => {
     if (view === 'projects') return routeHash({ view: 'projects', projectId })
     if (view === 'chat') return routeHash({ view: 'chat', sessionId: currentId })
     if (view === 'share' && shareToken) return routeHash({ view: 'share', token: shareToken })
     if (view === 'observability') return routeHash({ view: 'observability', tab: obsTab })
+    if (view === 'agentStudio' && agentStudioId) return routeHash({ view: 'agentStudio', id: agentStudioId })
     return routeHash({ view } as Route)
   }
   // a navigation that closes studios, behind the guard. `go` runs from the latest render's closures (the state may have
   // moved while a prompt was up), so it is read from a ref rather than captured.
   const goRef = useRef({ openSession: (_id: Id) => Promise.resolve(), newChat: () => {}, startTemporaryChat: () => {}, newChatInProject: (_id: Id) => {} })
   const guardedLeave = async (go: () => void | Promise<void>, ask = true): Promise<boolean> => {
+    if (!(await passesViewGuard())) return false
     if (ask && !(await passesLeaveGuard())) return false
     await go()
     return true
@@ -403,6 +431,10 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
       return
     }
     const route = parseRoute(location.hash)
+    // Back/forward cannot be cancelled either: a screen with unsaved work asks first, and a "keep editing" puts its own URL back
+    if (viewLeaveRef.current?.dirty() && (route.view !== 'agentStudio' || route.id !== agentStudioId)) {
+      if (!(await passesViewGuard())) return void pushHash(hashOfScreen())
+    }
     if (!routeLeavesChat(route, currentId)) return applyRoute(route)
     // Back/forward cannot be cancelled: the browser has already moved the URL. So the prompt comes first and, when the
     // user keeps the work (Cancel, a failed Save, anything unknown), the URL of what is still on screen is put back.
@@ -623,10 +655,10 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   return {
     sessions, setSessions, sessionsLoading, currentId, setCurrentId, messages, setMessages, messagesRef, stickToBottomRef,
-    loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects, newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
+    loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects: viewGuarded(openProjects), newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
-    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openObservability, obsTab, openAgents, openAgentNew, openAgentStudio, agentStudioId, openSchedules, openArtifacts, openShare, shareToken,
+    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory: viewGuarded(openHistory), closeHistory: viewGuarded(closeHistory), openCosts: viewGuarded(openCosts), openObservability: viewGuarded(openObservability), obsTab, openAgents: viewGuarded(openAgents), openAgentNew: viewGuarded(openAgentNew), openAgentStudio: viewGuarded(openAgentStudio), agentStudioId, openSchedules: viewGuarded(openSchedules), openArtifacts: viewGuarded(openArtifacts), openShare: viewGuarded(openShare), shareToken, viewLeaveRef,
     retryLoad, refreshMessages, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }

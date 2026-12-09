@@ -204,12 +204,74 @@ const OUTWARD = new Set(['web-search', 'web-fetch', 'a2a', 'agent', 'mcp-externa
 /** The tool groups whose use leaves the workspace: the run asks for an approval before they send. */
 export const isOutwardTool = (kind: string): boolean => OUTWARD.has(kind)
 
-/** Adds or removes the `{kind}` ref of a tool group in `config.tools`. Refs it does not know (a Genie space, an MCP connection) are kept; an `agent` ref is never written (depth 1). */
+/**
+ * The groups an agent node can actually run: buildToolDefs gets the node's refs and nothing else (no web search, no Python, no image generation, no memory
+ * are switched on for it), so the Studio offers only these. Groups the catalog lists beyond them would be a checkbox that does nothing.
+ */
+export const STUDIO_TOOL_KINDS: readonly string[] = Object.freeze(['genie-one', 'genie', 'vector-search', 'uc', 'mcp-external'])
+/** Groups whose ref needs a target (server/tools.ts: spaceId, indexName, connectionName, the UC function): a bare `{kind}` is skipped at run time. */
+export const TARGETED_TOOL_KINDS: readonly string[] = Object.freeze(['genie', 'vector-search', 'mcp-external', 'uc'])
+
+/** Where the caller's own targets of a group are listed (the routes ToolsPicker uses: they run with the caller's token, nothing new). */
+export const TOOL_TARGET_ENDPOINT: Record<string, string> = {
+  genie: '/api/tools/genie/search',
+  'vector-search': '/api/tools/vector-search/search',
+  'mcp-external': '/api/tools/mcp/external/search',
+  uc: '/api/tools/search',
+}
+
+export interface ToolRef {
+  kind: string
+  [k: string]: unknown
+}
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
+const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+
+/** The ref a search result becomes: only the fields buildToolDefs reads. null when the result lacks its target. */
+export function toolRefFromResult(kind: string, r: Record<string, unknown>): ToolRef | null {
+  if (!r || typeof r !== 'object') return null
+  if (kind === 'genie') return isStr(r.spaceId) ? { kind, spaceId: r.spaceId, title: str(r.title, 200), description: str(r.description, 400) } : null
+  if (kind === 'vector-search') return isStr(r.indexName) ? { kind, indexName: r.indexName, ...(isStr(r.sourceTable) ? { sourceTable: r.sourceTable } : {}) } : null
+  if (kind === 'mcp-external') return isStr(r.connectionName) ? { kind, connectionName: r.connectionName, ...(isStr(r.comment) ? { comment: str(r.comment, 400) } : {}) } : null
+  if (kind === 'uc') {
+    if (!isStr(r.catalog) || !isStr(r.schema) || !isStr(r.name) || !Array.isArray(r.params)) return null
+    return { kind, catalog: r.catalog, schema: r.schema, name: r.name, fullName: str(r.fullName, 400) || `${r.catalog}.${r.schema}.${r.name}`, ...(isStr(r.comment) ? { comment: str(r.comment, 1000) } : {}), params: r.params }
+  }
+  return null
+}
+
+/** The identity of a targeted ref: what makes two refs the same tool. */
+export function toolRefId(r: { kind?: unknown; [k: string]: unknown }): string | null {
+  const v = r.kind === 'genie' ? r.spaceId : r.kind === 'vector-search' ? r.indexName : r.kind === 'mcp-external' ? r.connectionName : r.kind === 'uc' ? r.fullName : r.kind === 'genie-one' ? 'one' : null
+  return typeof v === 'string' && v ? `${String(r.kind)}:${v}` : null
+}
+
+const toolsOf = (config: Record<string, unknown>): ToolRef[] => (Array.isArray(config.tools) ? (config.tools as ToolRef[]) : [])
+export const toolRefsOfKind = (config: Record<string, unknown>, kind: string): ToolRef[] => toolsOf(config).filter((t) => t?.kind === kind)
+const MAX_TOOLS = 20 // MAX_AGENT_TOOLS in shared/agentGraph.ts
+
+/** Adds one targeted ref (no duplicates, never an `agent` ref, at most 20 tools). */
+export function addToolRef(config: Record<string, unknown>, ref: ToolRef): Record<string, unknown> {
+  const tools = toolsOf(config)
+  const id = toolRefId(ref)
+  if (!ref || ref.kind === 'agent' || !id || tools.some((t) => toolRefId(t) === id) || tools.length >= MAX_TOOLS) return { ...config, tools }
+  return { ...config, tools: [...tools, ref] }
+}
+export function removeToolRef(config: Record<string, unknown>, ref: { kind: string; [k: string]: unknown }): Record<string, unknown> {
+  const id = toolRefId(ref)
+  return { ...config, tools: toolsOf(config).filter((t) => toolRefId(t) !== id) }
+}
+
+/**
+ * Switches a group on or off. A parameterless group (Genie One) is one `{kind}` ref. A group that needs a target is never written bare: switching it on
+ * adds nothing (the picker adds the targets), switching it off removes all of its refs. Refs of kinds it does not know are kept; an `agent` ref is never written.
+ */
 export function toggleTool(config: Record<string, unknown>, kind: string, on: boolean): Record<string, unknown> {
-  const tools = (Array.isArray(config.tools) ? config.tools : []) as { kind?: unknown }[]
+  const tools = toolsOf(config)
+  if (kind === 'agent' || kind === 'agents') return { ...config, tools: tools.filter((t) => t?.kind !== 'agent') }
+  if (TARGETED_TOOL_KINDS.includes(kind)) return { ...config, tools: on ? tools : tools.filter((t) => t?.kind !== kind) }
   const rest = tools.filter((t) => t?.kind !== kind)
   const has = rest.length !== tools.length
-  if (kind === 'agent' || kind === 'agents') return { ...config, tools: tools.filter((t) => t?.kind !== 'agent') }
   return { ...config, tools: on ? (has ? tools : [...tools, { kind }]) : rest }
 }
 
@@ -327,27 +389,77 @@ export function formatMs(ms: number): string {
 /** Two graphs are the same draft (key order and the canvas position of a node that was only selected do not count; positions do). */
 export const sameGraph = (a: Graph, b: Graph): boolean => JSON.stringify(a) === JSON.stringify(b)
 
+export interface MergeConflict {
+  nodeId: string
+  /** the config key (or `type`, `position`) both sides changed to different values; `*` is a node one side removed and the other edited */
+  field: string
+}
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** One field of a three-way merge: the side that changed it wins; when both changed it differently, mine is kept and the field is reported. */
+function pick<T>(base: T, mine: T, theirs: T): { value: T; conflict: boolean } {
+  if (same(mine, base)) return { value: theirs, conflict: false }
+  if (same(theirs, base) || same(mine, theirs)) return { value: mine, conflict: false }
+  return { value: mine, conflict: true }
+}
+
+function mergeNode(base: GraphNode, mine: GraphNode, theirs: GraphNode, conflicts: MergeConflict[]): GraphNode {
+  const id = mine.id
+  const type = pick(base.type, mine.type, theirs.type)
+  if (type.conflict) conflicts.push({ nodeId: id, field: 'type' })
+  const pos = pick(base.position ?? null, mine.position ?? null, theirs.position ?? null)
+  // a position the two sides moved to different places is not worth a message: mine wins quietly
+  const config: Record<string, unknown> = {}
+  const keys = new Set([...Object.keys(base.config ?? {}), ...Object.keys(mine.config ?? {}), ...Object.keys(theirs.config ?? {})])
+  for (const k of keys) {
+    const r = pick((base.config ?? {})[k], (mine.config ?? {})[k], (theirs.config ?? {})[k])
+    if (r.conflict) conflicts.push({ nodeId: id, field: k })
+    if (r.value !== undefined) config[k] = r.value
+  }
+  return { id, type: type.value, config, ...(pos.value ? { position: pos.value } : {}) }
+}
+
 /**
- * "Reload and reapply" after a 409: the draft someone else saved (`theirs`) with this editor's own changes since `base` (what it last loaded or saved)
- * put back on top. A node I added or edited wins over theirs; a node I removed goes (with its edges); everything I did not touch is theirs.
- * An edge I added is kept when both its ends still exist; an edge I removed is removed.
+ * "Reload and reapply" after a 409, PER FIELD: the draft someone else saved (`theirs`) with this editor's own changes since `base` (what it last loaded or
+ * saved) put back on top. A node is merged key by key (each config key, the type, the position): a field only one side changed takes that side's value, so
+ * my prompt edit never reverts their edit of the node's other fields. A field BOTH changed to different values keeps mine and is listed in `conflicts`.
+ * A node I added or they added is kept; a node one side removed goes unless the other side edited it (then it stays, listed with field `*`).
+ * An edge I added is kept when both its ends exist; an edge I removed is removed; an edge they added stays.
  */
-export function reapply(base: Graph, mine: Graph, theirs: Graph): Graph {
-  const json = (v: unknown) => JSON.stringify(v)
-  const baseNodes = new Map(base.nodes.map((n) => [n.id, n]))
-  const myNodes = new Map(mine.nodes.map((n) => [n.id, n]))
-  let nodes = theirs.nodes.filter((n) => myNodes.has(n.id) || !baseNodes.has(n.id)) // what I deleted goes; what they added stays
+export function reapplyWithConflicts(base: Graph, mine: Graph, theirs: Graph): { graph: Graph; conflicts: MergeConflict[] } {
+  const conflicts: MergeConflict[] = []
+  const B = new Map(base.nodes.map((n) => [n.id, n]))
+  const M = new Map(mine.nodes.map((n) => [n.id, n]))
+  const T = new Map(theirs.nodes.map((n) => [n.id, n]))
+  const ids = [...new Set([...theirs.nodes.map((n) => n.id), ...mine.nodes.map((n) => n.id)])]
+  const nodes: GraphNode[] = []
+  for (const id of ids) {
+    const b = B.get(id)
+    const m = M.get(id)
+    const t = T.get(id)
+    if (m && t) nodes.push(b ? mergeNode(b, m, t, conflicts) : same(m, t) ? m : mergeNode({ id, type: m.type, config: {} }, m, t, conflicts)) // added on both sides: field by field against an empty base
+    else if (m && !t) {
+      if (!b) nodes.push(m) // I added it
+      else if (same(m, b)) continue // they removed it and I left it alone
+      else (nodes.push(m), conflicts.push({ nodeId: id, field: '*' })) // they removed what I edited: mine stays
+    } else if (t && !m) {
+      if (!b) nodes.push(t) // they added it
+      else if (same(t, b)) continue // I removed it and they left it alone
+      else conflicts.push({ nodeId: id, field: '*' }) // I removed what they edited: my removal stands
+    }
+  }
   const have = new Set(nodes.map((n) => n.id))
-  nodes = nodes.map((n) => (myNodes.has(n.id) && json(myNodes.get(n.id)) !== json(baseNodes.get(n.id)) ? myNodes.get(n.id)! : n))
-  for (const n of mine.nodes) if (!have.has(n.id) && (!baseNodes.has(n.id) || json(n) !== json(baseNodes.get(n.id)))) (nodes.push(n), have.add(n.id))
   const key = (e: GraphEdge) => e.id ?? edgeId(e)
   const baseEdges = new Set(base.edges.map(key))
   const myEdges = new Set(mine.edges.map(key))
   const edges = theirs.edges.filter((e) => !(baseEdges.has(key(e)) && !myEdges.has(key(e))))
   const seen = new Set(edges.map(key))
   for (const e of mine.edges) if (!baseEdges.has(key(e)) && !seen.has(key(e))) (edges.push(e), seen.add(key(e)))
-  return { nodes, edges: edges.filter((e) => have.has(e.source) && have.has(e.target)) }
+  return { graph: { nodes, edges: edges.filter((e) => have.has(e.source) && have.has(e.target)) }, conflicts }
 }
+
+export const reapply = (base: Graph, mine: Graph, theirs: Graph): Graph => reapplyWithConflicts(base, mine, theirs).graph
 
 // ---- the Studio tour -----------------------------------------------------------------------------------------------------------------
 

@@ -17,10 +17,17 @@ import {
   parseTourMemory,
   shouldAutoStartStudioTour,
   reapply,
+  reapplyWithConflicts,
   reduceRun,
   removeNode,
   setField,
   toggleTool,
+  addToolRef,
+  removeToolRef,
+  toolRefsOfKind,
+  toolRefFromResult,
+  STUDIO_TOOL_KINDS,
+  TARGETED_TOOL_KINDS,
 } from './studioLogic.ts'
 import type { NodeCatalog } from './studioLogic.ts'
 
@@ -129,17 +136,54 @@ test('setField writes a value; an emptied optional field is removed, an emptied 
   assert.deepEqual(setField({ prompt: 'a' }, f('temperature'), 'abc'), { prompt: 'a' })
 })
 
-test('toggleTool adds and removes a {kind} ref, keeps refs it does not know, and never writes an agent ref', () => {
-  let cfg: Record<string, unknown> = { tools: [{ kind: 'mcp', connectionName: 'x' }] }
-  cfg = toggleTool(cfg, 'web-search', true)
-  assert.deepEqual(cfg.tools, [{ kind: 'mcp', connectionName: 'x' }, { kind: 'web-search' }])
-  cfg = toggleTool(cfg, 'web-search', true)
+test('toggleTool adds and removes the ref of a parameterless group, keeps refs it does not know, and never writes an agent ref', () => {
+  let cfg: Record<string, unknown> = { tools: [{ kind: 'mcp-external', connectionName: 'x' }] }
+  cfg = toggleTool(cfg, 'genie-one', true)
+  assert.deepEqual(cfg.tools, [{ kind: 'mcp-external', connectionName: 'x' }, { kind: 'genie-one' }])
+  cfg = toggleTool(cfg, 'genie-one', true)
   assert.equal((cfg.tools as unknown[]).length, 2, 'no duplicate')
-  cfg = toggleTool(cfg, 'web-search', false)
-  assert.deepEqual(cfg.tools, [{ kind: 'mcp', connectionName: 'x' }])
+  cfg = toggleTool(cfg, 'genie-one', false)
+  assert.deepEqual(cfg.tools, [{ kind: 'mcp-external', connectionName: 'x' }])
   assert.deepEqual(toggleTool({ tools: [] }, 'agent', true).tools, [])
   assert.equal(isOutwardTool('web-search'), true)
   assert.equal(isOutwardTool('python'), false)
+})
+
+test('a group that needs a target (Genie space, Vector Search index, MCP connection, UC function) never gets a bare {kind} ref: it is switched off by clearing its refs', () => {
+  const cfg = { tools: [{ kind: 'genie', spaceId: 's1', title: 'Sales' }, { kind: 'genie-one' }] }
+  assert.deepEqual(toggleTool(cfg, 'genie', true).tools, cfg.tools, 'switching on adds nothing: the picker adds the targets')
+  assert.deepEqual(toggleTool(cfg, 'genie', false).tools, [{ kind: 'genie-one' }])
+  assert.deepEqual([...TARGETED_TOOL_KINDS].sort(), ['genie', 'mcp-external', 'uc', 'vector-search'])
+  // the Studio offers only what an agent node can run (python, image and web search are not wired into it)
+  assert.deepEqual([...STUDIO_TOOL_KINDS].sort(), ['genie', 'genie-one', 'mcp-external', 'uc', 'vector-search'])
+})
+
+test('toolRefFromResult keeps what the runtime needs per kind (spaceId, indexName, connectionName, the UC function) and nothing it does not; addToolRef/removeToolRef dedupe by target and cap the count', () => {
+  const g = toolRefFromResult('genie', { kind: 'genie', spaceId: 'sp1', title: 'Sales', description: 'd'.repeat(900), extra: 'x' })
+  assert.deepEqual(g, { kind: 'genie', spaceId: 'sp1', title: 'Sales', description: 'd'.repeat(400) })
+  assert.deepEqual(toolRefFromResult('vector-search', { kind: 'vector-search', indexName: 'c.s.idx', sourceTable: 'c.s.t', noise: 1 }), { kind: 'vector-search', indexName: 'c.s.idx', sourceTable: 'c.s.t' })
+  assert.deepEqual(toolRefFromResult('mcp-external', { kind: 'mcp-external', connectionName: 'gh', comment: 'git', displayName: 'GitHub', refused: undefined }), { kind: 'mcp-external', connectionName: 'gh', comment: 'git' })
+  const uc = { kind: 'uc', catalog: 'c', schema: 's', name: 'f', fullName: 'c.s.f', comment: 'x', params: [{ name: 'a', jsonSchema: { type: 'string' } }], supported: true }
+  assert.deepEqual(toolRefFromResult('uc', uc), { kind: 'uc', catalog: 'c', schema: 's', name: 'f', fullName: 'c.s.f', comment: 'x', params: [{ name: 'a', jsonSchema: { type: 'string' } }] })
+  // without the target the result is not a ref
+  assert.equal(toolRefFromResult('genie', { kind: 'genie', title: 'no id' }), null)
+  assert.equal(toolRefFromResult('vector-search', {}), null)
+  assert.equal(toolRefFromResult('mcp-external', { connectionName: 5 }), null)
+  assert.equal(toolRefFromResult('uc', { kind: 'uc', fullName: 'c.s.f' }), null, 'a UC ref needs catalog, schema, name and params, like buildToolDefs')
+  assert.equal(toolRefFromResult('python', { kind: 'python' }), null)
+
+  let cfg: Record<string, unknown> = {}
+  cfg = addToolRef(cfg, g!)
+  cfg = addToolRef(cfg, g!)
+  assert.equal((cfg.tools as unknown[]).length, 1, 'the same space twice is one ref')
+  cfg = addToolRef(cfg, { kind: 'genie', spaceId: 'sp2', title: 'Ops' })
+  assert.deepEqual(toolRefsOfKind(cfg, 'genie').map((r) => r.spaceId), ['sp1', 'sp2'])
+  cfg = removeToolRef(cfg, { kind: 'genie', spaceId: 'sp1' })
+  assert.deepEqual(toolRefsOfKind(cfg, 'genie').map((r) => r.spaceId), ['sp2'])
+  assert.deepEqual(addToolRef({ tools: [] }, { kind: 'agent', key: 'studio:1' } as never).tools, [], 'an agent ref is never written')
+  let full: Record<string, unknown> = {}
+  for (let i = 0; i < 25; i++) full = addToolRef(full, { kind: 'genie', spaceId: `s${i}`, title: 't' })
+  assert.equal((full.tools as unknown[]).length, 20, 'at most 20 tools per agent node (MAX_AGENT_TOOLS)')
 })
 
 test('reduceRun follows the SSE events: steps in order with their meters, an approval request, the output and the end', () => {
@@ -215,6 +259,26 @@ test('QA RED: reapply preserves remote edits to untouched fields of a locally ed
   const theirs: Graph = { nodes: [{ id: 'llm_1', type: 'llm', config: { prompt: 'base prompt', system: 'their system' } }], edges: [] }
 
   assert.deepEqual(reapply(base, mine, theirs).nodes[0]?.config, { prompt: 'my prompt', system: 'their system' })
+})
+
+test('reapplyWithConflicts merges per field: the other side keeps its edits to other keys, the position and the type; a field both changed keeps mine and is LISTED; a remove against an edit stays and is listed', () => {
+  const n = (config: Record<string, unknown>, x = 0) => ({ id: 'a', type: 'llm' as const, config, position: { x, y: 0 } })
+  const base: Graph = { nodes: [n({ prompt: 'p', system: 's', model: 'm' })], edges: [] }
+  const mine: Graph = { nodes: [n({ prompt: 'MINE', system: 's', model: 'm1' })], edges: [] }
+  const theirs: Graph = { nodes: [n({ prompt: 'p', system: 'THEIRS', model: 'm2', temperature: 1 }, 50)], edges: [] }
+  const r = reapplyWithConflicts(base, mine, theirs)
+  assert.deepEqual(r.graph.nodes[0]!.config, { prompt: 'MINE', system: 'THEIRS', model: 'm1', temperature: 1 })
+  assert.deepEqual(r.graph.nodes[0]!.position, { x: 50, y: 0 }, 'only they moved it')
+  assert.deepEqual(r.conflicts, [{ nodeId: 'a', field: 'model' }], 'only the key both changed differently is reported')
+  // a key I deleted that they left alone is gone; a key they deleted that I left alone is gone
+  const del = reapplyWithConflicts(base, { nodes: [n({ prompt: 'p', model: 'm' })], edges: [] }, { nodes: [n({ prompt: 'p', system: 's' })], edges: [] })
+  assert.deepEqual(del.graph.nodes[0]!.config, { prompt: 'p' })
+  assert.deepEqual(del.conflicts, [])
+  // I removed a node they edited, they removed a node I edited
+  const two = (x: string): Graph => ({ nodes: [{ id: 'a', type: 'llm', config: { prompt: x } }, { id: 'b', type: 'llm', config: { prompt: x } }], edges: [] })
+  const rm = reapplyWithConflicts(two('p'), { nodes: [{ id: 'b', type: 'llm', config: { prompt: 'mine' } }], edges: [] }, { nodes: [{ id: 'a', type: 'llm', config: { prompt: 'theirs' } }], edges: [] })
+  assert.deepEqual(rm.graph.nodes.map((x) => x.id), ['b'], 'a was removed by me (their edit loses), b was removed by them (my edit stays)')
+  assert.deepEqual(rm.conflicts.sort((x, y) => x.nodeId.localeCompare(y.nodeId)), [{ nodeId: 'a', field: '*' }, { nodeId: 'b', field: '*' }])
 })
 
 test('the Studio tour starts by itself only while the browser remembers nothing; done and skipped are both remembered; garbage counts as nothing', () => {

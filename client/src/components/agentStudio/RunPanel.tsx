@@ -15,7 +15,10 @@ interface Props {
   onInput: (v: string) => void
   /** the version a run executes, null when none is published */
   version: number | null
-  stale: boolean
+  /** the version was picked in Versions (else it is the latest saved) */
+  picked: boolean
+  /** the canvas has changes the run would not see: Run saves them first as the next version */
+  saveFirst: boolean
   busy: boolean
   problem: string | null
   onRun: () => void
@@ -26,7 +29,7 @@ interface Props {
 
 const money = (v: number) => (v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`)
 
-export default function RunPanel({ run, graph, input, onInput, version, stale, busy, problem, onRun, onCancel, onDecision, onSelectNode }: Props) {
+export default function RunPanel({ run, graph, input, onInput, version, picked, saveFirst, busy, problem, onRun, onCancel, onDecision, onSelectNode }: Props) {
   const t = useT()
   const uid = useId()
   const live = run.status === 'running' || run.status === 'awaiting_approval'
@@ -41,11 +44,11 @@ export default function RunPanel({ run, graph, input, onInput, version, stale, b
     <div data-tour="studio-run" className="p-3 space-y-4" role="group" aria-label={t('agentStudio.run.title')}>
       <h2 className="text-body font-semibold text-[var(--text)]">{t('agentStudio.run.title')}</h2>
       <p className="text-label text-[var(--muted)]" data-run-version>
-        {version ? t('agentStudio.run.runsVersion', { n: version }) : t('agentStudio.run.noVersion')}
+        {saveFirst ? t('agentStudio.run.runsNext') : version ? t(picked ? 'agentStudio.run.runsPicked' : 'agentStudio.run.runsLatest', { n: version }) : t('agentStudio.run.noVersion')}
       </p>
-      {stale && version && (
+      {saveFirst && (
         <p className="rounded-control border border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-2 text-label text-[var(--warning)]" role="status">
-          {t('agentStudio.run.stale')}
+          {t('agentStudio.run.unsaved')}
         </p>
       )}
       <div className="space-y-1">
@@ -55,8 +58,8 @@ export default function RunPanel({ run, graph, input, onInput, version, stale, b
         <textarea id={`${uid}-in`} rows={3} className={`${inputCls} py-2 resize-y`} value={input} onChange={(e) => onInput(e.target.value)} disabled={live} maxLength={20000} />
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={primaryBtn} onClick={onRun} disabled={live || busy || !version || !input.trim()} data-run-start>
-          <Icon.Play size={16} /> {t('agentStudio.run.start')}
+        <button type="button" className={primaryBtn} onClick={onRun} disabled={live || busy || (!version && !saveFirst) || !input.trim()} data-run-start>
+          <Icon.Play size={16} /> {t(saveFirst ? 'agentStudio.run.saveAndRun' : 'agentStudio.run.start')}
         </button>
         {live && (
           <button type="button" className={ghostBtn} onClick={onCancel} data-run-cancel>

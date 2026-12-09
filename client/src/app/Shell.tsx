@@ -50,7 +50,7 @@ function StudioLoading() {
   return (
     <main className="flex-1 min-w-0 grid place-items-center">
       <p role="status" className="text-body text-[var(--muted)]">
-        {t('agentStudio.loading')}
+        {t('agentsHub.studio.loading')}
       </p>
     </main>
   )
@@ -383,7 +383,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
       ) : s.view === 'agentStudio' && s.agentStudioId ? (
         // its own chunk (the canvas library is large): the chat and the other tabs never load it
         <Suspense fallback={<StudioLoading />}>
-          <AgentStudio key={s.agentStudioId} id={s.agentStudioId} onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} />
+          <AgentStudio key={s.agentStudioId} id={s.agentStudioId} onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} leaveRef={s.viewLeaveRef} />
         </Suspense>
       ) : s.view === 'schedules' && agents.enabled ? (
         <AgentsPanel

@@ -62,7 +62,7 @@ export default function AgentDrawer({ agent: a, onClose, onUse, onEdit }: { agen
           </button>
           {a.source === 'studio' && (a.access === 'owner' || a.access === 'editor') && onEdit && (
             <button type="button" className={`${ghostBtn} w-full`} onClick={onEdit} data-edit-agent>
-              <Icon.Pencil size={16} /> {t('agentStudio.edit')}
+              <Icon.Pencil size={16} /> {t('agentsHub.studio.edit')}
             </button>
           )}
           {!usable && <p className="text-label text-[var(--muted)]">{t('agentsHub.notUsable')}</p>}
