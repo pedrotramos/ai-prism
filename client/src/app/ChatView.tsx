@@ -14,6 +14,7 @@ import SourceChips from '../components/composer/SourceChips.tsx'
 import UcSkillsPicker from '../components/composer/UcSkillsPicker.tsx'
 import { useUcSkills } from './hooks/useUcSkills.ts'
 import { slashSkillsFrom } from '../lib/ucSkills.ts'
+import { useAgentCatalog } from '../lib/agentCatalog.ts'
 import Message from '../components/Message.tsx'
 import Welcome from '../components/Welcome.tsx'
 import SessionSkeleton from '../components/SessionSkeleton.tsx'
@@ -123,6 +124,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   // the released Unity Catalog skills of this chat (SK2): the "/" menu, the per-chat picker and what travels with a send
   const uc = useUcSkills(s.currentId)
   const slashSkills = useMemo(() => slashSkillsFrom(uc.list), [uc.list])
+  // the agents this user can run: the `@` list and the picker section (none when the org policy turns the group off)
+  const catalogAgents = useAgentCatalog(cfg.toolPolicy?.agents !== false)
 
   // MCP Apps (W4-5): a View's `ui/message` lands in the composer; the user reads it and presses Send (never auto-sent)
   useEffect(() => {
@@ -299,7 +302,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     <Composer
       value={s.input}
       onChange={s.setInput}
-      onSend={(text: string, f: File[], o?: { skills: (string | number)[] }) => turn.sendMessage(text, f, { skills: o?.skills, skillModes: uc.modes })}
+      onSend={(text: string, f: File[], o?: { skills?: (string | number)[]; agents?: string[] }) => turn.sendMessage(text, f, { skills: o?.skills, skillModes: uc.modes, agents: o?.agents })}
+      agents={catalogAgents}
       skills={slashSkills}
       onStop={turn.stop}
       streaming={streaming}
@@ -321,6 +325,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           disabled={settingsLocked}
           toolPolicy={cfg.toolPolicy}
           webSearchAvailable={cfg.webSearchAvailable}
+          agents={catalogAgents}
           onOpenMcpSettings={() => cfg.openSettings('mcp')}
           placement="up"
         />

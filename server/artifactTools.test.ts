@@ -245,6 +245,33 @@ test('update_deck: rebuilds only the listed slides, copies the rest, stages a ne
   assert.equal(events[0].total, 4, 'total = the revised deck length (kept + rewritten + appended)')
 })
 
+test('update_deck: live-build deltas stream under the final index of each rewritten or appended slide', async () => {
+  const source = { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>', '<section>B</section>', '<section>C</section>'], format: 'html' }
+  const generated: Loose = {
+    generateDeckFromOutline: async (_t: unknown, _m: unknown, outline: Loose, opts: Loose) => {
+      opts.onTitle?.(outline.title, outline.slides.length)
+      const slides = outline.slides.map((s: Loose) => `<section class="slide"><h2>${s.headline}</h2></section>`)
+      slides.forEach((h: string, j: number) => {
+        opts.onSlideDelta?.(j, '<section class="slide">')
+        opts.onSlideDelta?.(j, `<h2>${outline.slides[j].headline}</h2>`)
+        opts.onSlide?.(h, j)
+      })
+      return { slides, usage: null, ok: slides.length, cancelled: false }
+    },
+  }
+  const { deps } = fakeDeps({ getDeck: async () => source, ...generated })
+  const { ctx, events } = ctxFor()
+  await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', title: 'New', slides: [{ index: 1, headline: 'B2' }, { index: 7, headline: 'D' }] }, ctx, deps)
+  const deltas = events.filter((e) => e.type === 'deck_slide_delta')
+  assert.deepEqual([...new Set(deltas.map((e) => e.index))].sort(), [1, 3], 'rewritten slide 1 and the appended slide (final index 3)')
+  assert.ok(deltas.every((e) => e.attempt === 0 && typeof e.chunk === 'string'))
+  for (const i of [1, 3]) {
+    const first = events.findIndex((e) => e.type === 'deck_slide_delta' && e.index === i)
+    const done = events.findIndex((e) => e.type === 'deck_slide' && e.index === i)
+    assert.ok(first >= 0 && first < done, `slide ${i}: deltas before its finished slide`)
+  }
+})
+
 test('update_spreadsheet: replaces sheets by name and appends new ones', async () => {
   const table = (v: unknown) => ({ kind: 'table', columns: [{ header: 'V' }], rows: [[v]] })
   const source = { id: '5', sessionId: '1', title: 'Book', sheets: [{ name: 'A', blocks: [table('a')] }, { name: 'B', blocks: [table('b')] }] }

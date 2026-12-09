@@ -153,6 +153,8 @@ const catalog: Record<keyof typeof en, string> = {
   'deckStudio.freeformLayout': 'Edição livre (canvas de elementos)',
   'deckStudio.htmlSlideNote': 'Slide em HTML — para ajustar, descreva a mudança na barra acima (ex.: "resuma os bullets", "troque o gráfico por uma tabela").',
   'deckStudio.building': 'Montando os slides…',
+  'deckStudio.live.title': 'Slide {n}, em construção',
+  'deckStudio.live.chip': 'montando',
   'deckStudio.htmlEdit.toggle': 'Editar',
   'deckStudio.htmlEdit.toggleTitle': 'Editar o slide diretamente: clique em qualquer elemento para ajustá-lo',
   'deckStudio.htmlEdit.layers': 'Elementos',

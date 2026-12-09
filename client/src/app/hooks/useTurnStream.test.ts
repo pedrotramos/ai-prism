@@ -261,3 +261,34 @@ test('a zip refusal code is shown as its copy, and streamErrors keeps the code',
   assert.deepEqual(h.streamErrors, ['zip_bomb'])
   assert.deepEqual(seen, ['zip_bomb'])
 })
+
+test('deck_slide_delta builds the live view per slide; the finished slide replaces it; a replay from zero rebuilds it', () => {
+  const run = () => {
+    let deck: any = null
+    const h = makeSSEHandler({
+      setTarget: () => {},
+      accRef: { value: '' },
+      setDeckStudioId: () => {},
+      setStreamingDeck: (v: any) => {
+        deck = typeof v === 'function' ? v(deck) : v
+      },
+    })
+    return { h, get deck() { return deck } }
+  }
+  const events = [
+    { type: 'deck_stream_start', title: 'T', total: 2 },
+    { type: 'deck_slide_delta', index: 0, attempt: 0, chunk: '<section><h2>Olá' },
+    { type: 'deck_slide_delta', index: 0, attempt: 0, chunk: '</h2>' },
+    { type: 'deck_slide_delta', index: 1, attempt: 0, chunk: '<section>B' },
+  ]
+  const a = run()
+  for (const e of events) a.h(e as any)
+  assert.deepEqual(a.deck.live, { 0: '<section><h2>Olá</h2>', 1: '<section>B' })
+  assert.equal(a.deck.streaming, true)
+  const b = run() // a re-attach replays the persisted frames from the start
+  for (const e of events) b.h(e as any)
+  assert.deepEqual(b.deck.live, a.deck.live)
+  a.h({ type: 'deck_slide', index: 0, html: '<section><h2>Olá</h2></section>' } as any)
+  assert.deepEqual(a.deck.live, { 1: '<section>B' }, 'the finished slide drops its live copy')
+  assert.equal(a.deck.slides[0], '<section><h2>Olá</h2></section>')
+})

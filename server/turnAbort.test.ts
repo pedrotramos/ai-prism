@@ -140,7 +140,7 @@ const OUTLINE = {
   title: 'Abort deck',
   slides: Array.from({ length: 8 }, (_, i) => ({ kind: 'content', headline: `Slide ${i + 1}` })),
 }
-const isSlideCall = (r: Loose) => r.body && !r.body.stream && /<section> do slide \d+:\s*$/.test(lastUser(r.body))
+const isSlideCall = (r: Loose) => r.body && /<section> do slide \d+:\s*$/.test(lastUser(r.body))
 
 test('generateDeckFromOutline: without a signal every slide is materialized', async () => {
   const slides = []

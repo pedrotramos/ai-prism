@@ -98,6 +98,7 @@ export default {
   'tools.noToolCalling': "This model doesn't support tool calling.",
   'tools.addHeading': 'Add tools',
   'tools.catGenieSpaces': 'Genie Agents',
+  'tools.catAgents': 'Agents',
   'tools.catUcFunctions': 'Unity Catalog Functions',
   'tools.catVectorSearch': 'Vector Search Indexes',
   'tools.catExternalMcp': 'External MCPs',
