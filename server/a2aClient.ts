@@ -56,6 +56,7 @@ export interface CallOpts {
 }
 
 const MAX_SKILLS = 20
+const MAX_INTERFACES = 16
 const ACCEPTED_KINDS = new Set(['http', 'oauth2', 'openIdConnect'])
 const KIND_OF: Record<string, string> = { httpAuthSecurityScheme: 'http', apiKeySecurityScheme: 'apiKey', oauth2SecurityScheme: 'oauth2', openIdConnectSecurityScheme: 'openIdConnect', mtlsSecurityScheme: 'mtls' }
 const TERMINAL = new Set(['completed', 'failed', 'canceled', 'cancelled', 'rejected'])
@@ -93,7 +94,9 @@ export function validateAgentCard(raw: unknown, { allowUrl, cfg = a2aConfig() }:
   if (!isObj(raw)) throw bad('O Agent Card não é um objeto JSON.')
   const name = clean(raw.name, 120)
   if (!name) throw bad('O Agent Card não tem nome.')
-  const interfaces = Array.isArray(raw.supportedInterfaces) ? raw.supportedInterfaces.slice(0, 16) : []
+  const interfaces = Array.isArray(raw.supportedInterfaces) ? raw.supportedInterfaces : []
+  // every declared interface is validated below, so a card cannot hide a bad URL past a truncation: one with more than the cap is refused whole
+  if (interfaces.length > MAX_INTERFACES) throw bad('O Agent Card declara interfaces demais.')
   if (!interfaces.length) throw bad('O Agent Card não declara supportedInterfaces (A2A 1.0).')
   let chosen: string | null = null
   for (const itf of interfaces) {
