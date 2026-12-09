@@ -9,6 +9,9 @@ import VoiceOverlay from '../components/VoiceOverlay.tsx'
 import DeckStudio from '../components/DeckStudio.tsx'
 import SpreadsheetStudio from '../components/SpreadsheetStudio.tsx'
 import DocumentStudio from '../components/DocumentStudio.tsx'
+import type { CatalogAgent } from '../lib/agentCatalog.ts'
+import AgentsTab from '../components/agentsHub/AgentsTab.tsx'
+import AgentStudioEntry from '../components/agentsHub/AgentStudioEntry.tsx'
 import AgentsPanel from '../components/agents/AgentsPanel.tsx'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
@@ -228,6 +231,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   // The Artifacts tab (SH3): "Open" goes to the artifact's chat, then its studio. Studios close when the chat changes
   // (useStudios, on navKey), so the studio is requested here and opened once the chat is on screen, one tick after that
   // commit (a child's effect runs before App's, which is where the studios are closed).
+  // "Use in chat" (Agents tab): the agent whose `@` chip the next chat screen opens with; the composer takes it once and clears it
+  const [seedAgent, setSeedAgent] = useState<CatalogAgent | null>(null)
   const [pendingStudio, setPendingStudio] = useState<{ sessionId: string | null; studio: { kind: 'deck' | 'sheet' | 'doc'; id: string }; at: number } | null>(null)
   const openArtifact: ArtifactsPageProps['onOpen'] = async (plan) => {
     closeDrawer()
@@ -272,8 +277,11 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         costsActive={s.view === 'costs'}
         onOpenObservability={cfg.isAdmin ? () => (closeDrawer(), s.openObservability()) : undefined}
         observabilityActive={s.view === 'observability'}
-        onOpenAgents={agents.enabled ? () => (closeDrawer(), s.openAgents()) : undefined}
-        agentsActive={s.view === 'agents' && agents.enabled}
+        // the Agents tab is always there (the catalog says by itself when the admin turned agents off); the scheduled-agents page only while its feature is on
+        onOpenAgents={() => (closeDrawer(), s.openAgents())}
+        agentsActive={s.view === 'agents' || s.view === 'agentNew'}
+        onOpenSchedules={agents.enabled ? () => (closeDrawer(), s.openSchedules()) : undefined}
+        schedulesActive={s.view === 'schedules' && agents.enabled}
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
         onOpenProjects={() => (closeDrawer(), s.openProjects())}
         projectsActive={s.view === 'projects'}
@@ -341,7 +349,19 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           }}
           onMenu={() => layout.setSidebarOpen(true)}
         />
-      ) : s.view === 'agents' && agents.enabled ? (
+      ) : s.view === 'agents' ? (
+        <AgentsTab
+          onBack={s.closeHistory}
+          onOpenMenu={() => layout.setSidebarOpen(true)}
+          onCreate={s.openAgentNew}
+          onUseInChat={(agent) =>
+            void s.newChat().then((went) => {
+              if (went) setSeedAgent(agent) // the studios kept their work otherwise: nothing is seeded
+            })}
+        />
+      ) : s.view === 'agentNew' ? (
+        <AgentStudioEntry onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} />
+      ) : s.view === 'schedules' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}
           defaultModel={cfg.model || ''}
@@ -395,6 +415,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           onOpenMenu={() => layout.setSidebarOpen(true)}
           onOpenVoice={() => voice.setOpen(true)}
           notify={toasts.pushToast}
+          seedAgent={seedAgent}
+          onSeedAgentTaken={() => setSeedAgent(null)}
         />
       )}
 

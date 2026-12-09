@@ -10,7 +10,9 @@
 //   #/observability[/:tab]  admin Observability page (activity, audit, ...); the tab is kept as typed
 //   #/artifacts         every deck, spreadsheet, document and image of the caller (Artifacts tab)
 //   #/s/:token          a share the caller received (a snapshot, read only)
-//   #/agents            scheduled agents (only while the server says the feature is on)
+//   #/agents            the Agents tab: every agent the caller can run (Studio, A2A, Unity Gateway)
+//   #/agents/new        the Agent Studio entry ("Create agent")
+//   #/schedules         scheduled agents (W4-4; only while the server says the feature is on)
 //   #/projects[/:id]    reserved: projects (parsed, not routed yet)
 //
 // Anything else falls back to a new chat, never to a blank page.
@@ -22,6 +24,8 @@ export type Route =
   | { view: 'costs' }
   | { view: 'observability'; tab: string | null }
   | { view: 'agents' }
+  | { view: 'agentNew' }
+  | { view: 'schedules' }
   | { view: 'artifacts' }
   | { view: 'share'; token: string }
   | { view: 'projects'; projectId: string | null }
@@ -46,6 +50,7 @@ export function parseRoute(hash: string = ''): Route {
   if (!head) return { ...NEW_CHAT }
   if (head === 'chat') return { view: 'chat', sessionId: id ? decode(id) : null }
   if (id) {
+    if (head === 'agents' && id === 'new') return { view: 'agentNew' }
     if (head === 'projects') return { view: 'projects', projectId: decode(id) }
     if (head === 's') return { view: 'share', token: decode(id) }
     return { ...NEW_CHAT }
@@ -53,6 +58,7 @@ export function parseRoute(hash: string = ''): Route {
   if (head === 'history') return { view: 'history' }
   if (head === 'costs') return { view: 'costs' }
   if (head === 'agents') return { view: 'agents' }
+  if (head === 'schedules') return { view: 'schedules' }
   if (head === 'artifacts') return { view: 'artifacts' }
   if (head === 'projects') return { view: 'projects', projectId: null }
   return { ...NEW_CHAT }
@@ -69,6 +75,10 @@ export function routeHash(route: Readonly<Route> = NEW_CHAT): string {
       return route.tab ? `#/observability/${encodeURIComponent(route.tab)}` : '#/observability'
     case 'agents':
       return '#/agents'
+    case 'agentNew':
+      return '#/agents/new'
+    case 'schedules':
+      return '#/schedules'
     case 'artifacts':
       return '#/artifacts'
     case 'share':

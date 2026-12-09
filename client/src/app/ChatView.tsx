@@ -15,6 +15,7 @@ import UcSkillsPicker from '../components/composer/UcSkillsPicker.tsx'
 import { useUcSkills } from './hooks/useUcSkills.ts'
 import { slashSkillsFrom } from '../lib/ucSkills.ts'
 import { useAgentCatalog } from '../lib/agentCatalog.ts'
+import type { CatalogAgent } from '../lib/agentCatalog.ts'
 import Message from '../components/Message.tsx'
 import Welcome from '../components/Welcome.tsx'
 import SessionSkeleton from '../components/SessionSkeleton.tsx'
@@ -115,9 +116,12 @@ interface ChatViewProps {
   sharePending?: boolean
   /** bumped when the sharing dialog changed something: the chat reads its live-share state again */
   shareVersion?: number
+  /** an agent to open the composer with as an `@` chip ("Use in chat" of the Agents tab); the composer takes it once */
+  seedAgent?: CatalogAgent | null
+  onSeedAgentTaken?: () => void
 }
 
-export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false, shareVersion = 0 }: ChatViewProps) {
+export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false, shareVersion = 0, seedAgent = null, onSeedAgentTaken }: ChatViewProps) {
   const { t, locale } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
   const { messages, streaming, stickToBottomRef } = s
@@ -304,6 +308,9 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       onChange={s.setInput}
       onSend={(text: string, f: File[], o?: { skills?: (string | number)[]; agents?: string[] }) => turn.sendMessage(text, f, { skills: o?.skills, skillModes: uc.modes, agents: o?.agents })}
       agents={catalogAgents}
+      chatKey={s.navKey}
+      seedAgent={seedAgent}
+      onSeedAgentTaken={onSeedAgentTaken}
       skills={slashSkills}
       onStop={turn.stop}
       streaming={streaming}

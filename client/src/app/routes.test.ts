@@ -43,6 +43,18 @@ test('#/agents is recognised and built back', () => {
   assert.deepEqual(parseRoute('#/agents/7'), { view: 'chat', sessionId: null })
 })
 
+test('#/schedules is the legacy scheduled-agents page; #/agents/new is the Studio entry placeholder', () => {
+  assert.deepEqual(parseRoute('#/schedules'), { view: 'schedules' })
+  assert.deepEqual(parseRoute('#/schedules/'), { view: 'schedules' })
+  assert.deepEqual(parseRoute('#/schedules?x=1'), { view: 'schedules' })
+  assert.equal(routeHash({ view: 'schedules' }), '#/schedules')
+  assert.deepEqual(parseRoute('#/schedules/7'), { view: 'chat', sessionId: null })
+  assert.deepEqual(parseRoute('#/agents/new'), { view: 'agentNew' })
+  assert.equal(routeHash({ view: 'agentNew' }), '#/agents/new')
+  // any other id under #/agents still falls back to a new chat
+  assert.deepEqual(parseRoute('#/agents/new/x'), { view: 'chat', sessionId: null })
+})
+
 test('a query string after the route is ignored', () => {
   assert.deepEqual(parseRoute('#/chat/25?x=1'), { view: 'chat', sessionId: '25' })
   assert.deepEqual(parseRoute('#/history?q=deck'), { view: 'history' })

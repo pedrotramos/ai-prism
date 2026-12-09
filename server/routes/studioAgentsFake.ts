@@ -155,7 +155,7 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
       if (rankOf(who, id) < 3) return 'not_found' as const
       const row = agents.get(id)!.broad.find((b) => b.id === rid)
       if (!row) return 'not_found' as const
-      if (row.status !== 'pending') return 'not_pending' as const
+      if (row.status !== 'pending' && row.status !== 'approved') return 'not_pending' as const // an approved one is unshared by the owner (D101)
       row.status = 'withdrawn'
       return 'ok' as const
     },
