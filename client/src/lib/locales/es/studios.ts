@@ -254,6 +254,8 @@ const catalog: Record<keyof typeof en, string> = {
   'deckStudio.htmlEdit.tool.arrow': 'Flecha',
   'deckStudio.htmlEdit.tool.image': 'Imagen',
   'deckStudio.building': 'Montando las diapositivas…',
+  'deckStudio.live.title': 'Diapositiva {n}, en construcción',
+  'deckStudio.live.chip': 'armando',
   'deckStudio.revertSemanticTitle': 'Descarta los elementos y vuelve al diseño estructurado original',
   'deckStudio.revertSemantic': 'Revertir al diseño semántico',
   'deckStudio.field.background': 'Fondo',

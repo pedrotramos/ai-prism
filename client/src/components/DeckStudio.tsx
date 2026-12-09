@@ -3,6 +3,8 @@ import type { ClipboardEvent as ReactClipboardEvent, ComponentProps, ComponentTy
 import type { CloseOutcome, StudioCloseHandle } from '../app/studioClose.ts'
 import * as Icon from './Icons.tsx'
 import HtmlSlideFrame from './deck/HtmlSlideFrame.tsx'
+import LiveSlideFrame from './deck/LiveSlideFrame.tsx'
+import { followIndex } from './deck/liveSlide.ts'
 import HtmlSlideInspectorJs from './deck/HtmlSlideInspector.tsx'
 import SlideGridOverlay from './deck/SlideGridOverlay.tsx'
 import { dsBackgroundSwatches } from './deck/slideDesign.ts'
@@ -122,6 +124,7 @@ interface Deck {
   sessionId?: unknown
   streaming?: boolean
   total?: number
+  live?: Record<number, string>
   [key: string]: unknown
 }
 interface DsTemplate {
@@ -582,6 +585,8 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // Peak-End: "Deck ready · N slides" once a live-built deck lands
   const [completion, setCompletion] = useState<{ n: number } | null>(null)
   const wasStreaming = useRef(false)
+  // live build: the studio follows the slide being written until the user moves; after that it never steals focus
+  const userNavigated = useRef(false)
   const mobile = useIsMobile()
   const overlay = useIsOverlay() // ≤ 1100 px: the panel floats over the chat as a modal layer
   const rootRef = useRef<HTMLDivElement>(null)
@@ -625,6 +630,15 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
     setLoading(false)
     setLoadError(null)
   }, [open, streamingDeck])
+
+  useEffect(() => {
+    if (!deck?.streaming) {
+      userNavigated.current = false // the next build starts following again
+      return
+    }
+    const to = followIndex({ slides: deck.slides, live: deck.live, userNavigated: userNavigated.current, current: activeIndex })
+    if (to !== activeIndex) setActiveIndex(to)
+  }, [deck, activeIndex])
 
   useEffect(() => {
     if (!open || !streamingDeck || template) return
@@ -1186,7 +1200,10 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
       onClose?.()
     }
   }
-  const goSlide = (i: number) => setActiveIndex(Math.max(0, Math.min((deck?.slides?.length || 1) - 1, i)))
+  const goSlide = (i: number) => {
+    userNavigated.current = true
+    setActiveIndex(Math.max(0, Math.min((deck?.slides?.length || 1) - 1, i)))
+  }
 
   // keep the global hotkey handler pointed at the live HTML-edit closures
   hotkeysRef.current = {
@@ -1611,11 +1628,13 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                   {s ? (
                     <HtmlSlideFrame decorative html={typeof s === 'string' ? s : s?.html} template={template} title={`${deck.title} — ${i + 1}`} className="rounded-card" />
                   ) : (
-                    <div className="aspect-video rounded-card bg-surface-2 motion-safe:animate-pulse" aria-hidden />
+                    <div className="relative aspect-video rounded-card bg-surface-2 motion-safe:animate-pulse" aria-hidden={deck.live?.[i] === undefined || undefined}>
+                      {deck.live?.[i] !== undefined && <span className="absolute inset-x-0 bottom-1 text-center text-caption text-muted">{t('deckStudio.live.chip')}</span>}
+                    </div>
                   )}
                   <button
                     type="button"
-                    onClick={() => setActiveIndex(i)}
+                    onClick={() => goSlide(i)}
                     aria-label={t('deckStudio.slideN', { n: i + 1 })}
                     aria-current={i === activeIndex ? 'true' : undefined}
                     className={`absolute inset-0 rounded-card ring-2 transition-shadow duration-fast ${
@@ -1717,6 +1736,8 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                   ) : (
                     <HtmlSlideFrame html={slideHtml(slide)} template={template} title={`${deck.title} — ${activeIndex + 1}`} className="w-full rounded-card shadow-overlay" />
                   )
+                ) : deck.live?.[activeIndex] !== undefined ? (
+                  <LiveSlideFrame html={deck.live[activeIndex] as string} template={template} title={t('deckStudio.live.title', { n: activeIndex + 1 })} className="rounded-card shadow-overlay ring-1 ring-accent/40" />
                 ) : (
                   <HtmlSlideSkeleton streaming={deck.streaming} label={t('deckStudio.building')} />
                 )}

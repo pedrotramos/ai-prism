@@ -10,7 +10,8 @@
 // deck (só as headlines) para saber seu lugar no arco. Os slides 1..N são gerados
 // com concorrência limitada e cada um faz streaming (onSlide) assim que fica pronto
 // — o cliente posiciona por índice, então a ordem de chegada não importa.
-import { completeWithUsage, modelById } from './llm.ts'
+import { streamChat, modelById } from './llm.ts'
+import { createSlideStreamer } from './deckSlideStream.ts'
 import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract } from './deckHtmlPolicy.ts'
 import type { DsTemplate } from './deckHtmlPolicy.ts'
 
@@ -44,6 +45,8 @@ interface GenerateOptions {
   template?: DsTemplate | null | undefined
   onTitle?: ((title: string, total: number) => void) | undefined
   onSlide?: ((html: string, index: number) => void) | undefined
+  // live build: the partial slide `index` as sanitized, append-only chunks (a `reset` chunk replaces what was sent), at most 10 a second per slide
+  onSlideDelta?: ((index: number, chunk: string, reset?: boolean) => void) | undefined
   signal?: AbortSignal | undefined
   usageKind?: string | undefined
 }
@@ -157,11 +160,25 @@ async function genOneSlide(
   maxTokens: number,
   signal: AbortSignal | undefined,
   usageKind: string | undefined,
+  onDelta?: ((chunk: string, reset?: boolean) => void) | undefined,
 ): Promise<SlideResult | null> {
   const brief = outline.slides[index]!
   try {
     const messages = buildSlideMessages(outline, brief, index, ctx)
-    const { text, usage } = await completeWithUsage(token as string, model as string, messages, { maxTokens, temperature: 0.4, signal, usageKind })
+    // the call streams so the partial slide can be shown as it is written (live build); the text and usage end up as a plain completion's
+    const streamer = onDelta ? createSlideStreamer({ onDelta: (d) => !signal?.aborted && onDelta(d.chunk, d.reset) }) : null
+    let text = ''
+    let usage: Usage | null | undefined = null
+    for await (const c of streamChat(token as string, model as string, messages, { maxTokens, temperature: 0.4, signal, usageKind })) {
+      if (c.delta) {
+        text += c.delta
+        streamer?.push(text)
+      }
+      if (c.usage) usage = c.usage
+    }
+    if (signal?.aborted) return null
+    await streamer?.flush() // one merged delta, at most 10 events/s; the finished slide follows
+    if (signal?.aborted) return null
     const html = cleanSlideHtml(text)
     return { html: html || fallbackSlide(brief), usage, ok: !!html }
   } catch {
@@ -173,7 +190,7 @@ async function genOneSlide(
 /**
  * Materialize a deck-outline into HTML slides, one model call per slide.
  * Streams each finished slide via onSlide(html, index) and the title via
- * onTitle(title, total) — total = slides planned, so the Studio can show "slide N of M". Returns { slides: string[], usage, ok, cancelled } where `ok`
+ * onTitle(title, total) and each slide's partial HTML via onSlideDelta(index, chunk) (live build; the finished onSlide is the source of truth) — total = slides planned, so the Studio can show "slide N of M". Returns { slides: string[], usage, ok, cancelled } where `ok`
  * counts how many slides materialized cleanly (vs. fell back). Never throws.
  * `signal` (the turn's AbortSignal) stops the slide queue: in-flight slide calls
  * are aborted, no new one starts, no further slide is emitted, and the result
@@ -185,7 +202,7 @@ export async function generateDeckFromOutline(
   token: string | null | undefined, // the caller's token; absent in local mode
   model: string | undefined,
   outlineIn: unknown,
-  { template, onTitle, onSlide, signal, usageKind }: GenerateOptions = {},
+  { template, onTitle, onSlide, onSlideDelta, signal, usageKind }: GenerateOptions = {},
 ): Promise<{ slides: string[]; usage: Usage | null; ok: number; cancelled: boolean }> {
   const outline = outlineIn as DeckOutline // already sanitized by sanitizeDeckOutline (blocks.js) at every call site
   const n = outline.slides.length
@@ -199,6 +216,7 @@ export async function generateDeckFromOutline(
   let usage: Usage | null = null
   let cleanCount = 0
   const stopped = () => !!signal?.aborted
+  const deltaOf = (i: number) => (onSlideDelta ? (chunk: string, reset?: boolean) => onSlideDelta(i, chunk, reset) : undefined)
   const record = (i: number, r: SlideResult | null) => {
     if (!r || stopped()) return
     slides[i] = r.html
@@ -212,7 +230,7 @@ export async function generateDeckFromOutline(
   if (stopped()) return cancelledResult()
 
   // Slide 0 first (sequential): it anchors the visual style for the rest.
-  const first = await genOneSlide(token, model, outline, 0, ctxBase, maxTokens, signal, usageKind)
+  const first = await genOneSlide(token, model, outline, 0, ctxBase, maxTokens, signal, usageKind, deltaOf(0))
   if (!first || stopped()) return cancelledResult()
   record(0, first)
   const anchorHtml = first.ok ? first.html : undefined
@@ -225,7 +243,7 @@ export async function generateDeckFromOutline(
       if (stopped()) return
       const i = next++
       if (i >= n) return
-      record(i, await genOneSlide(token, model, outline, i, ctx, maxTokens, signal, usageKind))
+      record(i, await genOneSlide(token, model, outline, i, ctx, maxTokens, signal, usageKind, deltaOf(i)))
     }
   }
   const workers = []

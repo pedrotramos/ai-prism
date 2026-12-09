@@ -100,6 +100,9 @@ export function toolCallLabel(resolver: Loose, args: Loose, fallbackName: Loose,
       return withParts(resolver.label || resolver.ref?.connectionName || 'MCP', resolver.mcpToolName)
     case 'mcp-external-error':
       return `${resolver.label || resolver.connectionName} · ${names.unavailable}`
+    case 'agent':
+      // the catalog name (sanitised at build time), then what was asked
+      return withParts(`@${resolver.label || 'agent'}`, args?.message ? truncate(args.message, 60) : '')
     default: {
       const name = resolver?.ref?.name
       return (name && names[name]) || name || fallbackName || 'tool'

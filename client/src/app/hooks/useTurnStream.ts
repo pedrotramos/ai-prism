@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { applySlideDelta } from '../../components/deck/liveSlide.ts'
 import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
@@ -31,6 +32,7 @@ type TurnEvent =
   | { type: 'model_route'; model: string; tier: string; reasoning?: string | null }
   | { type: 'deck_stream_start'; title?: string; total?: number }
   | { type: 'deck_slide'; index: number; html: string }
+  | { type: 'deck_slide_delta'; index: number; attempt: number; chunk: string; reset?: boolean }
   | { type: 'reasoning'; value: string }
   | { type: 'skill_active'; skills?: unknown[] }
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
@@ -179,7 +181,20 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         setStreamingDeck?.((d) => {
           const slides = (d?.slides || []).slice()
           slides[ev.index] = ev.html
-          return { ...(d || { meta: { format: 'html' }, streaming: true }), slides }
+          // the finished slide supersedes its live (partial) copy
+          const live = { ...(d?.live || {}) }
+          delete live[ev.index]
+          return { ...(d || { meta: { format: 'html' }, streaming: true }), slides, live }
+        })
+        break
+      case 'deck_slide_delta':
+        // live build: the slide being written, part by part (server/deckSlideStream.ts). Append-only per slide; the same handler
+        // serves a replay from seq 0 after a re-attach, so the live view is rebuilt from the persisted frames
+        setStreamingDeck?.((d) => {
+          // the slot exists from its first delta (a real undefined, not a hole: the rail maps over it), so the rail shows it building
+          const slides = (d?.slides || []).slice()
+          while (slides.length <= ev.index) slides.push(undefined)
+          return { ...(d || { meta: { format: 'html' }, streaming: true }), slides, live: applySlideDelta(d?.live, ev) }
         })
         break
       case 'reasoning':
@@ -425,6 +440,15 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   currentIdRef.current = currentId
   streamingRef.current = streaming
   const { imageModel, responseLang, notify } = cfg
+  // the agents mentioned in the last message sent, and the chat they belong to ('new' until the server names the chat of a first message):
+  // regenerate and continue repeat them, in that chat only
+  const mentionedRef = useRef<{ keys: string[]; forId: Id | 'new' }>({ keys: [], forId: 'new' })
+  const mentionedNow = (): string[] => {
+    const m = mentionedRef.current
+    const here = currentIdRef.current
+    if (m.forId === 'new' && here != null) m.forId = here // the first message's chat now has an id
+    return m.forId === 'new' || m.forId === here ? m.keys : []
+  }
   // 'auto' is sent only while routing is available; otherwise the catalog default (the admin may turn it off under an open chat)
   const model = resolveChatModel(cfg.model, cfg.routing, cfg.models)
   const { setDeckStudioId, setStreamingDeck } = studios
@@ -437,6 +461,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     responseLang,
     uiLang,
     enabledTools,
+    // the agents mentioned with `@` in the last message sent: chat, continue and regenerate all carry them, so the same tools are offered
+    get mentionedAgents() {
+      return mentionedNow()
+    },
     get reasoning_effort() {
       return reasoningEffortFor(cfg.models, model)
     },
@@ -567,7 +595,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
 
   // core: send a turn, stream the answer, resolve with final text (for voice)
   const sendMessage = useCallback(
-    async (text: string, fileList: File[] = [], { keepDraft = false, skills, skillModes }: { keepDraft?: boolean; skills?: (string | number)[]; skillModes?: Record<string, string> } = {}): Promise<string> => {
+    async (text: string, fileList: File[] = [], { keepDraft = false, skills, skillModes, agents }: { keepDraft?: boolean; skills?: (string | number)[]; skillModes?: Record<string, string>; agents?: string[] } = {}): Promise<string> => {
+      mentionedRef.current = { keys: agents ?? [], forId: currentId ?? 'new' }
       const prompt = (text || '').trim()
       if ((!prompt && fileList.length === 0) || streaming) return ''
       const compactInstructions = fileList.length === 0 ? parseCompactCommand(prompt) : null

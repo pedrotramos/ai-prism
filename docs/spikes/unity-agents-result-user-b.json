@@ -1,0 +1,270 @@
+{
+  "probe": "unity-agents-t0",
+  "at": "2026-12-08T22:10:07.393Z",
+  "hostHash": "af2b60be",
+  "profile": "aiprism-t0-fevm2",
+  "who": {
+    "userHash": "19d5b92a",
+    "status": 200,
+    "groups": [
+      "users"
+    ],
+    "hasUsersGroup": true,
+    "isAdmin": false
+  },
+  "q": {
+    "q6_scim_me": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [
+        "emails",
+        "entitlements",
+        "displayName",
+        "schemas",
+        "name",
+        "externalId",
+        "active",
+        "groups",
+        "id",
+        "userName"
+      ],
+      "groups": [
+        "users"
+      ],
+      "hasUsersGroup": true
+    },
+    "q1_list": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [
+        "endpoints"
+      ],
+      "count": 56,
+      "taskHistogram": {
+        "llm/v1/chat": 52,
+        "llm/v1/embeddings": 3,
+        "llm/v1/systemone": 1
+      },
+      "agentTaskEndpoints": [],
+      "fixtures": {
+        "aiprism-t0-open": true,
+        "aiprism-t0-closed": false
+      }
+    },
+    "q1_get_fixture": {
+      "aiprism-t0-open": {
+        "status": 200,
+        "contentType": "application/json",
+        "keys": [
+          "name",
+          "creator",
+          "creation_timestamp",
+          "last_updated_timestamp",
+          "state",
+          "config",
+          "id",
+          "permission_level",
+          "task",
+          "route_optimized",
+          "endpoint_type",
+          "creator_display_name"
+        ]
+      },
+      "aiprism-t0-closed": {
+        "status": 403,
+        "contentType": "application/json",
+        "error_code": "PERMISSION_DENIED",
+        "message": "User does not have permission 'View' on Endpoint aiprism-t0-closed",
+        "keys": [
+          "error_code",
+          "message",
+          "details"
+        ]
+      }
+    },
+    "q2_invoke": {
+      "aiprism-t0-open": {
+        "invocations": {
+          "status": 401,
+          "contentType": "application/json",
+          "error_code": "CUSTOMER_UNAUTHORIZED",
+          "message": "{\"external_model_provider\":\"openai\",\"external_model_error\":{\"error\":{\"message\":\"Incorrect API key provided: not-a-re*************m-t0. You c",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        },
+        "responses": {
+          "status": 401,
+          "contentType": "application/json",
+          "error_code": "CUSTOMER_UNAUTHORIZED",
+          "message": "{\"external_model_provider\":\"openai\",\"external_model_error\":{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"Incorrect API key provided: not-a-r",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        }
+      },
+      "aiprism-t0-closed": {
+        "invocations": {
+          "status": 403,
+          "contentType": "application/json",
+          "error_code": "PERMISSION_DENIED",
+          "message": "You do not have permission to query the endpoint. name: aiprism-t0-closed",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        },
+        "responses": {
+          "status": 403,
+          "contentType": "application/json",
+          "error_code": "PERMISSION_DENIED",
+          "message": "You do not have permission to query the endpoint. name: aiprism-t0-closed",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        }
+      },
+      "nonexistent_control": {
+        "status": 404,
+        "contentType": "application/json",
+        "error_code": "ENDPOINT_NOT_FOUND",
+        "message": "The given endpoint does not exist, please retry after checking the specified model and version deployment exists.",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      }
+    },
+    "q3_agent_services_list": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [],
+      "count": 0
+    },
+    "q3_agent_services_by_schema": {
+      "18ca9fdb": {
+        "status": 200,
+        "count": 0
+      },
+      "ddb346ea": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    "q3_effective_permissions_agent_service": {
+      "status": 400,
+      "contentType": "application/json",
+      "error_code": "BAD_REQUEST",
+      "message": "Path resolution failed for the following paths:\n - Segment 'AGENT_SERVICE/aiprism_t0_none' not found in path index 0",
+      "keys": [
+        "error_code",
+        "message",
+        "details"
+      ]
+    },
+    "q3_permissions_agent_service": {
+      "status": 400,
+      "contentType": "application/json",
+      "error_code": "BAD_REQUEST",
+      "message": "Path resolution failed for the following paths:\n - Segment 'AGENT_SERVICE/aiprism_t0_none' not found in path index 0",
+      "keys": [
+        "error_code",
+        "message",
+        "details"
+      ]
+    },
+    "q3_effective_permissions_control_catalog": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [
+        "privilege_assignments"
+      ],
+      "principals": 1
+    },
+    "q4_gateway_paths": {
+      "ai_gateway_root": {
+        "method": "GET",
+        "path": "/ai-gateway",
+        "status": 403,
+        "contentType": "application/json",
+        "error_code": 403,
+        "message": "Provided OAuth token does not have required scopes: ai-gateway [ReqId: bfcb871b-a3c4-4f80-85cd-a847b5625a97]",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "ai_gateway_agent_services": {
+        "method": "GET",
+        "path": "/ai-gateway/agent-services",
+        "status": 403,
+        "contentType": "application/json",
+        "error_code": 403,
+        "message": "Provided OAuth token does not have required scopes: ai-gateway [ReqId: 8aaba8d9-554c-4b31-9901-0beb1ed77e0e]",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "ai_gateway_invoke_agent": {
+        "method": "POST",
+        "path": "/ai-gateway/agent-services/aiprism_t0.none.none/invocations",
+        "status": 403,
+        "contentType": "application/json",
+        "error_code": 403,
+        "message": "Provided OAuth token does not have required scopes: ai-gateway [ReqId: 2961941f-eda5-4f07-b22c-a902030313e5]",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "ai_gateway_responses": {
+        "method": "POST",
+        "path": "/ai-gateway/openai/v1/responses",
+        "status": 403,
+        "contentType": "application/json",
+        "error_code": 403,
+        "message": "Provided OAuth token does not have required scopes: ai-gateway [ReqId: 5ad2cbbe-95b6-4fab-abe0-485c2f8489dc]",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "api_agent_services_invoke": {
+        "method": "POST",
+        "path": "/api/2.1/unity-catalog/agent-services/aiprism_t0.none.none:invoke",
+        "status": 404,
+        "contentType": "application/json",
+        "error_code": "ENDPOINT_NOT_FOUND",
+        "message": "No API found for 'POST /2.1/unity-catalog/agent-services/aiprism_t0.none.none:invoke'",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "api_2_0_ai_gateway_agents": {
+        "method": "GET",
+        "path": "/api/2.0/ai-gateway/agents",
+        "status": 404,
+        "contentType": ""
+      }
+    },
+    "q5_app": {
+      "lookup": {
+        "status": 404,
+        "contentType": "application/json",
+        "error_code": "NOT_FOUND",
+        "message": "App with name ai-prism does not exist or is deleted.",
+        "keys": [
+          "error_code",
+          "message",
+          "details"
+        ]
+      },
+      "appHash": "811d937e"
+    }
+  }
+}
