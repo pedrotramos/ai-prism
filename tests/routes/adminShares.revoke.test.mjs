@@ -135,7 +135,7 @@ async function call(method, p, email, body, headers = {}) {
   try {
     json = JSON.parse(text)
   } catch {}
-  return { status: res.status, body: json, text }
+  return { status: res.status, body: json, text, cacheControl: res.headers.get('cache-control') }
 }
 const asAdmin = (method, p, body) => call(method, p, ADMIN, body, ADMIN_HEADER)
 
@@ -159,6 +159,16 @@ test('POST revoke: a non-admin is refused and changes nothing; a bad id, a missi
   const id = await liveShare()
   assert.equal((await call('POST', `/api/admin/shares/${id}/revoke`, OWNER, { reason: 'mine' })).status, 403, 'not even the share’s owner')
   assert.deepEqual((await asAdmin('POST', '/api/admin/shares/abc/revoke', { reason: 'x' })).body, { error: 'invalid_id' })
+  for (const [name, r] of Object.entries({
+    'non-admin 403': await call('POST', `/api/admin/shares/${id}/revoke`, OWNER, { reason: 'mine' }),
+    'invalid id 400': await asAdmin('POST', '/api/admin/shares/abc/revoke', { reason: 'x' }),
+    'no reason 400': await asAdmin('POST', `/api/admin/shares/${id}/revoke`, {}),
+    'too long 400': await asAdmin('POST', `/api/admin/shares/${id}/revoke`, { reason: 'x'.repeat(501) }),
+    'unknown 404': await asAdmin('POST', '/api/admin/shares/999999999/revoke', { reason: 'x' }),
+    'list 200': await asAdmin('GET', '/api/admin/shares?limit=1'),
+    'list 400': await asAdmin('GET', '/api/admin/shares?limit=0'),
+    'list 403': await call('GET', '/api/admin/shares', OWNER),
+  })) assert.equal(r.cacheControl, 'private, no-store', `Cache-Control on ${name} (§5.1)`)
   const cases = [[undefined, 'reason_required'], [{}, 'reason_required'], [{ reason: '' }, 'reason_required'], [{ reason: '  \n\t ' }, 'reason_required'], [{ reason: 42 }, 'reason_required'], [{ reason: 'x'.repeat(501) }, 'reason_too_long']]
   for (const [body, code] of cases) {
     const r = await asAdmin('POST', `/api/admin/shares/${id}/revoke`, body)
@@ -173,6 +183,7 @@ test('POST revoke: 204; the revoke, the owner’s notification (the reason as te
   const reason = '  <img src=x onerror=alert(1)> shared outside the team  '
   const r = await asAdmin('POST', `/api/admin/shares/${id}/revoke`, { reason })
   assert.equal(r.status, 204, r.text)
+  assert.equal(r.cacheControl, 'private, no-store')
   assert.ok((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [id]))[0].revoked_at)
   const n = await notes(id)
   assert.equal(n.length, 1)
