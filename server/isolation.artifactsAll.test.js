@@ -78,11 +78,6 @@ async function scratch() {
   createdDbs.push(name)
   // function statistics for the cost test (a new connection to this database picks it up)
   await superuser(`ALTER DATABASE ${name} SET track_functions = 'all'`)
-  // JIT off: the list is one 20 KB statement of ~170 policy initplans whose estimated cost (with statistics) passes jit_above_cost, so on a
-  // Postgres built with LLVM (the CI image pgvector/pgvector:pg17; Homebrew's is not) every page paid seconds of JIT compilation: the keyset
-  // walk of 100 pages ran ~1-2 s a page, i.e. the 771 s of PR #313 (CI run 48236726646 of this PR showed the backend ACTIVE with no wait event
-  // and no lock for minutes). The test measures function calls, not codegen.
-  await superuser(`ALTER DATABASE ${name} SET jit = off`)
   const c = new pg.Client(opts(name))
   await c.connect()
   try {
