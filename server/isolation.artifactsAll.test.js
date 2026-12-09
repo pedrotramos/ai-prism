@@ -78,6 +78,11 @@ async function scratch() {
   createdDbs.push(name)
   // function statistics for the cost test (a new connection to this database picks it up)
   await superuser(`ALTER DATABASE ${name} SET track_functions = 'all'`)
+  // JIT off: the list is one 20 KB statement of ~170 policy initplans whose estimated cost (with statistics) passes jit_above_cost, so on a
+  // Postgres built with LLVM (the CI image pgvector/pgvector:pg17; Homebrew's is not) every page paid seconds of JIT compilation: the keyset
+  // walk of 100 pages ran ~1-2 s a page, i.e. the 771 s of PR #313 (CI run 48236726646 of this PR showed the backend ACTIVE with no wait event
+  // and no lock for minutes). The test measures function calls, not codegen.
+  await superuser(`ALTER DATABASE ${name} SET jit = off`)
   const c = new pg.Client(opts(name))
   await c.connect()
   try {
@@ -396,6 +401,12 @@ test('scope=all keyset: an artifact reached by two routes with different dates i
 const SLOW_PHASE_MS = 20_000
 async function timed(name, fn) {
   const t0 = Date.now()
+  if (!timed.logged) {
+    timed.logged = true
+    const j = await superuser(`SELECT current_setting('server_version') AS v, pg_jit_available() AS jit_available`, [], DB).then((r) => r.rows[0], () => ({}))
+    const d = await superuser(`SELECT setconfig FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase WHERE d.datname = $1`, [DB]).then((r) => r.rows.map((x) => x.setconfig), () => [])
+    console.log(`[cost-test] postgres ${JSON.stringify(j)} database settings ${JSON.stringify(d)}`)
+  }
   const watchdog = setInterval(async () => {
     const waits = await superuser(
       `SELECT pid, state, wait_event_type, wait_event, round(extract(epoch FROM now() - query_start)) AS secs, left(query, 120) AS query
