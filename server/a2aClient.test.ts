@@ -278,3 +278,20 @@ test('errors never carry the token, the host path or text of the remote', async 
     assert.ok(!String(e.message).includes('boom'), 'the remote body is not echoed')
   })
 })
+
+test('task and context ids are opaque handles: a bad charset, an over-long id, the credential or a token-shaped value is dropped, a normal id is kept', async () => {
+  for (const [id, kept] of [['ctx-1', true], ['a1b2c3d4-e5f6:7', true], ['x'.repeat(128), true], ['x'.repeat(129), false], ['has space', false], ['<script>', false], ['../x', false], ['', false]] as const) {
+    await withStub({ taskId: id, contextId: id }, async (stub) => {
+      const { cfg, credential } = workspaceCred(stub)
+      const r = await callAgent({ cardUrl: stub.cardUrl, credential, text: 'x', cfg })
+      assert.equal(r.contextId, kept ? id : '', `context ${JSON.stringify(id)}`)
+      assert.equal(r.taskId, kept ? id : '', `task ${JSON.stringify(id)}`)
+    })
+  }
+  await withStub({ taskId: `pre${TOKEN}`, contextId: TOKEN }, async (stub) => {
+    const { cfg, credential } = workspaceCred(stub)
+    const r = await callAgent({ cardUrl: stub.cardUrl, credential: { ...credential, secrets: [TOKEN] }, text: 'x', cfg })
+    assert.equal(r.contextId, '')
+    assert.equal(r.taskId, '')
+  })
+})

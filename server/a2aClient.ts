@@ -62,6 +62,17 @@ const KIND_OF: Record<string, string> = { httpAuthSecurityScheme: 'http', apiKey
 const TERMINAL = new Set(['completed', 'failed', 'canceled', 'cancelled', 'rejected'])
 const INTERRUPTED = new Set(['input_required', 'auth_required'])
 
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/
+/**
+ * A remote task or context id is an opaque handle we store and send back, never text: bounded, a safe charset, and never anything that carries a
+ * secret in use for the call (the credential, or anything token-shaped). An id that fails is dropped (''): nothing is kept, so the next message starts fresh.
+ */
+function safeId(id: string, secrets: readonly string[]): string {
+  if (!ID_RE.test(id)) return ''
+  if (secrets.some((x) => x && id.includes(x))) return ''
+  return redactSecrets(id, [...secrets]) === id ? id : ''
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 /** Plain text of a card field: control characters out, whitespace folded, capped. */
 function clean(v: unknown, max: number): string {
@@ -338,7 +349,7 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
   return {
     state: (['completed', 'input_required', 'auth_required', 'failed', 'rejected', 'canceled'] as string[]).includes(state) ? state : 'completed',
     text: redactSecrets(body, credential.secrets ?? []).slice(0, AGENT_RESULT_CAP.a2a),
-    contextId: out.contextId,
-    taskId: out.taskId,
+    contextId: safeId(out.contextId, credential.secrets ?? []),
+    taskId: safeId(out.taskId, credential.secrets ?? []),
   }
 }

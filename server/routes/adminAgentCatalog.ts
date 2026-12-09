@@ -60,6 +60,9 @@ const slugOf = (name: string, cardUrl: string) => {
   return `${base}-${createHash('sha256').update(cardUrl).digest('hex').slice(0, 8)}`
 }
 
+/** A delimited SQL identifier: backticks around it, an embedded backtick doubled (a hyphen, for one, is not valid unquoted). */
+const quoteIdent = (id: string | undefined): string => `\`${String(id ?? '').replace(/`/g, '``')}\``
+
 const refOf = (e: CatalogEntry): string | null => parseSecretRef((e.cardPublic as { secretRef?: unknown }).secretRef)
 
 /** The SQL the admin runs so the app's service principal can read the secret (docs: USE CATALOG and USE SCHEMA, plus READ SECRET on the schema). */
@@ -67,7 +70,8 @@ function grantOf(ref: string | null, env: Record<string, string | undefined>): s
   if (!ref) return null
   const [catalog, schema] = ref.split('.')
   const sp = /^[A-Za-z0-9._-]{1,128}$/.test(String(env.DATABRICKS_CLIENT_ID ?? '')) ? String(env.DATABRICKS_CLIENT_ID) : '<app service principal application id>'
-  return `GRANT USE CATALOG ON CATALOG ${catalog} TO \`${sp}\`;\nGRANT USE SCHEMA, READ SECRET ON SCHEMA ${catalog}.${schema} TO \`${sp}\`;`
+  const q = quoteIdent
+  return `GRANT USE CATALOG ON CATALOG ${q(catalog)} TO ${q(sp)};\nGRANT USE SCHEMA, READ SECRET ON SCHEMA ${q(catalog)}.${q(schema)} TO ${q(sp)};`
 }
 
 export default function registerAdminAgentCatalogRoutes(app: Express, deps: AdminAgentCatalogRouteDeps = {}) {
