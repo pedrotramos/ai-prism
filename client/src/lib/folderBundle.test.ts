@@ -177,11 +177,24 @@ test('packFolder: a zip named <folder>.zip holding exactly the relative paths, n
 })
 
 test('prefilter and packFolder keep the generated ZIP within the server compressed-byte cap', async () => {
+  // a ZIP has fixed structure (about 120 bytes for one tiny file): a 10-byte cap can never hold one, so nothing is attached
   const smallPolicy = { ...policy, maxBytes: 10 }
   const input = new File([new Uint8Array(10)], 'small.md')
   const selected = prefilter([{ path: 'small.md', file: input }], smallPolicy)
-  const zip = await packFolder(selected.keep, 'small')
-  assert.ok(zip.size <= smallPolicy.maxBytes, `generated ${zip.size} bytes over ${smallPolicy.maxBytes}`)
+  assert.equal(selected.keep.length, 0, 'the structure of the ZIP is budgeted before packing')
+  const forced = await packFolder([{ path: 'small.md', file: input }], 'small', smallPolicy.maxBytes).then(() => null, (e) => e)
+  assert.equal(forced?.code, 'zip_too_large', 'the generated size is checked: an over-cap ZIP is never returned')
+  assert.ok(forced.size > smallPolicy.maxBytes)
+  // under the cap it is returned as before
+  const ok = await packFolder([{ path: 'small.md', file: input }], 'small', 10_000)
+  assert.ok(ok.size <= 10_000)
+})
+
+test('prefilter takes a lower byte cap (the project upload cap) and counts the ZIP structure against it', () => {
+  const r = prefilter([fake('a.md', 900), fake('b.md', 900)], policy, { maxBytes: 1200 })
+  assert.deepEqual(r.keep.map((e) => e.path), ['a.md'])
+  assert.deepEqual(reasons(r), { 'b.md': 'too_large' })
+  assert.equal(prefilter([fake('a.md', 1100)], policy, { maxBytes: 1200 }).keep.length, 0, '1100 + structure does not fit 1200')
 })
 
 test('collectFromDrop stops enumerating a wide directory at the walk cap', async () => {

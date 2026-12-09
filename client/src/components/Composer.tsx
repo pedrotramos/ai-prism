@@ -19,7 +19,7 @@ import AttachmentChips from './composer/AttachmentChips.tsx'
 import ToolChips from './composer/ToolChips.tsx'
 import BundleConfirm from './composer/BundleConfirm.tsx'
 import type { PendingFolder } from './composer/BundleConfirm.tsx'
-import { bundleOriginOf, collectFromDrop, entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, setBundleMeta } from '../lib/folderBundle.ts'
+import { BundleTooLargeError, bundleOriginOf, collectFromDrop, entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, refusalText, setBundleMeta } from '../lib/folderBundle.ts'
 import type { ArchiveSupport, BundleEntry } from '../lib/folderBundle.ts'
 import { AgentChips, AgentMentionMenu, agentOptionId } from './composer/AgentMention.tsx'
 import { applyMention, filterAgents, mentionQuery } from '../lib/agentMention.ts'
@@ -266,11 +266,12 @@ export default function Composer({
     if (!head || packing) return
     setPacking(true)
     try {
-      const zip = await packFolder(head.result.keep, head.name)
+      const zip = await packFolder(head.result.keep, head.name, archive?.policy.maxBytes)
       setBundleMeta(zip, { read: head.result.keep.length, skipped: head.result.skipped.length, skippedList: head.result.skipped })
       addFiles([zip])
-    } catch {
-      setFolderNotice(t('attach.packFailed'))
+    } catch (err) {
+      // the packed ZIP is over the cap the server publishes: the same copy as a refused ZIP, and nothing is attached
+      setFolderNotice(err instanceof BundleTooLargeError ? refusalText(t, err.code) : t('attach.packFailed'))
     } finally {
       setPacking(false)
       setPendingFolders((prev) => prev.slice(1))

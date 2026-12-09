@@ -183,7 +183,7 @@ export default {
   'attach.err.zip_too_many_entries': 'This ZIP has too many files.',
   'attach.err.zip_bomb': 'This ZIP expands far beyond its size, so it was refused.',
   'attach.err.zip_unsupported': 'This ZIP uses a compression method that is not supported.',
-  'attach.err.zip_too_large': 'This ZIP is too large (the limit is 50 MB).',
+  'attach.err.zip_too_large': 'This ZIP is too large to send. Pick fewer or smaller files.',
   'attach.err.zip_timeout': 'Reading the ZIP took too long. Try a smaller one.',
   'attach.err.zip_empty': 'No readable files in this ZIP.',
   'attach.err.zip_unavailable': 'Reading ZIPs is unavailable right now. Try again later.',

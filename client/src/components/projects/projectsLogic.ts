@@ -198,8 +198,8 @@ export function precheckUploads<F extends { name: string; size: number }>(
   files: F[],
   limits: ProjectLimits | null | undefined,
   alreadyThere = 0,
-  /** when archives are on (`/api/models` archive_extensions): a .zip is accepted and answers to the archive size cap */
-  archive?: { extensions: string[]; maxBytes: number } | null
+  /** when archives are on (`/api/models` archive_extensions): a .zip is accepted. It is a project upload like any other: it answers to `limits.fileMaxBytes` (the project cap, 25 MiB), never to the chat archive cap */
+  archive?: { extensions: string[] } | null
 ) {
   if (!limits) return { ok: [...files], rejected: [] as { name: string; reason: string }[] }
   const ok: F[] = []
@@ -207,7 +207,7 @@ export function precheckUploads<F extends { name: string; size: number }>(
   for (const f of files) {
     let reason: string | null = null
     const isArchive = !!archive && archive.extensions.includes(extOf(f.name))
-    if (isArchive ? f.size > archive.maxBytes : f.size > limits.fileMaxBytes) reason = 'size'
+    if (f.size > limits.fileMaxBytes) reason = 'size'
     else if (!isArchive && !(limits.supportedExtensions || []).includes(extOf(f.name))) reason = 'type'
     else if (ok.length >= limits.filesPerUpload) reason = 'count'
     else if (alreadyThere + ok.length >= limits.filesPerProject) reason = 'cap'

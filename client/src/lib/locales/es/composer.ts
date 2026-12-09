@@ -186,7 +186,7 @@ const catalog: Record<keyof typeof en, string> = {
   'attach.err.zip_too_many_entries': 'Este ZIP tiene demasiados archivos.',
   'attach.err.zip_bomb': 'Este ZIP se expande mucho más allá de su tamaño y fue rechazado.',
   'attach.err.zip_unsupported': 'Este ZIP usa un método de compresión no admitido.',
-  'attach.err.zip_too_large': 'Este ZIP es demasiado grande (el límite es 50 MB).',
+  'attach.err.zip_too_large': 'Este ZIP es demasiado grande para enviar. Elige menos archivos o archivos más pequeños.',
   'attach.err.zip_timeout': 'Leer el ZIP tardó demasiado. Prueba con uno más pequeño.',
   'attach.err.zip_empty': 'No hay archivos legibles en este ZIP.',
   'attach.err.zip_unavailable': 'La lectura de ZIP no está disponible ahora. Inténtalo más tarde.',

@@ -183,11 +183,12 @@ test('ProjectsApiError keeps the existing enumerable property order when seriali
 })
 
 // B31-4: a .zip (picked, or a folder packed by the browser) is one upload that becomes many rows
-test('precheckUploads(): with archives on, a .zip passes the type check and answers to the archive size cap, not the per-file one', () => {
+test('precheckUploads(): with archives on, a .zip passes the type check and answers to the project upload cap', () => {
   const f = (name: string, size: number) => ({ name, size })
-  const archive = { extensions: ['zip'], maxBytes: 50_000 }
-  assert.deepEqual(precheckUploads([f('proj.zip', 40_000)], LIMITS, 0, archive), { ok: [f('proj.zip', 40_000)], rejected: [] })
-  assert.deepEqual(precheckUploads([f('proj.zip', 60_000)], LIMITS, 0, archive).rejected, [{ name: 'proj.zip', reason: 'size' }])
+  const archive = { extensions: ['zip'] }
+  const big = { ...LIMITS, fileMaxBytes: 50_000 }
+  assert.deepEqual(precheckUploads([f('proj.zip', 40_000)], big, 0, archive), { ok: [f('proj.zip', 40_000)], rejected: [] })
+  assert.deepEqual(precheckUploads([f('proj.zip', 60_000)], big, 0, archive).rejected, [{ name: 'proj.zip', reason: 'size' }])
   // off (no archive option): .zip is a type the project does not take, as before
   assert.deepEqual(precheckUploads([f('proj.zip', 10)], LIMITS, 0).rejected, [{ name: 'proj.zip', reason: 'type' }])
   // a zip still counts as one of the files of the upload
@@ -197,7 +198,7 @@ test('precheckUploads(): with archives on, a .zip passes the type check and answ
 test('precheckUploads(): project ZIPs do not exceed the project upload cap', () => {
   const f = { name: 'large.zip', size: 26 * 1024 * 1024 }
   const projectLimits = { ...LIMITS, fileMaxBytes: 25 * 1024 * 1024 }
-  const chatArchivePolicy = { extensions: ['zip'], maxBytes: 50 * 1024 * 1024 }
+  const chatArchivePolicy = { extensions: ['zip'], maxBytes: 50 * 1024 * 1024 } // an extra field a caller may still hold: ignored
   assert.deepEqual(precheckUploads([f], projectLimits, 0, chatArchivePolicy).rejected, [{ name: 'large.zip', reason: 'size' }])
 })
 

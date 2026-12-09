@@ -3,7 +3,7 @@ import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { projectsApi } from './projectsApi.ts'
 import { can, contextSummary, fileContextState, precheckUploads, uploadOutcome } from './projectsLogic.ts'
-import { entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, refusalText, setBundleMeta } from '../../lib/folderBundle.ts'
+import { BundleTooLargeError, entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, refusalText, setBundleMeta } from '../../lib/folderBundle.ts'
 import type { ArchiveSupport } from '../../lib/folderBundle.ts'
 import BundleConfirm from '../composer/BundleConfirm.tsx'
 import type { PendingFolder } from '../composer/BundleConfirm.tsx'
@@ -51,7 +51,9 @@ export default function FilesSection({ projectId, role, limits, archive, files, 
   const editable = can(role, 'files')
   const summary = contextSummary(context)
   const accept = [...(limits?.supportedExtensions || []), ...(archive?.extensions || [])].map((e) => `.${e}`).join(',')
-  const archiveOpt = archive ? { extensions: archive.extensions, maxBytes: archive.policy.maxBytes } : null
+  const archiveOpt = archive ? { extensions: archive.extensions } : null
+  // a project upload is capped by the project limit (GET /api/projects `limits`), not by the chat archive cap
+  const zipCap = limits?.fileMaxBytes ?? archive?.policy.maxBytes
 
   // one upload path for picked files, a picked .zip and a packed folder
   const send = async (ok: File[]) => {
@@ -105,7 +107,7 @@ export default function FilesSection({ projectId, role, limits, archive, files, 
     const name = folderName || t('attach.folder')
     const free = (limits?.filesPerProject ?? archive.policy.maxFiles) - files.length
     if (free <= 0) return setRefused([{ name, reason: 'cap' }])
-    const result = prefilter(entries, archive.policy, { maxFiles: free })
+    const result = prefilter(entries, archive.policy, { maxFiles: free, maxBytes: zipCap })
     if (result.refusal === 'too_many_entries') return setArchiveError(t('attach.refuse.too_many_entries', { max: MAX_WALK }))
     if (result.refusal) return setArchiveError(t(`attach.refuse.${result.refusal}`))
     setPending({ name, result })
@@ -116,14 +118,14 @@ export default function FilesSection({ projectId, role, limits, archive, files, 
     const head = pending
     setBusy(true)
     try {
-      const zip = await packFolder(head.result.keep, head.name)
+      const zip = await packFolder(head.result.keep, head.name, zipCap)
       setBundleMeta(zip, { read: head.result.keep.length, skipped: head.result.skipped.length, skippedList: head.result.skipped })
       setPending(null)
       const { ok, rejected } = precheckUploads([zip], limits, files.length, archiveOpt)
       setRefused(rejected)
       if (ok.length) await send(ok)
-    } catch {
-      setArchiveError(t('attach.packFailed'))
+    } catch (err) {
+      setArchiveError(err instanceof BundleTooLargeError ? refusalText(t, err.code) : t('attach.packFailed'))
     } finally {
       setPending(null)
       setBusy(false)

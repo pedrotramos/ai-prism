@@ -43,6 +43,10 @@ export interface PrefilterResult {
   refusal: 'too_many_entries' | 'nothing_to_read' | null
 }
 
+/** Fixed bytes of a ZIP: end record, and per entry a local header (30) + central record (46) before the two copies of the name. */
+const ZIP_END_BYTES = 22
+const ZIP_ENTRY_BYTES = 76
+
 /** Entries walked before the folder is refused as too big (design: 2 000). */
 export const MAX_WALK = 2000
 /** Folder depth the drop walker follows. */
@@ -134,11 +138,14 @@ const normalize = (name: string): string =>
 export function prefilter(
   entries: { path: string; file: { size: number } }[],
   policy: ArchivePolicy,
-  opts: { maxFiles?: number } = {}
+  opts: { maxFiles?: number; maxBytes?: number } = {}
 ): PrefilterResult {
   const out: PrefilterResult = { keep: [], skipped: [], keepBytes: 0, refusal: null }
   if (entries.length > MAX_WALK) return { ...out, refusal: 'too_many_entries' }
   const cap = Math.max(0, Math.min(opts.maxFiles ?? policy.maxFiles, policy.maxFiles))
+  // the ZIP is what is uploaded and the cap is on ITS size: budget its fixed structure too (local header + central record + name twice)
+  const byteCap = Math.min(opts.maxBytes ?? policy.maxBytes, policy.maxBytes)
+  let overhead = ZIP_END_BYTES
   const sorted = entries.map((e) => ({ e, path: e.path })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const seen = new Set<string>()
   for (const { e, path: raw } of sorted) {
@@ -161,12 +168,14 @@ export function prefilter(
       out.skipped.push({ path: raw, reason: 'over_count' })
       continue
     }
-    if (out.keepBytes + e.file.size > policy.maxBytes) {
+    const entryOverhead = ZIP_ENTRY_BYTES + 2 * new TextEncoder().encode(path).length
+    if (out.keepBytes + overhead + entryOverhead + e.file.size > byteCap) {
       out.skipped.push({ path: raw, reason: 'too_large' })
       continue
     }
     seen.add(key)
     out.keepBytes += e.file.size
+    overhead += entryOverhead
     out.keep.push({ path, file: e.file as File })
   }
   if (!out.keep.length) out.refusal = 'nothing_to_read'
@@ -202,15 +211,15 @@ interface FsEntry {
 
 const readFile = (e: FsEntry) => new Promise<File | null>((ok) => (e.file ? e.file(ok, () => ok(null)) : ok(null)))
 
-// readEntries returns at most ~100 per call: it has to be called until it hands back an empty batch
-async function readAll(e: FsEntry): Promise<FsEntry[]> {
+// readEntries returns at most ~100 per call: it has to be called until it hands back an empty batch. The batches are
+// handed out one at a time (never collected into one array), so the walker can stop reading as soon as its budget is spent.
+async function* batches(e: FsEntry): AsyncGenerator<FsEntry[]> {
   const reader = e.createReader?.()
-  if (!reader) return []
-  const all: FsEntry[] = []
+  if (!reader) return
   for (;;) {
     const batch = await new Promise<FsEntry[]>((ok) => reader.readEntries(ok, () => ok([])))
-    if (!batch.length) return all
-    all.push(...batch)
+    if (!batch.length) return
+    yield batch
   }
 }
 
@@ -219,23 +228,27 @@ export async function collectFromDrop(root: FsEntry): Promise<{ folderName: stri
   const entries: BundleEntry[] = []
   let walked = 0
   let truncated = false
+  let capped = false // the entry budget is spent: no more batches are read anywhere
   const walk = async (dir: FsEntry, prefix: string, depth: number): Promise<void> => {
     if (depth > MAX_WALK_DEPTH) {
       truncated = true
       return
     }
-    for (const child of await readAll(dir)) {
-      if (++walked > MAX_WALK) {
-        truncated = true
-        return
+    for await (const batch of batches(dir)) {
+      for (const child of batch) {
+        if (++walked > MAX_WALK) {
+          capped = true
+          truncated = true
+          return
+        }
+        const path = prefix ? `${prefix}/${child.name}` : child.name
+        if (child.isDirectory) await walk(child, path, depth + 1)
+        else if (child.isFile) {
+          const file = await readFile(child)
+          if (file) entries.push({ path, file })
+        }
+        if (capped) return
       }
-      const path = prefix ? `${prefix}/${child.name}` : child.name
-      if (child.isDirectory) await walk(child, path, depth + 1)
-      else if (child.isFile) {
-        const file = await readFile(child)
-        if (file) entries.push({ path, file })
-      }
-      if (truncated && walked > MAX_WALK) return
     }
   }
   await walk(root, '', 1)
@@ -265,13 +278,28 @@ export function attachmentManifest(files: File[]): (string | { name: string; kin
   })
 }
 
-/** The kept files as one ZIP (DEFLATE level 1) named `<folder>.zip`, holding only the relative paths. Reads just these files. */
-export async function packFolder(keep: BundleEntry[], folderName: string): Promise<File> {
+/** The packed ZIP is over the cap the server publishes: it is never returned, so it is never attached. */
+export class BundleTooLargeError extends Error {
+  readonly code = 'zip_too_large'
+  readonly size: number
+  readonly limit: number
+  constructor(size: number, limit: number) {
+    super('zip_too_large')
+    this.size = size
+    this.limit = limit
+  }
+}
+
+/**
+ * The kept files as one ZIP (DEFLATE level 1) named `<folder>.zip`, holding only the relative paths. Reads just these files.
+ * `maxBytes` caps the GENERATED size (what the server counts): over it, nothing is returned (BundleTooLargeError, code `zip_too_large`).
+ */
+export async function packFolder(keep: BundleEntry[], folderName: string, maxBytes?: number): Promise<File> {
   const JSZip = (await import('jszip')).default
   const zip = new JSZip()
   for (const e of keep) zip.file(e.path, await e.file.arrayBuffer(), { createFolders: false })
   const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 1 } })
-  // eslint-disable-next-line no-control-regex
+  if (maxBytes !== undefined && bytes.byteLength > maxBytes) throw new BundleTooLargeError(bytes.byteLength, maxBytes)
   const stem = folderName.replace(/[/\\]/g, ' ').replace(UNSAFE_NAME_CHARS, '').trim() || 'folder'
   const out = new File([bytes as BlobPart], `${stem}.zip`, { type: 'application/zip' })
   markBundle(out, 'folder')
