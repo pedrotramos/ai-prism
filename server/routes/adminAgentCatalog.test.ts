@@ -17,7 +17,6 @@ import registerAdminAgentCatalogRoutes from './adminAgentCatalog.ts'
 import { ADMIN_MUTATION_ROUTES } from '../audit.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 import { a2aConfig } from '../a2aGuard.ts'
-// @ts-expect-error the stub is a plain .mjs helper shared with the e2e specs
 import { startA2aStub } from '../../tests/helpers/a2aStub.mjs'
 
 const ADMIN = 'admin@example.com'
@@ -58,7 +57,7 @@ async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?:
   const store = fakeStore()
   const app = express()
   app.use(express.json())
-  const auth = (req: Request, _res: Response, next: NextFunction) => { (req as any).userEmail = req.header('x-user') ?? ADMIN; (req as any).userToken = 'tok'; next() }
+  const auth = (req: Request, _res: Response, next: NextFunction) => { authed(req).email = req.header('x-user') ?? ADMIN; authed(req).token = 'obo-not-a-secret'; next() }
   const requireAdmin = (req: Request, res: Response, next: NextFunction) => (authed(req).email === ADMIN ? next() : void res.status(403).json({ error: 'forbidden', code: 'forbidden' }))
   const cfg = () => a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1', ...(opts.strategyHostIsWorkspace === false ? {} : { A2A_ALLOWED_HOSTS: `databricks:127.0.0.1:${opts.stub.port}` }) })
   registerAdminAgentCatalogRoutes(app, { auth, requireAdmin, ensureReady: async () => {}, store: store as any, cfg, env: opts.env ?? {} })

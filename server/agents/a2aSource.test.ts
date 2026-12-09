@@ -8,7 +8,6 @@ import { a2aConfig } from '../a2aGuard.ts'
 import { createA2aSource } from './a2aSource.ts'
 import { createAgentRegistry, invokeAgentTool } from './sources.ts'
 import { logger } from '../log.ts'
-// @ts-expect-error the stub is a plain .mjs helper shared with the e2e specs
 import { startA2aStub } from '../../tests/helpers/a2aStub.mjs'
 
 const TOKEN = ['tok', Math.random().toString(36).slice(2), 'q'.repeat(14)].join('_')
@@ -191,7 +190,7 @@ test('invoke: Stop (abort) sends CancelTask to the remote and the turn gets the 
   await withStub({ scenario: 'drip', reply: 'a b c d e f g', dripMs: 40 }, async (stub) => {
     const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub), env: {} })
     const ac = new AbortController()
-    const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts({ signal: ac.signal, onProgress: () => ac.abort() }))
+    const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts({ signal: ac.signal, onProgress: (p: any) => p.step === 'submitted' && ac.abort() }))
     assert.deepEqual(stub.cancelled, ['task-1'])
     assert.equal(r.meta.state, 'unavailable')
     assert.match(r.text, /cancel/i)

@@ -27,6 +27,7 @@ import http from 'node:http'
 const STATE = (s) => `TASK_STATE_${s.toUpperCase().replace(/-/g, '_')}`
 
 export async function startA2aStub(opts = {}) {
+  /** @type {any} */
   const stub = {
     scenario: opts.scenario ?? 'complete',
     cardScenario: opts.cardScenario ?? 'ok',

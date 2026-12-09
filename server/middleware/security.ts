@@ -323,6 +323,11 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/admin/agent-share-requests/:id/reject', 'default'),
   route('POST', '/api/admin/agent-share-requests/:id/revoke', 'default'),
   route('POST', '/api/notifications/:id/read', 'default'),
+  // A2A catalog (agents-t10): a card URL, a strategy and a provider id: a few hundred bytes
+  route('POST', '/api/admin/agent-catalog', 'default'),
+  route('POST', '/api/admin/agent-catalog/:id/verify', 'default'),
+  route('PUT', '/api/admin/agent-catalog/:id/enabled', 'default'),
+  route('DELETE', '/api/admin/agent-catalog/:id', 'default'),
   // white-label UI branding: save carries sanitized data-URL logos (<= 2.6 MB);
   // folder extraction may carry brand kit files and visual references
   route('PUT', '/api/admin/branding', 'workbook'),

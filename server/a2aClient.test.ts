@@ -12,7 +12,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { A2aError, a2aConfig, isDatabricksUrl } from './a2aGuard.ts'
 import { callAgent, fetchAgentCard, validateAgentCard } from './a2aClient.ts'
-// @ts-expect-error the stub is a plain .mjs helper shared with the e2e specs
 import { startA2aStub } from '../tests/helpers/a2aStub.mjs'
 
 const TOKEN = ['tok', 'en', Math.random().toString(36).slice(2), 'x'.repeat(12)].join('_') // built at runtime: the secret scan blocks token-shaped literals
@@ -47,7 +46,7 @@ test('the card is fetched with no credential and summarised', async () => {
     assert.equal(s.streaming, true)
     assert.equal(s.interfaceUrl, stub.rpcUrl)
     assert.deepEqual(s.authKinds, ['http'])
-    assert.equal(s.skills[0].id, 'echo')
+    assert.equal(s.skills[0]?.id, 'echo')
   })
 })
 
@@ -164,7 +163,7 @@ test('CancelTask is sent when the caller aborts (Stop), while streaming and whil
   await withStub({ scenario: 'drip', reply: 'a b c d e f g h', dripMs: 40 }, async (stub) => {
     const { cfg, credential } = workspaceCred(stub)
     const ac = new AbortController()
-    const r = await callAgent({ cardUrl: stub.cardUrl, credential, text: 'x', cfg, signal: ac.signal, onProgress: () => ac.abort() })
+    const r = await callAgent({ cardUrl: stub.cardUrl, credential, text: 'x', cfg, signal: ac.signal, onProgress: (p) => p.step === 'submitted' && ac.abort() })
     assert.equal(r.state, 'canceled')
     assert.deepEqual(stub.cancelled, ['task-1'])
     assert.equal(stub.rpcRequests('CancelTask')[0].headers.authorization, `Bearer ${TOKEN}`)

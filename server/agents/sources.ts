@@ -171,7 +171,7 @@ export function createAgentRegistry(initial: AgentSourceAdapter[] = []): AgentRe
 let shared: Promise<AgentRegistry> | null = null
 /** The process registry: the Studio source today; T9-T11 register theirs where they are wired. */
 export function defaultAgentRegistry(): Promise<AgentRegistry> {
-  shared ??= import('./studioSource.ts').then((m) => createAgentRegistry([m.createStudioSource()]))
+  shared ??= Promise.all([import('./studioSource.ts'), import('./a2aSource.ts')]).then(([s, a2a]) => createAgentRegistry([s.createStudioSource(), a2a.createA2aSource()]))
   return shared
 }
 
