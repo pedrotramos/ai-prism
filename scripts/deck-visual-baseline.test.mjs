@@ -3,7 +3,12 @@
 //   node --test scripts/deck-visual-baseline.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
@@ -30,6 +35,12 @@ test('slideMetrics buckets the findings the way §7.2 names them', () => {
   assert.equal(m.brokenAssets, 1)
   assert.equal(m.errors, 7)
   assert.equal(m.warns, 3)
+})
+
+test('slideMetrics excludes decorative out_of_bounds warnings from overflow', () => {
+  const m = slideMetrics(report([finding('out_of_bounds', 'warn')]))
+  assert.equal(m.overflow, 0, 'decorative asset bleed is not text overflow')
+  assert.equal(m.warns, 1)
 })
 
 test('slideMetrics of a clean slide is all zeros and carries the colour counts', () => {
@@ -156,6 +167,12 @@ test('BudgetGuard.expected: the worst deck seen so far, with the safety margin, 
   assert.ok(Math.abs(g.expected() - 1.8) < 1e-9, 'worst deck 1.2 × 1.5')
 })
 
+test('BudgetGuard reserves capacity for concurrent in-flight decks', () => {
+  const g = new BudgetGuard({ capUsd: 5, safety: 1, firstDeckUsd: 3 })
+  const starts = [g.canStart(), g.canStart()]
+  assert.deepEqual(starts, [true, false], 'only one $3 deck can be in flight under a $5 cap')
+})
+
 test('precisionOf: correct findings over labelled findings, with the wrong ones listed', () => {
   const labels = [
     { slide: 'a/0', findings: [{ rule: 'text_overflow', verdict: 'tp' }, { rule: 'misalignment', verdict: 'fp', note: 'intentional offset' }] },
@@ -240,5 +257,65 @@ test('the golden subset: one frozen ref deck per prompt, each with slides and a 
     assert.equal(d.kind, 'deck')
     assert.equal(d.slides.length, p.slides, `${p.id} came back with the slides the brief asked for`)
     assert.match(d.dsHash, /^[0-9a-f]{16}$/)
+  }
+})
+
+test('generate retains session and usage for a partial SSE stream', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'deck-baseline-partial-'))
+  const output = join(temp, 'out')
+  const qaOut = join(output, 'qa')
+  const bin = join(temp, 'bin')
+  const root = dirname(fileURLToPath(import.meta.url))
+  const template = { name: 'baseline-qa', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }
+  mkdirSync(qaOut, { recursive: true })
+  mkdirSync(bin)
+  writeFileSync(join(qaOut, 'template.json'), JSON.stringify(template))
+  const mockCli = join(bin, 'databricks')
+  writeFileSync(mockCli, '#!/bin/sh\nprintf \'{"access_token":"qa-test-only"}\\n\'\n')
+  chmodSync(mockCli, 0o755)
+  const server = createServer((req, res) => {
+    req.resume()
+    res.setHeader('content-type', 'application/json')
+    if (req.method === 'GET' && req.url === '/api/deck-templates') {
+      res.end(JSON.stringify({ templates: [{ id: 'template-id', name: 'baseline-qa' }] }))
+    } else if (req.method === 'POST' && req.url === '/api/deck-templates/template-id/select') {
+      res.end('{}')
+    } else if (req.method === 'POST' && req.url === '/api/chat') {
+      res.setHeader('content-type', 'text/event-stream')
+      res.writeHead(200)
+      res.write(`data: ${JSON.stringify({ type: 'meta', sessionId: 777 })}\n\n`, () => {
+        res.write(`data: ${JSON.stringify({ type: 'usage', usage: { prompt_tokens: 1000000, completion_tokens: 100000 } })}\n\n`, () => {
+          res.destroy(new Error('QA-only simulated disconnect'))
+        })
+      })
+    } else {
+      res.writeHead(404)
+      res.end('{}')
+    }
+  })
+  let child
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    child = spawn(process.execPath, [join(root, 'deck-visual-baseline.mjs'), 'generate', '--server', `http://127.0.0.1:${address.port}`, '--ds-dir', join(root, 'fixtures/deck-baseline/control-ds'), '--ds', 'qa', '--out', output, '--runs', '1', '--only', 'pt-kpi-cover', '--budget', '100', '--concurrency', '1', '--profile', 'qa-mock', '--email', 'baseline@local.test'], {
+      cwd: root,
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH || ''}`, PGHOST: '127.0.0.1', PGPORT: '1', PGCONNECT_TIMEOUT: '250' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (part) => { stderr += part })
+    const timer = setTimeout(() => child.kill('SIGTERM'), 10000)
+    const [code] = await once(child, 'close')
+    clearTimeout(timer)
+    assert.equal(code, 0, stderr)
+    const deck = JSON.parse(readFileSync(join(qaOut, 'pt-kpi-cover-r1.json'), 'utf8'))
+    const costs = JSON.parse(readFileSync(join(output, 'cost.json'), 'utf8'))
+    assert.equal(deck.sessionId, 777, 'preserve the session id from the partial stream for ledger lookup')
+    assert.equal(costs.decks['qa/pt-kpi-cover-r1'].usd, 3, 'preserve usage from the partial stream for the cap')
+  } finally {
+    if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    if (server.listening) await new Promise((resolve) => server.close(resolve))
+    rmSync(temp, { recursive: true, force: true })
   }
 })
