@@ -398,7 +398,7 @@ async function timed(name, fn) {
   const t0 = Date.now()
   if (!timed.logged) {
     timed.logged = true
-    const j = await superuser(`SELECT current_setting('server_version') AS v, pg_jit_available() AS jit_available`, [], DB).then((r) => r.rows[0], () => ({}))
+    const j = await superuser(`SELECT current_setting('server_version') AS v, current_setting('jit') AS jit, pg_jit_available() AS jit_available_now`, [], DB).then((r) => r.rows[0], () => ({}))
     const d = await superuser(`SELECT setconfig FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase WHERE d.datname = $1`, [DB]).then((r) => r.rows.map((x) => x.setconfig), () => [])
     console.log(`[cost-test] postgres ${JSON.stringify(j)} database settings ${JSON.stringify(d)}`)
   }
