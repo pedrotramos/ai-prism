@@ -45,3 +45,7 @@ The map layers in `shared/geo/data` come from **Natural Earth** (1:110m Admin 0 
 
 - **`@resvg/resvg-wasm`** 2.6.2 (https://github.com/thx/resvg-js, built on https://github.com/RazrFalcon/resvg). Licence: MPL-2.0. It is used unmodified, as a dependency, to draw a chart's SVG to a PNG on the server for the `.xlsx` export (`server/chartRaster.ts`). The build copies its `.wasm` to `server-dist/resvg_bg.wasm`.
 - **IBM Plex Sans** Regular and Bold, Latin subset (`shared/chart/fonts/`). Licence: SIL Open Font License 1.1; the notice and licence text are in `shared/chart/fonts/NOTICE`. The files are the tables of `@fontsource/ibm-plex-sans`'s woff files, unwrapped to TrueType.
+
+## Slide checker (axe-core)
+
+- **`axe-core`** 4.14.0 (https://github.com/dequelabs/axe-core). Licence: MPL-2.0. It is a runtime dependency, used unmodified: `shared/slideLint/runner.ts` evaluates its `axe.source` in a rendered slide to run the `color-contrast` rule. The MPL file-level copyleft covers axe-core's own files only; no file of ours is derived from them. Source: the package on npm and the repository above.
