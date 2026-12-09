@@ -6,7 +6,7 @@ import { Switch, SaveStatus } from './SettingsControls.tsx'
 import WebSearchAdminCard from './WebSearchAdminCard.tsx'
 import MemoryAdminCard from './MemoryAdminCard.tsx'
 import McpAppsAdminCard from './McpAppsAdminCard.tsx'
-import SharesAdminCard from './share/SharesAdminCard.tsx'
+import LiveSharingSwitch from './share/LiveSharingSwitch.tsx'
 
 // Admin tab: turn whole tool GROUPS on/off for the org. A group set to off is
 // hidden from every user's tool picker AND blocked server-side (resolveToolDefs).
@@ -161,7 +161,7 @@ export default function ToolsAdminTab({ open, onManageMcpCatalog }: ToolsAdminTa
         <ul className={listCls}>{CATALOG_GROUPS.map(renderGroup)}</ul>
       </section>
 
-      <SharesAdminCard />
+      <LiveSharingSwitch />
     </div>
   )
 }

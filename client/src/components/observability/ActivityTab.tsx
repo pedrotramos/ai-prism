@@ -156,7 +156,7 @@ export default function ActivityTab() {
                     <p className="mt-3 text-body text-[var(--muted)]">{t('obs.users.empty')}</p>
                   ) : (
                     <div role="region" tabIndex={0} aria-label={t('obs.users.title')} className="mt-3 overflow-x-auto">
-                      <table aria-label={t('obs.users.title')} className="w-full text-body">
+                      <table aria-label={t('obs.users.title')} className="w-full min-w-[40rem] text-body">
                         <thead className="text-label text-[var(--muted)] border-b border-[var(--border)]">
                           <tr>
                             <th scope="col" className="px-3 py-2 text-left font-semibold">{t('obs.col.user')}</th>
@@ -169,7 +169,7 @@ export default function ActivityTab() {
                         <tbody className="divide-y divide-[var(--border-soft)]">
                           {data.byUser.map((u) => (
                             <tr key={u.userEmail}>
-                              <td className="px-3 py-1 text-left break-all">
+                              <td className="px-3 py-1 text-left whitespace-nowrap">
                                 {userDrillable(u.userEmail) ? (
                                   <button
                                     type="button"

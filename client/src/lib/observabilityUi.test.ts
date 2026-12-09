@@ -15,7 +15,19 @@ import {
   auditActor,
   shortHash,
   userDrillable,
+  SHARE_STATUS_FILTERS,
+  SHARES_PAGE_SIZE,
+  sharesQuery,
+  versionsLabel,
+  recipientChips,
+  revokeReasonCheck,
+  shareErrorKey,
+  shareAccessKeys,
 } from './observabilityUi.ts'
+import type { AdminShareRecipient, ShareAccess } from '../../../shared/observability.ts'
+import en from './locales/en/observability.ts'
+import pt from './locales/pt/observability.ts'
+import es from './locales/es/observability.ts'
 
 const ALL_ON = { activity: true, shares: true, agentApprovals: true, audit: true, schedules: true }
 
@@ -98,4 +110,64 @@ test('userDrillable: only a real e-mail row opens a drill-down', () => {
   assert.equal(userDrillable('ana@example.com'), true)
   assert.equal(userDrillable(''), false)
   assert.equal(userDrillable(null), false)
+})
+
+test('shares: the query carries status (default active), the limit, the owner and the cursor, each encoded', () => {
+  assert.deepEqual([...SHARE_STATUS_FILTERS], ['active', 'expired', 'revoked', 'all'])
+  assert.equal(sharesQuery({}), `status=active&limit=${SHARES_PAGE_SIZE}`)
+  assert.equal(sharesQuery({ status: 'all', owner: 'Ana+x@example.com', cursor: 'a b/c=' }), `status=all&limit=${SHARES_PAGE_SIZE}&owner=ana%2Bx%40example.com&cursor=a%20b%2Fc%3D`)
+  assert.equal(sharesQuery({ status: 'bogus' as never, owner: '   ' }), `status=active&limit=${SHARES_PAGE_SIZE}`, 'an unknown status and a blank owner are dropped')
+})
+
+test('shares: versions read "v3, v7" (sorted, once); none for anything but a versions share', () => {
+  assert.equal(versionsLabel([7, 3, 3]), 'v3, v7')
+  assert.equal(versionsLabel([2]), 'v2')
+  assert.equal(versionsLabel([]), '')
+  assert.equal(versionsLabel(null), '')
+})
+
+test('shares: recipient chips show the first few and count the rest from the TOTAL (the list is capped at 50)', () => {
+  const r = (n: number): AdminShareRecipient => ({ kind: 'user', principal: `u${n}@example.com`, role: 'view', access: 'edit' })
+  assert.deepEqual(recipientChips([r(1), r(2)], 2), { shown: [r(1), r(2)], more: 0 })
+  const five = [1, 2, 3, 4, 5].map(r)
+  assert.deepEqual(recipientChips(five, 5, 3), { shown: five.slice(0, 3), more: 2 })
+  assert.deepEqual(recipientChips(five, 120, 3), { shown: five.slice(0, 3), more: 117 })
+  assert.deepEqual(recipientChips([], 0), { shown: [], more: 0 })
+})
+
+test('shares: the revoke reason is checked as the server checks it (trim, 1..500 code points)', () => {
+  assert.equal(revokeReasonCheck('   '), 'required')
+  assert.equal(revokeReasonCheck(''), 'required')
+  assert.equal(revokeReasonCheck(' left the company '), 'ok')
+  assert.equal(revokeReasonCheck('x'.repeat(500)), 'ok')
+  assert.equal(revokeReasonCheck('x'.repeat(501)), 'too_long')
+  assert.equal(revokeReasonCheck('😀'.repeat(500)), 'ok', 'code points, not UTF-16 units')
+})
+
+test('shares: a failed revoke maps to a message the dialog can show; an unknown failure is generic', () => {
+  assert.equal(shareErrorKey(404, 'share_not_found'), 'obs.shares.err.gone')
+  assert.equal(shareErrorKey(400, 'reason_required'), 'obs.shares.err.reasonRequired')
+  assert.equal(shareErrorKey(400, 'reason_too_long'), 'obs.shares.err.reasonTooLong')
+  assert.equal(shareErrorKey(403, 'admin_required'), 'obs.notAdmin.title')
+  assert.equal(shareErrorKey(500, null), 'obs.shares.err.generic')
+  assert.equal(shareErrorKey(0, undefined), 'obs.shares.err.generic')
+})
+
+test('shares: every ShareAccess has a label, and every shares key exists in pt, en and es', () => {
+  const access: ShareAccess[] = ['chat_snapshot', 'chat_live_view', 'chat_live_edit', 'chat_live_manage', 'all_versions', 'edit', 'manage', 'versions', 'legacy_snapshot']
+  for (const [name, cat] of Object.entries({ en, pt, es }) as Array<[string, Record<string, string>]>) {
+    for (const a of access) assert.ok(cat[`obs.shares.access.${a}`], `${name}: obs.shares.access.${a}`)
+    for (const k of ['obs.shares.col.owner', 'obs.shares.col.recipients', 'obs.shares.col.what', 'obs.shares.col.versions', 'obs.shares.col.access', 'obs.shares.col.expires', 'obs.shares.col.created', 'obs.shares.col.status', 'obs.shares.col.lastViewed', 'obs.shares.expiresNever', 'obs.shares.revoke.reason', 'obs.shares.err.generic'])
+      assert.ok(cat[k], `${name}: ${k}`)
+  }
+})
+
+test('shares: the access of a row is the distinct accesses of its recipients, in a fixed order; a recipientless snapshot says what it is', () => {
+  const rec = (access: ShareAccess | null): AdminShareRecipient => ({ kind: 'user', principal: 'a@example.com', role: 'view', access })
+  const row = (over: object) => ({ mode: 'live', kind: 'chat', recipients: [] as AdminShareRecipient[], ...over }) as never
+  assert.deepEqual(shareAccessKeys(row({ recipients: [rec('chat_live_edit'), rec('chat_live_view'), rec('chat_live_edit')] })), ['chat_live_view', 'chat_live_edit'])
+  assert.deepEqual(shareAccessKeys(row({ recipients: [rec(null), rec('versions')] })), ['versions'])
+  assert.deepEqual(shareAccessKeys(row({ mode: 'snapshot', kind: 'chat' })), ['chat_snapshot'])
+  assert.deepEqual(shareAccessKeys(row({ mode: 'snapshot', kind: 'artifact' })), ['legacy_snapshot'])
+  assert.deepEqual(shareAccessKeys(row({ mode: 'live', kind: 'artifact' })), [])
 })

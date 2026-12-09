@@ -71,7 +71,7 @@ export async function listAdminShares(adminEmail: Ident, adminToken: Ident, { li
 
 /**
  * Revokes one ACTIVE share, writes the audit row and notifies its owner, in one transaction (all inside the SQL function). `reason` is the cleaned text (1..500) or null for
- * the transitional DELETE route (until O4). False when there was nothing to revoke (unknown id, already revoked or expired): the route answers 404.
+ * the revoke route (O4 removed the transitional DELETE that passed none). False when there was nothing to revoke (unknown id, already revoked or expired): the route answers 404.
  */
 export async function revokeShareAsAdmin(adminEmail: Ident, adminToken: Ident, id: string, reason: string | null = null): Promise<boolean> {
   return withTx(

@@ -103,7 +103,7 @@ export interface AdminShareRow {
   versionNos: number[] | null
   /** newest share.view audit row (day precision) */
   lastViewedAt: string | null
-  /** what `recipients` was in the SH6 card (a count), until O4 removes it */
+  /** what `recipients` was in the old SH6 card (a count); no client reads it since O4 */
   recipientsCount: number
 }
 export interface AdminRevokeBody {
