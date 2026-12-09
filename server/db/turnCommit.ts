@@ -71,7 +71,7 @@ const ARTIFACT_BLOCKS: Record<string, { kind: VersionedKind; idField: string }> 
 }
 
 // the stored shape of each kind, written the same way by the INSERT and by a revision
-function contentOf(b: Block) {
+export function contentOf(b: Block) {
   if (b.type === 'deck-html') {
     // pure-HTML deck: slides is an array of self-contained <section> strings;
     // meta.format='html' marks the format on reload (the Studio render path)

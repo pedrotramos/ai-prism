@@ -1,0 +1,123 @@
+// deriveDsStylesheet (design-slides §4.6): the DS's own slide CSS, made safe to load under every slide.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { deriveDsStylesheet, attachDsStylesheet, DS_CSS_MAX_BYTES } from './dsStylesheet.ts'
+
+const card = (group: string, css: string, attrs = '', title = 't') => ({ group, title, html: `<html><head><style${attrs}>${css}</style></head><body><section>x</section></body></html>` })
+
+test('only the style blocks of Slides and Templates cards feed the stylesheet', () => {
+  const out = deriveDsStylesheet([
+    card('Slides', '.card{padding:8px}'),
+    card('Templates', '.card{padding:8px}'),
+    card('Colors', '.swatch{width:40px}'),
+  ])
+  assert.match(out.css, /\.card\{padding:8px\}/)
+  assert.doesNotMatch(out.css, /swatch/)
+})
+
+test('a block marked data-ds-href (an inlined shared stylesheet) is kept even when only one card has it', () => {
+  const out = deriveDsStylesheet([
+    card('Slides', '.eyebrow{letter-spacing:.16em}', ' data-ds-href="colors_and_type.css"'),
+    card('Slides', '.only-here{color:red}'),
+    card('Slides', '.other{color:blue}'),
+  ])
+  assert.match(out.css, /\.eyebrow\{letter-spacing:\.16em\}/)
+  assert.doesNotMatch(out.css, /only-here|other/)
+})
+
+test('without markers, a rule is kept when it occurs in 2 or more cards (a DS imported before the marker)', () => {
+  const shared = '.card{padding:8px;border-radius:12px}'
+  const out = deriveDsStylesheet([card('Slides', `${shared}.a{color:red}`), card('Slides', `${shared}.b{color:blue}`)])
+  assert.match(out.css, /\.card\{padding:8px;border-radius:12px\}/)
+  assert.doesNotMatch(out.css, /\.a\{|\.b\{/)
+})
+
+test('a lone specimen keeps its rules (nothing to compare with)', () => {
+  const out = deriveDsStylesheet([card('Slides', '.card{padding:8px}')])
+  assert.match(out.css, /\.card\{padding:8px\}/)
+})
+
+test('page-level rules (html, body, deck-stage) are dropped; :root tokens and component rules stay', () => {
+  const css = 'html,body{margin:0;width:10px}deck-stage:not(:defined){visibility:hidden}body{background:#000}:root{--ink:#123}.card{padding:8px}body .note{color:red}'
+  const out = deriveDsStylesheet([card('Slides', css)])
+  assert.doesNotMatch(out.css, /(^|\})\s*(html|body)\s*[,{]/)
+  assert.doesNotMatch(out.css, /deck-stage/)
+  assert.match(out.css, /:root\{--ink:#123\}/)
+  assert.match(out.css, /\.card\{padding:8px\}/)
+  assert.match(out.css, /body \.note\{color:red\}/)
+})
+
+test('a bare section / .slide rule keeps look but loses geometry', () => {
+  const css = 'section{font-family:serif;color:#222;background:#fafafa;position:absolute;inset:0;width:900px;height:100px;transform:scale(2);top:5px}.slide{padding:72px;position:absolute;inset:0;display:flex}'
+  const out = deriveDsStylesheet([card('Slides', css)])
+  assert.match(out.css, /section\{font-family:serif;color:#222;background:#fafafa\}/)
+  assert.match(out.css, /\.slide\{padding:72px;display:flex\}/)
+  assert.doesNotMatch(out.css, /inset|width:900|height:100|scale\(2\)|position:absolute|top:5px/)
+})
+
+test('!important on a geometry property is removed everywhere (it would beat the unlayered stage rules)', () => {
+  const out = deriveDsStylesheet([card('Slides', '*{height:1px!important;color:red!important}.x{width:5px !important}')])
+  assert.doesNotMatch(out.css, /height:1px\s*!important|width:5px\s*!important/)
+  assert.match(out.css, /color:red\s*!important/)
+})
+
+test('pseudo-element rules survive (bullets and accents are drawn with them)', () => {
+  const out = deriveDsStylesheet([card('Slides', 'ul.bullets li::before{content:"";position:absolute;left:0;top:9px;width:9px;height:9px;background:var(--ink)}')])
+  assert.match(out.css, /li::before\{content:"";position:absolute;left:0;top:9px;width:9px;height:9px;background:var\(--ink\)\}/)
+})
+
+test('at-rules: media blocks are walked, @import and remote @font-face are dropped, @keyframes kept', () => {
+  const css = '@import url(https://evil.example/x.css);@font-face{font-family:X;src:url(https://evil.example/x.woff2)}@keyframes k{from{opacity:0}to{opacity:1}}@media print{html{width:1px}.p{color:red}}'
+  const out = deriveDsStylesheet([card('Slides', css)])
+  assert.doesNotMatch(out.css, /@import|evil\.example/)
+  assert.match(out.css, /@keyframes k/)
+  assert.match(out.css, /@media print\{\.p\{color:red\}\}/)
+})
+
+test('only data: urls survive; a closing style tag cannot escape the element', () => {
+  const css = '.a{background:url(https://x.example/a.png)}.b{background:url(data:image/png;base64,AAAA)}.c::after{content:"</style><script>1</script>"}'
+  const out = deriveDsStylesheet([card('Slides', css)])
+  assert.doesNotMatch(out.css, /x\.example/)
+  assert.match(out.css, /url\(data:image\/png;base64,AAAA\)/)
+  assert.doesNotMatch(out.css, /<\/style/i)
+})
+
+test('the hash is stable for the same input, differs for another, and bytes is the css length', () => {
+  const a = deriveDsStylesheet([card('Slides', '.a{color:red}')])
+  const b = deriveDsStylesheet([card('Slides', '.a{color:red}')])
+  const c = deriveDsStylesheet([card('Slides', '.a{color:blue}')])
+  assert.equal(a.hash, b.hash)
+  assert.notEqual(a.hash, c.hash)
+  assert.equal(a.bytes, Buffer.byteLength(a.css))
+})
+
+test('over the 256 KB cap the least-shared rules go first and the result fits', () => {
+  assert.equal(DS_CSS_MAX_BYTES, 256 * 1024)
+  const shared = '.keep{color:red}'
+  const cards = [0, 1, 2].map((i) => card('Slides', `${shared}${Array.from({ length: 6000 }, (_, k) => `.u${i}x${k}{margin:${k}px;padding:${k}px;color:#${(100000 + k).toString().slice(0, 6)}}`).join('')}`))
+  const out = deriveDsStylesheet(cards)
+  assert.ok(out.bytes <= DS_CSS_MAX_BYTES, `bytes ${out.bytes}`)
+  assert.match(out.css, /\.keep\{color:red\}/)
+})
+
+test('no cards or no style gives an empty stylesheet', () => {
+  assert.deepEqual({ ...deriveDsStylesheet([]), css: '' }, { css: '', hash: deriveDsStylesheet([]).hash, bytes: 0, blocks: 0 })
+  assert.equal(deriveDsStylesheet([{ group: 'Slides', html: '<p>no style</p>' }]).css, '')
+})
+
+test('attachDsStylesheet puts dsCss and dsCssHash on a template that has cards, and none when there is no css', () => {
+  const t = attachDsStylesheet({ id: '7', dsCards: [card('Slides', '.card{padding:8px}')] })
+  assert.match(String(t.dsCss), /\.card/)
+  assert.equal(typeof t.dsCssHash, 'string')
+  const none = attachDsStylesheet({ id: '8', dsCards: [] })
+  assert.equal(none.dsCss, null)
+  assert.equal(none.dsCssHash, null)
+})
+
+test('the derivation is memoized per (id, cards): a second call reuses the work', () => {
+  const cards = [card('Slides', '.m{color:red}')]
+  const a = attachDsStylesheet({ id: 'memo', dsCards: cards })
+  const b = attachDsStylesheet({ id: 'memo', dsCards: cards })
+  assert.equal(a.dsCss, b.dsCss)
+  assert.equal(a.dsCssHash, b.dsCssHash)
+})
