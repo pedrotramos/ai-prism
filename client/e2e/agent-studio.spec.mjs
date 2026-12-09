@@ -425,3 +425,33 @@ test('a missing agent says so instead of showing an empty canvas', async ({ brow
   await expect(page.getByRole('alert')).toContainText('does not exist or you cannot edit it')
   await ctx.close()
 })
+
+test('QA RED: sidebar navigation keeps a dirty Studio open', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT, { graph: GOOD })
+  await page.getByLabel('Agent name').fill('Unsaved report')
+  await expect(page.locator('[data-save-state]')).toContainText('Unsaved changes')
+  await page.getByRole('button', { name: 'Projects', exact: true }).click()
+  await expect(page).toHaveURL(/#\/agents\/studio\/12$/)
+  await ctx.close()
+})
+
+test('QA RED: saving creates an immutable version before publishing', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT, { graph: GOOD })
+  await node(page, 'llm_1').click()
+  await field(page, 'Prompt').fill('Saved version one {{input}}')
+  await page.locator('[data-save]').click()
+  await page.getByRole('tab', { name: 'Versions' }).click()
+  await expect(page.locator('[data-version="1"]')).toBeVisible()
+  await ctx.close()
+})
+
+test('QA RED: parameterized tool groups expose resource pickers', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT)
+  await add(page, 'Agent with tools').focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('checkbox', { name: 'Genie spaces' }).check()
+  await expect(page.getByRole('combobox', { name: /Genie space/ })).toBeVisible()
+  await ctx.close()
+})
+
+

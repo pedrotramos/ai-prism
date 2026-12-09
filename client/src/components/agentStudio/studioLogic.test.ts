@@ -209,6 +209,14 @@ test('reapply puts my changes since the base on top of the draft someone else sa
   assert.deepEqual(reapply(base, base, theirs), theirs)
 })
 
+test('QA RED: reapply preserves remote edits to untouched fields of a locally edited node', () => {
+  const base: Graph = { nodes: [{ id: 'llm_1', type: 'llm', config: { prompt: 'base prompt', system: 'base system' } }], edges: [] }
+  const mine: Graph = { nodes: [{ id: 'llm_1', type: 'llm', config: { prompt: 'my prompt', system: 'base system' } }], edges: [] }
+  const theirs: Graph = { nodes: [{ id: 'llm_1', type: 'llm', config: { prompt: 'base prompt', system: 'their system' } }], edges: [] }
+
+  assert.deepEqual(reapply(base, mine, theirs).nodes[0]?.config, { prompt: 'my prompt', system: 'their system' })
+})
+
 test('the Studio tour starts by itself only while the browser remembers nothing; done and skipped are both remembered; garbage counts as nothing', () => {
   assert.equal(shouldAutoStartStudioTour(parseTourMemory(null)), true)
   assert.equal(shouldAutoStartStudioTour(parseTourMemory('done')), false)
