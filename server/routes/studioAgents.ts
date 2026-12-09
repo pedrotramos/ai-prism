@@ -4,16 +4,17 @@
 //   POST   /api/studio-agents/validate                { graph, trigger? } → { ok, errors }
 //   GET    /api/studio-agents                         { mine: AgentCard[], shared: AgentCard[] }
 //   POST   /api/studio-agents                         { name, description?, icon?, graph? } → 201 { id } | 409 agents_limit (25 per owner)
-//   GET    /api/studio-agents/:id                     owner, editor → { agent, draftGraph, revision, publishedVersion, access, members? (owner) }
+//   GET    /api/studio-agents/:id                     owner, editor → { agent, draftGraph, revision, latestVersion, publishedVersion, access, members? (owner) }
 //   PATCH  /api/studio-agents/:id                     owner, editor { name?, description?, icon?, revision } → the agent | 409 conflict
 //   DELETE /api/studio-agents/:id                     owner → 204
 //   PUT    /api/studio-agents/:id/graph               owner, editor { graph, baseVersion } → { version, hash } | 409 version_conflict | 422 invalid_graph
-//                                                     `baseVersion` is the DRAFT REVISION the client holds and `version` the new one (T1 saves a draft
-//                                                     with a revision; frozen versions are made by publish). An incomplete draft is legal; a wrong one is not.
-//   GET    /api/studio-agents/:id/versions[/:v]       owner, editor { versions } | the version with its graph
-//   POST   /api/studio-agents/:id/publish             owner, editor { version } (= the draft revision being published) → { publishedVersion, hash } | 409 | 422
+//                                                     EVERY SAVE IS THE NEXT IMMUTABLE VERSION (design-agents §2), by compare-and-set on `baseVersion` = the latest version the
+//                                                     client holds (0 when none). Saving what the latest version already is makes no new one. The draft follows; `revision` (PATCH)
+//                                                     only moves with the metadata. An incomplete draft is legal; a wrong one is not. A save never publishes.
+//   GET    /api/studio-agents/:id/versions[/:v]       owner, editor { versions, publishedVersion } | the version with its graph
+//   POST   /api/studio-agents/:id/publish             owner, editor { version } → pins that EXISTING version → { publishedVersion, hash } | 404 | 422 (it makes no version)
 //   POST   /api/studio-agents/:id/duplicate           anyone with access → 201 { id } (private to the caller; a run-only user copies the published version)
-//   POST   /api/studio-agents/:id/run                 SSE: run.start{runId}, step.start{nodeId}, step.end{nodeId, ms, activeMs, waitMs, status}, token{text},
+//   POST   /api/studio-agents/:id/run                 { input, version? } (version: owner and editor only: any saved version, the latest included) SSE: run.start{runId}, step.start{nodeId}, step.end{nodeId, ms, activeMs, waitMs, status}, token{text},
 //                                                     awaiting_approval{stepId, sends, waitLeftMs}, run.end{status, output, costUsd, errorCode?, message?, timing}
 //   POST   /api/studio-agent-runs/:runId/{approval,cancel}   the runner only
 //   GET    /api/studio-agents/:id/runs, GET /api/studio-agent-runs/:runId   the caller's own runs (never someone else's)
@@ -41,7 +42,6 @@ import { asLang, runErrorMessage } from '../studioAgentErrors.ts'
 import type { Lang } from '../studioAgentErrors.ts'
 import { createStudioStore, MAX_MEMBERS } from '../db/studioAgentsApi.ts'
 import type { Member, StudioStore, Who } from '../db/studioAgentsApi.ts'
-import { graphHash } from '../db/studioAgents.ts'
 import type { StudioAgent } from '../db/studioAgents.ts'
 import type { ShareRequest } from '../db/agentSharing.ts'
 import { errCode } from '../agents/sources.ts'
@@ -264,6 +264,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
       access: a.rank === 3 ? 'owner' : 'editor',
       draftGraph: a.agent.draftGraph,
       revision: a.agent.revision,
+      latestVersion: a.latestVersion ?? 0,
       publishedVersion: a.agent.publishedVersion,
       ...(a.rank === 3 ? { members: await store.members(who, a.id) } : {}),
     })
@@ -294,13 +295,13 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     const a = await need(req, res, who, 2)
     if (!a) return
     const b = isObj(req.body) ? req.body : {}
-    if (!isInt(b.baseVersion)) return code(res, 400, 'invalid_base_version')
+    if (typeof b.baseVersion !== 'number' || !Number.isSafeInteger(b.baseVersion) || b.baseVersion < 0) return code(res, 400, 'invalid_base_version')
     const errors = draftErrors(b.graph)
     if (errors.length) return code(res, 422, 'invalid_graph', { errors })
     const out = await store.putGraph(who, a.id, b.graph, b.baseVersion)
     if (out === 'conflict') return code(res, 409, 'version_conflict')
     if (!out) return notFound(res)
-    res.json({ version: out.revision, hash: graphHash(b.graph) })
+    res.json({ version: out.version, hash: out.graphHash })
   }))
 
   // ---- versions --------------------------------------------------------------------------------------------------------------------
@@ -328,9 +329,8 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     if (!a) return
     const b = isObj(req.body) ? req.body : {}
     if (!isInt(b.version)) return code(res, 400, 'invalid_version')
-    const out = await store.publish(who, a.id, { revision: b.version, validate: publishErrors })
+    const out = await store.publish(who, a.id, { version: b.version, validate: publishErrors })
     if (!out) return notFound(res)
-    if (out === 'conflict') return code(res, 409, 'version_conflict')
     if ('invalid' in out) return code(res, 422, 'invalid_graph', { errors: out.invalid })
     res.json({ publishedVersion: out.version, hash: out.graphHash })
   }))

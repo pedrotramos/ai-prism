@@ -5,7 +5,7 @@
 // alone for its meaning. A run always uses the INVOKER's identity; nothing here reads another user's run, chat or output.
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
-import { agentRank, createStudioAgent, getStudioAgent, graphHash, listVersions, publishVersion, saveDraft, sanitizeSteps, startRun as dbStartRun } from './studioAgents.ts'
+import { agentRank, createStudioAgent, getStudioAgent, graphHash, listVersions, pinVersion, saveVersion, sanitizeSteps, startRun as dbStartRun, versionGraph } from './studioAgents.ts'
 import type { AgentRank, MemberKind, MemberRole, RunStatus, RunTrigger, StudioAgent, StudioAgentVersion } from './studioAgents.ts'
 import { decideShare, listNotifications, markNotificationRead, requestShare, unshareApprovedShare, withdrawShare } from './agentSharing.ts'
 import type { DecideOutcome, ShareDecision, ShareRequest, ShareScope, ShareStatus, UserNotification } from './agentSharing.ts'
@@ -51,6 +51,8 @@ export interface RunRow {
 export interface Ranked {
   agent: StudioAgent
   rank: AgentRank
+  /** the newest saved version (0 when none): what a client names as `baseVersion` on its next save. Only `get` fills it. */
+  latestVersion?: number
 }
 export interface RunnableAgent {
   agent: StudioAgent
@@ -58,7 +60,8 @@ export interface RunnableAgent {
   /** the version the caller runs: the published one (a run-only user's, or the broad-approved one); null when there is none */
   version: StudioAgentVersion | null
 }
-export type PublishResult = { version: number; graphHash: string } | 'conflict' | { invalid: { code: string; path: string }[] } | null
+export type PublishResult = { version: number; graphHash: string } | { invalid: { code: string; path: string }[] } | null
+export type SaveResult = { version: number; graphHash: string } | 'conflict' | null
 
 export interface StudioStore {
   settings(who: Who): Promise<AgentSettings>
@@ -68,10 +71,12 @@ export interface StudioStore {
   members(who: Who, id: number): Promise<Member[]>
   patch(who: Who, id: number, p: { name?: string; description?: string; icon?: string | null; revision: number }): Promise<StudioAgent | 'conflict' | null>
   remove(who: Who, id: number): Promise<boolean>
-  putGraph(who: Who, id: number, graph: unknown, baseRevision: number): Promise<StudioAgent | 'conflict' | null>
+  /** Every save is the next immutable version, by compare-and-set on the latest version the client holds (0 = none yet). */
+  putGraph(who: Who, id: number, graph: unknown, baseVersion: number): Promise<SaveResult>
   versions(who: Who, id: number): Promise<StudioAgentVersion[]>
   version(who: Who, id: number, v: number): Promise<StudioAgentVersion | null>
-  publish(who: Who, id: number, o: { revision: number; validate: (graph: unknown) => { code: string; path: string }[] }): Promise<PublishResult>
+  /** Pins an existing version as the published one (null: no such version or no edit rank); it never makes a version. */
+  publish(who: Who, id: number, o: { version: number; validate: (graph: unknown) => { code: string; path: string }[] }): Promise<PublishResult>
   duplicate(who: Who, id: number): Promise<StudioAgent | 'limit' | null>
   runnable(who: Who, id: number): Promise<RunnableAgent | null>
   replaceMembers(who: Who, id: number, members: Member[]): Promise<Member[] | null>
@@ -178,7 +183,9 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
         const rank = await agentRank(c, id)
         if (!rank) return null
         const agent = await getStudioAgent(c, id)
-        return agent ? { agent, rank } : null
+        if (!agent) return null
+        const latest = rank >= 2 ? await c.query(`SELECT coalesce(max(version), 0) AS v FROM studio_agent_versions WHERE agent_id = $1`, [id]) : null
+        return { agent, rank, ...(latest ? { latestVersion: Number(latest.rows[0].v) } : {}) }
       })
     },
 
@@ -211,10 +218,10 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
       })
     },
 
-    async putGraph(who, id, graph, baseRevision) {
+    async putGraph(who, id, graph, baseVersion) {
       return tx(who, async (c) => {
         if ((await agentRank(c, id)) < 2) return null
-        return (await saveDraft(c, id, graph, baseRevision)) ?? ('conflict' as const)
+        return saveVersion(c, id, graph, baseVersion, who.email)
       })
     },
 
@@ -238,12 +245,13 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
     async publish(who, id, o) {
       return tx(who, async (c) => {
         if ((await agentRank(c, id)) < 2) return null
-        const cur = await c.query(`SELECT draft_graph, revision FROM studio_agents WHERE id = $1 FOR UPDATE`, [id])
-        if (!cur.rows[0]) return null
-        if (cur.rows[0].revision !== o.revision) return 'conflict' as const
-        const errors = o.validate(cur.rows[0].draft_graph)
+        await c.query(`SELECT id FROM studio_agents WHERE id = $1 FOR UPDATE`, [id])
+        const v = await versionGraph(c, id, o.version)
+        if (!v) return null
+        const errors = o.validate(v.graph)
         if (errors.length) return { invalid: errors }
-        return publishVersion(c, id, who.email)
+        if (!(await pinVersion(c, id, o.version))) return null
+        return { version: o.version, graphHash: v.graphHash }
       })
     },
 
