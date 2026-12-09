@@ -196,3 +196,21 @@ test('AC6: loading, error with Retry, nothing yet, and turned off by the adminis
   await axe(d.page)
   await d.ctx.close()
 })
+
+test('a seeded agent does not leak into a second chat', async ({ browser }) => {
+  const { ctx, page } = await open(browser, { theme: 'light', mobile: false })
+  const opener = cards(page).filter({ hasText: 'Weekly report' }).getByRole('button').first()
+  await opener.click()
+  await page.getByRole('dialog', { name: 'Weekly report' }).getByRole('button', { name: 'Use in chat' }).click()
+  const chips = page.locator('[data-agent-chips]')
+  await expect(chips.getByText('@Weekly report')).toBeVisible()
+
+  await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  const leakedChips = await chips.getByText('@Weekly report').count()
+  await page.getByRole('textbox', { name: 'Message' }).fill('other chat')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => page.evaluate(() => window.__payloads.length)).toBe(1)
+  const payload = await page.evaluate(() => window.__payloads[0])
+  expect({ leakedChips, mentionedAgents: payload.mentionedAgents ?? [] }).toEqual({ leakedChips: 0, mentionedAgents: [] })
+  await ctx.close()
+})
