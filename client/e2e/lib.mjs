@@ -212,7 +212,7 @@ SCREENS['project-detail'] = async (p, base) => {
   await stableLayout(p)
 }
 SCREENS.agents = async (p, base) => {
-  await p.goto(`${base}/#/agents`)
+  await p.goto(`${base}/#/schedules`)
   await p.getByRole('heading', { name: 'Agents', level: 1 }).waitFor()
   await p.getByText('Weekly sales summary').first().waitFor()
   await settle(p, 800)
