@@ -13,7 +13,7 @@ const KEYS = [
   'share.dialog.title', 'share.mode.snapshot', 'share.mode.live', 'share.live.soon', 'share.live.project', 'share.info.aria', 'share.info.snapshot', 'share.info.live', 'share.info.both',
   'share.recipient.view', 'share.recipient.viewTip', 'share.expiry.label', 'share.sources.title', 'share.sources.authors', 'share.ack', 'share.copyLink', 'share.submit',
   'share.manage.title', 'share.manage.revoke', 'share.manage.expiry', 'share.shared.copy', 'share.shared.notFound', 'share.shared.liveSoon', 'share.shared.banner',
-  'admin.shares.title', 'admin.shares.revoke', 'artifacts.confirm.snapshots', 'artifacts.scope.shared_with_me', 'artifacts.scope.shared_by_me', 'share.retryIn',
+  'artifacts.confirm.snapshots', 'artifacts.scope.shared_with_me', 'artifacts.scope.shared_by_me', 'share.retryIn',
   // SH8
   'share.live.adminOff', 'share.live.attachBlocked', 'share.live.revokeAndMove', 'share.role.label', 'share.role.aria', 'share.info.roles', 'share.live.chip', 'share.live.chipOpen',
   'share.live.hint', 'share.live.hintOpen', 'share.live.readOnly', 'share.shared.liveArtifact', 'share.shared.openLive', 'share.mode.snapshotShort', 'sidebar.sharedWithMe', 'sidebar.sharedFrom',

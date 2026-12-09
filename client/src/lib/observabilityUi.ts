@@ -1,8 +1,8 @@
 // Pure rules of the admin Observability page (#/observability, item 28 O3): which tabs show, which one a hash asks for, the query strings of
 // the two routes the page reads, the page state of a failed read, and the day chart. No React here, so node --test covers it
 // (observabilityUi.test.ts). Metadata only (D6): nothing in this file names a title, a message or an artifact's content.
-import { OBSERVABILITY_TABS, resolveObservabilityTabs } from '../../../shared/observability.ts'
-import type { ObservabilityTab } from '../../../shared/observability.ts'
+import { OBSERVABILITY_TABS, cleanAdminReason, resolveObservabilityTabs } from '../../../shared/observability.ts'
+import type { AdminShareRecipient, AdminShareRow, ObservabilityTab, ShareAccess } from '../../../shared/observability.ts'
 
 export const AUDIT_PAGE_SIZE = 25
 const ACTION_PREFIX_RE = /^[a-z_.]{1,48}$/
@@ -75,3 +75,56 @@ export function auditActor(row: { actorHash: string; actorLabel?: string | null 
 }
 
 export const userDrillable = (email: string | null | undefined): boolean => typeof email === 'string' && email.includes('@')
+
+// ---- Shares tab (O4) -------------------------------------------------------------------------------------------------------------------
+
+export const SHARES_PAGE_SIZE = 25
+export const SHARE_STATUS_FILTERS = ['active', 'expired', 'revoked', 'all'] as const
+export type ShareStatusFilter = (typeof SHARE_STATUS_FILTERS)[number]
+export const SHARE_CHIPS_SHOWN = 3
+
+/** The query of GET /api/admin/shares: status (default active), limit, and the owner and cursor when given. */
+export function sharesQuery({ status, owner, cursor, limit = SHARES_PAGE_SIZE }: { status?: string | null; owner?: string | null; cursor?: string | null; limit?: number }): string {
+  const st = (SHARE_STATUS_FILTERS as readonly string[]).includes(status ?? '') ? status : 'active'
+  const parts = [`status=${st}`, `limit=${limit}`]
+  const o = (owner ?? '').trim().toLowerCase()
+  if (o) parts.push(`owner=${encodeURIComponent(o)}`)
+  if (cursor) parts.push(`cursor=${encodeURIComponent(cursor)}`)
+  return parts.join('&')
+}
+
+/** "v3, v7": the versions a `versions` share lists, sorted and once each; empty for any other share. */
+export function versionsLabel(nos: readonly number[] | null | undefined): string {
+  if (!nos || nos.length === 0) return ''
+  return [...new Set(nos)].sort((a, b) => a - b).map((n) => `v${n}`).join(', ')
+}
+
+/** The first recipients as chips, and how many more the share has (counted from the total: the server caps the list at 50). */
+export function recipientChips(recipients: readonly AdminShareRecipient[], total: number, max = SHARE_CHIPS_SHOWN): { shown: AdminShareRecipient[]; more: number } {
+  const shown = recipients.slice(0, max)
+  return { shown, more: Math.max(0, Math.max(total, recipients.length) - shown.length) }
+}
+
+const ACCESS_ORDER: readonly ShareAccess[] = ['chat_snapshot', 'chat_live_view', 'chat_live_edit', 'chat_live_manage', 'all_versions', 'versions', 'edit', 'manage', 'legacy_snapshot']
+
+/** The access labels of a row: the distinct accesses of its recipients in a fixed order; a snapshot without recipients names what it is. */
+export function shareAccessKeys(row: Pick<AdminShareRow, 'mode' | 'kind' | 'recipients'>): ShareAccess[] {
+  const seen = new Set(row.recipients.map((r) => r.access).filter((a): a is ShareAccess => !!a))
+  if (seen.size === 0 && row.mode === 'snapshot') return [row.kind === 'chat' ? 'chat_snapshot' : 'legacy_snapshot']
+  return ACCESS_ORDER.filter((a) => seen.has(a))
+}
+
+/** The revoke reason as the server reads it: trimmed, control characters stripped, 1..500 code points. */
+export function revokeReasonCheck(raw: string): 'ok' | 'required' | 'too_long' {
+  const c = cleanAdminReason(raw)
+  return c === null ? 'required' : c === 'too_long' ? 'too_long' : 'ok'
+}
+
+/** The catalog key for a failed revoke or list. */
+export function shareErrorKey(status: number, code?: string | null): string {
+  if (status === 403) return 'obs.notAdmin.title'
+  if (status === 404 && code === 'share_not_found') return 'obs.shares.err.gone'
+  if (status === 400 && code === 'reason_required') return 'obs.shares.err.reasonRequired'
+  if (status === 400 && code === 'reason_too_long') return 'obs.shares.err.reasonTooLong'
+  return 'obs.shares.err.generic'
+}

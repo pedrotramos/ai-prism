@@ -255,8 +255,6 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/model-routing': 'model_routing.update',
   // P6: writeWebSearchEngine writes the engine and its audit row in one transaction
   'PUT /api/admin/web-search/engine': 'web_search.engine',
-  // SH6: aip_admin_revoke_share + its audit row (share.revoke { by: 'admin' }) in one transaction (server/db/adminShares.ts)
-  'DELETE /api/admin/shares/:id': 'share.revoke', // transitional: removed by O4 with the SH6 card
   // item 28 (O2): the revoke, the owner's notification and this row in one transaction (server/db/adminShares.ts)
   'POST /api/admin/shares/:id/revoke': 'share.revoke',
   // a GET that writes: only a drill-down into one user (?user=) writes it, before the data is read (server/db/observability.ts recordUserView)

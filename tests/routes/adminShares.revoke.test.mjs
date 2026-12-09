@@ -1,6 +1,6 @@
 // The admin share list and revoke of the Observability Center (item 28, O2): GET /api/admin/shares (a superset of the SH6 list: status and
 // owner filters, recipients with their grant, versions, last view) and POST /api/admin/shares/:id/revoke (a reason of 1..500; the revoke, the
-// owner's notification and the audit row in ONE transaction). The transitional DELETE stays until O4. Scratch database, the routes as the
+// owner's notification and the audit row in ONE transaction). The transitional DELETE was removed by O4 (it answers 404). Scratch database, the routes as the
 // NON-OWNER app role, like shares.sh6.test.mjs.
 //
 //   node --test --test-timeout=300000 tests/routes/adminShares.revoke.test.mjs
@@ -135,7 +135,7 @@ async function call(method, p, email, body, headers = {}) {
   try {
     json = JSON.parse(text)
   } catch {}
-  return { status: res.status, body: json, text }
+  return { status: res.status, body: json, text, cacheControl: res.headers.get('cache-control') }
 }
 const asAdmin = (method, p, body) => call(method, p, ADMIN, body, ADMIN_HEADER)
 
@@ -159,6 +159,16 @@ test('POST revoke: a non-admin is refused and changes nothing; a bad id, a missi
   const id = await liveShare()
   assert.equal((await call('POST', `/api/admin/shares/${id}/revoke`, OWNER, { reason: 'mine' })).status, 403, 'not even the share’s owner')
   assert.deepEqual((await asAdmin('POST', '/api/admin/shares/abc/revoke', { reason: 'x' })).body, { error: 'invalid_id' })
+  for (const [name, r] of Object.entries({
+    'non-admin 403': await call('POST', `/api/admin/shares/${id}/revoke`, OWNER, { reason: 'mine' }),
+    'invalid id 400': await asAdmin('POST', '/api/admin/shares/abc/revoke', { reason: 'x' }),
+    'no reason 400': await asAdmin('POST', `/api/admin/shares/${id}/revoke`, {}),
+    'too long 400': await asAdmin('POST', `/api/admin/shares/${id}/revoke`, { reason: 'x'.repeat(501) }),
+    'unknown 404': await asAdmin('POST', '/api/admin/shares/999999999/revoke', { reason: 'x' }),
+    'list 200': await asAdmin('GET', '/api/admin/shares?limit=1'),
+    'list 400': await asAdmin('GET', '/api/admin/shares?limit=0'),
+    'list 403': await call('GET', '/api/admin/shares', OWNER),
+  })) assert.equal(r.cacheControl, 'private, no-store', `Cache-Control on ${name} (§5.1)`)
   const cases = [[undefined, 'reason_required'], [{}, 'reason_required'], [{ reason: '' }, 'reason_required'], [{ reason: '  \n\t ' }, 'reason_required'], [{ reason: 42 }, 'reason_required'], [{ reason: 'x'.repeat(501) }, 'reason_too_long']]
   for (const [body, code] of cases) {
     const r = await asAdmin('POST', `/api/admin/shares/${id}/revoke`, body)
@@ -173,6 +183,7 @@ test('POST revoke: 204; the revoke, the owner’s notification (the reason as te
   const reason = '  <img src=x onerror=alert(1)> shared outside the team  '
   const r = await asAdmin('POST', `/api/admin/shares/${id}/revoke`, { reason })
   assert.equal(r.status, 204, r.text)
+  assert.equal(r.cacheControl, 'private, no-store')
   assert.ok((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [id]))[0].revoked_at)
   const n = await notes(id)
   assert.equal(n.length, 1)
@@ -211,14 +222,14 @@ test('POST revoke: the admin revoking her own share notifies nobody; a refused a
   }
 })
 
-test('DELETE (transitional until O4) still revokes with no reason, audited {by:"admin"} only, and still notifies', { skip: SKIP }, async () => {
+test('DELETE /api/admin/shares/:id no longer exists (O4): 404 for an admin and for anyone, and the share is untouched', { skip: SKIP }, async () => {
   const id = await liveShare()
-  assert.equal((await call('DELETE', `/api/admin/shares/${id}`, OWNER)).status, 403)
-  assert.equal((await asAdmin('DELETE', `/api/admin/shares/${id}`)).status, 204)
-  assert.deepEqual((await audits(id))[0].details, { by: 'admin' })
-  assert.equal((await notes(id)).length, 1)
-  assert.deepEqual((await asAdmin('DELETE', `/api/admin/shares/${id}`)).body, { error: 'share_not_found' })
-  assert.equal((await asAdmin('DELETE', '/api/admin/shares/abc')).status, 400)
+  assert.equal((await call('DELETE', `/api/admin/shares/${id}`, OWNER)).status, 404)
+  const r = await asAdmin('DELETE', `/api/admin/shares/${id}`)
+  assert.equal(r.status, 404, 'route not found, not a revoke')
+  assert.equal((await q(`SELECT revoked_at FROM shares WHERE id = $1`, [id]))[0].revoked_at, null, 'still active')
+  assert.deepEqual(await notes(id), [])
+  assert.deepEqual(await audits(id), [])
 })
 
 test('GET list: a superset of the SH6 list (recipientsCount), with status and owner filters, recipients and their grant, no token / title; bad parameters are 400', { skip: SKIP }, async () => {
