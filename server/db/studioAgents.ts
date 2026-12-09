@@ -155,9 +155,12 @@ export interface RunStep {
   node?: string
   status?: string
   ms?: number
+  /** design §6.10: the time the node was working / waiting; ms is their sum */
+  activeMs?: number
+  waitMs?: number
   code?: string
 }
-/** Only the metadata keys survive: node, status, ms, code. Anything else (a prompt, a tool argument or result) is dropped here and refused by the database. */
+/** Only the metadata keys survive: node, status, ms, activeMs, waitMs, code. Anything else (a prompt, a tool argument or result) is dropped here and refused by the database. */
 export function sanitizeSteps(steps: unknown[] | undefined): RunStep[] {
   const out: RunStep[] = []
   for (const raw of steps ?? []) {
@@ -167,6 +170,8 @@ export function sanitizeSteps(steps: unknown[] | undefined): RunStep[] {
     if (typeof s.node === 'string') e.node = s.node.slice(0, 64)
     if (typeof s.status === 'string') e.status = s.status
     if (typeof s.ms === 'number' && Number.isFinite(s.ms)) e.ms = Math.max(0, Math.round(s.ms))
+    if (typeof s.activeMs === 'number' && Number.isFinite(s.activeMs)) e.activeMs = Math.max(0, Math.round(s.activeMs))
+    if (typeof s.waitMs === 'number' && Number.isFinite(s.waitMs)) e.waitMs = Math.max(0, Math.round(s.waitMs))
     if (typeof s.code === 'string') e.code = s.code
     out.push(e)
   }

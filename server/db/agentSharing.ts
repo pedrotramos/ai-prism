@@ -69,6 +69,15 @@ export async function withdrawShare(c: DbClient, id: number): Promise<boolean> {
   return (q.rowCount ?? 0) > 0
 }
 
+/**
+ * The owner ends her own APPROVED broad share (D101). One definer function checks the owner, moves the request to `withdrawn`, writes the
+ * agent.share.unshare audit row and nothing else (nobody is notified of the owner's own act). `not_found` is every refusal a stranger can get.
+ */
+export async function unshareApprovedShare(c: DbClient, id: number): Promise<'unshared' | 'not_approved' | 'not_found'> {
+  const q = await c.query(`SELECT ai_prism.aip_owner_unshare_agent_share($1) AS r`, [id])
+  return q.rows[0]?.r === 'unshared' ? 'unshared' : q.rows[0]?.r === 'not_approved' ? 'not_approved' : 'not_found'
+}
+
 /** What the caller may read: her own requests; an admin reads the requests to decide. */
 export async function listShareRequests(c: DbClient, status?: ShareStatus): Promise<ShareRequest[]> {
   const q = status ? await c.query(`SELECT * FROM agent_share_requests WHERE status = $1 ORDER BY id DESC`, [status]) : await c.query(`SELECT * FROM agent_share_requests ORDER BY id DESC`)

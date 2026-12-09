@@ -7,7 +7,7 @@ import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { agentRank, createStudioAgent, getStudioAgent, graphHash, listVersions, publishVersion, saveDraft, sanitizeSteps, startRun as dbStartRun } from './studioAgents.ts'
 import type { AgentRank, MemberKind, MemberRole, RunStatus, RunTrigger, StudioAgent, StudioAgentVersion } from './studioAgents.ts'
-import { decideShare, listNotifications, markNotificationRead, requestShare, withdrawShare } from './agentSharing.ts'
+import { decideShare, listNotifications, markNotificationRead, requestShare, unshareApprovedShare, withdrawShare } from './agentSharing.ts'
 import type { DecideOutcome, ShareDecision, ShareRequest, ShareScope, ShareStatus, UserNotification } from './agentSharing.ts'
 
 /** The caller as the routes know her: the e-mail and the OBO token withTx opens the transaction with. */
@@ -346,6 +346,8 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
         if ((await agentRank(c, id)) < 3) return 'not_found' as const
         const r = await c.query(`SELECT status FROM agent_share_requests WHERE id = $1 AND agent_id = $2 AND requested_by = lower($3)`, [rid, id, who.email])
         if (!r.rows[0]) return 'not_found' as const
+        // pending: withdrawn; approved: unshared by the owner (D101); rejected, withdrawn and revoked are final
+        if (r.rows[0].status === 'approved') return (await unshareApprovedShare(c, rid)) === 'unshared' ? ('ok' as const) : ('not_pending' as const)
         if (r.rows[0].status !== 'pending') return 'not_pending' as const
         return (await withdrawShare(c, rid)) ? ('ok' as const) : ('not_pending' as const)
       })
