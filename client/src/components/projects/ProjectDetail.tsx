@@ -9,6 +9,7 @@ import type { ApiFailure, ChatRow, FilesContext, Member, Project, ProjectFile, P
 import { ConfirmDialog, FailureNotice, ProjectDot, RoleBadge, inputCls, primaryBtn, ghostBtn, dangerBtn } from './ui.tsx'
 import InstructionsSection from './InstructionsSection.tsx'
 import FilesSection from './FilesSection.tsx'
+import type { ArchiveSupport } from '../../lib/folderBundle.ts'
 import MembersSection from './MembersSection.tsx'
 import ChatsSection from './ChatsSection.tsx'
 
@@ -28,6 +29,8 @@ interface ProjectDetailProps {
   projectId: string | number
   email?: string | null
   limits?: ProjectLimits | null
+  /** ZIP / folder uploads (B31-4); null when the server does not offer them */
+  archive?: ArchiveSupport | null
   onBack: () => void
   onChanged?: () => unknown
   onOpenChat(id: string | number): void
@@ -35,7 +38,7 @@ interface ProjectDetailProps {
   onOpenMenu: () => void
 }
 
-export default function ProjectDetail({ projectId, email, limits, onBack, onChanged, onOpenChat, onNewChat, onOpenMenu }: ProjectDetailProps) {
+export default function ProjectDetail({ projectId, email, limits, archive, onBack, onChanged, onOpenChat, onNewChat, onOpenMenu }: ProjectDetailProps) {
   const t: TFn = useT()
   const titleId = useId()
   const [data, setData] = useState<ProjectData>({ project: null, members: [], files: [], context: null, sessions: [] })
@@ -291,7 +294,7 @@ export default function ProjectDetail({ projectId, email, limits, onBack, onChan
         </div>
         <div role="group" aria-label={t('projects.side.label')} className="min-w-0 lg:w-80 lg:shrink-0 space-y-4">
           <InstructionsSection {...common} project={project} onSaved={(p) => setData((d) => ({ ...d, project: { ...d.project, ...p } as Project }))} />
-          <FilesSection {...common} files={files} context={context} loadError={filesError} onReload={refresh} />
+          <FilesSection {...common} archive={archive} files={files} context={context} loadError={filesError} onReload={refresh} />
           <div ref={membersRef}>
             <MembersSection {...common} email={email} members={members} onReload={refresh} onLeft={onBack} />
           </div>

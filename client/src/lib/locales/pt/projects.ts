@@ -382,6 +382,9 @@ const catalog: Record<keyof typeof en, string> = {
   'share.error.deck_conflict': 'O deck mudou em outra aba ou sessão. Recarregue e tente de novo.',
   'share.error.spreadsheet_conflict': 'A planilha mudou em outra aba ou sessão. Recarregue e tente de novo.',
   'share.error.document_conflict': 'O documento mudou em outra aba ou sessão. Recarregue e tente de novo.',
+  'projects.files.archiveResult': '{added} arquivo(s) adicionado(s) de {name}, {skipped} não lidos.',
+  'projects.files.archiveClean': '{added} arquivo(s) adicionado(s) de {name}.',
+  'projects.files.archiveSkipped': 'Não adicionados ({n})',
 }
 
 export default catalog

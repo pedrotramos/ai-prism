@@ -5,6 +5,8 @@ import { loadPreferences } from '../../lib/preferences.ts'
 import { AUTO_MODEL, NO_ROUTING, parseRouting } from '../../lib/modelRouting.ts'
 import type { RoutingInfo } from '../../lib/modelRouting.ts'
 import { useBranding } from '../../lib/branding.tsx'
+import { archiveSupport } from '../../lib/folderBundle.ts'
+import type { ArchiveSupport } from '../../lib/folderBundle.ts'
 
 // Who the user is, what the org enabled (models, file types, tool policy) and
 // the personal preferences kept in localStorage (theme, response language,
@@ -70,6 +72,8 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   const [routing, setRouting] = useState<RoutingInfo>(NO_ROUTING)
   const [supportedExt, setSupportedExt] = useState<string[]>([])
   const [mediaExt, setMediaExt] = useState<string[]>([])
+  // ZIP / folder attachments (B31): null while the server does not publish them (ARCHIVE_UPLOADS=off), so the UI hides every entry point
+  const [archive, setArchive] = useState<ArchiveSupport | null>(null)
   const [model, setModel] = useState<string | undefined>(() => stored('prism-model'))
   // image-generation model: '' means "use the org default" (resolved server-side)
   const [imageModel, setImageModel] = useState(() => stored('prism-image-model'))
@@ -108,12 +112,13 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   }, [model])
   useEffect(() => persist('prism-image-model', imageModel || ''), [imageModel])
 
-  const applyModels = (m: { models: CatalogModel[]; supported_extensions: string[]; media_extensions?: string[]; routing?: unknown }) => {
+  const applyModels = (m: { models: CatalogModel[]; supported_extensions: string[]; media_extensions?: string[]; archive_extensions?: string[]; archive_policy?: unknown; routing?: unknown }) => {
     const r = parseRouting(m.routing)
     setRouting(r)
     setModels(m.models)
     setSupportedExt(m.supported_extensions)
     setMediaExt(m.media_extensions || [])
+    setArchive(archiveSupport(m.archive_extensions, m.archive_policy))
     // a saved preference can point at an endpoint that no longer exists in the
     // catalog (ids change as models are updated) — drop it so the UI doesn't
     // sit on a phantom id (which would silently fall back to MODELS[0]
@@ -177,7 +182,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
 
   return {
     theme, setTheme, responseLang, setResponseLang, notify, setNotify, email, isAdmin,
-    models, routing, supportedExt, mediaExt, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
+    models, routing, supportedExt, mediaExt, archive, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
     toolPolicy, webSearchAvailable, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
   }
 }

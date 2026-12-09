@@ -382,6 +382,9 @@ const catalog: Record<keyof typeof en, string> = {
   'share.error.deck_conflict': 'El deck cambió en otra pestaña o sesión. Recarga e inténtalo de nuevo.',
   'share.error.spreadsheet_conflict': 'La hoja de cálculo cambió en otra pestaña o sesión. Recarga e inténtalo de nuevo.',
   'share.error.document_conflict': 'El documento cambió en otra pestaña o sesión. Recarga e inténtalo de nuevo.',
+  'projects.files.archiveResult': '{added} archivo(s) añadido(s) de {name}, {skipped} sin leer.',
+  'projects.files.archiveClean': '{added} archivo(s) añadido(s) de {name}.',
+  'projects.files.archiveSkipped': 'No añadidos ({n})',
 }
 
 export default catalog

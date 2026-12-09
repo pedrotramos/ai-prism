@@ -241,6 +241,27 @@ test('the artifact frames are inert without a window (the stream handler also ru
   assert.doesNotThrow(() => x.h({ type: 'artifact_phase', artifactKind: 'deck', artifactId: 1, phase: 'idle' }))
 })
 
+// B31-4: an archive refusal arrives as an SSE error whose text is a code; the bubble shows copy, the failure detector still sees the code
+test('a zip refusal code is shown as its copy, and streamErrors keeps the code', () => {
+  let msg: ChatMessage = { role: 'assistant', content: '' }
+  const seen: string[] = []
+  const h = makeSSEHandler({
+    setTarget: (p) => {
+      msg = typeof p === 'function' ? p(msg) : { ...msg, ...p }
+    },
+    accRef: { value: '' },
+    onError: (e) => seen.push(e),
+    setDeckStudioId: () => {},
+    setStreamingDeck: () => {},
+    errorText: (e) => (e === 'zip_bomb' ? 'This ZIP expands far beyond its size' : e),
+  })
+  h({ type: 'error', error: 'zip_bomb', code: 'zip_bomb' })
+  assert.match(msg.content, /This ZIP expands far beyond its size/)
+  assert.doesNotMatch(msg.content, /zip_bomb/)
+  assert.deepEqual(h.streamErrors, ['zip_bomb'])
+  assert.deepEqual(seen, ['zip_bomb'])
+})
+
 test('deck_slide_delta builds the live view per slide; the finished slide replaces it; a replay from zero rebuilds it', () => {
   const run = () => {
     let deck: any = null
