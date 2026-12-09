@@ -12,9 +12,11 @@ type Delta = { chunk: string; reset?: boolean }
 function rig(minIntervalMs = 100) {
   let t = 1_000
   const deltas: Delta[] = []
-  const s = createSlideStreamer({ onDelta: (d) => deltas.push(d), now: () => t, minIntervalMs })
+  const times: number[] = []
+  // the injected sleep advances the fake clock, so a flush that waits out the interval is visible in `times`
+  const s = createSlideStreamer({ onDelta: (d) => (deltas.push(d), times.push(t)), now: () => t, minIntervalMs, sleep: async (ms) => void (t += ms) })
   const joined = () => deltas.reduce((acc, d) => (d.reset ? d.chunk : acc + d.chunk), '')
-  return { s, deltas, joined, tick: (ms: number) => (t += ms) }
+  return { s, deltas, times, joined, tick: (ms: number) => (t += ms) }
 }
 
 test('nothing is emitted before the <section> opens; fences and prose before it are dropped', () => {
@@ -28,7 +30,7 @@ test('nothing is emitted before the <section> opens; fences and prose before it 
   assert.equal(r.joined(), '<section class="slide"><h2>Receita cresceu 12%</h2>')
 })
 
-test('coalesces: at most one delta per interval (10 per second), the tail goes out on flush', () => {
+test('coalesces: at most one delta per interval (10 per second), the tail goes out on flush', async () => {
   const r = rig(100)
   r.tick(150)
   let raw = '<section class="slide">'
@@ -41,7 +43,7 @@ test('coalesces: at most one delta per interval (10 per second), the tail goes o
     r.s.push(raw)
   }
   assert.equal(r.deltas.length, first, 'tokens inside the interval are held back')
-  r.s.flush()
+  await r.s.flush()
   assert.equal(r.deltas.length, first + 1)
   assert.ok(r.joined().includes('<p>19</p>'))
   // sustained: 5 s of 10 ms ticks → ≤ 10 events per second
@@ -57,14 +59,14 @@ test('coalesces: at most one delta per interval (10 per second), the tail goes o
   assert.ok(n === 500 && r2.deltas.length <= 50, `got ${r2.deltas.length} deltas in 5 s`)
 })
 
-test('append-only: every delta extends what was sent; the joined text is the sanitized prefix of the final slide', () => {
+test('append-only: every delta extends what was sent; the joined text is the sanitized prefix of the final slide', async () => {
   const r = rig(0)
   const full = '<section class="slide" style="display:flex"><h2 class="t">Título</h2><ul><li>um</li><li>dois</li></ul></section>'
   for (let i = 1; i <= full.length; i++) {
     r.tick(1)
     r.s.push(full.slice(0, i))
   }
-  r.s.flush()
+  await r.s.flush()
   assert.ok(r.deltas.every((d) => !d.reset), 'a clean stream never resets')
   const finalClean = sanitizeDeckSlideHtml(full)
   assert.ok(finalClean.startsWith(r.joined()) || r.joined().startsWith(finalClean.replace(/<\/section>$/, '')), r.joined())
@@ -95,7 +97,7 @@ test('a <style> block is applied only once it closes', () => {
   assert.ok(r.joined().includes('<style>.a{color:red}.b{color:blue}</style>'))
 })
 
-test('sanitized like the final slide: scripts, handlers, remote images and javascript: urls never leave the server', () => {
+test('sanitized like the final slide: scripts, handlers, remote images and javascript: urls never leave the server', async () => {
   const r = rig(0)
   r.tick(1)
   r.s.push(
@@ -103,7 +105,7 @@ test('sanitized like the final slide: scripts, handlers, remote images and javas
       '<a href="javascript:alert(3)">go</a><div onclick="x()" style="background:url(https://evil.example/b.png)">ok</div>' +
       '<iframe src="https://evil.example"></iframe><h2>Título</h2>',
   )
-  r.s.flush()
+  await r.s.flush()
   const out = r.joined()
   assert.ok(out.includes('Título'))
   assert.ok(!/<script|onerror|onclick|javascript:|<iframe|evil\.example/i.test(out), out)
@@ -148,8 +150,48 @@ test('flush does not bypass the 100 ms per-slide event interval', () => {
   }
   t += 1
   s.push('<section>final')
-  s.flush()
+  void s.flush()
   for (let i = 1; i < times.length; i++) {
     assert.ok(times[i]! - times[i - 1]! >= 100, `deltas were ${times[i]! - times[i - 1]!} ms apart`)
   }
+})
+
+test('the rate limit holds on every path: pushes, the merged final flush and a reset are all >= the interval apart', async () => {
+  const r = rig(100)
+  let raw = '<section class="slide">'
+  for (let i = 0; i < 40; i++) {
+    r.tick(7)
+    raw += `<p>${i}</p>`
+    r.s.push(raw)
+  }
+  r.tick(1)
+  r.s.push(raw + '<p>last</p>')
+  await r.s.flush()
+  assert.ok(r.joined().includes('<p>last</p>'), 'the tail is delivered, merged into one event')
+  for (let i = 1; i < r.times.length; i++) assert.ok(r.times[i]! - r.times[i - 1]! >= 100, `deltas were ${r.times[i]! - r.times[i - 1]!} ms apart`)
+})
+
+test('a reset is an event like any other: it waits for the interval too', async () => {
+  const sanitize = (() => {
+    let n = 0
+    return (h: string) => (n++ === 0 ? h.replace('A', 'Z') : h)
+  })()
+  let t = 0
+  const times: number[] = []
+  const deltas: Delta[] = []
+  const s = createSlideStreamer({ onDelta: (d) => (deltas.push(d), times.push(t)), now: () => t, sanitize, sleep: async (ms) => void (t += ms) })
+  t = 10
+  s.push('<section class="slide">A')
+  t = 20
+  s.push('<section class="slide">AB<b>c</b>')
+  await s.flush()
+  assert.equal(deltas.at(-1)?.reset, true)
+  assert.ok(times[1]! - times[0]! >= 100)
+})
+
+test('a slide that contains the cut marker still streams past it', () => {
+  const r = rig(0)
+  r.tick(1)
+  r.s.push('<section class="slide"><p>~prism-cut-7f3a~ one</p><p>two</p>')
+  assert.ok(r.joined().includes('two'), r.joined())
 })

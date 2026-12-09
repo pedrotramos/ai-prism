@@ -10,9 +10,11 @@
 //    remote images, javascript: URLs. The client renders what it is sent, nothing more.
 //  - The sanitizer closes open tags itself; a marker at the cut tells where the real text ends,
 //    so the chunk never includes those synthetic closers and the next chunk can extend it.
-//  - Coalesced: at most one delta per `minIntervalMs` (default 100 ms = 10 events/s per slide).
-//    The first one goes out at the first chunk that arrives after the interval since the call
-//    started, which with a real model is the first token; the tail goes out on flush().
+//  - Rate limited: at most one delta per `minIntervalMs` (default 100 ms = 10 events/s per slide), on EVERY
+//    path. The first delta goes out as soon as there is something to paint (the first token with a real
+//    model); later pushes inside the interval only mark the text pending. flush() merges whatever is pending
+//    into ONE delta and waits out the rest of the interval before sending it (it never bursts), so the
+//    caller awaits it before the finished deck_slide (a slide finishes at most one interval later).
 //  - Append-only keeps turn_events at about the final HTML size. In the rare case the sanitizer's
 //    output for a longer input is not an extension of what was sent, one `reset` delta replaces
 //    the client's copy.
@@ -30,12 +32,18 @@ export interface SlideStreamerOptions {
   maxChars?: number
   /** Test seam; defaults to the finished slide's sanitizer in its partial (no memo, no egress log) mode. */
   sanitize?: (html: string) => string
+  /** Test seam: waits `ms` (the clock the streamer reads through `now` is the caller's to advance). */
+  sleep?: (ms: number) => Promise<void>
 }
 
 export const SLIDE_DELTA_MIN_INTERVAL_MS = 100
 const MAX_STREAM_CHARS = 60_000
-// text that cannot occur in a model's slide and survives the sanitizer unchanged
-const CUT = '~prism-cut-7f3a~'
+// a marker that survives the sanitizer unchanged and does not occur in this slide's text (re-rolled on a collision)
+function cutMarker(text: string): string {
+  let m = '~prism-cut-7f3a~'
+  while (text.includes(m)) m = `~prism-cut-${Math.random().toString(36).slice(2, 8)}~`
+  return m
+}
 
 /** The slide text so far, cleaned and cut at a paintable boundary ('' while there is nothing to paint). */
 export function paintablePrefix(raw: string): string {
@@ -53,27 +61,28 @@ export function paintablePrefix(raw: string): string {
   return s.replace(/&#?[a-z0-9]{0,10}$/i, '') // a half entity
 }
 
-export function createSlideStreamer({ onDelta, now = Date.now, minIntervalMs = SLIDE_DELTA_MIN_INTERVAL_MS, maxChars = MAX_STREAM_CHARS, sanitize = (h) => sanitizeDeckSlideHtml(h, { partial: true }) }: SlideStreamerOptions) {
+export function createSlideStreamer({ onDelta, now = Date.now, minIntervalMs = SLIDE_DELTA_MIN_INTERVAL_MS, maxChars = MAX_STREAM_CHARS, sanitize = (h) => sanitizeDeckSlideHtml(h, { partial: true }), sleep = (ms) => new Promise<void>((r) => setTimeout(r, ms)) }: SlideStreamerOptions) {
   let raw = ''
   let sent = ''
-  let lastEmit = now()
-  let pendingSince = -1
+  let lastEmit = -Infinity // the first delta is never delayed
+  let pending = false
   let stopped = false
 
   function emit() {
-    pendingSince = -1
-    lastEmit = now()
+    pending = false
     const cut = paintablePrefix(raw)
     if (!cut) return
     if (cut.length > maxChars) {
       stopped = true
       return
     }
-    const out = sanitize(cut + CUT)
-    const at = out.indexOf(CUT)
+    const mark = cutMarker(cut)
+    const out = sanitize(cut + mark)
+    const at = out.indexOf(mark)
     if (at < 0) return
     const clean = out.slice(0, at)
     if (clean === sent) return
+    lastEmit = now() // only an event that goes out takes the slot
     if (clean.startsWith(sent)) onDelta({ chunk: clean.slice(sent.length) })
     else onDelta({ chunk: clean, reset: true })
     sent = clean
@@ -84,12 +93,15 @@ export function createSlideStreamer({ onDelta, now = Date.now, minIntervalMs = S
     push(text: string) {
       if (stopped) return
       raw = text
-      if (pendingSince < 0) pendingSince = now()
+      pending = true
       if (now() - lastEmit >= minIntervalMs) emit()
     },
-    /** Sends whatever is still held back. */
-    flush() {
-      if (stopped || pendingSince < 0) return
+    /** Sends what is still held back as ONE delta, no earlier than the interval allows. */
+    async flush() {
+      if (stopped || !pending) return
+      const wait = minIntervalMs - (now() - lastEmit)
+      if (wait > 0) await sleep(wait)
+      if (stopped || !pending) return
       emit()
     },
   }

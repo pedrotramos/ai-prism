@@ -177,7 +177,8 @@ async function genOneSlide(
       if (c.usage) usage = c.usage
     }
     if (signal?.aborted) return null
-    streamer?.flush()
+    await streamer?.flush() // one merged delta, at most 10 events/s; the finished slide follows
+    if (signal?.aborted) return null
     const html = cleanSlideHtml(text)
     return { html: html || fallbackSlide(brief), usage, ok: !!html }
   } catch {
