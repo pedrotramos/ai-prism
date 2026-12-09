@@ -254,11 +254,11 @@ test('runs are the runner own: the owner never reads a run of a user, steps keep
   const { studio: s } = storesOf(d)
   const { id } = await seeded(s)
   const rid = await s.startRun(USR, { agentId: id, version: 1, trigger: 'manual' })
-  assert.equal(await s.finishRun(USR, rid, { status: 'failed', steps: [{ node: 't', status: 'ok', ms: 3, prompt: 'SECRET PROMPT' }], output: { text: 'hi' }, errorCode: 'approval_timeout', costUsd: 0.01 }), true)
+  assert.equal(await s.finishRun(USR, rid, { status: 'failed', steps: [{ node: 't', status: 'ok', ms: 3, activeMs: 2, waitMs: 1, prompt: 'SECRET PROMPT' }], output: { text: 'hi' }, errorCode: 'approval_timeout', costUsd: 0.01 }), true)
   const row = (await s.getRun(USR, rid))!
   assert.equal(row.status, 'failed')
   assert.equal(row.errorCode, 'approval_timeout')
-  assert.deepEqual(row.steps, [{ node: 't', status: 'ok', ms: 3 }])
+  assert.deepEqual(row.steps, [{ node: 't', status: 'ok', ms: 3, activeMs: 2, waitMs: 1 }], 'the stored step keeps the active and wait time')
   assert.equal(await s.getRun(ANA, rid), null, 'the agent owner is not the runner')
   assert.equal(await s.getRun(STR, rid), null)
   assert.equal(await s.finishRun(ANA, rid, { status: 'succeeded', steps: [], output: null, errorCode: null, costUsd: null }), false)
@@ -310,10 +310,13 @@ test('the admin queue: request, one pending per agent, the admin reads the versi
   assert.equal(await notes.markRead(STR, mine[0]!.id), false)
   assert.equal(await notes.markRead(ANA, mine[0]!.id), true)
   assert.deepEqual(await notes.list(ANA, { unreadOnly: true }), [])
-  // an approved request is closed to the owner here (only an admin revokes), a pending one is withdrawn
-  assert.equal(await s.withdrawBroad(ANA, id, req.id), 'not_pending')
-  assert.equal(await q.decideShare(ADM, { id: req.id, decision: 'revoke', expectedHash: pub.graphHash, reason: 'policy' }), 'revoked')
-  assert.equal((await s.get(BOB, id)), null)
+  // the owner unshares her own approved request (D101); an admin can still revoke one
+  assert.equal(await s.withdrawBroad(STR, id, req.id), 'not_found', 'a stranger gets the missing-id answer')
+  assert.equal(await s.withdrawBroad(ANA, id, req.id), 'ok')
+  assert.equal((await s.get(BOB, id)), null, 'the workspace lost the agent')
+  assert.equal(await s.withdrawBroad(ANA, id, req.id), 'not_pending', 'a second unshare is final')
+  assert.equal(await q.decideShare(ADM, { id: req.id, decision: 'revoke', expectedHash: pub.graphHash, reason: 'policy' }), 'stale', 'nothing left to revoke')
+  assert.deepEqual((await notes.list(ANA, { unreadOnly: true })).map((n) => n.kind), [], 'the owner is not notified of her own act')
   const again = (await s.requestBroad(ANA, id, { version: 1, scope: 'account' })) as { id: number }
   assert.equal(await s.withdrawBroad(ANA, id, again.id), 'ok')
   assert.equal(await s.withdrawBroad(ANA, id, 99999), 'not_found')

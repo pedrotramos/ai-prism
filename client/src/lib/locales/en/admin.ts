@@ -67,6 +67,8 @@ export default {
   'toolsAdmin.vectorSearch.desc': 'Semantic search over Vector Search indexes.',
   'toolsAdmin.mcp.name': 'MCP Servers',
   'toolsAdmin.mcp.desc': 'External MCP connections from the workspace catalog.',
+  'toolsAdmin.agents.name': 'Agents',
+  'toolsAdmin.agents.desc': 'Studio, A2A and Unity agents that users can call in chat as tools.',
 
   // admins
   'admins.title': 'Access and policies',

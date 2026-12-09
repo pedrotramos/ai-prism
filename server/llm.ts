@@ -25,6 +25,8 @@ interface ModelInfo {
   tools: boolean
   maxOut: number
   promptCache?: boolean
+  // the endpoint honours `tool_choice` naming a function (probed, like the other flags); none of the curated models is flagged until probed live
+  toolChoice?: boolean
   defaultOn?: boolean
   reasoning?: ReasoningFlag
 }
@@ -38,6 +40,8 @@ interface ChatOpts {
   maxTokens?: number
   temperature?: number
   tools?: unknown[]
+  // forces one function (agents T5: a single `@` mention); sent only to a model with the catalog flag `toolChoice`, and only with tools
+  toolChoice?: { type: 'function'; function: { name: string } } | null
   reasoningEffort?: string | null
   signal?: AbortSignal
   usageKind?: string
@@ -655,6 +659,7 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
     // open-weights) 400 on it. Many still return usage in the final chunk.
     if (info.streamUsage) body.stream_options = { include_usage: true }
     if (opts.tools?.length) body.tools = opts.tools
+    if (opts.tools?.length && opts.toolChoice && info.toolChoice === true) body.tool_choice = opts.toolChoice
     // per-turn reasoning effort: merged only for models flagged in the catalog,
     // so a default turn's body is byte-identical to before
     if (opts.reasoningEffort) Object.assign(body, reasoningParams(model, opts.reasoningEffort))

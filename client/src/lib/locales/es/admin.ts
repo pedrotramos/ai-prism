@@ -70,6 +70,8 @@ const catalog: Record<keyof typeof en, string> = {
   'toolsAdmin.vectorSearch.desc': 'Búsqueda semántica en índices de Vector Search.',
   'toolsAdmin.mcp.name': 'Servidores MCP',
   'toolsAdmin.mcp.desc': 'Conexiones MCP externas del catálogo del workspace.',
+  'toolsAdmin.agents.name': 'Agentes',
+  'toolsAdmin.agents.desc': 'Agentes de Studio, A2A y Unity que los usuarios pueden llamar en el chat como herramientas.',
 
   // admins
   'admins.title': 'Acceso y políticas',

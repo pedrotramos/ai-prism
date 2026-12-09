@@ -18,7 +18,7 @@
 //   POST   /api/studio-agent-runs/:runId/{approval,cancel}   the runner only
 //   GET    /api/studio-agents/:id/runs, GET /api/studio-agent-runs/:runId   the caller's own runs (never someone else's)
 //   PUT    /api/studio-agents/:id/members             owner { members } (≤ 200, principals validated through SCIM with the owner's token)
-//   POST|GET|DELETE /api/studio-agents/:id/broad-share-requests[/:rid]   owner: ask the admin queue to share with the workspace or the account
+//   POST|GET|DELETE /api/studio-agents/:id/broad-share-requests[/:rid]   owner: ask the admin queue to share with the workspace or the account; DELETE withdraws a pending request or unshares an approved one
 //
 // Access follows the database's rank (owner 3, editor 2, run-only user 1): a caller with no rank gets the same 404 not_found as for an id that
 // does not exist (never a 403 that leaks existence); an editor on an owner-only route is 403 not_owner (she already knows the agent).
@@ -44,6 +44,7 @@ import type { Member, StudioStore, Who } from '../db/studioAgentsApi.ts'
 import { graphHash } from '../db/studioAgents.ts'
 import type { StudioAgent } from '../db/studioAgents.ts'
 import type { ShareRequest } from '../db/agentSharing.ts'
+import { errCode } from '../agents/sources.ts'
 import { logger } from '../log.ts'
 
 type Loose = any
@@ -81,6 +82,16 @@ interface Live {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
 const ID = /^[0-9]{1,15}$/
+
+/** The numeric ids of the route (agent, run, request), taken from the params only when they are plain integers. */
+function idTag(req: Request): string {
+  const out: string[] = []
+  for (const [k, n] of [['id', 'agent'], ['runId', 'run'], ['rid', 'request']] as const) {
+    const v = String(req.params?.[k] ?? '')
+    if (ID.test(v)) out.push(`${n}=${v}`)
+  }
+  return out.length ? ' ' + out.join(' ') : ''
+}
 
 function code(res: Response, status: number, c: string, extra: Record<string, unknown> = {}) {
   return res.status(status).json({ error: c, code: c, ...extra })
@@ -129,11 +140,11 @@ function langOf(req: Request): Lang {
 }
 
 // ---- defaults, built on first use so that importing this module costs nothing -------------------------------------------------
-async function defaultModelDeps(model: string): Promise<Pick<RunDeps, 'llm' | 'agent'>> {
+export async function defaultModelDeps(model: string): Promise<Pick<RunDeps, 'llm' | 'agent'>> {
   const { makeModelDeps } = await import('../agentFlow/agentNode.ts')
   return makeModelDeps(model)
 }
-async function defaultModelId(): Promise<string> {
+export async function defaultModelId(): Promise<string> {
   const { resolveModelId } = await import('../models.ts')
   return resolveModelId(undefined)
 }
@@ -143,7 +154,7 @@ async function defaultTagUsage<T>(tag: { kind: 'studio_agent'; agentId: number; 
   setUsageKind(tag.kind) // the request's ledger rows are 'studio_agent', not 'chat'
   return withUsageTags({ ai_prism_run_kind: tag.kind, ai_prism_agent_id: String(tag.agentId), ai_prism_agent_run_id: String(tag.runId) }, fn)
 }
-async function defaultPrice(model: string, usage: { prompt_tokens: number; completion_tokens: number }): Promise<number | null> {
+export async function defaultPrice(model: string, usage: { prompt_tokens: number; completion_tokens: number }): Promise<number | null> {
   const { priceUsage } = await import('../usage.ts')
   return priceUsage(model, usage)?.costUsd ?? null
 }
@@ -180,7 +191,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
         await fn(req, res, { who, settings })
       } catch (e) {
         if (e instanceof ScimUnavailableError) return code(res, 503, 'scim_unavailable')
-        logger.warn(`studio agents: ${what} failed`, { err: e })
+        logger.warn(`studio agents: ${what} failed (err=${errCode(e)}${idTag(req)})`)
         if (!res.headersSent) code(res, 500, 'internal_error')
         else if (!res.writableEnded) res.end()
       }
@@ -389,7 +400,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     if (!a) return
     if (!ID.test(String(req.params.rid))) return notFound(res)
     const out = await store.withdrawBroad(who, a.id, Number(req.params.rid))
-    if (out === 'not_pending') return code(res, 409, 'not_pending') // an approved share is ended by an admin (revoke), not by the owner
+    if (out === 'not_pending') return code(res, 409, 'not_pending') // rejected, withdrawn, revoked: final (a pending request is withdrawn and an approved one unshared by the owner, D101)
     if (out === 'not_found') return notFound(res)
     res.status(204).end()
   }))
@@ -517,7 +528,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
         output = result.output ?? ''
         timing = result.timing ?? timing
       } catch (e) {
-        logger.warn('studio agents: run failed', { err: e }) // the text can carry a host or a path: logged, never sent
+        logger.warn(`studio agents: run failed (err=${errCode(e)} agent=${a.id} run=${runId})`) // the exception text can carry a host or a path: only its code or class is logged
       }
       try {
         costUsd = await (deps.priceUsage ?? defaultPrice)(model, result?.usage ?? { prompt_tokens: 0, completion_tokens: 0 })
@@ -525,7 +536,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
         costUsd = null
       }
       // the stored step is a code and a timing, never a payload (the column refuses anything else)
-      const steps = (result?.steps ?? []).map((s) => ({ node: s.nodeId, status: s.status, ms: s.ms, ...(s.errorCode && /^[a-z_0-9.]{1,64}$/.test(s.errorCode) ? { code: s.errorCode } : {}) }))
+      const steps = (result?.steps ?? []).map((s) => ({ node: s.nodeId, status: s.status, ms: s.ms, activeMs: s.activeMs, waitMs: s.waitMs, ...(s.errorCode && /^[a-z_0-9.]{1,64}$/.test(s.errorCode) ? { code: s.errorCode } : {}) }))
       logger.info('[studio] run_end', { status, steps: steps.length, ms: timing.wallMs, activeMs: timing.activeMs, waitMs: timing.waitMs, approvals: timing.approvals, code: errorCode ?? null })
       await store
         .finishRun(who, runId, {
@@ -535,7 +546,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
           errorCode: errorCode ?? null,
           costUsd,
         })
-        .catch((e) => logger.warn('studio agents: finishing the run row failed', { err: e }))
+        .catch((e) => logger.warn(`studio agents: finishing the run row failed (err=${errCode(e)} run=${runId})`))
     } finally {
       finished = true
       live.delete(runId)

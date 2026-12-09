@@ -52,6 +52,7 @@ export async function runModelToolLoop({
   lang = 'pt',
   signal,
   sourceRegistry = null,
+  toolChoice = null,
 }: Loose, deps: ModelToolLoopDeps = {}) {
   const invokeTool = deps.invokeTool ?? defaultInvokeTool
   const streamChat = deps.streamChat ?? defaultStreamChat
@@ -95,11 +96,14 @@ export async function runModelToolLoop({
     onSlide: (html: Loose, index: Loose) => send({ type: 'deck_slide', html, index }),
   })
 
-  async function runRound(msgs: Loose, tools: Loose) {
+  // when this turn started: an agent tool call may not outlive it (server/agents/sources.ts)
+  const turnStartedAt = Date.now()
+
+  async function runRound(msgs: Loose, tools: Loose, choice: Loose = null) {
     let content = ''
     liveContent = ''
     let toolCalls = null
-    for await (const chunk of streamChat(req.token, model, msgs, { temperature, tools, signal, reasoningEffort })) {
+    for await (const chunk of streamChat(req.token, model, msgs, { temperature, tools, signal, reasoningEffort, ...(choice && tools?.length ? { toolChoice: choice } : {}) })) {
       if (chunk.reasoning) {
         // reasoning-summary tokens (if this endpoint streams them): kept OUT of
         // `content`/`answer` (never replayed to the model), but streamed live to
@@ -162,7 +166,8 @@ export async function runModelToolLoop({
       }
       let result
       try {
-        result = await runRound(apiMessages, roundTools)
+        // a forced function (one `@` mention) only shapes the first round: later rounds read its result and answer freely
+        result = await runRound(apiMessages, roundTools, round === 0 ? toolChoice : null)
       } catch (e: Loose) {
         // some endpoints reject the `tools` field outright — degrade once,
         // on the first round, instead of failing the whole answer
@@ -228,15 +233,17 @@ export async function runModelToolLoop({
         let uiResource = null
         let resultRefs: Loose = null
         let seeds: Loose[] = []
+        let agentMeta: Loose = null // an agent call's { source, key, version, runId }: shown on the chip
         let traceArgs: Loose = args
         try {
           if (!resolver) throw new Error('Tool não reconhecida pelo servidor.')
           // long-blocking tools (Genie polls up to 90s) report elapsed progress
           // so the chip shows "8s" ticking instead of a silent spinner
-          const onProgress = ({ elapsedMs }: Loose) =>
-            send({ type: 'tool_progress', id: tc.id, elapsedMs })
-          const invoked = await invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, leases, toolCallId: tc.id, uiCapture, urlProvenance: buildUrlProvenance(apiMessages) })
+          const onProgress = ({ elapsedMs, meta, steps }: Loose) =>
+            send({ type: 'tool_progress', id: tc.id, elapsedMs, ...(meta ? { meta } : {}), ...(Array.isArray(steps) ? { steps } : {}) })
+          const invoked = await invokeTool(req.token, resolver, args, { sessionId, email: req.email, imageModel, baseImages, lang, onProgress, signal, model, send, artifacts, leases, toolCallId: tc.id, uiCapture, turnStartedAt, urlProvenance: buildUrlProvenance(apiMessages) })
           resultText = invoked.resultText
+          agentMeta = invoked.meta ?? null
           // SH2: the context a new Genie conversation was seeded with is shown on the tool call (the viewer's own, so author-only)
           if (typeof invoked.contextSeed === 'string' && invoked.contextSeed) traceArgs = { ...args, contextSeed: invoked.contextSeed, ...(typeof invoked.contextSeedSource === 'string' ? { contextSeedSource: invoked.contextSeedSource } : {}), ...(Number.isFinite(invoked.contextSeedChars) ? { contextSeedChars: invoked.contextSeedChars } : {}) }
           uiResource = invoked.uiResource || null
@@ -259,7 +266,7 @@ export async function runModelToolLoop({
         }
         const durationMs = Date.now() - startedAt
         toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource, resultRefs })
-        send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
+        send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(agentMeta ? { meta: agentMeta } : {}), ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
         // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order
         const added = sourceRegistry && status === 'ok' && seeds.length ? registerToolSources(sourceRegistry, tc.id, seeds) : []
         if (added.length) send({ type: 'source', toolCallId: tc.id, sources: added })
