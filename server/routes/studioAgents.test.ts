@@ -741,3 +741,24 @@ test('the Studio routes log a code or a class and ids, never the text of an exce
     await h.close()
   }
 })
+
+test('error tags do not trust attacker-controlled Error.name or Error.code', async () => {
+  const lines: string[] = []
+  const prev = setLogWriter((line) => lines.push(line))
+  const nameCanary = 'UNTRUSTED_NAME_CANARY'
+  const codeCanary = 'UNTRUSTED_CODE_CANARY'
+  const h = await start()
+  try {
+    const id = await seeded(h)
+    h.store.get = async () => { throw Object.assign(new Error('safe message'), { name: nameCanary }) }
+    await h.call(OWNER, 'GET', `/api/studio-agents/${id}`)
+    h.store.get = async () => { throw Object.assign(new Error('safe message'), { code: codeCanary }) }
+    await h.call(OWNER, 'GET', `/api/studio-agents/${id}`)
+    const warnings = lines.map((line) => JSON.parse(line)).filter((line) => line.level === 'warn' && /studio agents/.test(line.msg))
+    assert.ok(!warnings.some((warning) => warning.msg.includes(nameCanary)), 'the supplied Error.name is not logged')
+    assert.ok(!warnings.some((warning) => warning.msg.includes(codeCanary)), 'the supplied Error.code is not trusted as a system code')
+  } finally {
+    setLogWriter(prev)
+    await h.close()
+  }
+})
