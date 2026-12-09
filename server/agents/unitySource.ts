@@ -33,7 +33,8 @@ export const AGENT_SERVICE_INVOCATION: string | null = null
 export const UNITY_LIST_TIMEOUT_MS = 3500 // under the registry's 4 s budget, so the source answers (as an error) rather than being cut
 export const UNITY_HIDE_MS = 10 * 60 * 1000
 const MAX_CARDS = 200
-const MAX_HIDDEN = 5000
+const MAX_HIDDEN = 200_000
+const MAX_HIDDEN_PER_USER = 200
 const MAX_STREAM_BYTES = 4 * 1024 * 1024
 const MAX_STEP_NAME = 60
 
@@ -79,23 +80,41 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
     return host ? `https://${host}` : null
   }
 
-  // per-user: `${email}\0${key}` -> epoch ms until which the card stays hidden for that user
-  const hidden = new Map<string, number>()
-  const hideKey = (c: UserCtx, key: string) => `${c.email.toLowerCase()}\0${key}`
+  // per-user: email -> (agent key -> epoch ms until which the card stays hidden for that user). A user's entries can only push out that user's own
+  // oldest entry (MAX_HIDDEN_PER_USER); the global bound first drops EXPIRED entries and, if every entry is still active, stores nothing new (the
+  // platform still answers 403 for the newcomer): another user's active hide is never evicted.
+  const hidden = new Map<string, Map<string, number>>()
+  let hiddenCount = 0
+  const who = (c: UserCtx) => c.email.toLowerCase()
   const isHidden = (c: UserCtx, key: string): boolean => {
-    const k = hideKey(c, key)
-    const until = hidden.get(k)
+    const mine = hidden.get(who(c))
+    const until = mine?.get(key)
     if (until === undefined) return false
     if (until > now()) return true
-    hidden.delete(k)
+    mine!.delete(key)
+    hiddenCount--
+    if (!mine!.size) hidden.delete(who(c))
     return false
   }
-  const hide = (c: UserCtx, key: string) => {
-    if (hidden.size >= MAX_HIDDEN) {
-      for (const [k, until] of hidden) if (until <= now()) hidden.delete(k)
-      while (hidden.size >= MAX_HIDDEN) hidden.delete(hidden.keys().next().value as string)
+  const purgeExpired = () => {
+    for (const [email, mine] of hidden) {
+      for (const [k, until] of mine) if (until <= now()) (mine.delete(k), hiddenCount--)
+      if (!mine.size) hidden.delete(email)
     }
-    hidden.set(hideKey(c, key), now() + UNITY_HIDE_MS)
+  }
+  const hide = (c: UserCtx, key: string) => {
+    let mine = hidden.get(who(c))
+    if (!mine?.has(key)) {
+      if (hiddenCount >= MAX_HIDDEN) purgeExpired()
+      if (hiddenCount >= MAX_HIDDEN) return
+      if (mine && mine.size >= MAX_HIDDEN_PER_USER) {
+        for (const [k, until] of mine) if (until <= now()) (mine.delete(k), hiddenCount--)
+        if (mine.size >= MAX_HIDDEN_PER_USER) (mine.delete(mine.keys().next().value as string), hiddenCount--) // her own oldest, never another user's
+      }
+      if (!mine) hidden.set(who(c), (mine = new Map()))
+      hiddenCount++
+    }
+    mine.set(key, now() + UNITY_HIDE_MS)
   }
 
   // The only HTTP call of this module: the caller's token, the workspace origin, no redirect. Never throws on a status; throws on a network error.
@@ -187,7 +206,11 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
       if (!origin || !c.token) return refuse('unavailable')
       if (isHidden(c, key)) return refuse('no_access')
 
-      const remaining = Math.max(1, Math.floor(opts.deadline - Date.now()))
+      const remaining = Math.floor(opts.deadline - Date.now())
+      if (!(remaining > 0)) {
+        logger.warn('unity agents: invoke not started (code=run_deadline)') // the turn is over: no request is made and no late answer returned
+        return refuse('unavailable')
+      }
       const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(remaining)])
       const cap = AGENT_RESULT_CAP.unity
       try {
@@ -285,7 +308,7 @@ async function readStream(body: ReadableStream<Uint8Array>, onProgress: (p: { st
       if (done) break
       bytes += value.byteLength
       if (bytes > MAX_STREAM_BYTES) break
-      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n') // over the whole buffer: a CRLF split across chunks joins here
       let i: number
       while ((i = buf.indexOf('\n\n')) >= 0) {
         handle(buf.slice(0, i))
