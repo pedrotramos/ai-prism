@@ -9,7 +9,6 @@ import { createUnitySource, AGENT_TASK_PREFIXES, UNITY_LIST_TIMEOUT_MS, UNITY_HI
 import { AGENT_LIST_BUDGET_MS, createAgentRegistry } from './sources.ts'
 import type { UserCtx } from './sources.ts'
 import { setLogWriter } from '../log.ts'
-// @ts-expect-error plain .mjs helper
 import { startUcFake } from '../../tests/helpers/ucFake.mjs'
 
 const A = 'a@example.invalid'
@@ -19,7 +18,7 @@ const ctxOf = (email: string, lang: UserCtx['lang'] = 'pt'): UserCtx => ({ email
 const callOpts = (over: Record<string, unknown> = {}) => ({ signal: new AbortController().signal, deadline: Date.now() + 60_000, sessionId: null, onProgress: () => {}, ...over })
 const KEY = 'unity:serving:support-agent' as const
 
-async function setup(endpointsOver: object[] = [], fakeOver: Record<string, unknown> = {}, srcOver: Record<string, unknown> = {}) {
+async function setup(endpointsOver: ({ name: string } & Record<string, any>)[] = [], fakeOver: Record<string, unknown> = {}, srcOver: Record<string, unknown> = {}) {
   const fake = await startUcFake({
     tokens: TOKENS,
     endpoints: [

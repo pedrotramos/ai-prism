@@ -169,9 +169,12 @@ export function createAgentRegistry(initial: AgentSourceAdapter[] = []): AgentRe
 }
 
 let shared: Promise<AgentRegistry> | null = null
-/** The process registry: the Studio source today; T9-T11 register theirs where they are wired. */
+/** The process registry: Studio and Unity Gateway today; T10 (A2A) adds its adapter to this list. */
 export function defaultAgentRegistry(): Promise<AgentRegistry> {
-  shared ??= import('./studioSource.ts').then((m) => createAgentRegistry([m.createStudioSource()]))
+  shared ??= Promise.all([
+    import('./studioSource.ts').then((m) => m.createStudioSource()),
+    import('./unitySource.ts').then((m) => m.createUnitySource()),
+  ]).then((adapters) => createAgentRegistry(adapters))
   return shared
 }
 
