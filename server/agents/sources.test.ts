@@ -114,11 +114,11 @@ test('agentToolResultText prefixes the untrusted marker and caps by source (stud
   assert.ok(agentToolResultText(mk('unity', 10)).endsWith('x'.repeat(10)))
 })
 
-test('catalogEnabled: any source reporting off switches list and resolve off for all; a failed read leaves it on', async () => {
+test('catalogEnabled: any source reporting off switches list and resolve off for all; a failed read is off too (fail closed)', async () => {
   const on = adapter('studio', [card('studio:1', 'a')], { catalogEnabled: async () => true })
   const off = adapter('a2a', [card('a2a:1', 'b')], { catalogEnabled: async () => false })
   const broken = adapter('unity', [card('unity:serving:e', 'c')], { catalogEnabled: async () => { throw new Error('db down') } })
-  assert.equal(await createAgentRegistry([on, broken]).catalogEnabled(ctx), true)
+  assert.equal(await createAgentRegistry([on, broken]).catalogEnabled(ctx), false)
   const reg = createAgentRegistry([on, off])
   assert.equal(await reg.catalogEnabled(ctx), false)
   assert.deepEqual(await reg.list(ctx), { agents: [], sources: [] })

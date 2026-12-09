@@ -9,7 +9,7 @@ import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import { defaultAgentRegistry, isAgentSource } from '../agents/sources.ts'
+import { defaultAgentRegistry, errCode, isAgentSource } from '../agents/sources.ts'
 import type { AgentRegistry, Lang, ToolPolicy } from '../agents/sources.ts'
 import { asLang } from '../studioAgentErrors.ts'
 import { logger } from '../log.ts'
@@ -51,7 +51,7 @@ export default function registerAgentCatalogRoutes(app: Express, deps: AgentCata
       res.setHeader('Cache-Control', 'private, no-store')
       res.json(out)
     } catch (e) {
-      logger.warn('agent catalog failed', { err: e })
+      logger.warn(`agent catalog failed (code=${errCode(e)})`)
       if (!res.headersSent) res.status(500).json({ error: 'internal_error', code: 'internal_error' })
     }
   })

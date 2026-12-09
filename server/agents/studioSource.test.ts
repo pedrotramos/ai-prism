@@ -175,3 +175,21 @@ test('the default usage tagger gives the chat turn its ledger kind back after a 
   })
   assert.deepEqual(kinds, ['chat', 'chat'])
 })
+
+test('an unreadable settings read is OFF for list, resolve and invoke (fail closed), logged once by code only', async () => {
+  const lines: string[] = []
+  const prev = (await import('../log.ts')).setLogWriter((l: string) => lines.push(l))
+  try {
+    const s = await setup()
+    s.store.settings = async () => { throw Object.assign(new Error('pg://user:CANARY-R3@host'), { code: 'ECONNREFUSED' }) }
+    assert.deepEqual(await s.source.list(ctxOf(OWNER)), [])
+    assert.equal(await s.source.resolve(ctxOf(OWNER), s.key), null)
+    const out = await s.source.invoke(ctxOf(OWNER, 'en'), s.key, { message: 'x' }, callOpts())
+    assert.match(out.text, /turned off/)
+    assert.equal(s.seen.length, 0)
+    assert.ok(lines.some((l) => l.includes('ECONNREFUSED')), 'the code is logged')
+    assert.ok(lines.every((l) => !l.includes('CANARY-R3')), 'the message never is')
+  } finally {
+    ;(await import('../log.ts')).setLogWriter(prev)
+  }
+})

@@ -9,6 +9,15 @@
 // Pure of I/O apart from what the adapters do; the default registry builds the Studio source on first use.
 import { AGENT_RESULT_CAP, AGENT_SOURCES, agentToolFnName } from '../../shared/agents.ts'
 import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
+import { logger } from '../log.ts'
+
+/** What may be logged of a caught error: a short code or the class name, never the message (it can carry a host, a path or a credential). */
+export function errCode(e: unknown): string {
+  const c = (e as { code?: unknown } | null)?.code
+  if (typeof c === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(c)) return c
+  const n = (e as { constructor?: { name?: unknown } } | null)?.constructor?.name
+  return typeof n === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(n) ? n : 'unknown'
+}
 
 export type Lang = 'pt' | 'en' | 'es'
 export interface UserCtx {
@@ -66,7 +75,7 @@ export interface CatalogResult {
 }
 export interface AgentRegistry {
   register(adapter: AgentSourceAdapter): void
-  /** false when the global catalog switch is off: nothing is listed, resolved or invoked. A failed read leaves it on (default-on, like every setting). */
+  /** false when the global catalog switch is off: nothing is listed, resolved or invoked. FAILS CLOSED: a source whose read fails counts as off (logged once, by code). */
   catalogEnabled(ctx: UserCtx): Promise<boolean>
   adapters(): AgentSourceAdapter[]
   list(ctx: UserCtx, q?: { source?: AgentSource; q?: string }, o?: { budgetMs?: number; policy?: ToolPolicy | null }): Promise<CatalogResult>
@@ -92,8 +101,19 @@ export function createAgentRegistry(initial: AgentSourceAdapter[] = []): AgentRe
     adapters: () => [...bySource.values()],
     adapter: (s) => bySource.get(s) ?? null,
     async catalogEnabled(ctx) {
-      const reads = await Promise.all(reg.adapters().map((a) => a.catalogEnabled?.(ctx).catch(() => true) ?? true))
-      return reads.every((on) => on !== false)
+      const failed: { source: AgentSource; code: string }[] = []
+      const reads = await Promise.all(
+        reg.adapters().map(async (a) => {
+          try {
+            return (await a.catalogEnabled?.(ctx)) !== false
+          } catch (e) {
+            failed.push({ source: a.source, code: errCode(e) })
+            return false // an unreadable switch is off: the administrator's rollback must hold through a partial settings failure
+          }
+        })
+      )
+      if (failed.length) logger.warn(`agents: catalog switch unreadable, treated as off (${failed.map((f) => `${f.source}=${f.code}`).join(',')})`)
+      return reads.every(Boolean)
     },
     async list(ctx, q = {}, o = {}) {
       if (!(await reg.catalogEnabled(ctx))) return { agents: [], sources: [] }

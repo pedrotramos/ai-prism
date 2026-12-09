@@ -13,6 +13,7 @@ import type { StudioStore } from '../db/studioAgentsApi.ts'
 import { cardOf, defaultModelDeps, defaultModelId, defaultPrice, triggerOf } from '../routes/studioAgents.ts'
 import { runErrorMessage } from '../studioAgentErrors.ts'
 import { logger } from '../log.ts'
+import { errCode } from './sources.ts'
 import { AGENT_RESULT_CAP } from '../../shared/agents.ts'
 import type { AgentCard, AgentKey, AgentToolResult } from '../../shared/agents.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
@@ -53,12 +54,21 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
   const runGraph = deps.runGraph ?? realRunGraph
   const now = deps.now ?? (() => performance.now())
   const who = (c: UserCtx) => ({ email: c.email, token: c.token })
+  /** The switches as the caller reads them. A failed read is OFF for the Studio and the catalog (fail closed), logged once by code. */
+  async function switches(c: UserCtx) {
+    try {
+      return await store.settings(who(c))
+    } catch (e) {
+      logger.warn(`studio agents: settings unreadable, treated as off (code=${errCode(e)})`)
+      return null
+    }
+  }
 
   async function runnable(c: UserCtx, key: AgentKey) {
     const id = idOf(key)
     if (id === null) return null
-    const s = await store.settings(who(c))
-    if (!s.studio || !s.catalog) return null
+    const s = await switches(c)
+    if (!s || !s.studio || !s.catalog) return null
     const target = await store.runnable(who(c), id)
     return target && target.version ? { id, target, version: target.version } : null
   }
@@ -67,12 +77,12 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
     source: 'studio',
 
     async catalogEnabled(c) {
-      return (await store.settings(who(c))).catalog
+      return (await store.settings(who(c))).catalog // a rejected read is the registry's to fail closed
     },
 
     async list(c) {
-      const s = await store.settings(who(c))
-      if (!s.studio || !s.catalog) return []
+      const s = await switches(c)
+      if (!s || !s.studio || !s.catalog) return []
       const rows = await store.list(who(c))
       // only what she can run: an agent with no published version has nothing to call
       return rows.filter((r) => r.agent.publishedVersion !== null && r.rank > 0).map((r) => cardOf(r.agent, r.rank as 1 | 2 | 3))
@@ -86,10 +96,10 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
     async invoke(c, key, input, opts): Promise<AgentToolResult> {
       const id = idOf(key)
       if (id === null) throw coded('not_found')
-      const settings = await store.settings(who(c))
-      if (!settings.studio) throw coded('agents_disabled')
-      // the global switch: refused before any run row, model call or token is spent (a direct call, or a stale ref)
-      if (!settings.catalog) return { text: runErrorMessage('agents_disabled', c.lang), meta: { source: 'studio', key, state: 'unavailable' }, untrusted: true }
+      const settings = await switches(c)
+      if (settings && !settings.studio) throw coded('agents_disabled')
+      // the global switch (and an unreadable one): refused before any run row, model call or token is spent (a direct call, or a stale ref)
+      if (!settings || !settings.catalog) return { text: runErrorMessage('agents_disabled', c.lang), meta: { source: 'studio', key, state: 'unavailable' }, untrusted: true }
       const target = await store.runnable(who(c), id)
       if (!target) throw coded('not_found')
       if (!target.version) throw coded('not_published')
@@ -123,7 +133,7 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
         errorCode = result.errorCode ?? (result.status === 'rejected' ? 'rejected' : undefined)
         output = result.output ?? ''
       } catch (e) {
-        logger.warn('studio agents: chat tool run failed', { err: e }) // the text can carry a host or a path: logged, never sent
+        logger.warn(`studio agents: chat tool run failed (agent=${id} run=${runId} code=${errCode(e)})`) // the message can carry a host, a path or a credential: only a code is logged
       }
       try {
         costUsd = await (deps.priceUsage ?? defaultPrice)(model, result?.usage ?? { prompt_tokens: 0, completion_tokens: 0 })
@@ -139,7 +149,7 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
           errorCode: errorCode ?? null,
           costUsd,
         })
-        .catch((e) => logger.warn('studio agents: finishing the run row failed', { err: e }))
+        .catch((e) => logger.warn(`studio agents: finishing the run row failed (agent=${id} run=${runId} code=${errCode(e)})`))
       const text = status === 'succeeded' ? output : status === 'cancelled' ? CANCELLED[c.lang] ?? CANCELLED.pt : runErrorMessage(errorCode, c.lang)
       return { text: text.slice(0, AGENT_RESULT_CAP.studio), meta: { ...meta, runId, ...(costUsd !== null ? { costUsd } : {}) }, untrusted: true }
     },
