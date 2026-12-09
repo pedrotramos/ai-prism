@@ -11,12 +11,22 @@ import { AGENT_RESULT_CAP, AGENT_SOURCES, agentToolFnName } from '../../shared/a
 import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
 import { logger } from '../log.ts'
 
-/** What may be logged of a caught error: a short code or the class name, never the message (it can carry a host, a path or a credential). */
+// The only values errCode() will ever return: the codes this module and the Studio runner define, plus Node's network error codes and error
+// classes, named explicitly. Anything else (a code or a class name that a remote system or a caller chose) is 'OTHER': a shape check cannot tell a
+// code from message-like or token-like text, a list can.
+const LOGGABLE_CODES: ReadonlySet<string> = new Set([
+  'not_found', 'agents_disabled', 'not_published', 'invalid_graph', 'internal_error', 'rejected', 'cancelled', 'aborted', 'halted', 'node_failed',
+  'run_deadline', 'run_timeout', 'node_timeout', 'approval_timeout', 'approval_cap',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EPIPE', 'ABORT_ERR',
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError', 'TimeoutError',
+])
+
+/** What may be logged of a caught error: a code or class from a fixed allowlist, else 'OTHER'; never the message or any text the error carries. */
 export function errCode(e: unknown): string {
   const c = (e as { code?: unknown } | null)?.code
-  if (typeof c === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(c)) return c
+  if (typeof c === 'string' && LOGGABLE_CODES.has(c)) return c
   const n = (e as { constructor?: { name?: unknown } } | null)?.constructor?.name
-  return typeof n === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(n) ? n : 'unknown'
+  return typeof n === 'string' && LOGGABLE_CODES.has(n) ? n : 'OTHER'
 }
 
 export type Lang = 'pt' | 'en' | 'es'
