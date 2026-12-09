@@ -15,6 +15,7 @@ import registerStudioAgentRoutes from './studioAgents.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 import { EMPTY_GRAPH, EDITOR, GOOD_GRAPH, OWNER, STRANGER, USER, fakeStore } from './studioAgentsFake.ts'
 import type { RunOpts, RunResult } from '../agentFlow/runner.ts'
+import { setLogWriter } from '../log.ts'
 
 const okResult = (over: Partial<RunResult> = {}): RunResult => ({
   status: 'succeeded',
@@ -378,7 +379,7 @@ test('a run streams run.start, step.start, step.end, token and run.end; the run 
     const row = h.store.runs.get(ev[0].runId)!
     assert.equal(row.runnerEmail, USER)
     assert.equal(row.status, 'succeeded')
-    assert.deepEqual(row.steps, [{ node: 't', status: 'ok', ms: 1 }])
+    assert.deepEqual(row.steps, [{ node: 't', status: 'ok', ms: 1, activeMs: 1, waitMs: 0 }], 'the per-step active and wait time are stored with the step')
     assert.deepEqual(h.tagged, [{ kind: 'studio_agent', agentId: id, runId: ev[0].runId }])
     // runs are the runner's alone
     assert.equal((await h.call(USER, 'GET', `/api/studio-agent-runs/${ev[0].runId}`)).json.status, 'succeeded')
@@ -674,6 +675,67 @@ test('a default-model lookup failure finalizes the run and releases its active s
       { runEndFailed: true, storedStatuses: ['failed'] },
     )
   } finally {
+    await h.close()
+  }
+})
+
+test('DELETE broad-share-requests/:rid withdraws a pending request and unshares an approved one; rejected, withdrawn and revoked stay 409 not_pending', async () => {
+  const h = await start()
+  try {
+    const id = await seeded(h)
+    const base = `/api/studio-agents/${id}/broad-share-requests`
+    const rows = h.store.agents.get(id)!.broad
+    const file = async () => (await h.call(OWNER, 'POST', base, { version: 1, scope: 'workspace' })).json.requestId as number
+    // approved (an admin did that): the owner ends it herself
+    const a = await file()
+    rows.find((r) => r.id === a)!.status = 'approved'
+    assert.equal((await h.call(OWNER, 'DELETE', `${base}/${a}`)).status, 204)
+    assert.equal(rows.find((r) => r.id === a)!.status, 'withdrawn')
+    assert.equal((await h.call(OWNER, 'DELETE', `${base}/${a}`)).json.code, 'not_pending', 'a second unshare is final')
+    // every other terminal state is refused
+    for (const status of ['rejected', 'revoked'] as const) {
+      const r = await file()
+      rows.find((x) => x.id === r)!.status = status
+      const res = await h.call(OWNER, 'DELETE', `${base}/${r}`)
+      assert.equal(res.status, 409, status)
+      assert.equal(res.json.code, 'not_pending', status)
+      assert.equal(rows.find((x) => x.id === r)!.status, status)
+    }
+    // not the owner: the one 404
+    const b = await file()
+    rows.find((x) => x.id === b)!.status = 'approved'
+    for (const who of [EDITOR, USER, STRANGER]) assert.equal((await h.call(who, 'DELETE', `${base}/${b}`)).status, 404, who)
+    assert.equal(rows.find((x) => x.id === b)!.status, 'approved')
+  } finally {
+    await h.close()
+  }
+})
+
+test('the Studio routes log a code or a class and ids, never the text of an exception', async () => {
+  const lines: string[] = []
+  const prev = setLogWriter((line) => lines.push(line))
+  const CANARY = 'T4B-CANARY-host-db.internal.example:5432'
+  const h = await start({ runGraph: async () => { throw new Error(`connect ECONNREFUSED ${CANARY}`) } })
+  try {
+    const id = await seeded(h)
+    // 1) a store failure inside a route
+    const real = h.store.get
+    h.store.get = async () => { throw Object.assign(new Error(`relation x failed at ${CANARY}`), { code: '42P01' }) }
+    assert.equal((await h.call(OWNER, 'GET', `/api/studio-agents/${id}`)).status, 500)
+    h.store.get = real
+    // 2) the runner throws
+    assert.equal((await h.call(USER, 'POST', `/api/studio-agents/${id}/run`, { input: 'x' })).status, 200)
+    // 3) the run row cannot be finished
+    h.store.finishRun = async () => { throw new Error(`write failed ${CANARY}`) }
+    await h.call(USER, 'POST', `/api/studio-agents/${id}/run`, { input: 'x' })
+    const warns = lines.map((l) => JSON.parse(l)).filter((l) => l.level === 'warn' && /studio agents/.test(l.msg))
+    assert.ok(warns.length >= 3, `three warnings expected, got ${warns.length}`)
+    for (const w of warns) assert.ok(!String(w.msg).includes('CANARY') && !/ECONNREFUSED|internal\.example/.test(w.msg), `raw text in: ${w.msg}`)
+    assert.ok(warns.some((w) => /42P01/.test(w.msg)), 'the database code is kept')
+    assert.ok(warns.some((w) => /Error/.test(w.msg)), 'the class is kept')
+    assert.ok(warns.every((w) => new RegExp(`\\b${id}\\b`).test(w.msg) || /run \d+/.test(w.msg)), 'the ids are in the message text')
+  } finally {
+    setLogWriter(prev)
     await h.close()
   }
 })

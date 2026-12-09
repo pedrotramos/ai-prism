@@ -332,3 +332,60 @@ test('RED: share decisions cannot accept caller-selected reviewer attribution', 
   const audit = (await audits(d, 'agent.share.approve'))[0]
   assert.equal(audit.actor_hash, actorHash(ADM.email), 'the actor must come from the authenticated admin identity')
 })
+
+test('AC owner unshare (0049): only the owner moves her APPROVED request to withdrawn; same not-found for everyone else; audit in the same call; no notification; the grant ends', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const { a, v } = await published(d)
+  const req = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: v.version, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
+  const unshare = (who: Who, id: number) => asApp(d, who, async (c) => (await c.query(`SELECT ai_prism.aip_owner_unshare_agent_share($1) AS r`, [id])).rows[0].r)
+  assert.equal(await unshare(ANA, req.id), 'not_approved', 'a pending request is withdrawn the other way')
+  assert.equal(await asApp(d, ADM, (c) => decideShare(c, { id: req.id, decision: 'approve', expectedHash: v.graphHash, reviewerHash: HASH_ADM })), 'approved')
+  assert.equal((await asApp(d, BOB, (c) => agentRank(c, a.id))), 1)
+  const unread = async () => (await asApp(d, ANA, (c) => listNotifications(c, { unreadOnly: false }))).length
+  const before = await unread()
+  // everyone but the owner: the answer of a missing id, and nothing changes (the editor, the run-only user, a workspace user, an admin who is not the owner)
+  for (const w of [EDI, USR, BOB, OUT, ADM]) assert.equal(await unshare(w, req.id), 'not_found', w.email)
+  assert.equal(await unshare(ANA, 999999), 'not_found')
+  assert.equal((await rowsOf(d, ANA, `SELECT status FROM agent_share_requests WHERE id = $1`, [req.id]))[0].status, 'approved')
+  // the owner cannot do it by a direct UPDATE: the policy lets her withdraw only a pending request
+  assert.equal((await asApp(d, ANA, (c) => c.query(`UPDATE agent_share_requests SET status = 'withdrawn' WHERE id = $1`, [req.id]))).rowCount, 0)
+  assert.equal(await unshare(ANA, req.id), 'unshared')
+  const row = (await rowsOf(d, ANA, `SELECT status, reviewed_by_hash, reason FROM agent_share_requests WHERE id = $1`, [req.id]))[0]
+  assert.deepEqual([row.status, row.reviewed_by_hash, row.reason], ['withdrawn', null, null], 'an owner act is not a review')
+  assert.equal(await asApp(d, BOB, (c) => agentRank(c, a.id)), 0, 'the grant is gone')
+  assert.equal(await asApp(d, BOB, (c) => getStudioAgent(c, a.id)), null)
+  assert.equal(await unshare(ANA, req.id), 'not_approved', 'final')
+  assert.equal(await unread(), before, 'nobody is notified')
+  const au = await audits(d, 'agent.share.unshare')
+  assert.equal(au.length, 1)
+  assert.equal(au[0].target, `agent:${a.id}`)
+  assert.equal(au[0].actor_hash, actorHash(ANA.email), 'the actor comes from the identity')
+  assert.equal(au[0].details.request, req.id)
+  // a new broad request is possible again
+  const again = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: 1, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
+  assert.equal(again.status, 'pending')
+  // nobody appends the unshare audit row by hand
+  await assert.rejects(asApp(d, ANA, (c) => c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ('x', 'agent.share.unshare', $1, '{}'::jsonb)`, [`agent:${a.id}`])), /row-level security/i)
+  // no identity: nothing
+  assert.equal(await asApp(d, { email: '' }, async (c) => (await c.query(`SELECT ai_prism.aip_owner_unshare_agent_share($1) AS r`, [req.id])).rows[0].r), 'not_found')
+})
+
+test('AC step timings (0049): a stored step may carry activeMs and waitMs (non-negative integers); nothing else widens; up -> down -> up', { skip: SKIP }, async () => {
+  let d = await deployment()
+  const { a } = await published(d)
+  const rid = (await asApp(d, USR, (c) => startRun(c, { agentId: a.id, version: 1, runnerEmail: USR.email, trigger: 'manual' }))).id
+  const put = (steps: unknown) => asApp(d, USR, (c) => c.query(`UPDATE studio_agent_runs SET steps = $2::jsonb WHERE id = $1`, [rid, JSON.stringify(steps)]))
+  await put([{ node: 'n', status: 'ok', ms: 5, activeMs: 3, waitMs: 2 }, { node: 'm', status: 'skipped', ms: 0, activeMs: 0, waitMs: 0 }])
+  for (const bad of [{ activeMs: -1 }, { waitMs: 1.5 }, { activeMs: '3' }, { waitMs: 86400001 }, { activeMs: null }, { prompt: 'x' }, { activeMS: 1 }]) {
+    await assert.rejects(put([{ node: 'n', ...bad }]), /violates|check/i, JSON.stringify(bad))
+  }
+  d = await deployment(false)
+  await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 48 }))
+  assert.equal((await admin(`SELECT to_regprocedure('ai_prism.aip_owner_unshare_agent_share(bigint)') AS f`, d.db)).rows[0].f, null)
+  assert.equal((await admin(`SELECT ai_prism.aip_run_steps_ok('[{"node":"n","activeMs":1}]'::jsonb) AS ok`, d.db)).rows[0].ok, false, 'the down file puts the narrow check back')
+  assert.equal((await admin(`SELECT ai_prism.aip_run_steps_ok('[{"node":"n","ms":1}]'::jsonb) AS ok`, d.db)).rows[0].ok, true)
+  assert.notEqual((await admin(`SELECT to_regclass('ai_prism.agent_share_requests') AS t`, d.db)).rows[0].t, null, '0044 stays')
+  await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
+  assert.equal((await admin(`SELECT ai_prism.aip_run_steps_ok('[{"node":"n","activeMs":1,"waitMs":2}]'::jsonb) AS ok`, d.db)).rows[0].ok, true)
+  assert.notEqual((await admin(`SELECT to_regprocedure('ai_prism.aip_owner_unshare_agent_share(bigint)') AS f`, d.db)).rows[0].f, null)
+})
