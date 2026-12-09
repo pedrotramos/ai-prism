@@ -4,26 +4,17 @@
 // fallback live in one place. v1 is byte-identical to what each surface built
 // before; later layers (DS stylesheet, v2) change only this file.
 import { DECK_ASSET_FALLBACK_CSS, buildDeckAssetMap, resolveDeckAssets } from './deckPlaceholders.ts'
+import { buildDeckTokenStyle, type FrameTemplate } from './deckTokenStyle.ts'
 
 export const SLIDE_STAGE_W = 1280
 export const SLIDE_STAGE_H = 720
 
-// The slice of a persisted DS template the document reads: token CSS (palette, brand colors, fonts) plus the asset map.
-export interface FrameTemplate {
-  fontAssets?: Array<{ family?: string; dataUrl?: string; weight?: string | number; style?: string }> | null
-  palette?: Array<{ varName?: string; value?: unknown }> | null
-  primaryColor?: string | null
-  secondaryColor?: string | null
-  accentColor?: string | null
-  backgroundColor?: string | null
-  headingFont?: string | null
-  bodyFont?: string | null
-  iconAssets?: Array<{ id?: string | number; dataUrl?: unknown }> | null
-  logoDataUrl?: string | null
-  logoLightDataUrl?: string | null
-}
+// The token CSS (palette, brand colors, fonts) has ONE definition, shared with the server's artifact thumbnails.
+export { buildDeckTokenStyle } from './deckTokenStyle.ts'
+export type { FrameTemplate } from './deckTokenStyle.ts'
 
-export type SlideDocTemplate = FrameTemplate & NonNullable<Parameters<typeof buildDeckAssetMap>[0]>
+/** What the document reads of a DS template: the token slice, the asset map, and (v2) the DS stylesheet derived on the server (server/dsStylesheet.ts). */
+export type SlideDocTemplate = FrameTemplate & NonNullable<Parameters<typeof buildDeckAssetMap>[0]> & { dsCss?: string | null; dsCssHash?: string | null }
 
 export type SlideDocVersion = 1 | 2
 export type SlideDocMode = 'view' | 'edit' | 'export' | 'live' | 'check'
@@ -42,56 +33,37 @@ const CHECK_CSP = "default-src 'none'; img-src data:; font-src data:; style-src 
 const PAGE_BG = 'background:var(--background,#fff);font-family:var(--font-body,var(--font-sans,system-ui));'
 const SECTION_RULE = `section.slide,section{box-sizing:border-box;width:${SLIDE_STAGE_W}px;height:${SLIDE_STAGE_H}px;`
 
-// Rebuilds the DS token CSS from the template's persisted palette + fontAssets.
-// Mirrors DeckTemplateInspector.buildTokenStyle. Any DS drives this — no hardcoding.
-export function buildDeckTokenStyle(template?: FrameTemplate | null): string {
-  if (!template) return ''
-  const parts: string[] = []
-  const fonts = template.fontAssets || []
-  for (const f of fonts) {
-    if (!f?.family || !f?.dataUrl) continue
-    parts.push(
-      `@font-face{font-family:'${f.family.replace(/'/g, '')}';` +
-        `font-weight:${f.weight || 400};font-style:${f.style || 'normal'};` +
-        `font-display:swap;src:url(${f.dataUrl});}`,
-    )
-  }
-  const vars: string[] = []
-  for (const t of template.palette || []) {
-    if (t?.varName && typeof t.value === 'string') vars.push(`${t.varName}:${t.value};`)
-  }
-  // raw brand color fields also become the generic tokens the generation
-  // contract promised the model (--primary/--accent/--background/--secondary)
-  const map = {
-    '--primary': template.primaryColor,
-    '--secondary': template.secondaryColor,
-    '--accent': template.accentColor,
-    '--background': template.backgroundColor,
-  }
-  for (const [k, v] of Object.entries(map)) if (v) vars.push(`${k}:${v};`)
-  const families = [...new Set(fonts.map((f) => f.family).filter(Boolean) as string[])]
-  const heading = template.headingFont || families[0]
-  if (heading) {
-    const h = heading.replace(/'/g, '')
-    vars.push(`--font-sans:'${h}',system-ui,-apple-system,sans-serif;`)
-    vars.push(`--font-heading:'${h}',system-ui,-apple-system,sans-serif;`)
-  }
-  const body = template.bodyFont || heading
-  if (body) vars.push(`--font-body:'${body.replace(/'/g, '')}',system-ui,-apple-system,sans-serif;`)
-  const mono = families.find((f) => /mono/i.test(f))
-  if (mono) vars.push(`--font-mono:'${mono.replace(/'/g, '')}',ui-monospace,'SF Mono',Menlo,monospace;`)
-  /* data:start DS shadow ramp */
-  vars.push('--shadow-sm:0 1px 2px rgba(27,49,57,.06),0 1px 3px rgba(27,49,57,.08);')
-  vars.push('--shadow-md:0 2px 6px rgba(27,49,57,.08),0 8px 20px rgba(27,49,57,.08);')
-  vars.push('--shadow-lg:0 8px 24px rgba(27,49,57,.10),0 24px 48px rgba(27,49,57,.10);')
-  /* data:end */
-  if (vars.length) parts.push(`:root{${vars.join('')}}`)
-  return parts.join('')
-}
-
 /** A deck's doc version from its meta; absent or unknown is 1 (old decks never change look). */
 export function slideDocVersionOf(meta: { docVersion?: unknown } | null | undefined): SlideDocVersion {
   return meta?.docVersion === 2 ? 2 : 1
+}
+
+// v2 only. The DS layer loses to every unlayered rule, but a DS rule can still reach a property the stage rules leave alone (a margin, a max-width, an
+// offset, a transform on `section`/`*`): this unlayered rule pins them, so no stylesheet can move or resize the 1280x720 stage.
+const STAGE_GUARD = 'html,body,section.slide,section{max-width:none;max-height:none;min-width:0;min-height:0;margin:0;inset:auto;transform:none;translate:none;scale:none;rotate:none;zoom:1;}'
+
+/** True when the css is safe to embed in `@layer ds{…}` inside a <style>: balanced braces (strings and comments aside), no closing style tag, no HTML comment. */
+function dsCssEmbeddable(css: string): boolean {
+  if (/<\/style|<!--/i.test(css)) return false
+  let depth = 0
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i]!
+    if (c === '"' || c === "'") {
+      for (i++; i < css.length && css[i] !== c; i++) if (css[i] === '\\') i++
+    } else if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      if (end < 0) return false
+      i = end + 1
+    } else if (c === '{') depth++
+    else if (c === '}' && --depth < 0) return false
+  }
+  return depth === 0
+}
+
+/** The doc version of a deck object as the app holds it: the API spreads the row's meta onto the deck, a version's content nests it under `meta`. */
+export function deckDocVersion(deck: object | null | undefined): SlideDocVersion {
+  const d = deck as { docVersion?: unknown; meta?: { docVersion?: unknown } | null } | null | undefined
+  return slideDocVersionOf(d?.docVersion !== undefined ? d : d?.meta)
 }
 
 function stageStyle(mode: SlideDocMode): string {
@@ -131,9 +103,12 @@ export function buildSlideDocument(sectionHtml: string | null | undefined, templ
   // value) so only the resolver below can set it, and only on <img> it filled from the asset map.
   const input = check ? (sectionHtml || '').replace(/data-ds-resolved(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, '') : sectionHtml
   const body = resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check })
+  // v2: the DS's own slide CSS, in a cascade layer BELOW the unlayered stage rules and the model's section styles
+  const dsCss = opts.version === 2 && typeof template?.dsCss === 'string' && template.dsCss.trim() && dsCssEmbeddable(template.dsCss) ? template.dsCss : ''
+  const dsLayer = dsCss ? `<style data-ds-css${template?.dsCssHash ? `="${String(template.dsCssHash).replace(/[^\w-]/g, '')}"` : ''}>@layer ds{${dsCss}}</style>\n<style>${STAGE_GUARD}</style>\n` : ''
   const csp = opts.mode === 'check' ? `<meta http-equiv="Content-Security-Policy" content="${CHECK_CSP}">\n` : ''
   return `<!doctype html><html><head><meta charset="utf-8">
 ${csp}<style data-ds-tokens>${tokenStyle}</style>
-${stageStyle(opts.mode)}
+${dsLayer}${stageStyle(opts.mode)}
 </head><body>${body}${opts.bodyEnd || ''}</body></html>`
 }

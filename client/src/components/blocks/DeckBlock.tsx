@@ -7,6 +7,7 @@ import VersionBadge from './VersionBadge.tsx'
 import { getJSON } from '../../api.ts'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
+import { deckDocVersion } from '../../../../shared/slideDocument.ts'
 
 type SlideLike = string | { html?: string } | null
 
@@ -75,7 +76,7 @@ export default function DeckBlock({ block, onOpenDeck }: DeckBlockProps) {
   const first = slides[0]
   const thumb =
     isHtml && first ? (
-      <HtmlSlideFrame html={typeof first === 'string' ? first : first?.html} template={template as FrameTemplate | null} title={`${title} — 1`} decorative />
+      <HtmlSlideFrame html={typeof first === 'string' ? first : first?.html} template={template as FrameTemplate | null} docVersion={deckDocVersion({ meta: liveDeck?.meta ?? (block as { meta?: object }).meta })} title={`${title} — 1`} decorative />
     ) : undefined
 
   return (

@@ -58,3 +58,12 @@ test('a stylesheet with an unbalanced brace (it could close @layer early) is not
   const ok = buildSlideDocument(sec, { ...tpl, dsCss: '.a::before{content:"}"}/* } */.b{color:red}' }, { version: 2, mode: 'view' })
   assert.match(ok, /@layer ds\{/)
 })
+
+test('deckDocVersion reads a deck as the app holds it: meta spread on the deck, or nested under meta (a version)', async () => {
+  const { deckDocVersion } = await import('./slideDocument.ts')
+  assert.equal(deckDocVersion({ docVersion: 2 }), 2)
+  assert.equal(deckDocVersion({ meta: { docVersion: 2 } }), 2)
+  assert.equal(deckDocVersion({ docVersion: 1, meta: { docVersion: 2 } }), 1)
+  assert.equal(deckDocVersion({}), 1)
+  assert.equal(deckDocVersion(undefined), 1)
+})

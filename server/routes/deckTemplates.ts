@@ -21,6 +21,7 @@ import { auth } from '../middleware/auth.ts'
 import { requireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { validateTemplateTokens } from '../templatePayload.ts'
+import { attachDsStylesheet } from '../dsStylesheet.ts'
 
 // any: untrusted client JSON, narrowed field by field by the validators below
 type Json = any
@@ -140,7 +141,8 @@ export default function registerDeckTemplateRoutes(app: Express) {
       await ensureReady(authed(req))
       const template = await getDeckTemplate(authed(req).email, authed(req).token, (req.params.id as string))
       if (!template) return res.status(404).json({ error: 'modelo não encontrado' })
-      res.json({ template })
+      // the viewer also gets the DS's own slide CSS (derived from the full specimens, memoized), like the render bundle above
+      res.json({ template: attachDsStylesheet(template) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }

@@ -1,4 +1,5 @@
 import { authed } from './authed.ts'
+import { deckDocVersion } from '../../shared/slideDocument.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
 import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak, artifactBusy } from '../db.ts'
 import { keepLease } from '../artifactLease.ts'
@@ -141,6 +142,9 @@ interface DeckRouteDeps {
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
+// A save rewrites meta from fixed fields: the slide document version the deck was created with must ride along (a v2 deck saved as v1 would change look).
+const keepDocVersion = (d: Parameters<typeof deckDocVersion>[0]): { docVersion?: 2 } => (deckDocVersion(d) === 2 ? { docVersion: 2 } : {})
+
 export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {}) {
   const { auth = realAuth, ensureReady = realEnsureReady, getDeck = realGetDeck, getSelectedDeckTemplate = realGetSelectedDeckTemplate, renderPptxFromOps = realRenderPptxFromOps } = deps
   // decks the model designs as a `deck` prism-block (server/blocks.js) — edited
@@ -189,7 +193,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         const finalSlides = sanitized.slides.map((html: string, i: number) =>
           notesBySlide[i] ? { html, notes: notesBySlide[i] } : html
         )
-        const meta = { format: 'html', audience: sanitized.audience, author: sanitized.author }
+        const meta = { format: 'html', audience: sanitized.audience, author: sanitized.author, ...keepDocVersion(current) }
         // autosave (no `commit`) changes the head and writes no version; Save / Accept (`commit: true`) writes vN+1 (versioning-v2)
         const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, finalSlides, meta, rev.base as null, null as null, readStudioWrite(body))
         if (!saved) {
@@ -369,7 +373,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           })
           const updated = { ...deck, slides: merged }
           if (!preview) {
-            const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author }, writeBase as null, (held?.claim ?? null) as null)
+            const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck) }, writeBase as null, (held?.claim ?? null) as null)
             if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
             held.stop?.()
             held = null // the write cleared the lease
@@ -388,7 +392,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         slides[slideIndex] = prev && typeof prev === 'object' && prev.notes ? { html: san.slides[0], notes: prev.notes } : san.slides[0]
         const updated = { ...deck, slides }
         if (!preview) {
-          const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author }, writeBase as null, (held?.claim ?? null) as null)
+          const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck) }, writeBase as null, (held?.claim ?? null) as null)
           if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
           held.stop?.()
           held = null // the write cleared the lease

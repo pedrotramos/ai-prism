@@ -47,12 +47,12 @@ test('page-level rules (html, body, deck-stage) are dropped; :root tokens and co
   assert.match(out.css, /body \.note\{color:red\}/)
 })
 
-test('a bare section / .slide rule keeps look but loses geometry', () => {
+test('a bare section rule keeps look but loses geometry; an inner .slide container keeps its layout', () => {
   const css = 'section{font-family:serif;color:#222;background:#fafafa;position:absolute;inset:0;width:900px;height:100px;transform:scale(2);top:5px}.slide{padding:72px;position:absolute;inset:0;display:flex}'
   const out = deriveDsStylesheet([card('Slides', css)])
   assert.match(out.css, /section\{font-family:serif;color:#222;background:#fafafa\}/)
-  assert.match(out.css, /\.slide\{padding:72px;display:flex\}/)
-  assert.doesNotMatch(out.css, /inset|width:900|height:100|scale\(2\)|position:absolute|top:5px/)
+  assert.match(out.css, /\.slide\{padding:72px;position:absolute;inset:0;display:flex\}/) // a DS's full-bleed inner container: the stage is protected by the layer, not by editing it
+  assert.doesNotMatch(out.css.replace(/\.slide\{[^}]*\}/, ''), /inset|width:900|height:100|scale\(2\)|position:absolute|top:5px/)
 })
 
 test('!important on a geometry property is removed everywhere (it would beat the unlayered stage rules)', () => {

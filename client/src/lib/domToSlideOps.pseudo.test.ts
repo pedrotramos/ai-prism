@@ -20,7 +20,7 @@ const BASE: Style = { display: 'block', opacity: '1', visibility: 'visible', bac
 const win = {
   document: { createRange: () => ({ selectNode() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) }) },
   getComputedStyle: (e: Fake, pseudo?: string) => {
-    const s = pseudo && e.pseudo[pseudo] ? { ...BASE, position: 'absolute', ...e.pseudo[pseudo] } : pseudo ? { ...BASE } : { ...BASE, ...e.style }
+    const s: Style = pseudo && e.pseudo[pseudo] ? { ...BASE, position: 'absolute', ...e.pseudo[pseudo] } : pseudo ? { ...BASE } : { ...BASE, ...e.style }
     return new Proxy({}, { get: (_t, k) => (k in s ? s[k as string] : '') })
   },
 } as unknown as Window & typeof globalThis
@@ -49,13 +49,13 @@ test('the ::before rect is painted before the element\'s text (it sits under it)
   const a = o.findIndex((x) => x.type === 'rect' && x.w === 5)
   assert.ok(b >= 0 && t >= 0 && a >= 0)
   assert.ok(b < t && t < a, `${b} ${t} ${a}`)
-  assert.equal(o[a].x, 140 + 600 - 5)
+  assert.equal(o[a]!.x, 140 + 600 - 5)
 })
 
 test('a rule drawn with ::before spanning left:0/right:0 is a full-width rect', () => {
   const d = el('DIV', { left: 100, top: 300, width: 800, height: 30 }, { position: 'relative' }, [],
     { '::before': { content: '""', left: '0px', right: '0px', top: '13px', height: '2px', width: '800px', backgroundColor: 'rgb(200, 200, 200)' } })
-  const rect = ops(slideOf(d)).find((o) => o.type === 'rect')
+  const rect = ops(slideOf(d)).find((o) => o.type === 'rect' && o.h === 2)
   assert.ok(rect)
   assert.equal(rect!.w, 800)
   assert.equal(rect!.h, 2)
@@ -75,7 +75,7 @@ test('a text marker ::before on a list item is the item\'s native bullet, hangin
 })
 
 test('an inline text ::after (an arrow) becomes a trailing run on the element\'s text', () => {
-  const d = el('DIV', { left: 100, top: 300, width: 300, height: 30 }, { display: 'block' }, ['Passo'], { '::after': { content: '"→"', position: 'static', color: 'rgb(232, 71, 43)' } })
+  const d = el('DIV', { left: 100, top: 300, width: 300, height: 30 }, { display: 'block' }, ['Passo'], { '::after': { content: '"→"', position: 'static', display: 'inline', color: 'rgb(232, 71, 43)' } })
   const t = ops(slideOf(d)).find((o) => o.type === 'text')
   assert.ok(t)
   assert.equal(t!.runs.map((r: any) => r.text).join(''), 'Passo→')
@@ -85,5 +85,5 @@ test('an inline text ::after (an arrow) becomes a trailing run on the element\'s
 test('content:none, an unpainted box, or display:none pseudo-elements add nothing', () => {
   const li = el('LI', { left: 140, top: 200, width: 600, height: 30 }, { position: 'relative' }, ['x'],
     { '::before': { content: 'none', width: '9px', height: '9px', backgroundColor: 'rgb(1, 2, 3)' }, '::after': { content: '""', width: '9px', height: '9px', display: 'none', backgroundColor: 'rgb(1, 2, 3)' } })
-  assert.deepEqual(ops(slideOf(li)).filter((o) => o.type === 'rect'), [])
+  assert.deepEqual(ops(slideOf(li)).filter((o) => o.type === 'rect' && o.w !== 1280), []) // only the slide's own background rect
 })
