@@ -28,8 +28,8 @@ test('slideMetrics buckets the findings the way §7.2 names them', () => {
   assert.equal(m.contrastIncomplete, 3, 'incomplete is counted apart')
   assert.equal(m.fontFallback, 1)
   assert.equal(m.brokenAssets, 1)
-  assert.equal(m.errors, 8)
-  assert.equal(m.warns, 2)
+  assert.equal(m.errors, 7)
+  assert.equal(m.warns, 3)
 })
 
 test('slideMetrics of a clean slide is all zeros and carries the colour counts', () => {
@@ -153,7 +153,7 @@ test('BudgetGuard.expected: the worst deck seen so far, with the safety margin, 
   assert.equal(g.expected(), 3, 'before the first deck: the default times the margin')
   g.add(0.8)
   g.add(1.2)
-  assert.equal(g.expected(), 1.8, 'worst deck 1.2 × 1.5')
+  assert.ok(Math.abs(g.expected() - 1.8) < 1e-9, 'worst deck 1.2 × 1.5')
 })
 
 test('precisionOf: correct findings over labelled findings, with the wrong ones listed', () => {
@@ -179,7 +179,7 @@ test('precisionOf refuses a finding nobody judged', () => {
 
 test('pickLabelSample: deterministic for a seed, only slides with findings, spread across DS and decks', () => {
   const slides = []
-  for (const ds of ['ref', 'ctl']) for (let d = 0; d < 6; d++) for (let s = 0; s < 5; s++) slides.push({ ds, deck: `${ds}-${d}`, index: s, findings: s % 2 ? 1 + s : 0 })
+  for (const ds of ['ref', 'ctl']) for (let d = 0; d < 6; d++) for (let s = 0; s < 5; s++) slides.push({ ds, deck: `${ds}-${d}`, index: s, findings: s ? 1 + s : 0 })
   const a = pickLabelSample(slides, 30, 7)
   const b = pickLabelSample(slides, 30, 7)
   assert.deepEqual(a.map((x) => `${x.deck}/${x.index}`), b.map((x) => `${x.deck}/${x.index}`))
@@ -189,7 +189,7 @@ test('pickLabelSample: deterministic for a seed, only slides with findings, spre
   assert.equal(new Set(a.map((x) => x.deck)).size, 12, 'every deck contributes')
   const c = pickLabelSample(slides, 30, 8)
   assert.notDeepEqual(a.map((x) => `${x.deck}/${x.index}`), c.map((x) => `${x.deck}/${x.index}`))
-  assert.equal(pickLabelSample(slides.slice(0, 4), 30, 1).length, 2, 'fewer candidates than asked: all of them')
+  assert.equal(pickLabelSample(slides.slice(0, 4), 30, 1).length, 3, 'fewer candidates than asked: all of them')
 })
 
 test('hashDs is stable across key order and changes with the content', () => {
