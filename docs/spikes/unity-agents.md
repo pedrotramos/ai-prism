@@ -12,7 +12,7 @@ Raw results: `docs/spikes/unity-agents-result-user-a.json` and `...-user-b.json`
 - No agent endpoint and no agent service exists in the workspace, and none was created (see "Not done").
 
 ## Fixtures (all deleted)
-Two serving endpoints of type external model (no compute, no GPU): `aiprism-t0-open` (`users` group granted `CAN_QUERY`) and `aiprism-t0-closed` (creator and `admins` only). Their upstream key is a dummy, so a call that passes authorization ends in an upstream `401 CUSTOMER_UNAUTHORIZED` from the provider. That is the "authorization passed" signal. A `403` or `PERMISSION_DENIED` would be the "denied" signal. They are created and deleted with `--fixtures setup|teardown` (admin only; any other mode is refused, and a failed create, ACL patch or delete exits non-zero). Both are deleted now, and the cycle was tested.
+Two serving endpoints of type external model (no compute, no GPU): `aiprism-t0-open` (`users` group granted `CAN_QUERY`) and `aiprism-t0-closed` (creator and `admins` only). Their upstream key is a dummy, so a call that passes authorization ends in an upstream `401 CUSTOMER_UNAUTHORIZED` from the provider. That is the "authorization passed" signal. A `403` or `PERMISSION_DENIED` would be the "denied" signal. They are created and deleted with `--fixtures setup|teardown` (admin only; any other mode is refused, and a failed create, ACL patch or delete exits non-zero). Setup tags each endpoint with a random run id and records it in a state file next to `--out`; teardown deletes only endpoints whose tag matches that record, checks all of them before deleting any, and refuses (exit 1, nothing deleted) without a record, for another workspace, or on a tag mismatch. Both are deleted now, and the cycle was tested.
 
 ## The six answers
 

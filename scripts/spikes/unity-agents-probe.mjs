@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // T0 spike: Unity / serving agents and A2A, probed with the RUNNER's own identity.
 // Usage: node scripts/spikes/unity-agents-probe.mjs --profile <name> --out <file.json> [--app <app-name>]
-//        node scripts/spikes/unity-agents-probe.mjs --profile <name> --fixtures setup|teardown   (workspace admin only)
+//        node scripts/spikes/unity-agents-probe.mjs --profile <name> --fixtures setup|teardown [--out <file.json>]   (workspace admin only)
+//   setup tags each fixture with a random run id and records it in <dir of --out>/unity-agents-fixtures.state.json;
+//   teardown deletes only endpoints whose tag matches that record (all-or-nothing) and refuses otherwise.
 // Reads a short-lived token from `databricks auth token` in memory only; the token
 // is never printed or written. The output keeps statuses, allowlisted error codes,
 // a fixed message CLASS and field NAMES: never response text, redirect targets, hosts,
 // query strings, tokens or the runner's e-mail (only a short hash).
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
@@ -20,29 +23,50 @@ if (!profile) { console.error('missing --profile'); process.exit(2); }
 const cli = (a) => execFileSync('databricks', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const host = JSON.parse(cli(['auth', 'env', '--profile', profile, '-o', 'json'])).env.DATABRICKS_HOST.replace(/\/$/, '');
 const token = JSON.parse(cli(['auth', 'token', '--profile', profile, '-o', 'json'])).access_token;
+const h8 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 8);
 const fx = opt('fixtures');
 if (args.includes('--fixtures') && fx !== 'setup' && fx !== 'teardown') { console.error('--fixtures must be exactly setup or teardown'); process.exit(2); }
 if (fx) { // fixtures: two external-model endpoints (no compute), one open to `users`, one not
   const api = (m, p, j) => { try { return JSON.parse(cli(['api', m, p, '--profile', profile, ...(j ? ['--json', JSON.stringify(j)] : [])]) || '{}'); } catch (e) { return { err: String(e.stderr || e.message).slice(0, 200) }; } };
-  let failed = false;
-  for (const n of ['aiprism-t0-open', 'aiprism-t0-closed']) {
-    if (fx === 'teardown') {
-      const d = api('delete', `/api/2.0/serving-endpoints/${n}`);
-      if (d.err && !/not.?found|does not exist|DOES_NOT_EXIST/i.test(d.err)) { console.error('teardown failed for', n); failed = true; } else console.log('deleted', n);
-      continue;
+  const FIXTURES = ['aiprism-t0-open', 'aiprism-t0-closed'];
+  const TAG = 'aiprism_t0_run';
+  const statePath = join(dirname(resolve(out)), 'unity-agents-fixtures.state.json');
+  const fail = (msg) => { console.error(msg); process.exit(1); };
+  if (fx === 'setup') {
+    if (existsSync(statePath)) fail(`${statePath} exists: fixtures from an earlier setup may still be live; run --fixtures teardown first`);
+    const runId = randomBytes(8).toString('hex');
+    const created = [];
+    const record = () => writeFileSync(statePath, JSON.stringify({ runId, hostHash: h8(host), created, at: new Date().toISOString() }, null, 2) + '\n');
+    let failed = false;
+    for (const n of FIXTURES) {
+      const r = api('post', '/api/2.0/serving-endpoints', { name: n, tags: [{ key: TAG, value: runId }], config: { served_entities: [{ name: 'ext', external_model: { name: 'gpt-4o-mini', provider: 'openai', task: 'llm/v1/chat', openai_config: { openai_api_key_plaintext: 'not-a-real-key-aiprism-t0' } } }] } });
+      if (r.err || !r.id) { console.error('create failed for', n, '(a name collision leaves the existing endpoint untouched and unrecorded)'); failed = true; continue; }
+      created.push(n); record(); // recorded before the ACL step, so a half-set-up fixture can still be torn down
+      if (n.endsWith('open')) {
+        const acl = api('patch', `/api/2.0/permissions/serving-endpoints/${r.id}`, { access_control_list: [{ group_name: 'users', permission_level: 'CAN_QUERY' }] });
+        if (acl.err) { console.error('ACL patch failed for', n, '- the fixture is half set up; run --fixtures teardown'); failed = true; continue; }
+      }
+      console.log('created', n, 'ok');
     }
-    const r = api('post', '/api/2.0/serving-endpoints', { name: n, config: { served_entities: [{ name: 'ext', external_model: { name: 'gpt-4o-mini', provider: 'openai', task: 'llm/v1/chat', openai_config: { openai_api_key_plaintext: 'not-a-real-key-aiprism-t0' } } }] } });
-    if (r.err || !r.id) { console.error('create failed for', n, '(a name collision leaves the existing endpoint untouched)'); failed = true; continue; }
-    if (n.endsWith('open')) {
-      const acl = api('patch', `/api/2.0/permissions/serving-endpoints/${r.id}`, { access_control_list: [{ group_name: 'users', permission_level: 'CAN_QUERY' }] });
-      if (acl.err) { console.error('ACL patch failed for', n, '- the fixture is half set up; run --fixtures teardown'); failed = true; continue; }
-    }
-    console.log('created', n, 'ok');
+    process.exit(failed ? 1 : 0);
   }
+  // teardown: only what this machine's setup created, proven by the recorded run id tag
+  if (!existsSync(statePath)) fail(`no ownership record at ${statePath}: refusing to delete anything (teardown only removes fixtures that setup created)`);
+  let state; try { state = JSON.parse(readFileSync(statePath, 'utf8')); } catch { fail('the ownership record is unreadable: refusing to delete anything'); }
+  if (!/^[0-9a-f]{16}$/.test(String(state?.runId)) || !Array.isArray(state.created) || state.created.some((n) => !FIXTURES.includes(n))) fail('the ownership record is malformed: refusing to delete anything');
+  if (state.hostHash !== h8(host)) fail('the ownership record was written for another workspace: refusing to delete anything');
+  const owned = []; const problems = [];
+  for (const n of state.created) { // verify every endpoint first; delete only if all checks pass
+    const g = api('get', `/api/2.0/serving-endpoints/${n}`);
+    if (g.err) { if (/not.?found|does not exist|DOES_NOT_EXIST/i.test(g.err)) console.log('already gone', n); else problems.push(`${n}: cannot verify ownership`); continue; }
+    if ((g.tags ?? []).some((t) => t.key === TAG && t.value === state.runId)) owned.push(n); else problems.push(`${n}: run id tag does not match the record`);
+  }
+  if (problems.length) fail(`refusing to delete anything:\n  ${problems.join('\n  ')}`);
+  let failed = false;
+  for (const n of owned) { const d = api('delete', `/api/2.0/serving-endpoints/${n}`); if (d.err) { console.error('delete failed for', n); failed = true; } else console.log('deleted', n); }
+  if (!failed) unlinkSync(statePath);
   process.exit(failed ? 1 : 0);
 }
-const h8 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 8);
-
 // Persisted output is allowlisted: nothing from a response body or header is stored as text.
 const CODES = new Set(['BAD_REQUEST', 'CUSTOMER_UNAUTHORIZED', 'ENDPOINT_NOT_FOUND', 'NOT_FOUND', 'PERMISSION_DENIED', 'PRINCIPAL_DOES_NOT_EXIST', 'RESOURCE_DOES_NOT_EXIST', 'INVALID_PARAMETER_VALUE', 'UNAUTHENTICATED', 'FORBIDDEN', 'FEATURE_DISABLED', 'INTERNAL_ERROR']);
 const safeCode = (c) => (c === undefined || c === null || c === '' ? undefined : CODES.has(String(c)) ? String(c) : /^\d{3}$/.test(String(c)) ? String(c) : 'OTHER');

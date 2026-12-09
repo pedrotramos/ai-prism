@@ -16,7 +16,7 @@ node scripts/spikes/unity-agents-probe.mjs --profile lojinha-t0 --out unity-agen
 # 3. send back unity-agents-user-b.json
 ```
 
-Before you run it, the person coordinating must have run `node scripts/spikes/unity-agents-probe.mjs --profile fe-vm-lojinha-do-tio-pedro --fixtures setup` (workspace admin only), which creates `aiprism-t0-open` and `aiprism-t0-closed`. Afterwards they run `--fixtures teardown`. The fixtures are deleted at the moment, so the setup step is required.
+Before you run it, the person coordinating must have run `node scripts/spikes/unity-agents-probe.mjs --profile fe-vm-lojinha-do-tio-pedro --fixtures setup` (workspace admin only), which creates `aiprism-t0-open` and `aiprism-t0-closed`. Afterwards they run `--fixtures teardown` from the same directory (or with the same `--out`), which deletes only the endpoints that setup tagged and recorded. The fixtures are deleted at the moment, so the setup step is required.
 
 What to expect (and what to look at in the file):
 - `who.isAdmin` must be `false`. If it is `true` the denial test is meaningless: tell us.

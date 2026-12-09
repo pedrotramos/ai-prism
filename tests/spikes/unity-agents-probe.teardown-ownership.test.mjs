@@ -36,7 +36,7 @@ else if (args[0] === 'api' && args[1] === 'delete') {
     })();
 
     assert.deepEqual(deletes, [], 'unowned names must not be deleted');
-    assert.notEqual(result.status, 0, 'teardown must refuse when no ownership record proves these are this probe\\'s fixtures');
+    assert.notEqual(result.status, 0, "teardown must refuse when no ownership record proves these are this probe's fixtures");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
