@@ -17,6 +17,10 @@ import SlashMenu, { SlashHelp, slashItemId } from './composer/SlashMenu.tsx'
 import PlusMenu from './composer/PlusMenu.tsx'
 import AttachmentChips from './composer/AttachmentChips.tsx'
 import ToolChips from './composer/ToolChips.tsx'
+import BundleConfirm from './composer/BundleConfirm.tsx'
+import type { PendingFolder } from './composer/BundleConfirm.tsx'
+import { bundleOriginOf, collectFromDrop, entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, setBundleMeta } from '../lib/folderBundle.ts'
+import type { ArchiveSupport, BundleEntry } from '../lib/folderBundle.ts'
 
 // The message composer: text box, "/" command menu, "+" menu (files, images,
 // audio/video, commands), attachment and pinned-skill chips, dictation, voice
@@ -41,6 +45,10 @@ import ToolChips from './composer/ToolChips.tsx'
 // parses it) and /ajuda (answered here). `models` feeds the second step of
 // /modelo; `skills` lets "/<skill>" pin an authored skill for the next message,
 // sent as `opts.skills` (skill ids) to onSend(text, files, opts).
+//
+// Folders and ZIPs (B31-4): when the server publishes `archive` (GET /api/models), the "+" menu gains "Attach folder", a
+// dropped folder is walked, and a .zip is accepted. A folder is prefiltered with the server's policy, one confirm line shows
+// the counts, and only then is it packed into ONE .zip File (lib/folderBundle.ts); the server stays the authority.
 
 const DICTATION_LANG: Record<string, string> = { pt: 'pt-BR', en: 'en-US', es: 'es-ES' }
 
@@ -84,6 +92,8 @@ interface ComposerProps {
   setFiles: Dispatch<SetStateAction<File[]>>
   supportedExt?: string[]
   mediaExt?: string[]
+  /** ZIP / folder attachments: null or absent hides every entry point (ARCHIVE_UPLOADS=off) */
+  archive?: ArchiveSupport | null
   onOpenVoice: () => void
   onCommand?: (id: string, arg: string) => void
   commands?: Iterable<string>
@@ -112,6 +122,7 @@ export default function Composer({
   setFiles,
   supportedExt,
   mediaExt,
+  archive,
   onOpenVoice,
   onCommand,
   commands,
@@ -127,6 +138,7 @@ export default function Composer({
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const { t, locale } = useI18n() as { t: Translate; locale: string }
   const fileInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const recRef = useRef<RecognizerControls | null>(null)
   const baseRef = useRef('')
@@ -139,6 +151,10 @@ export default function Composer({
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const [pinned, setPinned] = useState<ComposerSkill[]>([])
+  // folders waiting for their confirm line (a drop can bring several), and why one was refused outright
+  const [pendingFolders, setPendingFolders] = useState<PendingFolder[]>([])
+  const [packing, setPacking] = useState(false)
+  const [folderNotice, setFolderNotice] = useState('')
 
   const media = mediaExt || []
   const available = useMemo(() => availableCommandIds({ hasHandler: !!onCommand, commands }), [onCommand, commands])
@@ -167,6 +183,8 @@ export default function Composer({
   const addFiles = (list: ArrayLike<File> | null | undefined) => {
     const incoming = Array.from(list || [])
     if (!incoming.length) return
+    // a .zip the user picked or dropped is an archive (the folder packer marks its own)
+    if (archive) for (const f of incoming) if (archive.extensions.some((x) => f.name.toLowerCase().endsWith('.' + x)) && !bundleOriginOf(f)) markBundle(f, 'zip')
     setFiles((prev) => {
       const names = new Set(prev.map((f) => f.name + f.size))
       return [...prev, ...incoming.filter((f) => !names.has(f.name + f.size))].slice(0, 10)
@@ -176,13 +194,45 @@ export default function Composer({
   // One hidden input serves every "+" entry; each sets its own accept list.
   // Images are always acceptable (vision input); audio/video only when the
   // workspace advertises media_extensions (transcribed server-side).
-  const docAccept = (supportedExt || []).map((e) => '.' + e)
+  const docAccept = [...(supportedExt || []), ...(archive?.extensions || [])].map((e) => '.' + e)
   const mediaAccept = [...media.map((e) => '.' + e), 'audio/*', 'video/*']
   const pickFiles = (accept: string[]) => {
     const input = fileInput.current
     if (!input) return
     input.accept = accept.join(',')
     input.click()
+  }
+
+  // A folder (picked or dropped) arrives as relative paths + files: decide what is sent, then ask once.
+  const offerFolder = (name: string, entries: BundleEntry[], truncated = false) => {
+    if (!archive) return
+    setFolderNotice('')
+    const result = prefilter(entries, archive.policy)
+    if (truncated || result.refusal === 'too_many_entries') return setFolderNotice(t('attach.refuse.too_many_entries', { max: MAX_WALK }))
+    if (result.refusal) return setFolderNotice(t(`attach.refuse.${result.refusal}`))
+    setPendingFolders((prev) => [...prev, { name: name || t('attach.folder'), result }])
+  }
+
+  const confirmFolder = async () => {
+    const head = pendingFolders[0]
+    if (!head || packing) return
+    setPacking(true)
+    try {
+      const zip = await packFolder(head.result.keep, head.name)
+      setBundleMeta(zip, { read: head.result.keep.length, skipped: head.result.skipped.length, skippedList: head.result.skipped })
+      addFiles([zip])
+    } catch {
+      setFolderNotice(t('attach.packFailed'))
+    } finally {
+      setPacking(false)
+      setPendingFolders((prev) => prev.slice(1))
+      focusBox()
+    }
+  }
+
+  const cancelFolder = () => {
+    setPendingFolders((prev) => prev.slice(1))
+    focusBox()
   }
 
   // Paste-to-attach: files on the clipboard (a screenshot, "copy image", a file
@@ -234,7 +284,13 @@ export default function Composer({
       e.preventDefault()
       dragDepth.current = 0
       setDragOver(false)
-      addFiles(e.dataTransfer.files)
+      // the entries must be read inside the event: the DataTransfer is empty afterwards
+      const items = archive ? Array.from(e.dataTransfer.items || []) : []
+      const entries = items.map((it) => (it.kind === 'file' ? it.webkitGetAsEntry?.() ?? null : null))
+      const dirs = entries.filter((x): x is FileSystemEntry => !!x?.isDirectory)
+      if (!dirs.length) return addFiles(e.dataTransfer.files)
+      addFiles(items.filter((it, i) => it.kind === 'file' && !entries[i]?.isDirectory).map((it) => it.getAsFile()).filter((f): f is File => !!f))
+      for (const dir of dirs) void collectFromDrop(dir as never).then((r) => offerFolder(r.folderName, r.entries, r.truncated))
     },
   }
 
@@ -367,6 +423,9 @@ export default function Composer({
           hint: t('composer.plus.filesHint'),
           onSelect: () => pickFiles([...docAccept, 'image/*', ...(media.length ? mediaAccept : [])]),
         },
+        ...(archive
+          ? [{ id: 'folder', icon: 'Folder', label: t('attach.folder'), hint: t('attach.folderHint'), onSelect: () => folderInput.current?.click() }]
+          : []),
         { id: 'images', icon: 'Image', label: t('composer.plus.images'), hint: t('composer.plus.imagesHint'), onSelect: () => pickFiles(['image/*']) },
         ...(media.length
           ? [{ id: 'media', icon: 'Waveform', label: t('composer.plus.media'), hint: t('composer.plus.mediaHint'), onSelect: () => pickFiles(mediaAccept) }]
@@ -427,12 +486,22 @@ export default function Composer({
             className="absolute inset-0 z-raised flex items-center justify-center rounded-composer bg-sunk border-2 border-dashed border-accent text-body text-fg pointer-events-none"
           >
             <Icon.Upload size={18} className="mr-2 text-accent" />
-            {t('composer.dropHint')}
+            {archive ? t('attach.dropHint') : t('composer.dropHint')}
           </div>
         )}
 
         {sourceChips}
         <ToolChips skills={pinned} onRemove={(id: string | number) => setPinned((prev) => prev.filter((s) => s.id !== id))} />
+        {folderNotice && (
+          <div role="alert" className="mx-3 mt-3 flex items-start gap-2 rounded-control border border-border bg-danger-soft px-3 py-2 text-label text-fg">
+            <Icon.AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
+            <span className="flex-1">{folderNotice}</span>
+            <button type="button" onClick={() => setFolderNotice('')} aria-label={t('attach.dismiss')} title={t('attach.dismiss')} className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded-control text-muted hover:text-fg">
+              <Icon.Close size={12} />
+            </button>
+          </div>
+        )}
+        {pendingFolders[0] && <BundleConfirm pending={pendingFolders[0]} busy={packing} onConfirm={confirmFolder} onCancel={cancelFolder} />}
         <AttachmentChips files={files} mediaExt={media} onRemove={(i: number) => setFiles((prev) => prev.filter((_, j) => j !== i))} />
 
         {/* two rows (textarea on top, controls below): the placeholder never
@@ -479,6 +548,23 @@ export default function Composer({
               e.target.value = ''
             }}
           />
+          {archive && (
+            <input
+              ref={folderInput}
+              type="file"
+              multiple
+              tabIndex={-1}
+              aria-hidden="true"
+              className="hidden"
+              data-testid="composer-folder-input"
+              {...({ webkitdirectory: '' } as object)}
+              onChange={(e) => {
+                const { folderName, entries } = entriesFromFileList(e.target.files || [])
+                e.target.value = ''
+                if (entries.length) offerFolder(folderName, entries)
+              }}
+            />
+          )}
           {toolsButton}
           <span className="flex-1" />
           {skillsButton}

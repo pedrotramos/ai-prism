@@ -32,6 +32,57 @@ export function coerceAttachments(raw: unknown): string[] {
   return out
 }
 
+/** What the server stores for a ZIP or folder attachment (B31-2): counts, the members read and the ones that were not. */
+export interface BundleInfo {
+  kind: 'zip' | 'folder'
+  read: number
+  skipped: number
+  skippedList: { path: string; reason: string }[]
+}
+export interface AttachmentItem {
+  name: string
+  bundle?: BundleInfo
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+
+/**
+ * Like coerceAttachments, but a bundle object keeps its manifest (read / skipped / skippedList) for the chip.
+ * Strings and plain objects stay names only. Never throws on a malformed row.
+ */
+export function coerceAttachmentItems(raw: unknown): AttachmentItem[] {
+  let list: unknown = raw
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return []
+    try {
+      list = JSON.parse(raw)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(list)) return []
+  const out: AttachmentItem[] = []
+  for (const item of list) {
+    if (item == null) continue
+    if (typeof item === 'string') out.push({ name: item })
+    else if (typeof item === 'number' || typeof item === 'boolean') out.push({ name: String(item) })
+    else if (typeof item === 'object') {
+      const o = item as { name?: unknown; filename?: unknown; title?: unknown; kind?: unknown; read?: unknown; skipped?: unknown; skippedList?: unknown }
+      const name = o.name ?? o.filename ?? o.title
+      if (typeof name !== 'string' || !name) continue
+      if (o.kind !== 'zip' && o.kind !== 'folder') {
+        out.push({ name })
+        continue
+      }
+      const skippedList = (Array.isArray(o.skippedList) ? o.skippedList : [])
+        .filter((x): x is { path: string; reason: string } => !!x && typeof (x as { path?: unknown }).path === 'string' && typeof (x as { reason?: unknown }).reason === 'string')
+        .map((x) => ({ path: x.path, reason: x.reason }))
+      out.push({ name, bundle: { kind: o.kind, read: count(o.read), skipped: count(o.skipped), skippedList } })
+    }
+  }
+  return out
+}
+
 // Notices the server (and the client's `error` SSE handler) append as the last
 // paragraph of an answer: ⚠️ = something went wrong (truncated output, gateway
 // error); ℹ️ = the turn stopped early on a loop, round or time limit.

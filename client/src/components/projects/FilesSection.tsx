@@ -2,7 +2,12 @@ import { useRef, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { projectsApi } from './projectsApi.ts'
-import { can, contextSummary, fileContextState, precheckUploads } from './projectsLogic.ts'
+import { can, contextSummary, fileContextState, precheckUploads, uploadOutcome } from './projectsLogic.ts'
+import { entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, refusalText, setBundleMeta } from '../../lib/folderBundle.ts'
+import type { ArchiveSupport } from '../../lib/folderBundle.ts'
+import BundleConfirm from '../composer/BundleConfirm.tsx'
+import type { PendingFolder } from '../composer/BundleConfirm.tsx'
+import SkippedList from '../message/SkippedList.tsx'
 import type { ApiFailure, FilesContext, ProjectFile, ProjectLimits } from './projectsLogic.ts'
 import { FailureNotice, Section, ghostBtn, iconBtn } from './ui.tsx'
 
@@ -20,6 +25,8 @@ interface FilesSectionProps {
   projectId: string | number
   role: string | null
   limits?: ProjectLimits | null
+  /** ZIP / folder uploads (B31-4); null or absent hides them (ARCHIVE_UPLOADS=off) */
+  archive?: ArchiveSupport | null
   files: ProjectFile[]
   context: FilesContext | null
   loadError: ApiFailure | null
@@ -28,37 +35,97 @@ interface FilesSectionProps {
   onChanged?: () => unknown
 }
 
-export default function FilesSection({ projectId, role, limits, files, context, loadError, onReload, onRefused, onChanged }: FilesSectionProps) {
+export default function FilesSection({ projectId, role, limits, archive, files, context, loadError, onReload, onRefused, onChanged }: FilesSectionProps) {
   const { t, locale } = useI18n()
   const inputRef = useRef<HTMLInputElement>(null)
+  const folderRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiFailure | null>(null)
   const [refused, setRefused] = useState<{ name: string; reason: string }[]>([])
   const [removingId, setRemovingId] = useState<string | number | null>(null)
   const [note, setNote] = useState('')
+  // a folder waiting for its confirm line, what the server did not take from the last archive, and an archive refusal in words
+  const [pending, setPending] = useState<PendingFolder | null>(null)
+  const [notTaken, setNotTaken] = useState<{ name: string; items: { path: string; reason: string }[] } | null>(null)
+  const [archiveError, setArchiveError] = useState('')
   const editable = can(role, 'files')
   const summary = contextSummary(context)
-  const accept = (limits?.supportedExtensions || []).map((e) => `.${e}`).join(',')
+  const accept = [...(limits?.supportedExtensions || []), ...(archive?.extensions || [])].map((e) => `.${e}`).join(',')
+  const archiveOpt = archive ? { extensions: archive.extensions, maxBytes: archive.policy.maxBytes } : null
+
+  // one upload path for picked files, a picked .zip and a packed folder
+  const send = async (ok: File[]) => {
+    setBusy(true)
+    try {
+      const out = uploadOutcome(await projectsApi.upload(projectId, ok), ok.length)
+      const zipName = ok.find((f) => /\.zip$/i.test(f.name))?.name.replace(/\.zip$/i, '') || ''
+      setNotTaken(out.skipped.length ? { name: zipName, items: out.skipped } : null)
+      setNote(zipName ? t(out.skipped.length ? 'projects.files.archiveResult' : 'projects.files.archiveClean', { added: out.added, name: zipName, skipped: out.skipped.length }) : t('projects.files.uploaded', { n: out.added }))
+      await onReload()
+      onChanged?.()
+    } catch (err) {
+      const code = (err as ApiFailure).code
+      // an archive refusal has its own copy (attach.err.<code>); everything else is the shared failure notice
+      if (code && /^zip_/.test(code)) setArchiveError(refusalText(t, code))
+      else {
+        setError(err as ApiFailure)
+        onRefused(err as ApiFailure)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = () => {
+    setError(null)
+    setNote('')
+    setNotTaken(null)
+    setArchiveError('')
+  }
 
   const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = [...(e.target.files || [])]
     e.target.value = ''
     if (!picked.length) return
-    setError(null)
-    setNote('')
-    const { ok, rejected } = precheckUploads(picked, limits, files.length)
+    reset()
+    if (archive) for (const f of picked) if (archive.extensions.some((x) => f.name.toLowerCase().endsWith(`.${x}`))) markBundle(f, 'zip')
+    const { ok, rejected } = precheckUploads(picked, limits, files.length, archiveOpt)
     setRefused(rejected)
     if (!ok.length) return
+    await send(ok)
+  }
+
+  // a folder: decide what goes (the server's policy, and the project's free slots), ask once, then pack and upload ONE zip
+  const pickFolder = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { folderName, entries } = entriesFromFileList(e.target.files || [])
+    e.target.value = ''
+    if (!archive || !entries.length) return
+    reset()
+    setRefused([])
+    const name = folderName || t('attach.folder')
+    const free = (limits?.filesPerProject ?? archive.policy.maxFiles) - files.length
+    if (free <= 0) return setRefused([{ name, reason: 'cap' }])
+    const result = prefilter(entries, archive.policy, { maxFiles: free })
+    if (result.refusal === 'too_many_entries') return setArchiveError(t('attach.refuse.too_many_entries', { max: MAX_WALK }))
+    if (result.refusal) return setArchiveError(t(`attach.refuse.${result.refusal}`))
+    setPending({ name, result })
+  }
+
+  const confirmFolder = async () => {
+    if (!pending || busy) return
+    const head = pending
     setBusy(true)
     try {
-      await projectsApi.upload(projectId, ok)
-      setNote(t('projects.files.uploaded', { n: ok.length }))
-      await onReload()
-      onChanged?.()
-    } catch (err) {
-      setError(err as ApiFailure)
-      onRefused(err as ApiFailure)
+      const zip = await packFolder(head.result.keep, head.name)
+      setBundleMeta(zip, { read: head.result.keep.length, skipped: head.result.skipped.length, skippedList: head.result.skipped })
+      setPending(null)
+      const { ok, rejected } = precheckUploads([zip], limits, files.length, archiveOpt)
+      setRefused(rejected)
+      if (ok.length) await send(ok)
+    } catch {
+      setArchiveError(t('attach.packFailed'))
     } finally {
+      setPending(null)
       setBusy(false)
     }
   }
@@ -90,6 +157,14 @@ export default function FilesSection({ projectId, role, limits, files, context, 
             <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} className={ghostBtn}>
               <Icon.Upload size={14} /> {busy ? t('projects.files.uploading') : t('projects.files.upload')}
             </button>
+            {archive && (
+              <>
+                <input ref={folderRef} type="file" multiple hidden tabIndex={-1} onChange={pickFolder} data-testid="project-folder-input" {...({ webkitdirectory: '' } as object)} />
+                <button type="button" onClick={() => folderRef.current?.click()} disabled={busy || !!pending} className={ghostBtn}>
+                  <Icon.Folder size={14} /> {t('attach.folder')}
+                </button>
+              </>
+            )}
           </>
         )
       }
@@ -119,6 +194,21 @@ export default function FilesSection({ projectId, role, limits, files, context, 
               </li>
             ))}
           </ul>
+        </div>
+      )}
+      {pending && <BundleConfirm pending={pending} busy={busy} onConfirm={confirmFolder} onCancel={() => setPending(null)} className="mt-1" />}
+      {archiveError && (
+        <div role="alert" className="flex items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--danger-soft)] px-3 py-2.5 text-body text-[var(--text)]">
+          <span className="flex-1">{archiveError}</span>
+          <button type="button" onClick={() => setArchiveError('')} aria-label={t('attach.dismiss')} title={t('attach.dismiss')} className={iconBtn}>
+            <Icon.Close size={12} />
+          </button>
+        </div>
+      )}
+      {notTaken && (
+        <div className="rounded-control border border-[var(--border)] px-3 py-2 text-label">
+          <p className="font-semibold">{t('projects.files.archiveSkipped', { n: notTaken.items.length })}</p>
+          <SkippedList items={notTaken.items} />
         </div>
       )}
       <FailureNotice error={error} ctx="files" onDismiss={() => setError(null)} />

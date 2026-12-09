@@ -13,6 +13,7 @@ import type { EditRefusal } from '../../components/studio/versionsLogic.ts'
 import type { useT } from '../../lib/i18n.tsx'
 import type { ToastsState } from '../Toasts.tsx'
 import { withNewSession } from './useSessions.ts'
+import { attachmentManifest, bundleOriginOf, isRefusalCode, refusalText } from '../../lib/folderBundle.ts'
 import type { ChatMessage, RetryRoute, SessionsState } from './useSessions.ts'
 import type { SettingsState } from './useSettingsState.ts'
 import type { StudiosState } from './useStudios.ts'
@@ -43,7 +44,7 @@ type TurnEvent =
   | ({ type: 'artifact_phase' } & ArtifactPhaseDetail)
   | ({ type: 'artifact_version' } & ArtifactVersionDetail)
   | ({ type: 'artifact_edit_refused' } & EditRefusal)
-  | { type: 'error'; error: string }
+  | { type: 'error'; error: string; code?: string }
 
 // One entry of the turn's source registry as the server streams it (server MessageSource). Only `id` is read
 // here; the chat row reads the rest (message/citationMarks.ts).
@@ -70,6 +71,8 @@ interface SSEHandlerArgs {
   onMeta?: (ev: Extract<TurnEvent, { type: 'meta' }>) => void
   onTitle?: (ev: Extract<TurnEvent, { type: 'title' }>) => void
   deckFailMsg?: string
+  /** the text a stream `error` shows in the bubble (a refusal code becomes its copy); `onError` and `streamErrors` keep the raw text */
+  errorText?: (error: string) => string
 }
 
 /** What a failed turn knows about itself; the route decides which fields exist. */
@@ -116,7 +119,7 @@ function notifyTurnDone(enabled: boolean, t: Translate): void {
 //   setTarget(patch): patch may be an object (merged) or a fn (prev => next).
 // `onError(text)` reports a stream `error` event (and the deck failure notice);
 // the events are also kept in `handler.streamErrors` for detectTurnFailure.
-export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, setStreamingDeck, onMeta, onTitle, deckFailMsg }: SSEHandlerArgs) {
+export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, setStreamingDeck, onMeta, onTitle, deckFailMsg, errorText }: SSEHandlerArgs) {
   // Deck streaming lifecycle guard: `deck_stream_start` opens the Studio in a live
   // "Building the slides…" state, and normally the `blocks` event (carrying the
   // persisted deck) supersedes it. If the turn ends WITHOUT ever delivering a deck
@@ -279,7 +282,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
       case 'error':
         streamErrors.push(ev.error)
         onError?.(ev.error)
-        accRef.value += (accRef.value ? '\n\n' : '') + `⚠️ ${ev.error}`
+        accRef.value += (accRef.value ? '\n\n' : '') + `⚠️ ${errorText ? errorText(ev.error) : ev.error}`
         setTarget({ content: accRef.value })
         break
       default:
@@ -443,7 +446,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   }
 
   const handlerFor = (setTarget: SetTarget, extra: Pick<SSEHandlerArgs, 'onMeta' | 'onTitle'> = {}) =>
-    makeSSEHandler({ setTarget, accRef: { value: '' }, onError: notifyError, setDeckStudioId, setStreamingDeck, deckFailMsg: t('message.deck.failed'), ...extra })
+    makeSSEHandler({ setTarget, accRef: { value: '' }, onError: (e) => (isRefusalCode(e) ? undefined : notifyError(e)) /* an archive refusal is explained in the thread; no second, generic toast */, setDeckStudioId, setStreamingDeck, deckFailMsg: t('message.deck.failed'), errorText: (e) => refusalText(t, e), ...extra })
 
   // Runs one turn's connection and, when it drops before the turn's own `done` (a network blip, a dropped tab, a server that restarted), keeps
   // following the run from the last seq seen: the turn runs on the server, the connection is only how we watch it. Resolves to what finishTurn
@@ -578,7 +581,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       }
       // the ORIGINAL filenames are what the user sees (chunking is an
       // implementation detail); keep them for the attachment chips
-      const attachments = fileList.length ? JSON.stringify(fileList.map((f) => f.name)) : null
+      const attachments = fileList.length ? JSON.stringify(attachmentManifest(fileList)) : null
       const userMsg: ChatMessage = { role: 'user', content: prompt, attachments }
       const asstMsg: ChatMessage = { role: 'assistant', content: '', model, streaming: true }
       const knownIds = messagesRef.current.filter((m) => m.id != null).map((m) => m.id) as Id[] // filtered non-null above
@@ -626,7 +629,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       // `projectId` too: a new chat started from a project's "new chat" lives in that project (W3-2).
       // A temporary chat can never be in a project, so it never carries one.
       const inProject = !currentId && !startsTemporary && s.pendingProjectId ? { projectId: s.pendingProjectId } : {}
-      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...(skills?.length ? { skills } : {}), ...(!currentId && skillModes && Object.keys(skillModes).length ? { skillModes } : {}), ...turnBody, prompt }))
+      // aligned with the `files` parts (after any media chunking): which archives are a packed folder and which a ZIP the user picked
+      const origins = uploadFiles.map((f) => (/\.zip$/i.test(f.name) ? bundleOriginOf(f) ?? 'zip' : null))
+      const bundleOrigin = origins.some(Boolean) ? { bundleOrigin: origins } : {}
+      fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...bundleOrigin, ...(skills?.length ? { skills } : {}), ...(!currentId && skillModes && Object.keys(skillModes).length ? { skillModes } : {}), ...turnBody, prompt }))
       for (const f of uploadFiles) fd.append('files', f)
 
       const handler = handlerFor(setLast, {

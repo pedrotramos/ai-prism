@@ -379,4 +379,7 @@ export default {
   'share.error.deck_conflict': 'The deck changed in another tab or session. Reload and try again.',
   'share.error.spreadsheet_conflict': 'The spreadsheet changed in another tab or session. Reload and try again.',
   'share.error.document_conflict': 'The document changed in another tab or session. Reload and try again.',
+  'projects.files.archiveResult': '{added} file(s) added from {name}, {skipped} not read.',
+  'projects.files.archiveClean': '{added} file(s) added from {name}.',
+  'projects.files.archiveSkipped': 'Not added ({n})',
 }

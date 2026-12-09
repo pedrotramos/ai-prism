@@ -11,7 +11,11 @@ import {
   packFolder,
   parseArchivePolicy,
   prefilter,
+  archiveSupport,
+  attachmentManifest,
+  isRefusalCode,
   refusalText,
+  setBundleMeta,
   UNSAFE_NAME_CHARS,
 } from './folderBundle.ts'
 import { archivePolicy } from '../../../server/archive/uploads.ts'
@@ -71,9 +75,12 @@ test('prefilter agrees with the server classifyPath on a corpus (drift guard)', 
 
 test('the unsafe-name rule is the server one (same source)', () => {
   assert.equal(UNSAFE_NAME_CHARS.source, SERVER_UNSAFE.source)
-  const r = prefilter([fake('ok.md'), fake('bad‮name.md'), fake('zero​width.md'), fake('nul\u0000.md')], policy)
+  const bidi = `bad${String.fromCharCode(0x202e)}name.md`
+  const zw = `zero${String.fromCharCode(0x200b)}width.md`
+  const nul = `nul${String.fromCharCode(0)}.md`
+  const r = prefilter([fake('ok.md'), fake(bidi), fake(zw), fake(nul)], policy)
   assert.deepEqual(r.keep.map((e) => e.path), ['ok.md'])
-  assert.deepEqual(reasons(r), { 'bad‮name.md': 'unsafe_name', 'zero​width.md': 'unsafe_name', 'nul\u0000.md': 'unsafe_name' })
+  assert.deepEqual(reasons(r), { [bidi]: 'unsafe_name', [zw]: 'unsafe_name', [nul]: 'unsafe_name' })
 })
 
 test('prefilter caps at max files: the rest is listed as over_count, in path order', () => {
@@ -180,4 +187,26 @@ test('refusalText: a zip_* code gets its own copy, anything else stays as the se
   assert.equal(refusalText(t, 'zip_bomb'), 'T(attach.err.zip_bomb)')
   assert.equal(refusalText(t, 'zip_empty'), 'T(attach.err.zip_empty)')
   assert.equal(refusalText(t, 'rate limit exceeded'), 'rate limit exceeded')
+})
+
+test('attachmentManifest: plain files stay names, a packed folder carries its counts for the local chip', () => {
+  const plain = new File(['x'], 'a.pdf')
+  const bundle = new File(['x'], 'proj.zip')
+  markBundle(bundle, 'folder')
+  setBundleMeta(bundle, { read: 2, skipped: 1, skippedList: [{ path: '.env', reason: 'secret_like' }] })
+  assert.deepEqual(attachmentManifest([plain, bundle]), ['a.pdf', { name: 'proj.zip', kind: 'folder', read: 2, skipped: 1, skippedList: [{ path: '.env', reason: 'secret_like' }] }])
+})
+
+test('archiveSupport: on only when the server published both the extensions and a well formed policy', () => {
+  const raw = archivePolicy()
+  assert.deepEqual(archiveSupport(['zip'], raw)!.extensions, ['zip'])
+  assert.equal(archiveSupport(undefined, undefined), null)
+  assert.equal(archiveSupport(['zip'], undefined), null)
+  assert.equal(archiveSupport([], raw), null)
+  assert.equal(archiveSupport('zip', raw), null)
+})
+
+test('isRefusalCode: only the archive codes (SSE refusals and the 429/503 codes before the stream)', () => {
+  for (const c of ['zip_invalid', 'zip_encrypted', 'zip_unsafe_path', 'zip_too_many_entries', 'zip_bomb', 'zip_unsupported', 'zip_too_large', 'zip_timeout', 'zip_empty', 'zip_unavailable', 'zip_busy', 'zip_rate_limited']) assert.equal(isRefusalCode(c), true, c)
+  for (const c of ['unsupported_file', 'HTTP 500', 'zip_nope', '']) assert.equal(isRefusalCode(c), false, c)
 })

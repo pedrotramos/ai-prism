@@ -11,7 +11,8 @@
 //   "New chat in this project" bar, Share project → members, ink primary buttons.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, VARIANTS, newVariantContext, variantName, sendPrompt } from './lib.mjs'
+import { AXE_TAGS, VARIANTS, newVariantContext, variantName, sendPrompt, loadFixtures } from './lib.mjs'
+import { ARCHIVE_POLICY, MIXED, makeFolder } from './archive-fixtures.mjs'
 
 const ME = 'e2e-user@example.com'
 const NOW = () => new Date().toISOString()
@@ -45,6 +46,8 @@ function makeServer() {
     calls: [],
     payloads: [],
     deletedProjects: [],
+    uploads: [],
+    archiveResult: null,
   }
   server.addProject = (over = {}) => {
     const p = {
@@ -190,6 +193,15 @@ async function install(page, server) {
         if (!need('manage')) return fail(403, 'forbidden')
         const body = req.postDataBuffer()?.toString('latin1') || ''
         const names = [...body.matchAll(/filename="([^"]+)"/g)].map((x) => x[1])
+        server.uploads.push({ names, latin1: body })
+        // a .zip is extracted by the server into one row per member (B31-3): the test says what it took and what it did not
+        const zip = names.find((n) => /\.zip$/i.test(n))
+        if (zip && server.archiveResult) {
+          const stem = zip.replace(/\.zip$/i, '')
+          const rows = server.archiveResult.members.map((m) => ({ id: String(server.nextId++), name: `${stem}/${m}`, mime: 'text/plain', size_bytes: 40, uploaded_by: ME, created_at: NOW(), context_tokens: 10 }))
+          p.files.push(...rows)
+          return json({ files: rows, skipped: server.archiveResult.skipped }, 200)
+        }
         for (const name of names) p.files.push({ id: String(server.nextId++), name, mime: 'text/plain', size_bytes: 120, uploaded_by: ME, created_at: NOW(), context_tokens: 300 })
         return json({ files: ctxOf(p.files).files.slice(-names.length) }, 201)
       }
@@ -1003,3 +1015,103 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 }
+
+
+// ---- B31-4: folder and ZIP in the project files panel -----------------------------------------------------------------
+// archive_extensions + archive_policy on /api/models turn the actions on; without them nothing changes.
+const withArchive = (page) =>
+  page.route('**/api/models', (r) => r.fulfill({ json: { ...JSON.parse(loadFixtures().routes['GET /api/models'].body), archive_extensions: ['zip'], archive_policy: ARCHIVE_POLICY } }))
+
+test('B31-4: without archives there is no folder action and a .zip is still refused by type', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => s.addProject({ name: 'Docs' }))
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  const files = page.getByRole('region', { name: 'Files' })
+  await expect(files.getByRole('button', { name: 'Upload files' })).toBeVisible()
+  await expect(files.getByRole('button', { name: 'Attach folder' })).toHaveCount(0)
+  await files.getByTestId('project-file-input').setInputFiles([{ name: 'all.zip', mimeType: 'application/zip', buffer: Buffer.alloc(10, 1) }])
+  await expect(files.getByRole('alert')).toContainText('this type is not supported')
+  expect(server.uploads).toEqual([])
+  await ctx.close()
+})
+
+test('B31-4: attach a folder to a project: confirm line, one ZIP upload, what was not taken is listed with reasons', async ({ browser, baseURL }) => {
+  const folder = makeFolder('proj', MIXED)
+  try {
+    const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+      s.addProject({ name: 'Docs' })
+      s.archiveResult = { members: ['a.md', 'docs/readme.txt'], skipped: [{ path: 'src/b.ts', reason: 'over_count' }, { path: 'logo.png', reason: 'unsupported_type' }] }
+    })
+    await withArchive(page)
+    await go(page, baseURL, `/projects/${server.projects[0].id}`)
+    const files = page.getByRole('region', { name: 'Files' })
+    await files.getByTestId('project-folder-input').setInputFiles(folder.dir)
+    const confirm = files.getByTestId('bundle-confirm')
+    await expect(confirm.getByTestId('bundle-confirm-line')).toHaveText('3 files will be sent, 5 skipped · 21 B')
+    expect(server.uploads).toEqual([]) // nothing leaves before the answer
+    await confirm.getByRole('button', { name: 'Attach', exact: true }).click()
+    await expect(files.getByRole('status')).toContainText('2 file(s) added from proj, 2 not read.')
+    expect(server.uploads).toHaveLength(1)
+    expect(server.uploads[0].names).toEqual(['proj.zip'])
+    for (const kept of ['a.md', 'src/b.ts', 'docs/readme.txt']) expect(server.uploads[0].latin1).toContain(kept)
+    for (const gone of ['logo.png', '.env', 'node_modules', 'data.bin', folder.dir]) expect(server.uploads[0].latin1).not.toContain(gone)
+    await expect(files.getByText('Not added (2)')).toBeVisible()
+    await expect(files.getByText('Over the file limit')).toBeVisible()
+    // a server-side unsupported_type on an image reads as the image rule (D16)
+    await expect(files.getByText('Image: not read inside folders and ZIPs (attach it directly)')).toBeVisible()
+    await expect(files.getByRole('listitem').filter({ hasText: 'proj/a.md' })).toBeVisible()
+    await ctx.close()
+  } finally {
+    folder.cleanup()
+  }
+})
+
+test('B31-4: a picked .zip is uploaded in the project; a server refusal is explained; Cancel uploads nothing', async ({ browser, baseURL }) => {
+  const folder = makeFolder('proj', { 'a.md': 'x\n' })
+  try {
+    const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+      s.addProject({ name: 'Docs' })
+      s.archiveResult = { members: ['a.md'], skipped: [] }
+    })
+    await withArchive(page)
+    await go(page, baseURL, `/projects/${server.projects[0].id}`)
+    const files = page.getByRole('region', { name: 'Files' })
+    expect(await files.getByTestId('project-file-input').getAttribute('accept')).toContain('.zip')
+    await files.getByTestId('project-file-input').setInputFiles([{ name: 'docs.zip', mimeType: 'application/zip', buffer: Buffer.alloc(300, 1) }])
+    await expect(files.getByRole('status')).toContainText('1 file(s) added from docs.')
+    // a refusal code has its own copy
+    server.refuse((m, p) => m === 'POST' && p.endsWith('/files'), 400, 'zip_encrypted')
+    await files.getByTestId('project-file-input').setInputFiles([{ name: 'locked.zip', mimeType: 'application/zip', buffer: Buffer.alloc(300, 1) }])
+    await expect(files.getByRole('alert')).toContainText('Password-protected ZIPs are not supported.')
+    // Cancel on the folder confirm sends nothing
+    const before = server.uploads.length
+    await files.getByTestId('project-folder-input').setInputFiles(folder.dir)
+    await files.getByTestId('bundle-confirm').getByRole('button', { name: 'Cancel' }).click()
+    await expect(files.getByTestId('bundle-confirm')).toHaveCount(0)
+    expect(server.uploads.length).toBe(before)
+    await ctx.close()
+  } finally {
+    folder.cleanup()
+  }
+})
+
+test('B31-4: the folder action is in pt-BR and es, and the confirm line passes axe', async ({ browser, baseURL }) => {
+  const folder = makeFolder('proj', MIXED)
+  try {
+    for (const [locale, folderBtn, line] of [['pt-BR', 'Anexar pasta', '3 arquivos serão enviados, 5 ignorados · 21 B'], ['es-ES', 'Adjuntar carpeta', 'Se enviarán 3 archivos, 5 omitidos · 21 B']]) {
+      const ctx = await browser.newContext({ locale, timezoneId: 'UTC' })
+      const page = await ctx.newPage()
+      const server = makeServer()
+      server.addProject({ name: 'Docs' })
+      await install(page, server)
+      await withArchive(page)
+      await go(page, baseURL, `/projects/${server.projects[0].id}`)
+      await page.getByRole('button', { name: folderBtn }).click({ trial: true })
+      await page.locator('[data-testid="project-folder-input"]').setInputFiles(folder.dir)
+      await expect(page.getByTestId('bundle-confirm-line')).toHaveText(line)
+      await expectAxeClean(page, `folder confirm ${locale}`)
+      await ctx.close()
+    }
+  } finally {
+    folder.cleanup()
+  }
+})

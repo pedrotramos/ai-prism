@@ -194,20 +194,37 @@ const extOf = (name: unknown): string => (String(name).includes('.') ? String(na
  * why: size, type, count per upload, cap per project) before any byte leaves
  * the browser. `limits` is GET /api/projects `limits`; without it the server decides.
  */
-export function precheckUploads<F extends { name: string; size: number }>(files: F[], limits: ProjectLimits | null | undefined, alreadyThere = 0) {
+export function precheckUploads<F extends { name: string; size: number }>(
+  files: F[],
+  limits: ProjectLimits | null | undefined,
+  alreadyThere = 0,
+  /** when archives are on (`/api/models` archive_extensions): a .zip is accepted and answers to the archive size cap */
+  archive?: { extensions: string[]; maxBytes: number } | null
+) {
   if (!limits) return { ok: [...files], rejected: [] as { name: string; reason: string }[] }
   const ok: F[] = []
   const rejected: { name: string; reason: string }[] = []
   for (const f of files) {
     let reason: string | null = null
-    if (f.size > limits.fileMaxBytes) reason = 'size'
-    else if (!(limits.supportedExtensions || []).includes(extOf(f.name))) reason = 'type'
+    const isArchive = !!archive && archive.extensions.includes(extOf(f.name))
+    if (isArchive ? f.size > archive.maxBytes : f.size > limits.fileMaxBytes) reason = 'size'
+    else if (!isArchive && !(limits.supportedExtensions || []).includes(extOf(f.name))) reason = 'type'
     else if (ok.length >= limits.filesPerUpload) reason = 'count'
     else if (alreadyThere + ok.length >= limits.filesPerProject) reason = 'cap'
     if (reason) rejected.push({ name: f.name, reason })
     else ok.push(f)
   }
   return { ok, rejected }
+}
+
+/** What an upload did: the rows it added and, for a .zip or folder, the members the server did not take. */
+export function uploadOutcome(resp: unknown, sent: number): { added: number; skipped: { path: string; reason: string }[] } {
+  const r = (resp && typeof resp === 'object' ? resp : {}) as { files?: unknown; skipped?: unknown }
+  if (!Array.isArray(r.files)) return { added: sent, skipped: [] }
+  const skipped = (Array.isArray(r.skipped) ? r.skipped : [])
+    .filter((x): x is { path: string; reason: string } => !!x && typeof x.path === 'string' && typeof x.reason === 'string')
+    .map((x) => ({ path: x.path, reason: x.reason }))
+  return { added: r.files.length, skipped }
 }
 
 /** Who to name in "<name> is answering…": someone else's turn only. */

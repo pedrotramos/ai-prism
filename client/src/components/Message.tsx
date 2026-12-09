@@ -19,7 +19,8 @@ import ThinkingIndicator from './message/ThinkingIndicator.tsx'
 import NoticeCard from './message/NoticeCard.tsx'
 import ActionButton from './message/ActionButton.tsx'
 import CopyButton from './message/CopyButton.tsx'
-import { coerceAttachments, splitTrailingNotice, showThinkingRow, showActionToolbar, groupSegments, toolKindCounts } from './message/logic.ts'
+import { coerceAttachmentItems, splitTrailingNotice, showThinkingRow, showActionToolbar, groupSegments, toolKindCounts } from './message/logic.ts'
+import BundleChip from './message/BundleChip.tsx'
 import './message/message.css'
 import { exportMessageToPdf } from '../pdfExport.ts'
 import { useT, useI18n } from '../lib/i18n.tsx'
@@ -356,7 +357,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   // fence) stripped since they're not meant to be read/copied literally
   // (cite marks go, a provisional value keeps its text: stripMarks)
   const plainText = stripMarks(stripPlaceholders(body).replace(/```prism-block[\s\S]*?(```|$)/g, '')).trim()
-  const attachments = coerceAttachments(msg.attachments)
+  const attachments = coerceAttachmentItems(msg.attachments)
 
   const variants = msg.variants
   const variantIndex = variants ? variants.findIndex((v) => v.id === msg.id) : -1
@@ -442,11 +443,15 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
           )}
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 justify-end mb-1.5">
-              {attachments.map((a, i) => (
-                <span key={i} className="inline-flex items-center gap-1 text-caption bg-surface-3 text-muted rounded-badge px-2 py-1 max-w-full">
-                  <Icon.File size={12} className="shrink-0" /> <span className="truncate">{a}</span>
-                </span>
-              ))}
+              {attachments.map((a, i) =>
+                a.bundle ? (
+                  <BundleChip key={i} item={a} />
+                ) : (
+                  <span key={i} className="inline-flex items-center gap-1 text-caption bg-surface-3 text-muted rounded-badge px-2 py-1 max-w-full">
+                    <Icon.File size={12} className="shrink-0" /> <span className="truncate">{a.name}</span>
+                  </span>
+                )
+              )}
             </div>
           )}
           <div
