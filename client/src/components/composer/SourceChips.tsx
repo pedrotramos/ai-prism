@@ -8,7 +8,7 @@ import type { ToolRef } from '../ToolsPicker.tsx'
 // Unity Catalog functions) as removable chips above the message box. Removing
 // a chip is the same change as turning it off in the popover: the parent saves
 // the new list on the open chat.
-const SOURCE_KINDS = ['genie', 'vector-search', 'uc']
+const SOURCE_KINDS = ['genie', 'vector-search', 'uc', 'agent']
 
 const nameOf = (t: ToolRef) => t.title || t.indexName || t.fullName || ''
 
@@ -21,7 +21,7 @@ export default function SourceChips({ tools, onChange, disabled }: { tools: Tool
       {sources.map((src) => {
         const name = nameOf(src)
         const label = t('composer.sources.remove', { name })
-        const Glyph = src.kind === 'vector-search' ? Icon.Search : src.kind === 'uc' ? Icon.Wrench : Icon.Database
+        const Glyph = src.kind === 'vector-search' ? Icon.Search : src.kind === 'uc' ? Icon.Wrench : src.kind === 'agent' ? Icon.Bot : Icon.Database
         return (
           <li key={refKey(src)} className="inline-flex items-center gap-1.5 text-label rounded-control bg-accent-soft text-accent-text pl-2 pr-0.5 py-0.5 max-w-full">
             <Glyph size={13} className="shrink-0" />

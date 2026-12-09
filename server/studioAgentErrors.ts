@@ -39,6 +39,11 @@ const CATALOG: Record<string, Record<Lang, string>> = {
     en: 'This agent flow is not valid and cannot run. Ask its creator to fix it and publish again.',
     es: 'El flujo de este agente no es válido y no se puede ejecutar. Pide a quien lo creó que lo corrija y lo publique de nuevo.',
   },
+  agents_disabled: {
+    pt: 'Os agentes foram desativados por um administrador, então esta execução não foi iniciada.',
+    en: 'Agents were turned off by an administrator, so this run was not started.',
+    es: 'Los agentes fueron desactivados por un administrador, así que esta ejecución no se inició.',
+  },
   internal_error: {
     pt: 'Algo deu errado ao executar o agente. Tente novamente em instantes.',
     en: 'Something went wrong while running the agent. Please try again in a moment.',

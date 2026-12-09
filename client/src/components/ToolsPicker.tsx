@@ -6,6 +6,8 @@ import { mcpTitle } from '../lib/mcp.ts'
 import { useT } from '../lib/i18n.tsx'
 import { McpMark } from './ProviderMark.tsx'
 import { usePopoverFit } from './usePopoverFit.ts'
+import { filterAgents } from '../lib/agentMention.ts'
+import type { CatalogAgent } from '../lib/agentCatalog.ts'
 
 // A tool reference as the session stores it (and as the search routes return it);
 // which fields are present depends on `kind`.
@@ -20,6 +22,8 @@ export interface ToolRef {
   connectionName?: string
   comment?: string
   fullName?: string
+  /** an `agent` ref: the catalog key (studio:12, a2a:3, unity:serving:name) */
+  key?: string
   off?: boolean
 }
 
@@ -43,6 +47,7 @@ export const refKey = (t: ToolRef) => {
   if (t.kind === 'vector-search') return `vector-search:${t.indexName}`
   if (t.kind === 'mcp-external') return `mcp-external:${t.connectionName}`
   if (t.kind === 'uc') return `uc:${t.fullName}`
+  if (t.kind === 'agent') return `agent:${t.key}`
   return `${t.kind}:${t.id}`
 }
 
@@ -171,6 +176,7 @@ function StackIcon({ kind }: { kind: string }) {
   if (kind === 'vector-search') return <Icon.Search size={15} />
   if (kind === 'uc') return <Icon.Wrench size={15} />
   if (kind === 'mcp-external') return <McpMark size={15} />
+  if (kind === 'agent') return <Icon.Bot size={15} />
   return <Icon.Wrench size={15} />
 }
 
@@ -193,11 +199,13 @@ interface ToolsPickerProps {
   toolPolicy?: Record<string, boolean>
   /** The user's turns can offer web search now (org policy on and a backend up); it is listed only then. */
   webSearchAvailable?: boolean
+  /** the agents the caller can run (GET /api/agent-catalog): listed as their own section, off until toggled on; `@` in the composer always works */
+  agents?: CatalogAgent[]
   /** Which way the popover opens: 'up' from the composer, 'down' elsewhere (default). */
   placement?: 'up' | 'down'
 }
 
-export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange, disabled, onOpenMcpSettings, toolPolicy, webSearchAvailable = false, placement = 'down' }: ToolsPickerProps) {
+export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange, disabled, onOpenMcpSettings, toolPolicy, webSearchAvailable = false, agents = [], placement = 'down' }: ToolsPickerProps) {
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
   const [open, setOpen] = useState(false)
@@ -488,6 +496,8 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
                 <McpMark size={18} />
               ) : tool.kind === 'uc' ? (
                 <Icon.UcFunctions size={18} />
+              ) : tool.kind === 'agent' ? (
+                <Icon.Bot size={18} />
               ) : (
                 <Icon.Wrench size={16} className="text-[var(--accent)] shrink-0" />
               )}
@@ -499,7 +509,9 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
                       ? tool.indexName
                       : tool.kind === 'mcp-external'
                         ? tool.connectionName
-                        : tool.fullName}
+                        : tool.kind === 'agent'
+                          ? tool.title
+                          : tool.fullName}
                 </span>
                 {tool.kind === 'genie' && tool.description && (
                   <span className="block text-label text-[var(--faint)] mt-0.5 line-clamp-1">{tool.description}</span>
@@ -528,6 +540,23 @@ export default function ToolsPicker({ modelSupportsTools, enabledTools, onChange
           <div className="px-3 pt-2 pb-2 text-caption uppercase tracking-wide font-semibold text-[var(--faint)]">
             {t('tools.addHeading')}
           </div>
+
+          {allowed('agents') && agents.length > 0 && (
+          <ToolCategorySection
+            icon={<Icon.Bot size={15} />}
+            title={t('tools.catAgents')}
+            chosen={chosenOf('agent')}
+            isEnabled={isEnabled}
+            onToggle={toggle}
+            searchFn={async (q) => filterAgents(agents.map((a) => ({ ...a, kind: 'agent' })), q).map((a) => ({ kind: 'agent', key: a.key, title: a.name, description: a.description }))}
+            renderLabel={(agent) => (
+              <>
+                <span className="block text-body font-semibold truncate">{agent.title}</span>
+                {agent.description && <span className="block text-label text-[var(--faint)] mt-0.5 line-clamp-2">{agent.description}</span>}
+              </>
+            )}
+          />
+          )}
 
           {allowed('genie') && (
           <ToolCategorySection

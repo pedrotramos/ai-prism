@@ -34,6 +34,8 @@ const CATALOG_GROUPS: ToolGroup[] = [
   { key: 'vector-search', nameKey: 'toolsAdmin.vectorSearch.name', descKey: 'toolsAdmin.vectorSearch.desc' },
   { key: 'uc', nameKey: 'toolsAdmin.uc.name', descKey: 'toolsAdmin.uc.desc' },
   { key: 'mcp-external', nameKey: 'toolsAdmin.mcp.name', descKey: 'toolsAdmin.mcp.desc' },
+  // Studio, A2A and Unity agents as chat tools (agents-t5); `agents.<source>` keys switch one source off
+  { key: 'agents', nameKey: 'toolsAdmin.agents.name', descKey: 'toolsAdmin.agents.desc' },
 ]
 
 interface ToolsAdminTabProps {
