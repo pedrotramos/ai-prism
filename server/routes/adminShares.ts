@@ -34,8 +34,13 @@ export default function registerAdminShareRoutes(app: Express, deps: AdminShareR
   const auth = deps.auth ?? realAuth
   const requireAdmin = deps.requireAdmin ?? realRequireAdmin
   const ensureReady = deps.ensureReady ?? realEnsureReady
+  // design §5.1: every answer of these admin routes, errors and refusals included, is `private, no-store` (set before auth so a 401/403 carries it too)
+  const noStore: RequestHandler = (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store')
+    next()
+  }
 
-  app.get('/api/admin/shares', auth, requireAdmin, async (req, res) => {
+  app.get('/api/admin/shares', noStore, auth, requireAdmin, async (req, res) => {
     try {
       const q = req.query
       let limit: number | undefined
@@ -59,7 +64,6 @@ export default function registerAdminShareRoutes(app: Express, deps: AdminShareR
         if (!owner) return res.status(400).json({ error: 'invalid_owner' })
       }
       await ensureReady(authed(req))
-      res.setHeader('Cache-Control', 'private, no-store')
       res.json(await adminShares.listAdminShares(authed(req).email, authed(req).token, { limit, cursor, status, owner }))
     } catch (e) {
       logger.warn('admin shares: list failed', { err: e })
@@ -67,7 +71,7 @@ export default function registerAdminShareRoutes(app: Express, deps: AdminShareR
     }
   })
 
-  app.post('/api/admin/shares/:id/revoke', auth, requireAdmin, async (req, res) => {
+  app.post('/api/admin/shares/:id/revoke', noStore, auth, requireAdmin, async (req, res) => {
     if (!adminShares.isShareId(req.params.id)) return res.status(400).json({ error: 'invalid_id' })
     const reason = cleanAdminReason((req.body as { reason?: unknown } | undefined)?.reason)
     if (reason === 'too_long') return res.status(400).json({ error: 'reason_too_long' })

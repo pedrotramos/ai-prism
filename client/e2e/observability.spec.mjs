@@ -595,7 +595,7 @@ for (const theme of ['light', 'dark']) {
 // every CSS transition on the page has finished, so axe never samples a half-faded colour (the 2/5 flake of QA r1 was exactly that)
 const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
 
-test('the revoke dialog is AA in light and dark, in every state of its red action (rest, hover, focus, busy label), and axe is deterministic', async ({ browser, baseURL }) => {
+test('the revoke dialog is AA in light and dark, in every state of its red action (rest, hover, focus), and axe is deterministic', async ({ browser, baseURL }) => {
   for (const theme of ['light', 'dark']) {
     const { ctx, page } = await open(browser, { theme, mobile: false })
     await routeObs(page)
