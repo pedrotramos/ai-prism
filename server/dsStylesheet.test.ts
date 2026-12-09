@@ -57,6 +57,32 @@ test('a bare section rule keeps look but loses geometry; an inner .slide contain
   assert.doesNotMatch(out.css.replace(/\.slide\{[^}]*\}/, ''), /inset|width:900|height:100|scale\(2\)|position:absolute|top:5px/)
 })
 
+test('animation and transition are removed from a section (stage) rule: they would override the stage geometry', () => {
+  const out = deriveDsStylesheet([card('Slides', 'section{color:#222;animation:grow 1s forwards;transition:width 1s;animation-name:x}@keyframes grow{to{width:2px}}')])
+  assert.match(out.css, /section\{color:#222\}/)
+  assert.doesNotMatch(out.css, /animation:grow|transition|animation-name/)
+})
+
+test('a body-authored design system: the body surface (padding, colour, font, background) becomes the section\'s, body geometry is dropped', () => {
+  const css = 'body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;padding:72px 88px;box-sizing:border-box;color:#112233;background:#eef;font-family:Georgia}.k{color:red}'
+  const out = deriveDsStylesheet([card('Slides', css)])
+  assert.match(out.css, /section\{padding:72px 88px;box-sizing:border-box;color:#112233;background:#eef;font-family:Georgia\}/)
+  assert.doesNotMatch(out.css, /width:1280|height:720|overflow|margin:0|position:relative/)
+  assert.match(out.css, /\.k\{color:red\}/)
+})
+
+test('html,body rules convert too, and a later section rule of the DS still wins over the converted backdrop', () => {
+  const out = deriveDsStylesheet([card('Slides', 'section{background:#fafafa}html,body{margin:0;background:#0e1a1f}')])
+  const css = out.css
+  assert.ok(css.includes('#0e1a1f'), css)
+  assert.ok(css.indexOf('#0e1a1f') < css.indexOf('#fafafa'), css) // the backdrop is emitted first, so the DS's own section rule wins at equal specificity
+})
+
+test('descendant body selectors are left alone (the doc still has a body)', () => {
+  const out = deriveDsStylesheet([card('Slides', 'body .note{color:red}body > h1{margin:0}')])
+  assert.match(out.css, /body \.note\{color:red\}/)
+})
+
 test('!important on a geometry property is removed everywhere (it would beat the unlayered stage rules)', () => {
   const out = deriveDsStylesheet([card('Slides', '*{height:1px!important;color:red!important}.x{width:5px !important}')])
   assert.doesNotMatch(out.css, /height:1px\s*!important|width:5px\s*!important/)
@@ -122,4 +148,15 @@ test('the derivation is memoized per (id, cards): a second call reuses the work'
   const b = attachDsStylesheet({ id: 'memo', dsCards: cards })
   assert.equal(a.dsCss, b.dsCss)
   assert.equal(a.dsCssHash, b.dsCssHash)
+})
+
+test('a list row carries dsCssHash only: the stylesheet, the style blocks and the cards stay out of the summary', async () => {
+  const { withDsCssHash } = await import('./dsStylesheet.ts')
+  const row = { id: '7', name: 'DS', dsStyleCards: [card('Slides', '.card{color:#123456}')] }
+  const out = withDsCssHash(row, row) as Record<string, unknown>
+  assert.equal(typeof out.dsCssHash, 'string')
+  assert.equal(out.dsCssHash, attachDsStylesheet({ id: '7', dsCards: row.dsStyleCards }).dsCssHash) // the same hash the selected template carries
+  for (const k of ['dsCss', 'dsStyleCards', 'dsCards']) assert.equal(out[k], undefined, k)
+  assert.equal(out.name, 'DS')
+  assert.equal((withDsCssHash({ id: '8' }, { id: '8' }) as Record<string, unknown>).dsCssHash, null) // no slide css: null
 })

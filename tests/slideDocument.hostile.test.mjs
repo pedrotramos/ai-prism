@@ -52,3 +52,79 @@ test('the DS look still applies inside the stage (the layer is loaded, not dropp
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.card')).paddingLeft), '13px')
   await page.close()
 })
+
+test('hostile keyframe animations cannot resize or translate the stage', async () => {
+  const css = deriveDsStylesheet([{
+    group: 'Slides',
+    html: '<style>section{animation:shrink-stage 10ms linear forwards}@keyframes shrink-stage{to{width:2px;height:3px;transform:translate(42px,11px)}}</style>',
+  }]).css
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+  try {
+    await page.setContent(buildSlideDocument(SECTION, { primaryColor: '#123456', dsCss: css }, { version: 2, mode: 'view' }))
+    await page.evaluate(async () => Promise.all(document.getAnimations().map((animation) => animation.finished)))
+    const section = await page.evaluate(() => {
+      const rect = document.querySelector('section').getBoundingClientRect()
+      return { w: Math.round(rect.width), h: Math.round(rect.height), x: Math.round(rect.left), y: Math.round(rect.top) }
+    })
+    assert.deepEqual(section, { w: 1280, h: 720, x: 0, y: 0 })
+  } finally {
+    await page.close()
+  }
+})
+
+// B2: a DS keeps the geometry of its `.slide` container (it is the DS's own inner layout), so the stage must be safe whether the DS's `.slide` is the
+// stage itself (<section class="slide">) or an inner container (<section><div class="slide">), under geometry AND animation rules.
+const SLIDE_HOSTILE = [
+  '.slide{position:fixed;inset:50px;width:9999px;height:3px;transform:translate(40px,9px) scale(.2);margin:70px;max-width:5px;animation:slide-bomb 5ms linear forwards;transition:all 1s}',
+  '@keyframes slide-bomb{to{width:2px;height:3px;top:200px;left:300px;transform:translate(42px,11px);translate:10px 10px;scale:.1;zoom:.1;margin:99px;inset:9px}}',
+  'section{animation:slide-bomb 5ms linear forwards}',
+  'html,body{animation:slide-bomb 5ms linear forwards}',
+  '.card{padding:8px}',
+].join('\n')
+// the same attack loaded WITHOUT derivation, with !important on every stage property (a layered important beats an unlayered one: the guard must sit in an earlier layer)
+const SLIDE_HOSTILE_IMPORTANT = [
+  '.slide,section,html,body{position:fixed!important;inset:50px!important;width:9999px!important;height:3px!important;transform:translate(40px,9px) scale(.2)!important;translate:10px 10px!important;scale:.2!important;margin:70px!important;max-width:5px!important;min-height:2000px!important;zoom:.1!important;animation:slide-bomb 5ms linear forwards!important;transition:all 1s!important}',
+  '@keyframes slide-bomb{to{width:2px;height:3px;top:200px;left:300px;transform:translate(42px,11px)}}',
+  '.card{padding:8px}',
+].join('\n')
+const settle = (page) => page.evaluate(async () => { await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))) })
+const rect = (page) => page.evaluate(() => {
+  const s = document.querySelector('section').getBoundingClientRect()
+  const d = document.documentElement
+  return { w: Math.round(s.width), h: Math.round(s.height), x: Math.round(s.left), y: Math.round(s.top), sw: d.scrollWidth, sh: d.scrollHeight }
+})
+const STAGE = { w: 1280, h: 720, x: 0, y: 0, sw: 1280, sh: 720 }
+for (const [name, section] of [['section is the .slide', '<section class="slide"><div class="card">x</div></section>'], ['.slide is an inner container', '<section><div class="slide"><div class="card">x</div></div></section>']]) {
+  for (const [how, css] of [['derived', () => deriveDsStylesheet([{ group: 'Slides', html: `<style>${SLIDE_HOSTILE}</style><section>x</section>` }]).css], ['raw, with !important', () => SLIDE_HOSTILE_IMPORTANT]]) {
+    test(`stage safe under .slide geometry and animations (${name}; ${how})`, async () => {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+      try {
+        await page.setContent(buildSlideDocument(section, { primaryColor: '#123456', dsCss: css() }, { version: 2, mode: 'view' }))
+        await settle(page)
+        assert.deepEqual(await rect(page), STAGE)
+      } finally {
+        await page.close()
+      }
+    })
+  }
+}
+
+// B3: a rule that only one specimen has still cannot change a slide that does not use its selectors
+test('a singleton specimen rule leaves a slide that does not use its selectors byte-for-byte as rendered without it', async () => {
+  const withRule = deriveDsStylesheet([
+    { group: 'Slides', html: '<style>.card{padding:8px}</style><section>a</section>' },
+    { group: 'Slides', html: '<style>.card{padding:8px}.only-here{color:red;font-size:99px;position:absolute;inset:0;background:#f0f}.only-here::before{content:"x";display:block;height:400px}</style><section>b</section>' },
+  ]).css
+  const without = deriveDsStylesheet([{ group: 'Slides', html: '<style>.card{padding:8px}</style><section>a</section>' }]).css
+  assert.match(withRule, /\.only-here/)
+  const probe = async (css) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    try {
+      await page.setContent(buildSlideDocument(SECTION, { primaryColor: '#123456', dsCss: css }, { version: 2, mode: 'view' }))
+      return await page.evaluate(() => [...document.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return [e.tagName, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), c.color, c.backgroundColor, c.fontSize] }))
+    } finally {
+      await page.close()
+    }
+  }
+  assert.deepEqual(await probe(withRule), await probe(without))
+})

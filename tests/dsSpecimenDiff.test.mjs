@@ -10,9 +10,10 @@ import { chromium } from '@playwright/test'
 import { selfRenderDiff } from '../scripts/ds-specimen-diff.mjs'
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url))
-// The T3 control DS (scripts/fixtures/deck-baseline/control-ds) authors its slide on <body>, with no <section>: nothing a model would emit as a slide, so it has no
-// specimen to self-render. The second design system is this neutral one (6 specimens: a serif/dark look, pseudo-element bullets, rules and arrows, per-specimen rules).
+// Both the T3 control DS (body-authored specimens, wrapped in a <section> by the harness, see dsSpecimenControl.test.mjs) and the neutral DS (an extra: serif/dark,
+// pseudo-element bullets, rules and arrows) are measured.
 const SETS = [
+  { name: 'control', dir: here('../scripts/fixtures/deck-baseline/control-ds') },
   { name: 'neutral', dir: here('../scripts/fixtures/ds-specimens/neutral') },
 ]
 const REF = process.env.DS_REF_DIR || `${process.env.HOME}/Downloads/Databricks_Corporate_Slides_Design_System`
