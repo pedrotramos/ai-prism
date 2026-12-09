@@ -1,0 +1,183 @@
+// B31-4: the client side of archive attachments. The server stays the authority; this is the UX prefilter that mirrors the
+// policy `/api/models` publishes (archive_policy), the folder walkers and the packer.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import JSZip from 'jszip'
+import {
+  bundleOriginOf,
+  collectFromDrop,
+  entriesFromFileList,
+  markBundle,
+  packFolder,
+  parseArchivePolicy,
+  prefilter,
+  refusalText,
+  UNSAFE_NAME_CHARS,
+} from './folderBundle.ts'
+import { archivePolicy } from '../../../server/archive/uploads.ts'
+import { UNSAFE_NAME_CHARS as SERVER_UNSAFE, classifyPath } from '../../../server/archive/memberPolicy.ts'
+
+const policy = parseArchivePolicy(archivePolicy())!
+const fake = (path: string, size = 10) => ({ path, file: { size, name: path.split('/').pop()! } as unknown as File })
+const reasons = (r: ReturnType<typeof prefilter>) => Object.fromEntries(r.skipped.map((s) => [s.path, s.reason]))
+
+test('parseArchivePolicy reads the /api/models shape and is null when the server did not publish one', () => {
+  assert.ok(policy)
+  assert.equal(policy.maxFiles, 50)
+  assert.ok(policy.memberExtensions.includes('md'))
+  assert.equal(parseArchivePolicy(undefined), null)
+  assert.equal(parseArchivePolicy({ member_extensions: 'md' }), null)
+  assert.equal(parseArchivePolicy(null), null)
+})
+
+test('prefilter: a mixed folder keeps the readable files and names every skip with its reason', () => {
+  const r = prefilter(
+    [
+      'a.md', 'src/b.ts', '.env', '.git/config', 'node_modules/x/y.js', 'logo.png', 'data.bin', 'docs/.hidden.md',
+      'id_rsa', 'inner.zip', 'cert.pem', 'credentials-prod.json', '__MACOSX/a.md', 'sheet.xlsx',
+    ].map((p) => fake(p)),
+    policy
+  )
+  assert.deepEqual(r.keep.map((e) => e.path).sort(), ['a.md', 'sheet.xlsx', 'src/b.ts'])
+  assert.deepEqual(reasons(r), {
+    '.env': 'secret_like',
+    '.git/config': 'hidden',
+    'node_modules/x/y.js': 'ignored_dir',
+    'logo.png': 'image',
+    'data.bin': 'unsupported_type',
+    'docs/.hidden.md': 'hidden',
+    id_rsa: 'secret_like',
+    'inner.zip': 'nested_archive',
+    'cert.pem': 'secret_like',
+    'credentials-prod.json': 'secret_like',
+    '__MACOSX/a.md': 'hidden',
+  })
+  assert.equal(r.refusal, null)
+  assert.equal(r.keepBytes, 30)
+})
+
+test('prefilter agrees with the server classifyPath on a corpus (drift guard)', () => {
+  const corpus = ['a.md', '.env', '.env.local', 'x/.git/HEAD', 'build/out.js', 'a/b/c.PDF', 'k.KEY', 'Thumbs.db', 'x.tar', 'x.exe', 'credentials.json', 'id_rsa.pub', 'src/App.tsx', '.npmrc']
+  const r = prefilter(corpus.map((p) => fake(p)), policy)
+  const kept = new Set(r.keep.map((e) => e.path))
+  for (const p of corpus) {
+    const server = classifyPath(p, { maxPathChars: policy.maxPathChars, maxDepth: policy.maxDepth })
+    const client = reasons(r)[p]
+    if (server === null) assert.ok(kept.has(p), `${p} kept like the server`)
+    else if (server === 'unsupported_type') assert.ok(client === 'unsupported_type' || client === 'image', `${p}: ${client}`)
+    else assert.equal(client, server, p)
+  }
+})
+
+test('the unsafe-name rule is the server one (same source)', () => {
+  assert.equal(UNSAFE_NAME_CHARS.source, SERVER_UNSAFE.source)
+  const r = prefilter([fake('ok.md'), fake('bad‮name.md'), fake('zero​width.md'), fake('nul\u0000.md')], policy)
+  assert.deepEqual(r.keep.map((e) => e.path), ['ok.md'])
+  assert.deepEqual(reasons(r), { 'bad‮name.md': 'unsafe_name', 'zero​width.md': 'unsafe_name', 'nul\u0000.md': 'unsafe_name' })
+})
+
+test('prefilter caps at max files: the rest is listed as over_count, in path order', () => {
+  const list = Array.from({ length: 60 }, (_, i) => fake(`f${String(i).padStart(2, '0')}.md`))
+  const r = prefilter(list, policy)
+  assert.equal(r.keep.length, 50)
+  assert.equal(r.skipped.length, 10)
+  assert.ok(r.skipped.every((s) => s.reason === 'over_count'))
+  assert.equal(r.skipped[0]!.path, 'f50.md')
+  // a project with few free slots lowers the cap
+  assert.equal(prefilter(list, policy, { maxFiles: 3 }).keep.length, 3)
+})
+
+test('prefilter caps the raw size: a file that no longer fits is skipped too_large, not read', () => {
+  const MB = 1024 * 1024
+  const r = prefilter([fake('a.md', 30 * MB), fake('b.md', 30 * MB), fake('c.md', 1 * MB)], policy)
+  assert.deepEqual(r.keep.map((e) => e.path), ['a.md', 'c.md'])
+  assert.deepEqual(reasons(r), { 'b.md': 'too_large' })
+  assert.equal(r.keepBytes, 31 * MB)
+})
+
+test('prefilter: case-only duplicates keep the first; nothing readable refuses with a reason; a huge walk refuses', () => {
+  assert.deepEqual(reasons(prefilter([fake('A.md'), fake('a.md')], policy)), { 'a.md': 'duplicate' })
+  const none = prefilter([fake('logo.png'), fake('.env')], policy)
+  assert.equal(none.refusal, 'nothing_to_read')
+  assert.equal(none.keep.length, 0)
+  const many = prefilter(Array.from({ length: 2001 }, (_, i) => fake(`d/${i}.md`)), policy)
+  assert.equal(many.refusal, 'too_many_entries')
+  assert.equal(many.keep.length, 0)
+})
+
+test('prefilter: a path that is too long or too deep is bad_path', () => {
+  const deep = Array.from({ length: policy.maxDepth + 1 }, () => 'd').join('/') + '/x.md'
+  const long = 'a'.repeat(policy.maxPathChars + 1) + '.md'
+  assert.deepEqual(reasons(prefilter([fake(deep), fake(long), fake('ok.md')], policy)), { [deep]: 'bad_path', [long]: 'bad_path' })
+})
+
+test('entriesFromFileList: webkitRelativePath without the root, and the root as the folder name', () => {
+  const mk = (rel: string) => ({ name: rel.split('/').pop()!, webkitRelativePath: rel, size: 1 }) as unknown as File
+  const r = entriesFromFileList([mk('proj/a.md'), mk('proj/src/b.ts')])
+  assert.equal(r.folderName, 'proj')
+  assert.deepEqual(r.entries.map((e) => e.path), ['a.md', 'src/b.ts'])
+  assert.deepEqual(entriesFromFileList([]), { folderName: '', entries: [] })
+})
+
+// a FileSystemDirectoryEntry fake whose reader hands out `pages` batches, then []
+function dir(name: string, children: unknown[], pages = [children]): unknown {
+  return {
+    isFile: false,
+    isDirectory: true,
+    name,
+    createReader() {
+      let i = 0
+      return { readEntries: (ok: (b: unknown[]) => void) => ok(pages[i++] ?? []) }
+    },
+  }
+}
+const file = (name: string, size = 3): unknown => ({ isFile: true, isDirectory: false, name, file: (ok: (f: unknown) => void) => ok({ name, size }) })
+
+test('collectFromDrop calls readEntries until it returns empty (100 + 100 + 0) and walks nested folders', async () => {
+  const first = Array.from({ length: 100 }, (_, i) => file(`a${i}.md`))
+  const second = Array.from({ length: 100 }, (_, i) => file(`b${i}.md`))
+  let reads = 0
+  const root = dir('big', [], [first, second, []]) as { createReader: () => { readEntries: (ok: (b: unknown[]) => void) => void } }
+  const counted = { ...root, createReader: () => { const r = root.createReader(); return { readEntries: (ok: (b: unknown[]) => void) => { reads++; r.readEntries(ok) } } } }
+  const r = await collectFromDrop(counted as never)
+  assert.equal(r.entries.length, 200)
+  assert.equal(reads, 3)
+  assert.equal(r.folderName, 'big')
+  const nested = await collectFromDrop(dir('p', [file('x.md'), dir('sub', [file('y.md')])]) as never)
+  assert.deepEqual(nested.entries.map((e) => e.path).sort(), ['sub/y.md', 'x.md'])
+})
+
+test('collectFromDrop stops at depth 16 and at the walk cap, and says so', async () => {
+  let deep: unknown = dir('leaf', [file('z.md')])
+  for (let i = 0; i < 20; i++) deep = dir(`d${i}`, [deep])
+  const r = await collectFromDrop(deep as never)
+  assert.equal(r.entries.length, 0)
+  assert.equal(r.truncated, true)
+  const wide = await collectFromDrop(dir('w', Array.from({ length: 2100 }, (_, i) => file(`${i}.md`))) as never)
+  assert.equal(wide.truncated, true)
+  assert.ok(wide.entries.length <= 2001)
+})
+
+test('packFolder: a zip named <folder>.zip holding exactly the relative paths, nothing else', async () => {
+  const mk = (path: string, text: string) => ({ path, file: new File([text], path.split('/').pop()!) })
+  const zipFile = await packFolder([mk('a.md', 'hello'), mk('src/b.ts', 'export {}')], 'my proj')
+  assert.equal(zipFile.name, 'my proj.zip')
+  assert.equal(bundleOriginOf(zipFile), 'folder')
+  const zip = await JSZip.loadAsync(await zipFile.arrayBuffer())
+  assert.deepEqual(Object.keys(zip.files).sort(), ['a.md', 'src/b.ts'])
+  assert.equal(await zip.file('src/b.ts')!.async('string'), 'export {}')
+})
+
+test('bundleOriginOf: unmarked files are not bundles; markBundle tags a picked .zip', () => {
+  const f = new File(['x'], 'x.zip')
+  assert.equal(bundleOriginOf(f), null)
+  markBundle(f, 'zip')
+  assert.equal(bundleOriginOf(f), 'zip')
+})
+
+test('refusalText: a zip_* code gets its own copy, anything else stays as the server wrote it', () => {
+  const t = (k: string) => `T(${k})`
+  assert.equal(refusalText(t, 'zip_bomb'), 'T(attach.err.zip_bomb)')
+  assert.equal(refusalText(t, 'zip_empty'), 'T(attach.err.zip_empty)')
+  assert.equal(refusalText(t, 'rate limit exceeded'), 'rate limit exceeded')
+})
