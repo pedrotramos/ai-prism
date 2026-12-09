@@ -650,6 +650,7 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
     signal,
     onTitle: (title: Loose, total: Loose) => send({ type: 'deck_stream_start', title, total }),
     onSlide: (html: Loose, index: Loose) => send({ type: 'deck_slide', html, index }),
+    onSlideDelta: (index: number, chunk: string, reset?: boolean) => send({ type: 'deck_slide_delta', index, attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
   })
   if (built.cancelled || !built.slides.length) return answer
   const fence =

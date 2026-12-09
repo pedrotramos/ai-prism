@@ -717,10 +717,12 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
       }
     }
   }
-  if (usage) reportUsage('chat', model, usage, undefined, span)
+  // `usageKind` names the ledger row like in completeWithUsage (the deck slide calls stream and stay 'artifact'); plain turns are 'chat'
+  const kind = opts.usageKind || 'chat'
+  if (usage) reportUsage(kind, model, usage, undefined, span)
   else {
     const out = Math.ceil((outChars + (toolCalls.length ? JSON.stringify(toolCalls).length : 0)) / 4)
-    reportUsage('chat', model, { prompt_tokens: estimateTokens(outMessages), completion_tokens: out }, { estimated: true }, span)
+    reportUsage(kind, model, { prompt_tokens: estimateTokens(outMessages), completion_tokens: out }, { estimated: true }, span)
   }
   yield { usage: usage || null, toolCalls: toolCalls.length ? toolCalls : null, finishReason }
 }
