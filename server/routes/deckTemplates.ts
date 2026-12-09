@@ -21,7 +21,7 @@ import { auth } from '../middleware/auth.ts'
 import { requireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { validateTemplateTokens } from '../templatePayload.ts'
-import { attachDsStylesheet } from '../dsStylesheet.ts'
+import { attachDsStylesheet, withDsCssHash } from '../dsStylesheet.ts'
 
 // any: untrusted client JSON, narrowed field by field by the validators below
 type Json = any
@@ -90,7 +90,8 @@ export default function registerDeckTemplateRoutes(app: Express) {
       // visible non-global rows are always the caller's own; a global row is editable by its owner or an admin
       // (the same rule the write queries and the row policies enforce)
       res.json({
-        templates: templates.map((t: Json) => ({ ...templateSummary(t), canEdit: t.scope !== 'global' || admin || t.isOwner === true })),
+        // a row carries dsCssHash only (the CSS itself rides on /selected and /:id)
+        templates: templates.map((t: Json) => ({ ...withDsCssHash(templateSummary(t), t), canEdit: t.scope !== 'global' || admin || t.isOwner === true })),
         isAdmin: admin,
         // the admin-chosen default among the global design systems (null when none, or when it no longer applies)
         defaultTemplateId: templates.find((t: Json) => t.isDefault)?.id ?? null,

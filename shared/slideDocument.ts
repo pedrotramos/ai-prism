@@ -38,9 +38,12 @@ export function slideDocVersionOf(meta: { docVersion?: unknown } | null | undefi
   return meta?.docVersion === 2 ? 2 : 1
 }
 
-// v2 only. The DS layer loses to every unlayered rule, but a DS rule can still reach a property the stage rules leave alone (a margin, a max-width, an
-// offset, a transform on `section`/`*`): this unlayered rule pins them, so no stylesheet can move or resize the 1280x720 stage.
-const STAGE_GUARD = 'html,body,section.slide,section{max-width:none;max-height:none;min-width:0;min-height:0;margin:0;inset:auto;transform:none;translate:none;scale:none;rotate:none;zoom:1;}'
+// v2 only. The DS layer already loses to the unlayered stage rules, but two paths still reach the stage: an animated value (CSS animations beat every normal
+// declaration) and a DS `!important` (inside layers the order of importants is inverted: a LATER layer's important loses to an EARLIER one, and any layered
+// important beats an unlayered one). So the guard is `!important`, in a layer declared BEFORE `ds`: nothing the DS writes, derived or raw, can move, resize,
+// scale or animate the 1280x720 stage.
+const STAGE_BOX = 'min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;inset:auto!important;transform:none!important;translate:none!important;scale:none!important;rotate:none!important;zoom:1!important;animation:none!important;transition:none!important;'
+const STAGE_GUARD = `@layer stage,ds;@layer stage{html,body{padding:0!important;margin:0!important;width:${SLIDE_STAGE_W}px!important;height:${SLIDE_STAGE_H}px!important;overflow:hidden!important;position:static!important;${STAGE_BOX}}section.slide,section{box-sizing:border-box!important;width:${SLIDE_STAGE_W}px!important;height:${SLIDE_STAGE_H}px!important;position:relative!important;overflow:hidden!important;${STAGE_BOX}}}`
 
 /** True when the css is safe to embed in `@layer ds{…}` inside a <style>: balanced braces (strings and comments aside), no closing style tag, no HTML comment. */
 function dsCssEmbeddable(css: string): boolean {
@@ -105,7 +108,7 @@ export function buildSlideDocument(sectionHtml: string | null | undefined, templ
   const body = resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check })
   // v2: the DS's own slide CSS, in a cascade layer BELOW the unlayered stage rules and the model's section styles
   const dsCss = opts.version === 2 && typeof template?.dsCss === 'string' && template.dsCss.trim() && dsCssEmbeddable(template.dsCss) ? template.dsCss : ''
-  const dsLayer = dsCss ? `<style data-ds-css${template?.dsCssHash ? `="${String(template.dsCssHash).replace(/[^\w-]/g, '')}"` : ''}>@layer ds{${dsCss}}</style>\n<style>${STAGE_GUARD}</style>\n` : ''
+  const dsLayer = dsCss ? `<style>${STAGE_GUARD}</style>\n<style data-ds-css${template?.dsCssHash ? `="${String(template.dsCssHash).replace(/[^\w-]/g, '')}"` : ''}>@layer ds{${dsCss}}</style>\n` : ''
   const csp = opts.mode === 'check' ? `<meta http-equiv="Content-Security-Policy" content="${CHECK_CSP}">\n` : ''
   return `<!doctype html><html><head><meta charset="utf-8">
 ${csp}<style data-ds-tokens>${tokenStyle}</style>

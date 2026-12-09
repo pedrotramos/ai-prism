@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Specimen self-render diff (design-slides §8 T4). For every slide specimen of a design system bundle:
 //   A. the specimen rendered standalone, the way the DS's own page paints it (its HTML + the DS tokens);
-//   B. its <section>, as the model would emit it, rendered through the slide document with ONLY the DS tokens and the derived DS stylesheet (v2),
+//   B. its <section>, as the model would emit it (a specimen authored on <body> is wrapped in a <section class="slide">: the page IS the slide), rendered through the slide document with ONLY the DS tokens and the derived DS stylesheet (v2),
 //      or tokens only (v1).
 // The two screenshots are compared pixel by pixel in the browser; a specimen is "within" when ≤ 2% of its pixels differ visibly.
 //
@@ -56,10 +56,12 @@ async function diffRatio(page, a, b) {
 }
 
 /**
- * @param {{ dir: string, browser: import('@playwright/test').Browser, version: 1 | 2, out?: string }} o
+ * `groups` is the card groups measured (default: the DS's Slides specimens; a Templates entry is a whole deck whose own body surface can be a variant of another specimen's,
+ * which one shared stylesheet cannot say: pass ['slides', 'templates'] to see it).
+ * @param {{ dir: string, browser: import('@playwright/test').Browser, version: 1 | 2, out?: string, groups?: string[] }} o
  * @returns {Promise<{ total: number, within: number, rate: number, dsCssBytes: number, items: Array<{ title: string, diff: number }> }>}
  */
-export async function selfRenderDiff({ dir, browser, version, out }) {
+export async function selfRenderDiff({ dir, browser, version, out, groups = ['slides'] }) {
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
   const { buildDeckTokenStyle } = await import('../shared/deckTokenStyle.ts')
   const { attachDsStylesheet } = await import('../server/dsStylesheet.ts')
@@ -71,22 +73,30 @@ export async function selfRenderDiff({ dir, browser, version, out }) {
   if (out) mkdirSync(out, { recursive: true })
   try {
     for (const card of tpl.dsCards || []) {
-      if (String(card.group || '').toLowerCase() !== 'slides') continue
+      if (!groups.includes(String(card.group || '').toLowerCase())) continue
       const html = String(card.html || '')
       // one slide per specimen: an index of slides or a multi-slide deck is not a specimen of one slide
-      if (/<deck-stage\b/i.test(html) || (html.match(/<section\b/gi) || []).length !== 1) continue
+      if (/<deck-stage\b/i.test(html) || (html.match(/<section\b/gi) || []).length > 1) continue
       const base = await ctx.newPage()
       const cand = await ctx.newPage()
       try {
         await base.setContent(html.replace(/<head[^>]*>/i, (m) => `${m}<style>${tokens}</style>`), { waitUntil: 'load' })
         await base.evaluate(() => document.fonts.ready)
-        const section = await base.evaluate(() => document.querySelector('section')?.outerHTML || '')
+        const section = await base.evaluate(() => {
+          const secs = document.querySelectorAll('section')
+          if (secs.length === 1) return secs[0].outerHTML
+          if (secs.length || !document.body) return ''
+          // authored on <body>: what a model would emit for it is the body's content in a section (scripts and styles are the page's, not the slide's)
+          const c = document.body.cloneNode(true)
+          c.querySelectorAll('script,style,link,deck-stage').forEach((n) => n.remove())
+          return c.innerHTML.trim() ? `<section class="slide">${c.innerHTML}</section>` : ''
+        })
         if (!section) continue
         await cand.setContent(buildSlideDocument(section, template, { version, mode: 'view' }), { waitUntil: 'load' })
         await cand.evaluate(() => document.fonts.ready)
         const [a, b] = await Promise.all([base.screenshot({ type: 'png' }), cand.screenshot({ type: 'png' })])
         const diff = await diffRatio(base, 'data:image/png;base64,' + a.toString('base64'), 'data:image/png;base64,' + b.toString('base64'))
-        items.push({ title: card.title, diff })
+        items.push({ title: card.title, group: card.group, diff })
         if (out) {
           const slug = String(card.title).replace(/[^\w-]+/g, '-')
           writeFileSync(join(out, `${slug}.specimen.png`), a)
@@ -100,6 +110,8 @@ export async function selfRenderDiff({ dir, browser, version, out }) {
   } finally {
     await ctx.close()
   }
+  // a gate that measured nothing proves nothing: a design system with no single-slide specimen fails instead of passing 0/0
+  if (!items.length) throw new Error(`no slide specimen to measure in ${dir} (a Slides/Templates card with one <section>, or authored on <body>)`)
   const within = items.filter((i) => i.diff <= DIFF_LIMIT).length
   return { total: items.length, within, rate: items.length ? within / items.length : 0, dsCssBytes: template.dsCss ? Buffer.byteLength(template.dsCss) : 0, items }
 }
@@ -107,13 +119,15 @@ export async function selfRenderDiff({ dir, browser, version, out }) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { chromium } = await import('@playwright/test')
   const dir = process.argv[2]
-  if (!dir) throw new Error('usage: ds-specimen-diff.mjs <bundle dir> [--v1] [--out dir]')
+  if (!dir) throw new Error('usage: ds-specimen-diff.mjs <bundle dir> [--v1] [--out dir] [--groups slides,templates]')
   const version = process.argv.includes('--v1') ? 1 : 2
+  const gi = process.argv.indexOf('--groups')
+  const groups = gi > 0 ? String(process.argv[gi + 1]).toLowerCase().split(',') : undefined
   const oi = process.argv.indexOf('--out')
   let browser
   try { browser = await chromium.launch() } catch { browser = await chromium.launch({ channel: 'chrome' }) }
   try {
-    const r = await selfRenderDiff({ dir, browser, version, out: oi > 0 ? process.argv[oi + 1] : undefined })
+    const r = await selfRenderDiff({ dir, browser, version, groups, out: oi > 0 ? process.argv[oi + 1] : undefined })
     for (const i of r.items) console.log(`${(i.diff * 100).toFixed(2).padStart(6)}%  ${i.diff <= DIFF_LIMIT ? 'ok ' : 'OVER'}  ${i.title}`)
     console.log(`v${version}: ${r.within}/${r.total} within ${DIFF_LIMIT * 100}% (${(r.rate * 100).toFixed(0)}%), dsCss ${r.dsCssBytes} bytes`)
   } finally {

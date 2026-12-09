@@ -1152,7 +1152,7 @@ const RENDER_ASSET_KINDS_SQL = `
   (SELECT COALESCE(jsonb_agg(e.a ORDER BY e.ord), '[]'::jsonb)
      FROM jsonb_array_elements(t.icon_assets) WITH ORDINALITY AS e(a, ord)
     WHERE (e.a->>'kind') IS NULL OR (e.a->>'kind') IN ('icon', 'image', 'illustration'))`
-// The render cut also ships, per Slides/Templates specimen, ONLY its <style> blocks (tag included, so data-ds-href survives): deriveDsStylesheet turns them
+// Every list row (render cut or not) also carries, per Slides/Templates specimen, ONLY its <style> blocks (tag included, so data-ds-href survives): deriveDsStylesheet turns them
 // into the DS stylesheet the slide document loads (v2). The heavy specimen HTML never leaves the database.
 const DS_STYLE_CARDS_SQL = `
   (SELECT COALESCE(jsonb_agg(jsonb_build_object('group', c->>'group', 'html', sty.h) ORDER BY e.ord), '[]'::jsonb)
@@ -1190,7 +1190,7 @@ const templateListSelect = (renderAssets: boolean): string => `
            ORDER BY ord
            LIMIT 1) AS preview_card_html,
          (COALESCE(length(t.readme), 0) > 0) AS has_readme,
-         ${renderAssets ? DS_STYLE_CARDS_SQL : 'NULL::jsonb'} AS ds_style_cards,
+         ${DS_STYLE_CARDS_SQL} AS ds_style_cards,
          (s.template_id IS NOT NULL) AS selected_by_user
   FROM deck_templates t
   LEFT JOIN user_template_selection s ON s.user_email = $1 AND s.template_id = t.id`

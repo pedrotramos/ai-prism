@@ -10,8 +10,10 @@
 //   - rules of authored <style> blocks too (a DS imported before the marker pasted its base into every slide, and each slide adds the classes of its own
 //     component: a timeline's line and dots, a cover's mark). Two variants of one selector (`.title` 56px here, 44px there): the variant most specimens
 //     agree on wins, a marked sheet beats an authored block;
-//   - page-level rules (html, body, deck-stage) are dropped: the stage is ours;
-//   - a rule aimed at the `section` loses its geometry (width, height, inset, position, transform …): the stage is 1280×720, always;
+//   - page-level rules are not the stage's: `deck-stage` and qualified html/body rules (body.dark, html[lang]) are dropped; a bare `html`/`body` rule is the SLIDE of a
+//     body-authored design system (the specimen is the page), so its surface (padding, colour, font, background, display…) becomes the section's, minus the
+//     page geometry (size, margin, position, overflow, transform). It is emitted before every other rule, so the DS's own `section` rules still win over it;
+//   - a rule aimed at the `section` loses its geometry (width, height, inset, position, transform …) and its animation/transition: the stage is 1280×720, always;
 //   - `!important` on a geometry property is removed everywhere: inside @layer an important declaration would beat the unlayered stage rules;
 //   - only data: URLs; no @import, no remote @font-face; script-ish values (expression, javascript:, behavior, -moz-binding) go;
 //   - the whole result is capped at 256 KB (the least-shared rules go first).
@@ -38,6 +40,10 @@ const MAX_DEPTH = 4
 const GEOMETRY = /^(width|height|min-width|min-height|max-width|max-height|inset(-[a-z-]+)?|top|right|bottom|left|position|transform(-[a-z]+)?|translate|scale|rotate|zoom|margin(-[a-z-]+)?)$/
 // the stage-targeting subset that is stripped outright (margins stay for ordinary section rules)
 const STAGE_GEOMETRY = /^(width|height|min-width|min-height|max-width|max-height|inset(-[a-z-]+)?|top|right|bottom|left|position|transform(-[a-z]+)?|translate|scale|rotate|zoom)$/
+// what a bare html/body rule must not hand to the section: page geometry and scrolling
+const PAGE_ONLY = /^(margin(-[a-z-]+)?|overflow(-[a-z]+)?|float|clear)$/
+// animation and transition on the stage would move it after the first paint (an animated value beats a normal declaration)
+const MOTION = /^(animation|transition)(-[a-z-]+)?$/
 const SCRIPTISH = /expression\s*\(|javascript:|vbscript:|behaviou?r\s*:|-moz-binding|@import/i
 
 // ---- tokenizing helpers ---------------------------------------------------------------------------------------------------------------------------------
@@ -234,6 +240,8 @@ function lastCompound(sel: string): string {
 }
 
 const isPageSelector = (sel: string): boolean => /^(html|body|deck-stage)(?![\w-])/i.test(lastCompound(sel))
+// a bare `html` / `body` (alone, or `html body`): the slide surface of a body-authored design system
+const isBareBody = (sel: string): boolean => /^(html|body)(\s+body)?$/i.test(sel.trim())
 // Only the <section> is the stage. A `.slide` is often an INNER full-bleed container (position:absolute; inset:0) whose geometry is the DS's layout, so it keeps
 // it; when a model's <section class="slide"> is the stage, the unlayered stage rules and the guard (shared/slideDocument.ts) win over the layer anyway.
 function isStageSelector(sel: string): boolean {
@@ -245,8 +253,12 @@ function isStageSelector(sel: string): boolean {
 // ---- units: one serialized rule with its context ----------------------------------------------------------------------------------------------------------
 
 interface Unit {
-  key: string // context + selector text: two variants of one rule share it
-  text: string // the serialized rule, wrapped in its at-rule context
+  key: string // context + selector: every block that declares this selector contributes to ONE rule
+  ctx: string[]
+  selector?: string // a style rule: its declarations are merged per property across blocks
+  decls?: Array<{ prop: string; text: string }> // `prop:value[ !important]`
+  text?: string // anything else kept whole (@keyframes, @property), wrapped in its context
+  first?: boolean // a body rule converted to the section's: emitted before every other rule
 }
 
 const wrap = (ctx: string[], rule: string): string => ctx.reduceRight((inner, c) => `${c}{${inner}}`, rule)
@@ -255,20 +267,26 @@ function styleRuleUnits(prelude: string, body: string, ctx: string[]): Unit[] {
   const sels = splitTop(prelude, ',').map((s) => collapse(s)).filter(Boolean)
   const decls = parseDecls(body).filter((d) => allowedValue(d.value))
   if (!sels.length || !decls.length) return []
+  const bare = sels.filter(isBareBody)
   const kept = sels.filter((s) => !isPageSelector(s))
   const stage = kept.filter(isStageSelector)
   const rest = kept.filter((s) => !isStageSelector(s))
-  const prep = (ds: Decl[], strip: boolean): string => ds.filter((d) => !(strip && STAGE_GEOMETRY.test(d.prop))).map((d) => declText(d, !GEOMETRY.test(d.prop))).filter(Boolean).join(';')
+  const prep = (ds: Decl[], strip: (d: Decl) => boolean): Array<{ prop: string; text: string }> =>
+    ds.filter((d) => !strip(d)).map((d) => ({ prop: d.prop, text: declText(d, !GEOMETRY.test(d.prop)) }))
   const out: Unit[] = []
-  const emit = (selectors: string[], strip: boolean): void => {
+  const emit = (selectors: string[], strip: (d: Decl) => boolean): void => {
     if (!selectors.length) return
-    const text = prep(decls, strip)
-    if (!text) return
+    const list = prep(decls, strip)
+    if (!list.length) return
     const sel = selectors.join(',')
-    out.push({ key: `${ctx.join('|')}||${sel}`, text: wrap(ctx, `${sel}{${text}}`) })
+    out.push({ key: `${ctx.join('|')}||${sel}`, ctx, selector: sel, decls: list })
   }
-  emit(rest, false)
-  emit(stage, true)
+  emit(rest, () => false)
+  emit(stage, (d) => STAGE_GEOMETRY.test(d.prop) || MOTION.test(d.prop))
+  if (bare.length) {
+    const list = prep(decls, (d) => STAGE_GEOMETRY.test(d.prop) || PAGE_ONLY.test(d.prop) || MOTION.test(d.prop))
+    if (list.length) out.push({ key: `${ctx.join('|')}||body>section`, ctx, selector: 'section', decls: list, first: true })
+  }
   return out
 }
 
@@ -285,7 +303,7 @@ function unitsOf(css: string, ctx: string[], depth: number): Unit[] {
         if (depth < MAX_DEPTH) out.push(...unitsOf(it.body, ctx, depth + 1)) // flattened: our own layer wraps everything
       } else if (name === 'keyframes' || name === '-webkit-keyframes' || name === 'property') {
         const text = `${prelude}{${collapse(it.body)}}`
-        if (allowedValue(text)) out.push({ key: `${ctx.join('|')}||${prelude}`, text: wrap(ctx, text) })
+        if (allowedValue(text)) out.push({ key: `${ctx.join('|')}||${prelude}`, ctx, text })
       }
       // @font-face (its sources are relative files: the tokens carry the fonts), @page and the rest are dropped
       continue
@@ -313,55 +331,88 @@ const isSlideCard = (c: DsCardLike): boolean => typeof c?.html === 'string' && S
 
 const fingerprint = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
 
+// One selector is one slot. Inside ONE card the cascade applies as the browser does it (the shared sheet's `body{font}` plus the card's own `body{padding}` are one
+// rule, a later declaration of a property wins). Across cards what a selector means can differ (a cover's `.kicker` has a margin the content slide's has not): each
+// card's EFFECTIVE rule is a variant, and one variant wins as a whole, never a mix of two specimens.
+interface Variant {
+  text: string // the serialized declarations (or the whole at-rule)
+  cards: Set<number>
+  slides: Set<number> // the cards of the Slides group among them: the DS's own slide specimens
+  marked: boolean // part of it comes from the DS's shared stylesheet
+  seq: number // first seen
+}
+// The shared stylesheet beats an authored block; then the Slides specimens; then how many specimens agree. A tie goes to the first seen.
+const variantWeight = (v: Variant): number => (v.marked ? 1e9 : 0) + v.slides.size * 1e4 + v.cards.size
+const better = (a: Variant, b: Variant): boolean => variantWeight(a) > variantWeight(b) || (variantWeight(a) === variantWeight(b) && a.seq < b.seq)
+
+interface Slot {
+  unit: Unit
+  order: number
+  variants: Map<string, Variant>
+}
+
 export function deriveDsStylesheet(cards: DsCardLike[] | null | undefined): DsStylesheet {
   const slideCards = (cards || []).filter(isSlideCard)
-  interface Entry {
-    unit: Unit
-    marked: boolean
-    cards: Set<number>
-    order: number
-  }
-  const entries = new Map<string, Entry>() // by rule text
-  let order = 0
+  const slots = new Map<string, Slot>()
+  let seq = 0
   let blocks = 0
   slideCards.forEach((card, ci) => {
-    const bs = styleBlocks(card.html as string)
-    for (const b of bs) {
+    const isSlides = String(card.group || '').trim().toLowerCase() === 'slides'
+    // this card's effective rule per slot: property -> declaration (cascade order), or the whole at-rule
+    const eff = new Map<string, { unit: Unit; decls: Map<string, string>; raw: string | null; marked: boolean }>()
+    for (const b of styleBlocks(card.html as string)) {
       blocks++
       for (const unit of unitsOf(stripComments(b.css), [], 0)) {
-        const e = entries.get(unit.text)
-        if (e) {
-          e.cards.add(ci)
-          e.marked = e.marked || b.marked
-        } else entries.set(unit.text, { unit, marked: b.marked, cards: new Set([ci]), order: order++ })
+        let e = eff.get(unit.key)
+        if (!e) eff.set(unit.key, (e = { unit, decls: new Map(), raw: null, marked: false }))
+        e.marked = e.marked || b.marked
+        if (unit.decls) for (const d of unit.decls) { e.decls.delete(d.prop); e.decls.set(d.prop, d.text) }
+        else e.raw = unit.text as string
       }
     }
+    for (const [key, e] of eff) {
+      const text = e.raw ?? [...e.decls.values()].join(';')
+      if (!text) continue
+      let slot = slots.get(key)
+      if (!slot) slots.set(key, (slot = { unit: e.unit, order: slots.size, variants: new Map() }))
+      const v = slot.variants.get(text)
+      if (v) {
+        v.cards.add(ci)
+        if (isSlides) v.slides.add(ci)
+        v.marked = v.marked || e.marked
+      } else slot.variants.set(text, { text, cards: new Set([ci]), slides: new Set(isSlides ? [ci] : []), marked: e.marked, seq: seq++ })
+    }
   })
-  let kept = [...entries.values()]
-  // two variants of one selector: the most shared wins (a marked sheet beats an authored block)
-  const weight = (e: Entry): number => (e.marked ? 1e6 : 0) + e.cards.size
-  const best = new Map<string, Entry>()
-  for (const e of kept) {
-    const cur = best.get(e.unit.key)
-    if (!cur || weight(e) > weight(cur)) best.set(e.unit.key, e)
+  interface Entry {
+    text: string
+    weight: number
+    order: number
+    first: boolean
   }
-  kept = kept.filter((e) => best.get(e.unit.key) === e)
-  const size = (es: Entry[]): number => es.reduce((n, e) => n + Buffer.byteLength(e.unit.text), 0)
-  if (size(kept) > DS_CSS_MAX_BYTES) {
+  let entries: Entry[] = []
+  for (const slot of slots.values()) {
+    let win: Variant | undefined
+    for (const v of slot.variants.values()) if (!win || better(v, win)) win = v
+    if (!win) continue
+    const u = slot.unit
+    entries.push({ text: wrap(u.ctx, u.selector ? `${u.selector}{${win.text}}` : win.text), weight: variantWeight(win), order: slot.order, first: !!u.first })
+  }
+  const size = (es: Entry[]): number => es.reduce((n, e) => n + Buffer.byteLength(e.text), 0)
+  if (size(entries) > DS_CSS_MAX_BYTES) {
     // least shared first, the latest-seen first among equals
-    const byWeight = [...kept].sort((a, b) => weight(a) - weight(b) || b.order - a.order)
+    const byWeight = [...entries].sort((a, b) => a.weight - b.weight || b.order - a.order)
     const drop = new Set<Entry>()
-    let total = size(kept)
+    let total = size(entries)
     for (const e of byWeight) {
       if (total <= DS_CSS_MAX_BYTES) break
       drop.add(e)
-      total -= Buffer.byteLength(e.unit.text)
+      total -= Buffer.byteLength(e.text)
     }
-    kept = kept.filter((e) => !drop.has(e))
+    entries = entries.filter((e) => !drop.has(e))
   }
-  kept.sort((a, b) => a.order - b.order)
+  entries.sort((a, b) => Number(b.first) - Number(a.first) || a.order - b.order)
   // a closing style tag must not survive into the page that embeds this (valid CSS escapes inside strings)
-  const css = kept.map((e) => e.unit.text).join('').replace(/<\/(style)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+  const css = entries.map((e) => e.text).join('').replace(/<\/(style)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
   return { css, hash: fingerprint(css), bytes: Buffer.byteLength(css), blocks }
 }
 
@@ -381,4 +432,17 @@ export function attachDsStylesheet<T extends { id?: string | number | null; dsCa
     if (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value as string)
   }
   return { ...t, dsCss: ds.css || null, dsCssHash: ds.css ? ds.hash : null }
+}
+
+/**
+ * A list row (templateSummary) with the stylesheet's hash only: the CSS stays on the selected template and `GET /:id`. The hash lets a client see that two rows
+ * share (or no longer share) the same slide CSS without carrying 20-250 KB per row. `source` holds the slide-style blocks (`dsStyleCards`) or the full cards.
+ */
+export function withDsCssHash<S extends object>(
+  summary: S,
+  source: { id?: string | number | null; dsCards?: DsCardLike[] | null; dsStyleCards?: DsCardLike[] | null },
+): Omit<S, 'dsStyleCards'> & { dsCssHash: string | null } {
+  const { dsStyleCards: _drop, ...rest } = summary as S & { dsStyleCards?: unknown }
+  const { dsCssHash } = attachDsStylesheet({ id: source.id, dsCards: source.dsStyleCards ?? source.dsCards })
+  return { ...rest, dsCssHash }
 }

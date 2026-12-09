@@ -15,7 +15,7 @@ test('v2 puts the DS css in @layer ds, after the tokens and before the unlayered
   const doc = buildSlideDocument(sec, tpl, { version: 2, mode: 'view' })
   const tok = doc.indexOf('data-ds-tokens')
   const layer = doc.indexOf('@layer ds{.card{padding:8px}}')
-  const stage = doc.indexOf('section.slide,section{')
+  const stage = doc.indexOf('section.slide,section{box-sizing:border-box;')
   assert.ok(tok >= 0 && layer > tok && stage > layer, `${tok} ${layer} ${stage}`)
 })
 

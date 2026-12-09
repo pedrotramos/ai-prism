@@ -160,3 +160,19 @@ test('a list row carries dsCssHash only: the stylesheet, the style blocks and th
   assert.equal(out.name, 'DS')
   assert.equal((withDsCssHash({ id: '8' }, { id: '8' }) as Record<string, unknown>).dsCssHash, null) // no slide css: null
 })
+
+test('inside one card the cascade merges the shared sheet and the card\'s own block for one selector; across cards one effective variant wins whole', () => {
+  const page = (own: string) => ({ group: 'Slides', html: `<style data-ds-href="tokens.css">body{font-family:Georgia;color:#112233}.kicker{font-size:18px}</style><style>${own}</style><section>x</section>` })
+  const out = deriveDsStylesheet([page('body{padding:72px 88px;box-sizing:border-box}.kicker{color:teal}'), { group: 'Templates', html: page('body{padding:88px;background:#2B2D6E}.kicker{color:blue;margin-top:120px}').html }])
+  // the Slides specimen's effective rule, shared sheet + own block: no padding/background/margin-top of the Templates specimen leaks in
+  assert.match(out.css, /section\{font-family:Georgia;color:#112233;padding:72px 88px;box-sizing:border-box\}/)
+  assert.match(out.css, /\.kicker\{font-size:18px;color:teal\}/)
+  assert.doesNotMatch(out.css, /margin-top:120px|#2B2D6E|padding:88px/)
+})
+
+test('a conflict between a Slides specimen and a Templates specimen goes to the Slides specimen, whatever the card order', () => {
+  const a = deriveDsStylesheet([card('Templates', 'body{padding:88px}'), card('Slides', 'body{padding:72px 88px}')])
+  const b = deriveDsStylesheet([card('Slides', 'body{padding:72px 88px}'), card('Templates', 'body{padding:88px}')])
+  assert.match(a.css, /padding:72px 88px/)
+  assert.match(b.css, /padding:72px 88px/)
+})
