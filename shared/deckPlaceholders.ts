@@ -121,20 +121,20 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
 // back to the SYMBOLIC id (see stripResolvedDeckAssets) instead of baking the
 // data URI into stored HTML. Preview/export drop the marker (throwaway render).
 // `bgHex`: the slide background to pick the logo variant against when the HTML declares none (the template background).
-export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null }: { keepMarker?: boolean; bgHex?: string | null } = {}): string {
+export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean } = {}): string {
   if (typeof html !== 'string' || !html) return html || ''
   const noAssets = !assetMap || assetMap.size === 0
   // resolve data-ds-asset-id="ID"
   let out = html.replace(/<img\b([^>]*?)\bdata-ds-asset-id=(["'])((?:(?!\2)[^>])*)\2([^>]*?)>/gi, (_m: string, pre: string, _q: string, id: string, post: string) => {
     const marker = keepMarker ? ` data-ds-asset-id="${id.replace(/"/g, '&quot;')}"` : ''
     const url = noAssets ? undefined : assetMap.get(String(id).trim())
-    return buildResolvedImg(pre + post, url, marker)
+    return buildResolvedImg(pre + post, url, marker, resolvedMark)
   })
   // resolve the logo shorthand data-ds-logo (no value)
   out = out.replace(/<img\b([^>]*?)\bdata-ds-logo(?:=(?:"[^"]*"|'[^']*'))?([^>]*?)>/gi, (_m: string, pre: string, post: string) => {
     const marker = keepMarker ? ' data-ds-logo' : ''
     const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html, tokenMap(assetMap)) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
-    return buildResolvedImg(pre + post, url, marker)
+    return buildResolvedImg(pre + post, url, marker, resolvedMark)
   })
   return out
 }
@@ -159,9 +159,11 @@ function pickLogoUrl(assetMap: Map<string, string>, bgHex: string | null): strin
 
 // Rebuild an <img> tag with the resolved src (dropping any model-written src so
 // a placeholder src can't win), or mark it missing when the id didn't resolve.
-function buildResolvedImg(attrs: string, url: string | undefined, marker = ''): string {
+// `resolvedMark` stamps `data-ds-resolved` on an <img> whose src came from the asset map: the
+// checker's proof that the artwork is the DS's own (the builder strips any model-written one).
+function buildResolvedImg(attrs: string, url: string | undefined, marker = '', resolvedMark = false): string {
   const cleaned = attrs.replace(/\bsrc=(?:"[^"]*"|'[^']*')/i, '').replace(/\bdata-ds-missing(?:=(?:"[^"]*"|'[^']*'))?/i, '').trim()
-  if (url) return `<img ${cleaned}${marker} src="${url}">`
+  if (url) return `<img ${cleaned}${marker}${resolvedMark ? ' data-ds-resolved="1"' : ''} src="${url}">`
   return `<img ${cleaned}${marker} data-ds-missing="1" src="">`
 }
 
