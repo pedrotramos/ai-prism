@@ -230,3 +230,15 @@ test('the committed fixtures: 10 prompts (6 pt, 2 en, 2 es), unique ids, every b
   const covered = new Set(prompts.flatMap((p) => p.covers))
   for (const c of ['cover', 'closing', 'kpi-band', 'cards-3', 'comparison-matrix', 'timeline', 'bar-chart', 'architecture-flow', 'dense-text', 'data-table', 'long-headlines']) assert.ok(covered.has(c), `covers ${c}`)
 })
+
+test('the golden subset: one frozen ref deck per prompt, each with slides and a DS hash', () => {
+  const dir = fileURLToPath(new URL('./fixtures/deck-baseline/golden/', import.meta.url))
+  const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8'))
+  for (const p of prompts) {
+    const d = JSON.parse(readFileSync(`${dir}${p.id}-r1.json`, 'utf8'))
+    assert.equal(d.id, p.id)
+    assert.equal(d.kind, 'deck')
+    assert.equal(d.slides.length, p.slides, `${p.id} came back with the slides the brief asked for`)
+    assert.match(d.dsHash, /^[0-9a-f]{16}$/)
+  }
+})
