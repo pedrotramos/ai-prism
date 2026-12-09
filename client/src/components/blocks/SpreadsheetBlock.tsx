@@ -3,6 +3,7 @@ import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import ArtifactCard from './ArtifactCard.tsx'
+import { thumbnailPath } from '../../../../shared/thumbnails.ts'
 import VersionBadge from './VersionBadge.tsx'
 
 // A compact card for a generated `spreadsheet` block — NOT a full preview.
@@ -58,6 +59,7 @@ export default function SpreadsheetBlock({ block, onOpenSpreadsheet }: Spreadshe
   return (
     <ArtifactCard
       kind="spreadsheet"
+      thumbnailUrl={block.spreadsheetId ? thumbnailPath('spreadsheet', String(block.spreadsheetId), {}) : null}
       icon={<Icon.SpreadsheetFile size={22} />}
       title={block.title || t('spreadsheetBlock.defaultTitle')}
       meta={meta}
