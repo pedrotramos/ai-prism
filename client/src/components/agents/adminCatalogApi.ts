@@ -27,7 +27,8 @@ export const catalogApi = {
     call<{ entry: CatalogEntry }>('POST', base, {
       cardUrl: f.cardUrl.trim(),
       authStrategy: f.authStrategy,
-      ...(f.providerId.trim() ? { providerId: f.providerId.trim() } : {}),
+      ...(f.authStrategy === 'oauth2-user' && f.providerId.trim() ? { providerId: f.providerId.trim() } : {}),
+      ...(f.authStrategy === 'app-credential' ? { secretRef: f.secretRef.trim() } : {}),
       ...(f.displayName.trim() ? { displayName: f.displayName.trim() } : {}),
     }),
   verify: (id: number) => call<{ entry: CatalogEntry }>('POST', `${base}/${id}/verify`, {}),

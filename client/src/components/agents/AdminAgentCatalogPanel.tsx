@@ -7,14 +7,14 @@ import { Field, Switch } from '../SettingsControls.tsx'
 import { dangerBtn, ghostBtn, inputCls, primaryBtn, selectCls } from '../projects/ui.tsx'
 import { AgentsApiError } from './agentsApi.ts'
 import { catalogApi } from './adminCatalogApi.ts'
-import { STRATEGIES, canEnable, catalogErrorKey, catalogStatusKey, formProblem, secretEnvName, strategyKey } from './adminCatalogLogic.ts'
+import { STRATEGIES, canEnable, catalogErrorKey, catalogStatusKey, formProblem, secretIssueKey, strategyKey } from './adminCatalogLogic.ts'
 import type { CatalogEntry, CatalogForm } from './adminCatalogLogic.ts'
 
 // Settings → Agents → A2A agents (admins): register external agents that speak A2A, check their card, turn them on for the chat.
-// The card is read without any credential on the server; nothing typed here is a secret (an app-credential agent only NAMES the secret the app
-// holds). An agent that runs as the app carries the "Runs as the app" chip, because the remote side then loses per-user authorization.
+// The card is read without any credential on the server; nothing typed here is a secret (an app-credential agent only NAMES a Unity Catalog secret,
+// catalog.schema.secret, that the app's service principal reads when it needs it). An agent that runs as the app carries the "Runs as the app" chip, because the remote side then loses per-user authorization.
 
-const EMPTY: CatalogForm = { cardUrl: '', authStrategy: 'databricks-obo', providerId: '', displayName: '' }
+const EMPTY: CatalogForm = { cardUrl: '', authStrategy: 'databricks-obo', providerId: '', secretRef: '', displayName: '' }
 const codeOf = (e: unknown) => (e instanceof AgentsApiError ? e.code : 'internal_error')
 
 export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean }) {
@@ -63,7 +63,8 @@ export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean
       setBusy(false)
     }
   }
-  const needsProvider = form.authStrategy !== 'databricks-obo'
+  const needsProvider = form.authStrategy === 'oauth2-user'
+  const needsSecret = form.authStrategy === 'app-credential'
 
   return (
     <section aria-labelledby={titleId} className="space-y-3">
@@ -95,12 +96,13 @@ export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean
           </Field>
         </div>
         {needsProvider && (
-          <Field
-            label={t('agents.catalog.field.provider')}
-            hint={form.authStrategy === 'app-credential' && form.providerId.trim() ? t('agents.catalog.field.provider.hint', { env: secretEnvName(form.providerId.trim()) }) : undefined}
-            error={formError && ['provider_required', 'invalid_provider'].includes(formError) ? t(catalogErrorKey(formError)) : undefined}
-          >
+          <Field label={t('agents.catalog.field.provider')} error={formError && ['provider_required', 'invalid_provider'].includes(formError) ? t(catalogErrorKey(formError)) : undefined}>
             {(p) => <input {...p} type="text" maxLength={64} autoComplete="off" spellCheck={false} className={inputCls} value={form.providerId} onChange={(e) => setForm({ ...form, providerId: e.target.value })} />}
+          </Field>
+        )}
+        {needsSecret && (
+          <Field label={t('agents.catalog.field.secretRef')} hint={t('agents.catalog.field.secretRef.hint')} error={formError && ['secret_ref_required', 'invalid_secret_ref'].includes(formError) ? t(catalogErrorKey(formError)) : undefined}>
+            {(p) => <input {...p} type="text" maxLength={768} autoComplete="off" spellCheck={false} placeholder="catalog.schema.secret" className={inputCls} value={form.secretRef} onChange={(e) => setForm({ ...form, secretRef: e.target.value })} />}
           </Field>
         )}
         {form.authStrategy === 'app-credential' && (
@@ -109,7 +111,7 @@ export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean
             {t('agents.catalog.runsAsApp.hint')}
           </p>
         )}
-        {formError && !['invalid_card_url', 'invalid_strategy', 'provider_required', 'invalid_provider', 'blocked_url'].includes(formError) && (
+        {formError && !['invalid_card_url', 'invalid_strategy', 'provider_required', 'invalid_provider', 'secret_ref_required', 'invalid_secret_ref', 'blocked_url'].includes(formError) && (
           <p role="alert" className="flex items-start gap-1 text-caption text-[var(--danger)]">
             <Icon.AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {t(catalogErrorKey(formError))}
           </p>
@@ -172,6 +174,17 @@ function EntryCard({ entry, onChanged, onRemoved }: { entry: CatalogEntry; onCha
     }
   }
   const ready = canEnable(entry)
+  const issue = secretIssueKey(entry)
+  const [copied, setCopied] = useState(false)
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      /* the statement stays selectable on screen */
+    }
+  }
   const app = entry.runsAs === 'app'
   return (
     <article aria-labelledby={titleId} className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
@@ -197,10 +210,21 @@ function EntryCard({ entry, onChanged, onRemoved }: { entry: CatalogEntry; onCha
         {entry.streaming ? ` · ${t('agents.catalog.streaming')}` : ''}
         {entry.skills.length ? ` · ${t('agents.catalog.skills', { n: entry.skills.length })}` : ''}
       </p>
-      {entry.authStrategy === 'app-credential' && entry.secretConfigured === false && entry.providerId && (
-        <p className="flex items-start gap-1 text-caption text-[var(--danger)]">
-          <Icon.AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {t('agents.catalog.secretMissing', { env: secretEnvName(entry.providerId) })}
-        </p>
+      {entry.secretRef && <p className="text-caption text-[var(--muted)] break-all">{t('agents.catalog.secretRef', { ref: entry.secretRef })}</p>}
+      {issue && (
+        <div className="space-y-1.5 rounded-control border border-[var(--border)] bg-[var(--surface-2)] p-3">
+          <p className="flex items-start gap-1 text-caption text-[var(--danger)]">
+            <Icon.AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {t(issue)}
+          </p>
+          {entry.grant && entry.configStatus !== 'needs_secret' && (
+            <>
+              <pre aria-label={t('agents.catalog.grant.label')} className="overflow-x-auto whitespace-pre-wrap break-all rounded-control bg-[var(--surface-3)] p-2 text-caption text-[var(--text)] select-all">{entry.grant}</pre>
+              <button type="button" className={ghostBtn} onClick={() => void copy(entry.grant!)}>
+                {copied ? <Icon.Check size={14} aria-hidden /> : <Icon.Copy size={14} aria-hidden />} {copied ? t('agents.catalog.grant.copied') : t('agents.catalog.grant.copy')}
+              </button>
+            </>
+          )}
+        </div>
       )}
       {error && (
         <p role="alert" className="flex items-start gap-1 text-caption text-[var(--danger)]">

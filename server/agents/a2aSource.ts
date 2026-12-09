@@ -9,7 +9,9 @@ import type { AgentCard, AgentKey, AgentState, AgentToolResult } from '../../sha
 import { a2aConfig, isDatabricksUrl } from '../a2aGuard.ts'
 import { callAgent } from '../a2aClient.ts'
 import type { CallState } from '../a2aClient.ts'
-import { appSecretConfigured, credentialFor } from '../a2aAuth.ts'
+import { credentialFor } from '../a2aAuth.ts'
+import type { Credential } from '../a2aAuth.ts'
+import type { SecretReader } from '../a2aSecrets.ts'
 import { realTx } from '../db/studioAgentsApi.ts'
 import type { Tx, Who } from '../db/studioAgentsApi.ts'
 import { getAgentContext, listCatalog, saveAgentContext, setAgentState } from '../db/agentCatalog.ts'
@@ -29,7 +31,8 @@ export interface A2aSourceDeps {
   store?: A2aStore
   /** read per call so a test (or a changed environment) is honoured */
   cfg?: ReturnType<typeof a2aConfig>
-  env?: Record<string, string | undefined>
+  /** reads the UC secret of an app-credential agent (the process reader by default) */
+  secrets?: SecretReader
   pollMs?: number
 }
 
@@ -43,7 +46,7 @@ export function createA2aStore(tx: Tx = realTx): A2aStore {
 }
 
 // the guard's codes are ours and fixed; anything else goes through the shared allowlist (a class or Node error code, else OTHER)
-const GUARD_CODES: ReadonlySet<string> = new Set(['no_token', 'blocked_url', 'invalid_card', 'unsupported_auth', 'auth_required', 'no_access', 'unavailable', 'timeout', 'canceled', 'not_found'])
+const GUARD_CODES: ReadonlySet<string> = new Set(['no_token', 'blocked_url', 'invalid_card', 'unsupported_auth', 'auth_required', 'no_access', 'unavailable', 'timeout', 'canceled', 'not_found', 'invalid_secret_ref', 'needs_secret', 'secret_forbidden', 'secret_not_found', 'secret_unavailable'])
 export function a2aCode(e: unknown): string {
   const c = (e as { code?: unknown } | null)?.code
   return typeof c === 'string' && GUARD_CODES.has(c) ? c : errCode(e)
@@ -107,7 +110,6 @@ function stateOfFailure(code: string): AgentState {
 export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
   const store = deps.store ?? createA2aStore()
   const cfgOf = () => deps.cfg ?? a2aConfig()
-  const envOf = () => deps.env ?? process.env
   const who = (c: UserCtx): Who => ({ email: c.email, token: c.token })
   const enabled = async (c: UserCtx) => (await store.entries(who(c))).filter((e) => e.source === 'a2a' && e.enabled && e.cardUrl)
 
@@ -167,14 +169,13 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
       }
 
       const cfg = cfgOf()
-      let credential
+      const ref = { ...entry, secretRef: (entry.cardPublic as { secretRef?: unknown }).secretRef as string | undefined }
+      let credential: Credential
       try {
-        credential = credentialFor(entry, { userToken: c.token, cfg, env: envOf() })
+        credential = await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets })
       } catch (e) {
-        return fail(a2aCode(e))
+        return fail(a2aCode(e)) // a UC read that failed (no grant, no secret, unreadable) is not a call: nothing is sent
       }
-      // an app-credential agent whose secret the app does not hold is not called, and the invoker's token is never its fallback
-      if (entry.authStrategy === 'app-credential' && !appSecretConfigured(entry, envOf())) return fail('no_secret')
 
       let prev: { contextId: string; taskId: string | null } | null = null
       let contextLost = false
@@ -188,11 +189,10 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
       }
       const remaining = Math.max(1, Math.floor(opts.deadline - Date.now()))
       const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(remaining)])
-      let result
-      try {
-        result = await callAgent({
-          cardUrl: entry.cardUrl,
-          credential,
+      const call = (cred: Credential) =>
+        callAgent({
+          cardUrl: entry.cardUrl!,
+          credential: cred,
           text: input.message,
           contextId: prev?.contextId,
           taskId: prev?.taskId ?? undefined,
@@ -202,6 +202,17 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
           expectAuthKinds: Array.isArray((entry.cardPublic as { authKinds?: unknown }).authKinds) ? ((entry.cardPublic as { authKinds: string[] }).authKinds) : undefined,
           onProgress: (p) => opts.onProgress({ step: p.step, status: 'start' }),
         })
+      let result
+      try {
+        try {
+          result = await call(credential)
+        } catch (e) {
+          // the remote refused an app credential: it may have been rotated. Forget the cached value, read once more, retry ONCE (never for a user's token)
+          const code = a2aCode(e)
+          if (credential.runsAs !== 'app' || (code !== 'auth_required' && code !== 'no_access') || signal.aborted) throw e
+          ;(deps.secrets ?? (await import('../a2aSecrets.ts')).sharedSecretReader()).invalidate(ref.secretRef as string)
+          result = await call(await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets }))
+        }
       } catch (e) {
         return fail(a2aCode(e))
       }

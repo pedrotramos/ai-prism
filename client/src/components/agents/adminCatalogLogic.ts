@@ -15,8 +15,9 @@ export interface CatalogEntry {
   streaming: boolean
   skills: { id: string; name: string; description: string }[]
   runsAs: 'invoker' | 'app'
-  /** app-credential only: whether the app holds the secret (a presence flag; the value never reaches the browser) */
-  secretConfigured: boolean | null
+  /** app-credential only: the Unity Catalog secret reference, and the SQL that lets the app's service principal read it (never a value) */
+  secretRef: string | null
+  grant: string | null
   createdAt: number
   updatedAt: number
 }
@@ -24,25 +25,26 @@ export interface CatalogForm {
   cardUrl: string
   authStrategy: CatalogStrategy
   providerId: string
+  secretRef: string
   displayName: string
 }
 
 export const PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const PART = '[A-Za-z0-9_][A-Za-z0-9_-]{0,254}'
+/** catalog.schema.secret, as the server checks it */
+export const SECRET_REF_RE = new RegExp(`^${PART}\\.${PART}\\.${PART}$`)
 export const STRATEGIES: readonly CatalogStrategy[] = ['databricks-obo', 'app-credential', 'oauth2-user']
 
 const ERROR_CODES = new Set([
-  'invalid_card_url', 'invalid_strategy', 'invalid_provider', 'provider_required', 'invalid_name', 'invalid_id', 'invalid_enabled',
+  'invalid_card_url', 'invalid_strategy', 'secret_ref_required', 'invalid_secret_ref', 'invalid_provider', 'provider_required', 'invalid_name', 'invalid_id', 'invalid_enabled',
   'blocked_url', 'invalid_card', 'unsupported_auth', 'auth_required', 'no_access', 'unavailable', 'not_ready', 'not_found', 'forbidden', 'network',
 ])
 /** The catalog key of an error code: only a code this card knows is shown, anything else is the generic message. */
 export const catalogErrorKey = (code: string): string => `agents.catalog.error.${ERROR_CODES.has(code) ? code : 'internal_error'}`
 
-const STATUSES = new Set(['ok', 'needs_secret', 'invalid_card', 'card_not_public', 'unreachable', 'pending'])
+const STATUSES = new Set(['ok', 'needs_secret', 'secret_forbidden', 'secret_not_found', 'invalid_card', 'card_not_public', 'unreachable', 'pending'])
 export const catalogStatusKey = (status: string): string => `agents.catalog.status.${STATUSES.has(status) ? status : 'pending'}`
 export const strategyKey = (s: CatalogStrategy): string => `agents.catalog.strategy.${s === 'databricks-obo' ? 'obo' : s === 'app-credential' ? 'app' : 'oauth'}`
-
-/** The environment variable that must hold an app-credential secret (the server's rule: A2A_APP_CRED_<PROVIDER>). */
-export const secretEnvName = (providerId: string): string => `A2A_APP_CRED_${providerId.toUpperCase().replace(/-/g, '_')}`
 
 /** The first problem of a form, as the code the server would answer, or null: the browser never sends what the server refuses. */
 export function formProblem(f: CatalogForm): string | null {
@@ -50,10 +52,17 @@ export function formProblem(f: CatalogForm): string | null {
   if (!url || url.length > 2048) return 'invalid_card_url'
   if (!STRATEGIES.includes(f.authStrategy)) return 'invalid_strategy'
   const provider = f.providerId.trim()
-  if (f.authStrategy !== 'databricks-obo' && !provider) return 'provider_required'
-  if (provider && !PROVIDER_RE.test(provider)) return 'invalid_provider'
+  if (f.authStrategy === 'app-credential') {
+    if (!f.secretRef.trim()) return 'secret_ref_required'
+    if (!SECRET_REF_RE.test(f.secretRef.trim())) return 'invalid_secret_ref'
+  }
+  if (f.authStrategy === 'oauth2-user' && !provider) return 'provider_required'
+  if (f.authStrategy === 'oauth2-user' && !PROVIDER_RE.test(provider)) return 'invalid_provider'
   return null
 }
 
-/** What a card can do for its row: an entry is turned on only when ready, and turning off is always possible. */
-export const canEnable = (e: CatalogEntry): boolean => e.configStatus === 'ok' && (e.authStrategy !== 'app-credential' || e.secretConfigured === true)
+/** An entry is turned on only when its card and (for app-credential) its secret were checked ok; turning off is always possible. */
+export const canEnable = (e: CatalogEntry): boolean => e.configStatus === 'ok'
+
+/** The catalog key of what is wrong with an app-credential secret, or null when nothing is. */
+export const secretIssueKey = (e: CatalogEntry): string | null => (e.authStrategy === 'app-credential' && ['needs_secret', 'secret_forbidden', 'secret_not_found'].includes(e.configStatus) ? `agents.catalog.secretIssue.${e.configStatus}` : null)

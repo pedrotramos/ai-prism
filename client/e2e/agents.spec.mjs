@@ -120,8 +120,6 @@ async function install(page, server) {
     if (action === 'revoke') Object.assign(a, { status: 'revoked', enabled: false })
     return json(r, a)
   })
-  // the A2A catalog card of the same admin tab (agents-t10): nothing registered here
-  await page.route('**/api/admin/agent-catalog', (r) => json(r, { entries: [] }))
   // opening Settings loads the skills list; answered here so the shared fixture server records no miss
   await page.route('**/api/skills', (r) => json(r, { skills: [] }))
   await page.route('**/api/mcp/connections**', (r) => json(r, { connections: [] }))

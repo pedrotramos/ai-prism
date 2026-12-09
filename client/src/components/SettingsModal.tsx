@@ -304,15 +304,14 @@ function SettingsDialog({
                 <div id="settings-mcp-catalog" className="border-t border-[var(--border)] pt-6 scroll-mt-4">
                   <McpCatalogAdminTab open={open} />
                 </div>
+                {/* A2A agents (agents-t10): independent of the scheduled-agents flag, so it lives with the other tool catalogs */}
+                <div id="settings-a2a-agents" className="border-t border-[var(--border)] pt-6 scroll-mt-4">
+                  <AdminAgentCatalogPanel open={open} />
+                </div>
               </div>
             )}
             {tab === 'admins' && isAdmin && <AdminSettings open={open} />}
-            {tab === 'agents' && isAdmin && agentsEnabled && (
-              <div className="space-y-8">
-                <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />
-                <AdminAgentCatalogPanel open={open} />
-              </div>
-            )}
+            {tab === 'agents' && isAdmin && agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
           </div>
         </div>
 
