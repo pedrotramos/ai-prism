@@ -189,6 +189,9 @@ test('an unreadable settings read is OFF for list, resolve and invoke (fail clos
     assert.equal(s.seen.length, 0)
     assert.ok(lines.some((l) => l.includes('ECONNREFUSED')), 'the code is logged')
     assert.ok(lines.every((l) => !l.includes('CANARY-R3')), 'the message never is')
+    assert.equal(lines.filter((l) => l.includes('code=ECONNREFUSED')).length, 3, 'each failed settings read emits one code-only warning')
+    const disabled = await setup({ settings: { catalog: false } })
+    assert.deepEqual(out, await disabled.source.invoke(ctxOf(OWNER, 'en'), disabled.key, { message: 'x' }, callOpts()))
   } finally {
     ;(await import('../log.ts')).setLogWriter(prev)
   }

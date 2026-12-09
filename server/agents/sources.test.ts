@@ -2,7 +2,8 @@
 //   node --test server/agents/sources.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentSourceAllowed, agentToolResultText, createAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
+import { agentSourceAllowed, agentToolResultText, createAgentRegistry, errCode, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
+import { setLogWriter } from '../log.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
 import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
 
@@ -24,6 +25,22 @@ function registryWithUnreadableCatalogSwitch(seen: AgentKey[] = []) {
     invoke: async (_ctx, key) => { seen.push(key); return { text: 'ran', meta: { source: 'studio', key }, untrusted: true } },
   })])
 }
+
+test('untrusted error code text is not emitted in the catalog switch log', async () => {
+  const marker = 'QAR3-CANARY'
+  const lines: string[] = []
+  const previousWriter = setLogWriter((line) => lines.push(line))
+  try {
+    assert.equal(errCode(Object.assign(new Error('safe'), { name: marker })), 'Error')
+    const unreadable = adapter('studio', [], {
+      catalogEnabled: async () => { throw Object.assign(new Error('safe'), { name: marker, code: marker }) },
+    })
+    assert.equal(await createAgentRegistry([unreadable]).catalogEnabled(ctx), false)
+    assert.ok(lines.every((line) => !line.includes(marker)), 'attacker-controlled name/code text must not reach logs')
+  } finally {
+    setLogWriter(previousWriter)
+  }
+})
 
 test('isAgentKey accepts the four key shapes and nothing else; sourceOfKey names the source', () => {
   for (const k of ['studio:12', 'a2a:3', 'unity:serving:my-endpoint', 'unity:service:main.default.svc']) assert.equal(isAgentKey(k), true, k)

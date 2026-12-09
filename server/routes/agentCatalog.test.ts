@@ -12,8 +12,9 @@ import { createAgentRegistry } from '../agents/sources.ts'
 import { createStudioSource } from '../agents/studioSource.ts'
 import { fakeStore, GOOD_GRAPH, OWNER, STRANGER, USER } from './studioAgentsFake.ts'
 
-async function start(over: { policy?: Record<string, boolean>; settings?: Parameters<typeof fakeStore>[0] } = {}) {
+async function start(over: { policy?: Record<string, boolean>; settings?: Parameters<typeof fakeStore>[0]; unreadableSettings?: boolean } = {}) {
   const store = fakeStore(over.settings)
+  if (over.unreadableSettings) store.settings = async () => { throw Object.assign(new Error('safe'), { code: 'ECONNREFUSED' }) }
   const who = { email: OWNER, token: 't' }
   const mk = async (name: string, description: string, share?: string) => {
     const a = (await store.create(who, { name, description })) as { id: number }
@@ -89,6 +90,17 @@ test('the org policy: agents:false answers an empty catalog without asking a sou
 
 test('agents_catalog_enabled=false disables the agent catalog route', async () => {
   const h = await start({ settings: { catalog: false } })
+  try {
+    const response = await h.get(OWNER, '/api/agent-catalog')
+    assert.equal(response.status, 404)
+    assert.deepEqual(response.json, { error: 'agents_disabled', code: 'agents_disabled' })
+  } finally {
+    await h.close()
+  }
+})
+
+test('unreadable catalog setting returns the same disabled 404', async () => {
+  const h = await start({ unreadableSettings: true })
   try {
     const response = await h.get(OWNER, '/api/agent-catalog')
     assert.equal(response.status, 404)
