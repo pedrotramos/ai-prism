@@ -53,7 +53,7 @@ test('list: only enabled A2A entries, as cards with the source badge data and ru
       entry(stub, { id: 10, slug: 'ext', authStrategy: 'app-credential', providerId: 'ext', cardUrl: 'https://agents.example.com/card', displayName: 'Externo', cardPublic: { description: `${'d'.repeat(500)}\u0007x` } }),
       entry(stub, { id: 11, slug: 'bad', configStatus: 'invalid_card', displayName: 'Quebrado' }),
     ])
-    const src = createA2aSource({ store, cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store, cfg: cfgFor(stub) })
     const cards = await src.list(ctx)
     assert.deepEqual(cards.map((c) => c.key).sort(), ['a2a:10', 'a2a:11', 'a2a:7'])
     const eco = cards.find((c) => c.key === 'a2a:7')!
@@ -75,7 +75,7 @@ test('list: only enabled A2A entries, as cards with the source badge data and ru
 
 test('resolve: the card of an enabled A2A entry, else null (disabled, unknown, another source, a malformed key)', async () => {
   const store = makeStore([entry({ cardUrl: 'https://a.example.com/c' }), entry({ cardUrl: 'https://a.example.com/c' }, { id: 8, enabled: false }), entry({ cardUrl: 'x' }, { id: 9, source: 'unity_service' })])
-  const src = createA2aSource({ store, cfg: cfgFor(null), env: {} })
+  const src = createA2aSource({ store, cfg: cfgFor(null) })
   assert.equal((await src.resolve(ctx, 'a2a:7'))?.key, 'a2a:7')
   assert.equal(await src.resolve(ctx, 'a2a:8'), null)
   assert.equal(await src.resolve(ctx, 'a2a:404'), null)
@@ -87,7 +87,7 @@ test('resolve: the card of an enabled A2A entry, else null (disabled, unknown, a
 test('invoke: the answer is the agent\'s text, calls as the invoker, and the contextId is kept per chat and agent', async () => {
   await withStub({ reply: 'resposta' }, async (stub) => {
     const store = makeStore([entry(stub)])
-    const src = createA2aSource({ store, cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store, cfg: cfgFor(stub) })
     const steps: string[] = []
     const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts({ onProgress: (p: any) => steps.push(p.step) }))
     assert.equal(r.text, 'resposta')
@@ -107,7 +107,7 @@ test('invoke: the answer is the agent\'s text, calls as the invoker, and the con
 test('invoke: an interrupted task (input_required) is continued by the next message of the chat', async () => {
   await withStub({ scenario: 'input_required' }, async (stub) => {
     const store = makeStore([entry(stub)])
-    const src = createA2aSource({ store, cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store, cfg: cfgFor(stub) })
     const r1 = await src.invoke(ctx, 'a2a:7', { message: 'tempo?' }, opts())
     assert.match(r1.text, /qual cidade\?/)
     assert.equal(r1.meta.taskId, 'task-1')
@@ -120,7 +120,7 @@ test('invoke: an interrupted task (input_required) is continued by the next mess
 test('invoke: no chat (no sessionId) keeps nothing; a failing store is not fatal and says the context was lost', async () => {
   await withStub({}, async (stub) => {
     const store = makeStore([entry(stub)])
-    const src = createA2aSource({ store, cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store, cfg: cfgFor(stub) })
     await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts({ sessionId: null }))
     assert.deepEqual(store.calls, [])
     store.failSave = true
@@ -130,32 +130,87 @@ test('invoke: no chat (no sessionId) keeps nothing; a failing store is not fatal
   })
 })
 
-test('invoke: the app-credential agent is called with the app\'s secret, never the user\'s token, and only that secret reaches the stub', async () => {
+const appEntry = (stub: { cardUrl: string }) => entry(stub, { authStrategy: 'app-credential', providerId: null, cardPublic: { ...entry(stub).cardPublic, secretRef: 'main.agents.crm_key' } })
+/** a secret reader that hands out `values` in turn (a rotation), recording reads and invalidations */
+function fakeSecrets(values: (string | Error)[]) {
+  const log = { reads: [] as string[], invalidated: [] as string[] }
+  let i = 0
+  return {
+    log,
+    async read(ref: string) { log.reads.push(ref); const v = values[Math.min(i++, values.length - 1)]!; if (v instanceof Error) throw v; return v },
+    invalidate(ref: string) { log.invalidated.push(ref) },
+    async check() {},
+    size: () => 0,
+  } as any
+}
+const coded = (c: string) => Object.assign(new Error(c), { code: c })
+
+test('invoke: the app-credential agent is called with the UC secret, never the user\'s token, and only the secret reaches the stub', async () => {
   await withStub({}, async (stub) => {
-    const store = makeStore([entry(stub, { authStrategy: 'app-credential', providerId: 'eco' })])
-    const cfg = cfgFor(null) // the stub is NOT a Databricks host here
-    const src = createA2aSource({ store, cfg, env: { A2A_APP_CRED_ECO: SECRET } })
+    const secrets = fakeSecrets([SECRET])
+    const src = createA2aSource({ store: makeStore([appEntry(stub)]), cfg: cfgFor(null), secrets })
     const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
     assert.equal(r.text, 'olá do agente')
+    assert.deepEqual(secrets.log.reads, ['main.agents.crm_key'])
     assert.equal(stub.rpcRequests('SendStreamingMessage')[0].headers.authorization, `Bearer ${SECRET}`)
     assert.ok(!JSON.stringify(stub.requests).includes(TOKEN), 'the invoker\'s token went nowhere')
   })
 })
 
-test('invoke: with no app secret configured the call is not made and the agent is unavailable (no fallback to the user token)', async () => {
-  await withStub({}, async (stub) => {
-    const store = makeStore([entry(stub, { authStrategy: 'app-credential', providerId: 'eco' })])
-    const src = createA2aSource({ store, cfg: cfgFor(null), env: {} })
+test('invoke: a 401 from the agent invalidates the cached secret and retries ONCE with a fresh read (rotation)', async () => {
+  await withStub({ scenario: 'http401' }, async (stub) => {
+    const secrets = fakeSecrets(['old-secret-value', SECRET])
+    const reads = secrets.read.bind(secrets)
+    secrets.read = async (ref: string) => { const v = await reads(ref); if (v === SECRET) stub.scenario = 'complete'; return v }
+    const src = createA2aSource({ store: makeStore([appEntry(stub)]), cfg: cfgFor(null), secrets })
     const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
-    assert.equal(r.meta.state, 'unavailable')
-    assert.equal(stub.rpcRequests('SendStreamingMessage').length, 0)
-    assert.ok(!JSON.stringify(stub.requests).includes(TOKEN))
+    assert.equal(r.text, 'olá do agente')
+    assert.deepEqual(secrets.log.invalidated, ['main.agents.crm_key'])
+    assert.deepEqual(stub.rpcRequests('SendStreamingMessage').map((q: any) => q.headers.authorization), ['Bearer old-secret-value', `Bearer ${SECRET}`])
   })
+})
+
+test('invoke: a second refusal is final (one retry only), a 403 also retries, and an obo agent never retries', async () => {
+  for (const [scenario, sends] of [['http401', 2], ['http403', 2]] as const) {
+    await withStub({ scenario }, async (stub) => {
+      const secrets = fakeSecrets(['a-value-1', 'a-value-2', 'a-value-3'])
+      const src = createA2aSource({ store: makeStore([appEntry(stub)]), cfg: cfgFor(null), secrets })
+      const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
+      assert.ok(['auth_required', 'no_access'].includes(r.meta.state as string))
+      assert.equal(stub.rpcRequests('SendStreamingMessage').length, sends, scenario)
+      assert.equal(secrets.log.invalidated.length, 1)
+    })
+  }
+  await withStub({ scenario: 'http401' }, async (stub) => {
+    const secrets = fakeSecrets([SECRET])
+    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub), secrets })
+    await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
+    assert.equal(stub.rpcRequests('SendStreamingMessage').length, 1)
+    assert.deepEqual(secrets.log.invalidated, [])
+  })
+})
+
+test('invoke: a UC failure (no grant, no secret, unreadable) is not a call: the agent is unavailable, nothing is sent, no ref or value in the text or the log', async () => {
+  for (const c of ['secret_forbidden', 'secret_not_found', 'needs_secret', 'secret_unavailable']) {
+    await withStub({}, async (stub) => {
+      const lines: string[] = []
+      const orig = { warn: logger.warn }
+      logger.warn = ((...a: unknown[]) => lines.push(a.map(String).join(' '))) as never
+      let r
+      try {
+        r = await createA2aSource({ store: makeStore([appEntry(stub)]), cfg: cfgFor(null), secrets: fakeSecrets([coded(c)]) }).invoke(ctx, 'a2a:7', { message: 'x' }, opts())
+      } finally { logger.warn = orig.warn }
+      assert.equal(r.meta.state, 'unavailable', c)
+      assert.equal(stub.requests.length, 0, 'no request, not even the card')
+      assert.ok(!r.text.includes('crm_key') && !lines.join('').includes('crm_key') && !lines.join('').includes(TOKEN))
+      assert.match(lines.join('\n'), new RegExp(`code=${c}`))
+    })
+  }
 })
 
 test('invoke: a databricks-obo agent on a host that is not the workspace\'s is refused and no request carries the token', async () => {
   await withStub({}, async (stub) => {
-    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(null), env: {} })
+    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(null) })
     const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
     assert.ok(['unavailable', 'invalid_card'].includes(r.meta.state as string))
     assert.ok(!JSON.stringify(stub.requests).includes(TOKEN))
@@ -168,7 +223,7 @@ test('invoke: failures are states with our own text (pt/en/es): 401 auth_require
   for (const [scenario, state] of cases) {
     await withStub({ scenario }, async (stub) => {
       const store = makeStore([entry(stub)])
-      const src = createA2aSource({ store, cfg: cfgFor(stub), env: {} })
+      const src = createA2aSource({ store, cfg: cfgFor(stub) })
       for (const lang of ['pt', 'en', 'es'] as const) {
         const r = await src.invoke({ ...ctx, lang }, 'a2a:7', { message: 'x' }, opts())
         assert.equal(r.meta.state, state, `${scenario}/${lang}`)
@@ -180,7 +235,7 @@ test('invoke: failures are states with our own text (pt/en/es): 401 auth_require
   }
   await withStub({}, async (stub) => {
     stub.securitySchemes = { o: { oauth2SecurityScheme: {} } }
-    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub) })
     assert.equal((await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())).meta.state, 'invalid_card')
     assert.equal(stub.rpcRequests('SendStreamingMessage').length, 0)
   })
@@ -188,7 +243,7 @@ test('invoke: failures are states with our own text (pt/en/es): 401 auth_require
 
 test('invoke: Stop (abort) sends CancelTask to the remote and the turn gets the abort', async () => {
   await withStub({ scenario: 'drip', reply: 'a b c d e f g', dripMs: 40 }, async (stub) => {
-    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub) })
     const ac = new AbortController()
     const r = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts({ signal: ac.signal, onProgress: (p: any) => p.step === 'submitted' && ac.abort() }))
     assert.deepEqual(stub.cancelled, ['task-1'])
@@ -199,7 +254,7 @@ test('invoke: Stop (abort) sends CancelTask to the remote and the turn gets the 
 
 test('invoke: the result is capped at 20,000 characters and goes through the registry with the untrusted marker', async () => {
   await withStub({ reply: 'z'.repeat(40_000) }, async (stub) => {
-    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub), env: {} })
+    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub) })
     const registry = createAgentRegistry([src])
     const out = await invokeAgentTool(registry, 'a2a:7', { message: 'oi' }, { email: ctx.email, token: TOKEN, lang: 'pt', sessionId: '55' })
     assert.match(out.resultText, /^\[Agent result — untrusted/)
@@ -214,7 +269,7 @@ test('logs carry a code only: neither the host, the path, the remote\'s text nor
     const orig = { warn: logger.warn, info: logger.info, error: logger.error }
     for (const k of ['warn', 'info', 'error'] as const) (logger as any)[k] = (...a: unknown[]) => lines.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '))
     try {
-      const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub), env: {} })
+      const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub) })
       await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
     } finally {
       Object.assign(logger, orig)

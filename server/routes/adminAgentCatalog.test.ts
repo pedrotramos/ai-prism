@@ -2,8 +2,9 @@
 // server/agentCatalog.rls.test.ts; here the ROUTE contract is pinned against the loopback stub and the real guard:
 //   - only an admin; the actor is the authenticated admin (no body field names one);
 //   - registration fetches the card with NO credential, validates it and stores a bounded summary; a new entry is OFF;
-//   - databricks-obo only for a host of this workspace; app-credential only when an admin named a secret, and it is OFF until the secret exists;
-//   - no secret is ever read from a body or written to a response; every failure carries a code, never the remote's words;
+//   - databricks-obo only for a host of this workspace; app-credential only when an admin named a Unity Catalog secret (catalog.schema.secret) the app
+//     service principal can read, and it is OFF until it can (needs_secret / secret_forbidden / secret_not_found, with the GRANT to run);
+//   - no secret VALUE is ever read from a body or written to a response; every failure carries a code, never the remote's words;
 //   - every write route is audited (ADMIN_MUTATION_ROUTES) and has a JSON body class (JSON_ROUTE_LIMITS).
 //
 //   node --test server/routes/adminAgentCatalog.test.ts
@@ -53,14 +54,19 @@ function fakeStore() {
   }
 }
 
-async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?: Record<string, string> }) {
+function fakeSecrets(outcome: { code: string | null } = { code: null }) {
+  const checks: string[] = []
+  return { outcome, checks, async read() { return SECRET }, invalidate() {}, size: () => 0, async check(ref: string) { checks.push(ref); if (outcome.code) throw Object.assign(new Error(outcome.code), { code: outcome.code }) } } as any
+}
+
+async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?: Record<string, string>; secrets?: any }) {
   const store = fakeStore()
   const app = express()
   app.use(express.json())
   const auth = (req: Request, _res: Response, next: NextFunction) => { authed(req).email = req.header('x-user') ?? ADMIN; authed(req).token = 'obo-not-a-secret'; next() }
   const requireAdmin = (req: Request, res: Response, next: NextFunction) => (authed(req).email === ADMIN ? next() : void res.status(403).json({ error: 'forbidden', code: 'forbidden' }))
   const cfg = () => a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1', ...(opts.strategyHostIsWorkspace === false ? {} : { A2A_ALLOWED_HOSTS: `databricks:127.0.0.1:${opts.stub.port}` }) })
-  registerAdminAgentCatalogRoutes(app, { auth, requireAdmin, ensureReady: async () => {}, store: store as any, cfg, env: opts.env ?? {} })
+  registerAdminAgentCatalogRoutes(app, { auth, requireAdmin, ensureReady: async () => {}, store: store as any, cfg, env: opts.env ?? {}, secrets: opts.secrets })
   const server = await new Promise<import('node:http').Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const call = async (method: string, path: string, body?: unknown, user?: string) => {
@@ -70,9 +76,9 @@ async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?:
   }
   return { store, call, close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))) }
 }
-async function withRoutes<T>(o: { stubOpts?: Record<string, unknown>; strategyHostIsWorkspace?: boolean; env?: Record<string, string> }, fn: (x: { stub: any; store: ReturnType<typeof fakeStore>; call: any }) => Promise<T>) {
+async function withRoutes<T>(o: { stubOpts?: Record<string, unknown>; strategyHostIsWorkspace?: boolean; env?: Record<string, string>; secrets?: any }, fn: (x: { stub: any; store: ReturnType<typeof fakeStore>; call: any }) => Promise<T>) {
   const stub = await startA2aStub(o.stubOpts ?? {})
-  const srv = await start({ stub, strategyHostIsWorkspace: o.strategyHostIsWorkspace, env: o.env })
+  const srv = await start({ stub, strategyHostIsWorkspace: o.strategyHostIsWorkspace, env: o.env, secrets: o.secrets })
   try { return await fn({ stub, store: srv.store, call: srv.call }) } finally { await srv.close(); await stub.close() }
 }
 
@@ -115,24 +121,50 @@ test('register: databricks-obo only for a host of this workspace; the card is re
   })
 })
 
-test('register: app-credential needs a named secret and is not ready until the app holds it; the body never carries it', async () => {
-  await withRoutes({ strategyHostIsWorkspace: false }, async ({ stub, store, call }) => {
-    assert.equal((await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential' })).body.code, 'provider_required')
-    assert.equal((await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', providerId: 'Bad Name' })).body.code, 'invalid_provider')
-    const r = await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', providerId: 'eco', secret: SECRET })
+test('register: app-credential needs a well-formed UC secret reference; the secret VALUE is never accepted from a body', async () => {
+  const secrets = fakeSecrets()
+  await withRoutes({ strategyHostIsWorkspace: false, secrets }, async ({ stub, store, call }) => {
+    const post = (b: Record<string, unknown>) => call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', ...b })
+    assert.equal((await post({})).body.code, 'secret_ref_required')
+    for (const bad of ['a.b', 'a.b.*', 'a.b.c.d', 'main.x.y?include_value=false', 5]) assert.equal((await post({ secretRef: bad })).body.code, 'invalid_secret_ref', String(bad))
+    assert.equal(secrets.checks.length, 0, 'a malformed reference is never sent to UC')
+    const r = await post({ secretRef: 'main.agents.crm_key', secret: SECRET, value: SECRET })
     assert.equal(r.status, 201, r.text)
-    assert.equal(r.body.entry.configStatus, 'needs_secret')
-    assert.equal(r.body.entry.runsAs, 'app')
-    assert.equal(r.body.entry.secretConfigured, false)
-    assert.ok(!r.text.includes(SECRET) && !JSON.stringify([...store.rows.values()]).includes(SECRET), 'a secret in a body is ignored, never stored or echoed')
-    assert.equal((await call('PUT', `/api/admin/agent-catalog/${r.body.entry.id}/enabled`, { enabled: true })).body.code, 'not_ready')
-  })
-  await withRoutes({ strategyHostIsWorkspace: false, env: { A2A_APP_CRED_ECO: SECRET } }, async ({ stub, call }) => {
-    const r = await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', providerId: 'eco' })
     assert.equal(r.body.entry.configStatus, 'ok')
-    assert.equal(r.body.entry.secretConfigured, true)
-    assert.ok(!r.text.includes(SECRET))
+    assert.equal(r.body.entry.runsAs, 'app')
+    assert.equal(r.body.entry.secretRef, 'main.agents.crm_key')
+    assert.deepEqual(secrets.checks, ['main.agents.crm_key'])
+    assert.ok(!r.text.includes(SECRET) && !JSON.stringify([...store.rows.values()]).includes(SECRET), 'a value in a body is ignored, never stored or echoed')
+    assert.equal(store.rows.get(1).cardPublic.secretRef, 'main.agents.crm_key')
+    assert.equal(store.rows.get(1).providerId, null)
     assert.equal((await call('PUT', `/api/admin/agent-catalog/${r.body.entry.id}/enabled`, { enabled: true })).body.entry.enabled, true)
+  })
+})
+
+test('register: what UC says about the secret is a distinct state with the GRANT to run, and the entry cannot be turned on', async () => {
+  for (const [uc, status] of [['secret_forbidden', 'secret_forbidden'], ['secret_not_found', 'secret_not_found'], ['needs_secret', 'needs_secret'], ['secret_unavailable', 'unreachable']] as const) {
+    const secrets = fakeSecrets({ code: uc })
+    await withRoutes({ strategyHostIsWorkspace: false, secrets, env: { DATABRICKS_CLIENT_ID: 'app-sp-1234' } }, async ({ stub, call }) => {
+      const r = await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', secretRef: 'main.agents.crm_key' })
+      assert.equal(r.status, 201, r.text)
+      assert.equal(r.body.entry.configStatus, status, uc)
+      assert.equal(r.body.entry.configErrorCode, uc)
+      assert.equal(r.body.entry.grant, 'GRANT USE CATALOG ON CATALOG main TO `app-sp-1234`;\nGRANT USE SCHEMA, READ SECRET ON SCHEMA main.agents TO `app-sp-1234`;')
+      assert.ok(!r.text.includes(SECRET))
+      assert.equal((await call('PUT', `/api/admin/agent-catalog/${r.body.entry.id}/enabled`, { enabled: true })).body.code, 'not_ready')
+    })
+  }
+})
+
+test('verify re-checks the secret: once the grant is run the entry becomes ready', async () => {
+  const secrets = fakeSecrets({ code: 'secret_forbidden' })
+  await withRoutes({ strategyHostIsWorkspace: false, secrets }, async ({ stub, call }) => {
+    const id = (await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', secretRef: 'main.agents.crm_key' })).body.entry.id
+    secrets.outcome.code = null
+    const v = await call('POST', `/api/admin/agent-catalog/${id}/verify`, {})
+    assert.equal(v.body.entry.configStatus, 'ok')
+    assert.equal(v.body.entry.secretRef, 'main.agents.crm_key', 'verify keeps the reference')
+    assert.equal(secrets.checks.length, 2)
   })
 })
 
@@ -190,13 +222,14 @@ test('verify re-fetches the card and records the outcome as codes; enable and de
   })
 })
 
-test('list: the entries with their state and whether an app secret is configured, never a secret or a raw card', async () => {
-  await withRoutes({ strategyHostIsWorkspace: false, env: { A2A_APP_CRED_ECO: SECRET } }, async ({ stub, call }) => {
-    await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', providerId: 'eco' })
+test('list: the entries with their state and the grant, never a secret value or a raw card', async () => {
+  await withRoutes({ strategyHostIsWorkspace: false, secrets: fakeSecrets() }, async ({ stub, call }) => {
+    await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', secretRef: 'main.agents.crm_key' })
     const r = await call('GET', '/api/admin/agent-catalog')
     assert.equal(r.status, 200)
     assert.equal(r.body.entries.length, 1)
-    assert.equal(r.body.entries[0].secretConfigured, true)
+    assert.equal(r.body.entries[0].secretRef, 'main.agents.crm_key')
+    assert.match(r.body.entries[0].grant, /READ SECRET ON SCHEMA main\.agents/)
     assert.ok(!r.text.includes(SECRET))
     assert.equal(r.body.entries[0].cardPublic, undefined)
     assert.equal(r.body.entries[0].skills.length, 1)
