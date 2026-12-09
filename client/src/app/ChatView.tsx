@@ -306,6 +306,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       onChange={s.setInput}
       onSend={(text: string, f: File[], o?: { skills?: (string | number)[]; agents?: string[] }) => turn.sendMessage(text, f, { skills: o?.skills, skillModes: uc.modes, agents: o?.agents })}
       agents={catalogAgents}
+      chatKey={s.navKey}
       seedAgent={seedAgent}
       onSeedAgentTaken={onSeedAgentTaken}
       skills={slashSkills}

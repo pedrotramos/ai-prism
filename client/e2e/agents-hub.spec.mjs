@@ -45,14 +45,17 @@ async function open(browser, variant, { agents = [MINE, SHARED], sources, catalo
 }
 const filter = (page, name) => page.getByRole('group', { name: 'Filter agents' }).getByRole('button', { name: new RegExp(`^${name}`) })
 const cards = (page) => page.getByRole('list', { name: 'Agents you can use' }).getByRole('listitem')
+// every running CSS animation or transition (the drawer slide, a fade) has finished: axe and the screenshots read settled colours
+const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
 const axe = async (page) => {
+  await settled(page)
   const r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
   expect(r.violations, JSON.stringify(r.violations.map((v) => v.id))).toEqual([])
 }
 const shot = async (page, name) => {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
-  await page.waitForTimeout(400)
+  await settled(page)
   await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
 
@@ -95,7 +98,7 @@ for (const variant of [
     await page.getByRole('searchbox', { name: 'Search agents' }).fill('fraud')
     await expect(cards(page)).toHaveCount(1)
     await page.getByRole('searchbox', { name: 'Search agents' }).fill('')
-    await page.waitForTimeout(300)
+    await settled(page)
     await shot(page, `hub-${tag}`)
     await axe(page)
     await ctx.close()
@@ -139,7 +142,7 @@ test('AC4: a card opens a drawer; Use in chat opens a new chat with the @ chip a
   const dlg = page.getByRole('dialog', { name: 'Weekly report' })
   await expect(dlg).toBeVisible()
   await expect(dlg.getByText('Summarises last week for the team')).toBeVisible()
-  await page.waitForTimeout(400)
+  await settled(page)
   await shot(page, 'hub-drawer-dark')
   await axe(page)
   await page.keyboard.press('Escape')
@@ -206,11 +209,12 @@ test('a seeded agent does not leak into a second chat', async ({ browser }) => {
   await expect(chips.getByText('@Weekly report')).toBeVisible()
 
   await page.getByRole('button', { name: 'New chat', exact: true }).click()
-  const leakedChips = await chips.getByText('@Weekly report').count()
+  // New chat leaves through an async guard: wait for the chip to go instead of reading it once
+  await expect(chips).toHaveCount(0)
   await page.getByRole('textbox', { name: 'Message' }).fill('other chat')
   await page.keyboard.press('Enter')
   await expect.poll(() => page.evaluate(() => window.__payloads.length)).toBe(1)
   const payload = await page.evaluate(() => window.__payloads[0])
-  expect({ leakedChips, mentionedAgents: payload.mentionedAgents ?? [] }).toEqual({ leakedChips: 0, mentionedAgents: [] })
+  expect(payload.mentionedAgents ?? []).toEqual([])
   await ctx.close()
 })

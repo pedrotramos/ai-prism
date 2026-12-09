@@ -98,6 +98,8 @@ interface ComposerProps {
   /** the agents the caller can run: the `@` list; none (or absent) turns the mention off */
   agents?: CatalogAgent[]
   /** an agent to start with as a chip (the Agents tab's "Use in chat"): added once, then `onSeedAgentTaken` clears it */
+  /** changes whenever the conversation on screen changes: the mentions belong to one chat and do not cross into the next */
+  chatKey?: string | number
   seedAgent?: CatalogAgent | null
   onSeedAgentTaken?: () => void
   onStartTemporary?: () => void
@@ -131,6 +133,7 @@ export default function Composer({
   agents,
   seedAgent,
   onSeedAgentTaken,
+  chatKey,
   onStartTemporary,
   sourceChips,
   toolsButton,
@@ -155,6 +158,8 @@ export default function Composer({
   const [pinned, setPinned] = useState<ComposerSkill[]>([])
   // agents mentioned with `@` for the next message, and the "@" menu state
   const [mentioned, setMentioned] = useState<CatalogAgent[]>([])
+  // mentions are per chat: a new conversation starts with none (declared before the seed so a seed for the new chat is added after the reset)
+  useEffect(() => setMentioned([]), [chatKey])
   // the agent the Agents tab opened this chat with: a chip, taken once
   useEffect(() => {
     if (!seedAgent) return

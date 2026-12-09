@@ -104,7 +104,7 @@ export default function AgentsTab({ onBack, onOpenMenu, onCreate, onUseInChat }:
                     }`}
                   >
                     {t(`agentsHub.filter.${f}`)}
-                    <span className={filter === f ? 'opacity-80' : 'text-[var(--muted)]'}>{counts[f]}</span>
+                    <span className={filter === f ? '' : 'text-[var(--muted)]'}>{counts[f]}</span>
                   </button>
                 ))}
               </div>
