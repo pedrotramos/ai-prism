@@ -1,0 +1,236 @@
+import { useCallback, useEffect, useId, useState } from 'react'
+import type { FormEvent } from 'react'
+import * as Icon from '../Icons.tsx'
+import Skeleton from '../Skeleton.tsx'
+import { useI18n } from '../../lib/i18n.tsx'
+import { Field, Switch } from '../SettingsControls.tsx'
+import { dangerBtn, ghostBtn, inputCls, primaryBtn, selectCls } from '../projects/ui.tsx'
+import { AgentsApiError } from './agentsApi.ts'
+import { catalogApi } from './adminCatalogApi.ts'
+import { STRATEGIES, canEnable, catalogErrorKey, catalogStatusKey, formProblem, secretEnvName, strategyKey } from './adminCatalogLogic.ts'
+import type { CatalogEntry, CatalogForm } from './adminCatalogLogic.ts'
+
+// Settings → Agents → A2A agents (admins): register external agents that speak A2A, check their card, turn them on for the chat.
+// The card is read without any credential on the server; nothing typed here is a secret (an app-credential agent only NAMES the secret the app
+// holds). An agent that runs as the app carries the "Runs as the app" chip, because the remote side then loses per-user authorization.
+
+const EMPTY: CatalogForm = { cardUrl: '', authStrategy: 'databricks-obo', providerId: '', displayName: '' }
+const codeOf = (e: unknown) => (e instanceof AgentsApiError ? e.code : 'internal_error')
+
+export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean }) {
+  const { t } = useI18n()
+  const titleId = useId()
+  const [entries, setEntries] = useState<CatalogEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [form, setForm] = useState<CatalogForm>(EMPTY)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      setEntries((await catalogApi.list()).entries)
+      setError(null)
+    } catch (e) {
+      setError(codeOf(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+  useEffect(() => {
+    if (open) void load()
+  }, [open, load])
+
+  const replace = (e: CatalogEntry) => setEntries((prev) => prev.map((x) => (x.id === e.id ? e : x)))
+
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault()
+    const problem = formProblem(form)
+    setDone(false)
+    if (problem) return setFormError(problem)
+    setBusy(true)
+    setFormError(null)
+    try {
+      const { entry } = await catalogApi.register(form)
+      setEntries((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)])
+      setForm(EMPTY)
+      setDone(true)
+    } catch (e) {
+      setFormError(codeOf(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const needsProvider = form.authStrategy !== 'databricks-obo'
+
+  return (
+    <section aria-labelledby={titleId} className="space-y-3">
+      <div>
+        <h3 id={titleId} className="text-title font-semibold text-[var(--text)]">
+          {t('agentCatalog.title')}
+        </h3>
+        <p className="text-label text-[var(--muted)] mt-0.5">{t('agentCatalog.intro')}</p>
+      </div>
+
+      <form onSubmit={submit} className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3" aria-label={t('agentCatalog.add')} noValidate>
+        <Field label={t('agentCatalog.field.cardUrl')} hint={t('agentCatalog.field.cardUrl.hint')} error={formError && ['invalid_card_url', 'blocked_url'].includes(formError) ? t(catalogErrorKey(formError)) : undefined}>
+          {(p) => <input {...p} type="url" inputMode="url" autoComplete="off" className={inputCls} value={form.cardUrl} onChange={(e) => setForm({ ...form, cardUrl: e.target.value })} placeholder="https://" />}
+        </Field>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field label={t('agentCatalog.field.name')}>
+            {(p) => <input {...p} type="text" maxLength={120} autoComplete="off" className={inputCls} value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} />}
+          </Field>
+          <Field label={t('agentCatalog.field.strategy')} hint={form.authStrategy === 'databricks-obo' ? t('agentCatalog.field.strategy.hint') : undefined} error={formError === 'invalid_strategy' ? t(catalogErrorKey(formError)) : undefined}>
+            {(p) => (
+              <select {...p} className={`${selectCls} w-full`} value={form.authStrategy} onChange={(e) => setForm({ ...form, authStrategy: e.target.value as CatalogForm['authStrategy'] })}>
+                {STRATEGIES.map((s) => (
+                  <option key={s} value={s}>
+                    {t(strategyKey(s))}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </div>
+        {needsProvider && (
+          <Field
+            label={t('agentCatalog.field.provider')}
+            hint={form.authStrategy === 'app-credential' && form.providerId.trim() ? t('agentCatalog.field.provider.hint', { env: secretEnvName(form.providerId.trim()) }) : undefined}
+            error={formError && ['provider_required', 'invalid_provider'].includes(formError) ? t(catalogErrorKey(formError)) : undefined}
+          >
+            {(p) => <input {...p} type="text" maxLength={64} autoComplete="off" spellCheck={false} className={inputCls} value={form.providerId} onChange={(e) => setForm({ ...form, providerId: e.target.value })} />}
+          </Field>
+        )}
+        {form.authStrategy === 'app-credential' && (
+          <p className="flex items-start gap-2 rounded-control bg-[var(--warning-soft)] px-3 py-2 text-label text-[var(--text)]">
+            <Icon.AlertTriangle size={14} className="mt-0.5 shrink-0 text-[var(--warning)]" aria-hidden />
+            {t('agentCatalog.runsAsApp.hint')}
+          </p>
+        )}
+        {formError && !['invalid_card_url', 'invalid_strategy', 'provider_required', 'invalid_provider', 'blocked_url'].includes(formError) && (
+          <p role="alert" className="flex items-start gap-1 text-caption text-[var(--danger)]">
+            <Icon.AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {t(catalogErrorKey(formError))}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="submit" className={primaryBtn} disabled={busy}>
+            <Icon.Plus size={14} aria-hidden /> {busy ? t('agentCatalog.registering') : t('agentCatalog.register')}
+          </button>
+          {done && (
+            <p role="status" className="text-caption text-[var(--muted)]">
+              {t('agentCatalog.registered')}
+            </p>
+          )}
+        </div>
+      </form>
+
+      {error && (
+        <div role="alert" className="flex items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--danger-soft)] px-3 py-2.5">
+          <Icon.AlertTriangle size={16} className="shrink-0 mt-0.5 text-[var(--danger)]" aria-hidden />
+          <p className="min-w-0 flex-1 text-body text-[var(--text)]">{t(catalogErrorKey(error))}</p>
+          <button type="button" className={ghostBtn} onClick={() => void load()}>
+            {t('agents.retry')}
+          </button>
+        </div>
+      )}
+      {loading && entries.length === 0 ? (
+        <div role="status" aria-label={t('agentCatalog.loading')} aria-busy="true">
+          <Skeleton className="h-20 w-full" rounded="rounded-card" />
+        </div>
+      ) : entries.length === 0 && !error ? (
+        <p className="text-body text-[var(--muted)]">{t('agentCatalog.empty')}</p>
+      ) : (
+        <ul aria-label={t('agentCatalog.list.label')} className="space-y-2">
+          {entries.map((e) => (
+            <li key={e.id}>
+              <EntryCard entry={e} onChanged={replace} onRemoved={(id) => setEntries((prev) => prev.filter((x) => x.id !== id))} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function EntryCard({ entry, onChanged, onRemoved }: { entry: CatalogEntry; onChanged: (e: CatalogEntry) => void; onRemoved: (id: number) => void }) {
+  const { t } = useI18n()
+  const titleId = useId()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+    } catch (e) {
+      setError(codeOf(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const ready = canEnable(entry)
+  const app = entry.runsAs === 'app'
+  return (
+    <article aria-labelledby={titleId} className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 id={titleId} className="min-w-0 flex-1 text-body font-semibold text-[var(--text)] truncate">
+          {entry.displayName}
+        </h4>
+        {app ? (
+          <span className="inline-flex items-center gap-1 rounded-badge bg-[var(--warning-soft)] px-2 py-0.5 text-caption font-semibold text-[var(--text)]">
+            <Icon.Bot size={12} aria-hidden /> {t('agentCatalog.runsAsApp')}
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">
+            <Icon.User size={12} aria-hidden /> {t('agentCatalog.runsAsUser')}
+          </span>
+        )}
+        <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(catalogStatusKey(entry.configStatus))}</span>
+      </div>
+      {entry.description && <p className="text-label text-[var(--muted)]">{entry.description}</p>}
+      <p className="text-caption text-[var(--faint)] break-all">{entry.cardUrl}</p>
+      <p className="text-caption text-[var(--muted)]">
+        {t(strategyKey(entry.authStrategy))}
+        {entry.streaming ? ` · ${t('agentCatalog.streaming')}` : ''}
+        {entry.skills.length ? ` · ${t('agentCatalog.skills', { n: entry.skills.length })}` : ''}
+      </p>
+      {entry.authStrategy === 'app-credential' && entry.secretConfigured === false && entry.providerId && (
+        <p className="flex items-start gap-1 text-caption text-[var(--danger)]">
+          <Icon.AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {t('agentCatalog.secretMissing', { env: secretEnvName(entry.providerId) })}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="flex items-start gap-1 text-caption text-[var(--danger)]">
+          <Icon.AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {t(catalogErrorKey(error))}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <span className="inline-flex items-center gap-2 text-label text-[var(--text)] mr-auto">
+          <Switch checked={entry.enabled} label={t('agentCatalog.enabledFor', { name: entry.displayName })} disabled={busy || (!entry.enabled && !ready)} onChange={(on) => run(async () => onChanged((await catalogApi.setEnabled(entry.id, on)).entry))} />
+          {t('agentCatalog.enabled')}
+        </span>
+        <button type="button" className={ghostBtn} disabled={busy} onClick={() => void run(async () => onChanged((await catalogApi.verify(entry.id)).entry))}>
+          {t('agentCatalog.action.verify')}
+        </button>
+        {confirm ? (
+          <>
+            <span className="text-caption text-[var(--muted)]">{t('agentCatalog.action.removeConfirm')}</span>
+            <button type="button" className={dangerBtn} disabled={busy} onClick={() => void run(async () => (await catalogApi.remove(entry.id), onRemoved(entry.id)))}>
+              {t('agentCatalog.action.remove')}
+            </button>
+            <button type="button" className={ghostBtn} onClick={() => setConfirm(false)}>
+              {t('common.cancel')}
+            </button>
+          </>
+        ) : (
+          <button type="button" className={ghostBtn} disabled={busy} onClick={() => setConfirm(true)}>
+            <Icon.Trash size={14} aria-hidden /> {t('agentCatalog.action.remove')}
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}

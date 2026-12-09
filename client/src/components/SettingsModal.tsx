@@ -15,6 +15,7 @@ import PersonalTab from './PersonalTab.tsx'
 import PreferencesDefaults from './PreferencesDefaults.tsx'
 import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
+import AdminAgentCatalogPanel from './agents/AdminAgentCatalogPanel.tsx'
 import BrandingAdminTab from './BrandingAdminTab.tsx'
 
 const TAB_ICONS: Partial<Record<string, typeof Icon.User>> = {
@@ -306,7 +307,12 @@ function SettingsDialog({
               </div>
             )}
             {tab === 'admins' && isAdmin && <AdminSettings open={open} />}
-            {tab === 'agents' && isAdmin && agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
+            {tab === 'agents' && isAdmin && agentsEnabled && (
+              <div className="space-y-8">
+                <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />
+                <AdminAgentCatalogPanel open={open} />
+              </div>
+            )}
           </div>
         </div>
 
