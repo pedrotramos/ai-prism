@@ -7,8 +7,9 @@
 //
 // What survives (and why):
 //   - rules of the cards' <style data-ds-href> blocks (the stylesheets dsImport inlined from <link>): all of them, they are the DS's shared sheet;
-//   - rules of authored <style> blocks only when the same rule is in ≥ 2 cards (a DS imported before the marker pasted its base into every slide); a
-//     lone specimen keeps everything. For two variants of one selector the most-shared wins;
+//   - rules of authored <style> blocks too (a DS imported before the marker pasted its base into every slide, and each slide adds the classes of its own
+//     component: a timeline's line and dots, a cover's mark). Two variants of one selector (`.title` 56px here, 44px there): the variant most specimens
+//     agree on wins, a marked sheet beats an authored block;
 //   - page-level rules (html, body, deck-stage) are dropped: the stage is ours;
 //   - a rule aimed at the `section` loses its geometry (width, height, inset, position, transform …): the stage is 1280×720, always;
 //   - `!important` on a geometry property is removed everywhere: inside @layer an important declaration would beat the unlayered stage rules;
@@ -323,10 +324,8 @@ export function deriveDsStylesheet(cards: DsCardLike[] | null | undefined): DsSt
   const entries = new Map<string, Entry>() // by rule text
   let order = 0
   let blocks = 0
-  let styled = 0
   slideCards.forEach((card, ci) => {
     const bs = styleBlocks(card.html as string)
-    if (bs.length) styled++
     for (const b of bs) {
       blocks++
       for (const unit of unitsOf(stripComments(b.css), [], 0)) {
@@ -338,9 +337,7 @@ export function deriveDsStylesheet(cards: DsCardLike[] | null | undefined): DsSt
       }
     }
   })
-  // a rule counts when its sheet was inlined from a <link>, or it is repeated across specimens (a lone specimen keeps its own)
-  const need = styled >= 2 ? 2 : 1
-  let kept = [...entries.values()].filter((e) => e.marked || e.cards.size >= need)
+  let kept = [...entries.values()]
   // two variants of one selector: the most shared wins (a marked sheet beats an authored block)
   const weight = (e: Entry): number => (e.marked ? 1e6 : 0) + e.cards.size
   const best = new Map<string, Entry>()
@@ -348,7 +345,6 @@ export function deriveDsStylesheet(cards: DsCardLike[] | null | undefined): DsSt
     const cur = best.get(e.unit.key)
     if (!cur || weight(e) > weight(cur)) best.set(e.unit.key, e)
   }
-  // …except a rule that is a different variant ONLY because it sits in another card: same key + same text is already deduped above
   kept = kept.filter((e) => best.get(e.unit.key) === e)
   const size = (es: Entry[]): number => es.reduce((n, e) => n + Buffer.byteLength(e.unit.text), 0)
   if (size(kept) > DS_CSS_MAX_BYTES) {

@@ -15,26 +15,28 @@ test('only the style blocks of Slides and Templates cards feed the stylesheet', 
   assert.doesNotMatch(out.css, /swatch/)
 })
 
-test('a block marked data-ds-href (an inlined shared stylesheet) is kept even when only one card has it', () => {
+test('a marked block beats an authored variant of the same selector, whatever the card count', () => {
   const out = deriveDsStylesheet([
     card('Slides', '.eyebrow{letter-spacing:.16em}', ' data-ds-href="colors_and_type.css"'),
-    card('Slides', '.only-here{color:red}'),
-    card('Slides', '.other{color:blue}'),
+    card('Slides', '.eyebrow{letter-spacing:.5em}'),
+    card('Slides', '.eyebrow{letter-spacing:.5em}'),
   ])
   assert.match(out.css, /\.eyebrow\{letter-spacing:\.16em\}/)
-  assert.doesNotMatch(out.css, /only-here|other/)
+  assert.doesNotMatch(out.css, /\.5em/)
 })
 
-test('without markers, a rule is kept when it occurs in 2 or more cards (a DS imported before the marker)', () => {
+test('a rule unique to one specimen is kept: its class is part of the DS vocabulary (a timeline line, a cover mark)', () => {
   const shared = '.card{padding:8px;border-radius:12px}'
-  const out = deriveDsStylesheet([card('Slides', `${shared}.a{color:red}`), card('Slides', `${shared}.b{color:blue}`)])
-  assert.match(out.css, /\.card\{padding:8px;border-radius:12px\}/)
-  assert.doesNotMatch(out.css, /\.a\{|\.b\{/)
+  const out = deriveDsStylesheet([card('Slides', `${shared}.tl::before{content:"";position:absolute;height:3px}`), card('Slides', `${shared}.mark{width:9px}`)])
+  assert.match(out.css, /\.tl::before\{content:"";position:absolute;height:3px\}/)
+  assert.match(out.css, /\.mark\{width:9px\}/)
+  assert.equal(out.css.split('.card{').length, 2, 'the shared rule is written once')
 })
 
-test('a lone specimen keeps its rules (nothing to compare with)', () => {
-  const out = deriveDsStylesheet([card('Slides', '.card{padding:8px}')])
-  assert.match(out.css, /\.card\{padding:8px\}/)
+test('two variants of one selector: the one most specimens agree on wins', () => {
+  const out = deriveDsStylesheet([card('Slides', '.title{font-size:56px}'), card('Slides', '.title{font-size:44px}'), card('Slides', '.title{font-size:44px}')])
+  assert.match(out.css, /\.title\{font-size:44px\}/)
+  assert.doesNotMatch(out.css, /56px/)
 })
 
 test('page-level rules (html, body, deck-stage) are dropped; :root tokens and component rules stay', () => {

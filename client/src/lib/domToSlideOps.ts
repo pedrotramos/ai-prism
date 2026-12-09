@@ -424,7 +424,7 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     const fontPx = px(p.cs.fontSize) || 16
     const hasText = !!p.text.trim()
     const box = p.positioned
-      ? pseudoRect(el, p, hasText ? { w: Math.ceil(fontPx * 0.62 * [...p.text].length), h: Math.ceil(fontPx * 1.25) } : undefined)
+      ? pseudoRect(el, p, hasText ? { w: Math.ceil([...p.text].reduce((n, ch) => n + fontPx * (/[\u2000-\u2BFF]/.test(ch) ? 1.1 : 0.62), 0)), h: Math.ceil(fontPx * 1.25) } : undefined)
       : isBlockish(p)
         ? staticRect(el, p, which, cs, b)
         : null
