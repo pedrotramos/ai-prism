@@ -390,7 +390,7 @@ test('scope=all keyset: an artifact reached by two routes with different dates i
   assert.equal(full.filter((k) => k === `deck:${fx.b.dual}`).length, 1)
 })
 
-test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no per-row function call (work counted, not time)', { skip: SKIP }, async () => {
+test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no per-row function call (work counted, not time)', { skip: SKIP, timeout: 180_000 }, async () => {
   const s = await session(DAVE, 'dave chat')
   const gen = (table, col, val, cast, n, offset) =>
     q(
@@ -406,31 +406,45 @@ test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no
   const some = await q(`SELECT id FROM chat_decks WHERE user_email = $1 ORDER BY id LIMIT 3`, [DAVE])
   for (const r of some) await share({ kind: 'artifact', mode: 'live', sessionId: s, artifactKind: 'deck', artifactId: String(r.id), by: DAVE, to: ALICE })
 
-  const statements = []
-  const spy = { query: (sql, params) => (statements.push(String(sql)), app.query(sql, params)) }
-  const stat = async () => {
-    await app.query(`SELECT pg_stat_force_next_flush()`).catch(() => {})
-    await new Promise((r) => setTimeout(r, 50))
-    return Object.fromEntries((await q(`SELECT funcname, calls FROM pg_stat_user_functions WHERE schemaname = 'ai_prism'`)).map((r) => [r.funcname, Number(r.calls)]))
+  // The statistics are final before anything is measured: the plan the list gets depends on them (autovacuum would analyze the seed at an
+  // arbitrary moment, and the plan, hence the fixed policy cost below, would change under the test). ANALYZE here makes it one plan, always.
+  await q('ANALYZE')
+  const listCalls = async (email, limit) => {
+    // The calls are read INSIDE the transaction that runs the list, from pg_stat_xact_user_functions: the backend's own transaction-local
+    // counter, exact and immediate. The cluster-wide pg_stat_user_functions is flushed lazily (an idle backend reports every 1-10 s), so a
+    // snapshot before and after also caught the seed and the previous tests of this file landing in the window.
+    let counted = {}
+    const st = []
+    // pg_stat_xact_user_functions keeps a backend's pending counts until they are flushed, so it also carries the earlier transactions of this
+    // connection: the list's own work is the difference between two reads taken inside the one transaction around it
+    const read = async (c) => Object.fromEntries((await c.query(`SELECT funcname, calls FROM pg_stat_xact_user_functions WHERE schemaname = 'ai_prism'`)).rows.map((r) => [r.funcname, Number(r.calls)]))
+    const page = await asIdentity(email, async (c) => {
+      const before = await read(c)
+      const p = await listArtifactsTx({ query: (sql, params) => (st.push(String(sql)), c.query(sql, params)) }, email, parse({ scope: 'all', limit: String(limit) }))
+      const after = await read(c)
+      counted = Object.fromEntries(Object.entries(after).map(([f, n]) => [f, n - (before[f] ?? 0)]))
+      return { p, st }
+    })
+    return { page: page.p, statements: page.st, calls: Object.fromEntries(Object.entries(counted).filter(([, n]) => n > 0)) }
   }
-  const before = await stat()
-  const page = await asIdentity(DAVE, (c) => listArtifactsTx(spy, DAVE, parse({ scope: 'all', limit: '24' })))
-  assert.equal(page.items.length, 24)
-  assert.ok(page.nextCursor)
-  assert.ok(statements.length <= 20, `${statements.length} statements`)
-  // the identity set-up above is not the list: count the function calls the list made (the next transaction's flush makes them visible)
-  await asIdentity(DAVE, (c) => c.query('SELECT 1'))
-  const after = await stat()
-  const calls = Object.entries(after).map(([f, n]) => [f, n - (before[f] ?? 0)]).filter(([, n]) => n > 0)
-  // the retention policy of the tables (0007/0011) is evaluated by the database for the rows it reads, for EVERY list of the app (the `mine` scope pays it too): not the list's SQL
-  const RLS_OWN = new Set(['aip_retention_cutoff', 'aip_maintenance'])
-  const listCalls = calls.filter(([f]) => !RLS_OWN.has(f))
-  assert.ok(listCalls.length > 0, 'function statistics are on')
-  // 5,000 rows are scanned: a function called per row would be at 5,000 (or one per row of the page at the very least, 24); the sets cost a few calls each
-  const perRow = listCalls.filter(([, n]) => n > 100)
-  assert.deepEqual(perRow, [], `no per-row function call: ${JSON.stringify(calls)}`)
-  // the sets are computed once each (a handful of InitPlan calls, plus what those functions call per SHARE of hers: 3 here), not once per artifact
-  assert.ok(listCalls.reduce((a, [, n]) => a + n, 0) <= 150, JSON.stringify(calls))
+  // The policies of the tables are evaluated by the database with a FIXED cost per statement (their sets: a few hundred calls however many rows
+  // there are, and which functions depends on the plan); that cost is what an owner of ONE artifact pays too. A function called per row is the
+  // difference: it grows with the 5,000 rows scanned. So the work of the 5,000-artifact user is compared with that of a user with a single one.
+  const small = await session(CARL, 'carl chat')
+  await artifact('document', CARL, small, 'carl one')
+  const base = await listCalls(CARL, 24)
+  const big = await listCalls(DAVE, 24)
+  assert.equal(big.page.items.length, 24)
+  assert.ok(big.page.nextCursor)
+  assert.ok(big.statements.length <= 20, `${big.statements.length} statements`)
+  const names = new Set([...Object.keys(base.calls), ...Object.keys(big.calls)])
+  assert.ok(names.size > 0, 'function statistics are on')
+  const growth = [...names].map((f) => [f, (big.calls[f] ?? 0) - (base.calls[f] ?? 0)]).filter(([, n]) => n > 0)
+  // 5,000 rows are scanned: a function called per row grows by thousands (the page alone, 24 rows, by 24); the sets cost a few calls more for the 3 shares of hers
+  const perRow = growth.filter(([, n]) => n > 24)
+  assert.deepEqual(perRow, [], `no per-row function call: base ${JSON.stringify(base.calls)} big ${JSON.stringify(big.calls)}`)
+  assert.ok(growth.reduce((a, [, n]) => a + n, 0) <= 150, JSON.stringify(growth))
+  const statements = big.statements
   // and the SQL of the list names no per-row function of its own
   assert.doesNotMatch(statements.join('\n'), /aip_share_rank|aip_share_valid|aip_share_access|aip_my_groups|artifactReadSql/)
   // the whole 5,000 walk is correct and a recipient with the 3 shares sees them exactly once
