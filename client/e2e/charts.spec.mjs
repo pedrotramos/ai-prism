@@ -421,8 +421,9 @@ test('the artifact cards use the real deck thumbnail or the kind icon, and the O
     await expect(deck.locator('[data-card-thumb] iframe')).toHaveCount(1)
     for (const kind of ['spreadsheet', 'document']) {
       const card = page.locator(`[data-artifact-card="${kind}"]`).first()
-      // no thumbnail is faked for a kind that has no preview: its icon stands in
-      await expect(card.locator('[data-card-thumb]')).toHaveCount(0)
+      // the server preview slot is there; the fixture server draws nothing (204), so the kind icon stands in and no image is faked
+      await expect(card.locator('[data-card-thumb] [data-artifact-thumb]')).toHaveAttribute('data-thumb-state', 'fallback')
+      await expect(card.locator('[data-card-thumb] img')).toHaveCount(0)
       await expect(card.locator('svg').first()).toBeVisible()
     }
     for (const kind of ['deck', 'spreadsheet', 'document']) {

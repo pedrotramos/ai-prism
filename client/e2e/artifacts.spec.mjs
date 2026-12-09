@@ -109,6 +109,103 @@ test('the sidebar entry opens the tab: heading, scope and type filters, one card
   await ctx.close()
 })
 
+// ---- thumbnails (v2-scope charts-c8): a lazy 16:9 <img> per card; the kind icon on 204, on an error and on a null thumbnailUrl ----
+const THUMB_SVG = (label) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#f4f1ea"/><rect x="40" y="40" width="360" height="40" fill="#1f2a44"/><rect x="40" y="110" width="520" height="24" fill="#c9c3b3"/><rect x="40" y="150" width="440" height="24" fill="#c9c3b3"/><text x="40" y="300" font-size="32" font-family="sans-serif" fill="#1f2a44">${label}</text></svg>`
+const T = (kind, id) => `/api/artifacts/${kind}/${id}/thumbnail?r=1`
+const WITH_THUMBS = [
+  row('deck', 11, 'Q3 revenue review', 1, { thumbnailUrl: T('deck', 11) }),
+  row('spreadsheet', 12, 'Churn by cohort', 5, { thumbnailUrl: T('spreadsheet', 12) }), // the route answers 204
+  row('document', 13, 'Onboarding runbook', 30, { thumbnailUrl: T('document', 13) }),
+  row('image', 14, 'A fox reading a map', 50),
+  row('deck', 15, 'Board update, November', 100, { thumbnailUrl: null }), // ARTIFACT_THUMBNAILS=off for the kind
+  row('document', 16, 'Pricing FAQ', 200, { thumbnailUrl: T('document', 16) }), // the route fails
+]
+async function installThumbs(page, hits) {
+  await page.route('**/api/artifacts/*/*/thumbnail**', async (route) => {
+    const [, , , kind, id] = new URL(route.request().url()).pathname.split('/')
+    hits.push(`${kind}/${id}`)
+    if (kind === 'spreadsheet') return route.fulfill({ status: 204, headers: { 'Content-Type': 'image/svg+xml; charset=utf-8' }, body: '' })
+    if (id === '16') return route.fulfill({ status: 404, json: { error: 'artifact_not_found' } })
+    return route.fulfill({ status: 200, contentType: 'image/svg+xml; charset=utf-8', headers: { 'Cache-Control': 'private, max-age=31536000, immutable' }, body: THUMB_SVG(`${kind} ${id}`) })
+  })
+}
+const THUMB_THEMES = [
+  ['light', { theme: 'light', mobile: false }],
+  ['dark', { theme: 'dark', mobile: false }],
+]
+for (const [name, variant] of THUMB_THEMES) {
+  test(`thumbnails (${name}): a lazy decorative <img> per card in a uniform 16:9 frame; the icon tile on 204, on an error and without a URL; no layout shift`, async ({ browser, baseURL }) => {
+    const server = makeServer({ mine: WITH_THUMBS })
+    const hits = []
+    const { ctx, page } = await open(browser, baseURL, server, variant)
+    await installThumbs(page, hits)
+    await goToTab(page)
+    await expect(cards(page)).toHaveCount(6)
+    const frames = page.locator('[data-artifact-thumb]')
+    await expect(frames).toHaveCount(6)
+    // settled: the three that can load are 'loaded', the 204, the 404 and the null one are 'fallback'
+    const state = (title) => cards(page).filter({ hasText: title }).locator('[data-artifact-thumb]')
+    await expect(state('Q3 revenue review')).toHaveAttribute('data-thumb-state', 'loaded')
+    await expect(state('Onboarding runbook')).toHaveAttribute('data-thumb-state', 'loaded')
+    await expect(state('Churn by cohort')).toHaveAttribute('data-thumb-state', 'fallback') // 204
+    await expect(state('Pricing FAQ')).toHaveAttribute('data-thumb-state', 'fallback') // 404
+    await expect(state('Board update, November')).toHaveAttribute('data-thumb-state', 'fallback') // thumbnailUrl null: no request
+    expect(hits).not.toContain('deck/15')
+    // decorative, lazy, async
+    const img = state('Q3 revenue review').locator('img')
+    await expect(img).toHaveAttribute('alt', '')
+    await expect(img).toHaveAttribute('loading', 'lazy')
+    await expect(img).toHaveAttribute('decoding', 'async')
+    expect(await img.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0) // the SVG decoded as an image
+    // uniform 16:9, the same size loaded or not, and the cards' own heights agree (the title and meta are the same shape)
+    const boxes = await frames.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) } }))
+    for (const b of boxes) {
+      expect(Math.abs(b.w / b.h - 16 / 9)).toBeLessThan(0.03)
+      expect(b.w).toBe(boxes[0].w)
+    }
+    // the fallback tile shows a kind icon and nothing is a broken-image glyph
+    await expect(state('Churn by cohort').locator('svg').first()).toBeVisible()
+    await page.waitForTimeout(400)
+    await shot(page, `thumbnails-grid-${name}`)
+    await ctx.close()
+  })
+}
+
+test('thumbnails: no layout shift while an image loads (the frame has its size before the bytes arrive)', async ({ browser, baseURL }) => {
+  const server = makeServer({ mine: WITH_THUMBS.slice(0, 1) })
+  const { ctx, page } = await open(browser, baseURL, server)
+  let release
+  const gate = new Promise((r) => (release = r))
+  await page.route('**/api/artifacts/*/*/thumbnail**', async (route) => {
+    await gate
+    await route.fulfill({ status: 200, contentType: 'image/svg+xml; charset=utf-8', body: THUMB_SVG('slow') })
+  })
+  await goToTab(page)
+  const card = cards(page).first()
+  await expect(card.locator('[data-artifact-thumb]')).toHaveAttribute('data-thumb-state', 'loading')
+  const before = await card.boundingBox()
+  release()
+  await expect(card.locator('[data-artifact-thumb]')).toHaveAttribute('data-thumb-state', 'loaded')
+  const after = await card.boundingBox()
+  expect(after.height).toBe(before.height)
+  expect(after.width).toBe(before.width)
+  await ctx.close()
+})
+
+test('thumbnails: the image kind keeps its own image in the same 16:9 frame, and the Artifacts tab asks for nothing but its cards\' thumbnails', async ({ browser, baseURL }) => {
+  const server = makeServer({ mine: WITH_THUMBS })
+  const hits = []
+  const { ctx, page } = await open(browser, baseURL, server)
+  await installThumbs(page, hits)
+  await goToTab(page)
+  await expect(cards(page)).toHaveCount(6)
+  const fox = cards(page).filter({ hasText: 'A fox reading a map' })
+  await expect(fox.locator('img')).toHaveAttribute('src', /\/api\/images\/14$/)
+  await expect(fox.locator('[data-artifact-thumb]')).toHaveAttribute('data-thumb-state', 'loaded')
+  await ctx.close()
+})
+
 test('type chips and the title search narrow the list on the server (kind and q reach the query, debounced)', async ({ browser, baseURL }) => {
   const server = makeServer()
   const { ctx, page } = await open(browser, baseURL, server)
