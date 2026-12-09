@@ -131,9 +131,12 @@ interface SidebarProps {
   costsActive: boolean
   onOpenObservability?: () => void
   observabilityActive?: boolean
-  /** scheduled agents: Shell passes the opener only while the server says the feature is on */
+  /** the Agents tab: always there */
   onOpenAgents?: () => void
   agentsActive?: boolean
+  /** scheduled agents (W4-4, #/schedules): Shell passes the opener only while the server says the feature is on */
+  onOpenSchedules?: () => void
+  schedulesActive?: boolean
   projects?: SidebarProject[]
   onOpenProjects?: () => void
   projectsActive: boolean
@@ -193,6 +196,8 @@ export default function Sidebar({
   observabilityActive = false,
   onOpenAgents,
   agentsActive = false,
+  onOpenSchedules,
+  schedulesActive = false,
   projects = [],
   onOpenProjects,
   projectsActive,
@@ -586,11 +591,23 @@ export default function Sidebar({
               type="button"
               onClick={onOpenAgents}
               className={railBtn}
-              aria-label={t('agents.nav')}
-              title={t('agents.nav')}
+              aria-label={t('agentsHub.nav')}
+              title={t('agentsHub.nav')}
               aria-current={agentsActive ? 'page' : undefined}
             >
               <Icon.Bot size={18} />
+            </button>
+          )}
+          {onOpenSchedules && (
+            <button
+              type="button"
+              onClick={onOpenSchedules}
+              className={railBtn}
+              aria-label={t('agentsHub.schedulesNav')}
+              title={t('agentsHub.schedulesNav')}
+              aria-current={schedulesActive ? 'page' : undefined}
+            >
+              <Icon.Clock size={18} />
             </button>
           )}
           {onOpenCosts && (
@@ -756,7 +773,12 @@ export default function Sidebar({
             )}
             {onOpenAgents && (
               <button type="button" onClick={go(onOpenAgents)} aria-current={agentsActive ? 'page' : undefined} className={navItem(agentsActive)}>
-                <Icon.Bot size={17} /> {t('agents.nav')}
+                <Icon.Bot size={17} /> {t('agentsHub.nav')}
+              </button>
+            )}
+            {onOpenSchedules && (
+              <button type="button" onClick={go(onOpenSchedules)} aria-current={schedulesActive ? 'page' : undefined} className={navItem(schedulesActive)}>
+                <Icon.Clock size={17} /> {t('agentsHub.schedulesNav')}
               </button>
             )}
             {/* admins only (Shell passes onOpenCosts just for them) */}

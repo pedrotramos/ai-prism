@@ -97,6 +97,11 @@ interface ComposerProps {
   skills?: ComposerSkill[]
   /** the agents the caller can run: the `@` list; none (or absent) turns the mention off */
   agents?: CatalogAgent[]
+  /** an agent to start with as a chip (the Agents tab's "Use in chat"): added once, then `onSeedAgentTaken` clears it */
+  /** changes whenever the conversation on screen changes: the mentions belong to one chat and do not cross into the next */
+  chatKey?: string | number
+  seedAgent?: CatalogAgent | null
+  onSeedAgentTaken?: () => void
   onStartTemporary?: () => void
   /** Selected sources, shown as removable chips above the message box. */
   sourceChips?: ReactNode
@@ -126,6 +131,9 @@ export default function Composer({
   models,
   skills,
   agents,
+  seedAgent,
+  onSeedAgentTaken,
+  chatKey,
   onStartTemporary,
   sourceChips,
   toolsButton,
@@ -150,6 +158,14 @@ export default function Composer({
   const [pinned, setPinned] = useState<ComposerSkill[]>([])
   // agents mentioned with `@` for the next message, and the "@" menu state
   const [mentioned, setMentioned] = useState<CatalogAgent[]>([])
+  // mentions are per chat: a new conversation starts with none (declared before the seed so a seed for the new chat is added after the reset)
+  useEffect(() => setMentioned([]), [chatKey])
+  // the agent the Agents tab opened this chat with: a chip, taken once
+  useEffect(() => {
+    if (!seedAgent) return
+    setMentioned((prev) => (prev.some((m) => m.key === seedAgent.key) ? prev : [...prev, seedAgent]))
+    onSeedAgentTaken?.()
+  }, [seedAgent]) // eslint-disable-line react-hooks/exhaustive-deps
   const [caret, setCaret] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)

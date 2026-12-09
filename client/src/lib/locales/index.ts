@@ -24,6 +24,7 @@ import ptAgents from './pt/agents.ts'
 import ptMcpApps from './pt/mcpApps.ts'
 import ptOauthConnection from './pt/oauthConnection.ts'
 import ptObservability from './pt/observability.ts'
+import ptAgentsHub from './pt/agentsHub.ts'
 import enCommon from './en/common.ts'
 import enComposer from './en/composer.ts'
 import enMessage from './en/message.ts'
@@ -38,6 +39,7 @@ import enAgents from './en/agents.ts'
 import enMcpApps from './en/mcpApps.ts'
 import enOauthConnection from './en/oauthConnection.ts'
 import enObservability from './en/observability.ts'
+import enAgentsHub from './en/agentsHub.ts'
 import esCommon from './es/common.ts'
 import esComposer from './es/composer.ts'
 import esMessage from './es/message.ts'
@@ -52,8 +54,9 @@ import esAgents from './es/agents.ts'
 import esMcpApps from './es/mcpApps.ts'
 import esOauthConnection from './es/oauthConnection.ts'
 import esObservability from './es/observability.ts'
+import esAgentsHub from './es/agentsHub.ts'
 
-export const DOMAINS = ['common', 'composer', 'message', 'sidebar', 'welcome', 'settings', 'admin', 'studios', 'errors', 'projects', 'agents', 'mcpApps', 'oauthConnection', 'observability']
+export const DOMAINS = ['common', 'composer', 'message', 'sidebar', 'welcome', 'settings', 'admin', 'studios', 'errors', 'projects', 'agents', 'mcpApps', 'oauthConnection', 'observability', 'agentsHub']
 
 // Per-language, per-domain catalogs (used by the tests; the UI reads the merged ones).
 export const PARTS = {
@@ -72,6 +75,7 @@ export const PARTS = {
     mcpApps: ptMcpApps,
     oauthConnection: ptOauthConnection,
     observability: ptObservability,
+    agentsHub: ptAgentsHub,
   },
   en: {
     common: enCommon,
@@ -88,6 +92,7 @@ export const PARTS = {
     mcpApps: enMcpApps,
     oauthConnection: enOauthConnection,
     observability: enObservability,
+    agentsHub: enAgentsHub,
   },
   es: {
     common: esCommon,
@@ -104,6 +109,7 @@ export const PARTS = {
     mcpApps: esMcpApps,
     oauthConnection: esOauthConnection,
     observability: esObservability,
+    agentsHub: esAgentsHub,
   },
 }
 
