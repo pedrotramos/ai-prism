@@ -198,6 +198,11 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ items: [], nextCursor: null }))
     }
+    // charts-c8: a chat card asks for its artifact's thumbnail; the fixture has nothing to draw, so it answers like the real route does then (204), and the card keeps its kind icon
+    if (/^\/api\/artifacts\/(deck|spreadsheet|document)\/[^/]+\/thumbnail$/.test(u.pathname) && req.method === 'GET') {
+      res.writeHead(204, { 'content-type': 'image/svg+xml; charset=utf-8' })
+      return res.end()
+    }
     const appView = /^\/api\/mcp-apps\/view\/(\d+)$/.exec(u.pathname)
     if (appView && req.method === 'GET') {
       if (req.headers['sec-fetch-dest'] !== 'iframe') {
