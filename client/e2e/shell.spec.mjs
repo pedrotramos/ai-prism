@@ -426,6 +426,8 @@ test('at 1100 px or less the sidebar is a rail; above it, docked; at 760 px or l
   await SCREENS.welcome(page, baseURL, ids)
   await expect(rail()).toHaveCount(0)
   expect((await sidebar(page).boundingBox()).width).toBe(256)
+  // a pointer resting where the rail appears peeks it (by design); this test is about the width rule, so park the pointer in the content
+  await page.mouse.move(700, 400)
   await page.setViewportSize({ width: 1100, height: 800 })
   await expect(rail()).toBeVisible()
   await expect(sidebar(page)).toBeHidden()
