@@ -680,7 +680,11 @@ export default function Sidebar({
           layout and a modal dialog while the mobile drawer is open, and
           <aside> does not allow the dialog role. On desktop with a rail it is
           the peek panel: parked off-screen (and inert) until the rail is
-          hovered or focused. */}
+          hovered or focused. Parked also means pointer-transparent: `invisible` only
+          lands when its transition ends, and until then the panel sliding out would
+          still own the pointer (hover stuck on it, no pointer-enter for the rail
+          under it), so a pointer arriving just after an unpin never opened the peek
+          or lost it. */}
       <div
         ref={drawerRef}
         id="app-sidebar"
@@ -694,7 +698,7 @@ export default function Sidebar({
         className={`fixed z-modal h-full w-64 shrink-0 flex flex-col bg-[var(--bg)] border-r border-[var(--border-soft)] transition-[transform,visibility] duration-base ease-standard motion-reduce:transition-none ${
           overlay || railMode ? 'min-[761px]:shadow-modal' : 'min-[761px]:z-drawer min-[761px]:static'
         } ${drawerModal ? 'shadow-modal' : ''} ${open ? 'translate-x-0' : '-translate-x-full'} ${
-          !railMode ? 'min-[761px]:translate-x-0' : peek ? 'min-[761px]:translate-x-0' : 'min-[761px]:-translate-x-full min-[761px]:shadow-none min-[761px]:invisible'
+          !railMode ? 'min-[761px]:translate-x-0' : peek ? 'min-[761px]:translate-x-0' : 'min-[761px]:-translate-x-full min-[761px]:shadow-none min-[761px]:invisible min-[761px]:pointer-events-none'
         }`}
       >
         {/* brand — clicking the logo/name goes home (starts a new chat) */}

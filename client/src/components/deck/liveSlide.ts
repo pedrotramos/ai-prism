@@ -28,3 +28,19 @@ export function followIndex({ slides, live, userNavigated, current }: { slides: 
     .sort((a, b) => a - b)
   return building.length ? building[0]! : current
 }
+
+/** The nonce a `ready` message from the live frame carries, or null for any other message. */
+export function readyNonceOf(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null
+  const m = data as { prismLive?: unknown; nonce?: unknown }
+  return m.prismLive === 'ready' && typeof m.nonce === 'string' ? m.nonce : null
+}
+
+/**
+ * The frame can take paints only once the document it is showing now has said so. A template that arrives mid-build
+ * swaps the document; a `ready` from the one it replaced (or one that landed before the page could listen) must not
+ * count, and the new document's own `ready` always does.
+ */
+export function isLiveReady(readyNonce: string | null, docNonce: string): boolean {
+  return readyNonce !== null && readyNonce === docNonce
+}
