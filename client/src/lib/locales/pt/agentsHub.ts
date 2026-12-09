@@ -59,7 +59,5 @@ export default {
   'agentsHub.drawer.runsAs': 'Executa como',
   'agentsHub.drawer.callHint': 'No chat, digite @ e escolha este agente, ou deixe o modelo chamá-lo como ferramenta.',
   'agentsHub.studio.title': 'Agent Studio',
-  'agentsHub.studio.soon': 'O Studio ainda não está disponível nesta versão',
-  'agentsHub.studio.soonHint': 'Os agentes que você criar lá aparecerão na aba Agentes. Até lá, use os agentes já listados.',
   'agentsHub.studio.back': 'Voltar aos agentes',
 }

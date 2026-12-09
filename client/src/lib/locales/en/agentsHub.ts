@@ -59,7 +59,5 @@ export default {
   'agentsHub.drawer.runsAs': 'Runs as',
   'agentsHub.drawer.callHint': 'In a chat, type @ and pick this agent, or let the model call it as a tool.',
   'agentsHub.studio.title': 'Agent Studio',
-  'agentsHub.studio.soon': 'The Studio is not available in this version yet',
-  'agentsHub.studio.soonHint': 'Agents you build there will show up in the Agents tab. Until then, use the agents already listed.',
   'agentsHub.studio.back': 'Back to agents',
 }

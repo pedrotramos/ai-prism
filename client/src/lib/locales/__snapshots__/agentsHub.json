@@ -55,8 +55,6 @@
     "agentsHub.state.ready": "Pronto",
     "agentsHub.state.unavailable": "Indisponível",
     "agentsHub.studio.back": "Voltar aos agentes",
-    "agentsHub.studio.soon": "O Studio ainda não está disponível nesta versão",
-    "agentsHub.studio.soonHint": "Os agentes que você criar lá aparecerão na aba Agentes. Até lá, use os agentes já listados.",
     "agentsHub.studio.title": "Agent Studio",
     "agentsHub.title": "Agentes",
     "agentsHub.useInChat": "Usar no chat"
@@ -117,8 +115,6 @@
     "agentsHub.state.ready": "Ready",
     "agentsHub.state.unavailable": "Unavailable",
     "agentsHub.studio.back": "Back to agents",
-    "agentsHub.studio.soon": "The Studio is not available in this version yet",
-    "agentsHub.studio.soonHint": "Agents you build there will show up in the Agents tab. Until then, use the agents already listed.",
     "agentsHub.studio.title": "Agent Studio",
     "agentsHub.title": "Agents",
     "agentsHub.useInChat": "Use in chat"
@@ -179,8 +175,6 @@
     "agentsHub.state.ready": "Listo",
     "agentsHub.state.unavailable": "No disponible",
     "agentsHub.studio.back": "Volver a los agentes",
-    "agentsHub.studio.soon": "El Studio aún no está disponible en esta versión",
-    "agentsHub.studio.soonHint": "Los agentes que crees allí aparecerán en la pestaña Agentes. Hasta entonces, usa los agentes ya listados.",
     "agentsHub.studio.title": "Agent Studio",
     "agentsHub.title": "Agentes",
     "agentsHub.useInChat": "Usar en el chat"
