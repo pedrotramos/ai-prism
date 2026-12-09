@@ -722,7 +722,7 @@ test('the Studio routes log a code or a class and ids, never the text of an exce
     const id = await seeded(h)
     // 1) a store failure inside a route
     const real = h.store.get
-    h.store.get = async () => { throw Object.assign(new Error(`relation x failed at ${CANARY}`), { code: '42P01' }) }
+    h.store.get = async () => { throw Object.assign(new Error(`relation x failed at ${CANARY}`), { code: 'ECONNREFUSED' }) }
     assert.equal((await h.call(OWNER, 'GET', `/api/studio-agents/${id}`)).status, 500)
     h.store.get = real
     // 2) the runner throws
@@ -732,9 +732,9 @@ test('the Studio routes log a code or a class and ids, never the text of an exce
     await h.call(USER, 'POST', `/api/studio-agents/${id}/run`, { input: 'x' })
     const warns = lines.map((l) => JSON.parse(l)).filter((l) => l.level === 'warn' && /studio agents/.test(l.msg))
     assert.ok(warns.length >= 3, `three warnings expected, got ${warns.length}`)
-    for (const w of warns) assert.ok(!String(w.msg).includes('CANARY') && !/ECONNREFUSED|internal\.example/.test(w.msg), `raw text in: ${w.msg}`)
-    assert.ok(warns.some((w) => /42P01/.test(w.msg)), 'the database code is kept')
-    assert.ok(warns.some((w) => /Error/.test(w.msg)), 'the class is kept')
+    for (const w of warns) assert.ok(!String(w.msg).includes('CANARY') && !/connect ECONNREFUSED|internal\.example/.test(w.msg), `raw text in: ${w.msg}`)
+    assert.ok(warns.some((w) => /err=ECONNREFUSED/.test(w.msg)), 'a code of the allowlist is kept')
+    assert.ok(warns.some((w) => /err=Error/.test(w.msg)), 'the class is kept')
     assert.ok(warns.every((w) => /(agent|run)=\d+/.test(w.msg)), 'the ids are in the message text')
   } finally {
     setLogWriter(prev)

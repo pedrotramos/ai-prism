@@ -44,6 +44,7 @@ import type { Member, StudioStore, Who } from '../db/studioAgentsApi.ts'
 import { graphHash } from '../db/studioAgents.ts'
 import type { StudioAgent } from '../db/studioAgents.ts'
 import type { ShareRequest } from '../db/agentSharing.ts'
+import { errCode } from '../agents/sources.ts'
 import { logger } from '../log.ts'
 
 type Loose = any
@@ -82,13 +83,6 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1
 const ID = /^[0-9]{1,15}$/
 
-/** What a log line may say about a failure: the database or system code (42P01, ECONNREFUSED) or else the class name. Never the text, which can carry a host, a path or a value. */
-function errTag(e: unknown): string {
-  const c = (e as { code?: unknown } | null)?.code
-  if (typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c)) return `code=${c}`
-  const n = (e as { constructor?: { name?: unknown } } | null)?.constructor?.name
-  return `class=${typeof n === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(n) ? n : 'unknown'}`
-}
 /** The numeric ids of the route (agent, run, request), taken from the params only when they are plain integers. */
 function idTag(req: Request): string {
   const out: string[] = []
@@ -197,7 +191,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
         await fn(req, res, { who, settings })
       } catch (e) {
         if (e instanceof ScimUnavailableError) return code(res, 503, 'scim_unavailable')
-        logger.warn(`studio agents: ${what} failed (${errTag(e)}${idTag(req)})`)
+        logger.warn(`studio agents: ${what} failed (err=${errCode(e)}${idTag(req)})`)
         if (!res.headersSent) code(res, 500, 'internal_error')
         else if (!res.writableEnded) res.end()
       }
@@ -534,7 +528,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
         output = result.output ?? ''
         timing = result.timing ?? timing
       } catch (e) {
-        logger.warn(`studio agents: run failed (${errTag(e)} agent=${a.id} run=${runId})`) // the exception text can carry a host or a path: only its code or class is logged
+        logger.warn(`studio agents: run failed (err=${errCode(e)} agent=${a.id} run=${runId})`) // the exception text can carry a host or a path: only its code or class is logged
       }
       try {
         costUsd = await (deps.priceUsage ?? defaultPrice)(model, result?.usage ?? { prompt_tokens: 0, completion_tokens: 0 })
@@ -552,7 +546,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
           errorCode: errorCode ?? null,
           costUsd,
         })
-        .catch((e) => logger.warn(`studio agents: finishing the run row failed (${errTag(e)} run=${runId})`))
+        .catch((e) => logger.warn(`studio agents: finishing the run row failed (err=${errCode(e)} run=${runId})`))
     } finally {
       finished = true
       live.delete(runId)
