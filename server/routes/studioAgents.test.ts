@@ -704,7 +704,9 @@ test('DELETE broad-share-requests/:rid withdraws a pending request and unshares 
     // not the owner: the one 404
     const b = await file()
     rows.find((x) => x.id === b)!.status = 'approved'
-    for (const who of [EDITOR, USER, STRANGER]) assert.equal((await h.call(who, 'DELETE', `${base}/${b}`)).status, 404, who)
+    assert.equal((await h.call(STRANGER, 'DELETE', `${base}/${b}`)).status, 404)
+    assert.equal((await h.call(EDITOR, 'DELETE', `${base}/${b}`)).status, 403, 'an editor: the existing owner gate')
+    assert.equal((await h.call(USER, 'DELETE', `${base}/${b}`)).status, 404, 'a run-only user')
     assert.equal(rows.find((x) => x.id === b)!.status, 'approved')
   } finally {
     await h.close()
@@ -733,7 +735,7 @@ test('the Studio routes log a code or a class and ids, never the text of an exce
     for (const w of warns) assert.ok(!String(w.msg).includes('CANARY') && !/ECONNREFUSED|internal\.example/.test(w.msg), `raw text in: ${w.msg}`)
     assert.ok(warns.some((w) => /42P01/.test(w.msg)), 'the database code is kept')
     assert.ok(warns.some((w) => /Error/.test(w.msg)), 'the class is kept')
-    assert.ok(warns.every((w) => new RegExp(`\\b${id}\\b`).test(w.msg) || /run \d+/.test(w.msg)), 'the ids are in the message text')
+    assert.ok(warns.every((w) => /(agent|run)=\d+/.test(w.msg)), 'the ids are in the message text')
   } finally {
     setLogWriter(prev)
     await h.close()

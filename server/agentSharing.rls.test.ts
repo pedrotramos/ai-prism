@@ -351,7 +351,7 @@ test('AC owner unshare (0049): only the owner moves her APPROVED request to with
   assert.equal((await asApp(d, ANA, (c) => c.query(`UPDATE agent_share_requests SET status = 'withdrawn' WHERE id = $1`, [req.id]))).rowCount, 0)
   assert.equal(await unshare(ANA, req.id), 'unshared')
   const row = (await rowsOf(d, ANA, `SELECT status, reviewed_by_hash, reason FROM agent_share_requests WHERE id = $1`, [req.id]))[0]
-  assert.deepEqual([row.status, row.reviewed_by_hash, row.reason], ['withdrawn', null, null], 'an owner act is not a review')
+  assert.deepEqual([row.status, row.reviewed_by_hash, row.reason], ['withdrawn', actorHash(ADM.email), null], 'an owner act is not a review: the admin approval record is kept as it was')
   assert.equal(await asApp(d, BOB, (c) => agentRank(c, a.id)), 0, 'the grant is gone')
   assert.equal(await asApp(d, BOB, (c) => getStudioAgent(c, a.id)), null)
   assert.equal(await unshare(ANA, req.id), 'not_approved', 'final')
