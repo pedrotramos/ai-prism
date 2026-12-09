@@ -131,6 +131,14 @@ test('check mode keeps the asset marker (the checker treats a resolved DS asset 
   assert.ok(c.includes('data-ds-asset-id="logo"') && c.includes('src="data:image/svg+xml;base64,PHN2Zy8+"'))
 })
 
+test('check mode stamps data-ds-resolved only on resolved <img>, and strips a model-written one', () => {
+  const c = buildSlideDocument('<section><img data-ds-asset-id="logo" alt=""><img data-ds-asset-id="nope" alt=""><svg data-ds-resolved="1" data-ds-asset-id="logo" src="x"></svg><p DATA-DS-RESOLVED>t</p><img data-ds-resolved=1 src="data:x"></section>', TEMPLATE, { version: 1, mode: 'check' })
+  assert.equal((c.match(/data-ds-resolved/gi) || []).length, 1)
+  assert.match(c, /<img [^>]*data-ds-asset-id="logo"[^>]*data-ds-resolved="1"/)
+  const view = buildSlideDocument('<section><img data-ds-asset-id="logo" alt=""></section>', TEMPLATE, { version: 1, mode: 'view' })
+  assert.ok(!view.includes('data-ds-resolved'))
+})
+
 test('a null template renders tokenless, like a deck with no design system', () => {
   const d = buildSlideDocument(SAMPLES[1], null, { version: 1, mode: 'view' })
   assert.ok(d.includes('<style data-ds-tokens></style>'))

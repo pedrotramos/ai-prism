@@ -126,7 +126,11 @@ ${
  */
 export function buildSlideDocument(sectionHtml: string | null | undefined, template: SlideDocTemplate | null | undefined, opts: SlideDocOptions): string {
   const tokenStyle = buildDeckTokenStyle(template)
-  const body = resolveDeckAssets(sectionHtml, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || opts.mode === 'check' })
+  const check = opts.mode === 'check'
+  // `data-ds-resolved` is ours alone: drop any the model wrote (any tag, any spelling of the
+  // value) so only the resolver below can set it, and only on <img> it filled from the asset map.
+  const input = check ? (sectionHtml || '').replace(/data-ds-resolved(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, '') : sectionHtml
+  const body = resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check })
   const csp = opts.mode === 'check' ? `<meta http-equiv="Content-Security-Policy" content="${CHECK_CSP}">\n` : ''
   return `<!doctype html><html><head><meta charset="utf-8">
 ${csp}<style data-ds-tokens>${tokenStyle}</style>
