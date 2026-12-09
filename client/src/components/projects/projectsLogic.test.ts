@@ -194,6 +194,13 @@ test('precheckUploads(): with archives on, a .zip passes the type check and answ
   assert.deepEqual(precheckUploads([f('a.pdf', 1), f('b.pdf', 1), f('p.zip', 1)], LIMITS, 0, archive).rejected, [{ name: 'p.zip', reason: 'count' }])
 })
 
+test('precheckUploads(): project ZIPs do not exceed the project upload cap', () => {
+  const f = { name: 'large.zip', size: 26 * 1024 * 1024 }
+  const projectLimits = { ...LIMITS, fileMaxBytes: 25 * 1024 * 1024 }
+  const chatArchivePolicy = { extensions: ['zip'], maxBytes: 50 * 1024 * 1024 }
+  assert.deepEqual(precheckUploads([f], projectLimits, 0, chatArchivePolicy).rejected, [{ name: 'large.zip', reason: 'size' }])
+})
+
 test('uploadOutcome(): rows added and the members the server skipped, with the reason', () => {
   assert.deepEqual(uploadOutcome({ files: [{ id: 1 }, { id: 2 }], skipped: [{ path: 'p/logo.png', reason: 'unsupported_type' }, { path: 'p/x.md', reason: 'over_count' }] }, 1), {
     added: 2,

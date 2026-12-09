@@ -7,6 +7,7 @@ import {
   bundleOriginOf,
   collectFromDrop,
   entriesFromFileList,
+  MAX_WALK,
   markBundle,
   packFolder,
   parseArchivePolicy,
@@ -173,6 +174,38 @@ test('packFolder: a zip named <folder>.zip holding exactly the relative paths, n
   const zip = await JSZip.loadAsync(await zipFile.arrayBuffer())
   assert.deepEqual(Object.keys(zip.files).sort(), ['a.md', 'src/b.ts'])
   assert.equal(await zip.file('src/b.ts')!.async('string'), 'export {}')
+})
+
+test('prefilter and packFolder keep the generated ZIP within the server compressed-byte cap', async () => {
+  const smallPolicy = { ...policy, maxBytes: 10 }
+  const input = new File([new Uint8Array(10)], 'small.md')
+  const selected = prefilter([{ path: 'small.md', file: input }], smallPolicy)
+  const zip = await packFolder(selected.keep, 'small')
+  assert.ok(zip.size <= smallPolicy.maxBytes, `generated ${zip.size} bytes over ${smallPolicy.maxBytes}`)
+})
+
+test('collectFromDrop stops enumerating a wide directory at the walk cap', async () => {
+  const pageSize = 100
+  const total = 20_000
+  const children = Array.from({ length: total }, (_, i) => file(`${i}.md`))
+  let offset = 0
+  let readCalls = 0
+  const root = {
+    isFile: false,
+    isDirectory: true,
+    name: 'wide',
+    createReader: () => ({
+      readEntries: (ok: (batch: unknown[]) => void) => {
+        readCalls++
+        const batch = children.slice(offset, offset + pageSize)
+        offset += pageSize
+        ok(batch)
+      },
+    }),
+  }
+  const result = await collectFromDrop(root as never)
+  assert.equal(result.truncated, true)
+  assert.ok(readCalls <= Math.ceil((MAX_WALK + 1) / pageSize), `enumerated ${readCalls * pageSize} entries`)
 })
 
 test('bundleOriginOf: unmarked files are not bundles; markBundle tags a picked .zip', () => {
