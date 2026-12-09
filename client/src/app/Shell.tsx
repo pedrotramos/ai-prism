@@ -328,6 +328,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           projectId={s.projectId}
           email={cfg.email}
           limits={projects.limits}
+          archive={cfg.archive}
           onBack={() => s.openProjects()}
           onChanged={refreshProjects}
           onOpenChat={s.openSession}

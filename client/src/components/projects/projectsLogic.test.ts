@@ -9,6 +9,7 @@ import {
   fileContextState,
   describeFailure,
   precheckUploads,
+  uploadOutcome,
   busyNotice,
   nextBusy,
   contextSummary,
@@ -179,4 +180,35 @@ test('ProjectsApiError keeps the existing enumerable property order when seriali
   const error = new ProjectsApiError(403, 'forbidden')
   assert.deepEqual(Object.keys(error), ['name', 'status', 'code'])
   assert.equal(JSON.stringify(error), '{"name":"ProjectsApiError","status":403,"code":"forbidden"}')
+})
+
+// B31-4: a .zip (picked, or a folder packed by the browser) is one upload that becomes many rows
+test('precheckUploads(): with archives on, a .zip passes the type check and answers to the project upload cap', () => {
+  const f = (name: string, size: number) => ({ name, size })
+  const archive = { extensions: ['zip'] }
+  const big = { ...LIMITS, fileMaxBytes: 50_000 }
+  assert.deepEqual(precheckUploads([f('proj.zip', 40_000)], big, 0, archive), { ok: [f('proj.zip', 40_000)], rejected: [] })
+  assert.deepEqual(precheckUploads([f('proj.zip', 60_000)], big, 0, archive).rejected, [{ name: 'proj.zip', reason: 'size' }])
+  // off (no archive option): .zip is a type the project does not take, as before
+  assert.deepEqual(precheckUploads([f('proj.zip', 10)], LIMITS, 0).rejected, [{ name: 'proj.zip', reason: 'type' }])
+  // a zip still counts as one of the files of the upload
+  assert.deepEqual(precheckUploads([f('a.pdf', 1), f('b.pdf', 1), f('p.zip', 1)], LIMITS, 0, archive).rejected, [{ name: 'p.zip', reason: 'count' }])
+})
+
+test('precheckUploads(): project ZIPs do not exceed the project upload cap', () => {
+  const f = { name: 'large.zip', size: 26 * 1024 * 1024 }
+  const projectLimits = { ...LIMITS, fileMaxBytes: 25 * 1024 * 1024 }
+  const chatArchivePolicy = { extensions: ['zip'], maxBytes: 50 * 1024 * 1024 } // an extra field a caller may still hold: ignored
+  assert.deepEqual(precheckUploads([f], projectLimits, 0, chatArchivePolicy).rejected, [{ name: 'large.zip', reason: 'size' }])
+})
+
+test('uploadOutcome(): rows added and the members the server skipped, with the reason', () => {
+  assert.deepEqual(uploadOutcome({ files: [{ id: 1 }, { id: 2 }], skipped: [{ path: 'p/logo.png', reason: 'unsupported_type' }, { path: 'p/x.md', reason: 'over_count' }] }, 1), {
+    added: 2,
+    skipped: [{ path: 'p/logo.png', reason: 'unsupported_type' }, { path: 'p/x.md', reason: 'over_count' }],
+  })
+  // the plain 201 answer (no archive): what was sent was added, nothing skipped
+  assert.deepEqual(uploadOutcome({ files: [{ id: 1 }] }, 1), { added: 1, skipped: [] })
+  assert.deepEqual(uploadOutcome(undefined, 3), { added: 3, skipped: [] })
+  assert.deepEqual(uploadOutcome({ files: [], skipped: 'bad' }, 1), { added: 0, skipped: [] })
 })

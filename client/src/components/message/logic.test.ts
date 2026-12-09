@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  coerceAttachmentItems,
   coerceAttachments,
   splitTrailingNotice,
   toolCallView,
@@ -288,4 +289,31 @@ test('formatSeconds: one decimal under 10 s, whole seconds above, null for nothi
   assert.equal(formatSeconds(18400), '18s')
   assert.equal(formatSeconds(0), null)
   assert.equal(formatSeconds(null), null)
+})
+
+// B31-4: the object-form attachment the server stores for a ZIP or folder (read/skipped/members/skippedList)
+test('coerceAttachmentItems: strings stay plain, a bundle object carries its counts and skipped list', () => {
+  const raw = JSON.stringify([
+    'report.pdf',
+    { name: 'proj.zip', kind: 'folder', read: 2, skipped: 3, members: [{ path: 'a.md', chars: 5 }], skippedList: [{ path: 'logo.png', reason: 'unsupported_type' }, { path: '.env', reason: 'secret_like' }] },
+    { name: 'plain-object' },
+    7,
+  ])
+  const items = coerceAttachmentItems(raw)
+  assert.deepEqual(items.map((i) => i.name), ['report.pdf', 'proj.zip', 'plain-object', '7'])
+  assert.equal(items[0]!.bundle, undefined)
+  assert.equal(items[2]!.bundle, undefined)
+  const b = items[1]!.bundle!
+  assert.equal(b.kind, 'folder')
+  assert.equal(b.read, 2)
+  assert.equal(b.skipped, 3)
+  assert.deepEqual(b.skippedList, [{ path: 'logo.png', reason: 'unsupported_type' }, { path: '.env', reason: 'secret_like' }])
+  // the string view older code reads is unchanged
+  assert.deepEqual(coerceAttachments(raw), ['report.pdf', 'proj.zip', 'plain-object', '7'])
+})
+test('coerceAttachmentItems survives malformed bundle fields', () => {
+  const items = coerceAttachmentItems([{ name: 'z.zip', kind: 'zip', read: 'x', skipped: -1, skippedList: 'nope' }])
+  assert.equal(items[0]!.bundle!.read, 0)
+  assert.equal(items[0]!.bundle!.skipped, 0)
+  assert.deepEqual(items[0]!.bundle!.skippedList, [])
 })

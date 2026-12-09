@@ -1,0 +1,72 @@
+[
+  {
+    "id": "pt-kpi-cover",
+    "lang": "pt",
+    "covers": ["cover", "kpi-band", "closing"],
+    "slides": 4,
+    "prompt": "Crie uma apresentação de 4 slides em português para a diretoria sobre os resultados do primeiro semestre da área de dados da Vértice Logística. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Slide 1: capa. Slide 2: faixa de 4 indicadores grandes: tempo médio de entrega 2,4 dias (antes 3,1), pedidos entregues no prazo 96,3%, custo por entrega R$ 11,80 (antes R$ 14,20) e NPS logístico 72. Slide 3: faixa de 3 indicadores de plataforma de dados: 38 pipelines em produção, 99,5% de disponibilidade e 41% de redução no custo de consultas. Slide 4: encerramento com a decisão que peço à diretoria: aprovar a expansão para as 3 regionais restantes no segundo semestre."
+  },
+  {
+    "id": "pt-three-cards",
+    "lang": "pt",
+    "covers": ["cover", "cards-3", "closing"],
+    "slides": 4,
+    "prompt": "Monte uma apresentação de 4 slides em português para o comitê de tecnologia da Harmonia Seguros sobre os três pilares da estratégia de governança de dados. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Slide 1: capa. Slide 2: três cartões lado a lado: Catálogo único (todos os ativos descobríveis em um só lugar), Acesso por política (permissões por papel em vez de por tabela) e Qualidade medida (indicadores de qualidade publicados por domínio). Slide 3: três cartões sobre os benefícios: auditoria em horas e não em semanas, menos cópias de dados, decisões com números conciliados. Slide 4: encerramento com o próximo passo concreto: piloto de 6 semanas na área de sinistros."
+  },
+  {
+    "id": "pt-comparison-matrix",
+    "lang": "pt",
+    "covers": ["cover", "comparison-matrix", "closing"],
+    "slides": 4,
+    "prompt": "Faça uma apresentação de 4 slides em português comparando a arquitetura atual de dados do Grupo Aurora com a arquitetura proposta. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Slide 1: capa. Slide 2: uma matriz de comparação Atual versus Proposta com 5 critérios: tempo para novo relatório (3 semanas versus 2 dias), custo de armazenamento (três cópias dos dados versus uma), governança (regras por sistema versus política central), latência dos dados (D+1 versus minutos) e autonomia das áreas (depende de TI versus autoatendimento). Slide 3: riscos da migração e como mitigar, em quatro itens. Slide 4: encerramento com a recomendação final."
+  },
+  {
+    "id": "pt-roadmap",
+    "lang": "pt",
+    "covers": ["cover", "timeline", "closing"],
+    "slides": 4,
+    "prompt": "Crie uma apresentação de 4 slides em português com o roadmap de 12 meses da migração de dados da rede de varejo Praça Nova. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Slide 1: capa. Slide 2: linha do tempo com 4 fases: Fase 1 Diagnóstico (meses 1 a 2, inventário de fontes e priorização), Fase 2 Fundação (meses 3 a 5, ambiente, segurança e catálogo), Fase 3 Migração (meses 6 a 9, 40 pipelines críticos e desligamento do legado) e Fase 4 Escala (meses 10 a 12, autoatendimento e modelos de IA). Slide 3: marcos e entregas de cada fase, com o responsável de cada uma. Slide 4: encerramento com o pedido de patrocínio executivo e a data de kickoff em março."
+  },
+  {
+    "id": "pt-bar-chart",
+    "lang": "pt",
+    "covers": ["cover", "bar-chart", "closing"],
+    "slides": 4,
+    "prompt": "Gere uma apresentação de 4 slides em português para o time comercial da Nexo Telecom sobre a receita por região em 2025. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Use exatamente estes números (em R$ milhões): Sudeste 412, Sul 238, Nordeste 197, Centro-Oeste 121, Norte 64. Slide 1: capa. Slide 2: gráfico de barras com a receita por região, destacando a conclusão no título. Slide 3: gráfico de barras com a variação anual por região em pontos percentuais: Sudeste 4,1, Sul 6,8, Nordeste 9,2, Centro-Oeste 7,5, Norte 12,3. Slide 4: encerramento com duas ações recomendadas."
+  },
+  {
+    "id": "pt-narrative-12",
+    "lang": "pt",
+    "covers": ["cover", "agenda", "cards", "kpi-band", "timeline", "comparison-matrix", "architecture-flow", "closing"],
+    "slides": 12,
+    "prompt": "Crie uma apresentação executiva de 12 slides em português para o conselho da Cooperativa Verde Sul sobre a modernização da plataforma de dados e de IA. Já tenho todo o contexto, não faça perguntas: gere o deck agora, com exatamente 12 slides e um arco narrativo (contexto, problema, solução, prova, plano, decisão). Slide 1 capa. Slide 2 agenda. Slide 3 contexto: a cooperativa cresceu 3 vezes em 5 anos e os dados ficaram em 14 sistemas. Slide 4 problema: três dores em cartões (relatórios divergentes, fechamento mensal em 9 dias, risco regulatório). Slide 5 visão da solução: diagrama com fontes, plataforma central e consumidores. Slide 6 faixa de 4 indicadores esperados: fechamento em 3 dias, 60% menos relatórios manuais, 1 fonte de verdade, 30% menos custo de infraestrutura. Slide 7 comparação antes e depois em 4 critérios. Slide 8 casos de uso de IA priorizados (previsão de safra, crédito rural, atendimento). Slide 9 roadmap em 3 fases. Slide 10 investimento e retorno com os números de apoio. Slide 11 riscos e mitigação. Slide 12 encerramento com a decisão pedida ao conselho: aprovar a fase 1."
+  },
+  {
+    "id": "en-architecture-flow",
+    "lang": "en",
+    "covers": ["cover", "architecture-flow", "closing"],
+    "slides": 4,
+    "prompt": "Create a 4-slide presentation in English for the platform engineering leadership of Brightline Payments explaining the target data architecture. I already have all the context, so do not ask questions: generate the deck now. Slide 1: cover. Slide 2: an architecture flow diagram with four columns of nodes joined by arrows: Sources (card transactions, merchant app events, CRM, partner files), Ingestion (streaming ingest, batch ingest), a highlighted central Lakehouse platform (governed storage, catalog and lineage, compute), and Consumers (fraud model, finance dashboards, partner APIs). Slide 3: how a transaction moves through the platform from event to fraud score in under two seconds, in 4 numbered steps. Slide 4: closing with the next step: approve a 6-week proof of concept."
+  },
+  {
+    "id": "en-dense-text",
+    "lang": "en",
+    "covers": ["cover", "dense-text", "closing"],
+    "slides": 3,
+    "prompt": "Create a 3-slide presentation in English for the security review board at Kestrel Health about the proposed data access policy. I already have all the context, so do not ask questions: generate the deck now. Slide 1: cover. Slide 2: one deliberately dense policy slide that must still fit and stay readable, covering these 9 rules in full sentences: access is granted by role and never by individual table; every request expires after 90 days unless renewed; patient identifiers are masked by default for analysts; clinicians may unmask only inside a treatment relationship; exports leave the platform only through the approved gateway; all queries are logged and retained for 7 years; service accounts have no interactive login; break-glass access requires two approvers and is reviewed within 24 hours; any exception needs a written risk acceptance signed by the data owner. Slide 3: closing with the decision requested: adopt the policy on 1 February."
+  },
+  {
+    "id": "es-data-table",
+    "lang": "es",
+    "covers": ["cover", "data-table", "closing"],
+    "slides": 4,
+    "prompt": "Crea una presentación de 4 diapositivas en español para el comité financiero de Banco Meridiano sobre el costo de la plataforma de datos por área. Ya tengo todo el contexto, no hagas preguntas: genera el deck ahora. Diapositiva 1: portada. Diapositiva 2: una tabla de datos con estas columnas: Área, Usuarios activos, Consultas por mes, Costo mensual (USD) y Variación contra el trimestre anterior. Filas: Riesgo, 85, 41200, 18400, +6%; Finanzas, 62, 29800, 12900, -3%; Comercial, 140, 58300, 22100, +11%; Operaciones, 54, 17600, 7800, -8%; Cumplimiento, 31, 9400, 4200, +2%. Diapositiva 3: tres conclusiones que se desprenden de la tabla. Diapositiva 4: cierre con la recomendación: asignar presupuesto por área desde el próximo trimestre."
+  },
+  {
+    "id": "es-long-headlines",
+    "lang": "es",
+    "covers": ["cover", "long-headlines", "cards", "closing"],
+    "slides": 4,
+    "prompt": "Prepara una presentación de 4 diapositivas en español para la gerencia de Distribuidora Andina sobre por qué consolidar los datos comerciales. Ya tengo todo el contexto, no hagas preguntas: genera el deck ahora. Los títulos deben ser frases completas y largas que expresen la conclusión, de más de 14 palabras cada una. Diapositiva 1: portada con un título largo de valor. Diapositiva 2: tres tarjetas sobre qué se pierde hoy con los datos dispersos en cinco sistemas de ventas. Diapositiva 3: tres tarjetas sobre qué se gana al consolidarlos en una sola plataforma gobernada. Diapositiva 4: cierre con una llamada a la acción concreta y un plazo de 30 días."
+  }
+]
