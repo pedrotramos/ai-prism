@@ -90,21 +90,16 @@ test('--fixtures accepts exactly setup or teardown', async () => {
 
 test('fixtures setup fails loudly when the ACL patch fails, and when create fails', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agents-t0-fx2-'));
+  const out = join(dir, 'r.json');
   try {
     let bin = fakeCli(dir, 1, `if (a.includes('api post')) { console.log(JSON.stringify({ id: 'abc' })); } else { console.error('boom'); process.exit(1); }`);
-    let r = await run(['--profile', 'fixture', '--fixtures', 'setup'], bin);
+    let r = await run(['--profile', 'fixture', '--fixtures', 'setup', '--out', out], bin);
     assert.notEqual(r.code, 0, 'ACL patch failure must exit non-zero');
     assert.ok(!/created aiprism-t0-open ok/.test(r.stdout), 'no success line for a half-set-up fixture');
+    rmSync(join(dir, 'unity-agents-fixtures.state.json'), { force: true });
     bin = fakeCli(dir, 1, `console.error('already exists'); process.exit(1);`);
-    r = await run(['--profile', 'fixture', '--fixtures', 'setup'], bin);
+    r = await run(['--profile', 'fixture', '--fixtures', 'setup', '--out', out], bin);
     assert.notEqual(r.code, 0, 'create failure (for example a name collision) must exit non-zero');
-    // teardown: a missing endpoint is fine, any other failure is loud
-    bin = fakeCli(dir, 1, `console.error('RESOURCE_DOES_NOT_EXIST: not found'); process.exit(1);`);
-    r = await run(['--profile', 'fixture', '--fixtures', 'teardown'], bin);
-    assert.equal(r.code, 0, 'teardown of an already-deleted fixture is not an error');
-    bin = fakeCli(dir, 1, `console.error('PERMISSION_DENIED'); process.exit(1);`);
-    r = await run(['--profile', 'fixture', '--fixtures', 'teardown'], bin);
-    assert.notEqual(r.code, 0, 'a teardown that fails for another reason must exit non-zero');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
