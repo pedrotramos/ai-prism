@@ -35,11 +35,11 @@ const ERROR_CODES = new Set([
   'blocked_url', 'invalid_card', 'unsupported_auth', 'auth_required', 'no_access', 'unavailable', 'not_ready', 'not_found', 'forbidden', 'network',
 ])
 /** The catalog key of an error code: only a code this card knows is shown, anything else is the generic message. */
-export const catalogErrorKey = (code: string): string => `agentCatalog.error.${ERROR_CODES.has(code) ? code : 'internal_error'}`
+export const catalogErrorKey = (code: string): string => `agents.catalog.error.${ERROR_CODES.has(code) ? code : 'internal_error'}`
 
 const STATUSES = new Set(['ok', 'needs_secret', 'invalid_card', 'card_not_public', 'unreachable', 'pending'])
-export const catalogStatusKey = (status: string): string => `agentCatalog.status.${STATUSES.has(status) ? status : 'pending'}`
-export const strategyKey = (s: CatalogStrategy): string => `agentCatalog.strategy.${s === 'databricks-obo' ? 'obo' : s === 'app-credential' ? 'app' : 'oauth'}`
+export const catalogStatusKey = (status: string): string => `agents.catalog.status.${STATUSES.has(status) ? status : 'pending'}`
+export const strategyKey = (s: CatalogStrategy): string => `agents.catalog.strategy.${s === 'databricks-obo' ? 'obo' : s === 'app-credential' ? 'app' : 'oauth'}`
 
 /** The environment variable that must hold an app-credential secret (the server's rule: A2A_APP_CRED_<PROVIDER>). */
 export const secretEnvName = (providerId: string): string => `A2A_APP_CRED_${providerId.toUpperCase().replace(/-/g, '_')}`

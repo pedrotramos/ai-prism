@@ -8,12 +8,12 @@ import type { CatalogEntry } from './adminCatalogLogic.ts'
 const entry = (over: Partial<CatalogEntry> = {}): CatalogEntry => ({ id: 1, slug: 'a', displayName: 'A', description: '', cardUrl: 'https://a.example.com/c', authStrategy: 'databricks-obo', providerId: null, configStatus: 'ok', configErrorCode: null, enabled: false, streaming: true, skills: [], runsAs: 'invoker', secretConfigured: null, createdAt: 1, updatedAt: 1, ...over })
 
 test('only a code the card knows is shown; anything else is the generic message', () => {
-  assert.equal(catalogErrorKey('blocked_url'), 'agentCatalog.error.blocked_url')
-  assert.equal(catalogErrorKey('not_ready'), 'agentCatalog.error.not_ready')
-  assert.equal(catalogErrorKey('<script>'), 'agentCatalog.error.internal_error')
-  assert.equal(catalogStatusKey('needs_secret'), 'agentCatalog.status.needs_secret')
-  assert.equal(catalogStatusKey('weird'), 'agentCatalog.status.pending')
-  assert.equal(strategyKey('app-credential'), 'agentCatalog.strategy.app')
+  assert.equal(catalogErrorKey('blocked_url'), 'agents.catalog.error.blocked_url')
+  assert.equal(catalogErrorKey('not_ready'), 'agents.catalog.error.not_ready')
+  assert.equal(catalogErrorKey('<script>'), 'agents.catalog.error.internal_error')
+  assert.equal(catalogStatusKey('needs_secret'), 'agents.catalog.status.needs_secret')
+  assert.equal(catalogStatusKey('weird'), 'agents.catalog.status.pending')
+  assert.equal(strategyKey('app-credential'), 'agents.catalog.strategy.app')
 })
 
 test('the form is checked as the server checks it', () => {
