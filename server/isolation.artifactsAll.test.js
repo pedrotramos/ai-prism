@@ -390,6 +390,29 @@ test('scope=all keyset: an artifact reached by two routes with different dates i
   assert.equal(full.filter((k) => k === `deck:${fx.b.dual}`).length, 1)
 })
 
+// Cheap diagnostics for the cost test (the 771 s run of PR #313 left no trace of WHICH phase stalled): every phase logs its elapsed time, and a phase
+// that runs past SLOW_PHASE_MS also logs, every SLOW_PHASE_MS, what the backends of this database wait on (pg_stat_activity wait events and the
+// ungranted locks), so a repeat names the cause. Nothing here limits or changes the test.
+const SLOW_PHASE_MS = 20_000
+async function timed(name, fn) {
+  const t0 = Date.now()
+  const watchdog = setInterval(async () => {
+    const waits = await superuser(
+      `SELECT pid, state, wait_event_type, wait_event, round(extract(epoch FROM now() - query_start)) AS secs, left(query, 120) AS query
+         FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() ORDER BY query_start`,
+      [DB]
+    ).then((r) => r.rows, (e) => [{ error: e.message }])
+    const locks = await superuser(`SELECT l.pid, l.locktype, l.mode FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.datname = $1 AND NOT l.granted`, [DB]).then((r) => r.rows, () => [])
+    console.log(`[cost-test] SLOW phase "${name}" ${Date.now() - t0} ms so far; backends: ${JSON.stringify(waits)}; ungranted locks: ${JSON.stringify(locks)}`)
+  }, SLOW_PHASE_MS)
+  try {
+    return await fn()
+  } finally {
+    clearInterval(watchdog)
+    console.log(`[cost-test] phase "${name}": ${Date.now() - t0} ms`)
+  }
+}
+
 test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no per-row function call (work counted, not time)', { skip: SKIP, timeout: 180_000 }, async () => {
   const s = await session(DAVE, 'dave chat')
   const gen = (table, col, val, cast, n, offset) =>
@@ -398,9 +421,11 @@ test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no
        SELECT $1, $2, 'dave ' || g, $3${cast}, now() - (g + $5) * interval '1 second', now() - (g + $5) * interval '1 second' FROM generate_series(1, $4::int) g`,
       [s, DAVE, val, n, offset]
     )
-  await gen('chat_decks', 'slides', '["<section>x</section>"]', '::jsonb', 2500, 0)
-  await gen('chat_documents', 'markdown', '# x', '', 1500, 3000)
-  await gen('chat_spreadsheets', 'spec', '{"sheets":[]}', '::jsonb', 1000, 6000)
+  await timed('seed 5,000 artifacts', async () => {
+    await gen('chat_decks', 'slides', '["<section>x</section>"]', '::jsonb', 2500, 0)
+    await gen('chat_documents', 'markdown', '# x', '', 1500, 3000)
+    await gen('chat_spreadsheets', 'spec', '{"sheets":[]}', '::jsonb', 1000, 6000)
+  })
   assert.equal(Number((await q(`SELECT (SELECT count(*) FROM chat_decks WHERE user_email = $1) + (SELECT count(*) FROM chat_documents WHERE user_email = $1) + (SELECT count(*) FROM chat_spreadsheets WHERE user_email = $1) AS n`, [DAVE]))[0].n), 5000)
   // one more route into a few of them, so the dedup has work to do
   const some = await q(`SELECT id FROM chat_decks WHERE user_email = $1 ORDER BY id LIMIT 3`, [DAVE])
@@ -408,8 +433,8 @@ test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no
 
   // The statistics are final before anything is measured: the plan the list gets depends on them (autovacuum would analyze the seed at an
   // arbitrary moment, and the plan, hence the fixed policy cost below, would change under the test). ANALYZE here makes it one plan, always.
-  await q('ANALYZE')
-  const listCalls = async (email, limit) => {
+  await timed('ANALYZE', () => q('ANALYZE'))
+  const listCalls = async (email, limit, mutate = (sql) => sql) => {
     // The calls are read INSIDE the transaction that runs the list, from pg_stat_xact_user_functions: the backend's own transaction-local
     // counter, exact and immediate. The cluster-wide pg_stat_user_functions is flushed lazily (an idle backend reports every 1-10 s), so a
     // snapshot before and after also caught the seed and the previous tests of this file landing in the window.
@@ -420,7 +445,7 @@ test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no
     const read = async (c) => Object.fromEntries((await c.query(`SELECT funcname, calls FROM pg_stat_xact_user_functions WHERE schemaname = 'ai_prism'`)).rows.map((r) => [r.funcname, Number(r.calls)]))
     const page = await asIdentity(email, async (c) => {
       const before = await read(c)
-      const p = await listArtifactsTx({ query: (sql, params) => (st.push(String(sql)), c.query(sql, params)) }, email, parse({ scope: 'all', limit: String(limit) }))
+      const p = await listArtifactsTx({ query: (sql, params) => (st.push(String(sql)), c.query(mutate(String(sql)), params)) }, email, parse({ scope: 'all', limit: String(limit) }))
       const after = await read(c)
       counted = Object.fromEntries(Object.entries(after).map(([f, n]) => [f, n - (before[f] ?? 0)]))
       return { p, st }
@@ -428,27 +453,46 @@ test('scope=all cost: 5,000 artifacts, the first page in <= 20 statements and no
     return { page: page.p, statements: page.st, calls: Object.fromEntries(Object.entries(counted).filter(([, n]) => n > 0)) }
   }
   // The policies of the tables are evaluated by the database with a FIXED cost per statement (their sets: a few hundred calls however many rows
-  // there are, and which functions depends on the plan); that cost is what an owner of ONE artifact pays too. A function called per row is the
-  // difference: it grows with the 5,000 rows scanned. So the work of the 5,000-artifact user is compared with that of a user with a single one.
+  // there are, and which functions depends on the plan). A function called per row is what GROWS, and it grows along two axes, both measured:
+  //   - with the rows SCANNED: the 5,000-artifact user against a user with ONE artifact (the same plan, the same constant), over the page size;
+  //   - with the rows RETURNED: the same 5,000-artifact user asking for 1 row and for 50 (49 more rows returned, the plan and the constant equal),
+  //     where any growth above a few calls is a call per returned row (a 49-row difference cannot hide in a plan constant).
   const small = await session(CARL, 'carl chat')
   await artifact('document', CARL, small, 'carl one')
-  const base = await listCalls(CARL, 24)
-  const big = await listCalls(DAVE, 24)
+  const perRowCalls = async (mutate) => {
+    const base = await listCalls(CARL, 24, mutate)
+    const big = await listCalls(DAVE, 24, mutate)
+    const one = await listCalls(DAVE, 1, mutate)
+    const fifty = await listCalls(DAVE, 50, mutate)
+    const grow = (hi, lo) => Object.keys({ ...hi.calls, ...lo.calls }).map((f) => [f, (hi.calls[f] ?? 0) - (lo.calls[f] ?? 0)]).filter(([, n]) => n > 0)
+    return { base, big, one, fifty, scanned: grow(big, base).filter(([, n]) => n > 24), returned: grow(fifty, one).filter(([, n]) => n > 5), total: grow(big, base).reduce((a, [, n]) => a + n, 0) }
+  }
+  const { base, big, one, fifty, scanned, returned, total } = await timed('page cost', () => perRowCalls())
   assert.equal(big.page.items.length, 24)
   assert.ok(big.page.nextCursor)
+  assert.equal(one.page.items.length, 1)
+  assert.equal(fifty.page.items.length, 50)
   assert.ok(big.statements.length <= 20, `${big.statements.length} statements`)
-  const names = new Set([...Object.keys(base.calls), ...Object.keys(big.calls)])
-  assert.ok(names.size > 0, 'function statistics are on')
-  const growth = [...names].map((f) => [f, (big.calls[f] ?? 0) - (base.calls[f] ?? 0)]).filter(([, n]) => n > 0)
-  // 5,000 rows are scanned: a function called per row grows by thousands (the page alone, 24 rows, by 24); the sets cost a few calls more for the 3 shares of hers
-  const perRow = growth.filter(([, n]) => n > 24)
-  assert.deepEqual(perRow, [], `no per-row function call: base ${JSON.stringify(base.calls)} big ${JSON.stringify(big.calls)}`)
-  assert.ok(growth.reduce((a, [, n]) => a + n, 0) <= 150, JSON.stringify(growth))
+  assert.ok(Object.keys(big.calls).length > 0, 'function statistics are on')
+  const shown = `base ${JSON.stringify(base.calls)} big ${JSON.stringify(big.calls)} limit1 ${JSON.stringify(one.calls)} limit50 ${JSON.stringify(fifty.calls)}`
+  assert.deepEqual(scanned, [], `no function called per row scanned: ${shown}`)
+  assert.deepEqual(returned, [], `no function called per row returned: ${shown}`)
+  assert.ok(total <= 150, shown)
+  // the detector detects: one volatile, tracked function evaluated once per returned row of the outer SELECT (the mutation of QA r1 on PR #315,
+  // 23 calls over a one-row baseline) must be caught by the returned-rows axis, and one evaluated per scanned row by the scanned-rows axis
+  await raw.query(`CREATE OR REPLACE FUNCTION ai_prism.aip_probe_row() RETURNS integer LANGUAGE plpgsql VOLATILE AS $f$ BEGIN RETURN 1; END $f$`)
+  await raw.query(`GRANT EXECUTE ON FUNCTION ai_prism.aip_probe_row() TO PUBLIC`)
+  const perReturned = (sql) => sql.replace('SELECT x.*, to_char(', 'SELECT x.*, ai_prism.aip_probe_row() AS probe, to_char(')
+  const perScanned = (sql) => sql.replace('SELECT DISTINCT ON (u.kind, u.id) u.*', 'SELECT DISTINCT ON (u.kind, u.id) u.*, ai_prism.aip_probe_row() AS probe')
+  const m1 = await perRowCalls(perReturned)
+  assert.ok(m1.returned.some(([f]) => f === 'aip_probe_row'), `the per-returned-row mutation is caught: ${JSON.stringify(m1.returned)}`)
+  const m2 = await perRowCalls(perScanned)
+  assert.ok(m2.scanned.some(([f]) => f === 'aip_probe_row') || m2.returned.some(([f]) => f === 'aip_probe_row'), `the per-scanned-row mutation is caught: ${JSON.stringify([m2.scanned, m2.returned])}`)
   const statements = big.statements
   // and the SQL of the list names no per-row function of its own
   assert.doesNotMatch(statements.join('\n'), /aip_share_rank|aip_share_valid|aip_share_access|aip_my_groups|artifactReadSql/)
   // the whole 5,000 walk is correct and a recipient with the 3 shares sees them exactly once
-  const seen = await walk(DAVE, 50)
+  const seen = await timed('keyset walk (5,000 rows, 100 pages)', () => walk(DAVE, 50))
   assert.equal(seen.length, 5000)
   assert.equal(new Set(seen).size, 5000)
 })
