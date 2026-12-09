@@ -137,3 +137,19 @@ test('a slide past the cap stops streaming (the final deck_slide corrects it)', 
   r.s.push('<section class="slide">' + 'a'.repeat(80_000))
   assert.equal(r.deltas.length, n)
 })
+
+test('flush does not bypass the 100 ms per-slide event interval', () => {
+  let t = 0
+  const times: number[] = []
+  const s = createSlideStreamer({ onDelta: () => times.push(t), now: () => t })
+  for (let i = 0; i < 10; i++) {
+    t += 100
+    s.push(`<section>${i}`)
+  }
+  t += 1
+  s.push('<section>final')
+  s.flush()
+  for (let i = 1; i < times.length; i++) {
+    assert.ok(times[i]! - times[i - 1]! >= 100, `deltas were ${times[i]! - times[i - 1]!} ms apart`)
+  }
+})
