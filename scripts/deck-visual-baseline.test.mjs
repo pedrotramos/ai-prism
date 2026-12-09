@@ -153,7 +153,7 @@ test('estimateCostUsd prices tokens per million and the guard stops BEFORE cross
   g.add(4)
   assert.equal(g.canStart(3), true)
   assert.equal(g.canStart(6.5), false, 'spent 4 + a deck expected to cost 6.5 would cross the cap')
-  g.add(5)
+  g.add(5, 3) // settles the 3 reserved by the canStart(3) above
   assert.equal(g.spent, 9)
   assert.equal(g.canStart(0.5), true)
   assert.equal(g.canStart(1.5), false)
@@ -233,6 +233,7 @@ test('renderReport: headline numbers per DS, tokens and cost, precision and the 
   assert.match(md, /12\.50/)
   assert.match(md, /precision.*100\.0%/i)
   assert.match(md, /Looked at every sheet\./)
+  assert.match(md, /Timing caveats.*proxy/s)
   assert.match(md, /50\.0%/, 'share of decks with zero errors for ref')
 })
 
@@ -318,4 +319,20 @@ test('generate retains session and usage for a partial SSE stream', async () => 
     if (server.listening) await new Promise((resolve) => server.close(resolve))
     rmSync(temp, { recursive: true, force: true })
   }
+})
+
+test('BudgetGuard settles a reservation: reserved goes back to 0 and the actual cost is spent; an unknown cost charged as the reservation keeps the cap', () => {
+  const g = new BudgetGuard({ capUsd: 10, safety: 1, firstDeckUsd: 4 })
+  const r1 = g.expected()
+  assert.equal(g.canStart(r1), true)
+  assert.equal(g.canStart(g.expected()), true)
+  assert.equal(g.reserved, 8)
+  g.add(1, r1)
+  assert.equal(g.reserved, 4)
+  assert.equal(g.spent, 1)
+  g.add(4, 4) // a deck with nothing known about its bill is charged its reservation
+  assert.equal(g.reserved, 0)
+  assert.equal(g.spent, 5)
+  assert.equal(g.canStart(5), true)
+  assert.equal(g.canStart(0.01), false)
 })

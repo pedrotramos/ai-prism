@@ -32,7 +32,8 @@ export const METRIC_KEYS = ['overflow', 'misalignment', 'overlap', 'contrast', '
 export function slideMetrics(report) {
   const m = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   for (const f of report.findings || []) {
-    if (f.rule === 'text_overflow' || f.rule === 'out_of_bounds') m.overflow++
+    // out_of_bounds is an error for TEXT and a warning for image/SVG/canvas bleed (lintSlide): only text is overflow
+    if (f.rule === 'text_overflow' || (f.rule === 'out_of_bounds' && f.severity === 'error')) m.overflow++
     else if (f.rule === 'misalignment' || f.rule === 'spacing') m.misalignment++
     else if (f.rule === 'text_overlap') m.overlap++
     else if (f.rule === 'contrast') m.contrast++
@@ -152,16 +153,22 @@ export function estimateCostUsd(usage, price = SONNET_5_5_PRICE) {
   return ((usage.prompt_tokens || 0) * price.inPerM + (usage.completion_tokens || 0) * price.outPerM) / 1e6
 }
 
-/** Spend tracker with a hard cap: `canStart` says whether one more deck, expected to cost `est`, still fits. */
+/**
+ * Spend tracker with a hard cap, safe under concurrency: `canStart(est)` RESERVES `est` when it says yes (spent + reserved + est
+ * never crosses the cap), and `add(actual, reserved)` settles the reservation to what the deck really cost. A caller that
+ * cannot know the actual cost settles with the reservation itself (fail closed).
+ */
 export class BudgetGuard {
   constructor({ capUsd, safety = 1.5, firstDeckUsd = 2 }) {
     this.capUsd = capUsd
     this.safety = safety
     this.firstDeckUsd = firstDeckUsd
     this.spent = 0
+    this.reserved = 0
     this.worst = 0
   }
-  add(usd) {
+  add(usd, reservedUsd = 0) {
+    this.reserved = Math.max(0, this.reserved - reservedUsd)
     this.spent += usd
     if (usd > this.worst) this.worst = usd
   }
@@ -170,7 +177,9 @@ export class BudgetGuard {
     return (this.worst || this.firstDeckUsd) * this.safety
   }
   canStart(est = this.expected()) {
-    return this.spent + est <= this.capUsd
+    if (this.spent + this.reserved + est > this.capUsd) return false
+    this.reserved += est
+    return true
   }
 }
 
@@ -258,7 +267,7 @@ const f1 = (v) => (v === null || v === undefined ? '–' : v.toFixed(1))
 const f2 = (v) => (v === null || v === undefined ? '–' : v.toFixed(2))
 const sec = (ms) => (ms === null || ms === undefined ? '–' : (ms / 1000).toFixed(1))
 const REPORT_ROWS = [
-  ['overflow', 'Overflow (text_overflow + text out_of_bounds)'],
+  ['overflow', 'Overflow (text_overflow + text out_of_bounds; image/SVG bleed is not counted)'],
   ['misalignment', 'Misalignment (misalignment + spacing)'],
   ['overlap', 'Text overlap'],
   ['contrast', 'Contrast violations (axe)'],
@@ -278,6 +287,7 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
   L.push(`- Generated: ${generatedAt}  ·  model: \`${model}\` (default effort)  ·  measured with \`--doc ${doc}\` + \`shared/slideLint\``)
   L.push(`- Decks: ${Object.entries(sets).map(([k, s]) => `${k} ${s.decks.length}`).join(', ')}`)
   for (const [k, s] of Object.entries(sets)) L.push(`- DS \`${k}\` snapshot hash: \`${s.dsHash}\``)
+  L.push('- Timing caveats: decks were generated up to 3 at a time (`--concurrency`), so the durations are per-request wall time under that load, not serial throughput. "Time to first visible element" is the first `deck_slide_delta` event reaching the client (paintable sanitized HTML), a proxy: no browser frame was measured.')
   L.push('')
   const keys = [...REPORT_ROWS, ...TIME_ROWS, ...TOKEN_ROWS].map((r) => r[0]).concat('adherence', 'slides')
   const stats = Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, setStats(s.decks, keys)]))
@@ -379,36 +389,40 @@ async function importDs(dir) {
   return importDesignSystemBundle(entries, { onProgress: () => {} })
 }
 
-/** One /api/chat turn as SSE → timed events. */
+/** One /api/chat turn as SSE → { events (timed), error }. A stream that breaks keeps what it already delivered (session id, usage). */
 async function turn(server, profile, email, payload, signalMs = 15 * 60_000) {
   const form = new FormData()
   form.set('payload', JSON.stringify(payload))
   const t0 = Date.now()
-  const res = await fetch(`${server}/api/chat`, {
-    method: 'POST',
-    headers: { 'x-forwarded-email': email, 'x-forwarded-access-token': bearer(profile) },
-    body: form,
-    signal: AbortSignal.timeout(signalMs),
-  })
-  if (!res.ok || !res.body) throw new Error(`/api/chat → ${res.status} ${(await res.text()).slice(0, 200)}`)
-  const { sseData } = await import('../shared/sse.ts')
   const events = []
-  const dec = new TextDecoder()
-  let buf = ''
-  for await (const chunk of res.body) {
-    buf += dec.decode(chunk, { stream: true })
-    let i
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const block = buf.slice(0, i)
-      buf = buf.slice(i + 2)
-      const data = sseData(block)
-      if (data === null) continue
-      try {
-        events.push({ t: Date.now() - t0, event: JSON.parse(data) })
-      } catch {}
+  try {
+    const res = await fetch(`${server}/api/chat`, {
+      method: 'POST',
+      headers: { 'x-forwarded-email': email, 'x-forwarded-access-token': bearer(profile) },
+      body: form,
+      signal: AbortSignal.timeout(signalMs),
+    })
+    if (!res.ok || !res.body) throw new Error(`/api/chat → ${res.status} ${(await res.text()).slice(0, 200)}`)
+    const { sseData } = await import('../shared/sse.ts')
+    const dec = new TextDecoder()
+    let buf = ''
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true })
+      let i
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        const data = sseData(block)
+        if (data === null) continue
+        try {
+          events.push({ t: Date.now() - t0, event: JSON.parse(data) })
+        } catch {}
+      }
     }
+    return { events, error: null }
+  } catch (e) {
+    return { events, error: String(e.message || e), at: Date.now() - t0 }
   }
-  return events
 }
 
 async function ledgerSum(pool, sessionId, email) {
@@ -459,7 +473,7 @@ async function generate(argv) {
     pool = new pg.default.Pool({ max: 2 })
     await pool.query('SELECT 1')
   } catch (e) {
-    console.error('no ledger access, the cap runs on the token estimate only:', e.message)
+    console.error('no ledger access: the cap runs on list-price token estimates (an upper bound) and on the full reservation for a deck with no usage seen:', e.message)
     pool = null
   }
   const guard = new BudgetGuard({ capUsd: cap })
@@ -474,45 +488,53 @@ async function generate(argv) {
   let stopped = false
   const worker = async () => {
     while (todo.length && !stopped) {
-      if (!guard.canStart()) {
+      // reserve the estimate BEFORE the deck starts: in-flight decks of the other workers count against the cap
+      const reserve = guard.expected()
+      if (!guard.canStart(reserve)) {
         stopped = true
-        console.error(`[${ds}] STOP: spent ${guard.spent.toFixed(2)} + expected ${guard.expected().toFixed(2)} would cross the US$ ${cap} cap`)
+        console.error(`[${ds}] STOP: spent ${guard.spent.toFixed(2)} + in flight ${guard.reserved.toFixed(2)} + expected ${reserve.toFixed(2)} would cross the US$ ${cap} cap`)
         return
       }
       const job = todo.shift()
       const { p, run } = job
       const tag = `${ds}/${p.id}-r${run}`
-      let events = []
       let sessionId = null
       let followups = 0
-      let usage = { prompt_tokens: 0, completion_tokens: 0 }
-      let t = null
+      const usage = { prompt_tokens: 0, completion_tokens: 0 }
+      let usageSeen = false
+      let t
       try {
-        const payload = { prompt: p.prompt, model: MODEL, temperature: 0.7 }
-        events = await turn(server, profile, email, payload)
-        t = collectTurn(events)
+        const acc = (u) => {
+          if (!u) return
+          usageSeen = true
+          usage.prompt_tokens += u.prompt_tokens || 0
+          usage.completion_tokens += u.completion_tokens || 0
+        }
+        const first = await turn(server, profile, email, { prompt: p.prompt, model: MODEL, temperature: 0.7 })
+        t = collectTurn(first.events)
+        if (first.error && !t.error) t.error = first.error
         sessionId = t.sessionId
-        const acc = (u) => u && ((usage.prompt_tokens += u.prompt_tokens || 0), (usage.completion_tokens += u.completion_tokens || 0))
         acc(t.usage)
-        let total = t.totalMs
-        let firstVisible = t.firstVisibleMs
-        if (t.kind === 'questions' && sessionId != null) {
+        if (t.kind === 'questions' && sessionId != null && !first.error) {
           followups = 1
           const more = await turn(server, profile, email, { prompt: FOLLOW_UP, sessionId, model: MODEL, temperature: 0.7 })
-          const t2 = collectTurn(more)
+          const t2 = collectTurn(more.events)
+          if (more.error && !t2.error) t2.error = more.error
           acc(t2.usage)
-          if (firstVisible === null && t2.firstVisibleMs !== null) firstVisible = total + t2.firstVisibleMs
-          total += t2.totalMs
-          t = { ...t2, firstVisibleMs: firstVisible, totalMs: total }
+          t = { ...t2, firstVisibleMs: t.firstVisibleMs ?? (t2.firstVisibleMs === null ? null : t.totalMs + t2.firstVisibleMs), totalMs: t.totalMs + (t2.totalMs ?? 0) }
         }
       } catch (e) {
         t = { kind: 'none', slides: [], title: null, error: String(e.message || e), firstVisibleMs: null, totalMs: null }
       }
+      // billed cost: the ledger when it answers, never less than the list-price estimate of the usage seen. When nothing is known
+      // about what the gateway billed (no usage event and no ledger rows) the whole reservation is charged: fail closed.
       const led = await ledgerSum(pool, sessionId, email).catch(() => null)
       const est = estimateCostUsd(usage)
-      const usd = Math.max(led?.usd || 0, est)
-      guard.add(usd)
-      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est }
+      let usd = Math.max(led?.usd || 0, est)
+      const unknown = !usageSeen && !(led && led.usd > 0)
+      if (unknown) usd = Math.max(usd, reserve)
+      guard.add(usd, reserve)
+      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est, chargedReservation: unknown, ledger: !!pool }
       writeJson(costFile, costs)
       const deck = {
         id: p.id, run, ds, dsHash, model: MODEL, lang: p.lang, prompt: p.prompt, expectedSlides: p.slides, sessionId,
