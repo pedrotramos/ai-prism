@@ -3,8 +3,9 @@
 // Usage: node scripts/spikes/unity-agents-probe.mjs --profile <name> --out <file.json> [--app <app-name>]
 //        node scripts/spikes/unity-agents-probe.mjs --profile <name> --fixtures setup|teardown   (workspace admin only)
 // Reads a short-lived token from `databricks auth token` in memory only; the token
-// is never printed or written. The output keeps statuses, error codes and field
-// NAMES, never bodies, tokens or the runner's e-mail (only a short hash).
+// is never printed or written. The output keeps statuses, allowlisted error codes,
+// a fixed message CLASS and field NAMES: never response text, redirect targets, hosts,
+// query strings, tokens or the runner's e-mail (only a short hash).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -20,18 +21,33 @@ const cli = (a) => execFileSync('databricks', a, { encoding: 'utf8', stdio: ['ig
 const host = JSON.parse(cli(['auth', 'env', '--profile', profile, '-o', 'json'])).env.DATABRICKS_HOST.replace(/\/$/, '');
 const token = JSON.parse(cli(['auth', 'token', '--profile', profile, '-o', 'json'])).access_token;
 const fx = opt('fixtures');
+if (args.includes('--fixtures') && fx !== 'setup' && fx !== 'teardown') { console.error('--fixtures must be exactly setup or teardown'); process.exit(2); }
 if (fx) { // fixtures: two external-model endpoints (no compute), one open to `users`, one not
   const api = (m, p, j) => { try { return JSON.parse(cli(['api', m, p, '--profile', profile, ...(j ? ['--json', JSON.stringify(j)] : [])]) || '{}'); } catch (e) { return { err: String(e.stderr || e.message).slice(0, 200) }; } };
+  let failed = false;
   for (const n of ['aiprism-t0-open', 'aiprism-t0-closed']) {
-    if (fx === 'teardown') { api('delete', `/api/2.0/serving-endpoints/${n}`); console.log('deleted', n); continue; }
+    if (fx === 'teardown') {
+      const d = api('delete', `/api/2.0/serving-endpoints/${n}`);
+      if (d.err && !/not.?found|does not exist|DOES_NOT_EXIST/i.test(d.err)) { console.error('teardown failed for', n); failed = true; } else console.log('deleted', n);
+      continue;
+    }
     const r = api('post', '/api/2.0/serving-endpoints', { name: n, config: { served_entities: [{ name: 'ext', external_model: { name: 'gpt-4o-mini', provider: 'openai', task: 'llm/v1/chat', openai_config: { openai_api_key_plaintext: 'not-a-real-key-aiprism-t0' } } }] } });
-    if (n.endsWith('open') && r.id) api('patch', `/api/2.0/permissions/serving-endpoints/${r.id}`, { access_control_list: [{ group_name: 'users', permission_level: 'CAN_QUERY' }] });
-    console.log('created', n, r.err ? 'ERR' : 'ok');
+    if (r.err || !r.id) { console.error('create failed for', n, '(a name collision leaves the existing endpoint untouched)'); failed = true; continue; }
+    if (n.endsWith('open')) {
+      const acl = api('patch', `/api/2.0/permissions/serving-endpoints/${r.id}`, { access_control_list: [{ group_name: 'users', permission_level: 'CAN_QUERY' }] });
+      if (acl.err) { console.error('ACL patch failed for', n, '- the fixture is half set up; run --fixtures teardown'); failed = true; continue; }
+    }
+    console.log('created', n, 'ok');
   }
-  process.exit(0);
+  process.exit(failed ? 1 : 0);
 }
 const h8 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 8);
 
+// Persisted output is allowlisted: nothing from a response body or header is stored as text.
+const CODES = new Set(['BAD_REQUEST', 'CUSTOMER_UNAUTHORIZED', 'ENDPOINT_NOT_FOUND', 'NOT_FOUND', 'PERMISSION_DENIED', 'PRINCIPAL_DOES_NOT_EXIST', 'RESOURCE_DOES_NOT_EXIST', 'INVALID_PARAMETER_VALUE', 'UNAUTHENTICATED', 'FORBIDDEN', 'FEATURE_DISABLED', 'INTERNAL_ERROR']);
+const safeCode = (c) => (c === undefined || c === null || c === '' ? undefined : CODES.has(String(c)) ? String(c) : /^\d{3}$/.test(String(c)) ? String(c) : 'OTHER');
+const KINDS = [[/required scopes?/i, 'missing_scope'], [/workspace-access|entitlement/i, 'missing_entitlement'], [/does not have permission|not an admin|permission/i, 'permission_denied'], [/Path resolution failed/i, 'path_not_found'], [/principal/i, 'principal_not_found'], [/does not exist|not found|deleted/i, 'not_found'], [/unmanaged api/i, 'unmanaged_api'], [/api key|unauthori[sz]ed|authentication/i, 'upstream_auth']];
+const messageKind = (m) => (KINDS.find(([re]) => re.test(m)) ?? [0, 'other'])[1];
 async function call(method, url, body, extraHeaders = {}) {
   try {
     const r = await fetch(url, {
@@ -41,14 +57,17 @@ async function call(method, url, body, extraHeaders = {}) {
     });
     const text = await r.text();
     let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
+    const loc = r.headers.get('location');
+    const rawMsg = String(j?.message ?? j?.error?.message ?? '');
     return {
       status: r.status,
-      contentType: (r.headers.get('content-type') || '').split(';')[0],
-      location: r.headers.get('location') ? new URL(r.headers.get('location'), url).origin + new URL(r.headers.get('location'), url).pathname : undefined,
-      error_code: j?.error_code ?? j?.error?.code, message: String(j?.message ?? j?.error?.message ?? '').replace(/sk-[A-Za-z0-9*_-]+/g, 'sk-…').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>').slice(0, 140) || undefined,
-      keys: j && typeof j === 'object' ? Object.keys(j).slice(0, 12) : undefined, json: j,
+      contentType: (r.headers.get('content-type') || '').split(';')[0].replace(/[^\w/.+-]/g, '').slice(0, 40),
+      redirected: loc ? true : undefined, // the target is never stored (it carries hosts and query strings)
+      error_code: safeCode(j?.error_code ?? j?.error?.code),
+      messageKind: rawMsg ? messageKind(rawMsg) : undefined, // a fixed label, never the text
+      keys: j && typeof j === 'object' ? Object.keys(j).filter((k) => /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k) && !/dapi|eyJ|sk-|[0-9a-f]{16,}/i.test(k)).slice(0, 12) : undefined, json: j,
     };
-  } catch (e) { return { status: 0, error: String(e.cause?.code || e.name) }; }
+  } catch (e) { return { status: 0, error: /^[A-Z_]{3,30}$/.test(String(e.cause?.code)) ? String(e.cause.code) : /^\w{3,30}$/.test(String(e.name)) ? e.name : 'ERR' }; }
 }
 const strip = ({ json, ...rest }) => rest;
 const R = { probe: 'unity-agents-t0', at: new Date().toISOString(), hostHash: h8(host), profile, who: {}, q: {} };
@@ -56,7 +75,7 @@ const R = { probe: 'unity-agents-t0', at: new Date().toISOString(), hostHash: h8
 // identity (Q6)
 const me = await call('GET', `${host}/api/2.0/preview/scim/v2/Me`);
 R.who = { userHash: h8(me.json?.userName ?? ''), status: me.status,
-  groups: (me.json?.groups ?? []).map((g) => g.display), hasUsersGroup: (me.json?.groups ?? []).some((g) => g.display === 'users'),
+  groups: (me.json?.groups ?? []).map((g) => g.display).filter((g) => /^[A-Za-z][\w .-]{0,40}$/.test(String(g)) && !/^(dapi|eyJ|sk-)/i.test(g)), hasUsersGroup: (me.json?.groups ?? []).some((g) => g.display === 'users'),
   isAdmin: (me.json?.groups ?? []).some((g) => g.display === 'admins') };
 R.q.q6_scim_me = { ...strip(me), groups: R.who.groups, hasUsersGroup: R.who.hasUsersGroup };
 
@@ -65,7 +84,7 @@ const list = await call('GET', `${host}/api/2.0/serving-endpoints`);
 const eps = list.json?.endpoints ?? [];
 const tasks = {}; for (const e of eps) { const t = e.task ?? 'null'; tasks[t] = (tasks[t] || 0) + 1; }
 R.q.q1_list = { ...strip(list), count: eps.length, taskHistogram: tasks,
-  agentTaskEndpoints: eps.filter((e) => /agent/.test(e.task ?? '')).map((e) => ({ name: e.name, task: e.task })),
+  agentTaskEndpoints: eps.filter((e) => /agent/.test(e.task ?? '')).map((e) => ({ name: String(e.name).slice(0, 60).replace(/[^\w.-]/g, '_'), task: String(e.task).replace(/[^\w/.-]/g, '_').slice(0, 40) })),
   fixtures: Object.fromEntries(['aiprism-t0-open', 'aiprism-t0-closed'].map((n) => [n, eps.some((e) => e.name === n)])) };
 // per-endpoint GET on each fixture (visibility without CAN_QUERY)
 R.q.q1_get_fixture = {};
@@ -122,7 +141,7 @@ const appUrl = apps.json?.url;
 R.q.q5_app = { lookup: strip(apps), appHash: h8(appName) };
 if (appUrl) {
   R.q.q5_app.root_bearer = strip(await call('GET', `${appUrl}/`));
-  R.q.q5_app.root_no_auth = await (async () => { try { const r = await fetch(`${appUrl}/`, { redirect: 'manual', signal: AbortSignal.timeout(30000) }); return { status: r.status, location: r.headers.get('location') ? new URL(r.headers.get('location'), appUrl).origin : undefined }; } catch (e) { return { status: 0, error: e.name }; } })();
+  R.q.q5_app.root_no_auth = await (async () => { try { const r = await fetch(`${appUrl}/`, { redirect: 'manual', signal: AbortSignal.timeout(30000) }); return { status: r.status, redirected: r.headers.get('location') ? true : undefined }; } catch (e) { return { status: 0, error: 'ERR' }; } })();
   R.q.q5_app.agent_card_bearer = strip(await call('GET', `${appUrl}/.well-known/agent-card.json`));
   R.q.q5_app.agent_card_legacy_bearer = strip(await call('GET', `${appUrl}/.well-known/agent.json`));
   R.q.q5_app.api_health_bearer = strip(await call('GET', `${appUrl}/api/health`));
