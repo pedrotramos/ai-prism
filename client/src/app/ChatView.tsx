@@ -23,6 +23,7 @@ import CompactionDivider from '../components/CompactionDivider.tsx'
 import * as Icon from '../components/Icons.tsx'
 import { COMPACTION_ROLE } from '../lib/compaction.ts'
 import { friendlyError } from '../lib/errors.ts'
+import { isRefusalCode, refusalText } from '../lib/folderBundle.ts'
 import { getJSON } from '../api.ts'
 import CostDialog from '../components/CostDialog.tsx'
 import type { UsageSummary } from '../components/CostMeter.tsx'
@@ -54,7 +55,8 @@ const STICK_TO_BOTTOM_THRESHOLD = 120
 function TurnError({ error, prompt, onRetry, disabled }: { error: { message: string }; prompt: string | undefined; onRetry: () => void; disabled: boolean }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
-  const e = friendlyError(t, error.message)
+  // an archive refusal (SSE error code, or the 429/503 code before the stream) has its own copy; anything else is classified
+  const e = isRefusalCode(error.message) ? { message: refusalText(t, error.message), detail: '' } : friendlyError(t, error.message)
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(prompt!) // Copy only renders when there is a prompt
@@ -316,6 +318,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       setFiles={s.setFiles}
       supportedExt={cfg.supportedExt}
       mediaExt={cfg.mediaExt}
+      archive={cfg.archive}
       onOpenVoice={onOpenVoice}
       onCommand={runCommand}
       models={cfg.models}
