@@ -324,7 +324,10 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
         id,
         { input: runInput, version: runVersion, lang: locale },
         (e) => {
-          if (e.type === 'run.end') ended = true
+          if (e.type === 'run.end') {
+            ended = true
+            setRunBusy(false) // the run is over when the server says so, not when the connection closes
+          }
           dispatch(e)
         },
         ac.signal
@@ -375,6 +378,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare }: Props) 
 
   const header = (
     <header className="shrink-0 min-h-14 flex flex-wrap items-center gap-2 px-2 md:px-4 py-1.5 border-b border-[var(--border)]">
+      <h1 className="sr-only">{t('agentStudio.title')}</h1>
       <button type="button" onClick={onOpenMenu} className="md:hidden grid place-items-center min-w-11 min-h-11 rounded-control text-[var(--muted)] hover:bg-[var(--surface-3)]" aria-label={t('shell.openMenu')} title={t('shell.openMenu')}>
         <Icon.Menu size={20} />
       </button>

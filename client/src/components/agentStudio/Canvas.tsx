@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import type { Connection, Edge, EdgeChangeset, Node, NodeChangeset, NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -102,10 +102,19 @@ interface CanvasProps {
 
 function Flow({ graph, catalog, selectedId, nodeErrors, steps, onChange, onSelect, onAdd, onRefuse, readOnly }: CanvasProps) {
   const t = useT()
-  const { screenToFlowPosition } = useReactFlow()
+  const { screenToFlowPosition, fitView } = useReactFlow()
   const [dims, setDims] = useState<Record<string, { width: number; height: number }>>({})
   const laid = useMemo(() => layoutMissing(graph), [graph])
   const graphRef = useRef(graph)
+  // fit the graph once every node has its measured size (a fit before that frames boxes of the wrong size and clips the edges)
+  const fitted = useRef(false)
+  const measuredAll = laid.nodes.length > 0 && laid.nodes.every((n) => dims[n.id])
+  useEffect(() => {
+    if (fitted.current || !measuredAll) return
+    fitted.current = true
+    const id = requestAnimationFrame(() => void fitView({ padding: '6%', maxZoom: 1 }))
+    return () => cancelAnimationFrame(id)
+  }, [measuredAll, fitView])
   graphRef.current = laid
 
   const nodes = useMemo<StudioFlowNode[]>(
@@ -220,12 +229,13 @@ function Flow({ graph, catalog, selectedId, nodeErrors, steps, onChange, onSelec
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         isValidConnection={isValidConnection}
+        onNodeClick={(_, n) => onSelect(n.id)}
         onPaneClick={() => onSelect(null)}
         deleteKeyCode={readOnly ? null : ['Backspace', 'Delete']}
         nodesConnectable={!readOnly}
         nodesDraggable={!readOnly}
         fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        fitViewOptions={{ padding: '6%', maxZoom: 1 }}
         minZoom={0.3}
         ariaLabelConfig={{
           'node.a11yDescription.default': t('agentStudio.flow.nodeHint'),

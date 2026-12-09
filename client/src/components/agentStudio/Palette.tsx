@@ -43,12 +43,12 @@ export default function Palette({ catalog, graph, onAdd, readOnly }: Props) {
                         e.dataTransfer.effectAllowed = 'copy'
                       }}
                       onClick={() => onAdd(type)}
-                      aria-label={t('agentStudio.palette.add', { name: t(`agentStudio.node.${type}`) })}
-                      aria-describedby={`pal-d-${type}`}
                       className="w-full text-left rounded-control border border-[var(--border)] bg-raised px-3 py-2 min-h-11 hover:bg-[var(--surface-3)] disabled:opacity-60 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                     >
-                      <span className="block text-label font-semibold text-[var(--text)]">{t(`agentStudio.node.${type}`)}</span>
-                      <span id={`pal-d-${type}`} className="block text-label text-[var(--muted)]">
+                      <span className="block text-label font-semibold text-[var(--text)]">
+                        {t(`agentStudio.node.${type}`)}
+                      </span>
+                      <span className="block text-label text-[var(--muted)]">
                         {why || t(`agentStudio.nodeHint.${type}`)}
                       </span>
                     </button>
