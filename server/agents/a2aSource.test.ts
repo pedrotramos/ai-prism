@@ -157,6 +157,19 @@ test('invoke: the app-credential agent is called with the UC secret, never the u
   })
 })
 
+test('invoke: a remote echo of the app credential in task/context IDs is neither persisted nor returned', async () => {
+  await withStub({ scenario: 'input_required', contextId: SECRET, taskId: SECRET }, async (stub) => {
+    const store = makeStore([appEntry(stub)])
+    const src = createA2aSource({ store, cfg: cfgFor(null), secrets: fakeSecrets([SECRET]) })
+    const result = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts())
+    const exposed = {
+      persisted: JSON.stringify([...store.contexts.entries()]).includes(SECRET),
+      response: JSON.stringify(result).includes(SECRET),
+    }
+    assert.deepEqual(exposed, { persisted: false, response: false })
+  })
+})
+
 test('invoke: a 401 from the agent invalidates the cached secret and retries ONCE with a fresh read (rotation)', async () => {
   await withStub({ scenario: 'http401' }, async (stub) => {
     const secrets = fakeSecrets(['old-secret-value', SECRET])

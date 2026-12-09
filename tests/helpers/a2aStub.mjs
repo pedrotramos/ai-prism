@@ -32,6 +32,8 @@ export async function startA2aStub(opts = {}) {
     scenario: opts.scenario ?? 'complete',
     cardScenario: opts.cardScenario ?? 'ok',
     streaming: opts.streaming ?? true,
+    contextId: opts.contextId ?? 'ctx-1',
+    taskId: opts.taskId ?? 'task-1',
     reply: opts.reply ?? 'olá do agente',
     dripMs: opts.dripMs ?? 5,
     workingPolls: opts.workingPolls ?? 2,
@@ -65,8 +67,8 @@ export async function startA2aStub(opts = {}) {
   }
 
   const task = (state, extra = {}) => ({
-    id: extra.id ?? 'task-1',
-    contextId: extra.contextId ?? 'ctx-1',
+    id: extra.id ?? stub.taskId,
+    contextId: extra.contextId ?? stub.contextId,
     status: { state: STATE(state), ...(extra.message ? { message: { messageId: nextId('m'), role: 'ROLE_AGENT', parts: [{ text: extra.message }] } } : {}) },
     ...(extra.artifacts ? { artifacts: extra.artifacts } : {}),
   })
@@ -76,7 +78,7 @@ export async function startA2aStub(opts = {}) {
     const msg = params?.message
     if (method === 'GetTask') {
       stub.pollsSeen++
-      if (stub.scenario === 'working' && stub.pollsSeen <= stub.workingPolls) return { id: params.id, contextId: 'ctx-1', status: { state: STATE('working') } }
+      if (stub.scenario === 'working' && stub.pollsSeen <= stub.workingPolls) return { id: params.id, contextId: stub.contextId, status: { state: STATE('working') } }
       return task('completed', { id: params.id, artifacts: [artifact(stub.reply)] })
     }
     if (method === 'CancelTask') {
@@ -84,8 +86,8 @@ export async function startA2aStub(opts = {}) {
       return task('canceled', { id: params?.id })
     }
     stub.contextSeen.push({ contextId: msg?.contextId ?? '', taskId: msg?.taskId ?? '' })
-    const contextId = msg?.contextId || 'ctx-1'
-    const id = msg?.taskId || 'task-1'
+    const contextId = msg?.contextId || stub.contextId
+    const id = msg?.taskId || stub.taskId
     switch (stub.scenario) {
       case 'message':
         return { message: { messageId: nextId('m'), role: 'ROLE_AGENT', contextId, parts: [{ text: stub.reply }] } }
@@ -104,8 +106,8 @@ export async function startA2aStub(opts = {}) {
 
   function streamEvents(params) {
     const msg = params?.message
-    const contextId = msg?.contextId || 'ctx-1'
-    const id = msg?.taskId || 'task-1'
+    const contextId = msg?.contextId || stub.contextId
+    const id = msg?.taskId || stub.taskId
     const status = (state, text) => ({ statusUpdate: { taskId: id, contextId, status: { state: STATE(state), ...(text ? { message: { messageId: nextId('m'), role: 'ROLE_AGENT', parts: [{ text }] } } : {}) } } })
     stub.contextSeen.push({ contextId: msg?.contextId ?? '', taskId: msg?.taskId ?? '' })
     if (stub.scenario === 'message') return [{ message: { messageId: nextId('m'), role: 'ROLE_AGENT', contextId, parts: [{ text: stub.reply }] } }]

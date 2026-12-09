@@ -236,6 +236,15 @@ test('list: the entries with their state and the grant, never a secret value or 
   })
 })
 
+test('register: the generated GRANT quotes hyphenated UC identifiers accepted by secretRef validation', async () => {
+  await withRoutes({ strategyHostIsWorkspace: false, env: { DATABRICKS_CLIENT_ID: 'sp-id' }, secrets: fakeSecrets({ code: 'secret_forbidden' }) }, async ({ stub, call }) => {
+    const r = await call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'app-credential', secretRef: 'main-prod.agents-prod.api-key' })
+    assert.equal(r.status, 201)
+    assert.equal(r.body.entry.configStatus, 'secret_forbidden')
+    assert.equal(r.body.entry.grant, 'GRANT USE CATALOG ON CATALOG `main-prod` TO `sp-id`;\nGRANT USE SCHEMA, READ SECRET ON SCHEMA `main-prod`.`agents-prod` TO `sp-id`;')
+  })
+})
+
 test('the write routes are audited and have a JSON body class', () => {
   assert.equal(ADMIN_MUTATION_ROUTES['POST /api/admin/agent-catalog'], 'agent_catalog.register')
   assert.equal(ADMIN_MUTATION_ROUTES['POST /api/admin/agent-catalog/:id/verify'], 'agent_catalog.verify')
