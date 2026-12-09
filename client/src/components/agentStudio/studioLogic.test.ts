@@ -14,6 +14,9 @@ import {
   isOutwardTool,
   layoutMissing,
   nextNodeId,
+  parseTourMemory,
+  shouldAutoStartStudioTour,
+  reapply,
   reduceRun,
   removeNode,
   setField,
@@ -33,11 +36,11 @@ test('nextNodeId takes the smallest free number of the type and stays a valid no
 })
 
 test('defaultConfig fills what the schema requires: empty text, the first enum option, the declared default; optional fields stay absent', () => {
-  assert.deepEqual(defaultConfig(CATALOG.nodes.llm.config), { prompt: '' })
-  assert.deepEqual(defaultConfig(CATALOG.nodes.agent.config), { instructions: '', prompt: '', tools: [] })
-  assert.deepEqual(defaultConfig(CATALOG.nodes.if.config), { left: '', op: 'contains' })
-  assert.deepEqual(defaultConfig(CATALOG.nodes.output_artifact.config), { kind: 'deck', title: '', template: '' })
-  assert.deepEqual(defaultConfig(CATALOG.nodes.trigger_manual.config), {})
+  assert.deepEqual(defaultConfig(CATALOG.nodes.llm!.config), { prompt: '' })
+  assert.deepEqual(defaultConfig(CATALOG.nodes.agent!.config), { instructions: '', prompt: '', tools: [] })
+  assert.deepEqual(defaultConfig(CATALOG.nodes.if!.config), { left: '', op: 'contains' })
+  assert.deepEqual(defaultConfig(CATALOG.nodes.output_artifact!.config), { kind: 'deck', title: '', template: '' })
+  assert.deepEqual(defaultConfig(CATALOG.nodes.trigger_manual!.config), {})
 })
 
 test('addNode adds a node with its default config at the given spot, and a second trigger is refused', () => {
@@ -92,31 +95,31 @@ test('layoutMissing places nodes without a position by depth from the trigger, l
 })
 
 test('errorsByNode puts an error on its node and keeps the graph-level ones apart, in the server order', () => {
-  const v = validateGraph({ nodes: [{ id: 'l', type: 'llm', config: {} }, { id: 'x', type: 'merge', config: {} }], edges: [] }, { trigger: 'manual' })
+  const v = validateGraph({ nodes: [{ id: 't', type: 'trigger_chat', config: {} }, { id: 'l', type: 'llm', config: {} }, { id: 'x', type: 'merge', config: {} }], edges: [] }, { trigger: 'manual' })
   const { byNode, general } = errorsByNode(v.errors)
   assert.deepEqual(byNode.get('l'), ['config_invalid', 'node_unreachable'])
   assert.deepEqual(byNode.get('x'), ['node_unreachable'])
-  assert.deepEqual(general.map((e) => e.code).sort(), ['output_missing', 'trigger_missing'])
+  assert.deepEqual(general.map((e) => e.code).sort(), ['output_missing', 'trigger_missing'], 'a trigger of the wrong kind for the run is a graph-level error')
   assert.equal(errorsByNode([]).general.length, 0)
 })
 
 test('fieldsOf builds the inspector from the JSON Schema: kinds, required, enum, limits', () => {
-  const llm = fieldsOf(CATALOG.nodes.llm.config)
+  const llm = fieldsOf(CATALOG.nodes.llm!.config)
   assert.deepEqual(llm.map((f) => [f.key, f.kind, f.required]), [['prompt', 'textarea', true], ['system', 'textarea', false], ['model', 'text', false], ['temperature', 'number', false]])
   const t = llm.find((f) => f.key === 'temperature')!
   assert.deepEqual([t.min, t.max], [0, 2])
-  const iff = fieldsOf(CATALOG.nodes.if.config)
+  const iff = fieldsOf(CATALOG.nodes.if!.config)
   assert.deepEqual(iff.map((f) => [f.key, f.kind]), [['left', 'textarea'], ['op', 'enum'], ['right', 'textarea']])
   assert.deepEqual(iff[1]!.options, ['contains', 'not_contains', 'equals', 'not_equals', 'empty', 'not_empty'])
-  assert.equal(fieldsOf(CATALOG.nodes.agent.config).find((f) => f.key === 'tools')?.kind, 'tools')
-  assert.deepEqual(fieldsOf(CATALOG.nodes.approval.config).map((f) => [f.key, f.kind, f.maxLength]), [['message', 'textarea', 500]])
-  assert.deepEqual(fieldsOf(CATALOG.nodes.trigger_chat.config), [])
-  assert.equal(fieldsOf(CATALOG.nodes.output_artifact.config).find((f) => f.key === 'title')?.kind, 'text')
-  assert.deepEqual(fieldsOf(CATALOG.nodes.merge.config)[0]?.options, ['concat', 'first'])
+  assert.equal(fieldsOf(CATALOG.nodes.agent!.config).find((f) => f.key === 'tools')?.kind, 'tools')
+  assert.deepEqual(fieldsOf(CATALOG.nodes.approval!.config).map((f) => [f.key, f.kind, f.maxLength]), [['message', 'textarea', 500]])
+  assert.deepEqual(fieldsOf(CATALOG.nodes.trigger_chat!.config), [])
+  assert.equal(fieldsOf(CATALOG.nodes.output_artifact!.config).find((f) => f.key === 'title')?.kind, 'text')
+  assert.deepEqual(fieldsOf(CATALOG.nodes.merge!.config)[0]?.options, ['concat', 'first'])
 })
 
 test('setField writes a value; an emptied optional field is removed, an emptied required one stays as an empty string; numbers are parsed', () => {
-  const llm = fieldsOf(CATALOG.nodes.llm.config)
+  const llm = fieldsOf(CATALOG.nodes.llm!.config)
   const f = (k: string) => llm.find((x) => x.key === k)!
   assert.deepEqual(setField({ prompt: 'a' }, f('prompt'), 'b'), { prompt: 'b' })
   assert.deepEqual(setField({ prompt: 'a' }, f('prompt'), ''), { prompt: '' })
@@ -186,4 +189,29 @@ test('classifyApiError: 409 is a conflict to reload and reapply, 422 carries the
   assert.deepEqual(classifyApiError({ status: 429, code: 'too_many_runs' }), { kind: 'busy' })
   assert.deepEqual(classifyApiError({ status: 500, code: 'internal_error' }), { kind: 'other' })
   assert.deepEqual(classifyApiError(new Error('x')), { kind: 'other' })
+})
+
+test('reapply puts my changes since the base on top of the draft someone else saved', () => {
+  const n = (id: string, prompt = 'p', type = 'llm') => ({ id, type: type as 'llm', config: { prompt }, position: { x: 0, y: 0 } })
+  const base: Graph = { nodes: [n('t', '', 'trigger_manual'), n('a'), n('b'), n('o', 't', 'output_reply')], edges: [{ id: 't->a', source: 't', target: 'a' }, { id: 'a->o', source: 'a', target: 'o' }] }
+  // mine: edited a, deleted b, added c wired from a
+  const mine: Graph = { nodes: [n('t', '', 'trigger_manual'), n('a', 'mine'), n('o', 't', 'output_reply'), n('c')], edges: [...base.edges, { id: 'a->c', source: 'a', target: 'c' }] }
+  // theirs: edited b and o, added d wired from o's parent a
+  const theirs: Graph = { nodes: [n('t', '', 'trigger_manual'), n('a'), n('b', 'theirs'), n('o', 'theirs', 'output_reply'), n('d')], edges: [...base.edges, { id: 'a->d', source: 'a', target: 'd' }] }
+  const out = reapply(base, mine, theirs)
+  const byId = Object.fromEntries(out.nodes.map((x) => [x.id, x.config.prompt]))
+  assert.deepEqual(byId, { t: '', a: 'mine', o: 'theirs', d: 'p', c: 'p' }, 'mine wins on what I touched, theirs on the rest, b is gone, c and d are both there')
+  assert.deepEqual(out.edges.map((e) => e.id).sort(), ['a->c', 'a->d', 'a->o', 't->a'])
+  // an edge I removed goes; an edge into a node I removed goes with it
+  const cut: Graph = { nodes: mine.nodes, edges: [base.edges[0]!] }
+  assert.deepEqual(reapply(base, cut, theirs).edges.map((e) => e.id).sort(), ['a->d', 't->a'])
+  // nothing changed on my side: theirs as it is
+  assert.deepEqual(reapply(base, base, theirs), theirs)
+})
+
+test('the Studio tour starts by itself only while the browser remembers nothing; done and skipped are both remembered; garbage counts as nothing', () => {
+  assert.equal(shouldAutoStartStudioTour(parseTourMemory(null)), true)
+  assert.equal(shouldAutoStartStudioTour(parseTourMemory('done')), false)
+  assert.equal(shouldAutoStartStudioTour(parseTourMemory('skipped')), false)
+  assert.equal(shouldAutoStartStudioTour(parseTourMemory('x')), true)
 })

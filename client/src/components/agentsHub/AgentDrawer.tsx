@@ -2,7 +2,7 @@ import { useId, useRef } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
-import { iconBtn, primaryBtn } from '../projects/ui.tsx'
+import { ghostBtn, iconBtn, primaryBtn } from '../projects/ui.tsx'
 import { SourceBadge } from './SourceBadge.tsx'
 import { accessLine } from './agentsHubLogic.ts'
 import type { HubAgent } from './agentsHubLogic.ts'
@@ -19,7 +19,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-export default function AgentDrawer({ agent: a, onClose, onUse }: { agent: HubAgent; onClose: () => void; onUse: () => void }) {
+export default function AgentDrawer({ agent: a, onClose, onUse, onEdit }: { agent: HubAgent; onClose: () => void; onUse: () => void; onEdit?: () => void }) {
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -60,6 +60,11 @@ export default function AgentDrawer({ agent: a, onClose, onUse }: { agent: HubAg
           <button type="button" className={`${primaryBtn} w-full`} onClick={onUse} disabled={!usable}>
             <Icon.Send size={16} /> {t('agentsHub.useInChat')}
           </button>
+          {a.source === 'studio' && (a.access === 'owner' || a.access === 'editor') && onEdit && (
+            <button type="button" className={`${ghostBtn} w-full`} onClick={onEdit} data-edit-agent>
+              <Icon.Pencil size={16} /> {t('agentStudio.edit')}
+            </button>
+          )}
           {!usable && <p className="text-label text-[var(--muted)]">{t('agentsHub.notUsable')}</p>}
         </footer>
       </div>

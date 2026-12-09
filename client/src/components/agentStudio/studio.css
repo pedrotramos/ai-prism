@@ -1,0 +1,160 @@
+/* The Agent Studio canvas: xyflow's own stylesheet, re-pointed at the theme tokens (nothing here is a literal colour). */
+.agent-flow {
+  --xy-background-color: var(--surface-2);
+  --xy-background-pattern-dots-color-default: var(--border);
+  --xy-edge-stroke-default: var(--muted);
+  --xy-edge-stroke-selected-default: var(--accent);
+  --xy-edge-label-color-default: var(--text);
+  --xy-edge-label-background-color-default: var(--raised);
+  --xy-connectionline-stroke-default: var(--accent);
+  --xy-handle-background-color-default: var(--raised);
+  --xy-handle-border-color-default: var(--muted);
+  --xy-controls-button-background-color-default: var(--raised);
+  --xy-controls-button-background-color-hover-default: var(--surface-3);
+  --xy-controls-button-color-default: var(--text);
+  --xy-controls-button-color-hover-default: var(--text);
+  --xy-controls-button-border-color-default: var(--border);
+  --xy-attribution-background-color-default: var(--raised);
+  background: var(--surface-2);
+}
+.agent-flow .react-flow__attribution {
+  color: var(--muted);
+}
+.agent-flow .react-flow__attribution a {
+  color: var(--muted);
+}
+.agent-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.agent-flow .react-flow__edge.selected .react-flow__edge-path,
+.agent-flow .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.agent-flow .react-flow__edge-textbg {
+  fill: var(--raised);
+}
+.agent-flow .react-flow__edge-text {
+  fill: var(--text);
+  font-size: 11px;
+}
+.agent-flow .react-flow__node:focus-visible,
+.agent-flow .react-flow__node:focus {
+  outline: none;
+}
+.agent-flow .react-flow__node:focus-visible .studio-node {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.studio-node {
+  width: 220px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--shadow-raised);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.studio-node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.studio-node.has-error {
+  border-color: var(--danger);
+}
+.studio-node .studio-node-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-weight: 600;
+}
+.studio-node .studio-node-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.studio-node .studio-node-sum {
+  padding: 0 10px 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.studio-node .studio-node-errs {
+  margin: 0;
+  padding: 6px 10px 8px 26px;
+  border-top: 1px solid var(--border);
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: 0 0 10px 10px;
+  font-size: 12px;
+}
+.studio-node .studio-node-step {
+  padding: 4px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 0 0 10px 10px;
+}
+.studio-node.step-running {
+  border-color: var(--info);
+}
+.studio-node.step-running .studio-node-step {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.studio-node.step-awaiting {
+  border-color: var(--warning);
+}
+.studio-node.step-awaiting .studio-node-step {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.studio-node.step-ok {
+  border-color: var(--success);
+}
+.studio-node.step-ok .studio-node-step {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.studio-node.step-error,
+.studio-node.step-rejected {
+  border-color: var(--danger);
+}
+.studio-node.step-error .studio-node-step,
+.studio-node.step-rejected .studio-node-step {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.studio-node .studio-handle-label {
+  position: absolute;
+  right: 14px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.agent-flow .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--muted);
+  background: var(--raised);
+}
+.agent-flow .react-flow__handle.connectingto,
+.agent-flow .react-flow__handle.valid {
+  border-color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-node.step-running {
+    transition: border-color 150ms;
+  }
+}

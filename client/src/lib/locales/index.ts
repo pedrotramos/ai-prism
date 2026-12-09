@@ -25,6 +25,7 @@ import ptMcpApps from './pt/mcpApps.ts'
 import ptOauthConnection from './pt/oauthConnection.ts'
 import ptObservability from './pt/observability.ts'
 import ptAgentsHub from './pt/agentsHub.ts'
+import ptAgentStudio from './pt/agentStudio.ts'
 import enCommon from './en/common.ts'
 import enComposer from './en/composer.ts'
 import enMessage from './en/message.ts'
@@ -40,6 +41,7 @@ import enMcpApps from './en/mcpApps.ts'
 import enOauthConnection from './en/oauthConnection.ts'
 import enObservability from './en/observability.ts'
 import enAgentsHub from './en/agentsHub.ts'
+import enAgentStudio from './en/agentStudio.ts'
 import esCommon from './es/common.ts'
 import esComposer from './es/composer.ts'
 import esMessage from './es/message.ts'
@@ -55,8 +57,9 @@ import esMcpApps from './es/mcpApps.ts'
 import esOauthConnection from './es/oauthConnection.ts'
 import esObservability from './es/observability.ts'
 import esAgentsHub from './es/agentsHub.ts'
+import esAgentStudio from './es/agentStudio.ts'
 
-export const DOMAINS = ['common', 'composer', 'message', 'sidebar', 'welcome', 'settings', 'admin', 'studios', 'errors', 'projects', 'agents', 'mcpApps', 'oauthConnection', 'observability', 'agentsHub']
+export const DOMAINS = ['common', 'composer', 'message', 'sidebar', 'welcome', 'settings', 'admin', 'studios', 'errors', 'projects', 'agents', 'mcpApps', 'oauthConnection', 'observability', 'agentsHub', 'agentStudio']
 
 // Per-language, per-domain catalogs (used by the tests; the UI reads the merged ones).
 export const PARTS = {
@@ -76,6 +79,7 @@ export const PARTS = {
     oauthConnection: ptOauthConnection,
     observability: ptObservability,
     agentsHub: ptAgentsHub,
+    agentStudio: ptAgentStudio,
   },
   en: {
     common: enCommon,
@@ -93,6 +97,7 @@ export const PARTS = {
     oauthConnection: enOauthConnection,
     observability: enObservability,
     agentsHub: enAgentsHub,
+    agentStudio: enAgentStudio,
   },
   es: {
     common: esCommon,
@@ -110,6 +115,7 @@ export const PARTS = {
     oauthConnection: esOauthConnection,
     observability: esObservability,
     agentsHub: esAgentsHub,
+    agentStudio: esAgentStudio,
   },
 }
 
