@@ -4,6 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStudioSource } from './studioSource.ts'
+import { setLogWriter } from '../log.ts'
 import type { UserCtx } from './sources.ts'
 import { fakeStore, GOOD_GRAPH, OWNER, STRANGER, USER } from '../routes/studioAgentsFake.ts'
 import type { RunOpts, RunResult } from '../agentFlow/runner.ts'
@@ -130,6 +131,18 @@ test('run errors map to the user-language text of the T4 codes; no thrown messag
   assert.ok(!out.text.includes('hunter2'))
   const row = await boom.store.getRun({ email: OWNER, token: 't' }, out.meta.runId!)
   assert.equal(row?.status, 'failed', 'the run row is finished whatever fails')
+})
+
+test('runner exception details are not written to logs', async () => {
+  const lines: string[] = []
+  const previousWriter = setLogWriter((line) => lines.push(line))
+  try {
+    const s = await setup({ run: async () => { throw new Error('password=QA-R2-CANARY') } })
+    await s.source.invoke(ctxOf(OWNER, 'en'), s.key, { message: 'x' }, callOpts())
+    assert.ok(lines.every((line) => !line.includes('QA-R2-CANARY')), 'runner exception details must not be logged')
+  } finally {
+    setLogWriter(previousWriter)
+  }
 })
 
 test('invoke of an agent the caller cannot reach throws not_found; a cancelled run says so', async () => {

@@ -2,7 +2,7 @@
 //   node --test server/agents/sources.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentSourceAllowed, agentToolResultText, createAgentRegistry, isAgentKey, MAX_AGENT_TOOLS, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
+import { agentSourceAllowed, agentToolResultText, createAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
 import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
 
@@ -17,6 +17,13 @@ const adapter = (source: AgentSource, cards: AgentCard[], over: Partial<AgentSou
   invoke: async (_c, key) => ({ text: 'ok', meta: { source, key }, untrusted: true }),
   ...over,
 })
+
+function registryWithUnreadableCatalogSwitch(seen: AgentKey[] = []) {
+  return createAgentRegistry([adapter('studio', [card('studio:1', 'Private agent')], {
+    catalogEnabled: async () => { throw new Error('settings read failed') },
+    invoke: async (_ctx, key) => { seen.push(key); return { text: 'ran', meta: { source: 'studio', key }, untrusted: true } },
+  })])
+}
 
 test('isAgentKey accepts the four key shapes and nothing else; sourceOfKey names the source', () => {
   for (const k of ['studio:12', 'a2a:3', 'unity:serving:my-endpoint', 'unity:service:main.default.svc']) assert.equal(isAgentKey(k), true, k)
@@ -116,4 +123,17 @@ test('catalogEnabled: any source reporting off switches list and resolve off for
   assert.equal(await reg.catalogEnabled(ctx), false)
   assert.deepEqual(await reg.list(ctx), { agents: [], sources: [] })
   assert.equal(await reg.resolve(ctx, 'studio:1'), null)
+})
+
+test('an unreadable global kill switch does not expose catalog entries or resolve keys', async () => {
+  const reg = registryWithUnreadableCatalogSwitch()
+  assert.deepEqual((await reg.list(ctx)).agents, [])
+  assert.equal(await reg.resolve(ctx, 'studio:1'), null)
+})
+
+test('an unreadable global kill switch prevents invoking a stale key', async () => {
+  const seen: AgentKey[] = []
+  const reg = registryWithUnreadableCatalogSwitch(seen)
+  await assert.rejects(() => invokeAgentTool(reg, 'studio:1', { message: 'run' }, { email: ctx.email, token: ctx.token, lang: 'en', sessionId: null }), /turned off/i)
+  assert.deepEqual(seen, [])
 })
