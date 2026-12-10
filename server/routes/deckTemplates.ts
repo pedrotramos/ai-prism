@@ -22,6 +22,7 @@ import { requireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { validateTemplateTokens } from '../templatePayload.ts'
 import { attachDsStylesheet, withDsCssHash } from '../dsStylesheet.ts'
+import { labelMissingCardKinds } from '../dsCardKinds.ts'
 
 // any: untrusted client JSON, narrowed field by field by the validators below
 type Json = any
@@ -156,6 +157,8 @@ export default function registerDeckTemplateRoutes(app: Express) {
       delete body._importReport // review-UI bookkeeping, never persisted
       const bad = validateTemplatePayload(body)
       if (bad.length) return res.status(400).json({ error: `payload inválido nos campos: ${bad.join(', ')}` })
+      // import time: each slide card gets its kind (cover, closing, kpi…) so a slide is later shown the specimen of its own kind
+      if (Array.isArray(body.dsCards)) body.dsCards = await labelMissingCardKinds(authed(req).token, body.dsCards)
       const template = await createDeckTemplate(authed(req).email, authed(req).token, body)
       res.json({ template })
     } catch (e) {
@@ -214,6 +217,7 @@ export default function registerDeckTemplateRoutes(app: Express) {
       delete body._importReport
       const bad = validateTemplatePayload(body)
       if (bad.length) return res.status(400).json({ error: `payload inválido nos campos: ${bad.join(', ')}` })
+      if (Array.isArray(body.dsCards)) body.dsCards = await labelMissingCardKinds(authed(req).token, body.dsCards)
       const admin = await isAdmin(authed(req).email, authed(req).token)
       const ok = await updateDeckTemplate(authed(req).email, authed(req).token, (req.params.id as string), body, admin)
       if (!ok) return res.status(403).json({ error: 'sem permissão para editar este modelo' })

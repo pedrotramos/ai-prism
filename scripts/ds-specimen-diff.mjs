@@ -65,6 +65,8 @@ export async function selfRenderDiff({ dir, browser, version, out, groups = ['sl
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
   const { buildDeckTokenStyle } = await import('../shared/deckTokenStyle.ts')
   const { attachDsStylesheet } = await import('../server/dsStylesheet.ts')
+  const { specimenSurface, applySpecimenSurface } = await import('../server/deckHtmlPolicy.ts')
+  const { deckTokenNames } = await import('../shared/deckTokenStyle.ts')
   const tpl = await importBundle(dir)
   const template = attachDsStylesheet(tpl)
   const tokens = buildDeckTokenStyle(template)
@@ -92,7 +94,9 @@ export async function selfRenderDiff({ dir, browser, version, out, groups = ['sl
           return c.innerHTML.trim() ? `<section class="slide">${c.innerHTML}</section>` : ''
         })
         if (!section) continue
-        await cand.setContent(buildSlideDocument(section, template, { version, mode: 'view' }), { waitUntil: 'load' })
+        // generation carries the picked specimen's own page surface on its section (a body variant the shared stylesheet cannot tell apart); measure that
+        const slide = version === 2 ? applySpecimenSurface(section, specimenSurface(html, deckTokenNames(template)), deckTokenNames(template)) : section
+        await cand.setContent(buildSlideDocument(slide, template, { version, mode: 'view' }), { waitUntil: 'load' })
         await cand.evaluate(() => document.fonts.ready)
         const [a, b] = await Promise.all([base.screenshot({ type: 'png' }), cand.screenshot({ type: 'png' })])
         const diff = await diffRatio(base, 'data:image/png;base64,' + a.toString('base64'), 'data:image/png;base64,' + b.toString('base64'))
