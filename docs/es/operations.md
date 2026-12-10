@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=74fa6e8a0517e3430b10f3964182166532219760 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=32736dc9f6ef72561b9288f41fc4bfdf0a2c08e1 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1183,6 +1183,24 @@ El statement corre con el token del usuario cambiado por el scope de solo lectur
 | `409` `not_exportable` | La respuesta no tiene qué exportar (el statement de Genie no tuvo éxito, o no es una consulta única), o Databricks rechazó el statement en su sesión de solo lectura. | Ninguna: esperado para esa respuesta. |
 
 La línea de log lleva solo el motivo, el estado HTTP y el código de error OAuth, nunca un token. Para apagar la exportación en cualquier momento, quite la variable o use `off`, y republique.
+
+### 6.21 Host de renderizado de diapositivas: `DECK_VISUAL_REVIEW` y el navegador headless
+
+La revisión de decks (2.0.0) mide cada diapositiva en un navegador real en el servidor, para leer el mismo diseño que ve la persona. El host de renderizado (`server/slideRender/`) es dueño de ese navegador. Sale **apagado**: `DECK_VISUAL_REVIEW` vale `off` en el `env` de `app.yaml`, y con él apagado no se inicia nada y no se descarga nada en tiempo de ejecución.
+
+`DECK_VISUAL_REVIEW` acepta `off` (por defecto; cualquier otro valor también significa off), `check` (solo verificaciones de geometría y contraste) o `full` (verificaciones más la pasada de visión). Cámbielo en `app.yaml` y vuelva a desplegar. Esta versión solo agrega el host: ningún turno lo usa hasta que llegue el orquestador de la revisión, así que la variable aún no tiene efecto visible.
+
+Qué hace el host y los límites que importan:
+
+- **Perezoso y acotado.** El navegador arranca en el primer render, nunca en el boot. Como máximo 2 páginas renderizan a la vez, 16 esperan en la cola y el trabajo 19 se rechaza al instante (la diapositiva queda como no revisada, el deck se entrega). Cada trabajo tiene 10 s. El navegador se cierra tras 5 min inactivo.
+- **Sin red.** Cada trabajo corre en un contexto nuevo: toda solicitud se aborta, los service workers quedan bloqueados y el documento lleva una política (`default-src 'none'`) que impide scripts y handlers de la página. Las fuentes y las imágenes deben ir incrustadas (`data:`) para contar.
+- **Ningún secreto en el navegador.** El proceso hijo recibe solo `PATH`, `HOME`, `TMPDIR`, `LANG`, `LD_LIBRARY_PATH` y la ruta de fuentes: ningún token, ningún `DATABRICKS_*`, ningún `PG*`. El sandbox de Chromium sigue encendido.
+- **Caídas.** Un navegador que se cae se reinicia tras una espera (250 ms, duplicando, hasta 5 s). Tres caídas o fallos de inicio en 5 min abren un cortacircuitos: el renderizado queda apagado 10 min y luego vuelve a intentar.
+- **No disponible no es un error.** Si el navegador no puede iniciar, `available()` es falso y la revisión informa `renderer_unavailable`; el deck se entrega igual.
+
+En Databricks Apps (x86_64, sin navegador en el sistema) el host usa `@sparticuz/chromium` (unos 60 MB instalados desde npm, unos 190 MB descomprimidos en `/tmp` en el primer uso). El spike S0 midió el sandbox real funcionando (hay namespaces de usuario), unos 110 ms por diapositiva y 230 MB (PSS) para 2 páginas. El host define `AWS_EXECUTION_ENV` por sí mismo antes de cargar el paquete, lo que le hace descomprimir las bibliotecas de sistema que Apps no tiene, y borra un `/tmp/{chromium,al2023,fonts}` viejo dejado por un inicio anterior sin ellas. `/tmp` es pequeño, así que el host corre con `--disable-dev-shm-usage` y nunca escribe capturas en disco. En cualquier otro lugar usa el Chromium de Playwright o, si falta, el Google Chrome instalado. `SLIDE_RENDER_BROWSER` (`sparticuz`, `playwright` o `chrome`) fuerza uno.
+
+Si el primer render en un deploy nuevo responde `renderer_unavailable`, lea la línea de log `slide_render_unavailable` (la causa, nunca el texto de la diapositiva). Las causas habituales son una biblioteca ausente (la descompresión no corrió) o una plataforma sin namespaces de usuario; no hay ningún interruptor que apague el sandbox en producción.
 
 ---
 
