@@ -170,6 +170,38 @@ test('invoke: a remote echo of the app credential in task/context IDs is neither
   })
 })
 
+test('invoke: an abort after the remote echoes the app credential in IDs does not persist or return it', async () => {
+  await withStub({ scenario: 'drip', contextId: SECRET, taskId: SECRET, dripMs: 1 }, async (stub) => {
+    const store = makeStore([appEntry(stub)])
+    const src = createA2aSource({ store, cfg: cfgFor(null), secrets: fakeSecrets([SECRET]) })
+    const ac = new AbortController()
+    const result = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts({
+      signal: ac.signal,
+      onProgress: (p: any) => p.step === 'submitted' && ac.abort(),
+    }))
+    const cancel = stub.rpcRequests('CancelTask')[0]
+    assert.equal(result.meta.state, 'unavailable')
+    assert.deepEqual({
+      persisted: JSON.stringify([...store.contexts.entries()]).includes(SECRET),
+      response: JSON.stringify(result).includes(SECRET),
+      cancelIssued: Boolean(cancel),
+      cancelBody: JSON.stringify(cancel?.rpc?.params ?? {}).includes(SECRET),
+    }, { persisted: false, response: false, cancelIssued: true, cancelBody: false })
+  })
+})
+
+test('invoke: dropping an unsafe ID clears the prior context so the next call starts fresh', async () => {
+  await withStub({ scenario: 'input_required', contextId: SECRET, taskId: SECRET }, async (stub) => {
+    const store = makeStore([appEntry(stub)])
+    store.contexts.set('55|a2a:7', { contextId: 'old-context', taskId: 'old-task' })
+    const src = createA2aSource({ store, cfg: cfgFor(null), secrets: fakeSecrets([SECRET]) })
+    await src.invoke(ctx, 'a2a:7', { message: 'first' }, opts())
+    stub.scenario = 'complete'
+    await src.invoke(ctx, 'a2a:7', { message: 'second' }, opts())
+    assert.deepEqual(stub.contextSeen[1], { contextId: '', taskId: '' })
+  })
+})
+
 test('invoke: a 401 from the agent invalidates the cached secret and retries ONCE with a fresh read (rotation)', async () => {
   await withStub({ scenario: 'http401' }, async (stub) => {
     const secrets = fakeSecrets(['old-secret-value', SECRET])
