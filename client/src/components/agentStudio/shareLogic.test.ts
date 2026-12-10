@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addMember, broadErrorKey, parseRowErrors, reconcileSaved, canRequestBroad, historyActions, memberErrorKey, parsePrincipal, rowIssues, setRole, statusTone, MAX_MEMBERS } from './shareLogic.ts'
+import { addMember, broadErrorKey, parseRowErrors, reconcileSaved, sameMembers, canRequestBroad, historyActions, memberErrorKey, parsePrincipal, rowIssues, setRole, statusTone, MAX_MEMBERS } from './shareLogic.ts'
 import type { MemberRow } from './shareLogic.ts'
 
 const OWNER = 'owner@example.com'
@@ -131,4 +131,71 @@ test('parseRowErrors turns the server errors into per-row codes keyed by kind an
   assert.equal(m.size, 4)
   assert.equal(parseRowErrors(undefined).size, 0)
   assert.equal(parseRowErrors('x').size, 0)
+})
+
+// ---- reconcileSaved matches by identity (kind + principal), never by position (QA r2: the store answers ORDER BY kind, principal) ----
+const g = (principal: string, role: MemberRole = 'user'): MemberRow => ({ kind: 'group', principal, role })
+type MemberRole = MemberRow['role']
+const byStore = (rows: MemberRow[]) => [...rows].sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.principal < b.principal ? -1 : a.principal > b.principal ? 1 : 0))
+
+test('reconcileSaved: a response in the store order (kind, principal) never moves a role to another principal', () => {
+  const submitted = [u('z@example.com', 'editor'), g('Ops', 'editor'), u('a@example.com'), g('Data'), u('m@example.com')]
+  assert.notDeepEqual(byStore(submitted), submitted, 'the store really reorders this list')
+  assert.deepEqual(reconcileSaved(submitted, submitted, byStore(submitted)), submitted)
+})
+
+test('reconcileSaved: several members of the same kind with edits made in flight keep their own roles, in the order on screen', () => {
+  const submitted = [u('c@example.com', 'user'), u('b@example.com', 'user'), u('a@example.com', 'editor'), g('Team B', 'user'), g('Team A', 'editor')]
+  // while the save was out: b became editor, a became user, Team A became user
+  const current = [u('c@example.com', 'user'), u('b@example.com', 'editor'), u('a@example.com', 'user'), g('Team B', 'user'), g('Team A', 'user')]
+  assert.deepEqual(reconcileSaved(submitted, current, byStore(submitted)), current)
+})
+
+test('reconcileSaved: a row added during the save stays, a row removed during the save stays removed, whatever order the server answers in', () => {
+  const submitted = [u('z@example.com', 'editor'), u('a@example.com'), u('m@example.com')]
+  const current = [u('z@example.com', 'editor'), u('new@example.com', 'editor'), u('m@example.com')] // a removed, new added
+  const out = reconcileSaved(submitted, current, byStore(submitted))
+  assert.deepEqual(out, current)
+  assert.ok(!out.some((r) => r.principal === 'a@example.com'), 'removed during the save: not brought back by the stored list')
+})
+
+test('reconcileSaved: the server spelling is adopted by identity, even when the answer is reordered, and the role on screen is kept', () => {
+  const submitted = [u('z@example.com', 'editor'), u('a@example.com', 'user')]
+  const stored = [u('A@Example.com', 'user'), u('Z@Example.com', 'editor')] // the workspace's own spelling, sorted
+  const current = [u('z@example.com', 'editor'), u('a@example.com', 'editor')] // a became editor in flight
+  assert.deepEqual(reconcileSaved(submitted, current, stored), [{ kind: 'user', principal: 'Z@Example.com', role: 'editor' }, { kind: 'user', principal: 'A@Example.com', role: 'editor' }])
+})
+
+test('reconcileSaved: a row the server did not return is kept as it is on screen; a row only the server has is not added', () => {
+  const submitted = [u('a@example.com'), u('b@example.com'), u('c@example.com')]
+  const stored = [u('a@example.com'), u('c@example.com'), u('ghost@example.com')] // b dropped by the server, an unknown one present
+  const current = [...submitted]
+  assert.deepEqual(reconcileSaved(submitted, current, stored), current)
+})
+
+test('reconcileSaved: an ambiguous identity is never guessed (two submitted rows that normalise to one)', () => {
+  const submitted = [u('Ana@example.com'), u('ana@example.com', 'editor')]
+  const current = [u('Ana@example.com'), u('ana@example.com', 'editor')]
+  assert.deepEqual(reconcileSaved(submitted, current, [u('ana@example.com', 'editor')]), current)
+})
+
+test('reconcileSaved: users and groups with the same text are different identities', () => {
+  const submitted = [u('team'), g('team', 'editor')]
+  const stored = [g('team', 'editor'), u('team')]
+  const current = [u('team', 'editor'), g('team', 'editor')]
+  assert.deepEqual(reconcileSaved(submitted, current, stored), current)
+})
+
+test('reconcileSaved: nothing in, nothing out', () => {
+  assert.deepEqual(reconcileSaved([], [], []), [])
+  assert.deepEqual(reconcileSaved([u('a@example.com')], [], [u('a@example.com')]), [])
+})
+
+test('sameMembers compares by identity and role, not by order (the server answers sorted)', () => {
+  const rows = [u('z@example.com', 'editor'), g('Ops'), u('a@example.com')]
+  assert.equal(sameMembers(rows, byStore(rows)), true)
+  assert.equal(sameMembers(rows, rows.map((r) => (r.principal === 'a@example.com' ? { ...r, role: 'editor' as const } : r))), false, 'a role differs')
+  assert.equal(sameMembers(rows, rows.slice(1)), false, 'a row is missing')
+  assert.equal(sameMembers([], []), true)
+  assert.equal(sameMembers([u('A@Example.com')], [u('a@example.com')]), true, 'an address is case-insensitive')
 })

@@ -60,16 +60,34 @@ export function rowIssues(rows: MemberRow[], ownerEmail: string): Map<number, 'i
 
 /**
  * The rows on screen once a save has answered. The list the server stored is the snapshot of what was SENT; anything the person changed while the
- * request was in flight (a row added, removed or given another role) is newer and stays. The only thing taken from the server is how it spells a
- * principal it normalised, for a row that is still there. When it dropped or merged rows (the lengths differ) nothing is guessed.
+ * request was in flight (a row added, removed or given another role) is newer and stays, in the order it is on screen. Rows are matched by their
+ * identity (`rowKey`: kind and principal), NEVER by position: the store answers sorted by kind and principal, not in the order they were sent.
+ * The only thing taken from the server is how it spells a principal it normalised, for a row that is still on screen and was part of the request.
+ * Explicit about every other case: a row only on screen (added meanwhile, or dropped by the server) stays as it is; a row only in the stored list
+ * (removed meanwhile, or unknown) is not added; an identity that is not unique on any side is never guessed.
  */
 export function reconcileSaved(submitted: MemberRow[], current: MemberRow[], stored: MemberRow[]): MemberRow[] {
-  const spelled = new Map<string, string>()
-  if (stored.length === submitted.length) submitted.forEach((s, i) => stored[i]!.kind === s.kind && spelled.set(`${s.kind}:${s.principal}`, stored[i]!.principal))
+  const only = (rows: MemberRow[]) => {
+    const seen = new Map<string, MemberRow | null>() // null: the identity appears more than once
+    for (const r of rows) seen.set(rowKey(r), seen.has(rowKey(r)) ? null : r)
+    return seen
+  }
+  const sent = only(submitted)
+  const saved = only(stored)
+  const now = only(current)
   return current.map((r) => {
-    const p = spelled.get(`${r.kind}:${r.principal}`)
-    return p === undefined ? r : { ...r, principal: p }
+    const k = rowKey(r)
+    const s = saved.get(k)
+    if (!s || !sent.get(k) || !now.get(k)) return r
+    return s.principal === r.principal ? r : { ...r, principal: s.principal } // the role stays the one on screen
   })
+}
+
+/** Whether two member lists are the same people with the same roles, whatever the order (the server answers sorted by kind and principal). */
+export function sameMembers(a: MemberRow[], b: MemberRow[]): boolean {
+  if (a.length !== b.length) return false
+  const roles = new Map(a.map((r) => [rowKey(r), r.role]))
+  return roles.size === a.length && b.every((r) => roles.get(rowKey(r)) === r.role)
 }
 
 export type RowIssueCode = 'invalid_member' | 'owner' | 'scim_unavailable'

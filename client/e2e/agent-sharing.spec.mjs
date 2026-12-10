@@ -42,6 +42,8 @@ const GRAPH = {
 const CATALOG = { version: NODE_CATALOG.version, categories: NODE_CATALOG.categories, pickers: { tools: [] }, settings: {}, nodes: NODE_CATALOG.nodes }
 const card = { key: `studio:${ID}`, source: 'studio', subtype: 'studio', name: 'Weekly report', description: '', access: 'owner', state: 'ready', streaming: false, runsAs: 'invoker', toolName: 'agent_s_weekly', updatedAt: '2026-12-01T00:00:00.000Z' }
 
+const byStore = (rows) => [...rows].sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.principal < b.principal ? -1 : a.principal > b.principal ? 1 : 0))
+
 /** The owner's Studio backend plus the broad-share routes. `st` is what the tests read and tweak. */
 async function ownerBackend(page, init = {}) {
   const st = { members: [], history: [], versions: [{ version: 1, graphHash: 'h1', createdAt: '2026-12-01T00:00:00.000Z' }, { version: 2, graphHash: 'h2', createdAt: '2026-12-02T00:00:00.000Z' }], published: 2, putBodies: [], putError: null, requests: [], deletes: [], nextId: 100, ...init }
@@ -59,8 +61,8 @@ async function ownerBackend(page, init = {}) {
       const b = req.postDataJSON()
       st.putBodies.push(b)
       if (st.putError) return json(r, st.putError.status, { error: st.putError.code, code: st.putError.code, ...(st.putError.errors ? { errors: st.putError.errors } : {}) })
-      st.members = b.members
-      return json(r, 200, { members: b.members })
+      st.members = byStore(b.members) // the real store answers ORDER BY kind, principal, not in the order they were sent
+      return json(r, 200, { members: st.members })
     }
     if (path === `/${ID}/broad-share-requests` && m === 'GET') return json(r, 200, { requests: st.history })
     if (path === `/${ID}/broad-share-requests` && m === 'POST') {
@@ -116,6 +118,10 @@ test('AC1: share with a person as editor and a group as user; the server refusal
   await dlg.getByRole('button', { name: 'Save access' }).click()
   await expect(dlg.getByRole('status').filter({ hasText: 'Access saved.' })).toBeVisible()
   expect(st.putBodies.at(-1)).toEqual({ members: [{ kind: 'user', principal: 'ana@example.com', role: 'editor' }, { kind: 'group', principal: 'Data Team', role: 'user' }] })
+  // the server answered in its own order (groups first): that is not an unsaved change
+  await expect(dlg.locator('[data-share-unsaved]')).toHaveCount(0)
+  await expect(dlg.getByRole('button', { name: 'Save access' })).toBeDisabled()
+  await expect(dlg.locator('[data-share-row]').first()).toContainText('ana@example.com') // the person's order on screen is kept
   // closing and reopening shows the saved list
   await page.keyboard.press('Escape')
   await expect(dlg).toHaveCount(0)
@@ -159,6 +165,46 @@ test('AC1 RED: edits made during a pending member save are not discarded', async
   releaseSave()
   await expect(dlg.getByText('Access saved.', { exact: true })).toBeVisible()
   await expect(dlg.locator('[data-share-row]')).toContainText(['ana@example.com', 'bruno@example.com'])
+  await ctx.close()
+})
+
+test('AC1c: a role edited while a save is in flight stays on ITS principal when the server answers in its own (sorted) order, and the next save sends it', async ({ browser }) => {
+  const { ctx, page, st, dlg } = await openStudio(browser, LIGHT)
+  const add = async (email, role) => {
+    await dlg.getByLabel('E-mail').fill(email)
+    await dlg.getByLabel('Role', { exact: true }).selectOption(role)
+    await dlg.getByRole('button', { name: 'Add' }).click()
+  }
+  await add('z@example.com', 'editor')
+  await add('a@example.com', 'user')
+  await add('m@example.com', 'user')
+  let announce
+  let release
+  const started = new Promise((res) => { announce = res })
+  const gate = new Promise((res) => { release = res })
+  await page.route(`**/api/studio-agents/${ID}/members`, async (route) => {
+    const members = route.request().postDataJSON().members
+    st.putBodies.push({ members })
+    announce()
+    await gate
+    st.members = byStore(members)
+    await json(route, 200, { members: st.members })
+  })
+  await dlg.getByRole('button', { name: 'Save access' }).click()
+  await started
+  await dlg.getByLabel('Role of a@example.com').selectOption('editor') // in flight
+  release()
+  await expect(dlg.getByRole('status').filter({ hasText: 'Access saved.' })).toBeVisible()
+  const roles = async () => dlg.locator('[data-share-row]').evaluateAll((rows) => rows.map((r) => [r.textContent.match(/[a-z]@example\.com/)[0], r.querySelector('select').value]))
+  expect(await roles()).toEqual([['z@example.com', 'editor'], ['a@example.com', 'editor'], ['m@example.com', 'user']])
+  await expect(dlg.locator('[data-share-unsaved]')).toBeVisible() // the in-flight edit is still to be saved
+  await dlg.getByRole('button', { name: 'Save access' }).click()
+  await expect(dlg.locator('[data-share-unsaved]')).toHaveCount(0)
+  expect(st.putBodies.at(-1).members).toEqual([
+    { kind: 'user', principal: 'z@example.com', role: 'editor' },
+    { kind: 'user', principal: 'a@example.com', role: 'editor' },
+    { kind: 'user', principal: 'm@example.com', role: 'user' },
+  ])
   await ctx.close()
 })
 

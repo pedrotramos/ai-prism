@@ -6,7 +6,7 @@ import { useModalDialog } from '../../lib/useModalDialog.ts'
 import { dangerBtn, ghostBtn, iconBtn, inputCls, primaryBtn, selectCls } from '../projects/ui.tsx'
 import { StudioApiError, studioApi } from './studioApi.ts'
 import type { VersionRow } from './studioApi.ts'
-import { addMember, broadErrorKey, canRequestBroad, historyActions, memberErrorKey, parseRowErrors, reconcileSaved, rowIssues, rowKey, setRole, statusTone } from './shareLogic.ts'
+import { addMember, broadErrorKey, canRequestBroad, historyActions, memberErrorKey, parseRowErrors, reconcileSaved, rowIssues, rowKey, sameMembers, setRole, statusTone } from './shareLogic.ts'
 import type { RowIssueCode } from './shareLogic.ts'
 import type { BroadRequest, MemberKind, MemberRole, MemberRow } from './shareLogic.ts'
 
@@ -57,7 +57,7 @@ export default function ShareDialog({ agentId, agentName, ownerEmail = '', initi
   const [serverIssues, setServerIssues] = useState<Map<string, RowIssueCode>>(new Map()) // refused rows of the last save, by kind and principal
   const [savedAt, setSavedAt] = useState(false)
   const issues = rowIssues(rows, ownerEmail)
-  const dirty = JSON.stringify(rows) !== JSON.stringify(saved)
+  const dirty = !sameMembers(rows, saved) // by identity and role: the server's list is sorted, the one on screen is in the person's order
 
   const add = () => {
     const r = addMember(rows, { kind, raw: text, role }, ownerEmail)
