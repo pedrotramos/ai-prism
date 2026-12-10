@@ -1,5 +1,5 @@
 // Spanish UI catalog — common: shared buttons, app chrome, compaction, tools picker, cost meter, relative time.
-// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*.
+// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*, notifications.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/common.ts'
 
@@ -207,6 +207,20 @@ const catalog: Record<keyof typeof en, string> = {
   'shell.panelHide': 'Ocultar panel de artefactos',
   'meter.thisChat': 'en este chat',
   'meter.triggerLabelChat': 'Taxímetro: {amount} gastados en este chat',
+  'notifications.bell': 'Notificaciones',
+  'notifications.bell.unread': 'Notificaciones: {n} sin leer',
+  'notifications.title': 'Notificaciones',
+  'notifications.empty': 'Nada nuevo.',
+  'notifications.failed': 'No se pudieron cargar las notificaciones.',
+  'notifications.reason': 'Motivo: {reason}',
+  'notifications.open': 'Abrir agente',
+  'notifications.markRead': 'Marcar como leída',
+  'notifications.generic': 'Tienes una notificación.',
+  'notifications.scope.workspace': 'todo el workspace',
+  'notifications.scope.account': 'toda la cuenta',
+  'notifications.agentShare.approved': 'Tu agente n.º {id} (versión {version}) fue aprobado para {scope}.',
+  'notifications.agentShare.rejected': 'Compartir tu agente n.º {id} (versión {version}) con {scope} fue rechazado.',
+  'notifications.agentShare.revoked': 'El uso compartido de tu agente n.º {id} (versión {version}) con {scope} fue revocado.',
 }
 
 export default catalog

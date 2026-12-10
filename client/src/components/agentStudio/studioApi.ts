@@ -1,6 +1,7 @@
 import { sseData } from '../../../../shared/sse.ts'
 import type { Graph, GraphError } from '../../../../shared/agentGraph.ts'
 import type { NodeCatalog } from './studioLogic.ts'
+import type { BroadRequest } from './shareLogic.ts'
 
 // The Studio's calls to /api/studio-agents (server/routes/studioAgents.ts). One error type for every failure, with the HTTP status, the stable
 // `code` and the graph errors of a 422, so the screen decides by code and never by message text.
@@ -33,6 +34,8 @@ export interface AgentDetail {
   agent: { key: string; name: string; description: string; icon?: string; publishedVersion?: number }
   access: 'owner' | 'editor'
   draftGraph: Graph
+  /** the owner's people and groups (an editor's response has none) */
+  members?: { kind: 'user' | 'group'; principal: string; role: 'editor' | 'user' }[]
   /** the metadata revision (PATCH) */
   revision: number
   /** the newest saved version, 0 when none: the `baseVersion` of the next save */
@@ -65,6 +68,14 @@ export const studioApi = {
   version: (id: number | string, v: number) => call<{ version: number; graph: Graph; graphHash: string; createdAt: string }>('GET', `${base(id)}/versions/${v}`),
   publish: (id: number | string, version: number) => call<{ publishedVersion: number; hash: string }>('POST', `${base(id)}/publish`, { version }),
   approve: (runId: number, decision: 'approve' | 'reject', stepId?: string) => call<{ ok: boolean }>('POST', `/api/studio-agent-runs/${runId}/approval`, { decision, ...(stepId ? { stepId } : {}) }),
+  members: (id: number | string, members: { kind: 'user' | 'group'; principal: string; role: 'editor' | 'user' }[]) =>
+    call<{ members: { kind: 'user' | 'group'; principal: string; role: 'editor' | 'user' }[] }>('PUT', `${base(id)}/members`, { members }),
+  broadList: (id: number | string, signal?: AbortSignal) => call<{ requests: BroadRequest[] }>('GET', `${base(id)}/broad-share-requests`, undefined, signal),
+  broadRequest: (id: number | string, body: { version: number; scope: 'workspace' | 'account'; note?: string }) => call<{ requestId: number }>('POST', `${base(id)}/broad-share-requests`, body),
+  /** withdraws a pending request or unshares an approved one (the same DELETE) */
+  broadWithdraw: (id: number | string, rid: number) => call<void>('DELETE', `${base(id)}/broad-share-requests/${rid}`),
+  /** copies the version the caller may read; the copy is private to the caller */
+  duplicate: (id: number | string) => call<{ id: number }>('POST', `${base(id)}/duplicate`, {}),
   cancel: (runId: number) => call<{ ok: boolean }>('POST', `/api/studio-agent-runs/${runId}/cancel`, {}),
 
   /** Runs the agent and calls `onEvent` for each SSE frame (run.start, step.start, step.end, awaiting_approval, token, run.end). Resolves when the stream ends. */

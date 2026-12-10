@@ -15,6 +15,7 @@ import PersonalTab from './PersonalTab.tsx'
 import PreferencesDefaults from './PreferencesDefaults.tsx'
 import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
+import AdminAgentSharesPanel from './agents/AdminAgentSharesPanel.tsx'
 import AdminAgentCatalogPanel from './agents/AdminAgentCatalogPanel.tsx'
 import BrandingAdminTab from './BrandingAdminTab.tsx'
 
@@ -165,10 +166,6 @@ function SettingsDialog({
     const first = groups.flatMap((g) => g.tabs).find((x) => mobileArea(x.id) === id)
     if (first && mobileArea(tab) !== id) setTab(first.id)
   }
-  // the admin turned agents off while this tab was open: its tab is gone, so land on the first one
-  useEffect(() => {
-    if (tab === 'agents' && !agentsEnabled) select(resolveSettingsTab('', isAdmin, false))
-  }, [agentsEnabled])
   const currentLabel = groups.flatMap((g) => g.tabs).find((x) => x.id === tab)?.labelKey
   const visibleAreas = MOBILE_AREAS.filter((a) => groups.some((g) => a.groups.includes(g.id)))
 
@@ -311,7 +308,12 @@ function SettingsDialog({
               </div>
             )}
             {tab === 'admins' && isAdmin && <AdminSettings open={open} />}
-            {tab === 'agents' && isAdmin && agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
+            {tab === 'agents' && isAdmin && (
+              <div className="space-y-8">
+                {agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
+                <AdminAgentSharesPanel open={open} />
+              </div>
+            )}
           </div>
         </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Logo from './Logo.tsx'
+import NotificationBell from './notifications/NotificationBell.tsx'
 import * as Icon from './Icons.tsx'
 import Skeleton from './Skeleton.tsx'
 import { timeGroupKey } from '../lib/date.ts'
@@ -893,6 +894,10 @@ export default function Sidebar({
         {/* last: this month's spend, then Settings, the account and the gateway credit */}
         <div className="border-t border-[var(--border-soft)] px-3 pt-2 pb-3 space-y-1">
           {spendCard}
+          <div className="flex items-center justify-between px-1">
+            <span className="text-caption text-[var(--muted)]">{t('notifications.title')}</span>
+            <NotificationBell />
+          </div>
           <UserMenu
             menuId="user-menu"
             email={email}

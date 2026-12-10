@@ -371,6 +371,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
             const id = /^studio:(\d+)$/.exec(agent.key)?.[1]
             if (id) s.openAgentStudio(id)
           }}
+          onOpenStudio={(id) => s.openAgentStudio(String(id))}
           onUseInChat={(agent) =>
             void s.newChat().then((went) => {
               if (went) setSeedAgent(agent) // the studios kept their work otherwise: nothing is seeded
