@@ -8,7 +8,8 @@ import type { UserNotification } from './notificationsLogic.ts'
 
 // The bell (agents-t8, D3): tells the creator that an administrator approved, rejected or revoked a broad share of their agent. Unread rows only, a
 // count badge, and "mark as read" per row. It polls gently (and not while the tab is hidden), because nothing here is time critical. The admin's
-// reason is another person's text: it is rendered as text.
+// reason is another person's text: it is rendered as text. The panel is positioned against the footer row that holds the bell (the Sidebar makes it
+// `relative`), so it is as wide as the sidebar drawer and never leaves it.
 
 const POLL_MS = 120_000
 
@@ -75,7 +76,7 @@ export default function NotificationBell() {
   const n = unreadCount(rows)
 
   return (
-    <div ref={root} className="relative" data-notification-bell>
+    <div ref={root} data-notification-bell>
       <button
         ref={trigger}
         type="button"
@@ -96,7 +97,7 @@ export default function NotificationBell() {
         )}
       </button>
       {open && (
-        <div id={`${uid}-p`} role="region" aria-label={t('notifications.title')} className="absolute bottom-full left-0 mb-2 z-popover w-72 max-w-[calc(100vw-2rem)] max-h-80 overflow-y-auto rounded-card border border-[var(--border)] bg-raised p-2 shadow-modal" data-notification-panel>
+        <div id={`${uid}-p`} role="region" aria-label={t('notifications.title')} className="absolute bottom-full inset-x-0 mb-2 z-popover max-h-80 overflow-y-auto rounded-card border border-[var(--border)] bg-raised p-2 shadow-modal" data-notification-panel>
           <h2 className="px-2 py-1 text-label font-semibold text-[var(--text)]">{t('notifications.title')}</h2>
           {failed && (
             <p role="alert" className="px-2 py-1 text-label text-[var(--danger)]">

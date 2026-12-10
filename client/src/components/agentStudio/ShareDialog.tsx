@@ -223,7 +223,7 @@ export default function ShareDialog({ agentId, agentName, ownerEmail = '', initi
                     <span className="text-[var(--muted)]" aria-hidden>
                       {r.kind === 'group' ? <Icon.Users size={16} /> : <Icon.User size={16} />}
                     </span>
-                    <span className="min-w-0 flex-1 break-words text-body text-[var(--text)]">
+                    <span className="min-w-[12rem] flex-1 break-words text-body text-[var(--text)]">
                       <span className="sr-only">{t(`agentStudio.share.kind.${r.kind}`)}: </span>
                       {r.principal}
                       {issue && (
