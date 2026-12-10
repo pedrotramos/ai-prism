@@ -133,8 +133,8 @@ async function seeded(s: ReturnType<typeof storesOf>['studio']) {
     { kind: 'user', principal: USR.email, role: 'user' },
     { kind: 'group', principal: 'analysts', role: 'user' },
   ])
-  const saved = (await s.putGraph(ANA, a.id, G1, a.revision)) as { revision: number }
-  const pub = (await s.publish(ANA, a.id, { revision: saved.revision, validate: ok })) as { version: number; graphHash: string }
+  const saved = (await s.putGraph(ANA, a.id, G1, 0)) as { version: number }
+  const pub = (await s.publish(ANA, a.id, { version: saved.version, validate: ok })) as { version: number; graphHash: string }
   return { id: a.id, pub }
 }
 
@@ -153,7 +153,7 @@ test('rank: owner 3, editor 2, user and group member 1, stranger and workspace u
     assert.equal(await s.putGraph(w, id, G2, 99), null)
     assert.deepEqual(await s.versions(w, id), [])
     assert.equal(await s.version(w, id, 1), null)
-    assert.equal(await s.publish(w, id, { revision: 99, validate: ok }), null)
+    assert.equal(await s.publish(w, id, { version: 1, validate: ok }), null)
     assert.equal(await s.duplicate(w, id), null)
     assert.equal(await s.runnable(w, id), null)
     assert.equal(await s.replaceMembers(w, id, []), null)
@@ -174,7 +174,9 @@ test('writes: editor edits (CAS on revision) but not members, share or delete; a
   assert.equal(((await s.patch(EDI, id, { name: 'by editor', revision: cur.revision })) as { name: string }).name, 'by editor')
   assert.equal(await s.patch(USR, id, { name: 'hax', revision: 99 }), null)
   assert.equal(await s.putGraph(USR, id, G2, 99), null)
-  assert.equal(await s.putGraph(EDI, id, G2, 1), 'conflict')
+  assert.equal(await s.putGraph(EDI, id, G2, 0), 'conflict', 'the editor holds a stale base: v1 exists')
+  assert.equal(((await s.putGraph(EDI, id, G2, 1)) as { version: number }).version, 2, 'an editor saves the next version')
+  assert.equal((await s.version(ANA, id, 2))!.createdBy, EDI.email)
   assert.equal(await s.replaceMembers(EDI, id, []), null, 'an editor cannot change members')
   assert.equal(await s.remove(EDI, id), false)
   assert.equal(await s.requestBroad(EDI, id, { version: 1, scope: 'workspace' }), null)
@@ -184,22 +186,32 @@ test('writes: editor edits (CAS on revision) but not members, share or delete; a
   assert.ok(typeof ((await s.create(BOB, { name: 'mine' })) as { id: number }).id === 'number', 'the limit is per owner')
 })
 
-test('publish validates inside the transaction (nothing frozen on error), is CAS on the revision and numbers versions; versions are readable by owner and editor only', { skip: SKIP }, async () => {
+test('save inserts the next immutable version by CAS on the latest version (the draft follows, the revision does not move); publish pins an existing version and validates it inside the transaction; versions are readable by owner and editor only', { skip: SKIP }, async () => {
   const d = await deployment()
   const { studio: s } = storesOf(d)
   const a = (await s.create(ANA, { name: 'P' })) as { id: number; revision: number }
-  const bad = await s.publish(ANA, a.id, { revision: a.revision, validate: () => [{ code: 'output_missing', path: 'nodes' }] })
-  assert.deepEqual(bad, { invalid: [{ code: 'output_missing', path: 'nodes' }] })
-  assert.deepEqual(await s.versions(ANA, a.id), [])
-  const saved = (await s.putGraph(ANA, a.id, G1, a.revision)) as { revision: number }
-  assert.equal(await s.publish(ANA, a.id, { revision: saved.revision - 1, validate: ok }), 'conflict')
-  const v1 = (await s.publish(ANA, a.id, { revision: saved.revision, validate: ok })) as { version: number; graphHash: string }
+  assert.equal(await s.publish(ANA, a.id, { version: 1, validate: ok }), null, 'nothing saved yet: no version to pin')
+  const v1 = (await s.putGraph(ANA, a.id, G1, 0)) as { version: number; graphHash: string }
   assert.equal(v1.version, 1)
   assert.match(v1.graphHash, /^[0-9a-f]{64}$/)
-  const again = (await s.publish(ANA, a.id, { revision: saved.revision, validate: ok })) as { version: number }
-  assert.equal(again.version, 2, 'publishing the same draft again freezes the next version')
+  assert.equal(await s.putGraph(ANA, a.id, G2, 0), 'conflict', 'a stale base writes nothing')
+  assert.deepEqual(await s.putGraph(ANA, a.id, G1, 1), v1, 'saving what the latest version already is makes no new one')
+  const v2 = (await s.putGraph(ANA, a.id, G2, 1)) as { version: number }
+  assert.equal(v2.version, 2)
+  const cur = (await s.get(ANA, a.id))!.agent
+  assert.deepEqual(cur.draftGraph, G2, 'the draft is the latest saved graph')
+  assert.equal(cur.revision, a.revision, 'a graph save does not touch the metadata revision')
+  assert.equal(cur.publishedVersion, null, 'a save never publishes')
   assert.deepEqual((await s.versions(ANA, a.id)).map((v) => v.version), [1, 2])
   assert.deepEqual((await s.version(ANA, a.id, 1))!.graph, G1)
+  // publish: invalid freezes nothing and pins nothing; a good one pins; an older one can be pinned again; no version is made
+  const bad = await s.publish(ANA, a.id, { version: 2, validate: () => [{ code: 'output_missing', path: 'nodes' }] })
+  assert.deepEqual(bad, { invalid: [{ code: 'output_missing', path: 'nodes' }] })
+  assert.equal((await s.get(ANA, a.id))!.agent.publishedVersion, null)
+  assert.equal(((await s.publish(ANA, a.id, { version: 2, validate: ok })) as { version: number }).version, 2)
+  assert.equal(((await s.publish(ANA, a.id, { version: 1, validate: ok })) as { version: number }).version, 1)
+  assert.equal(await s.publish(ANA, a.id, { version: 7, validate: ok }), null)
+  assert.equal((await s.versions(ANA, a.id)).length, 2)
 })
 
 test('runnable: a run-only member gets the published version, never the draft; the owner and editor get the published one and the draft; a stranger null', { skip: SKIP }, async () => {
@@ -207,7 +219,7 @@ test('runnable: a run-only member gets the published version, never the draft; t
   const { studio: s } = storesOf(d)
   const { id, pub } = await seeded(s)
   const cur = (await s.get(ANA, id))!.agent
-  await s.putGraph(ANA, id, G2, cur.revision) // an unpublished draft
+  await s.putGraph(ANA, id, G2, 1) // a saved version that is not published
   const asUser = (await s.runnable(USR, id))!
   assert.equal(asUser.rank, 1)
   assert.equal(asUser.version!.version, pub.version)
@@ -228,7 +240,7 @@ test('duplicate: a run-only user copies the published version into an agent that
   const { studio: s } = storesOf(d)
   const { id } = await seeded(s)
   const cur = (await s.get(ANA, id))!.agent
-  await s.putGraph(ANA, id, G2, cur.revision)
+  await s.putGraph(ANA, id, G2, 1)
   const copy = (await s.duplicate(USR, id)) as { id: number; ownerEmail: string; draftGraph: unknown }
   assert.equal(copy.ownerEmail, USR.email)
   assert.deepEqual(copy.draftGraph, G1)
@@ -338,8 +350,8 @@ test('notification queries are recipient-scoped in the application even when the
   assert.equal(await q.decideShare(ADM, { id: anaRequest.id, decision: 'approve', expectedHash: anaPub.graphHash, reason: null }), 'approved')
 
   const bobDraft = (await s.create(USR, { name: 'Second owner' })) as { id: number; revision: number }
-  const bobSaved = (await s.putGraph(USR, bobDraft.id, G1, bobDraft.revision)) as { revision: number }
-  const bobPub = (await s.publish(USR, bobDraft.id, { revision: bobSaved.revision, validate: ok })) as { version: number; graphHash: string }
+  const bobSaved = (await s.putGraph(USR, bobDraft.id, G1, 0)) as { version: number }
+  const bobPub = (await s.publish(USR, bobDraft.id, { version: bobSaved.version, validate: ok })) as { version: number; graphHash: string }
   const bobRequest = (await s.requestBroad(USR, bobDraft.id, { version: bobPub.version, scope: 'workspace' })) as { id: number }
   assert.equal(await q.decideShare(ADM, { id: bobRequest.id, decision: 'approve', expectedHash: bobPub.graphHash, reason: null }), 'approved')
 

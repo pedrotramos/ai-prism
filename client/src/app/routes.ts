@@ -11,7 +11,8 @@
 //   #/artifacts         every deck, spreadsheet, document and image of the caller (Artifacts tab)
 //   #/s/:token          a share the caller received (a snapshot, read only)
 //   #/agents            the Agents tab: every agent the caller can run (Studio, A2A, Unity Gateway)
-//   #/agents/new        the Agent Studio entry ("Create agent")
+//   #/agents/new        the Agent Studio entry ("Create agent": names the agent, then opens its Studio)
+//   #/agents/studio/:id the Agent Studio of one agent (canvas, inspector, run, versions)
 //   #/schedules         scheduled agents (W4-4; only while the server says the feature is on)
 //   #/projects[/:id]    reserved: projects (parsed, not routed yet)
 //
@@ -25,6 +26,7 @@ export type Route =
   | { view: 'observability'; tab: string | null }
   | { view: 'agents' }
   | { view: 'agentNew' }
+  | { view: 'agentStudio'; id: string }
   | { view: 'schedules' }
   | { view: 'artifacts' }
   | { view: 'share'; token: string }
@@ -45,6 +47,7 @@ export function parseRoute(hash: string = ''): Route {
   const path = String(hash).replace(/^#/, '').split('?')[0] ?? ''
   const parts = path.split('/').filter(Boolean)
   const [head, id, ...rest] = parts
+  if (head === 'agents' && id === 'studio' && rest.length === 1 && /^[0-9]{1,15}$/.test(rest[0]!)) return { view: 'agentStudio', id: rest[0]! }
   if (rest.length) return { ...NEW_CHAT }
   if (head === 'observability') return { view: 'observability', tab: id ? decode(id) : null }
   if (!head) return { ...NEW_CHAT }
@@ -77,6 +80,8 @@ export function routeHash(route: Readonly<Route> = NEW_CHAT): string {
       return '#/agents'
     case 'agentNew':
       return '#/agents/new'
+    case 'agentStudio':
+      return `#/agents/studio/${encodeURIComponent(route.id)}`
     case 'schedules':
       return '#/schedules'
     case 'artifacts':

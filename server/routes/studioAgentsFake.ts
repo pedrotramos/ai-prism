@@ -58,7 +58,7 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
     },
     async get(who: Who, id: number) {
       const rank = rankOf(who, id)
-      return rank ? { agent: agents.get(id)!.agent, rank } : null
+      return rank ? { agent: agents.get(id)!.agent, rank, latestVersion: agents.get(id)!.versions.length } : null
     },
     async members(_who: Who, id: number) {
       return agents.get(id)?.members ?? []
@@ -74,12 +74,17 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
       if (rankOf(who, id) < 3) return false
       return agents.delete(id)
     },
-    async putGraph(who: Who, id: number, graph: unknown, baseRevision: number) {
+    async putGraph(who: Who, id: number, graph: unknown, baseVersion: number) {
       if (rankOf(who, id) < 2) return null
       const a = agents.get(id)!
-      if (a.agent.revision !== baseRevision) return 'conflict' as const
-      a.agent = { ...a.agent, draftGraph: graph, revision: a.agent.revision + 1 }
-      return a.agent
+      if (a.versions.length !== baseVersion) return 'conflict' as const
+      const hash = graphHash(graph)
+      const last = a.versions[a.versions.length - 1]
+      if (last && last.graphHash === hash) return { version: last.version, graphHash: hash }
+      const version = a.versions.length + 1
+      a.versions.push({ id: version, agentId: id, version, graph, graphHash: hash, createdBy: who.email, createdAt: 1 })
+      a.agent = { ...a.agent, draftGraph: graph }
+      return { version, graphHash: hash }
     },
     async versions(who: Who, id: number) {
       const rank = rankOf(who, id)
@@ -90,17 +95,15 @@ export function fakeStore(over: Partial<AgentSettings> = {}) {
     async version(who: Who, id: number, v: number) {
       return (await store.versions(who, id)).find((x) => x.version === v) ?? null
     },
-    async publish(who: Who, id: number, o: { revision: number; validate: (g: unknown) => { code: string; path: string }[] }) {
+    async publish(who: Who, id: number, o: { version: number; validate: (g: unknown) => { code: string; path: string }[] }) {
       if (rankOf(who, id) < 2) return null
       const a = agents.get(id)!
-      if (a.agent.revision !== o.revision) return 'conflict' as const
-      const errs = o.validate(a.agent.draftGraph)
+      const v = a.versions.find((x) => x.version === o.version)
+      if (!v) return null
+      const errs = o.validate(v.graph)
       if (errs.length) return { invalid: errs }
-      const version = a.versions.length + 1
-      const hash = graphHash(a.agent.draftGraph)
-      a.versions.push({ id: version, agentId: id, version, graph: a.agent.draftGraph, graphHash: hash, createdBy: who.email, createdAt: 1 })
-      a.agent = { ...a.agent, publishedVersion: version }
-      return { version, graphHash: hash }
+      a.agent = { ...a.agent, publishedVersion: v.version }
+      return { version: v.version, graphHash: v.graphHash }
     },
     async duplicate(who: Who, id: number): Promise<StudioAgent | 'limit' | null> {
       const r = await store.runnable(who, id)

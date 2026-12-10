@@ -17,6 +17,7 @@ interface Props {
   onBack: () => void
   onOpenMenu: () => void
   onCreate: () => void
+  onEdit: (agent: CatalogAgent) => void
   onUseInChat: (agent: CatalogAgent) => void
 }
 
@@ -30,7 +31,7 @@ function Notice({ title, hint, children, tone = 'plain' }: { title: string; hint
   )
 }
 
-export default function AgentsTab({ onBack, onOpenMenu, onCreate, onUseInChat }: Props) {
+export default function AgentsTab({ onBack, onOpenMenu, onCreate, onEdit, onUseInChat }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const { state, reload } = useAgentHub()
@@ -133,6 +134,11 @@ export default function AgentsTab({ onBack, onOpenMenu, onCreate, onUseInChat }:
         <AgentDrawer
           agent={open}
           onClose={() => setOpen(null)}
+          onEdit={() => {
+            const agent = open
+            setOpen(null)
+            onEdit(agent)
+          }}
           onUse={() => {
             const agent = open
             setOpen(null)
