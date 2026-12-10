@@ -63,33 +63,11 @@ function isRemoteCustomDecl(seg: string): boolean {
 // restoring, the text that holds one is dropped whole.
 const CONTROL = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/
 // one CSS escape as the spec reads it: a backslash, then at most 6 hex digits and one optional whitespace (a 7th hex character is a literal), or any one other character
-const CSS_ESCAPE = /\\([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\\[^\r\n\f0-9a-f]/giy // sticky: it reads only AT lastIndex, so a miss costs O(1), never a scan to the end
-/**
- * True when a CSS escape outside a comment is U+0000 (`\0`, `\000000 `, `\000000a`): the decoder maps it to U+FFFD, which would hide it. Escapes are read left to
- * right, so `\\0` (an escaped backslash) is not one. Comment bodies are skipped by the tokenizer's rules (an escape or a string hides a `/*`; an unterminated comment
- * runs to the end): a comment is inert, so an escaped NUL in one must not empty a stylesheet. One pass.
- */
+const CSS_ESCAPE = /\\([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\\[^\r\n\f0-9a-f]/gi
+/** True when a CSS escape in the text is U+0000 (`\0`, `\000000 `, `\000000a`): the decoder maps it to U+FFFD, which would hide it. Escapes are read left to right, so `\\0` (an escaped backslash) is not one. */
 function hasNulEscape(css: string): boolean {
-  const n = css.length
-  let quote = ''
-  for (let i = 0; i < n; i++) {
-    const c = css[i]!
-    if (c === '\\') {
-      CSS_ESCAPE.lastIndex = i
-      const m = CSS_ESCAPE.exec(css)
-      if (m) {
-        if (m[1] !== undefined && parseInt(m[1], 16) === 0) return true
-        i += m[0].length - 1
-      } else i++ // a backslash before a newline (or the end): not an escape the scanner reads
-    } else if (quote) {
-      if (c === quote || c === '\n' || c === '\f' || c === '\r') quote = '' // a string ends at its quote or, unterminated, at the newline
-    } else if (c === '"' || c === "'") quote = c
-    else if (c === '/' && css[i + 1] === '*') {
-      const e = css.indexOf('*/', i + 2)
-      if (e < 0) return false
-      i = e + 1
-    }
-  }
+  CSS_ESCAPE.lastIndex = 0
+  for (let m = CSS_ESCAPE.exec(css); m; m = CSS_ESCAPE.exec(css)) if (m[1] !== undefined && parseInt(m[1], 16) === 0) return true
   return false
 }
 

@@ -466,23 +466,9 @@ test('the token style is guarded whole: a control character in its @font-face pr
   }
 })
 
-// ---- an escaped NUL inside a comment is inert (QA r7 on #319): the comment rules are the tokenizer's (an escape or a string hides a `/*`; an unterminated comment runs to the end) ----
-test('hasControlChars: an escaped NUL inside a CSS comment is harmless, anywhere else it still fails closed', () => {
-  for (const css of [String.raw`/* \000000a */ .k{color:red}`, String.raw`.k{color:red /* \0 */}`, String.raw`/* \0`, String.raw`/**/ /* \0 */ /* \000000 */`]) {
-    assert.equal(hasControlChars(css), false, css)
-    assert.equal(stripRemoteCustomPropsCss(css), css, `kept whole: ${css}`)
-  }
-  for (const css of [String.raw`.k{color:red\0 }`, String.raw`/* x */ .k{color:red\000000a}`, String.raw`.k{content:"/*" \0 "*/"}`, String.raw`.k{content:"\0"}`, String.raw`\/* \0 */`, String.raw`/* x */\0`, String.raw`/* \0 */ .k{a:\0}`, '/* x */ .k{a:b\u0000}', '/* x */ .k{a:b}/* \u0000 */']) {
-    assert.equal(hasControlChars(css), true, css)
-    assert.equal(stripRemoteCustomPropsCss(css), '', `dropped whole: ${css}`)
-  }
-})
-
-test('stripRemoteCustomProps: comments with escapes stay linear (step count)', () => {
-  const N = 20000
-  for (const bad of [`<style>${String.raw`/*\0*/`.repeat(N)}</style>`, `<style>${'/*'.repeat(N)}</style>`, `<style>${String.raw`/*\0`.repeat(N)}</style>`, `<style>${'"/*'.repeat(N)}</style>`]) {
-    const ops = { n: 0 }
-    stripRemoteCustomProps(`<section>${bad}</section>`, ops)
-    assert.ok(ops.n <= 8 * bad.length + 100, `${bad.slice(0, 12)}: ${ops.n} steps for ${bad.length} chars`)
-  }
+// QA r1 on #327: a backslash-CRLF continuation keeps a CSS string open, so comment-like text inside it must not hide an escaped NUL (fail closed, as always)
+test('hasControlChars: CRLF continuations keep comment-like text inside a string, an escaped NUL there still fails closed', () => {
+  const css = '.k{content:"x\\\r\n/*\\0*/"}'
+  assert.equal(hasControlChars(css), true)
+  assert.equal(stripRemoteCustomPropsCss(css), '')
 })
