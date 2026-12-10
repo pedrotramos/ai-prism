@@ -5,6 +5,7 @@
 // before; later layers (DS stylesheet, v2) change only this file.
 import { DECK_ASSET_FALLBACK_CSS, buildDeckAssetMap, resolveDeckAssets } from './deckPlaceholders.ts'
 import { buildDeckTokenStyle, type FrameTemplate } from './deckTokenStyle.ts'
+import { stripRemoteCustomProps, stripRemoteCustomPropsCss } from './cssCustomPropGuard.ts'
 
 export const SLIDE_STAGE_W = 1280
 export const SLIDE_STAGE_H = 720
@@ -29,6 +30,11 @@ export interface SlideDocOptions {
 // `check` mode renders under a policy that blocks every network fetch, so a slide
 // that only looks right because of a remote asset fails the check.
 const CHECK_CSP = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'"
+
+// v2 `view`, `live` and `edit` documents say what a slide may fetch: images, fonts and media from data: only, no connection, no plugin, no <base>. The app's own CSP is
+// report-only (server/middleware/security.ts) and blocks nothing, and a persisted deck is sanitized on the server but a slide shown while it is being built is not yet.
+// No default-src: the slide runtime's scripts and the model's inline styles stay as they are. v1 documents are byte-identical to what they always were.
+const VIEW_CSP = "img-src data:; font-src data:; media-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'"
 
 const PAGE_BG = 'background:var(--background,#fff);font-family:var(--font-body,var(--font-sans,system-ui));'
 const SECTION_RULE = `section.slide,section{box-sizing:border-box;width:${SLIDE_STAGE_W}px;height:${SLIDE_STAGE_H}px;`
@@ -100,16 +106,18 @@ ${
  * id back). Chart placeholders are drawn by the caller first (client-only ECharts).
  */
 export function buildSlideDocument(sectionHtml: string | null | undefined, template: SlideDocTemplate | null | undefined, opts: SlideDocOptions): string {
-  const tokenStyle = buildDeckTokenStyle(template)
+  // the whole token style (its generated @font-face prefix as much as its :root tail) goes through the control and remote guard
+  const tokenStyle = stripRemoteCustomPropsCss(buildDeckTokenStyle(template))
   const check = opts.mode === 'check'
   // `data-ds-resolved` is ours alone: drop any the model wrote (any tag, any spelling of the
   // value) so only the resolver below can set it, and only on <img> it filled from the asset map.
   const input = check ? (sectionHtml || '').replace(/data-ds-resolved(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, '') : sectionHtml
-  const body = resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check })
+  const body = stripRemoteCustomProps(resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check }))
   // v2: the DS's own slide CSS, in a cascade layer BELOW the unlayered stage rules and the model's section styles
-  const dsCss = opts.version === 2 && typeof template?.dsCss === 'string' && template.dsCss.trim() && dsCssEmbeddable(template.dsCss) ? template.dsCss : ''
+  const dsCss = opts.version === 2 && typeof template?.dsCss === 'string' && template.dsCss.trim() && dsCssEmbeddable(template.dsCss) ? stripRemoteCustomPropsCss(template.dsCss) : ''
   const dsLayer = dsCss ? `<style>${STAGE_GUARD}</style>\n<style data-ds-css${template?.dsCssHash ? `="${String(template.dsCssHash).replace(/[^\w-]/g, '')}"` : ''}>@layer ds{${dsCss}}</style>\n` : ''
-  const csp = opts.mode === 'check' ? `<meta http-equiv="Content-Security-Policy" content="${CHECK_CSP}">\n` : ''
+  const policy = opts.mode === 'check' ? CHECK_CSP : opts.version === 2 && (opts.mode === 'view' || opts.mode === 'live' || opts.mode === 'edit') ? VIEW_CSP : ''
+  const csp = policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">\n` : ''
   return `<!doctype html><html><head><meta charset="utf-8">
 ${csp}<style data-ds-tokens>${tokenStyle}</style>
 ${dsLayer}${stageStyle(opts.mode)}

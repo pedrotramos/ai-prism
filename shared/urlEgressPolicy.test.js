@@ -371,3 +371,25 @@ test('cssUrlsOf does linear work on adversarial input (counts steps, not time)',
     assert.ok(ops.n <= 4 * css.length + 16, `${css.slice(0, 12)}: ${ops.n} steps for ${css.length} chars`)
   }
 })
+
+test('cssUrlsOf: every escape spelling of url( and image-set( is found (hex with and without the trailing space, 6 digits, uppercase, escaped argument); a comment inside the token is not a url', async () => {
+  const { cssUrlsOf } = await import('./cssUrls.ts')
+  const U = 'https://example.invalid/pixel'
+  for (const css of [
+    String.raw`u\72l(${U})`,
+    String.raw`u\72 l(${U})`,
+    String.raw`u\000072l(${U})`,
+    String.raw`\75rl(${U})`,
+    String.raw`\75 rl(${U})`,
+    String.raw`U\52 L(${U})`,
+    `URL(${U})`,
+    String.raw`\55\52\4c (${U})`,
+    String.raw`url(\68ttps://example.invalid/pixel)`,
+    String.raw`u\72l("${U}")`,
+    String.raw`\69mage-set("${U}" 1x)`,
+    `-WEBKIT-IMAGE-SET("${U}" 1x)`,
+  ]) {
+    assert.deepEqual(cssUrlsOf(css), [U], css)
+  }
+  assert.deepEqual(cssUrlsOf(`u/**/rl(${U})`), [], 'a comment splits the ident: not a url token')
+})

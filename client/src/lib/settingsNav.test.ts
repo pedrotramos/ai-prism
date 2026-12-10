@@ -12,17 +12,17 @@ test('admins see two groups in order and at most 9 tabs', () => {
   assert.deepEqual(groups.map((g) => g.id), ['personal', 'admin'])
   assert.ok(ids(groups).length <= MAX_VISIBLE_TABS)
   assert.equal(MAX_VISIBLE_TABS, 9)
-  assert.deepEqual(ids(groups), ['personal', 'mcp', 'skills', 'templates', 'branding', 'models', 'tools', 'admins'])
+  assert.deepEqual(ids(groups), ['personal', 'mcp', 'skills', 'templates', 'branding', 'models', 'tools', 'admins', 'agents'])
 })
 
-test('the Agents tab is registered for admins only while agents are on (AC1)', () => {
-  assert.ok(!ids(settingsGroups({ isAdmin: true })).includes('agents'), 'off by default')
-  assert.ok(!ids(settingsGroups({ isAdmin: true, agents: false })).includes('agents'))
-  const on = settingsGroups({ isAdmin: true, agents: true })
-  assert.deepEqual(ids(on), ['personal', 'mcp', 'skills', 'templates', 'branding', 'models', 'tools', 'admins', 'agents'])
-  assert.ok(ids(on).length <= MAX_VISIBLE_TABS)
-  assert.ok(!ids(settingsGroups({ isAdmin: false, agents: true })).includes('agents'), 'never for a non-admin')
-  assert.equal(resolveSettingsTab('agents', true, false), 'personal', 'deep link while off lands on the first tab')
+test('the Agents tab is always there for admins (the Studio share queue lives in it) and never for a non-admin (agents-t8)', () => {
+  for (const agents of [undefined, false, true]) {
+    const on = settingsGroups({ isAdmin: true, ...(agents === undefined ? {} : { agents }) })
+    assert.deepEqual(ids(on), ['personal', 'mcp', 'skills', 'templates', 'branding', 'models', 'tools', 'admins', 'agents'], `agents=${agents}`)
+    assert.ok(ids(on).length <= MAX_VISIBLE_TABS)
+    assert.ok(!ids(settingsGroups({ isAdmin: false, ...(agents === undefined ? {} : { agents }) })).includes('agents'), 'never for a non-admin')
+  }
+  assert.equal(resolveSettingsTab('agents', true, false), 'agents', 'a deep link lands on it while the scheduled-agents flag is off')
   assert.equal(resolveSettingsTab('agents', true, true), 'agents')
   assert.equal(resolveSettingsTab('agents', false, true), 'personal')
   assert.equal(mobileArea('agents'), 'organization')

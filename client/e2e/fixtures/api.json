@@ -139,6 +139,11 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"sources\":[],\"releases\":[],\"probes\":{}}"
   },
+  "GET /api/notifications?unread=1": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"notifications\":[]}"
+  },
   "GET /api/agents/status": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

@@ -12,29 +12,22 @@
 // — o cliente posiciona por índice, então a ordem de chegada não importa.
 import { streamChat, modelById } from './llm.ts'
 import { createSlideStreamer } from './deckSlideStream.ts'
-import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract } from './deckHtmlPolicy.ts'
-import type { DsTemplate } from './deckHtmlPolicy.ts'
+import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract, pickSpecimens, buildSpecimenSection, applySpecimenSurface, anchorIndex } from './deckHtmlPolicy.ts'
+import type { DsTemplate, SlideBrief, DeckOutline, Specimen } from './deckHtmlPolicy.ts'
+import { deckTokenNames } from '../shared/deckTokenStyle.ts'
+import { stripRemoteCustomProps } from '../shared/cssCustomPropGuard.ts'
 
-interface SlideBrief {
-  kind?: string
-  kicker?: string
-  headline?: string
-  support?: string
-  content?: string
-  footnote?: string
-}
-interface DeckOutline {
-  title?: string
-  audience?: string
-  author?: string
-  slides: SlideBrief[]
-}
 // token counters of a model call, summed per key (numbers only)
 type Usage = Record<string, number>
 interface SlideContext {
   dsContract: string
   plan: string
   anchorHtml?: string | undefined
+  // the DS specimens of THIS slide's kind (pickSpecimens), chosen per slide
+  specimens?: Specimen[] | undefined
+  dsCssLoaded?: boolean | undefined
+  // the custom property names the DS's token style defines: all a specimen surface may reach through var()
+  tokens?: ReadonlySet<string> | undefined
 }
 interface SlideResult {
   html: string
@@ -123,9 +116,11 @@ function briefText(brief: SlideBrief, index: number): string {
   ).trim()
 }
 
-function buildSlideMessages(outline: DeckOutline, brief: SlideBrief, index: number, { dsContract, plan, anchorHtml }: SlideContext) {
+function buildSlideMessages(outline: DeckOutline, brief: SlideBrief, index: number, { dsContract, plan, anchorHtml, specimens, dsCssLoaded }: SlideContext) {
+  const examples = buildSpecimenSection(specimens, { dsCssLoaded })
   const system =
     (dsContract ? dsContract + '\n\n' : '') +
+    (examples ? examples + '\n\n' : '') +
     SLIDE_MATERIALIZE_POLICY +
     (anchorHtml
       ? '\n\nSLIDE JÁ MATERIALIZADO deste MESMO deck (use como âncora de consistência — mesmas classes, ' +
@@ -179,7 +174,10 @@ async function genOneSlide(
     if (signal?.aborted) return null
     await streamer?.flush() // one merged delta, at most 10 events/s; the finished slide follows
     if (signal?.aborted) return null
-    const html = cleanSlideHtml(text)
+    const clean = cleanSlideHtml(text)
+    // the specimen's own surface (a template that is only a body/section variant of the shared sheet) rides on the section, where the model left it unsaid
+    // and no custom property of the slide carries a foreign URL: the slide is shown live before it is persisted (the deck sanitizer strips them there)
+    const html = clean ? stripRemoteCustomProps(applySpecimenSurface(clean, ctx.specimens?.[0]?.surface || '', ctx.tokens)) : ''
     return { html: html || fallbackSlide(brief), usage, ok: !!html }
   } catch {
     if (signal?.aborted) return null
@@ -207,9 +205,19 @@ export async function generateDeckFromOutline(
   const outline = outlineIn as DeckOutline // already sanitized by sanitizeDeckOutline (blocks.js) at every call site
   const n = outline.slides.length
   const maxTokens = slideBudget(model as string) // llm.js (JS) types the model as required; modelById tolerates undefined
-  const dsContract = buildDsStyleContract(template)
+  // the examples are per slide (pickSpecimens), so the shared contract carries none
+  const dsContract = buildDsStyleContract(template, { specimens: false })
   const plan = planSummary(outline)
-  const ctxBase = { dsContract, plan }
+  const dsCssLoaded = !!template?.dsCss
+  const tokens = deckTokenNames(template)
+  const ctxFor = (i: number, anchorHtml?: string): SlideContext => ({
+    dsContract,
+    plan,
+    anchorHtml,
+    dsCssLoaded,
+    tokens,
+    specimens: pickSpecimens(outline.slides[i]?.kind, outline.slides[i], template?.dsCards, { dsCssLoaded, tokens }),
+  })
   onTitle?.(outline.title as string, n) // sanitizeDeckOutline rejects an outline without a title
 
   const slides: string[] = new Array(n)
@@ -229,25 +237,26 @@ export async function generateDeckFromOutline(
   const cancelledResult = () => ({ slides: [], usage, ok: cleanCount, cancelled: true })
   if (stopped()) return cancelledResult()
 
-  // Slide 0 first (sequential): it anchors the visual style for the rest.
-  const first = await genOneSlide(token, model, outline, 0, ctxBase, maxTokens, signal, usageKind, deltaOf(0))
+  // The first content slide first (sequential): it anchors headers, footers and type scale for the rest (a cover or divider sets none of them).
+  const anchor = anchorIndex(outline)
+  const first = await genOneSlide(token, model, outline, anchor, ctxFor(anchor), maxTokens, signal, usageKind, deltaOf(anchor))
   if (!first || stopped()) return cancelledResult()
-  record(0, first)
+  record(anchor, first)
   const anchorHtml = first.ok ? first.html : undefined
-  const ctx = { ...ctxBase, anchorHtml }
 
-  // Slides 1..N with bounded concurrency, each anchored to slide 0.
-  let next = 1
+  // The rest with bounded concurrency in deck order (the cover first), each anchored to the first content slide and shown its own kind's specimens.
+  const rest = Array.from({ length: n }, (_, i) => i).filter((i) => i !== anchor)
+  let next = 0
   async function worker() {
     for (;;) {
       if (stopped()) return
-      const i = next++
-      if (i >= n) return
-      record(i, await genOneSlide(token, model, outline, i, ctx, maxTokens, signal, usageKind, deltaOf(i)))
+      const i = rest[next++]
+      if (i === undefined) return
+      record(i, await genOneSlide(token, model, outline, i, ctxFor(i, anchorHtml), maxTokens, signal, usageKind, deltaOf(i)))
     }
   }
   const workers = []
-  for (let w = 0; w < Math.min(SLIDE_CONCURRENCY, n - 1); w++) workers.push(worker())
+  for (let w = 0; w < Math.min(SLIDE_CONCURRENCY, rest.length); w++) workers.push(worker())
   await Promise.all(workers)
   if (stopped()) return cancelledResult()
 

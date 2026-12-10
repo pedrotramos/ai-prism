@@ -40,8 +40,9 @@ const GROUPS: SettingsGroup[] = [
       { id: 'models', labelKey: 'settings.tab.models' },
       { id: 'tools', labelKey: 'settings.tab.tools' },
       { id: 'admins', labelKey: 'settings.tab.admins' },
-      // scheduled agents (W4-4e): registered only while the server reports the feature on (see `agents` below)
-      { id: 'agents', labelKey: 'settings.tab.agents', feature: 'agents' },
+      // agents: always there for an admin, because the Studio share queue (agents-t8) lives in it; the scheduled-agents panel inside
+      // it still appears only while the server reports that feature on (`agents` below)
+      { id: 'agents', labelKey: 'settings.tab.agents' },
     ],
   },
 ]
