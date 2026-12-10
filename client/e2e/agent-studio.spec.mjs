@@ -495,15 +495,25 @@ test('keyboard only: the whole graph is built and wired without a pointer (palet
   await page.keyboard.type('Summarise {{input}}') // the new node's Prompt has the focus
   await pressAdd('Reply')
   await page.keyboard.type('{{llm_1.output}}')
-  // the select of the Connections section: focus it, type the option's name; no pointer, no selectOption
-  // one word, no space: a space inside a closed select's type-ahead can open its popup instead of continuing the search
-  for (const [from, to] of [['trigger_manual_1', 'Model'], ['llm_1', 'Reply']]) {
-    await page.locator(`.react-flow__node[data-id="${from}"]`).focus() // a canvas node is a focusable element: Enter selects it
-    await page.keyboard.press('Enter')
+  // The Connections select: focus it and use the KEYS, no pointer and no selectOption. How a closed native select takes keys differs by platform
+  // (macOS: type-ahead commits; Linux/Windows: Arrow keys commit and type-ahead may not), so the keys are tried in turn until the row shows.
+  const rows = page.locator('[data-edge-row]')
+  const chooseByKeyboard = async (text, wantRows) => {
     const sel = page.locator('[data-connect-select="out"]')
     await sel.focus()
-    await page.keyboard.type(to)
-    await expect(page.locator('[data-edge-row]')).toContainText(to === 'Reply' ? 'output_reply_1' : 'llm_1')
+    await expect(sel).toBeFocused()
+    for (const keys of [() => page.keyboard.type(text), () => page.keyboard.press('ArrowDown'), () => page.keyboard.press('Enter')]) {
+      if ((await rows.count()) >= wantRows) break
+      await keys()
+      await rows.nth(wantRows - 1).waitFor({ timeout: 1500 }).catch(() => {})
+    }
+  }
+  for (const [from, to, rowText] of [['trigger_manual_1', 'Model', 'llm_1'], ['llm_1', 'Reply', 'output_reply_1']]) {
+    await page.locator(`.react-flow__node[data-id="${from}"]`).focus() // a canvas node is a focusable element: Enter selects it
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { level: 2, name: from === 'llm_1' ? 'Model call' : 'Manual trigger' })).toBeVisible()
+    await chooseByKeyboard(to, 1)
+    await expect(rows).toContainText(rowText)
   }
   await expect(page.locator('[data-node-errors]')).toHaveCount(0)
   await expect(page.locator('[data-general-errors]')).toHaveCount(0)
