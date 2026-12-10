@@ -82,3 +82,29 @@ export function deckTemplateKey(tpl?: object | null): string {
   }
   return h.toString(36)
 }
+
+const TOKEN_NAME = /^--[a-zA-Z0-9_-]+$/
+
+/**
+ * The custom property names a template's token style defines (what buildDeckTokenStyle writes): the palette, the brand colors the template sets, the fonts and the shadow
+ * ramp. A surface copied onto a slide may reference these through var() and nothing else: a name the design system does not define can be defined by the slide itself.
+ */
+export function deckTokenNames(template?: (Omit<FrameTemplate, 'palette'> & { palette?: ReadonlyArray<{ varName?: string | null; value?: unknown }> | null }) | null): Set<string> {
+  const names = new Set<string>()
+  if (!template) return names
+  for (const t of template.palette || []) if (t?.varName && typeof t.value === 'string' && TOKEN_NAME.test(t.varName)) names.add(t.varName)
+  if (template.primaryColor) names.add('--primary')
+  if (template.secondaryColor) names.add('--secondary')
+  if (template.accentColor) names.add('--accent')
+  if (template.backgroundColor) names.add('--background')
+  const families = [...new Set((template.fontAssets || []).map((f) => f.family).filter(Boolean) as string[])]
+  const heading = template.headingFont || families[0]
+  if (heading) {
+    names.add('--font-sans')
+    names.add('--font-heading')
+  }
+  if (template.bodyFont || heading) names.add('--font-body')
+  if (families.find((f) => /mono/i.test(f))) names.add('--font-mono')
+  for (const n of ['--shadow-sm', '--shadow-md', '--shadow-lg']) names.add(n)
+  return names
+}

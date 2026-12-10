@@ -207,6 +207,28 @@ function nonStreamingText(body) {
     return `{"deck":${deck},"spreadsheet":${sheet},"image":${image},"document":${doc},"data":false`
   }
   if (/title chat conversations/i.test(system)) return '🧪 Fake conversation'
+  // import-time slide kinds of a design system's cards (llm.labelDsCardKinds): a keyword read of each card's title, description and text
+  if (/classifica slides-modelo/i.test(system)) {
+    const KIND_WORDS = [
+      ['closing', /obrigad|thank|gracias|encerramento|closing|cierre/],
+      ['cover', /\bcapa\b|cover|portada/],
+      ['divider', /divisor|divider|seç|secc|section/],
+      ['kpi', /\bkpi|indicador|metric/],
+      ['timeline', /timeline|roadmap|linha do tempo|cronograma/],
+      ['comparison', /compar|matriz|matrix|versus/],
+      ['architecture', /arquitetura|architecture|fluxo|diagrama/],
+      ['chart', /gr[aá]fico|chart|tabela|table/],
+      ['cards', /cart[aãõ]|cards|tarjeta/],
+    ]
+    let list = []
+    try { list = JSON.parse(prompt.slice(prompt.indexOf('['))) } catch {}
+    const kinds = {}
+    for (const c of list) {
+      const text = `${c.title} ${c.description} ${c.text}`.toLowerCase()
+      kinds[c.id] = (KIND_WORDS.find(([, re]) => re.test(text)) || ['content'])[0]
+    }
+    return JSON.stringify({ kinds })
+  }
   if (/memory extractor/i.test(system)) {
     // "[fake:memory:<base64url JSON>]" in the user's message → that JSON verbatim;
     // otherwise nothing worth remembering
