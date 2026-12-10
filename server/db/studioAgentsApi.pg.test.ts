@@ -205,7 +205,8 @@ test('owner limit remains 25 for concurrent creates', { skip: SKIP }, async () =
             if (sql.includes('SELECT count(*)') && sql.includes('FROM studio_agents')) {
               countReads++
               if (countReads === 2) release()
-              await bothCountReads
+              // serialised creates never reach a second count while the first waits: bound the wait so the first can finish
+              await Promise.race([bothCountReads, new Promise((r) => setTimeout(r, 400))])
             }
             return result
           },
