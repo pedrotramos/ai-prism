@@ -123,6 +123,35 @@ export async function publishVersion(c: DbClient, id: number, createdBy: string)
   return { version, graphHash: hash }
 }
 
+/**
+ * Saves a graph as the NEXT immutable version (design-agents §2: every save is a version), by compare-and-set on `baseVersion` = the latest version the
+ * client holds (0 when it holds none). The draft follows (draft_graph = the latest saved graph; the metadata `revision` does not move). Saving what the
+ * latest version already is makes no new one. The agent row is locked, so two saves from the same base cannot both win. Returns null for an unknown agent.
+ */
+export async function saveVersion(c: DbClient, id: number, graph: unknown, baseVersion: number, createdBy: string): Promise<{ version: number; graphHash: string } | 'conflict' | null> {
+  const cur = await c.query(`SELECT id FROM studio_agents WHERE id = $1 FOR UPDATE`, [id])
+  if (!cur.rows[0]) return null
+  const last = await c.query(`SELECT version, graph_hash FROM studio_agent_versions WHERE agent_id = $1 ORDER BY version DESC LIMIT 1`, [id])
+  const latest = (last.rows[0]?.version as number | undefined) ?? 0
+  if (latest !== baseVersion) return 'conflict'
+  const hash = graphHash(graph)
+  if (last.rows[0] && last.rows[0].graph_hash === hash) return { version: latest, graphHash: hash }
+  const version = latest + 1
+  await c.query(`INSERT INTO studio_agent_versions (agent_id, version, graph, graph_hash, created_by) VALUES ($1, $2, $3::jsonb, $4, lower($5))`, [id, version, JSON.stringify(graph), hash, createdBy])
+  await c.query(`UPDATE studio_agents SET draft_graph = $2::jsonb, updated_at = now() WHERE id = $1`, [id, JSON.stringify(graph)])
+  return { version, graphHash: hash }
+}
+
+/** Pins an EXISTING version as the published one (it makes no version). The version's graph is returned for the caller to validate inside the transaction. */
+export async function versionGraph(c: DbClient, id: number, version: number): Promise<{ graph: unknown; graphHash: string } | null> {
+  const r = await c.query(`SELECT graph, graph_hash FROM studio_agent_versions WHERE agent_id = $1 AND version = $2`, [id, version])
+  return r.rows[0] ? { graph: r.rows[0].graph, graphHash: r.rows[0].graph_hash } : null
+}
+export async function pinVersion(c: DbClient, id: number, version: number): Promise<boolean> {
+  const up = await c.query(`UPDATE studio_agents SET published_version = $2, updated_at = now() WHERE id = $1`, [id, version])
+  return (up.rowCount ?? 0) > 0
+}
+
 export async function listVersions(c: DbClient, agentId: number): Promise<StudioAgentVersion[]> {
   const r = await c.query(`SELECT * FROM studio_agent_versions WHERE agent_id = $1 ORDER BY version`, [agentId])
   return r.rows.map(shapeVersion)

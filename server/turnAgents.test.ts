@@ -115,7 +115,8 @@ before(async () => {
   const who = { email: USER, token: 'x' }
   const made: Loose = await store.create(who, { name: 'Eco', description: 'repete a mensagem', graph: GRAPH })
   agentId = made.id
-  assert.ok(await store.publish(who, agentId, { revision: made.revision, validate: () => [] }) && true)
+  const saved: Loose = await store.putGraph(who, agentId, GRAPH, 0)
+  assert.ok(await store.publish(who, agentId, { version: saved.version, validate: () => [] }) && true)
   key = `studio:${agentId}`
   fn = `agent_s_${agentId}`
 })

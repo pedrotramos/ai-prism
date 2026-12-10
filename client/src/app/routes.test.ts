@@ -103,3 +103,13 @@ test('routeHash builds the observability hash parseRoute reads back', () => {
   assert.equal(routeHash(routes[1]), '#/observability/audit')
   for (const r of routes) assert.deepEqual(parseRoute(routeHash(r)), r)
 })
+
+test('#/agents/studio/:id is the Agent Studio of one agent, built back; a non-numeric id or a longer path is a new chat', () => {
+  assert.deepEqual(parseRoute('#/agents/studio/12'), { view: 'agentStudio', id: '12' })
+  assert.deepEqual(parseRoute('#/agents/studio/12/'), { view: 'agentStudio', id: '12' })
+  assert.equal(routeHash({ view: 'agentStudio', id: '12' }), '#/agents/studio/12')
+  assert.deepEqual(parseRoute('#/agents/studio/abc'), { view: 'chat', sessionId: null })
+  assert.deepEqual(parseRoute('#/agents/studio'), { view: 'chat', sessionId: null })
+  assert.deepEqual(parseRoute('#/agents/studio/12/x'), { view: 'chat', sessionId: null })
+  assert.deepEqual(parseRoute('#/agents/new'), { view: 'agentNew' })
+})

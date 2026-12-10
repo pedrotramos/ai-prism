@@ -21,8 +21,8 @@ async function setup(opts: { run?: (g: unknown, o: RunOpts) => Promise<RunResult
   const a = (await store.create(who, { name: 'Weekly report', description: 'resume a semana' })) as { id: number }
   const row = store.agents.get(a.id)!
   row.members.push({ kind: 'user', principal: USER, role: 'user' })
-  const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 1)) as { revision: number }
-  await store.publish(who, a.id, { revision: saved.revision, validate: () => [] })
+  const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 0)) as { version: number }
+  await store.publish(who, a.id, { version: saved.version, validate: () => [] })
   const seen: { graph: unknown; opts: RunOpts }[] = []
   const tags: { kind: string; agentId: number; runId: number }[] = []
   const source = createStudioSource({
@@ -164,8 +164,8 @@ test('the default usage tagger gives the chat turn its ledger kind back after a 
   const store = fakeStore()
   const who = { email: OWNER, token: 't' }
   const a = (await store.create(who, { name: 'x' })) as { id: number }
-  const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 1)) as { revision: number }
-  await store.publish(who, a.id, { revision: saved.revision, validate: () => [] })
+  const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 0)) as { version: number }
+  await store.publish(who, a.id, { version: saved.version, validate: () => [] })
   const source = createStudioSource({ store, runGraph: async () => { throw new Error('boom') }, modelDeps: () => ({ llm: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }), agent: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }) }), defaultModel: () => 'm', priceUsage: () => null })
   const kinds: (string | null)[] = []
   await runWithUsageScope({ email: OWNER, token: 't', kind: 'chat' as never, sessionId: null }, async () => {
