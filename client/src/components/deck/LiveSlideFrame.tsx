@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
 import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
-import { trimIncompleteTag } from './liveSlide.ts'
+import { isLiveReady, readyNonceOf, trimIncompleteTag } from './liveSlide.ts'
 
 // The slide being written, painted part by part (live build). ONE persistent iframe: the document is built once
 // (the same builder every slide surface uses, mode 'live') and each update only swaps the section's content through a tiny
@@ -34,7 +34,7 @@ window.addEventListener('message', function (e) {
   }
   parent.postMessage({ prismLive: 'painted' }, '*');
 });
-parent.postMessage({ prismLive: 'ready' }, '*');
+parent.postMessage({ prismLive: 'ready', nonce: '${n}' }, '*');
 </script>`
 /* data:end */
 
@@ -53,12 +53,11 @@ export default function LiveSlideFrame({ html, template, title = 'slide', classN
   const wrapRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0.5)
-  const [ready, setReady] = useState(false)
-  // built once per template: a new partial never rebuilds the document
-  const srcDoc = useMemo(() => {
+  // the document is built once per template: a new partial never rebuilds it (the template arriving mid-build does)
+  const { srcDoc, docNonce } = useMemo(() => {
     const n = nonce()
     const doc = buildSlideDocument('<section class="slide"></section>', template, { version: 1, mode: 'live', bodyEnd: runtime(n) })
-    return doc.replace('<head><meta charset="utf-8">', `<head><meta charset="utf-8">\n${CSP(n)}`)
+    return { srcDoc: doc.replace('<head><meta charset="utf-8">', `<head><meta charset="utf-8">\n${CSP(n)}`), docNonce: n }
   }, [template])
 
   useEffect(() => {
@@ -71,14 +70,21 @@ export default function LiveSlideFrame({ html, template, title = 'slide', classN
     return () => ro.disconnect()
   }, [])
 
-  useEffect(() => {
-    setReady(false)
+  // Which document last said "ready". Ready is DERIVED: the document the frame shows now must be the one that said it,
+  // so a swap (template arriving mid-build) is not-ready in the same render, with no effect in between that could lose
+  // the new document's message. The listener is attached in a layout effect, once: before the browser can load the
+  // iframe, never torn down while a document is loading.
+  const [readyNonce, setReadyNonce] = useState<string | null>(null)
+  const ready = isLiveReady(readyNonce, docNonce)
+  useLayoutEffect(() => {
     const onMsg = (e: MessageEvent) => {
-      if (e.source === frameRef.current?.contentWindow && e.data?.prismLive === 'ready') setReady(true)
+      if (e.source !== frameRef.current?.contentWindow) return
+      const n = readyNonceOf(e.data)
+      if (n) setReadyNonce(n)
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [srcDoc])
+  }, [])
 
   // throttle: at most one paint per THROTTLE_MS; the latest html always goes out
   const latest = useRef(html)
