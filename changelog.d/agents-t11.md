@@ -1,0 +1,26 @@
+### Added
+
+- **Login por usuário em agentes A2A (`oauth2-user`, agentes, T11).** Um agente A2A pode usar a conta de cada pessoa em vez de uma
+  credencial do app. O administrador cadastra o provedor de login em Configurações → Agentes → Provedores de login (OAuth)
+  (`/api/admin/a2a-oauth-providers`, auditado como `a2a_oauth_provider.upsert` e `.delete`): endereços de autorização e de token, ID do
+  cliente, escopos e os endereços que podem receber o token (`hostPatterns`). Um segredo do cliente, se o provedor exigir, é só uma
+  referência do Unity Catalog (`catalogo.esquema.segredo`); o valor nunca é digitado, gravado nem devolvido. O cadastro do agente
+  exige um provedor que exista e cujos endereços incluam o do próprio agente.
+- **Cartão "Autorizar" no chat e "Minhas conexões" nas configurações.** Quando o agente responde `auth_required`, a mensagem mostra um
+  cartão com o provedor e o motivo; Autorizar abre o provedor em outra janela e, ao voltar, "Tentar novamente" refaz o turno pelo mesmo
+  caminho do Retry. Em Configurações → MCP, "Minhas conexões" lista cada provedor, mostra se a pessoa está conectada e permite
+  Conectar, Reconectar e Desconectar (apaga os tokens dela). Textos em português, inglês e espanhol.
+- A chave que cifra os tokens (`A2A_TOKEN_ENC_KEY`, 32 bytes em base64) vem de um segredo do app; veja
+  `bundle/optional/a2a-token-key-secret.yml.example` e o bloco novo em `app.yaml`. O endereço de retorno do provedor é o
+  `DATABRICKS_APP_URL` do app (ou `A2A_OAUTH_REDIRECT_BASE`), e aparece na tela do administrador para ser cadastrado no provedor.
+
+### Security
+
+- **Fluxo OAuth com PKCE (S256) e `state` selado (agentes, T11).** O `state` leva o verificador e o e-mail cifrados (AES-256-GCM) e
+  vale uma vez, por até 10 minutos; só é aceito para a mesma pessoa e o mesmo navegador (cookie `HttpOnly`, `SameSite=Lax`, restrito
+  ao caminho do fluxo). Uma tentativa recusada não chega ao provedor. O redirecionamento volta sempre para um caminho fixo do próprio
+  app, só com o id do provedor e um código de um conjunto fixo: nunca token, código ou texto do provedor.
+- **O token da pessoa só vai aos endereços do provedor (agentes, T11).** O token OAuth é enviado apenas a hosts que casam com os
+  `hostPatterns` do provedor, em https, e um token do Databricks nunca é usado como alternativa. Os tokens ficam cifrados
+  (`user_oauth_tokens`, só a própria pessoa lê), são renovados antes de vencer (uma renovação só para chamadas simultâneas) e uma
+  renovação recusada pelo provedor desconecta a pessoa, enquanto uma falha passageira mantém a conexão.

@@ -17,6 +17,8 @@ import type { CitationCtx, ClientSource } from './message/citationMarks.ts'
 import { codeRanges, stripMarks } from '../../../shared/citations.ts'
 import ThinkingIndicator from './message/ThinkingIndicator.tsx'
 import NoticeCard from './message/NoticeCard.tsx'
+import AgentAuthCard from './message/AgentAuthCard.tsx'
+import { authCardFor } from '../lib/a2aOauth.ts'
 import ActionButton from './message/ActionButton.tsx'
 import CopyButton from './message/CopyButton.tsx'
 import { coerceAttachmentItems, splitTrailingNotice, showThinkingRow, showActionToolbar, groupSegments, toolKindCounts } from './message/logic.ts'
@@ -50,6 +52,8 @@ interface MessageToolCall {
   uiToolCallId?: string
   payloadHidden?: boolean
   uiCsp?: { connectDomains?: string[]; resourceDomains?: string[]; frameDomains?: string[] }
+  // an agent call's { source, key, state, provider?, reason? } (agents-t11): what the "Autorizar" card reads
+  meta?: unknown
 }
 
 // Rendered piece of an assistant message, in the order the text had them.
@@ -306,6 +310,20 @@ function buildingKeyFrom(activeSkills: ActiveSkill[] | undefined) {
   return null
 }
 
+// the "Autorizar" cards of a message: its agent calls that ended auth_required for a provider, one per provider
+function authCardsOf(toolCalls: MessageToolCall[] | undefined) {
+  const seen = new Set<string>()
+  const out: { card: NonNullable<ReturnType<typeof authCardFor>>; label?: string }[] = []
+  for (const tc of toolCalls || []) {
+    const card = authCardFor(tc)
+    if (card && !seen.has(card.provider)) {
+      seen.add(card.provider)
+      out.push({ card, label: typeof tc.label === 'string' ? tc.label : undefined })
+    }
+  }
+  return out
+}
+
 // `msg.error` (set by the shell on a failed /chat, /continue or /regenerate)
 // is a string or { message, prompt }.
 function errorInfo(error: MessageData['error']): { message: string; prompt: string | null } | null {
@@ -497,6 +515,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const emptyRow = !streaming && !err && !notice && segments.length === 0 && unreferencedToolCalls.length === 0 && !msg.reasoning
   const retry = onRetry ? () => onRetry(msg) : canRegenerate && msg.id != null ? () => onRegenerate(msg.id) : null
   const cont = onContinue && !streaming ? () => onContinue(msg) : null
+  const authCards = authCardsOf(toolCalls)
   const toolbar = showActionToolbar({ streaming, error: err || emptyRow, notice, plainText, segments })
   // the model / tokens / cost line stays on a failed partial answer (its spend
   // is real); only the actions go away
@@ -610,6 +629,8 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
               </Fragment>
             ))}
             {showStrip && stripAt >= items.length && <SourceStrip sources={sources} />}
+            {/* an A2A agent that needs the user's own sign-in (agents-t11): one card per provider, once the turn has ended */}
+            {!streaming && authCards.map(({ card, label }) => <AgentAuthCard key={card.provider} card={card} agentName={label} onRetry={retry as VoidFn | null | undefined} />)}
             {/* one progress signal at a time (showThinkingRow): the cursor while
                 prose streams, the chip while a tool runs or a block is typed,
                 the Thinking row only when nothing else shows the turn is alive */}

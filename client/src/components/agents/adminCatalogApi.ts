@@ -35,3 +35,27 @@ export const catalogApi = {
   setEnabled: (id: number, enabled: boolean) => call<{ entry: CatalogEntry }>('PUT', `${base}/${id}/enabled`, { enabled }),
   remove: (id: number) => call<void>('DELETE', `${base}/${id}`),
 }
+
+export interface OauthProviderConfig {
+  id: string
+  displayName: string
+  authorizeUrl: string
+  tokenUrl: string
+  clientId: string
+  scopes: string[]
+  hostPatterns: string[]
+  clientSecretRef: string | null
+  clientAuth: 'post' | 'basic'
+  redirectUri?: string | null
+}
+const pbase = '/api/admin/a2a-oauth-providers'
+/** The admin's OAuth providers for oauth2-user agents (agents-t11). A client secret is only ever a Unity Catalog reference. */
+export const providersApi = {
+  list: () => call<{ providers: OauthProviderConfig[]; redirectConfigured: boolean }>('GET', pbase),
+  save: (p: OauthProviderConfig) =>
+    call<{ provider: OauthProviderConfig }>('PUT', `${pbase}/${encodeURIComponent(p.id)}`, {
+      displayName: p.displayName, authorizeUrl: p.authorizeUrl, tokenUrl: p.tokenUrl, clientId: p.clientId, scopes: p.scopes, hostPatterns: p.hostPatterns,
+      ...(p.clientSecretRef ? { clientSecretRef: p.clientSecretRef } : {}), clientAuth: p.clientAuth,
+    }),
+  remove: (id: string) => call<void>('DELETE', `${pbase}/${encodeURIComponent(id)}`),
+}

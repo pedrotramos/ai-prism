@@ -10,7 +10,8 @@
 // fetched with NO credential and from its own host only. databricks-obo accepts only a host of this workspace; app-credential needs a Unity Catalog secret
 // REFERENCE (catalog.schema.secret) that the app's service principal can read (D112): registration and verify check it and record needs_secret,
 // secret_forbidden, secret_not_found or unreachable, and show the GRANT to run. The value is never read from a body, stored or written to a response, and the
-// entry cannot be turned on until it is readable. oauth2-user is registered but answers auth_required until T11. Failures carry a fixed code only.
+// entry cannot be turned on until it is readable. oauth2-user (T11) names a configured provider (unknown_provider) whose hostPatterns include the agent's own host
+// (provider_host_mismatch): the token is only ever sent there. Failures carry a fixed code only.
 import { createHash } from 'node:crypto'
 import { authed } from './authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
@@ -26,6 +27,8 @@ import { createAdminCatalogStore } from '../db/adminAgentCatalog.ts'
 import type { AdminCatalogStore } from '../db/adminAgentCatalog.ts'
 import type { AuthStrategy, CatalogEntry } from '../db/agentCatalog.ts'
 import { a2aCode } from '../agents/a2aSource.ts'
+import { providerAllowUrl } from '../a2aOauth.ts'
+import { createProviderStore } from '../db/a2aOauthStore.ts'
 import { logger } from '../log.ts'
 
 export interface AdminAgentCatalogRouteDeps {
@@ -37,6 +40,8 @@ export interface AdminAgentCatalogRouteDeps {
   env?: Record<string, string | undefined>
   /** the UC secret reader (the process one by default): `check` only, the value never leaves it */
   secrets?: SecretReader
+  /** the OAuth providers an admin configured (T11): an oauth2-user agent must name one whose hosts include its own */
+  oauthProviders?: { get(who: { email: string; token: string }, id: string): Promise<{ id: string; hostPatterns: string[] } | null> }
 }
 
 const STRATEGIES: readonly string[] = ['databricks-obo', 'oauth2-user', 'app-credential']
@@ -81,6 +86,8 @@ export default function registerAdminAgentCatalogRoutes(app: Express, deps: Admi
   const cfgOf = deps.cfg ?? (() => a2aConfig())
   const envOf = () => deps.env ?? process.env
   const secretsOf = () => deps.secrets ?? sharedSecretReader()
+  let oauthProviders = deps.oauthProviders
+  const providersOf = () => (oauthProviders ??= createProviderStore())
   let store = deps.store
   const getStore = () => (store ??= createAdminCatalogStore())
   const who = (req: Request) => ({ email: authed(req).email, token: authed(req).token })
@@ -109,11 +116,11 @@ export default function registerAdminAgentCatalogRoutes(app: Express, deps: Admi
   }
 
   /** Fetch (no credential) and validate the card for a strategy; the credential's audience is decided here exactly as at call time. */
-  async function checkCard(cardUrl: string, strategy: string) {
+  async function checkCard(cardUrl: string, strategy: string, audience?: (u: URL) => boolean) {
     const cfg = cfgOf()
     const raw = await fetchAgentCard(cardUrl, { cfg })
     const host = new URL(cardUrl).host.toLowerCase()
-    const allowUrl = strategy === 'databricks-obo' ? (u: URL) => isDatabricksUrl(u, cfg) : (u: URL) => u.host.toLowerCase() === host
+    const allowUrl = strategy === 'databricks-obo' ? (u: URL) => isDatabricksUrl(u, cfg) : strategy === 'oauth2-user' && audience ? audience : (u: URL) => u.host.toLowerCase() === host
     return validateAgentCard(raw, { allowUrl, cfg })
   }
   /** Can the app read the secret right now? Codes only. */
@@ -164,9 +171,24 @@ export default function registerAdminAgentCatalogRoutes(app: Express, deps: Admi
       if (!secretRef) return code(res, 400, 'invalid_secret_ref')
     }
     if (b.displayName !== undefined && typeof b.displayName !== 'string') return code(res, 400, 'invalid_name')
+    // oauth2-user: the provider must exist and the token's audience must include the agent's own host, or the agent could never be called
+    let audience: ((u: URL) => boolean) | undefined
+    if (strategy === 'oauth2-user') {
+      const provider = await providersOf().get(who(req), providerId as string)
+      if (!provider) return code(res, 400, 'unknown_provider')
+      audience = providerAllowUrl(provider)
+      let inside = false
+      try {
+        inside = audience(new URL(cardUrl))
+      } catch {
+        /* an unparsable URL is refused by the card check below */
+        inside = true
+      }
+      if (!inside) return code(res, 422, 'provider_host_mismatch')
+    }
     let summary: CardSummary
     try {
-      summary = await checkCard(cardUrl, strategy)
+      summary = await checkCard(cardUrl, strategy, audience)
     } catch (e) {
       const c = e instanceof A2aError ? e.code : 'unavailable'
       logger.warn(`admin agent catalog: card refused (code=${c})`)
@@ -189,7 +211,14 @@ export default function registerAdminAgentCatalogRoutes(app: Express, deps: Admi
     if (!e || e.source !== 'a2a' || !e.cardUrl) return code(res, 404, 'not_found')
     let updated: CatalogEntry | null
     try {
-      const summary = await checkCard(e.cardUrl, e.authStrategy)
+      let audience: ((u: URL) => boolean) | undefined
+      if (e.authStrategy === 'oauth2-user') {
+        const provider = e.providerId ? await providersOf().get(who(req), e.providerId) : null
+        if (!provider) return res.json({ entry: view((await getStore().setConfig(who(req), id, { status: 'provider_missing', errorCode: 'unknown_provider' })) ?? e) })
+        audience = providerAllowUrl(provider)
+        if (!audience(new URL(e.cardUrl))) return res.json({ entry: view((await getStore().setConfig(who(req), id, { status: 'provider_missing', errorCode: 'provider_host_mismatch' })) ?? e) })
+      }
+      const summary = await checkCard(e.cardUrl, e.authStrategy, audience)
       const ref = e.authStrategy === 'app-credential' ? refOf(e) : null
       const secret = e.authStrategy === 'app-credential' ? (ref ? await checkSecret(ref) : { status: 'needs_secret', errorCode: 'needs_secret' }) : { status: 'ok', errorCode: null }
       updated = await getStore().setConfig(who(req), id, secret, { ...publicOf(summary), ...(ref ? { secretRef: ref } : {}) })

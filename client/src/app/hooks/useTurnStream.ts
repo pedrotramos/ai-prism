@@ -38,7 +38,7 @@ type TurnEvent =
   | { type: 'skill_active'; skills?: unknown[] }
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
   | { type: 'tool_progress'; id: string; elapsedMs?: number }
-  | { type: 'tool_result'; id: string; status?: string; result?: unknown; durationMs?: number }
+  | { type: 'tool_result'; id: string; status?: string; result?: unknown; durationMs?: number; meta?: unknown }
   | { type: 'source'; toolCallId?: string | null; sources: StreamSource[] }
   | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
   | { type: 'title'; sessionId: Id; title: string }
@@ -234,7 +234,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         setTarget((m) => ({
           ...m,
           toolCalls: (m.toolCalls || []).map((tc) =>
-            tc.id === ev.id ? { ...tc, status: ev.status, result: ev.result, durationMs: ev.durationMs } : tc
+            tc.id === ev.id ? { ...tc, status: ev.status, result: ev.result, durationMs: ev.durationMs, ...(ev.meta ? { meta: ev.meta } : {}) } : tc
           ),
         }))
         break

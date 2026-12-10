@@ -11,6 +11,7 @@ import { callAgent } from '../a2aClient.ts'
 import type { CallState } from '../a2aClient.ts'
 import { credentialFor } from '../a2aAuth.ts'
 import type { Credential } from '../a2aAuth.ts'
+import { sharedOAuthService } from '../db/a2aOauthStore.ts'
 import type { SecretReader } from '../a2aSecrets.ts'
 import { realTx } from '../db/studioAgentsApi.ts'
 import type { Tx, Who } from '../db/studioAgentsApi.ts'
@@ -36,7 +37,14 @@ export interface A2aSourceDeps {
   /** reads the UC secret of an app-credential agent (the process reader by default) */
   secrets?: SecretReader
   pollMs?: number
+  /** the per-user OAuth of oauth2-user agents (the process service by default) */
+  oauth?: OAuthSourceDep
 }
+export interface OAuthSourceDep {
+  accessFor(who: Who, providerId: string): Promise<{ token: string; allowUrl: (u: URL) => boolean; secrets: string[] }>
+  connected(who: Who, providerId: string): Promise<boolean>
+}
+const OAUTH_REASONS: ReadonlySet<string> = new Set(['oauth_not_connected', 'oauth_expired', 'oauth_rejected', 'oauth_provider_missing'])
 
 export function createA2aStore(tx: Tx = realTx): A2aStore {
   return {
@@ -114,9 +122,10 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
   const store = deps.store ?? createA2aStore()
   const cfgOf = () => deps.cfg ?? a2aConfig()
   const who = (c: UserCtx): Who => ({ email: c.email, token: c.token })
+  const oauthOf = (): OAuthSourceDep => deps.oauth ?? sharedOAuthService()
   const enabled = async (c: UserCtx) => (await store.entries(who(c))).filter((e) => e.source === 'a2a' && e.enabled && e.cardUrl)
 
-  function cardOf(e: CatalogEntry): AgentCard {
+  function cardOf(e: CatalogEntry, connected: ReadonlySet<string> = new Set()): AgentCard {
     const pub = e.cardPublic as { description?: unknown; streaming?: unknown }
     const key = `a2a:${e.id}` as AgentKey
     let host = false
@@ -125,7 +134,7 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
     } catch {
       /* an unparsable URL is external */
     }
-    const state: AgentState = e.configStatus === 'invalid_card' ? 'invalid_card' : e.configStatus !== 'ok' ? 'unavailable' : e.authStrategy === 'oauth2-user' ? 'auth_required' : 'ready'
+    const state: AgentState = e.configStatus === 'invalid_card' ? 'invalid_card' : e.configStatus !== 'ok' ? 'unavailable' : e.authStrategy === 'oauth2-user' && !(e.providerId && connected.has(e.providerId)) ? 'auth_required' : 'ready'
     return {
       key,
       source: 'a2a',
@@ -141,18 +150,29 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
     }
   }
 
+  /** the providers this user has connected, asked once per distinct provider of the entries and only when an entry needs one */
+  async function connectedOf(c: UserCtx, entries: CatalogEntry[]): Promise<Set<string>> {
+    const out = new Set<string>()
+    for (const p of new Set(entries.filter((e) => e.authStrategy === 'oauth2-user' && e.providerId).map((e) => e.providerId as string))) {
+      if (await oauthOf().connected(who(c), p).catch(() => false)) out.add(p)
+    }
+    return out
+  }
+
   return {
     source: 'a2a',
 
     async list(c) {
-      return (await enabled(c)).map(cardOf)
+      const entries = await enabled(c)
+      const connected = await connectedOf(c, entries)
+      return entries.map((e) => cardOf(e, connected))
     },
 
     async resolve(c, key) {
       const id = idOf(key)
       if (id === null) return null
       const e = (await enabled(c)).find((x) => x.id === id)
-      return e ? cardOf(e) : null
+      return e ? cardOf(e, await connectedOf(c, [e])) : null
     },
 
     async invoke(c, key, input, opts): Promise<AgentToolResult> {
@@ -163,22 +183,28 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
       const meta = { source: 'a2a' as const, key }
       const w = who(c)
       const sessionId = opts.sessionId
-      const fail = async (code: string, dropped = false): Promise<AgentToolResult> => {
+      // an oauth2-user agent that needs the user to connect: the card reads the provider and why, as codes
+      const oauthMeta = (state: AgentState, reason: unknown) =>
+        state === 'auth_required' && entry.authStrategy === 'oauth2-user' && entry.providerId
+          ? { provider: entry.providerId, reason: typeof reason === 'string' && OAUTH_REASONS.has(reason) ? reason : 'oauth_rejected' }
+          : {}
+      const fail = async (code: string, dropped = false, reason?: unknown): Promise<AgentToolResult> => {
         if (dropped && sessionId) await store.clearContext(w, sessionId, key).catch(() => {}) // an unsafe remote id: never reuse the stale conversation
         const state = stateOfFailure(code)
         logger.warn(`a2a agents: call failed (agent=${id} code=${code})`) // the error text can carry a host or a path: only the code is logged
         await store.setState(w, key, { status: state, reasonCode: /^[a-z_0-9.]{1,64}$/.test(code) ? code : 'unavailable' }).catch(() => {})
         const text = state === 'auth_required' || state === 'no_access' || state === 'invalid_card' ? tr(state, c.lang) : tr('unavailable', c.lang)
-        return { text, meta: { ...meta, state }, untrusted: true }
+        return { text, meta: { ...meta, state, ...oauthMeta(state, reason) }, untrusted: true }
       }
 
       const cfg = cfgOf()
       const ref = { ...entry, secretRef: (entry.cardPublic as { secretRef?: unknown }).secretRef as string | undefined }
+      const oauthAccessor = entry.authStrategy === 'oauth2-user' ? { accessFor: (p: string) => oauthOf().accessFor(w, p) } : undefined
       let credential: Credential
       try {
-        credential = await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets })
+        credential = await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets, oauth: oauthAccessor })
       } catch (e) {
-        return fail(a2aCode(e)) // a UC read that failed (no grant, no secret, unreadable) is not a call: nothing is sent
+        return fail(a2aCode(e), false, (e as { reason?: unknown })?.reason) // a UC read that failed (no grant, no secret, unreadable) is not a call: nothing is sent
       }
 
       let prev: { contextId: string; taskId: string | null } | null = null
@@ -215,10 +241,10 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
           const code = a2aCode(e)
           if (credential.runsAs !== 'app' || (code !== 'auth_required' && code !== 'no_access') || signal.aborted) throw e
           ;(deps.secrets ?? (await import('../a2aSecrets.ts')).sharedSecretReader()).invalidate(ref.secretRef as string)
-          result = await call(await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets }))
+          result = await call(await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets, oauth: oauthAccessor }))
         }
       } catch (e) {
-        return fail(a2aCode(e), (e as { idsDropped?: boolean })?.idsDropped === true)
+        return fail(a2aCode(e), (e as { idsDropped?: boolean })?.idsDropped === true, 'oauth_rejected') // a token the remote refused: connect again
       }
 
       if (sessionId) {
@@ -238,7 +264,7 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
             // a Stop of the user, or the end of the turn
             return { text: tr('canceled', c.lang), meta: { ...base, state: 'unavailable' }, untrusted: true }
           case 'auth_required':
-            return { text: tr('auth_required', c.lang), meta: { ...base, state: 'auth_required' }, untrusted: true }
+            return { text: tr('auth_required', c.lang), meta: { ...base, state: 'auth_required', ...oauthMeta('auth_required', 'oauth_rejected') }, untrusted: true }
           case 'failed':
           case 'rejected':
             return { text: cap(`${tr('failed', c.lang)}${result.text ? `\n${result.text}` : ''}`), meta: { ...base, state: 'unavailable' }, untrusted: true }

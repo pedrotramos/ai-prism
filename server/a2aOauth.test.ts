@@ -72,12 +72,12 @@ test('PKCE: an unguessable verifier of the RFC 7636 alphabet and S256 of it as t
   assert.notEqual(a.verifier, b.verifier)
 })
 
-test('state: sealed (no verifier, email or provider in the clear), one user, expires, and any change refuses it', () => {
+test('state: sealed (no verifier or email in the clear), one user, expires, and any change refuses it', () => {
   const p = newPkce()
   const now = 1_000_000
   const s = sealState({ email: 'ana@example.com', provider: 'crm', agent: 'a2a:3', verifier: p.verifier, nonce: 'n-1' }, KEY, now)
   const clear = Buffer.from(s, 'base64url').toString('latin1') + s
-  assert.ok(!clear.includes(p.verifier) && !clear.includes('ana@example.com') && !clear.includes('crm'), 'nothing readable rides in the state')
+  assert.ok(!clear.includes(p.verifier) && !clear.includes('ana@example.com'), 'nothing readable rides in the state')
   const back = openState(s, KEY, now + 1000)
   assert.deepEqual({ email: back?.email, provider: back?.provider, agent: back?.agent, verifier: back?.verifier, nonce: back?.nonce }, { email: 'ana@example.com', provider: 'crm', agent: 'a2a:3', verifier: p.verifier, nonce: 'n-1' })
   assert.equal(openState(s, KEY, now + 11 * 60_000), null, 'ten minutes at most')

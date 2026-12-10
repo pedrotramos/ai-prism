@@ -252,6 +252,9 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'POST /api/admin/agent-catalog/:id/verify': 'agent_catalog.verify',
   'PUT /api/admin/agent-catalog/:id/enabled': ['agent_catalog.enable', 'agent_catalog.disable'],
   'DELETE /api/admin/agent-catalog/:id': 'agent_catalog.delete',
+  // agents-t11 (A2A oauth2-user): the provider store writes each row in the mutation's own transaction
+  'PUT /api/admin/a2a-oauth-providers/:id': 'a2a_oauth_provider.upsert',
+  'DELETE /api/admin/a2a-oauth-providers/:id': 'a2a_oauth_provider.delete',
   // MCP Apps (W4-5): writeMcpAppsSetting writes the value and its audit row in one transaction
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
   // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction

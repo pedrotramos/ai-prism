@@ -117,6 +117,13 @@ env:
   # here. Keep the same key across deploys: a new key changes every new hash.
   # - name: APP_AUDIT_HASH_KEY
   #   valueFrom: 'audit-hash-key'
+  # Per-user OAuth for A2A agents (oauth2-user, agents-t11). A2A_TOKEN_ENC_KEY seals each person's tokens (AES-256-GCM, 32 random bytes in base64) and
+  # comes from the `a2a-token-enc-key` secret resource (bundle/optional/a2a-token-key-secret.yml.example), never as a literal here. The provider sends
+  # the user back to the app's own address: DATABRICKS_APP_URL by default, or A2A_OAUTH_REDIRECT_BASE (an https origin) to override it.
+  # - name: A2A_TOKEN_ENC_KEY
+  #   valueFrom: 'a2a-token-enc-key'
+  # - name: A2A_OAUTH_REDIRECT_BASE
+  #   value: 'https://<your app address>'
   # Audio/video understanding (server/transcribe.js). Media attachments are read
   # by a MULTIMODAL LLM — Gemini via the gateway's `audio_url`/`video_url`
   # content parts — which transcribes audio and understands video (speech +

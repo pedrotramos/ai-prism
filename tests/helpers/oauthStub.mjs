@@ -11,7 +11,6 @@
 //   idp.requests            every request it saw: { method, path, headers, query, form }, in order
 //   idp.scenario = 'ok' | 'revoked' (refresh answers 400 invalid_grant) | 'http500' (token endpoint 500) | 'badjson' | 'no_expiry'
 //   idp.issued              the tokens it handed out: [{ access, refresh, grant }]
-//   idp.expireAll()         the next refresh is the only way to a fresh access token (the issued ones keep working for the test's own bookkeeping)
 //   await idp.close()
 import http from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'

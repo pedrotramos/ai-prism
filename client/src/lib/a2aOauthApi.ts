@@ -1,0 +1,43 @@
+// The browser's side of the per-user OAuth of an A2A agent (agents-t11): the list of connections, Disconnect, opening the authorization in its own window and
+// hearing back from it. No token ever reaches the browser: the server keeps them, and the window only carries a provider id and a fixed code back.
+import { del, getJSON } from '../api.ts'
+import { OAUTH_CHANNEL, startPath } from './a2aOauth.ts'
+import type { OauthReturn } from './a2aOauth.ts'
+
+export interface OauthProviderRow {
+  id: string
+  displayName: string
+  connected: boolean
+  expiresAt: number | null
+  hasRefresh: boolean
+  scopes: string[]
+  removed?: boolean
+  agents: { key: string; name: string }[]
+}
+
+export const listOauthProviders = async (): Promise<OauthProviderRow[]> => (await getJSON<{ providers?: OauthProviderRow[] }>('/api/a2a/oauth')).providers ?? []
+export const disconnectOauth = (provider: string) => del(`/api/a2a/oauth/${encodeURIComponent(provider)}`)
+
+/** Opens the authorization (the server redirects to the provider) in its own window; false when there is nothing valid to open or the browser blocked it. */
+export function openAuthorize(provider: string, agentKey?: string | null): boolean {
+  const path = startPath(provider, agentKey)
+  if (!path || typeof window === 'undefined') return false
+  return window.open(path, 'aip_a2a_oauth', 'noopener') !== null
+}
+
+/** The window the provider returned to tells the app that opened it how it went (same origin, nothing but the provider id and a code). */
+export function announceReturn(r: OauthReturn): void {
+  if (typeof BroadcastChannel === 'undefined') return
+  const ch = new BroadcastChannel(OAUTH_CHANNEL)
+  ch.postMessage(r)
+  ch.close()
+}
+export function watchReturn(cb: (r: OauthReturn) => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {}
+  const ch = new BroadcastChannel(OAUTH_CHANNEL)
+  ch.onmessage = (e) => {
+    const d = e.data as Partial<OauthReturn> | null
+    if (d && (d.status === 'ok' || d.status === 'error') && typeof d.provider === 'string') cb({ status: d.status, provider: d.provider, code: typeof d.code === 'string' ? d.code : null })
+  }
+  return () => ch.close()
+}

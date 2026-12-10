@@ -409,7 +409,9 @@ test('oauth2-user invoke: a host outside the provider\'s hostPatterns never sees
   await withStub({}, async (stub) => {
     const src = createA2aSource({ store: makeStore([oauthEntry(stub)]), cfg: cfgFor(null), oauth: fakeOauth(stub, { patterns: ['api.crm.example.com'] }) as any })
     const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts())
-    assert.equal(r.meta.state, 'unavailable')
+    // the card names an endpoint outside the audience of the token, so the agent is refused as invalid (fail closed) before any RPC
+    assert.equal(r.meta.state, 'invalid_card')
+    assert.equal(stub.rpcRequests('SendStreamingMessage').length + stub.rpcRequests('SendMessage').length, 0, 'no RPC was made')
     assert.equal(stub.requests.filter((q: any) => q.headers.authorization).length, 0, 'no request carried any Authorization')
     assert.ok(!JSON.stringify(r).includes(OAUTH))
   })

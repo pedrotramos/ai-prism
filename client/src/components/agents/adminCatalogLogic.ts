@@ -38,11 +38,12 @@ export const STRATEGIES: readonly CatalogStrategy[] = ['databricks-obo', 'app-cr
 const ERROR_CODES = new Set([
   'invalid_card_url', 'invalid_strategy', 'secret_ref_required', 'invalid_secret_ref', 'invalid_provider', 'provider_required', 'invalid_name', 'invalid_id', 'invalid_enabled',
   'blocked_url', 'invalid_card', 'unsupported_auth', 'auth_required', 'no_access', 'unavailable', 'not_ready', 'not_found', 'forbidden', 'network',
+  'unknown_provider', 'provider_host_mismatch',
 ])
 /** The catalog key of an error code: only a code this card knows is shown, anything else is the generic message. */
 export const catalogErrorKey = (code: string): string => `agents.catalog.error.${ERROR_CODES.has(code) ? code : 'internal_error'}`
 
-const STATUSES = new Set(['ok', 'needs_secret', 'secret_forbidden', 'secret_not_found', 'invalid_card', 'card_not_public', 'unreachable', 'pending'])
+const STATUSES = new Set(['ok', 'needs_secret', 'secret_forbidden', 'secret_not_found', 'invalid_card', 'card_not_public', 'unreachable', 'pending', 'provider_missing'])
 export const catalogStatusKey = (status: string): string => `agents.catalog.status.${STATUSES.has(status) ? status : 'pending'}`
 export const strategyKey = (s: CatalogStrategy): string => `agents.catalog.strategy.${s === 'databricks-obo' ? 'obo' : s === 'app-credential' ? 'app' : 'oauth'}`
 
@@ -66,3 +67,14 @@ export const canEnable = (e: CatalogEntry): boolean => e.configStatus === 'ok'
 
 /** The catalog key of what is wrong with an app-credential secret, or null when nothing is. */
 export const secretIssueKey = (e: CatalogEntry): string | null => (e.authStrategy === 'app-credential' && ['needs_secret', 'secret_forbidden', 'secret_not_found'].includes(e.configStatus) ? `agents.catalog.secretIssue.${e.configStatus}` : null)
+
+// ---- OAuth providers (agents-t11) -----------------------------------------------------------------------------------------------------------------
+
+const PROVIDER_ERRORS = new Set([
+  'invalid_provider_id', 'invalid_display_name', 'invalid_authorize_url', 'invalid_token_url', 'invalid_client_id', 'invalid_scopes', 'invalid_host_patterns', 'invalid_secret_ref',
+  'invalid_client_auth', 'secret_value_refused', 'invalid_body', 'forbidden', 'network', 'not_found',
+])
+/** The catalog key of a provider-form error code (anything unknown is the generic message). */
+export const providerErrorKey = (code: string): string => `a2aOauth.admin.error.${PROVIDER_ERRORS.has(code) ? code : 'internal_error'}`
+/** A textarea or a line of words → a clean list: split on whitespace or commas, trimmed, no blanks, no duplicates. */
+export const splitList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))]

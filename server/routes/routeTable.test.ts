@@ -38,6 +38,8 @@ function routeLines() {
 
 // every route, sorted; the chain shows auth/requireAdmin/upload guards per route
 const EXPECTED_ROUTES = [
+  'DELETE /api/a2a/oauth/:provider [auth,<anonymous>]',
+  'DELETE /api/admin/a2a-oauth-providers/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/agent-catalog/:id [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/branding [auth,requireAdmin,<anonymous>]',
   'DELETE /api/admin/mcp-catalog/:name [auth,requireAdmin,<anonymous>]',
@@ -62,6 +64,10 @@ const EXPECTED_ROUTES = [
   'DELETE /api/studio-agents/:id [auth,<anonymous>]',
   'DELETE /api/studio-agents/:id/broad-share-requests/:rid [auth,<anonymous>]',
   'GET * [<anonymous>]',
+  'GET /api/a2a/oauth [auth,<anonymous>]',
+  'GET /api/a2a/oauth/:provider/callback [auth,<anonymous>]',
+  'GET /api/a2a/oauth/:provider/start [auth,<anonymous>]',
+  'GET /api/admin/a2a-oauth-providers [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/agent-catalog [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/agent-share-requests [auth,requireAdmin,<anonymous>]',
   'GET /api/admin/agent-share-requests/:id [auth,requireAdmin,<anonymous>]',
@@ -249,6 +255,7 @@ const EXPECTED_ROUTES = [
   'POST /api/studio-agents/:id/run [auth,<anonymous>]',
   'POST /api/studio-agents/validate [auth,<anonymous>]',
   'POST /api/turns/:runId/cancel [auth,<anonymous>]',
+  'PUT /api/admin/a2a-oauth-providers/:id [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/agent-catalog/:id/enabled [auth,requireAdmin,<anonymous>]',
   'PUT /api/admin/agents/settings [auth,agentsEnvGate,requireAdmin,<anonymous>]',
   'PUT /api/admin/branding [auth,requireAdmin,<anonymous>]',

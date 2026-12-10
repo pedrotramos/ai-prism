@@ -1,0 +1,208 @@
+// agents-t11 (design-agents §6.3): the storage of the per-user OAuth of A2A agents on a real Postgres as the non-owner app role.
+//   - a provider is one `app_settings` row: everyone reads it, only an admin writes it, and the write is ONE transaction with its admin_audit row
+//     (no secret value in either); a row that no longer validates is skipped, never trusted;
+//   - the user's tokens are her own rows of user_oauth_tokens (RLS), only ever ciphertext; Disconnect deletes hers and nobody else's;
+//   - a refresh (which names no subject) keeps the subject hash the authorization stored.
+// Skipped without a local Postgres with pgvector.
+//
+//   node --test server/a2aOauthStore.rls.test.ts
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import pg from 'pg'
+
+import { migrateUp, migrateDown } from './db/migrate.ts'
+import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
+import * as cat from './db/agentCatalog.ts'
+import { createOAuthStore, createProviderStore } from './db/a2aOauthStore.ts'
+import type { Tx } from './db/studioAgentsApi.ts'
+
+const env = process.env
+env.PGHOST ||= '127.0.0.1'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
+env.PGUSER ||= 'ai_prism'
+env.PGPASSWORD ||= 'ai_prism'
+env.PGSSLMODE ||= 'disable'
+const ADMIN_DB = env.PGDATABASE || 'ai_prism'
+const SUPERUSER = env.PGUSER
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+const createdDbs: string[] = []
+const createdRoles: string[] = []
+let seq = 0
+const opts = (database: string, user: string = SUPERUSER) => ({ host: env.PGHOST, port: Number(env.PGPORT), user, password: env.PGPASSWORD, database, ssl: false, connectionTimeoutMillis: 2000 })
+
+async function skipReason(): Promise<string | null> {
+  if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
+  const c = new pg.Client(opts(ADMIN_DB))
+  try {
+    await c.connect()
+    const ext = await c.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`)
+    return ext.rows.length ? null : 'pgvector is not installed on this Postgres'
+  } catch (e) {
+    return `no Postgres at ${env.PGHOST}:${env.PGPORT} (${(e as { code?: string }).code || (e as Error).message})`
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const SKIP = (await skipReason()) || false
+
+async function admin(sql: string, database = ADMIN_DB) {
+  const c = new pg.Client(opts(database))
+  await c.connect()
+  try {
+    return await c.query(sql)
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+async function role(kind: string, extra = '') {
+  const name = `sac_${kind}_${stamp}_${++seq}`
+  await admin(`CREATE ROLE ${name} LOGIN PASSWORD '${env.PGPASSWORD}' ${extra}`)
+  createdRoles.push(name)
+  return name
+}
+async function as<T>(database: string, user: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const c = new pg.Client(opts(database, user))
+  await c.connect()
+  try {
+    await c.query(`SET search_path TO ai_prism, public`)
+    return await fn(c)
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const quiet = { log() {}, warn() {}, info() {}, error() {}, debug() {} }
+
+after(async () => {
+  if (SKIP) return
+  for (const db of createdDbs) {
+    await admin(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid()`).catch(() => {})
+    await admin(`DROP DATABASE IF EXISTS ${db}`).catch(() => {})
+  }
+  for (const r of createdRoles.reverse()) await admin(`DROP ROLE IF EXISTS ${r}`).catch(() => {})
+})
+
+// grants=false keeps the owner hand-off open, so this identity can still migrate down and up (after applyAppGrants it cannot act as the owner)
+async function deployment(grants = true) {
+  const dep = await role('dep', 'CREATEROLE')
+  const sp = await role('sp')
+  const owner = `sac_owner_${stamp}_${++seq}`
+  createdRoles.push(owner)
+  const db = `sac_db_${stamp}_${++seq}`
+  await admin(`CREATE DATABASE ${db} OWNER ${dep}`)
+  createdDbs.push(db)
+  await admin(`CREATE EXTENSION IF NOT EXISTS vector`, db)
+  await as(db, dep, (c) => prepareOwnerHandoff(c, { role: sp, owner }))
+  await as(db, sp, (c) => migrateUp(c, { log: quiet, ownerRole: owner }))
+  if (grants) await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
+  return { db, sp, owner, dep }
+}
+type Dep = Awaited<ReturnType<typeof deployment>>
+type Who = { email: string; groups?: string[]; admin?: boolean }
+
+// the identity is set the way withTx sets it (app.user_email / app.user_groups / app.is_admin), per transaction
+async function asApp<T>(d: Dep, who: Who, fn: (c: pg.Client) => Promise<T>) {
+  return as(d.db, d.sp, async (c) => {
+    await c.query('BEGIN')
+    try {
+      await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true), set_config('app.user_groups', $3, true)`, [
+        who.email,
+        who.admin ? 'on' : 'off',
+        JSON.stringify(who.groups || []),
+      ])
+      const r = await fn(c)
+      await c.query('COMMIT')
+      return r
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => {})
+      throw e
+    }
+  })
+}
+async function denied(p: Promise<unknown>) {
+  await assert.rejects(p, /row-level security|permission denied|violates|not allowed|immutable/i)
+}
+
+const ANA: Who = { email: 'ana@test.invalid' }
+const BOB: Who = { email: 'bob@test.invalid' }
+const ADM: Who = { email: 'adm@test.invalid', admin: true }
+const KEY = Buffer.alloc(32, 7)
+const tok = (tag: string) => ['at', tag, 'zq', String(Math.floor(Math.random() * 1e9))].join('_')
+
+/** the store's own Tx, running as the app role with the identity set the way withTx sets it */
+const txFor = (d: Dep): Tx => (who, fn, o) => asApp(d, { email: who.email, admin: o?.admin === true }, fn as any) as any
+const provider = (over: Record<string, unknown> = {}) => ({ id: 'crm', displayName: 'CRM', authorizeUrl: 'https://login.example.com/authorize', tokenUrl: 'https://login.example.com/token', clientId: 'prism', scopes: ['read'], hostPatterns: ['api.crm.example.com'], clientSecretRef: 'main.agents.crm_secret', clientAuth: 'post' as const, ...over })
+
+test('providers: everyone reads, an admin writes, and the write and its audit row are one transaction with no secret in them', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const store = createProviderStore(txFor(d))
+  await store.put({ email: ADM.email, token: 't' }, provider())
+  assert.deepEqual((await store.list({ email: ANA.email, token: 't' })).map((p) => p.id), ['crm'])
+  assert.equal((await store.get({ email: BOB.email, token: 't' }, 'crm'))?.clientSecretRef, 'main.agents.crm_secret')
+  assert.equal(await store.get({ email: BOB.email, token: 't' }, 'nope'), null)
+  const audit = (await admin(`SELECT action, target, details::text AS d FROM ai_prism.admin_audit WHERE action LIKE 'a2a_oauth_provider.%' ORDER BY id`, d.db)).rows
+  assert.deepEqual(audit.map((r: any) => [r.action, r.target]), [['a2a_oauth_provider.upsert', 'crm']])
+  assert.ok(!audit[0].d.includes('main.agents.crm_secret'), 'not even the reference is in the trail: a flag only')
+  // an update replaces, it does not duplicate
+  await store.put({ email: ADM.email, token: 't' }, provider({ displayName: 'CRM 2' }))
+  assert.equal((await store.list({ email: ANA.email, token: 't' })).length, 1)
+  assert.equal((await store.get({ email: ANA.email, token: 't' }, 'crm'))?.displayName, 'CRM 2')
+  // a non-admin cannot write the setting, whatever the store would have asked for
+  await denied(asApp(d, ANA, (c) => c.query(`INSERT INTO app_settings (key, value) VALUES ('a2a_oauth_provider:evil', '{}'::jsonb)`)))
+  await denied(asApp(d, ANA, (c) => c.query(`UPDATE app_settings SET value = '{}'::jsonb WHERE key = 'a2a_oauth_provider:crm'`).then((r) => { if (!r.rowCount) throw new Error('row-level security: no row updated') })))
+  assert.equal(await store.remove({ email: ADM.email, token: 't' }, 'nope'), false)
+  assert.equal(await store.remove({ email: ADM.email, token: 't' }, 'crm'), true)
+  assert.deepEqual(await store.list({ email: ANA.email, token: 't' }), [])
+  const after = (await admin(`SELECT action FROM ai_prism.admin_audit WHERE action LIKE 'a2a_oauth_provider.%' ORDER BY id`, d.db)).rows.map((r: any) => r.action)
+  assert.deepEqual(after, ['a2a_oauth_provider.upsert', 'a2a_oauth_provider.upsert', 'a2a_oauth_provider.delete'])
+})
+
+test('providers: a stored value that no longer validates is skipped, never trusted', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const store = createProviderStore(txFor(d))
+  await store.put({ email: ADM.email, token: 't' }, provider())
+  await asApp(d, ADM, (c) => c.query(`INSERT INTO app_settings (key, value) VALUES ('a2a_oauth_provider:bad', '{"displayName":"x","tokenUrl":"http://169.254.169.254/","hostPatterns":["*"]}'::jsonb)`))
+  assert.deepEqual((await store.list({ email: ANA.email, token: 't' })).map((p) => p.id), ['crm'])
+  assert.equal(await store.get({ email: ANA.email, token: 't' }, 'bad'), null)
+})
+
+test('tokens: a user\'s own rows, only as ciphertext; Disconnect is hers; a refresh keeps the subject hash', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const prev = process.env.A2A_TOKEN_ENC_KEY
+  process.env.A2A_TOKEN_ENC_KEY = KEY.toString('base64')
+  try {
+    const store = createOAuthStore(txFor(d))
+    const access = tok('acc')
+    const refresh = tok('ref')
+    const a = { email: ANA.email, token: 't' }
+    const b = { email: BOB.email, token: 't' }
+    await store.saveToken(a, 'crm', { accessToken: access, refreshToken: refresh, expiresAt: Date.now() + 3600_000, scopes: ['read'], subject: 'sub-ana' })
+    const mine = await store.getToken(a, 'crm')
+    assert.equal(mine?.accessToken, access)
+    assert.equal(mine?.refreshToken, refresh)
+    assert.deepEqual((await store.connections(a)).map((c) => [c.providerId, c.hasRefresh]), [['crm', true]])
+    // bob sees none of it and can delete none of it
+    assert.equal(await store.getToken(b, 'crm'), null)
+    assert.deepEqual(await store.connections(b), [])
+    assert.equal(await store.deleteToken(b, 'crm'), false)
+    assert.equal((await store.getToken(a, 'crm'))?.accessToken, access)
+    // ciphertext only: the raw column holds neither token
+    const raw = (await admin(`SELECT enc_access, enc_refresh, subject_hash FROM ai_prism.user_oauth_tokens`, d.db)).rows[0]
+    assert.ok(!Buffer.from(raw.enc_access).includes(access) && !Buffer.from(raw.enc_refresh).includes(refresh))
+    assert.match(raw.subject_hash, /^[0-9a-f]{64}$/)
+    // a refresh names no subject and may not rotate the refresh token: the stored ones stay
+    await store.saveToken(a, 'crm', { accessToken: tok('acc2'), refreshToken: null, expiresAt: Date.now() + 7200_000, scopes: ['read'] })
+    const after = (await admin(`SELECT subject_hash FROM ai_prism.user_oauth_tokens`, d.db)).rows[0].subject_hash
+    assert.equal(after, raw.subject_hash, 'the subject hash survives a refresh')
+    assert.equal((await store.getToken(a, 'crm'))?.refreshToken, refresh, 'the refresh token is kept when the reply has none')
+    // a new authorization for a different account replaces the hash
+    await store.saveToken(a, 'crm', { accessToken: tok('acc3'), refreshToken: tok('ref3'), subject: 'sub-other' })
+    assert.notEqual((await admin(`SELECT subject_hash FROM ai_prism.user_oauth_tokens`, d.db)).rows[0].subject_hash, raw.subject_hash)
+    assert.equal(await store.deleteToken(a, 'crm'), true)
+    assert.equal(await store.getToken(a, 'crm'), null)
+  } finally {
+    if (prev === undefined) delete process.env.A2A_TOKEN_ENC_KEY
+    else process.env.A2A_TOKEN_ENC_KEY = prev
+  }
+})

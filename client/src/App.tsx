@@ -13,6 +13,7 @@ import { useSessions } from './app/hooks/useSessions.ts'
 import { useStudios } from './app/hooks/useStudios.ts'
 import { useDeckFocus } from './app/hooks/useDeckFocus.ts'
 import { useTurnStream } from './app/hooks/useTurnStream.ts'
+import { useOauthReturn } from './app/hooks/useOauthReturn.ts'
 
 // The app's state, wired together. Each concern lives in its own hook:
 //   useToasts          notifications (friendly error copy, Details)
@@ -37,6 +38,7 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const layout = useDeckFocus({ deckStudioId: studios.deckStudioId, navKey: s.navKey })
   const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang })
   const [voiceOpen, setVoiceOpen] = useState(false)
+  useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
 
   // Smart routing (D10): a NEW chat starts on Auto while the org has routing on; an explicit pick then sticks for that chat, and
   // an opened chat keeps the model it stored (useSessions → onSessionModel).

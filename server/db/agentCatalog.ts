@@ -244,8 +244,9 @@ export async function saveOAuthToken(
      VALUES (lower($1), $2, $3, $4, $5, $6::text[], $7)
      ON CONFLICT (user_email, provider_id) DO UPDATE SET enc_access = EXCLUDED.enc_access,
        enc_refresh = coalesce(EXCLUDED.enc_refresh, user_oauth_tokens.enc_refresh), expires_at = EXCLUDED.expires_at,
-       scopes = EXCLUDED.scopes, subject_hash = EXCLUDED.subject_hash, updated_at = now()`,
-    [userEmail, providerId, access, refresh, t.expiresAt ? new Date(t.expiresAt) : null, t.scopes ?? [], createHash('sha256').update(t.subject ?? '').digest('hex')]
+       scopes = EXCLUDED.scopes, subject_hash = CASE WHEN $8::boolean THEN EXCLUDED.subject_hash ELSE user_oauth_tokens.subject_hash END, updated_at = now()`,
+    // a refresh reply names no subject: it keeps the hash the authorization stored instead of replacing it with the hash of nothing
+    [userEmail, providerId, access, refresh, t.expiresAt ? new Date(t.expiresAt) : null, t.scopes ?? [], createHash('sha256').update(t.subject ?? '').digest('hex'), t.subject !== undefined]
   )
 }
 
