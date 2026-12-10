@@ -9,8 +9,11 @@ are built, versioned and shared, how A2A agents are registered and which credent
 
 Two rules hold for every source, and they are the ones to read before anything else:
 
-- **A run acts as the person who started it.** Sharing an agent never shares data access: the person who runs it uses
-  their own token, so they see only the data they could already see.
+- **A run acts as the person who started it, with their own credentials.** This holds for Studio agents, Unity Gateway
+  agents and A2A agents on `databricks-obo` or `oauth2-user`. Sharing an agent never shares data access: the person who
+  runs it uses their own token, so they see only the data they could already see. There are two exceptions, both
+  visible: an A2A agent on `app-credential` runs as the app (it shows **Runs as the app**), and
+  [scheduled agents](#scheduled-agents) run unattended as the app's service principal.
 - **An agent that calls another agent is not allowed.** A run is one level deep: inside a run, no Studio, A2A or Unity
   agent is offered as a tool.
 
@@ -58,7 +61,7 @@ The side panel has three tabs:
 **Reject**. A node that can send data outside the workspace (a connector) also asks before it sends, and the dialog
 shows what is about to be sent. A run is limited by its active time (270 s by default), by the time it spends waiting
 for people (300 s and 20 approvals by default) and by a wall ceiling (`agent_studio_wall_budget_ms`, 570 s by default),
-so a person who walks away does not leave a run open. A person can have three runs at once.
+so a person who walks away does not leave a run open. A person can have three runs at once on one app instance (each process of the app counts its own runs, so the limit is not shared between instances).
 
 Only an explicit `false` in `agent_studio_enabled` turns Studio off (`404 agents_disabled`).
 
@@ -69,7 +72,9 @@ Only an explicit `false` in `agent_studio_enabled` turns Studio off (`404 agents
 **People and groups.** The owner adds people (by e-mail) and groups, each as a **User** (runs the published version) or
 an **Editor** (also edits, saves and publishes). Names are checked in the workspace with the owner's token before
 anything is saved; if the workspace cannot confirm them, nothing is saved. It takes effect at once, and up to 200
-people and groups fit on one agent. Only the owner changes the list.
+people and groups fit on one agent. A name is stored trimmed and in lower case, for
+people and groups alike, so "Data Team" and "data team" are one member; after **Save access** the list shows the
+spelling that was stored. Only the owner changes the list.
 
 **The whole workspace or account.** The owner picks a version and asks an administrator for a **workspace** share or an
 **account** share. This is a request, not a grant:
@@ -187,7 +192,9 @@ is the decision an administrator makes when approving an agent.
 Two switches, both needed:
 
 1. The operator sets `AGENTS_ENABLED=1` in the app environment (`app.yaml`) and redeploys. Without it the routes
-   answer `404 agents_disabled`, no scheduler starts and the interface is hidden.
+   answer `404 agents_disabled`, no scheduler starts and the interface is hidden. The one exception is
+   `GET /api/agents/status`, which answers `200` with `{"enabled": false, "reason": "env_off"}` so the interface can
+   tell that the feature is off and hide it.
 2. An administrator turns agents on in Settings (the `agents_enabled` setting). While it is off, an agent can still be
    written and submitted, but it cannot be enabled and "run now" is refused.
 

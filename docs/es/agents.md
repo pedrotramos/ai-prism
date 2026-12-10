@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=e6e45174b69def10a62fe557ecd1acf2156bd587 status=machine -->
+<!-- i18n: source=docs/agents.md source-hash=5d67eaafaaf7fc11750dc45ff97eb59aaeee6c01 status=machine -->
 # Agentes
 
 [English](../agents.md) · [Português (Brasil)](../pt-BR/agents.md) · **Español**
@@ -12,8 +12,12 @@ qué credencial usa cada uno, y cómo funcionan los [agentes programados](#agent
 
 Dos reglas valen para toda fuente, y son las que hay que leer antes que cualquier otra cosa:
 
-- **Una ejecución actúa como la persona que la inició.** Compartir un agente nunca comparte el acceso a los datos: quien
-  lo ejecuta usa su propio token, así que ve solo los datos que ya podía ver.
+- **Una ejecución actúa como la persona que la inició, con sus credenciales.** Esto vale para los agentes de Studio, los
+  agentes de Unity Gateway y los agentes A2A en `databricks-obo` o `oauth2-user`. Compartir un agente nunca comparte el
+  acceso a los datos: quien lo ejecuta usa su propio token, así que ve solo los datos que ya podía ver. Hay dos
+  excepciones, ambas visibles: un agente A2A en `app-credential` se ejecuta como la app (muestra **Se ejecuta como la
+  app**), y los [agentes programados](#agentes-programados) se ejecutan sin supervisión como el service principal de la
+  app.
 - **No se permite que un agente llame a otro agente.** La ejecución tiene un solo nivel: dentro de ella no se ofrece
   como herramienta ningún agente de Studio, A2A ni Unity.
 
@@ -63,7 +67,7 @@ El panel lateral tiene tres pestañas:
 enviar, y el diálogo muestra lo que está por enviarse. La ejecución está limitada por el tiempo activo (270 s por
 defecto), por el tiempo que pasa esperando a personas (300 s y 20 aprobaciones por defecto) y por un techo total
 (`agent_studio_wall_budget_ms`, 570 s por defecto), así que quien se ausenta no deja una ejecución abierta. Cada persona
-puede tener tres ejecuciones a la vez.
+puede tener tres ejecuciones a la vez en una instancia de la app (cada proceso cuenta las suyas, así que el límite no se comparte entre instancias).
 
 Solo un `false` explícito en `agent_studio_enabled` apaga Studio (`404 agents_disabled`).
 
@@ -74,7 +78,9 @@ Solo un `false` explícito en `agent_studio_enabled` apaga Studio (`404 agents_d
 **Personas y grupos.** El dueño añade personas (por correo) y grupos, cada uno como **Usuario** (ejecuta la versión
 publicada) o **Editor** (también edita, guarda y publica). Los nombres se comprueban en el workspace con el token del
 dueño antes de guardar nada; si el workspace no puede confirmarlos, no se guarda nada. Vale al instante, y caben hasta
-200 personas y grupos por agente. Solo el dueño cambia la lista.
+200 personas y grupos por agente. Solo el dueño cambia la lista. El nombre se guarda sin espacios en los extremos y en
+minúsculas, para personas y grupos, así que "Data Team" y "data team" son el mismo miembro; después de **Guardar
+accesos** la lista muestra la escritura que se guardó.
 
 **Todo el workspace o toda la cuenta.** El dueño elige una versión y le pide a un administrador un uso compartido de
 **workspace** o de **cuenta**. Es una solicitud, no una concesión:
@@ -206,7 +212,9 @@ llega, porque esa es la decisión que toma el administrador al aprobar un agente
 Dos interruptores, los dos son necesarios:
 
 1. El operador define `AGENTS_ENABLED=1` en el entorno de la app (`app.yaml`) y vuelve a desplegar. Sin eso las rutas
-   responden `404 agents_disabled`, no se inicia ningún programador y la interfaz queda oculta.
+   responden `404 agents_disabled`, no se inicia ningún programador y la interfaz queda oculta. La única excepción es
+   `GET /api/agents/status`, que responde `200` con `{"enabled": false, "reason": "env_off"}` para que la interfaz sepa
+   que la funcionalidad está apagada y la oculte.
 2. Un administrador activa los agentes en Configuración (el ajuste `agents_enabled`). Mientras esté desactivado, un
    agente aún puede escribirse y enviarse a aprobación, pero no puede habilitarse y "ejecutar ahora" se rechaza.
 
