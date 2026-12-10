@@ -20,6 +20,6 @@
   escrito com escapes CSS (`u\72l(`), `image-set()`, `src()`, `expression()` e afins são descartados.
 - **Um slide não consegue pedir uma imagem externa por uma variável CSS.** A superfície copiada de um exemplo só pode
   usar `var()` com os nomes que o próprio design system define; uma propriedade personalizada (`--x`) cujo valor busca uma
-  URL que não é `data:` é removida do slide, do CSS do design system e dos atributos `style` (nomes e valores lidos com os
-  escapes CSS decodificados); e os documentos de slide da versão 2 (visualização e construção ao vivo) só aceitam imagens,
+  URL que não é `data:` é removida do slide, do CSS do design system e dos atributos `style`, em qualquer forma HTML (com aspas, sem aspas, em qualquer caixa; nomes e valores lidos com os
+  escapes CSS decodificados); e os documentos de slide da versão 2 (visualização, edição e construção ao vivo) só aceitam imagens,
   fontes e mídia `data:`, sem conexões.

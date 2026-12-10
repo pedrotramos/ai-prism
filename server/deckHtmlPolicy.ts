@@ -395,7 +395,75 @@ function topLevelRules(css: string): Array<{ selector: string; decls: Array<[str
   return out
 }
 
-const styleBlocks = (html: string): string[] => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1] || '')
+/** The <style> texts of a document and what is left of it once <style> and <script> are taken out, in one linear pass (an unclosed block runs to the end, as in a browser). */
+function splitStyles(html: string): { css: string[]; markup: string } {
+  const css: string[] = []
+  const markup: string[] = []
+  const open = /<(style|script)\b[^>]*>/gi
+  let at = 0
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    markup.push(html.slice(at, m.index))
+    const close = new RegExp(`</${m[1]}(?=[\\s/>]|$)[^>]*>?`, 'gi')
+    close.lastIndex = open.lastIndex
+    const c = close.exec(html)
+    const end = c ? c.index : html.length
+    if (m[1]!.toLowerCase() === 'style') css.push(html.slice(open.lastIndex, end))
+    at = c ? c.index + c[0].length : html.length
+    open.lastIndex = at
+  }
+  markup.push(html.slice(at))
+  return { css, markup: markup.join('') }
+}
+const styleBlocks = (html: string): string[] => splitStyles(html).css
+
+/** A surface value (colour, gradient, padding, font stack…) is short: past this nothing is scanned, the declaration is dropped. */
+export const SURFACE_VALUE_MAX = 2_000
+/** Only the first characters of a specimen are read for its surface (a body rule sits in the head, far below this). */
+export const SURFACE_SCAN_MAX = 400_000
+
+/**
+ * The names of the functions a CSS value calls (`name(`, whitespace allowed before the parenthesis), skipping quoted strings, in one pass over the text.
+ * `ops` (when given) counts the loop steps so a test can assert linear work.
+ */
+export function cssFunctionNames(text: string, ops?: { n: number }): string[] {
+  const out: string[] = []
+  const n = text.length
+  let name = ''
+  let pending = '' // the name before whitespace: `rgb (` is still `rgb(`
+  let noClose = '' // a quote with no closing one after it: the rest is read as plain text, once
+  for (let i = 0; i < n; i++) {
+    if (ops) ops.n++
+    const c = text[i]!
+    if ((c === '"' || c === "'") && noClose !== c) {
+      const e = text.indexOf(c, i + 1)
+      if (e >= 0) {
+        i = e
+        name = ''
+        pending = ''
+        continue
+      }
+      noClose = c
+    }
+    if (c === '(') {
+      const fn = name || pending
+      if (fn) out.push(fn)
+      name = ''
+      pending = ''
+    } else if (c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f') {
+      if (name) {
+        pending = name
+        name = ''
+      }
+    } else if (c === ')' || c === ',' || c === '"' || c === "'" || c === '/') {
+      name = ''
+      pending = ''
+    } else {
+      pending = ''
+      name += c
+    }
+  }
+  return out
+}
 
 // The only functions a surface value may call. Anything else (url() aside, below) is refused by name: image-set(), src(), image(), cross-fade(), element(),
 // paint(), expression() and whatever a browser adds next all fetch or run something, and a list of what to forbid is never complete.
@@ -409,15 +477,15 @@ const SAFE_FUNCTIONS = new Set([
  * tokenizer finds in it (shared/cssUrls.ts, the one the egress policy uses) is a data: URL. Anything that does not parse that way is dropped, never repaired.
  */
 function safeValue(v: string, tokens: ReadonlySet<string>): boolean {
-  if (!v || /[<>{}@]/.test(v)) return false
+  if (!v || v.length > SURFACE_VALUE_MAX || /[<>{}@]/.test(v)) return false
   const text = decodeCssEscapes(v)
   if (/[<>{}@\\]/.test(text) || /expression|javascript:|vbscript:|behaviou?r\s*:|-moz-binding/i.test(text)) return false
   // an escape that decodes to a quote or a parenthesis was never a plain value (it would be read as syntax once decoded)
   const syntax = /["'()]/g
   if ((text.match(syntax) || []).length !== (v.replace(/\\[0-9a-f]{1,6}[ \t\r\n\f]?|\\[^\r\n\f]/gi, '').match(syntax) || []).length) return false
   // any name before a parenthesis counts, not only ASCII ones: `s\72c(` is U+072C + `(` to a browser, and still an unknown function to us
-  for (const m of text.matchAll(/([^\s(),"'/]+)\s*\(/g)) {
-    const fn = (m[1] || '').toLowerCase()
+  for (const name of cssFunctionNames(text)) {
+    const fn = name.toLowerCase()
     if (fn !== 'url' && !SAFE_FUNCTIONS.has(fn)) return false
   }
   // var() resolves through a custom property defined ANYWHERE in the slide (`:root{--x:url(https://…)}` makes `background:var(--x)` fetch it): only the names the design
@@ -443,10 +511,10 @@ function safeValue(v: string, tokens: ReadonlySet<string>): boolean {
  */
 export function specimenSurface(html: string, tokens?: Iterable<string> | null): string {
   const known = new Set(tokens || [])
-  const markup = html.replace(/<style\b[\s\S]*?<\/style>/gi, '').replace(/<script\b[\s\S]*?<\/script>/gi, '')
+  const { css: blocks, markup } = splitStyles(html.length > SURFACE_SCAN_MAX ? html.slice(0, SURFACE_SCAN_MAX) : html)
   if (/<section\b|<deck-stage\b/i.test(markup)) return ''
   const picked = new Map<string, string>()
-  for (const css of styleBlocks(html)) {
+  for (const css of blocks) {
     for (const r of topLevelRules(css)) {
       if (!r.selector.split(',').some((sel) => /^(html|body)$/i.test(sel.trim()))) continue
       for (const [prop, raw] of r.decls) {

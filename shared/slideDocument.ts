@@ -31,7 +31,7 @@ export interface SlideDocOptions {
 // that only looks right because of a remote asset fails the check.
 const CHECK_CSP = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'"
 
-// v2 `view` and `live` documents say what a slide may fetch: images, fonts and media from data: only, no connection, no plugin, no <base>. The app's own CSP is
+// v2 `view`, `live` and `edit` documents say what a slide may fetch: images, fonts and media from data: only, no connection, no plugin, no <base>. The app's own CSP is
 // report-only (server/middleware/security.ts) and blocks nothing, and a persisted deck is sanitized on the server but a slide shown while it is being built is not yet.
 // No default-src: the slide runtime's scripts and the model's inline styles stay as they are. v1 documents are byte-identical to what they always were.
 const VIEW_CSP = "img-src data:; font-src data:; media-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'"
@@ -118,7 +118,7 @@ export function buildSlideDocument(sectionHtml: string | null | undefined, templ
   // v2: the DS's own slide CSS, in a cascade layer BELOW the unlayered stage rules and the model's section styles
   const dsCss = opts.version === 2 && typeof template?.dsCss === 'string' && template.dsCss.trim() && dsCssEmbeddable(template.dsCss) ? stripRemoteCustomPropsCss(template.dsCss) : ''
   const dsLayer = dsCss ? `<style>${STAGE_GUARD}</style>\n<style data-ds-css${template?.dsCssHash ? `="${String(template.dsCssHash).replace(/[^\w-]/g, '')}"` : ''}>@layer ds{${dsCss}}</style>\n` : ''
-  const policy = opts.mode === 'check' ? CHECK_CSP : opts.version === 2 && (opts.mode === 'view' || opts.mode === 'live') ? VIEW_CSP : ''
+  const policy = opts.mode === 'check' ? CHECK_CSP : opts.version === 2 && (opts.mode === 'view' || opts.mode === 'live' || opts.mode === 'edit') ? VIEW_CSP : ''
   const csp = policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">\n` : ''
   return `<!doctype html><html><head><meta charset="utf-8">
 ${csp}<style data-ds-tokens>${tokenStyle}</style>

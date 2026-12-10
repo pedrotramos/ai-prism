@@ -106,15 +106,126 @@ function decodeEntities(v: string): string {
 }
 const encodeAttr = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
-/** Slide HTML with the guard applied to every <style> block (closed or not) and every style attribute. Returns the same string when nothing was dropped. */
-export function stripRemoteCustomProps(html: string): string {
+const isWs = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
+
+/**
+ * Slide HTML with the guard applied to every <style> block (closed or not) and to every `style` attribute, read the way the HTML tokenizer reads a start tag:
+ * double-quoted, single-quoted and unquoted values, any case of the name, whitespace or `/` around it, entities decoded. Comments, end tags, `<script>` text and text
+ * that merely looks like a tag are skipped. One pass; `ops` (when given) counts its steps so a test can assert linear work. Returns the same string when nothing was dropped.
+ */
+export function stripRemoteCustomProps(html: string, ops?: { n: number }): string {
   if (!html || !/[-\\]/.test(html)) return html
-  const blocks = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\b[^>]*>|$)/gi, (_m, open: string, css: string, close: string) => open + stripRemoteCustomPropsCss(css) + close)
-  return blocks.replace(/(\sstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (m, pre: string, dq?: string, sq?: string) => {
-    const raw = dq ?? sq ?? ''
-    if (!/[-\\&]/.test(raw)) return m
-    const decoded = decodeEntities(raw)
-    const clean = stripRemoteCustomPropsCss(decoded)
-    return clean === decoded ? m : `${pre}"${encodeAttr(clean)}"`
-  })
+  const n = html.length
+  const tick = (): void => {
+    if (ops) ops.n++
+  }
+  const parts: string[] = []
+  let last = 0 // html[last..] is not yet in parts
+  let changed = false
+  const replace = (from: number, to: number, text: string): void => {
+    parts.push(html.slice(last, from), text)
+    last = to
+    changed = true
+  }
+  // the end of a raw-text element's content: the next `</name` followed by whitespace, `/` or `>`; the end of the document when there is none
+  const rawEnd = (name: string, from: number): number => {
+    const re = new RegExp(`</${name}(?=[\\s/>]|$)`, 'gi')
+    re.lastIndex = from
+    const m = re.exec(html)
+    return m ? m.index : n
+  }
+  let i = 0
+  while (i < n) {
+    tick()
+    const lt = html.indexOf('<', i)
+    if (lt < 0) break
+    i = lt + 1
+    const c = html[i] ?? ''
+    if (c === '!' || c === '?') {
+      // comment, doctype, processing instruction: to its end
+      const end = html.startsWith('<!--', lt) ? html.indexOf('-->', lt + 4) : html.indexOf('>', i)
+      i = end < 0 ? n : end + (html.startsWith('<!--', lt) ? 3 : 1)
+      continue
+    }
+    if (c === '/') {
+      const end = html.indexOf('>', i)
+      i = end < 0 ? n : end + 1
+      continue
+    }
+    if (!/[a-zA-Z]/.test(c)) continue // a `<` in text
+    // tag name
+    const nameStart = i
+    while (i < n && !isWs(html[i]!) && html[i] !== '/' && html[i] !== '>') {
+      tick()
+      i++
+    }
+    const tag = html.slice(nameStart, i).toLowerCase()
+    // attributes
+    for (;;) {
+      tick()
+      while (i < n && (isWs(html[i]!) || html[i] === '/')) {
+        tick()
+        i++
+      }
+      if (i >= n) break
+      if (html[i] === '>') {
+        i++
+        break
+      }
+      const attrStart = i
+      i++ // a first `=` is part of the name, as in the spec
+      while (i < n && !isWs(html[i]!) && html[i] !== '/' && html[i] !== '>' && html[i] !== '=') {
+        tick()
+        i++
+      }
+      const attr = html.slice(attrStart, i).toLowerCase()
+      let j = i
+      while (j < n && isWs(html[j]!)) {
+        tick()
+        j++
+      }
+      if (html[j] !== '=') continue // a valueless attribute: the next one starts at i
+      j++
+      while (j < n && isWs(html[j]!)) {
+        tick()
+        j++
+      }
+      const q = html[j]
+      let vStart = j
+      let vEnd: number
+      if (q === '"' || q === "'") {
+        vStart = j + 1
+        const e = html.indexOf(q, vStart)
+        vEnd = e < 0 ? n : e
+        j = e < 0 ? n : e + 1
+      } else {
+        while (j < n && !isWs(html[j]!) && html[j] !== '>') {
+          tick()
+          j++
+        }
+        vEnd = j
+      }
+      if (attr === 'style') {
+        const raw = html.slice(vStart, vEnd)
+        if (/[-\\&]/.test(raw)) {
+          const decoded = decodeEntities(raw)
+          const clean = stripRemoteCustomPropsCss(decoded)
+          if (clean !== decoded) replace(q === '"' || q === "'" ? vStart - 1 : vStart, j, `"${encodeAttr(clean)}"`) // the value, its quotes included, becomes a double-quoted one
+        }
+      }
+      i = j
+    }
+    if (tag === 'style' || tag === 'script') {
+      const end = rawEnd(tag, i)
+      if (tag === 'style') {
+        const css = html.slice(i, end)
+        const clean = stripRemoteCustomPropsCss(css)
+        if (clean !== css) replace(i, end, clean)
+      }
+      i = end
+    }
+  }
+  if (!changed) return html
+  parts.push(html.slice(last))
+  return parts.join('')
 }
