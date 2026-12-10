@@ -18,6 +18,12 @@ reserved and no ADR will be backfilled under them.
 | [0017](./0017-agent-definitions-approval.md) | Agent definitions with database-enforced admin approval | Accepted | 2026-11-21 | Migration `0015_agents`, `server/agents/**`, `server/db/agents.ts`, `server/db/rls.ts` |
 | [0018](./0018-unattended-agent-runs.md) | Unattended agent runs: SP identity, leaderless claim with per-run leases | Accepted | 2026-11-22 | `server/scheduler/**`, `server/db/agentScheduler.ts`, `server/index.js` |
 | [0019](./0019-mcp-apps-host.md) | MCP Apps host: an opaque-origin View route with a header CSP; ext-apps pinned at 1.7.5 | Accepted | 2026-11-22 | Migration `0016_tool_call_ui_resource`, `server/mcpApps.ts`, `server/routes/mcpApps.ts`, `client/src/lib/mcpAppHost.ts`, `@modelcontextprotocol/ext-apps` |
+| [0020](./0020-agents-unified-catalog.md) | One agent catalog, three sources, one tool kind | Accepted | 2026-12-10 | `server/agents/**`, `server/routes/agentCatalog.ts`, `shared/agents.ts`, `client/src/components/agentsHub/**` |
+| [0021](./0021-agent-studio-versioned-graphs-shared-by-role.md) | Studio agents are versioned graphs, shared by role | Accepted | 2026-12-10 | Migrations `0043_studio_agents`, `0044_agent_sharing`, `shared/agentGraph.ts`, `server/routes/studioAgents.ts`, `server/routes/adminAgentShares.ts` |
+| [0022](./0022-agent-runs-act-as-the-invoker.md) | Agent runs act as the invoker | Accepted | 2026-12-10 | `server/agentFlow/**`, `server/routes/studioAgents.ts` |
+| [0023](./0023-a2a-credential-strategies.md) | A2A credential strategies, UC Secrets and OAuth refresh rules | Accepted | 2026-12-10 | `server/a2a*.ts`, `server/routes/a2aOauth.ts`, `server/routes/adminAgentCatalog.ts`, migrations `0045_agent_catalog`, `0052_a2a_oauth_state_ledger` |
+| [0024](./0024-unity-gateway-agents.md) | Unity Gateway agents: Model Serving OBO, agent services behind a probe | Accepted | 2026-12-10 | `server/agents/unitySource.ts` |
+| [0025](./0025-agent-run-clock.md) | One run clock for Studio agents: active and waiting time | Accepted | 2026-12-10 | `server/agentFlow/runClock.ts`, `server/agentFlow/runner.ts` |
 
 Status values: **Proposed** (under review), **Accepted** (in force), **Superseded** (replaced by
 a later ADR, named in the file). To add one, copy the structure of the latest ADR and use the

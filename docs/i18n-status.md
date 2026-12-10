@@ -17,7 +17,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `48663cb` | [current](pt-BR/README.md) | [current](es/README.md) |  |
-| `docs/agents.md` | `f4cdf97` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
+| `docs/agents.md` | `5d67eaa` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
 | `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
 | `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
 | `docs/costs-and-positioning.md` | `2d6be2c` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
