@@ -782,7 +782,7 @@ for (const theme of ['light', 'dark']) {
       await card.getByRole('button', { name: 'Review definition' }).click()
       await expect(card.locator('[data-share-definition]')).toBeVisible()
       await card.getByLabel(/^Reason/).fill('Sends data to an external agent')
-      await settled(page)
+      await page.waitForTimeout(400) // transitions finish; bounded on purpose (an endless skeleton pulse elsewhere must not stall the test)
       const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
       expect(seriousOrCritical(res)).toEqual([])
       if (SHOTS) {
