@@ -75,6 +75,6 @@ const PROVIDER_ERRORS = new Set([
   'invalid_client_auth', 'secret_value_refused', 'invalid_body', 'forbidden', 'network', 'not_found',
 ])
 /** The catalog key of a provider-form error code (anything unknown is the generic message). */
-export const providerErrorKey = (code: string): string => `a2aOauth.admin.error.${PROVIDER_ERRORS.has(code) ? code : 'internal_error'}`
+export const providerErrorKey = (code: string): string => `agents.a2aOauth.admin.error.${PROVIDER_ERRORS.has(code) ? code : 'internal_error'}`
 /** A textarea or a line of words → a clean list: split on whitespace or commas, trimmed, no blanks, no duplicates. */
 export const splitList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))]

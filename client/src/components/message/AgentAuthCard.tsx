@@ -73,15 +73,15 @@ export default function AgentAuthCard({ card, agentName, onRetry }: Props) {
       </span>
       <div className="flex-1 min-w-48">
         <p className="text-body font-semibold text-fg">
-          {phase === 'connected' ? t('a2aOauth.card.connected', { provider: name }) : t('a2aOauth.card.title', { agent: agentName || t('a2aOauth.card.thisAgent'), provider: name })}
+          {phase === 'connected' ? t('agents.a2aOauth.card.connected', { provider: name }) : t('agents.a2aOauth.card.title', { agent: agentName || t('agents.a2aOauth.card.thisAgent'), provider: name })}
         </p>
         <p role={phase === 'error' ? 'alert' : 'status'} className="text-label text-muted mt-0.5">
           {phase === 'connected'
-            ? t('a2aOauth.card.connectedHint')
+            ? t('agents.a2aOauth.card.connectedHint')
             : phase === 'waiting'
-              ? t('a2aOauth.card.waiting')
+              ? t('agents.a2aOauth.card.waiting')
               : phase === 'error'
-                ? t(`a2aOauth.error.${code ?? 'unknown'}`)
+                ? t(`agents.a2aOauth.error.${code ?? 'unknown'}`)
                 : t(reasonKey(card.reason), { provider: name })}
         </p>
       </div>
@@ -89,12 +89,12 @@ export default function AgentAuthCard({ card, agentName, onRetry }: Props) {
         {phase === 'connected' ? (
           onRetry && (
             <button type="button" onClick={onRetry} className={primary}>
-              <Icon.Regenerate size={14} /> {t('a2aOauth.card.retry')}
+              <Icon.Regenerate size={14} /> {t('agents.a2aOauth.card.retry')}
             </button>
           )
         ) : (
           <button type="button" onClick={authorize} className={phase === 'waiting' ? secondary : primary}>
-            <Icon.Link size={14} /> {phase === 'waiting' ? t('a2aOauth.card.authorizeAgain') : t('a2aOauth.card.authorize')}
+            <Icon.Link size={14} /> {phase === 'waiting' ? t('agents.a2aOauth.card.authorizeAgain') : t('agents.a2aOauth.card.authorize')}
           </button>
         )}
       </div>

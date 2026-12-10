@@ -14,7 +14,7 @@ export function useOauthReturn(pushToast: (m: string | { message: string; tone?:
     const rest = q.toString()
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`)
     announceReturn(r)
-    pushToast({ message: r.status === 'ok' ? t('a2aOauth.return.ok') : t('a2aOauth.return.error', { reason: t(`a2aOauth.error.${r.code ?? 'unknown'}`) }), tone: r.status === 'ok' ? 'info' : 'error' })
+    pushToast({ message: r.status === 'ok' ? t('agents.a2aOauth.return.ok') : t('agents.a2aOauth.return.error', { reason: t(`agents.a2aOauth.error.${r.code ?? 'unknown'}`) }), tone: r.status === 'ok' ? 'info' : 'error' })
     if (window.name === 'aip_a2a_oauth') window.setTimeout(() => window.close(), 1500) // the authorization's own window: its job is done
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

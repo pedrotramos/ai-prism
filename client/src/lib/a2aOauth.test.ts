@@ -21,11 +21,11 @@ test('authCardFor: only an A2A call that ended auth_required for a provider is a
 })
 
 test('reasonKey: each reason has its own words, an unknown one falls back', () => {
-  assert.equal(reasonKey('oauth_not_connected'), 'a2aOauth.reason.oauth_not_connected')
-  assert.equal(reasonKey('oauth_expired'), 'a2aOauth.reason.oauth_expired')
-  assert.equal(reasonKey('oauth_rejected'), 'a2aOauth.reason.oauth_rejected')
-  assert.equal(reasonKey('oauth_provider_missing'), 'a2aOauth.reason.oauth_provider_missing')
-  assert.equal(reasonKey('x'), 'a2aOauth.reason.oauth_not_connected')
+  assert.equal(reasonKey('oauth_not_connected'), 'agents.a2aOauth.reason.oauth_not_connected')
+  assert.equal(reasonKey('oauth_expired'), 'agents.a2aOauth.reason.oauth_expired')
+  assert.equal(reasonKey('oauth_rejected'), 'agents.a2aOauth.reason.oauth_rejected')
+  assert.equal(reasonKey('oauth_provider_missing'), 'agents.a2aOauth.reason.oauth_provider_missing')
+  assert.equal(reasonKey('x'), 'agents.a2aOauth.reason.oauth_not_connected')
 })
 
 test('startPath: the provider and the agent, encoded; a bad provider has no path', () => {

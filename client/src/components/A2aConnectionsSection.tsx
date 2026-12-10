@@ -31,7 +31,7 @@ export default function A2aConnectionsSection({ open }: { open: boolean }) {
       await disconnectOauth(p.id)
       await load()
     } catch {
-      setError(t('a2aOauth.connections.disconnectFailed'))
+      setError(t('agents.a2aOauth.connections.disconnectFailed'))
     } finally {
       setBusy(null)
     }
@@ -41,9 +41,9 @@ export default function A2aConnectionsSection({ open }: { open: boolean }) {
   return (
     <section aria-labelledby="a2a-connections-title" data-a2a-connections>
       <h3 id="a2a-connections-title" className="text-title font-semibold flex items-center gap-2">
-        <Icon.Link size={16} /> {t('a2aOauth.connections.title')}
+        <Icon.Link size={16} /> {t('agents.a2aOauth.connections.title')}
       </h3>
-      <p className="text-label text-[var(--muted)] mt-0.5">{t('a2aOauth.connections.subtitle')}</p>
+      <p className="text-label text-[var(--muted)] mt-0.5">{t('agents.a2aOauth.connections.subtitle')}</p>
       {error && (
         <p role="alert" className="text-label text-[var(--danger)] mt-1">
           {error}
@@ -55,12 +55,12 @@ export default function A2aConnectionsSection({ open }: { open: boolean }) {
             <div className="flex items-center gap-3">
               <div className="flex-1 min-w-0">
                 <div className="font-medium text-body truncate">{p.displayName}</div>
-                {p.agents.length > 0 && <div className="text-label text-[var(--muted)] truncate">{t('a2aOauth.connections.usedBy', { agents: p.agents.map((a) => a.name).join(', ') })}</div>}
+                {p.agents.length > 0 && <div className="text-label text-[var(--muted)] truncate">{t('agents.a2aOauth.connections.usedBy', { agents: p.agents.map((a) => a.name).join(', ') })}</div>}
               </div>
               <span
                 className={`text-caption border rounded px-1.5 py-0.5 shrink-0 ${p.connected ? 'text-[var(--success)] border-[color-mix(in_srgb,var(--success)_50%,transparent)]' : 'text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_50%,transparent)]'}`}
               >
-                {p.connected ? t('a2aOauth.connections.connected') : t('a2aOauth.connections.notConnected')}
+                {p.connected ? t('agents.a2aOauth.connections.connected') : t('agents.a2aOauth.connections.notConnected')}
               </span>
             </div>
             <div className="mt-2.5 flex items-center gap-2 justify-end">
@@ -70,7 +70,7 @@ export default function A2aConnectionsSection({ open }: { open: boolean }) {
                   onClick={() => openAuthorize(p.id, p.agents[0]?.key)}
                   className={`rounded-lg text-label font-semibold px-3 min-h-8 ${p.connected ? 'border border-[var(--border)] hover:bg-[var(--surface-2)]' : 'bg-action text-on-action hover:opacity-90'}`}
                 >
-                  {p.connected ? t('a2aOauth.connections.reconnect') : t('a2aOauth.connections.connect')}
+                  {p.connected ? t('agents.a2aOauth.connections.reconnect') : t('agents.a2aOauth.connections.connect')}
                 </button>
               )}
               {p.connected && (
@@ -80,7 +80,7 @@ export default function A2aConnectionsSection({ open }: { open: boolean }) {
                   disabled={busy === p.id}
                   className="rounded-lg border border-[var(--border)] hover:bg-[var(--surface-2)] text-[var(--muted)] text-label px-3 min-h-8 disabled:opacity-50"
                 >
-                  {t('a2aOauth.connections.disconnect')}
+                  {t('agents.a2aOauth.connections.disconnect')}
                 </button>
               )}
             </div>

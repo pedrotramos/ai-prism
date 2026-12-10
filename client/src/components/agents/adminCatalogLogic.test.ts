@@ -39,8 +39,8 @@ test('an entry is turned on only when its checks were ok; an app secret problem 
 test('provider forms: lists are split on spaces, commas and lines, deduplicated; every error code has its own key', () => {
   assert.deepEqual(splitList('read  write,read\napi.example.com'), ['read', 'write', 'api.example.com'])
   assert.deepEqual(splitList('  '), [])
-  assert.equal(providerErrorKey('invalid_host_patterns'), 'a2aOauth.admin.error.invalid_host_patterns')
-  assert.equal(providerErrorKey('<script>'), 'a2aOauth.admin.error.internal_error')
+  assert.equal(providerErrorKey('invalid_host_patterns'), 'agents.a2aOauth.admin.error.invalid_host_patterns')
+  assert.equal(providerErrorKey('<script>'), 'agents.a2aOauth.admin.error.internal_error')
   assert.equal(catalogErrorKey('unknown_provider'), 'agents.catalog.error.unknown_provider')
   assert.equal(catalogErrorKey('provider_host_mismatch'), 'agents.catalog.error.provider_host_mismatch')
   assert.equal(catalogStatusKey('provider_missing'), 'agents.catalog.status.provider_missing')

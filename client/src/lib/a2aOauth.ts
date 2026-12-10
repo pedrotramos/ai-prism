@@ -33,7 +33,7 @@ export function authCardFor(tc: CallLike | null | undefined): AuthCard | null {
   return { key: o.key, provider: o.provider, reason }
 }
 
-export const reasonKey = (reason: unknown): string => `a2aOauth.reason.${REASONS.find((r) => r === reason) ?? 'oauth_not_connected'}`
+export const reasonKey = (reason: unknown): string => `agents.a2aOauth.reason.${REASONS.find((r) => r === reason) ?? 'oauth_not_connected'}`
 
 export function startPath(provider: string, agentKey?: string | null): string | null {
   if (!PROVIDER_RE.test(provider)) return null
