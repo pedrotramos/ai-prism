@@ -155,4 +155,6 @@ export default {
   'obs.shares.err.reasonRequired': 'Write the reason for revoking.',
   'obs.shares.err.reasonTooLong': 'The reason is longer than 500 characters.',
   'obs.shares.err.generic': 'Could not complete this. Try again in a moment.',
+  'obs.pending.aria': '{n} pending approvals',
+  'obs.pending.suffix': 'pending approvals',
 }

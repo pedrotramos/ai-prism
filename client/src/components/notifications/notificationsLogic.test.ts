@@ -47,3 +47,12 @@ test('a decision that carries the agent name says the name, as text; without it 
   for (const bad of ['', '   ', 5, null, {}]) assert.equal(describeNotification(n(10, 'agent.share.approved', { agentId: 7, agentName: bad })).titleKey, 'notifications.agentShare.approved')
   assert.equal(describeNotification(n(11, 'agent.share.approved', { agentId: 7, agentName: 'x'.repeat(500) })).vars.name!.length, 80)
 })
+
+test('share.revoked (an administrator revoked a share of yours) has its own title and carries the reason as text', () => {
+  const v = describeNotification(n(9, 'share.revoked', { reason: '<img src=x onerror=alert(1)>', shareId: 4 }))
+  assert.equal(v.titleKey, 'notifications.share.revoked')
+  assert.equal(v.reason, '<img src=x onerror=alert(1)>', 'returned as is; React renders it as text')
+  assert.equal(v.href, null, 'a revoked share has nowhere to open')
+  assert.equal(describeNotification(n(10, 'share.revoked', { reason: 7 })).reason, null)
+  assert.equal(describeNotification(n(11, 'share.revoked', null as never)).titleKey, 'notifications.share.revoked')
+})

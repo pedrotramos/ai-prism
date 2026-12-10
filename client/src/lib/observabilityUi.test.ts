@@ -10,6 +10,7 @@ import {
   auditQuery,
   validActionPrefix,
   validActorHash,
+  pendingBadge,
   obsErrorState,
   activityChartBlock,
   auditActor,
@@ -170,4 +171,15 @@ test('shares: the access of a row is the distinct accesses of its recipients, in
   assert.deepEqual(shareAccessKeys(row({ mode: 'snapshot', kind: 'chat' })), ['chat_snapshot'])
   assert.deepEqual(shareAccessKeys(row({ mode: 'snapshot', kind: 'artifact' })), ['legacy_snapshot'])
   assert.deepEqual(shareAccessKeys(row({ mode: 'live', kind: 'artifact' })), [])
+})
+
+test('pendingBadge: the count of pending agent requests as the sidebar and the tab show it (null or 0 = no badge, 99+ caps)', () => {
+  assert.equal(pendingBadge(null), null)
+  assert.equal(pendingBadge(undefined), null)
+  assert.equal(pendingBadge(0), null)
+  assert.equal(pendingBadge(-2), null)
+  assert.equal(pendingBadge(3), '3')
+  assert.equal(pendingBadge(99), '99')
+  assert.equal(pendingBadge(100), '99+')
+  assert.equal(pendingBadge(Number.NaN), null)
 })

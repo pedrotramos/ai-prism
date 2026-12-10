@@ -155,4 +155,6 @@ export default {
   'obs.shares.err.reasonRequired': 'Escribe el motivo de la revocación.',
   'obs.shares.err.reasonTooLong': 'El motivo supera los 500 caracteres.',
   'obs.shares.err.generic': 'No se pudo completar. Inténtalo de nuevo en un momento.',
+  'obs.pending.aria': '{n} aprobaciones pendientes',
+  'obs.pending.suffix': 'aprobaciones pendientes',
 }

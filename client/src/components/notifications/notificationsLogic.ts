@@ -24,6 +24,8 @@ const posInt = (v: unknown): number | null => (typeof v === 'number' && Number.i
 
 export function describeNotification(n: UserNotification): NotificationView {
   const p = typeof n.payload === 'object' && n.payload !== null ? n.payload : {}
+  // an administrator revoked a link or recipient share of the reader's (item 28): the reason is the admin's text; there is nothing to open
+  if (n.kind === 'share.revoked') return { titleKey: 'notifications.share.revoked', vars: {}, reason: typeof p.reason === 'string' && p.reason ? p.reason : null, href: null }
   const titleKey = SHARE_KINDS[n.kind]
   if (!titleKey) return { titleKey: 'notifications.generic', vars: {}, reason: null, href: null }
   const agent = posInt(p.agentId)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { createElement, useCallback, useEffect, useId, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
@@ -12,9 +12,11 @@ import { adminShareErrorKey, connectorLabel, decisionReason, outlineGraph } from
 // so a version swapped meanwhile is refused (409 hash_mismatch) instead of being approved unseen. The admin reads a DEFINITION (D6): the connectors it can
 // send to and the graph, read-only. Nothing here runs the agent or opens a chat with it. Every name and note comes from another person: text only.
 
+// the heading level follows where the panel is mounted (h1 of the page, then this title one level down)
+const Hn = ({ n, ...rest }: { n: number } & React.HTMLAttributes<HTMLHeadingElement>) => createElement(`h${Math.min(6, n)}`, rest)
 const errCode = (e: unknown) => (e instanceof AdminSharesError ? e.code : 'internal_error')
 
-export default function AdminAgentSharesPanel({ open = true }: { open?: boolean }) {
+export default function AdminAgentSharesPanel({ open = true, onPendingCount, level = 3 }: { open?: boolean; onPendingCount?: (n: number) => void; level?: 2 | 3 }) {
   const { t } = useI18n()
   const titleId = useId()
   const [pending, setPending] = useState<ShareRequestItem[]>([])
@@ -28,13 +30,14 @@ export default function AdminAgentSharesPanel({ open = true }: { open?: boolean 
       const [p, a] = await Promise.all([adminSharesApi.list('pending'), adminSharesApi.list('approved')])
       setPending(p.requests)
       setApproved(a.requests)
+      onPendingCount?.(p.requests.length)
       setError(null)
     } catch (e) {
       setError(errCode(e))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [onPendingCount])
   useEffect(() => {
     if (open) void load()
   }, [open, load])
@@ -43,9 +46,9 @@ export default function AdminAgentSharesPanel({ open = true }: { open?: boolean 
   return (
     <section aria-labelledby={titleId} className="space-y-3" data-admin-agent-shares>
       <div>
-        <h3 id={titleId} className="text-title font-semibold text-[var(--text)]">
+        <Hn n={level} id={titleId} className="text-title font-semibold text-[var(--text)]">
           {t('agents.shares.title')}
-        </h3>
+        </Hn>
         <p className="text-label text-[var(--muted)] mt-0.5">{t('agents.shares.intro')}</p>
       </div>
       {error && (
@@ -66,13 +69,13 @@ export default function AdminAgentSharesPanel({ open = true }: { open?: boolean 
       ) : (
         <>
           {empty && <p className="text-body text-[var(--muted)]">{t('agents.shares.empty')}</p>}
-          {pending.length > 0 && <h4 className="text-label font-semibold text-[var(--text)]">{t('agents.shares.pending', { n: pending.length })}</h4>}
+          {pending.length > 0 && <Hn n={level + 1} className="text-label font-semibold text-[var(--text)]">{t('agents.shares.pending', { n: pending.length })}</Hn>}
           {pending.map((r) => (
-            <RequestCard key={`p${r.id}`} item={r} mode="pending" onDone={() => void load()} />
+            <RequestCard key={`p${r.id}`} level={level + 2} item={r} mode="pending" onDone={() => void load()} />
           ))}
-          {approved.length > 0 && <h4 className="text-label font-semibold text-[var(--text)] pt-2">{t('agents.shares.approved', { n: approved.length })}</h4>}
+          {approved.length > 0 && <Hn n={level + 1} className="text-label font-semibold text-[var(--text)] pt-2">{t('agents.shares.approved', { n: approved.length })}</Hn>}
           {approved.map((r) => (
-            <RequestCard key={`a${r.id}`} item={r} mode="approved" onDone={() => void load()} />
+            <RequestCard key={`a${r.id}`} level={level + 2} item={r} mode="approved" onDone={() => void load()} />
           ))}
         </>
       )}
@@ -80,7 +83,7 @@ export default function AdminAgentSharesPanel({ open = true }: { open?: boolean 
   )
 }
 
-function RequestCard({ item, mode, onDone }: { item: ShareRequestItem; mode: 'pending' | 'approved'; onDone: () => void }) {
+function RequestCard({ item, mode, onDone, level }: { item: ShareRequestItem; mode: 'pending' | 'approved'; onDone: () => void; level: number }) {
   const { t } = useI18n()
   const uid = useId()
   const [detail, setDetail] = useState<ShareRequestDetail | null>(null)
@@ -136,9 +139,9 @@ function RequestCard({ item, mode, onDone }: { item: ShareRequestItem; mode: 'pe
   return (
     <article aria-labelledby={`${uid}-h`} className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3" data-share-request-card data-request-id={item.id}>
       <div className="flex flex-wrap items-center gap-2">
-        <h5 id={`${uid}-h`} className="min-w-0 flex-1 text-body font-semibold text-[var(--text)] break-words">
+        <Hn n={level} id={`${uid}-h`} className="min-w-0 flex-1 text-body font-semibold text-[var(--text)] break-words">
           {item.agentName}
-        </h5>
+        </Hn>
         <span className="inline-flex rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(`agents.shares.scope.${item.scope === 'account' ? 'account' : 'workspace'}`)}</span>
         <span className="inline-flex rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t('agents.shares.version', { n: item.version })}</span>
       </div>
