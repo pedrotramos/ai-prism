@@ -776,9 +776,11 @@ for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width, height: SHOTS ? 1500 : 900 })
       await routeObs(page, { meta: () => PENDING_META })
       await routeQueue(page)
+      await page.mouse.move(width - 4, 300) // away from the 1024 px rail: its hover "peek" panel would cover the cards
       await page.goto(`${baseURL}/#/observability/agentApprovals`)
       const card = page.locator('[data-request-id="5"]')
       await expect(card).toBeVisible()
+      await page.mouse.move(width - 4, 300)
       await card.getByRole('button', { name: 'Review definition' }).click()
       await expect(card.locator('[data-share-definition]')).toBeVisible()
       await card.getByLabel(/^Reason/).fill('Sends data to an external agent')
