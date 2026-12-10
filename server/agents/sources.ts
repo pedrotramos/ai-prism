@@ -174,6 +174,7 @@ export function defaultAgentRegistry(): Promise<AgentRegistry> {
   shared ??= Promise.all([
     import('./studioSource.ts').then((m) => m.createStudioSource()),
     import('./unitySource.ts').then((m) => m.createUnitySource()),
+    import('./a2aSource.ts').then((m) => m.createA2aSource()),
   ]).then((adapters) => createAgentRegistry(adapters))
   return shared
 }

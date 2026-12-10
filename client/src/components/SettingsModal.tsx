@@ -15,6 +15,7 @@ import PersonalTab from './PersonalTab.tsx'
 import PreferencesDefaults from './PreferencesDefaults.tsx'
 import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
+import AdminAgentCatalogPanel from './agents/AdminAgentCatalogPanel.tsx'
 import BrandingAdminTab from './BrandingAdminTab.tsx'
 
 const TAB_ICONS: Partial<Record<string, typeof Icon.User>> = {
@@ -302,6 +303,10 @@ function SettingsDialog({
                 <ToolsAdminTab open={open} onManageMcpCatalog={scrollToCatalog} />
                 <div id="settings-mcp-catalog" className="border-t border-[var(--border)] pt-6 scroll-mt-4">
                   <McpCatalogAdminTab open={open} />
+                </div>
+                {/* A2A agents (agents-t10): independent of the scheduled-agents flag, so it lives with the other tool catalogs */}
+                <div id="settings-a2a-agents" className="border-t border-[var(--border)] pt-6 scroll-mt-4">
+                  <AdminAgentCatalogPanel open={open} />
                 </div>
               </div>
             )}

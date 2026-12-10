@@ -247,6 +247,11 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'POST /api/admin/agent-share-requests/:id/approve': 'agent.share.approve',
   'POST /api/admin/agent-share-requests/:id/reject': 'agent.share.reject',
   'POST /api/admin/agent-share-requests/:id/revoke': 'agent.share.revoke',
+  // agents-t10 (A2A catalog): adminAgentCatalog.ts writes each row in the mutation's own transaction
+  'POST /api/admin/agent-catalog': 'agent_catalog.register',
+  'POST /api/admin/agent-catalog/:id/verify': 'agent_catalog.verify',
+  'PUT /api/admin/agent-catalog/:id/enabled': ['agent_catalog.enable', 'agent_catalog.disable'],
+  'DELETE /api/admin/agent-catalog/:id': 'agent_catalog.delete',
   // MCP Apps (W4-5): writeMcpAppsSetting writes the value and its audit row in one transaction
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
   // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction

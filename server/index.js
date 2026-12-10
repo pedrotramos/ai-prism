@@ -56,6 +56,7 @@ import registerBrandingRoutes from './routes/branding.ts'
 import registerStudioAgentRoutes from './routes/studioAgents.ts'
 import registerAgentCatalogRoutes from './routes/agentCatalog.ts'
 import registerAdminAgentShareRoutes from './routes/adminAgentShares.ts'
+import registerAdminAgentCatalogRoutes from './routes/adminAgentCatalog.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import { startAgentScheduler } from './scheduler/index.ts'
 import { logger } from './log.ts'
@@ -132,6 +133,7 @@ const routes = [
   registerStudioAgentRoutes,
   registerAgentCatalogRoutes,
   registerAdminAgentShareRoutes,
+  registerAdminAgentCatalogRoutes,
   registerNotificationRoutes,
 ]
 for (const register of routes) register(app)

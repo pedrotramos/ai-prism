@@ -163,6 +163,15 @@ export async function saveAgentContext(c: DbClient, userEmail: string, sessionId
   if (!r.rowCount) throw new Error('permission denied or session not found')
 }
 
+/** Forgets ONE agent's conversation in one of the caller's sessions (its ids were unsafe, so the next message starts fresh); false when there was none. */
+export async function deleteAgentContext(c: DbClient, userEmail: string, sessionId: string | number, agentKey: string): Promise<boolean> {
+  const r = await c.query(
+    `DELETE FROM agent_contexts ac USING chat_sessions s WHERE ac.session_id = s.id AND s.id = $2::bigint AND s.user_email = lower($1) AND ac.agent_key = $3`,
+    [userEmail, sessionId, agentKey]
+  )
+  return (r.rowCount ?? 0) > 0
+}
+
 /** Forgets every agent conversation of one of the caller's sessions (a "new conversation"); returns how many were removed. */
 export async function deleteAgentContexts(c: DbClient, userEmail: string, sessionId: string | number): Promise<number> {
   const r = await c.query(
