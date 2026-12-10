@@ -42,7 +42,7 @@ const GRAPH = {
 const CATALOG = { version: NODE_CATALOG.version, categories: NODE_CATALOG.categories, pickers: { tools: [] }, settings: {}, nodes: NODE_CATALOG.nodes }
 const card = { key: `studio:${ID}`, source: 'studio', subtype: 'studio', name: 'Weekly report', description: '', access: 'owner', state: 'ready', streaming: false, runsAs: 'invoker', toolName: 'agent_s_weekly', updatedAt: '2026-12-01T00:00:00.000Z' }
 
-const byStore = (rows) => [...rows].sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.principal < b.principal ? -1 : a.principal > b.principal ? 1 : 0))
+const byStore = (rows) => [...rows].map((row) => ({ ...row, principal: row.principal.toLowerCase() })).sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.principal < b.principal ? -1 : a.principal > b.principal ? 1 : 0))
 
 /** The owner's Studio backend plus the broad-share routes. `st` is what the tests read and tweak. */
 async function ownerBackend(page, init = {}) {
