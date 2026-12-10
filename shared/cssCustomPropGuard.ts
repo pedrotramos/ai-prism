@@ -7,6 +7,7 @@
 //
 // It reads CSS the way a browser does: comments and escapes are decoded before a property name is judged (`\2d\2d x` is `--x`), and the URLs of a value are the ones
 // the CSS tokenizer of shared/cssUrls.ts finds (`u\72l(` counts, a bad-url loads nothing). A declaration it cannot vouch for is dropped, never repaired.
+import { decodeHTMLAttribute } from 'entities/decode'
 import { cssUrlsOf } from './cssUrls.ts'
 
 /** The text of CSS as a browser reads identifiers: comments removed, `\72` / `\000072 ` / `\u` escapes decoded (CSS Syntax §4: 1–6 hex digits and one optional whitespace). */
@@ -53,7 +54,8 @@ function isRemoteCustomDecl(seg: string): boolean {
   if (colon < 0) return false
   const name = decodeCssEscapes(seg.slice(0, colon)).trim().toLowerCase()
   if (!name.startsWith('--') && name !== 'initial-value') return false
-  return cssValueFetchesForeign(seg.slice(colon + 1))
+  const value = seg.slice(colon + 1)
+  return value.indexOf(REF_MARK) >= 0 || cssValueFetchesForeign(value)
 }
 
 /**
@@ -96,14 +98,18 @@ export function stripRemoteCustomPropsCss(css: string): string {
   return changed ? out : css
 }
 
-const ENTITY: Record<string, string> = { quot: '"', apos: "'", amp: '&', lt: '<', gt: '>' }
-function decodeEntities(v: string): string {
-  return v.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (m, hex?: string, dec?: string, name?: string) => {
-    if (name) return ENTITY[name.toLowerCase()] ?? m
-    const cp = hex ? parseInt(hex, 16) : parseInt(dec as string, 10)
-    return cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m
-  })
+// A character reference left in a decoded attribute value (`&name;` that is not in the HTML table, `&#` that is not a number): the browser keeps it as text, but a
+// reader that disagrees with the browser about what it is could see something else, so a custom property that holds one is dropped (fail closed). `&ampx=1`
+// (no semicolon, not a reference in an attribute) is plain text and stays. The references are swapped for a marker while the CSS is read, so the `;` of one never
+// ends a declaration, and swapped back afterwards.
+const RESIDUAL_REF = /&(?:#|[A-Za-z][A-Za-z0-9]*;)/g
+const REF_MARK = '\u0001'
+
+/** An attribute value as the HTML spec decodes it: every named reference (the legacy ones without a semicolon too, as attribute context allows) and every numeric one. */
+export function decodeEntities(v: string): string {
+  return v.indexOf('&') < 0 ? v : decodeHTMLAttribute(v)
 }
+
 const encodeAttr = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
 const isWs = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
@@ -209,7 +215,13 @@ export function stripRemoteCustomProps(html: string, ops?: { n: number }): strin
         const raw = html.slice(vStart, vEnd)
         if (/[-\\&]/.test(raw)) {
           const decoded = decodeEntities(raw)
-          const clean = stripRemoteCustomPropsCss(decoded)
+          const refs: string[] = []
+          const marked = decoded.replace(RESIDUAL_REF, (m) => {
+            refs.push(m)
+            return `${REF_MARK}${refs.length - 1}${REF_MARK}`
+          })
+          const stripped = stripRemoteCustomPropsCss(marked)
+          const clean = stripped === marked ? decoded : stripped.replace(/\u0001(\d+)\u0001/g, (_m, k: string) => refs[Number(k)] ?? '')
           if (clean !== decoded) replace(q === '"' || q === "'" ? vStart - 1 : vStart, j, `"${encodeAttr(clean)}"`) // the value, its quotes included, becomes a double-quoted one
         }
       }

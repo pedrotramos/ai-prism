@@ -23,3 +23,6 @@
   URL que não é `data:` é removida do slide, do CSS do design system e dos atributos `style`, em qualquer forma HTML (com aspas, sem aspas, em qualquer caixa; nomes e valores lidos com os
   escapes CSS decodificados); e os documentos de slide da versão 2 (visualização, edição e construção ao vivo) só aceitam imagens,
   fontes e mídia `data:`, sem conexões.
+- **Referências de caractere HTML não escondem uma URL externa.** Os atributos `style` são decodificados com a tabela
+  completa do HTML5 (nomes como `&lpar;` e `&colon;`, as formas antigas sem ponto e vírgula e as numéricas), e uma
+  propriedade personalizada que ainda guarda uma referência não decodificada é removida.

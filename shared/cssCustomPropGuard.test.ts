@@ -187,7 +187,7 @@ test('stripRemoteCustomProps: an unquoted value ends where HTML ends it', () => 
 
 test('stripRemoteCustomProps: tokenizing is linear on hostile attribute soup', () => {
   const N = 20000
-  for (const bad of ['<a style='.repeat(N), '<a style="'.repeat(N), '<a style=\''.repeat(N), '<a '.repeat(N), '<a/'.repeat(N), '<a style=--x:url('.repeat(N), `<p ${'x=1 '.repeat(N)}>`, '<'.repeat(N)]) {
+  for (const bad of ['<a style='.repeat(N), '<a style="'.repeat(N), '<a style=\''.repeat(N), '<a '.repeat(N), '<a/'.repeat(N), '<a style=--x:url('.repeat(N), `<p ${'x=1 '.repeat(N)}>`, '<'.repeat(N), '<a style="&lpar;&#x28;&bogus;&#'.repeat(N / 4), `<a style="${'&#x28;'.repeat(N)}">`, `<a style="--x:${'&lpar;'.repeat(N)}">`, `<a style="${'&'.repeat(N)}">`]) {
     const ops = { n: 0 }
     stripRemoteCustomProps(`<section>${bad}</section>`, ops)
     assert.ok(ops.n <= 8 * bad.length + 100, `${bad.slice(0, 12)}: ${ops.n} steps for ${bad.length} chars`)
@@ -301,7 +301,7 @@ test('fail closed: a style value that still holds a reference after decoding los
   }
   // an undecodable reference in a custom property is not a reason to keep the declaration, in a property that is not custom nothing changes
   assert.equal(stripRemoteCustomProps('<section style="color:red;font-family:&quot;A &amp; B&quot;"></section>'), '<section style="color:red;font-family:&quot;A &amp; B&quot;"></section>')
-  assert.equal(stripRemoteCustomProps('<section style="--a:1;--b:&bogus;"></section>'), '<section style="--a:1"></section>', 'a custom property that does not decode is dropped')
+  assert.equal(stripRemoteCustomProps('<section style="--a:1;--b:&bogus;"></section>'), '<section style="--a:1;"></section>', 'a custom property that does not decode is dropped')
   assert.equal(stripRemoteCustomProps('<section style="color:red;content:&bogus;"></section>'), '<section style="color:red;content:&bogus;"></section>', 'a plain property is the deck sanitizer\'s business')
 })
 
