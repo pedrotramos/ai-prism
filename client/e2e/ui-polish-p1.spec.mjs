@@ -37,6 +37,27 @@ test('item 3: one pin toggle (aria-pressed) in the pinned sidebar and in the aut
   await ctx.close()
 })
 
+// The peek's close timer used to outlive its cause: unpinning leaves focus on the pin button, which is then parked
+// (visibility:hidden) and blurs, and that blur armed a 160 ms close even though the pointer was already resting on the rail.
+// Whether the timer fired inside the test's window depended only on how soon the pointer arrived after the click, so the
+// pin test above failed now and then on a loaded runner. The delays below sit in the window where it was always lost.
+for (const delay of [0, 32, 64, 80]) {
+  test(`item 3: the peek stays open under a pointer resting on the rail (pointer arrives ${delay} ms after unpinning)`, async ({ browser, baseURL }) => {
+    const { ctx, page } = await open(browser)
+    await SCREENS.welcome(page, baseURL, ids)
+    await page.getByRole('button', { name: 'Pin sidebar' }).click()
+    await page.waitForTimeout(delay) // the arrival time IS the variable under test
+    const rail = await page.getByRole('button', { name: 'Expand sidebar' }).boundingBox()
+    await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2)
+    const peekPin = page.getByRole('button', { name: 'Pin sidebar' })
+    await expect(peekPin).toBeVisible()
+    await peekPin.focus()
+    await page.waitForTimeout(300) // longer than the close delay: a timer armed by the blur would have fired by now
+    await expect(peekPin).toBeVisible()
+    await ctx.close()
+  })
+}
+
 test('item 7: the Admin group is a header with a shield and no second "Admin" chip', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await SCREENS.welcome(page, baseURL, ids)
