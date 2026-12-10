@@ -4,7 +4,7 @@
 //
 // Identity of a member: shared/memberPrincipal.ts (trim + lower-case, every kind), the rule the server stores by. A group typed as "Data Team" is shown as
 // typed until the save answers, then as the server stored it ("data team"): the row adopts the server's spelling, the role on screen is kept.
-import { canonicalPrincipal, memberIdentity } from '../../../../shared/memberPrincipal.ts'
+import { canonicalPrincipal, MAX_PRINCIPAL_LENGTH, memberIdentity } from '../../../../shared/memberPrincipal.ts'
 
 export const MAX_MEMBERS = 200
 export type MemberKind = 'user' | 'group'
@@ -22,9 +22,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 export function parsePrincipal(kind: MemberKind, raw: string): { ok: true; principal: string } | { ok: false; error: PrincipalError } {
   const v = raw.trim()
   if (!v) return { ok: false, error: 'empty' }
-  if (v.length > 256) return { ok: false, error: 'too_long' }
+  const e = canonicalPrincipal(v)
+  if (e.length > MAX_PRINCIPAL_LENGTH) return { ok: false, error: 'too_long' } // the server's rule: the length of the stored (lower-cased) form
   if (kind === 'user') {
-    const e = canonicalPrincipal(v)
     return EMAIL.test(e) ? { ok: true, principal: e } : { ok: false, error: 'invalid_email' }
   }
   return { ok: true, principal: v }

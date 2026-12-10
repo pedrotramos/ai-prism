@@ -31,3 +31,10 @@ test('it agrees with what the server stores, for every valid principal of every 
     assert.equal(canonicalPrincipal(raw), server, `${kind} ${JSON.stringify(raw)}`)
   }
 })
+
+test('the server and the dialog share one length limit, measured on the canonical form (İ expands when lower-cased)', async () => {
+  const { MAX_PRINCIPAL_LENGTH } = await import('./memberPrincipal.ts')
+  assert.equal(MAX_PRINCIPAL_LENGTH, 256)
+  assert.equal(normalizePrincipal('group', 'İ'.repeat(129)), null)
+  assert.notEqual(normalizePrincipal('group', 'İ'.repeat(128)), null)
+})
