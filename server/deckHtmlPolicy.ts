@@ -29,6 +29,8 @@ export interface DsTemplate {
   bodyFont?: string | null
   brandRules?: string | null
   dsCards?: DsCard[] | null
+  /** the DS's own slide CSS (server/dsStylesheet.ts): loaded under every slide of a v2 deck */
+  dsCss?: string | null
 }
 interface DsCard {
   html?: string
@@ -71,6 +73,14 @@ export function buildDsStyleContract(template: DsTemplate | null | undefined): s
   if (t.brandRules) {
     lines.push(
       'REGRAS DE MARCA (voz, casing, tom — siga na redação):\n---\n' + t.brandRules.slice(0, 4000) + '\n---'
+    )
+  }
+
+  // the DS's own slide CSS is part of the slide document (v2): say so, or the model re-declares what is already there from a truncated specimen
+  if (t.dsCss) {
+    lines.push(
+      'O CSS do design system está CARREGADO no slide: use as classes dele (.card, .eyebrow, .title, listas, etc.) exatamente como o design system as define. ' +
+        'NÃO as redeclare e não copie o <style> dos exemplos; sobrescreva só por estilos locais do slide, e apenas quando o brief exigir.'
     )
   }
 
@@ -184,8 +194,8 @@ export const SLIDE_MATERIALIZE_POLICY =
   'slide; devolva SOMENTE esse slide como UMA tag <section class="slide">…</section> ' +
   'auto-contida e válida — sem markdown, sem cercas de código, sem comentários, sem outro texto.\n' +
   'REGRAS:\n' +
-  '- O <section> FLUI (flexbox/grid, quebra natural de texto). NUNCA use position:absolute nem ' +
-  'coordenadas fixas para dispor conteúdo, e NUNCA force largura/altura que corte texto. O slide ' +
+  '- O <section> FLUI (flexbox/grid, quebra natural de texto): o conteúdo nunca é disposto por coordenadas fixas. ' +
+  'position:absolute SÓ onde o próprio exemplo do design system o usa (moldura, rodapé, motivo decorativo), nunca para dispor conteúdo, e NUNCA force largura/altura que corte texto. O slide ' +
   'tem 1280×720 (16:9); componha para caber com folga, deixando o conteúdo respirar. Estilos inline ' +
   'ou uma tag <style> DENTRO do <section> são permitidos; use os tokens var(--…) do design system ' +
   '(cores/fontes), nunca hex de cor cru.\n' +

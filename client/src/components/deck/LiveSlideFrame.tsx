@@ -56,7 +56,7 @@ export default function LiveSlideFrame({ html, template, title = 'slide', classN
   // the document is built once per template: a new partial never rebuilds it (the template arriving mid-build does)
   const { srcDoc, docNonce } = useMemo(() => {
     const n = nonce()
-    const doc = buildSlideDocument('<section class="slide"></section>', template, { version: 1, mode: 'live', bodyEnd: runtime(n) })
+    const doc = buildSlideDocument('<section class="slide"></section>', template, { version: 2, mode: 'live', bodyEnd: runtime(n) })
     return { srcDoc: doc.replace('<head><meta charset="utf-8">', `<head><meta charset="utf-8">\n${CSP(n)}`), docNonce: n }
   }, [template])
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
-import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
+import type { FrameTemplate, SlideDocVersion } from '../../../../shared/slideDocument.ts'
 import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 import { buildDeckTokenStyle } from '../../../../shared/deckTokenStyle.ts'
 
@@ -32,17 +32,19 @@ interface HtmlSlideFrameProps {
   className?: string
   background?: string
   decorative?: boolean
+  /** the slide document the deck was made in (meta.docVersion): 2 loads the DS stylesheet layer, 1 (absent) is the tokens-only look old decks keep */
+  docVersion?: SlideDocVersion
 }
 
 // `decorative` (thumbnails): the frame is a picture of a slide the
 // surrounding button already names, so it is skipped by Tab and screen readers.
-export default function HtmlSlideFrame({ html, template, title = 'slide', className = '', background = '#0e1a1f', decorative = false }: HtmlSlideFrameProps) {
+export default function HtmlSlideFrame({ html, template, title = 'slide', className = '', background = '#0e1a1f', decorative = false, docVersion = 1 }: HtmlSlideFrameProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(0.5)
   // chart placeholders (data-prism-chart) are drawn with the template's theme; ECharts loads only when a slide has one
   const charted = useResolvedDeckCharts(html, template)
   // the builder owns the DS tokens and resolves the asset placeholders (data-ds-asset-id / data-ds-logo) to the brand's real art; the stored HTML stays symbolic
-  const srcDoc = useMemo(() => buildSlideDocument(charted, template, { version: 1, mode: 'view' }), [charted, template])
+  const srcDoc = useMemo(() => buildSlideDocument(charted, template, { version: docVersion, mode: 'view' }), [charted, template, docVersion])
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

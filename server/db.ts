@@ -1,6 +1,7 @@
 import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
 import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
+import { attachDsStylesheet } from './dsStylesheet.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
@@ -1056,6 +1057,11 @@ type Template = {
   fontAssets: { family?: string; [k: string]: unknown }[]
   dsCards: { html?: string; title?: string; group?: string }[]
   dsCardsMeta?: unknown[]
+  /** render-cut rows only: the <style> blocks of the Slides/Templates specimens (the input of deriveDsStylesheet), never the whole cards */
+  dsStyleCards?: { group?: string; html?: string }[]
+  /** the DS's own slide CSS, derived from the specimens (server/dsStylesheet.ts); null when the design system has none */
+  dsCss?: string | null
+  dsCssHash?: string | null
   hasDsCards?: boolean
   hasReadme?: boolean
   previewCardHtml?: string
@@ -1117,6 +1123,7 @@ function rowToTemplate(x: Row): Template {
     // generation composition brief — present on list/render-cut rows that
     // don't ship the full ds_cards HTML
     ...(x.ds_cards_meta !== undefined ? { dsCardsMeta: x.ds_cards_meta || [] } : {}),
+    ...(x.ds_style_cards !== undefined ? { dsStyleCards: x.ds_style_cards || [] } : {}),
     // list rows carry has-flags instead of the payloads (TEMPLATE_LIST_SELECT)
     ...(x.has_ds_cards !== undefined ? { hasDsCards: !!x.has_ds_cards, hasReadme: !!x.has_readme } : {}),
     // first Templates deck's first slide (extracted + lean) for the grid thumbnail (list rows only)
@@ -1145,6 +1152,14 @@ const RENDER_ASSET_KINDS_SQL = `
   (SELECT COALESCE(jsonb_agg(e.a ORDER BY e.ord), '[]'::jsonb)
      FROM jsonb_array_elements(t.icon_assets) WITH ORDINALITY AS e(a, ord)
     WHERE (e.a->>'kind') IS NULL OR (e.a->>'kind') IN ('icon', 'image', 'illustration'))`
+// Every list row (render cut or not) also carries, per Slides/Templates specimen, ONLY its <style> blocks (tag included, so data-ds-href survives): deriveDsStylesheet turns them
+// into the DS stylesheet the slide document loads (v2). The heavy specimen HTML never leaves the database.
+const DS_STYLE_CARDS_SQL = `
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object('group', c->>'group', 'html', sty.h) ORDER BY e.ord), '[]'::jsonb)
+     FROM jsonb_array_elements(t.ds_cards) WITH ORDINALITY AS e(c, ord)
+    CROSS JOIN LATERAL (SELECT COALESCE(string_agg(m[1], ''), '') AS h
+                          FROM regexp_matches(e.c->>'html', '(<style[^>]*?>.*?</style>)', 'gi') AS m) sty
+    WHERE lower(e.c->>'group') IN ('slides', 'templates') AND sty.h <> '')`
 const templateListSelect = (renderAssets: boolean): string => `
   SELECT t.id, t.user_email, t.scope, t.name, t.primary_color, t.secondary_color,
          t.accent_color, t.background_color, t.heading_font, t.body_font,
@@ -1175,6 +1190,7 @@ const templateListSelect = (renderAssets: boolean): string => `
            ORDER BY ord
            LIMIT 1) AS preview_card_html,
          (COALESCE(length(t.readme), 0) > 0) AS has_readme,
+         ${DS_STYLE_CARDS_SQL} AS ds_style_cards,
          (s.template_id IS NOT NULL) AS selected_by_user
   FROM deck_templates t
   LEFT JOIN user_template_selection s ON s.user_email = $1 AND s.template_id = t.id`
@@ -1288,11 +1304,19 @@ export function invalidateSelectedTemplate(userEmail?: Ident): void {
   else selectedTemplateCache.clear()
 }
 
+function withDsStylesheet(t: Template): Template {
+  const { dsStyleCards, ...rest } = t
+  const out = attachDsStylesheet({ ...rest, dsCards: dsStyleCards || rest.dsCards })
+  return { ...rest, dsCss: out.dsCss, dsCssHash: out.dsCssHash }
+}
+
 export async function getSelectedDeckTemplate(userEmail: Ident, userToken: Ident) {
   const hit = selectedTemplateCache.get(userEmail)
   if (hit && Date.now() - hit.ts < SELECTED_TEMPLATE_TTL_MS) return hit.template
   const templates = await listDeckTemplates(userEmail, userToken, { renderAssets: true })
-  const template = templates.find((t) => t.isSelected) || templates[0] || null
+  const picked = templates.find((t) => t.isSelected) || templates[0] || null
+  // the DS's own slide CSS rides on the render bundle (memoized per design system); the style blocks it came from do not
+  const template = picked ? withDsStylesheet(picked) : null
   selectedTemplateCache.set(userEmail, { ts: Date.now(), template })
   return template
 }

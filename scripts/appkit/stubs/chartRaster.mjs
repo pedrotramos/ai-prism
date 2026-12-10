@@ -4,3 +4,7 @@
 export async function rasterizeChart() {
   return null
 }
+// the .pptx export draws the PNG fallback of an SVG picture with rasterizeSvg (server/decks.ts); without the rasterizer it keeps a valid blank PNG there
+export async function rasterizeSvg() {
+  throw new Error('rasterizer unavailable')
+}
