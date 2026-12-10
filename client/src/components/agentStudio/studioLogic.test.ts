@@ -281,6 +281,17 @@ test('reapplyWithConflicts merges per field: the other side keeps its edits to o
   assert.deepEqual(rm.conflicts.sort((x, y) => x.nodeId.localeCompare(y.nodeId)), [{ nodeId: 'a', field: '*' }, { nodeId: 'b', field: '*' }])
 })
 
+test('reapplyWithConflicts lists a conflicting position and keeps mine', () => {
+  const node = (x: number) => ({ id: 'a', type: 'llm' as const, config: { prompt: 'p' }, position: { x, y: 0 } })
+  const base: Graph = { nodes: [node(0)], edges: [] }
+  const mine: Graph = { nodes: [node(10)], edges: [] }
+  const theirs: Graph = { nodes: [node(20)], edges: [] }
+
+  const merged = reapplyWithConflicts(base, mine, theirs)
+  assert.deepEqual(merged.graph.nodes[0]?.position, { x: 10, y: 0 })
+  assert.deepEqual(merged.conflicts, [{ nodeId: 'a', field: 'position' }])
+})
+
 test('the Studio tour starts by itself only while the browser remembers nothing; done and skipped are both remembered; garbage counts as nothing', () => {
   assert.equal(shouldAutoStartStudioTour(parseTourMemory(null)), true)
   assert.equal(shouldAutoStartStudioTour(parseTourMemory('done')), false)

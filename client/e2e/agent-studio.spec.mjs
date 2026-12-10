@@ -13,7 +13,7 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { mkdirSync } from 'node:fs'
-import { AXE_TAGS, newVariantContext } from './lib.mjs'
+import { AXE_TAGS, loadFixtures, newVariantContext } from './lib.mjs'
 import { NODE_CATALOG, validateGraph } from '../../shared/agentGraph.ts'
 
 const SHOTS = process.env.AGENT_STUDIO_SHOTS
@@ -585,6 +585,40 @@ test('a clean Studio leaves without asking', async ({ browser }) => {
   await page.getByRole('button', { name: 'Projects', exact: true }).click()
   await expect(page).toHaveURL(/#\/projects/)
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('QA RED: deleting the active chat asks before leaving a dirty Studio', async ({ browser }) => {
+  const ctx = await newVariantContext(browser, LIGHT)
+  await ctx.addInitScript((k, v) => localStorage.setItem(k, v), [TOURKEY, 'skipped'])
+  const page = await ctx.newPage()
+  const st = await backend(page, { graph: GOOD, versions: [V1] })
+  const fx = loadFixtures()
+  const id = String(fx.ids.s1)
+  const session = JSON.parse(fx.routes['GET /api/sessions'].body).sessions.find((s) => String(s.id) === id)
+  const deleted = []
+  await page.route(`**/api/sessions/${id}`, (r) => {
+    if (r.request().method() === 'DELETE') {
+      deleted.push(id)
+      return json(r, 200, { ok: true })
+    }
+    return r.fallback()
+  })
+  await page.goto(`/#/chat/${id}`)
+  await expect(page.locator('textarea').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
+  await page.getByRole('button', { name: /Weekly report/ }).first().click()
+  await page.getByRole('button', { name: 'Edit in Studio' }).click()
+  await page.getByRole('button', { name: 'Skip tour' }).click({ timeout: 3000 }).catch(() => {})
+  await page.getByLabel('Agent name').fill('Unsaved report')
+  const dialog = page.getByRole('alertdialog', { name: 'Leave without saving?' })
+  await page.getByText(session.title, { exact: true }).hover()
+  await page.getByRole('button', { name: `Delete “${session.title}”` }).click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(page).toHaveURL(/#\/agents\/studio\/12$/)
+  await expect(page.getByLabel('Agent name')).toHaveValue('Unsaved report')
+  expect(deleted).toEqual([])
   await ctx.close()
 })
 
