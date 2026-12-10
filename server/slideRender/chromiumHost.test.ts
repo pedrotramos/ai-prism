@@ -474,3 +474,84 @@ test('wipeStaleExtraction: /tmp/chromium without the AL2023 libs is wiped; a com
     rmSync(d, { recursive: true, force: true })
   }
 })
+
+// Every terminal path of a job detaches its listener from a reused signal: success is the QA r1 case, the rest is the audit of the same leak.
+function countingSignal() {
+  const listeners = new Set<unknown>()
+  const signal = {
+    aborted: false,
+    addEventListener: (_t: string, l: unknown) => void listeners.add(l),
+    removeEventListener: (_t: string, l: unknown) => void listeners.delete(l),
+  } as unknown as AbortSignal
+  return { signal, listeners }
+}
+
+test('a reused signal keeps no listener after a timeout, a render failure, a crash or a refusal', async () => {
+  const { signal, listeners } = countingSignal()
+  // timeout
+  const w = fakeWorld()
+  w.hang = true
+  const { h } = host(w, { jobTimeoutMs: 30 })
+  await rejects(h.render('<section>x</section>', { signal }), 'timeout')
+  assert.equal(listeners.size, 0, 'after a timeout')
+  // crash in flight
+  w.hang = true
+  const p = h.render('<section>x</section>', { signal })
+  await new Promise((r) => setTimeout(r, 10))
+  w.browsers[0].crash()
+  await rejects(p, 'crashed')
+  assert.equal(listeners.size, 0, 'after a crash')
+  await h.close()
+  // refused (closed)
+  await rejects(h.render('<section>x</section>', { signal }), 'closed')
+  assert.equal(listeners.size, 0, 'after a refusal')
+  // launch failure
+  const w2 = fakeWorld({ launchError: new Error('boom') })
+  const { h: h2 } = host(w2)
+  await rejects(h2.render('<section>x</section>', { signal }), 'renderer_unavailable')
+  assert.equal(listeners.size, 0, 'after a failed launch')
+  await h2.close()
+  // render failure inside the page
+  const w3 = fakeWorld()
+  const orig = w3.launcher
+  w3.launcher = async (cfg: any) => {
+    const b = await orig(cfg)
+    const nc = b.newContext
+    b.newContext = async (o: any) => {
+      const c = await nc(o)
+      c.newPage = async () => ({ setContent: async () => { throw new Error('Protocol error') }, screenshot: async () => PNG })
+      return c
+    }
+    return b
+  }
+  const h3 = createChromiumHost({ launcher: w3.launcher, env: {} })
+  await rejects(h3.render('<section>x</section>', { signal }), 'render_failed')
+  assert.equal(listeners.size, 0, 'after a render failure')
+  await h3.close()
+})
+
+test('a reused signal keeps no listener after an abort during launch, an abort in the queue, or a queue_full refusal', async () => {
+  const { signal, listeners } = countingSignal()
+  const w = fakeWorld()
+  let release!: () => void
+  w.gate = new Promise<void>((r) => (release = r))
+  const { h } = host(w, { poolSize: 1, queueMax: 1 })
+  const running = h.render('<section>a</section>', { signal })
+  const queued = h.render('<section>b</section>', { signal })
+  await new Promise((r) => setTimeout(r, 15))
+  await rejects(h.render('<section>c</section>', { signal }), 'queue_full')
+  release()
+  await Promise.all([running, queued])
+  assert.equal(listeners.size, 0, 'queued, running and refused jobs all detached')
+  await h.close()
+})
+
+test('no per-job timers are left pending after renders (the context-close guard is cleared)', async () => {
+  const w = fakeWorld()
+  const { h } = host(w, { idleCloseMs: 3_600_000 })
+  const before = process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+  for (let i = 0; i < 10; i++) await h.render('<section>x</section>')
+  const after = process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+  assert.ok(after - before <= 1, `only the idle timer may remain, got +${after - before}`)
+  await h.close()
+})

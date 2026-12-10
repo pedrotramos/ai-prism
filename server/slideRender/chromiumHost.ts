@@ -172,6 +172,20 @@ interface Waiter {
 const CONTEXT_CLOSE_GUARD_MS = 2_000
 const firstLine = (e: unknown) => String((e as { message?: unknown })?.message ?? e).split('\n')[0]!.slice(0, 200)
 
+/** A promise that rejects `aborted` when the signal fires, and a `dispose` that detaches the listener (call it on EVERY exit so a reused signal keeps nothing). */
+function abortRace(signal?: AbortSignal): { promise: Promise<never>; dispose: () => void } {
+  if (!signal) return { promise: never<never>(), dispose: () => {} }
+  let onAbort: (() => void) | null = null
+  const promise = new Promise<never>((_, rej) => {
+    if (signal.aborted) return rej(new RenderError('aborted'))
+    onAbort = () => rej(new RenderError('aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  promise.catch(() => {})
+  return { promise, dispose: () => { if (onAbort) signal.removeEventListener('abort', onAbort); onAbort = null } }
+}
+const never = <T>() => new Promise<T>(() => {})
+
 export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost {
   const env = o.env ?? process.env
   const launcher = o.launcher ?? defaultLauncher
@@ -289,12 +303,13 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
       })
       launching.catch(() => {})
     }
-    const p = launching
-    if (!signal) return p
-    return Promise.race([p, new Promise<never>((_, rej) => {
-      if (signal.aborted) rej(new RenderError('aborted'))
-      else signal.addEventListener('abort', () => rej(new RenderError('aborted')), { once: true })
-    })])
+    const pending = launching as Promise<BrowserRec>
+    const a = abortRace(signal)
+    try {
+      return await Promise.race([pending, a.promise])
+    } finally {
+      a.dispose()
+    }
   }
 
   function acquire(signal?: AbortSignal): Promise<void> {
@@ -368,15 +383,9 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
     const timeout = new Promise<never>((_, rej) => {
       timer = setTimeout(() => rej(new RenderError('timeout', `render exceeded ${jobTimeoutMs} ms`)), jobTimeoutMs)
     })
-    const aborted = new Promise<never>((_, rej) => {
-      const s = opts.signal
-      if (!s) return
-      if (s.aborted) rej(new RenderError('aborted'))
-      else s.addEventListener('abort', () => rej(new RenderError('aborted')), { once: true })
-    })
-    aborted.catch(() => {})
+    const abort = abortRace(opts.signal)
     try {
-      const { lint, png } = await Promise.race([work, timeout, aborted, r.gone])
+      const { lint, png } = await Promise.race([work, timeout, abort.promise, r.gone])
       const result: RenderResult = { lint, metrics: { queuedMs: 0, renderMs: Math.round((performance.now() - t0) * 10) / 10, requestsBlocked: blocked } }
       if (png) result.png = png
       return result
@@ -388,11 +397,17 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
       throw new RenderError('render_failed', `render failed: ${firstLine(e)}`)
     } finally {
       clearTimeout(timer)
+      abort.dispose()
       const c = ctx as ContextLike | null
       if (c) {
         const stuck = Symbol('stuck')
-        const guard = new Promise<typeof stuck>((res) => setTimeout(() => res(stuck), CONTEXT_CLOSE_GUARD_MS).unref?.())
+        let guardTimer: ReturnType<typeof setTimeout> | undefined
+        const guard = new Promise<typeof stuck>((res) => {
+          guardTimer = setTimeout(() => res(stuck), CONTEXT_CLOSE_GUARD_MS)
+          guardTimer.unref?.()
+        })
         const out = await Promise.race([c.close().then(() => null, () => null), guard])
+        clearTimeout(guardTimer)
         // a context that will not close is a wedged browser: recycle it (not a crash)
         if (out === stuck && rec === r) await shutBrowser()
       }
