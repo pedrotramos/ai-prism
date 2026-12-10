@@ -400,14 +400,19 @@ test('AC notification names the agent (0051): a clean, capped plain-text name; r
   assert.equal(await asApp(d, ADM, (c) => decideShare(c, { id: r1.id, decision: 'reject', expectedHash: v.graphHash, reviewerHash: HASH_ADM, reason: 'too broad' })), 'rejected')
   const n = (await asApp(d, ANA, (c) => listNotifications(c)))[0]!
   assert.equal(n.kind, 'agent.share.rejected')
-  assert.equal(n.payload.agentName, 'Sales <b>desk</b> agent', 'control characters become spaces; markup is kept as data (the bell renders text)')
+  assert.equal(n.payload.agentName, 'Sales <b>desk</b> agent', 'control characters become one space; markup is kept as data (the bell renders text)')
   assert.equal(n.payload.reason, 'too broad')
   assert.equal(n.payload.agentId, a.id)
+  // rolled back to 0050 (on a deployment of its own): the 0044 payload again, no name; and up again brings the name back
   d = await deployment(false)
   await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 50 }))
-  const r2 = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: v.version, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
-  assert.equal(await asApp(d, ADM, (c) => decideShare(c, { id: r2.id, decision: 'reject', expectedHash: v.graphHash, reviewerHash: HASH_ADM, reason: 'again' })), 'rejected')
-  const rows = await asApp(d, ANA, (c) => listNotifications(c))
-  assert.equal(rows.find((x) => x.payload.reason === 'again')!.payload.agentName, undefined, 'rolled back: the 0044 payload again (no name)')
+  const decideOne = async (dep: Dep, why: string) => {
+    const { a: ag, v: ver } = await published(dep)
+    const rq = await asApp(dep, ANA, (c) => requestShare(c, { agentId: ag.id, version: ver.version, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
+    assert.equal(await asApp(dep, ADM, (c) => decideShare(c, { id: rq.id, decision: 'reject', expectedHash: ver.graphHash, reviewerHash: HASH_ADM, reason: why })), 'rejected')
+    return (await asApp(dep, ANA, (c) => listNotifications(c))).find((x) => x.payload.reason === why)!
+  }
+  assert.equal((await decideOne(d, 'again')).payload.agentName, undefined, 'rolled back: the 0044 payload again (no name)')
   await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
+  assert.equal((await decideOne(d, 'once more')).payload.agentName, 'Shared')
 })

@@ -332,4 +332,7 @@ export default {
   'agentStudio.published.duplicate': 'Duplicate for me',
   'agentStudio.published.dup.agents_limit': 'You reached the agent limit. Delete one to duplicate.',
   'agentStudio.published.dup.generic': 'Could not duplicate. Try again.',
+  'agentStudio.share.unsaved': 'Changes made while saving are not saved yet.',
+  'agentStudio.share.issue.invalid_member': 'The workspace does not recognise this person or group.',
+  'agentStudio.share.issue.scim_unavailable': 'Could not be checked right now. Try again.',
 }

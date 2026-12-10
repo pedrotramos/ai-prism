@@ -328,7 +328,7 @@ test('members: replaced as a whole, each principal validated with the OWNER toke
 })
 
 test('members: a 400 names each refused row (index, kind, principal, code); the top-level code stays; a 503 names the rows it could not check; nothing is stored', async () => {
-  const verdicts: Record<string, string> = { 'ok@example.com': 'ok@example.com', 'nope@example.com': 'invalid', 'slow@example.com': 'unverified' }
+  const verdicts: Record<string, string> = { 'ok@example.com': 'ok@example.com', 'nope@example.com': 'invalid', 'slow@example.com': 'unverified', [OWNER]: OWNER } // the owner resolves like anyone: the route refuses her
   const h = await start({ validatePrincipal: async (_k, p) => verdicts[String(p)] ?? 'invalid' })
   try {
     const id = await seeded(h)

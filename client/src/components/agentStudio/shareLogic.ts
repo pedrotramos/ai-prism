@@ -26,14 +26,15 @@ export function parsePrincipal(kind: MemberKind, raw: string): { ok: true; princ
   return { ok: true, principal: v }
 }
 
-const keyOf = (r: { kind: string; principal: string }) => `${r.kind}:${r.kind === 'user' ? r.principal.toLowerCase() : r.principal}`
+/** The identity of a row: its kind and principal (a person's address is case-insensitive). */
+export const rowKey = (r: { kind: string; principal: string }) => `${r.kind}:${r.kind === 'user' ? r.principal.toLowerCase() : r.principal}`
 
 export function addMember(rows: MemberRow[], draft: { kind: MemberKind; raw: string; role?: MemberRole }, ownerEmail: string): { ok: true; rows: MemberRow[] } | { ok: false; error: AddError } {
   const p = parsePrincipal(draft.kind, draft.raw)
   if (!p.ok) return p
   if (draft.kind === 'user' && p.principal === ownerEmail.trim().toLowerCase()) return { ok: false, error: 'owner' }
   const row: MemberRow = { kind: draft.kind, principal: p.principal, role: draft.role ?? 'user' }
-  if (rows.some((r) => keyOf(r) === keyOf(row))) return { ok: false, error: 'duplicate' }
+  if (rows.some((r) => rowKey(r) === rowKey(row))) return { ok: false, error: 'duplicate' }
   if (rows.length >= MAX_MEMBERS) return { ok: false, error: 'too_many' }
   return { ok: true, rows: [...rows, row] }
 }
@@ -51,9 +52,38 @@ export function rowIssues(rows: MemberRow[], ownerEmail: string): Map<number, 'i
     const p = parsePrincipal(r.kind, r.principal)
     if (!p.ok) out.set(i, p.error)
     else if (r.kind === 'user' && p.principal === owner) out.set(i, 'owner')
-    else if (seen.has(keyOf(r))) out.set(i, 'duplicate')
-    seen.add(keyOf(r))
+    else if (seen.has(rowKey(r))) out.set(i, 'duplicate')
+    seen.add(rowKey(r))
   })
+  return out
+}
+
+/**
+ * The rows on screen once a save has answered. The list the server stored is the snapshot of what was SENT; anything the person changed while the
+ * request was in flight (a row added, removed or given another role) is newer and stays. The only thing taken from the server is how it spells a
+ * principal it normalised, for a row that is still there. When it dropped or merged rows (the lengths differ) nothing is guessed.
+ */
+export function reconcileSaved(submitted: MemberRow[], current: MemberRow[], stored: MemberRow[]): MemberRow[] {
+  const spelled = new Map<string, string>()
+  if (stored.length === submitted.length) submitted.forEach((s, i) => stored[i]!.kind === s.kind && spelled.set(`${s.kind}:${s.principal}`, stored[i]!.principal))
+  return current.map((r) => {
+    const p = spelled.get(`${r.kind}:${r.principal}`)
+    return p === undefined ? r : { ...r, principal: p }
+  })
+}
+
+export type RowIssueCode = 'invalid_member' | 'owner' | 'scim_unavailable'
+const ROW_CODES = new Set<string>(['owner', 'scim_unavailable'])
+/** The per-row refusals of PUT /members (`errors: [{ index, kind, principal, code }]`) keyed by row identity, so they still find their row after the list changed. */
+export function parseRowErrors(errors: unknown): Map<string, RowIssueCode> {
+  const out = new Map<string, RowIssueCode>()
+  if (!Array.isArray(errors)) return out
+  for (const e of errors) {
+    if (typeof e !== 'object' || e === null) continue
+    const o = e as { kind?: unknown; principal?: unknown; code?: unknown }
+    if ((o.kind !== 'user' && o.kind !== 'group') || typeof o.principal !== 'string') continue
+    out.set(rowKey({ kind: o.kind, principal: o.principal }), typeof o.code === 'string' && ROW_CODES.has(o.code) ? (o.code as RowIssueCode) : 'invalid_member')
+  }
   return out
 }
 

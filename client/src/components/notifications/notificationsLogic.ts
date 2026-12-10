@@ -27,11 +27,13 @@ export function describeNotification(n: UserNotification): NotificationView {
   const titleKey = SHARE_KINDS[n.kind]
   if (!titleKey) return { titleKey: 'notifications.generic', vars: {}, reason: null, href: null }
   const agent = posInt(p.agentId)
+  // the name the server wrote when it decided (plain text, capped here as well); rows from before it have none and say the id
+  const name = typeof p.agentName === 'string' ? p.agentName.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : ''
   const version = posInt(p.version)
   const scope = p.scope === 'account' ? 'account' : 'workspace'
   return {
-    titleKey,
-    vars: { id: agent ? String(agent) : '?', version: version ? String(version) : '?', scope: `notifications.scope.${scope}` },
+    titleKey: name ? `${titleKey}Named` : titleKey,
+    vars: { ...(name ? { name } : {}), id: agent ? String(agent) : '?', version: version ? String(version) : '?', scope: `notifications.scope.${scope}` },
     reason: typeof p.reason === 'string' && p.reason ? p.reason : null,
     href: agent ? `#/agents/studio/${agent}` : null,
   }

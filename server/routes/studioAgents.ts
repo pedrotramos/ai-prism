@@ -345,6 +345,13 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
   }))
 
   // ---- members ---------------------------------------------------------------------------------------------------------------------
+  // A refusal names each row it is about: `errors: [{ index, kind, principal, code }]` (index in the submitted list, the principal as sent, capped), next
+  // to the unchanged top-level `code`, so the dialog can mark the row. A good list answers `{ members }` and nothing else.
+  type RowError = { index: number; kind?: unknown; principal?: string; code: string }
+  const rowError = (index: number, m: unknown, c: string): RowError => {
+    const o = isObj(m) ? m : {}
+    return { index, ...(typeof o.kind === 'string' ? { kind: o.kind.slice(0, 16) } : {}), ...(typeof o.principal === 'string' ? { principal: o.principal.slice(0, 256) } : {}), code: c }
+  }
   app.put('/api/studio-agents/:id/members', auth, route('members', 'studio', async (req, res, { who }) => {
     const a = await need(req, res, who, 3)
     if (!a) return
@@ -352,22 +359,34 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     if (!Array.isArray(raw)) return code(res, 400, 'invalid_members')
     if (raw.length > MAX_MEMBERS) return code(res, 400, 'too_many_members')
     const shaped: { kind: 'user' | 'group'; principal: unknown; role: 'editor' | 'user' }[] = []
-    for (const m of raw) {
-      if (!isObj(m) || (m.kind !== 'user' && m.kind !== 'group') || typeof m.principal !== 'string') return code(res, 400, 'invalid_member')
-      if (m.role !== 'editor' && m.role !== 'user') return code(res, 400, 'invalid_role')
-      shaped.push({ kind: m.kind, principal: m.principal, role: m.role })
+    const shapeErrors: RowError[] = []
+    let roleRefused = false
+    for (const [i, m] of raw.entries()) {
+      if (!isObj(m) || (m.kind !== 'user' && m.kind !== 'group') || typeof m.principal !== 'string') shapeErrors.push(rowError(i, m, 'invalid_member'))
+      else if (m.role !== 'editor' && m.role !== 'user') {
+        roleRefused = true
+        shapeErrors.push(rowError(i, m, 'invalid_role'))
+      } else shaped.push({ kind: m.kind, principal: m.principal, role: m.role })
     }
+    // a malformed entry is the caller's bug, not a verdict: the first kind of refusal found answers, with every entry of that kind named
+    if (shapeErrors.length) return code(res, 400, shapeErrors.some((e) => e.code === 'invalid_member') ? 'invalid_member' : roleRefused ? 'invalid_role' : 'invalid_member', { errors: shapeErrors })
     // each principal is resolved in the workspace with the OWNER's token, six at a time (fail closed: an unverifiable principal is refused)
     const members = new Map<string, Member>()
+    const refused: RowError[] = []
+    const unverified: RowError[] = []
     for (let i = 0; i < shaped.length; i += 6) {
       const checked = await Promise.all(shaped.slice(i, i + 6).map((m) => validatePrincipal(m.kind, m.principal, who.token)))
       for (const [j, v] of checked.entries()) {
         const m = shaped[i + j]!
-        if (v === 'unverified') return code(res, 503, 'scim_unavailable')
-        if (v === 'invalid' || (m.kind === 'user' && v === a.agent.ownerEmail)) return code(res, 400, 'invalid_member')
-        members.set(`${m.kind}:${v}`, { kind: m.kind, principal: v, role: m.role })
+        if (v === 'unverified') unverified.push(rowError(i + j, m, 'scim_unavailable'))
+        else if (v === 'invalid') refused.push(rowError(i + j, m, 'invalid_member'))
+        else if (m.kind === 'user' && v === a.agent.ownerEmail) refused.push(rowError(i + j, m, 'owner'))
+        else members.set(`${m.kind}:${v}`, { kind: m.kind, principal: v, role: m.role })
       }
     }
+    // a row the owner can fix comes before one that only a retry can settle
+    if (refused.length) return code(res, 400, 'invalid_member', { errors: refused })
+    if (unverified.length) return code(res, 503, 'scim_unavailable', { errors: unverified })
     const out = await store.replaceMembers(who, a.id, [...members.values()])
     if (!out) return notFound(res)
     res.json({ members: out })

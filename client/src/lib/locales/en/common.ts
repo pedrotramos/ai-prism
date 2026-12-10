@@ -218,4 +218,7 @@ export default {
   'notifications.agentShare.approved': 'Your agent #{id} (version {version}) was approved for {scope}.',
   'notifications.agentShare.rejected': 'Sharing your agent #{id} (version {version}) with {scope} was rejected.',
   'notifications.agentShare.revoked': 'Sharing your agent #{id} (version {version}) with {scope} was revoked.',
+  'notifications.agentShare.approvedNamed': 'Your agent “{name}” (version {version}) was approved for {scope}.',
+  'notifications.agentShare.rejectedNamed': 'Sharing your agent “{name}” (version {version}) with {scope} was rejected.',
+  'notifications.agentShare.revokedNamed': 'Sharing your agent “{name}” (version {version}) with {scope} was revoked.',
 }

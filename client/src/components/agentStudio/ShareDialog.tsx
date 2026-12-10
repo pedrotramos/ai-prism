@@ -6,13 +6,15 @@ import { useModalDialog } from '../../lib/useModalDialog.ts'
 import { dangerBtn, ghostBtn, iconBtn, inputCls, primaryBtn, selectCls } from '../projects/ui.tsx'
 import { StudioApiError, studioApi } from './studioApi.ts'
 import type { VersionRow } from './studioApi.ts'
-import { addMember, broadErrorKey, canRequestBroad, historyActions, memberErrorKey, rowIssues, setRole, statusTone } from './shareLogic.ts'
+import { addMember, broadErrorKey, canRequestBroad, historyActions, memberErrorKey, parseRowErrors, reconcileSaved, rowIssues, rowKey, setRole, statusTone } from './shareLogic.ts'
+import type { RowIssueCode } from './shareLogic.ts'
 import type { BroadRequest, MemberKind, MemberRole, MemberRow } from './shareLogic.ts'
 
 // Share an agent from the Studio (agents-t8, design-agents §8). Two things, kept apart:
 //  - people and groups, as editor or user: effective at once. Every principal is validated by the server (SCIM, with the owner's token); a refusal
-//    is shown here, never swallowed. The server answers one code for the list, so the client marks only what it can tell itself (format, duplicate,
-//    the owner) on the row and shows the server's verdict above the list.
+//    is shown here, never swallowed: the server names each refused row (index, kind, principal, code) and the dialog marks that row; the client marks
+//    on its own what it can already tell (format, duplicate, the owner). The list stays editable while a save is in flight: what the person changed
+//    meanwhile is kept on top of what the server stored (reconcileSaved), never overwritten by the answer.
 //  - the whole workspace or account: a REQUEST that an administrator approves or rejects with a reason. The history keeps each decision; a pending
 //    request is withdrawn and an approved one unshared. Names and reasons come from other people: they are rendered as text, never as markup.
 
@@ -52,6 +54,7 @@ export default function ShareDialog({ agentId, agentName, ownerEmail = '', initi
   const [addError, setAddError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
+  const [serverIssues, setServerIssues] = useState<Map<string, RowIssueCode>>(new Map()) // refused rows of the last save, by kind and principal
   const [savedAt, setSavedAt] = useState(false)
   const issues = rowIssues(rows, ownerEmail)
   const dirty = JSON.stringify(rows) !== JSON.stringify(saved)
@@ -69,18 +72,22 @@ export default function ShareDialog({ agentId, agentName, ownerEmail = '', initi
   }
   const saveMembers = async () => {
     if (saving || issues.size) return
+    const sent = rows // the list this request carries; edits made after this line are newer than its answer
     setSaving(true)
     setServerError(null)
+    setServerIssues(new Map())
     setSavedAt(false)
     try {
-      const out = await studioApi.members(agentId, rows)
+      const out = await studioApi.members(agentId, sent)
       if (!alive.current) return
-      setRows(out.members)
       setSaved(out.members)
+      setRows((now) => reconcileSaved(sent, now, out.members))
       onMembersSaved?.(out.members)
       setSavedAt(true)
     } catch (e) {
-      if (alive.current) setServerError(errCode(e))
+      if (!alive.current) return
+      setServerError(errCode(e))
+      setServerIssues(parseRowErrors(e instanceof StudioApiError ? e.errors : undefined))
     } finally {
       if (alive.current) setSaving(false)
     }
@@ -217,7 +224,7 @@ export default function ShareDialog({ agentId, agentName, ownerEmail = '', initi
           ) : (
             <ul className="divide-y divide-[var(--border-soft)] rounded-control border border-[var(--border)]" data-share-members>
               {rows.map((r, i) => {
-                const issue = issues.get(i)
+                const issue = issues.get(i) ?? serverIssues.get(rowKey(r))
                 return (
                   <li key={`${r.kind}:${r.principal}`} className="flex flex-wrap items-center gap-2 px-3 py-2" data-share-row>
                     <span className="text-[var(--muted)]" aria-hidden>
@@ -274,9 +281,14 @@ export default function ShareDialog({ agentId, agentName, ownerEmail = '', initi
             <button type="button" className={primaryBtn} onClick={() => void saveMembers()} disabled={saving || !dirty || issues.size > 0} data-share-save-members>
               {saving ? t('agentStudio.share.saving') : t('agentStudio.share.saveMembers')}
             </button>
-            {savedAt && !dirty && (
+            {savedAt && (
               <span role="status" className="text-label text-[var(--muted)]">
                 {t('agentStudio.share.saved')}
+              </span>
+            )}
+            {savedAt && dirty && (
+              <span className="text-label text-[var(--muted)]" data-share-unsaved>
+                {t('agentStudio.share.unsaved')}
               </span>
             )}
           </div>
