@@ -85,8 +85,9 @@ async function seeded(h: Harness) {
   const id = created.json.id as number
   const row = h.store.agents.get(id)!
   row.members.push({ kind: 'user', principal: USER, role: 'user' }, { kind: 'user', principal: EDITOR, role: 'editor' })
-  const put = await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: GOOD_GRAPH, baseVersion: 1 })
+  const put = await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: GOOD_GRAPH, baseVersion: 0 })
   assert.equal(put.status, 200, put.text)
+  assert.equal(put.json.version, 1, 'the first save is v1')
   const pub = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: put.json.version })
   assert.equal(pub.status, 200, pub.text)
   return id
@@ -206,7 +207,7 @@ test('ranks: a run-only user reads and writes nothing of the definition (404); a
   }
 })
 
-test('PATCH is compare-and-set on the revision (409 conflict); PUT graph on baseVersion (409 version_conflict) and refuses an invalid graph (422 invalid_graph)', async () => {
+test('PATCH is compare-and-set on the revision (409 conflict); every PUT graph is the next immutable version by compare-and-set on baseVersion (409 version_conflict), an invalid graph is refused (422)', async () => {
   const h = await start()
   try {
     const { json } = await h.call(OWNER, 'POST', '/api/studio-agents', { name: 'a' })
@@ -219,42 +220,68 @@ test('PATCH is compare-and-set on the revision (409 conflict); PUT graph on base
     assert.equal(stale.status, 409)
     assert.equal(stale.json.code, 'conflict')
     assert.equal((await h.call(OWNER, 'PATCH', `/api/studio-agents/${id}`, { name: 'again' })).json.code, 'invalid_revision')
-    const bad = await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: { nodes: [{ id: 'x', type: 'nope' }], edges: [] }, baseVersion: 2 })
+    const put = (graph: unknown, baseVersion: unknown) => h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph, baseVersion })
+    const bad = await put({ nodes: [{ id: 'x', type: 'nope' }], edges: [] }, 0)
     assert.equal(bad.status, 422)
     assert.equal(bad.json.code, 'invalid_graph')
     assert.ok(bad.json.errors.length > 0)
-    assert.equal(h.store.agents.get(id)!.agent.revision, 2, 'an invalid graph stores nothing')
-    const saved = await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: GOOD_GRAPH, baseVersion: 2 })
-    assert.equal(saved.status, 200)
-    assert.equal(saved.json.version, 3)
-    assert.match(saved.json.hash, /^[0-9a-f]{64}$/)
-    const again = await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: GOOD_GRAPH, baseVersion: 2 })
+    assert.equal(h.store.agents.get(id)!.versions.length, 0, 'an invalid graph stores nothing')
+    for (const b of [undefined, -1, 1.5, 'one']) assert.equal((await put(GOOD_GRAPH, b)).json.code, 'invalid_base_version', String(b))
+    const v1 = await put(GOOD_GRAPH, 0)
+    assert.equal(v1.status, 200)
+    assert.equal(v1.json.version, 1)
+    assert.match(v1.json.hash, /^[0-9a-f]{64}$/)
+    assert.equal(h.store.agents.get(id)!.agent.publishedVersion, null, 'a save does not publish')
+    const again = await put(GOOD_GRAPH, 0)
     assert.equal(again.status, 409)
     assert.equal(again.json.code, 'version_conflict')
-    // a draft in progress may be incomplete: an empty graph is a legal draft, but it cannot be published
-    assert.equal((await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: EMPTY_GRAPH, baseVersion: 3 })).status, 200)
-    const pub = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 4 })
+    // a draft in progress may be incomplete: an empty graph is a legal save (v2), but it cannot be published
+    const v2 = await put(EMPTY_GRAPH, 1)
+    assert.equal(v2.status, 200)
+    assert.equal(v2.json.version, 2)
+    assert.equal((await put(GOOD_GRAPH, 1)).json.code, 'version_conflict', 'the base is the latest saved version')
+    const pub = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 2 })
     assert.equal(pub.status, 422)
     assert.equal(pub.json.code, 'invalid_graph')
+    const detail = await h.call(OWNER, 'GET', `/api/studio-agents/${id}`)
+    assert.equal(detail.json.latestVersion, 2)
+    assert.deepEqual(detail.json.draftGraph, EMPTY_GRAPH)
   } finally {
     await h.close()
   }
 })
 
-test('publish freezes a version; a stale draft revision is 409 version_conflict; versions: owner and editor read all, the immutable graph is returned', async () => {
+test('save then save gives v1 then v2; an editor saves too; publish pins an EXISTING version (an older one, or a missing one is 404) and never makes one', async () => {
   const h = await start()
   try {
-    const id = await seeded(h)
-    const stale = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 1 })
-    assert.equal(stale.status, 409)
-    assert.equal(stale.json.code, 'version_conflict')
+    const id = await seeded(h) // v1 saved and published
+    const put = (who: string, graph: unknown, baseVersion: number) => h.call(who, 'PUT', `/api/studio-agents/${id}/graph`, { graph, baseVersion })
+    const g2 = { ...GOOD_GRAPH, nodes: GOOD_GRAPH.nodes.map((n: any) => (n.type === 'output_reply' ? { ...n, config: { template: 'two' } } : n)) }
+    const v2 = await put(EDITOR, g2, 1)
+    assert.deepEqual([v2.status, v2.json.version], [200, 2])
+    assert.equal(h.store.agents.get(id)!.agent.publishedVersion, 1, 'saving v2 leaves v1 published')
+    assert.equal((await put(OWNER, g2, 1)).json.code, 'version_conflict', 'the owner still holds v1: stale')
+    const same = await put(OWNER, g2, 2)
+    assert.equal(same.json.version, 2, 'saving what the latest version already is makes no new version')
+    assert.equal(h.store.agents.get(id)!.versions.length, 2)
     const list = await h.call(EDITOR, 'GET', `/api/studio-agents/${id}/versions`)
-    assert.equal(list.status, 200)
-    assert.equal(list.json.versions.length, 1)
-    const one = await h.call(EDITOR, 'GET', `/api/studio-agents/${id}/versions/1`)
-    assert.deepEqual(one.json.graph, GOOD_GRAPH)
+    assert.deepEqual(list.json.versions.map((v: { version: number }) => v.version), [1, 2])
+    assert.equal(list.json.publishedVersion, 1)
+    const pub = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 2 })
+    assert.deepEqual([pub.status, pub.json.publishedVersion], [200, 2])
+    const back = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 1 })
+    assert.deepEqual([back.status, back.json.publishedVersion], [200, 1], 'an older version can be pinned again')
+    assert.equal(h.store.agents.get(id)!.versions.length, 2, 'publish made no version')
+    assert.equal((await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 9 })).status, 404)
+    assert.equal((await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: 0 })).json.code, 'invalid_version')
+    const one = await h.call(EDITOR, 'GET', `/api/studio-agents/${id}/versions/2`)
+    assert.deepEqual(one.json.graph, g2)
     assert.equal((await h.call(EDITOR, 'GET', `/api/studio-agents/${id}/versions/9`)).status, 404)
     assert.equal((await h.call(EDITOR, 'GET', `/api/studio-agents/${id}/versions/zero`)).json.code, 'invalid_version')
+    // the owner and the editor run ANY saved version, the latest one included, without publishing it; a run-only user may not pick
+    const run = (who: string, body: unknown) => h.call(who, 'POST', `/api/studio-agents/${id}/run`, body)
+    assert.equal((await run(EDITOR, { input: 'x', version: 2 })).status, 200)
+    assert.equal((await run(USER, { input: 'x', version: 2 })).json.code, 'version_not_allowed')
   } finally {
     await h.close()
   }

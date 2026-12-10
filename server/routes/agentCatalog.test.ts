@@ -19,8 +19,8 @@ async function start(over: { policy?: Record<string, boolean>; settings?: Parame
   const mk = async (name: string, description: string, share?: string) => {
     const a = (await store.create(who, { name, description })) as { id: number }
     if (share) store.agents.get(a.id)!.members.push({ kind: 'user', principal: share, role: 'user' })
-    const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 1)) as { revision: number }
-    await store.publish(who, a.id, { revision: saved.revision, validate: () => [] })
+    const saved = (await store.putGraph(who, a.id, GOOD_GRAPH, 0)) as { version: number }
+    await store.publish(who, a.id, { version: saved.version, validate: () => [] })
     return a.id
   }
   const shared = await mk('Relatório semanal', 'resume a semana', USER)
