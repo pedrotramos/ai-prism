@@ -46,8 +46,12 @@ jobs:
       # (tests/lakebaseBranchScript.test.mjs fails if one appears at job level or on `uses:`)
       LB_PROJECT: ${{ vars.LAKEBASE_CI_PROJECT || 'ai-prism' }}
       LB_SUFFIX: ${{ github.run_id }}-${{ github.run_attempt }}
-      LB_EVIDENCE_DIR: ${{ runner.temp }}/lakebase-branch
     steps:
+      # the `runner` context does not exist in a job-level `env` (GitHub rejects the whole file, so every
+      # push of every branch showed this workflow as failed in 0 s): derive the path in a step instead
+      - name: Evidence directory
+        run: echo "LB_EVIDENCE_DIR=$RUNNER_TEMP/lakebase-branch" >> "$GITHUB_ENV"
+
       - name: Credentials present?
         id: creds
         env:
