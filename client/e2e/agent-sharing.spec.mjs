@@ -124,15 +124,17 @@ test('AC1: share with a person as editor and a group as user; the server refusal
   await ctx.close()
 })
 
-test('AC1 RED: server validation errors identify the invalid member row', async ({ browser }) => {
-  const { ctx, dlg, st } = await openStudio(browser, LIGHT)
+for (const variant of [LIGHT, { theme: 'dark', mobile: true }]) test(`AC1b: server validation errors identify the invalid member row (${variantName(variant)})`, async ({ browser }) => {
+  const { ctx, page, dlg, st } = await openStudio(browser, variant)
   await dlg.getByLabel('Type').selectOption('group')
   await dlg.getByLabel('Group name').fill('Data Team')
   await dlg.getByRole('button', { name: 'Add' }).click()
   st.putError = { status: 400, code: 'invalid_member', errors: [{ kind: 'group', principal: 'Data Team', code: 'invalid_member' }] }
   await dlg.getByRole('button', { name: 'Save access' }).click()
   const row = dlg.locator('[data-share-row]').filter({ hasText: 'Data Team' })
-  await expect(row.locator('[data-share-row-issue]')).toBeVisible()
+  await expect(row.locator('[data-share-row-issue]')).toContainText('does not recognise this person or group')
+  await axe(page, '[data-agent-share-dialog]')
+  await shot(page, `share-dialog-row-error-${variantName(variant)}`)
   await ctx.close()
 })
 
@@ -298,6 +300,7 @@ test('AC4: the bell shows the unread count, the decision with the reason as text
   let rows = [
     { id: 1, kind: 'agent.share.rejected', payload: { agentId: 12, requestId: 5, version: 2, scope: 'account', reason: '<b>not now</b>' }, createdAt: 2, readAt: null },
     { id: 2, kind: 'agent.share.approved', payload: { agentId: 12, requestId: 4, version: 1, scope: 'workspace' }, createdAt: 1, readAt: null },
+    { id: 3, kind: 'agent.share.revoked', payload: { agentId: 9, requestId: 3, version: 2, scope: 'account', agentName: '<i>Sales</i> desk', reason: 'policy changed' }, createdAt: 0, readAt: null },
   ]
   await page.route('**/api/notifications?unread=1', (r) => json(r, 200, { notifications: rows }))
   await page.route('**/api/notifications/*/read', (r) => {
@@ -309,21 +312,55 @@ test('AC4: the bell shows the unread count, the decision with the reason as text
   await page.goto('/#/chat')
   if ((page.viewportSize()?.width ?? 1440) <= 760) await page.getByRole('button', { name: 'Open menu' }).first().click()
   const bell = page.locator('#app-sidebar [data-notification-trigger]')
-  await expect(bell).toHaveAccessibleName('Notifications: 2 unread')
-  await expect(page.locator('#app-sidebar [data-notification-badge]')).toHaveText('2')
+  await expect(bell).toHaveAccessibleName('Notifications: 3 unread')
+  await expect(page.locator('#app-sidebar [data-notification-badge]')).toHaveText('3')
   await bell.click()
   const panel = page.locator('[data-notification-panel]')
   await expect(panel).toContainText('Sharing your agent #12 (version 2) with the whole account was rejected.')
-  await expect(panel.locator('[data-notification-reason]')).toContainText('<b>not now</b>')
+  await expect(panel.locator('[data-notification-reason]').first()).toContainText('<b>not now</b>')
   await expect(panel.locator('b')).toHaveCount(0)
   await expect(panel).toContainText('Your agent #12 (version 1) was approved for the whole workspace.')
+  // a decision that carries the agent's name says the name, as text; an older one says the id
+  await expect(panel).toContainText('Sharing your agent “<i>Sales</i> desk” (version 2) with the whole account was revoked.')
+  await expect(panel.locator('i')).toHaveCount(0)
   await panel.locator('[data-notification-row]').first().getByRole('button', { name: 'Mark as read' }).click()
-  await expect(panel.locator('[data-notification-row]')).toHaveCount(1)
-  await expect(page.locator('#app-sidebar [data-notification-badge]')).toHaveText('1')
+  await expect(panel.locator('[data-notification-row]')).toHaveCount(2)
+  await expect(page.locator('#app-sidebar [data-notification-badge]')).toHaveText('2')
   expect(marked).toEqual([1])
   await page.keyboard.press('Escape')
   await expect(panel).toHaveCount(0)
   await expect(bell).toBeFocused()
+  await ctx.close()
+})
+
+test('AC4b: the bell does not poll while the tab is hidden, refreshes when it is shown again, and polls on its interval (fake clock, no sleeps)', async ({ browser }) => {
+  const ctx = await newVariantContext(browser, LIGHT)
+  const page = await ctx.newPage()
+  let hits = 0
+  await page.route('**/api/notifications?unread=1', (r) => {
+    hits += 1
+    return json(r, 200, { notifications: [] })
+  })
+  await page.addInitScript(() => {
+    let hidden = false
+    Object.defineProperty(document, 'hidden', { get: () => hidden, configurable: true })
+    Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible'), configurable: true })
+    window.__setHidden = (v) => {
+      hidden = v
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+  await page.clock.install()
+  await page.goto('/#/chat')
+  await expect.poll(() => hits).toBe(1) // the first load
+  await page.evaluate(() => window.__setHidden(true)) // hiding is not a reason to ask
+  await page.clock.runFor(5 * 120_000) // five poll intervals pass while hidden
+  await page.evaluate(() => new Promise((res) => setTimeout(res, 0))) // let any fetch the timers started reach the route
+  expect(hits).toBe(1)
+  await page.evaluate(() => window.__setHidden(false)) // showing it again refreshes at once
+  await expect.poll(() => hits).toBe(2)
+  await page.clock.runFor(125_000) // and then the interval is back
+  await expect.poll(() => hits).toBe(3)
   await ctx.close()
 })
 
