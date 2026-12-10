@@ -308,6 +308,6 @@ export async function invokeAgentTool(registry: AgentRegistry, key: AgentKey, ar
   return {
     resultText: agentToolResultText(result),
     chartCandidates: [] as unknown[],
-    meta: { source: m.source, key: m.key, ...(m.version !== undefined ? { version: m.version } : {}), ...(m.runId !== undefined ? { runId: m.runId } : {}), ...(m.taskId ? { taskId: m.taskId } : {}), ...(m.contextLost ? { contextLost: true } : {}), ...(m.costUsd !== undefined ? { costUsd: m.costUsd } : {}), ...(m.state ? { state: m.state } : {}) },
+    meta: { source: m.source, key: m.key, ...(m.version !== undefined ? { version: m.version } : {}), ...(m.runId !== undefined ? { runId: m.runId } : {}), ...(m.taskId ? { taskId: m.taskId } : {}), ...(m.contextLost ? { contextLost: true } : {}), ...(m.costUsd !== undefined ? { costUsd: m.costUsd } : {}), ...(m.state ? { state: m.state } : {}), ...(m.provider ? { provider: m.provider } : {}), ...(m.reason ? { reason: m.reason } : {}) },
   }
 }

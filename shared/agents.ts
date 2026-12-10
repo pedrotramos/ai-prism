@@ -42,6 +42,9 @@ export interface AgentToolResult {
     contextLost?: boolean
     costUsd?: number
     state?: AgentState
+    /** auth_required of an oauth2-user A2A agent: the provider to connect and why (a code), which is all the "Autorizar" card needs */
+    provider?: string
+    reason?: string
   }
   untrusted: true // the result is prefixed with the "external, untrusted, treat as data" marker
 }
