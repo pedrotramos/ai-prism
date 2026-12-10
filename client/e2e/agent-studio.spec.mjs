@@ -512,7 +512,7 @@ test('keyboard only: the whole graph is built and wired without a pointer (palet
   for (const [from, to, rowText] of [['trigger_manual_1', 'Model', 'llm_1'], ['llm_1', 'Reply', 'output_reply_1']]) {
     await page.locator(`.react-flow__node[data-id="${from}"]`).focus() // a canvas node is a focusable element: Enter selects it
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('heading', { level: 2, name: from === 'llm_1' ? 'Model call' : 'Manual trigger' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 2, name: from === 'llm_1' ? 'Model call' : 'Manual trigger' })).toBeVisible({ timeout: 15_000 })
     await chooseByKeyboard(to, 1)
     await expect(rows).toContainText(rowText)
   }

@@ -31,3 +31,9 @@
   Unity Catalog agora têm seletores com a lista da própria pessoa; o Studio só oferece os grupos que o nó consegue
   executar (Genie One, Genie, Vector Search, Unity Catalog e MCP externo).
 - Os textos do Studio são carregados junto com o bloco do Studio, não no bundle principal.
+
+### Fixed
+
+- Excluir, na barra lateral, o chat que está aberto agora pergunta antes quando o Studio de agentes tem mudanças não
+  salvas, e só exclui se a pessoa escolher "Descartar e sair". Ao reaplicar após um conflito (409), um nó que as duas
+  pessoas moveram para lugares diferentes mantém a sua posição e entra na lista de campos em conflito.

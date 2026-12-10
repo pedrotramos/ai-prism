@@ -584,6 +584,9 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const retryLoad = () => currentId && loadSession(currentId, null, true)
 
   const removeSession = async (id: Id) => {
+    // Deleting the chat on screen's slot ends in a new chat (a view change), so a screen with unsaved work of its own (the Agent Studio) is asked BEFORE
+    // anything is deleted: "Keep editing" leaves the chat and the Studio exactly as they were. Deleting some other chat moves nothing, so asks nothing.
+    if (id === currentId && !(await passesViewGuard())) return
     setDeletingId(id)
     try {
       await del(`/api/sessions/${id}`)

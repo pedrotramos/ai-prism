@@ -409,7 +409,8 @@ function mergeNode(base: GraphNode, mine: GraphNode, theirs: GraphNode, conflict
   const type = pick(base.type, mine.type, theirs.type)
   if (type.conflict) conflicts.push({ nodeId: id, field: 'type' })
   const pos = pick(base.position ?? null, mine.position ?? null, theirs.position ?? null)
-  // a position the two sides moved to different places is not worth a message: mine wins quietly
+  // both sides moved it to different places: mine is kept and the move is listed like any other field both changed
+  if (pos.conflict) conflicts.push({ nodeId: id, field: 'position' })
   const config: Record<string, unknown> = {}
   const keys = new Set([...Object.keys(base.config ?? {}), ...Object.keys(mine.config ?? {}), ...Object.keys(theirs.config ?? {})])
   for (const k of keys) {
