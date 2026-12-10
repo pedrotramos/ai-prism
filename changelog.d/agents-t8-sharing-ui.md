@@ -1,6 +1,8 @@
 ### Added
-- Agent sharing in the Studio: the owner shares an agent with people and groups as editor or user, asks for a whole-workspace or whole-account share (an administrator approves it or rejects it with a reason) and can withdraw a request or unshare an approved one. A user member can read the published version and duplicate it.
-- Settings → Admin → Agents now holds the queue of wide agent shares (connectors and the read-only definition; approve, reject or revoke with a reason), and a notification bell in the sidebar tells the creator about the decision.
+
+- **Compartilhamento de agentes no Studio.** Quem criou o agente o compartilha com pessoas e grupos como editor ou usuário, pede o compartilhamento com todo o workspace ou toda a conta (um administrador aprova ou rejeita com motivo) e pode retirar o pedido ou parar de compartilhar o que já foi aprovado. Um membro usuário lê a versão publicada e a duplica.
+- **Fila de compartilhamentos amplos em Configurações → Admin → Agentes**, com os conectores e a definição somente leitura da versão; aprovar envia o hash da versão revisada. O sino na barra lateral avisa quem criou o agente da decisão, com o motivo.
 
 ### Changed
-- The Agents tab in Settings is always there for administrators (it holds the share queue); the scheduled-agents panel inside it still appears only while that feature is on.
+
+- A aba Agentes de Configurações agora aparece sempre para administradores (é onde fica a fila); o painel de agentes agendados dentro dela continua só com o recurso ligado.
