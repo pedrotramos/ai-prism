@@ -224,6 +224,7 @@ const catalog: Record<keyof typeof en, string> = {
   'notifications.agentShare.approvedNamed': 'Tu agente «{name}» (versión {version}) fue aprobado para {scope}.',
   'notifications.agentShare.rejectedNamed': 'Compartir tu agente «{name}» (versión {version}) con {scope} fue rechazado.',
   'notifications.agentShare.revokedNamed': 'El uso compartido de tu agente «{name}» (versión {version}) con {scope} fue revocado.',
+  'notifications.share.revoked': 'Un administrador revocó un recurso compartido tuyo.',
 }
 
 export default catalog

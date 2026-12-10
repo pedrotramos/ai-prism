@@ -5,6 +5,7 @@ import * as Icon from './Icons.tsx'
 import Skeleton from './Skeleton.tsx'
 import { timeGroupKey } from '../lib/date.ts'
 import { useI18n } from '../lib/i18n.tsx'
+import { pendingBadge } from '../lib/observabilityUi.ts'
 import { fmtCost } from './CostBadge.tsx'
 import type { MonthSpend } from './CostMeter.tsx'
 import { projectDotClass } from '../lib/projectColor.ts'
@@ -132,6 +133,8 @@ interface SidebarProps {
   costsActive: boolean
   onOpenObservability?: () => void
   observabilityActive?: boolean
+  /** pending agent-approval requests (admins; null = no badge) */
+  observabilityPending?: number | null
   /** the Agents tab: always there */
   onOpenAgents?: () => void
   agentsActive?: boolean
@@ -195,6 +198,7 @@ export default function Sidebar({
   costsActive,
   onOpenObservability,
   observabilityActive = false,
+  observabilityPending = null,
   onOpenAgents,
   agentsActive = false,
   onOpenSchedules,
@@ -223,6 +227,8 @@ export default function Sidebar({
 }: SidebarProps) {
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const { t, locale } = useI18n() as { t: Translate; locale: string }
+  const obsBadge = pendingBadge(observabilityPending)
+  const obsLabel = obsBadge ? `${t('sidebar.observability')}: ${t('obs.pending.aria', { n: observabilityPending ?? 0 })}` : t('sidebar.observability')
   const { branding, resolvedTheme } = useBranding()
   const hasSidebarLogo = Boolean(pickBrandLogo(branding, 'sidebar', resolvedTheme))
   // empty label (the default): the localized AI word next to a brand logo, else the app name
@@ -628,11 +634,15 @@ export default function Sidebar({
               type="button"
               onClick={onOpenObservability}
               className={railBtn}
-              aria-label={t('sidebar.observability')}
-              title={t('sidebar.observability')}
+              aria-label={obsLabel}
+              title={obsLabel}
               aria-current={observabilityActive ? 'page' : undefined}
+              data-obs-entry
             >
-              <Icon.Activity size={18} />
+              <span className="relative inline-grid">
+                <Icon.Activity size={18} />
+                {obsBadge && <span aria-hidden className="absolute -top-1 -right-1.5 min-w-4 h-4 px-1 grid place-items-center rounded-full bg-[var(--danger)] text-[var(--on-accent)] text-caption font-semibold leading-none">{obsBadge}</span>}
+              </span>
             </button>
           )}
           <div className="flex-1" />
@@ -793,8 +803,16 @@ export default function Sidebar({
               </button>
             )}
             {onOpenObservability && (
-              <button type="button" onClick={go(onOpenObservability)} aria-current={observabilityActive ? 'page' : undefined} className={navItem(observabilityActive)}>
+              <button type="button" onClick={go(onOpenObservability)} aria-current={observabilityActive ? 'page' : undefined} className={navItem(observabilityActive)} data-obs-entry>
                 <Icon.Activity size={17} /> {t('sidebar.observability')}
+                {obsBadge && (
+                  <>
+                    <span className="ml-auto min-w-5 h-5 px-1.5 grid place-items-center rounded-full bg-[var(--danger)] text-[var(--on-accent)] text-caption font-semibold leading-none" data-obs-pending-badge>
+                      {obsBadge}
+                    </span>
+                    <span className="sr-only">{t('obs.pending.suffix')}</span>
+                  </>
+                )}
               </button>
             )}
           </div>

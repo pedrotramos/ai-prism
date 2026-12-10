@@ -155,4 +155,6 @@ export default {
   'obs.shares.err.reasonRequired': 'Escreva o motivo da revogação.',
   'obs.shares.err.reasonTooLong': 'O motivo passa de 500 caracteres.',
   'obs.shares.err.generic': 'Não foi possível concluir. Tente de novo em instantes.',
+  'obs.pending.aria': '{n} aprovações pendentes',
+  'obs.pending.suffix': 'aprovações pendentes',
 }

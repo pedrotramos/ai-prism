@@ -221,4 +221,5 @@ export default {
   'notifications.agentShare.approvedNamed': 'Your agent “{name}” (version {version}) was approved for {scope}.',
   'notifications.agentShare.rejectedNamed': 'Sharing your agent “{name}” (version {version}) with {scope} was rejected.',
   'notifications.agentShare.revokedNamed': 'Sharing your agent “{name}” (version {version}) with {scope} was revoked.',
+  'notifications.share.revoked': 'An administrator revoked a share of yours.',
 }

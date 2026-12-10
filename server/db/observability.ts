@@ -231,14 +231,32 @@ export async function recordUserView(adminEmail: Ident, adminToken: Ident, user:
 }
 
 /**
- * Which tabs the server offers. activity, shares and audit follow the build flag. agentApprovals needs the agents routes and settings of
- * agents T4/T8, which are not on this branch: off until O5 wires them (no pending count either). schedules is off (D66).
+ * The agent approval queue (O5): on unless the agents settings say otherwise (only an explicit `false` of agent_studio_enabled or
+ * agent_broad_share_enabled turns it off, as in studioAgentsApi), and the number of requests waiting for a decision. An absent agents
+ * table (the feature is not deployed) is "off", not an error: the center must still open. Reads settings and one count; no content.
  */
-export async function meta(_adminEmail?: Ident, _adminToken?: Ident): Promise<ObservabilityMeta> {
+export async function agentQueueState(c: { query(sql: string, params?: unknown[]): Promise<{ rows: any[] }> }): Promise<{ enabled: boolean; pending: number | null }> {
+  try {
+    const s = await c.query(`SELECT key, value FROM app_settings WHERE key = ANY($1::text[])`, [['agent_studio_enabled', 'agent_broad_share_enabled']])
+    if (s.rows.some((r: { value: unknown }) => r.value === false)) return { enabled: false, pending: null }
+    const n = await c.query(`SELECT count(*) AS n FROM agent_share_requests WHERE status = 'pending'`)
+    return { enabled: true, pending: Number(n.rows[0]?.n ?? 0) }
+  } catch (e) {
+    if ((e as { code?: string })?.code === '42P01') return { enabled: false, pending: null }
+    throw e
+  }
+}
+
+/**
+ * Which tabs the server offers. activity, shares and audit follow the build flag. agentApprovals follows the agents settings (see
+ * agentQueueState) and carries the pending count for the badges. schedules is off (D66).
+ */
+export async function meta(adminEmail?: Ident, adminToken?: Ident): Promise<ObservabilityMeta> {
   const S = OBSERVABILITY_TAB_SUPPORTED
+  const q = adminEmail !== undefined && adminToken !== undefined ? await withTx(adminEmail, adminToken, (c) => agentQueueState(c), { admin: true }) : { enabled: false, pending: null }
   return {
-    tabs: { activity: S.activity, shares: S.shares, agentApprovals: false, audit: S.audit, schedules: S.schedules },
+    tabs: { activity: S.activity, shares: S.shares, agentApprovals: q.enabled, audit: S.audit, schedules: S.schedules },
     maxPeriodDays: ACTIVITY_MAX_DAYS,
-    pendingAgentRequests: null,
+    pendingAgentRequests: q.pending,
   }
 }

@@ -639,7 +639,7 @@ const REQ = { id: 5, agentId: 12, agentName: '<i>Weekly</i> report', ownerLabel:
 const AGENT_GRAPH = { nodes: [{ id: 'agent_1', type: 'agent', config: { prompt: 'Ask the CRM agent' } }], edges: [] }
 
 async function routeQueue(page, init = {}) {
-  const st = { pending: [REQ], approved: [{ ...REQ, id: 6, agentName: 'Old shared agent' }], calls: [], decide: null, ...init }
+  const st = { pending: [REQ, { ...REQ, id: 7, agentName: 'Second agent' }], approved: [{ ...REQ, id: 6, agentName: 'Old shared agent' }], calls: [], decide: null, ...init }
   await page.route('**/api/admin/agent-share-requests**', async (route) => {
     const req = route.request()
     const u = new URL(req.url())
@@ -651,6 +651,10 @@ async function routeQueue(page, init = {}) {
     const dec = /^\/(\d+)\/(approve|reject|revoke)$/.exec(path)
     if (dec && req.method() === 'POST') {
       st.calls.push({ id: Number(dec[1]), decision: dec[2], body: req.postDataJSON() })
+      if (!st.decide) {
+        st.pending = st.pending.filter((x) => x.id !== Number(dec[1]))
+        st.approved = st.approved.filter((x) => x.id !== Number(dec[1]))
+      }
       if (st.decide) return send(st.decide.status, { error: st.decide.code, code: st.decide.code })
       return send(200, { status: dec[2] === 'approve' ? 'approved' : dec[2] === 'reject' ? 'rejected' : 'revoked' })
     }
@@ -666,7 +670,7 @@ test('Agent approvals: the tab and the sidebar entry carry the pending count fro
   await routeQueue(page)
   await page.goto(`${baseURL}/#/chat`)
   await expect(page.locator('#app-sidebar [data-obs-pending-badge]')).toHaveText('2')
-  await expect(page.getByRole('button', { name: /^Observability/ })).toHaveAccessibleName('Observability: 2 pending approvals')
+  await expect(page.getByRole('button', { name: /^Observability/ })).toHaveAccessibleName('Observability 2 pending approvals')
   await page.getByRole('button', { name: /^Observability/ }).click()
   const tab = page.getByRole('tablist').getByRole('tab', { name: /Agent approvals/ })
   await expect(tab.locator('[data-obs-pending-badge]')).toHaveText('2')
@@ -707,10 +711,11 @@ test('Agent approvals: approve sends the hash of the version shown; reject and r
   await card.getByRole('button', { name: 'Reject' }).click()
   await expect.poll(() => st.calls.length).toBe(1)
   expect(st.calls[0]).toEqual({ id: 5, decision: 'reject', body: { reason: 'sends data outside' } })
-  await card.getByRole('button', { name: 'Review definition' }).click()
-  await card.getByRole('button', { name: 'Approve this version' }).click()
+  const second = panel.locator('[data-request-id="7"]')
+  await second.getByRole('button', { name: 'Review definition' }).click()
+  await second.getByRole('button', { name: 'Approve this version' }).click()
   await expect.poll(() => st.calls.length).toBe(2)
-  expect(st.calls[1]).toEqual({ id: 5, decision: 'approve', body: { expectedHash: AGENT_HASH } })
+  expect(st.calls[1]).toEqual({ id: 7, decision: 'approve', body: { expectedHash: AGENT_HASH } })
   const old = panel.locator('[data-request-id="6"]')
   await old.getByRole('button', { name: 'Revoke' }).click()
   await expect(old.getByRole('alert')).toContainText('Write the reason.')
@@ -763,3 +768,28 @@ test('Bell: share.revoked shows the admin reason as text in English, Portuguese 
     await ctx.close()
   }
 })
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [1280, 1024]) {
+    test(`a11y and screenshot: agent approvals at ${width} px (${theme}), definition open`, async ({ browser, baseURL }) => {
+      const { ctx, page } = await open(browser, { theme, mobile: false })
+      await page.setViewportSize({ width, height: SHOTS ? 1500 : 900 })
+      await routeObs(page, { meta: () => PENDING_META })
+      await routeQueue(page)
+      await page.goto(`${baseURL}/#/observability/agentApprovals`)
+      const card = page.locator('[data-request-id="5"]')
+      await expect(card).toBeVisible()
+      await card.getByRole('button', { name: 'Review definition' }).click()
+      await expect(card.locator('[data-share-definition]')).toBeVisible()
+      await card.getByLabel(/^Reason/).fill('Sends data to an external agent')
+      await settled(page)
+      const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+      expect(seriousOrCritical(res)).toEqual([])
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true })
+        await page.screenshot({ path: `${SHOTS}/agent-approvals-${theme}-${width}.png` })
+      }
+      await ctx.close()
+    })
+  }
+}

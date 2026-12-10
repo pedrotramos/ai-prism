@@ -11,7 +11,7 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { mkdirSync } from 'node:fs'
-import { AXE_TAGS, VARIANTS, clickSettings, newVariantContext, variantName } from './lib.mjs'
+import { AXE_TAGS, VARIANTS, newVariantContext, variantName } from './lib.mjs'
 import { NODE_CATALOG } from '../../shared/agentGraph.ts'
 
 const SHOTS = process.env.AGENT_SHARING_SHOTS
@@ -279,12 +279,10 @@ async function openAdmin(browser, variant, init) {
   const ctx = await newVariantContext(browser, variant)
   const page = await ctx.newPage()
   const st = await adminBackend(page, init)
-  await page.goto('/#/chat')
-  await clickSettings(page)
-  const dialog = page.getByRole('dialog')
-  if ((page.viewportSize()?.width ?? 1440) < 768) await dialog.getByRole('button', { name: 'Organization', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Agents', exact: true }).click()
-  const panel = dialog.locator('[data-admin-agent-shares]')
+  // the queue lives in the Observability Center (item 28, O5), not in Settings
+  await page.route('**/api/admin/observability/meta', (r) => json(r, 200, { tabs: { activity: true, shares: true, agentApprovals: true, audit: true, schedules: false }, maxPeriodDays: 90, pendingAgentRequests: 1 }))
+  await page.goto('/#/observability/agentApprovals')
+  const panel = page.locator('[data-admin-agent-shares]')
   await expect(panel).toBeVisible()
   return { ctx, page, st, panel }
 }

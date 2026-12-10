@@ -15,7 +15,6 @@ import PersonalTab from './PersonalTab.tsx'
 import PreferencesDefaults from './PreferencesDefaults.tsx'
 import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
-import AdminAgentSharesPanel from './agents/AdminAgentSharesPanel.tsx'
 import AdminAgentCatalogPanel from './agents/AdminAgentCatalogPanel.tsx'
 import BrandingAdminTab from './BrandingAdminTab.tsx'
 
@@ -309,10 +308,7 @@ function SettingsDialog({
             )}
             {tab === 'admins' && isAdmin && <AdminSettings open={open} />}
             {tab === 'agents' && isAdmin && (
-              <div className="space-y-8">
-                {agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
-                <AdminAgentSharesPanel open={open} />
-              </div>
+              <div className="space-y-8">{agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}</div>
             )}
           </div>
         </div>
