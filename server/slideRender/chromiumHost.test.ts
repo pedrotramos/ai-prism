@@ -555,3 +555,29 @@ test('no per-job timers are left pending after renders (the context-close guard 
   assert.ok(after - before <= 1, `only the idle timer may remain, got +${after - before}`)
   await h.close()
 })
+
+test('closing a host detaches the abort listener from queued jobs', async () => {
+  const { signal, listeners } = countingSignal()
+  const w = fakeWorld()
+  let release!: () => void
+  w.gate = new Promise<void>((resolve) => (release = resolve))
+  const { h } = host(w, { poolSize: 1, queueMax: 1 })
+  const running = h.render('<section>running</section>')
+  const queued = h.render('<section>queued</section>', { signal })
+
+  await new Promise<void>((resolve, reject) => {
+    const deadline = Date.now() + 1000
+    const check = () => {
+      if (w.docs.length > 0) resolve()
+      else if (Date.now() >= deadline) reject(new Error('running render did not reach setContent'))
+      else setImmediate(check)
+    }
+    check()
+  })
+  await h.close()
+  await rejects(queued, 'closed')
+  const listenersAfterClose = listeners.size
+  release()
+  await running
+  assert.equal(listenersAfterClose, 0, 'host close must detach queued-job listeners')
+})
