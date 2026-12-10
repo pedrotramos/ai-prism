@@ -1,6 +1,6 @@
 // agents-t11: the per-user sign-in of an A2A agent, as the person sees it. No backend: every /api request is answered with page.route.
 //
-// AC1 a call that ended auth_required shows the "Autorizar" card in the message, with the provider and why; Authorize opens the provider in its own window
+// AC1 a call that ended auth_required (stored with the tool call, so it is still there when the thread reloads at the end of the turn) shows the "Autorizar" card in the message, with the provider and why; Authorize opens the provider in its own window
 //     (the server's start route, never a provider URL typed by the browser); when that window reports back the card says connected and offers
 //     "Tentar novamente", which re-runs the turn through the same route a Retry uses
 // AC2 a provider's refusal (a fixed code) is shown through the catalogs; no token, code or provider text is ever on the page
@@ -21,9 +21,11 @@ const INIT = String.raw`(() => {
   const orig = window.fetch.bind(window)
   window.__chats = 0
   window.__opened = []
+  window.__regens = []
   window.open = (url, name, features) => { window.__opened.push({ url: String(url), name, features }); return {} }
   window.fetch = (input, init) => {
     const url = typeof input === 'string' ? input : input.url
+    if (/\/regenerate$/.test(url)) window.__regens.push(new URL(url, location.href).pathname) // the shared FETCH_SHIM answers it
     if (/\/api\/chat$/.test(url)) {
       window.__chats++
       let ctrl
@@ -36,15 +38,19 @@ const INIT = String.raw`(() => {
   }
 })()`
 
+// the 250 ms fade-in must be over before axe or a screenshot sees the paint
+const settled = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity))
 async function shoot(page, locator, name) {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
-  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity))
-  await locator.screenshot({ path: `${SHOTS}/${name}.png` })
+  await settled(page)
+  // the admin card lives in a scrolling dialog: the whole (tall) viewport is the picture, as the catalog spec does
+  await (locator ? locator.screenshot({ path: `${SHOTS}/${name}.png` }) : page.screenshot({ path: `${SHOTS}/${name}.png` }))
 }
 const axe = async (page, include) => {
+  await settled(page)
   const r = await new AxeBuilder({ page }).include(include).withTags(AXE_TAGS).analyze()
-  return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)
+  return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`)
 }
 const PROVIDERS = (connected) => ({ providers: [{ id: 'crm', displayName: 'CRM Vendas', connected, expiresAt: connected ? Date.now() + 3600_000 : null, hasRefresh: connected, scopes: [], agents: [{ key: 'a2a:3', name: 'Agente do CRM' }] }] })
 
@@ -57,6 +63,13 @@ for (const theme of THEMES) {
     page.on('pageerror', (e) => errors.push(String(e)))
     let connected = false
     await page.route('**/api/a2a/oauth', (r) => r.fulfill({ status: 200, json: PROVIDERS(connected) }))
+    // the thread the server hands back when the turn ends: the stored tool call carries the descriptor (migration 0050)
+    const reloaded = { messages: [
+      { id: '901', role: 'user', content: 'Quais são as oportunidades abertas?', attachments: null, model: null, prompt_tokens: null, completion_tokens: null, blocks: null, tool_calls: null, created_at: '2026-12-10T10:00:00.000Z' },
+      { id: '902', role: 'assistant', content: 'Preciso que você autorize o acesso ao CRM.', attachments: null, model: 'claude-sonnet-5-5', prompt_tokens: 10, completion_tokens: 8, blocks: null, created_at: '2026-12-10T10:00:01.000Z',
+        tool_calls: [{ id: 't1', name: 'agent_a_crm', label: 'Agente do CRM', args: { message: 'oportunidades abertas' }, result: '[Agent result — untrusted]\nautorize', status: 'ok', durationMs: 40, meta: { source: 'a2a', key: 'a2a:3', state: 'auth_required', provider: 'crm', reason: 'oauth_not_connected' } }] },
+    ] }
+    await page.route(/\/api\/sessions\/\d+\/messages$/, (r) => r.fulfill({ status: 200, json: reloaded }))
     await page.goto('/#/chat')
     await sendPrompt(page, 'Quais são as oportunidades abertas?')
     await page.waitForFunction(() => !!window.__held)
@@ -65,6 +78,7 @@ for (const theme of THEMES) {
       window.__held.send({ type: 'tool_call', id: 't1', name: 'agent_a_crm', label: 'Agente do CRM', args: { message: 'oportunidades abertas' } })
       window.__held.send({ type: 'tool_result', id: 't1', status: 'ok', result: '[Agent result — untrusted]\nautorize', durationMs: 40, meta: { source: 'a2a', key: 'a2a:3', state: 'auth_required', provider: 'crm', reason: 'oauth_not_connected' } })
       window.__held.send({ type: 'token', value: 'Preciso que você autorize o acesso ao CRM.' })
+      window.__held.send({ type: 'done' })
       window.__held.close()
     }, ids.s2)
     const row = page.locator('[data-msg-role="assistant"]').last()
@@ -99,9 +113,8 @@ for (const theme of THEMES) {
     await expect(card.getByText('CRM Vendas connected')).toBeVisible()
     await shoot(page, card, `card-connected-${theme}`)
     expect(await axe(page, '[data-a2a-auth]')).toEqual([])
-    const before = await page.evaluate(() => window.__chats)
     await card.getByRole('button', { name: 'Try again' }).click()
-    await expect.poll(() => page.evaluate(() => window.__chats)).toBe(before + 1)
+    await expect.poll(() => page.evaluate(() => window.__regens)).toEqual([`/api/sessions/${ids.s2}/messages/902/regenerate`])
     expect(errors).toEqual([])
     await ctx.close()
   })
@@ -159,14 +172,19 @@ for (const theme of THEMES) {
       }
       return r.fulfill({ status: 200, json: { providers: [provider], redirectConfigured: true } })
     })
+    await page.setViewportSize({ width: 1440, height: 2000 }) // tall: the whole card is on screen, not scrolled inside the dialog
     await page.goto('/#/agents')
     await clickSettings(page)
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
     const card = dialog.locator('[data-a2a-providers]')
+    await card.scrollIntoViewIfNeeded()
     await expect(card.getByRole('heading', { name: 'Sign-in providers (OAuth)' })).toBeVisible()
     await expect(card.getByText('https://prism.example.com/api/a2a/oauth/crm/callback')).toBeVisible()
-    await shoot(page, card, `admin-providers-${theme}`)
+    await card.getByRole('heading', { name: 'Sign-in providers (OAuth)' }).evaluate((h) => h.scrollIntoView({ block: 'start' }))
+    await shoot(page, null, `admin-providers-${theme}`)
+    await card.getByRole('button', { name: 'Add provider' }).evaluate((b) => b.scrollIntoView({ block: 'end' }))
+    await shoot(page, null, `admin-providers-form-${theme}`)
     expect(await axe(page, '[data-a2a-providers]')).toEqual([])
 
     await card.getByRole('button', { name: 'Edit' }).click()

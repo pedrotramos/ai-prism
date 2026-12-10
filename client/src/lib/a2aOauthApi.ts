@@ -1,6 +1,6 @@
 // The browser's side of the per-user OAuth of an A2A agent (agents-t11): the list of connections, Disconnect, opening the authorization in its own window and
 // hearing back from it. No token ever reaches the browser: the server keeps them, and the window only carries a provider id and a fixed code back.
-import { del, getJSON } from '../api.ts'
+import { getJSON } from '../api.ts'
 import { OAUTH_CHANNEL, startPath } from './a2aOauth.ts'
 import type { OauthReturn } from './a2aOauth.ts'
 
@@ -16,7 +16,11 @@ export interface OauthProviderRow {
 }
 
 export const listOauthProviders = async (): Promise<OauthProviderRow[]> => (await getJSON<{ providers?: OauthProviderRow[] }>('/api/a2a/oauth')).providers ?? []
-export const disconnectOauth = (provider: string) => del(`/api/a2a/oauth/${encodeURIComponent(provider)}`)
+/** Disconnect: the server answers 204 with no body, so this is not the JSON `del` helper. */
+export async function disconnectOauth(provider: string): Promise<void> {
+  const r = await fetch(`/api/a2a/oauth/${encodeURIComponent(provider)}`, { method: 'DELETE' })
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+}
 
 /** Opens the authorization (the server redirects to the provider) in its own window; false when there is nothing valid to open or the browser blocked it. */
 export function openAuthorize(provider: string, agentKey?: string | null): boolean {

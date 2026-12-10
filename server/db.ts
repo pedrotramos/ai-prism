@@ -27,6 +27,7 @@ import {
   sessionSettingsSql,
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
+import { persistableAgentMeta } from './agents/agentMeta.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
 import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'
@@ -757,7 +758,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   if (ids.length) {
     const tr = await c.query(
       // MCP Apps: the HTML is never selected here, only whether there is an App, its service and the domains it declared
-      `SELECT id, message_id, call_id, tool_name, tool_label, arguments, result, status, duration_ms, result_refs,
+      `SELECT id, message_id, call_id, tool_name, tool_label, arguments, result, status, duration_ms, result_refs, agent_meta,
               (ui_resource IS NOT NULL) AS has_ui, ui_resource->>'serviceName' AS ui_service, ui_resource->'csp' AS ui_csp
        FROM chat_tool_calls WHERE message_id = ANY($1) ORDER BY message_id, seq ASC`,
       [ids]
@@ -779,6 +780,8 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
         result: hidden ? null : t.result,
         ...(hidden ? { payloadHidden: true } : {}),
         ...(exportRefs ? { exportRefs } : {}),
+        // agents-t11 (0050): the "Autorizar" card of an A2A agent that needs the user's sign-in; re-validated on read, a hand-edited row is never trusted
+        ...(persistableAgentMeta(t.agent_meta) ? { meta: persistableAgentMeta(t.agent_meta) } : {}),
         status: t.status,
         durationMs: t.duration_ms,
         hasUi: t.has_ui === true,
