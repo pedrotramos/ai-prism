@@ -4,9 +4,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { pickSpecimens, anchorIndex, specimenSurface, applySpecimenSurface, buildSpecimenSection, buildFixMessages, buildVisionMessages, SPECIMEN_MAX_CHARS } from './deckHtmlPolicy.ts'
+import { pickSpecimens, anchorIndex, specimenSurface as rawSurface, applySpecimenSurface as rawApply, buildSpecimenSection, buildFixMessages, buildVisionMessages, SPECIMEN_MAX_CHARS } from './deckHtmlPolicy.ts'
 
 type Loose = any
+// the design-system tokens the fixtures' surfaces may reference through var(): what a template's own palette and brand fields define (deckTokenNames)
+const TOK = ['--ink', '--a', '--paper']
+const specimenSurface = (html: string, tokens: Iterable<string> = TOK) => rawSurface(html, tokens)
+const applySpecimenSurface = (html: string, surface: string, tokens: Iterable<string> = TOK) => rawApply(html, surface, tokens)
 const card = (title: string, extra: Record<string, unknown> = {}) => ({ id: `c-${title}`, group: 'Slides', title, html: `<section class="slide"><!-- ${title} --></section>`, ...extra })
 
 // ---- per kind, in the three UI languages ------------------------------------------------------------------------------------------------------------------
@@ -199,6 +203,65 @@ test('specimenSurface: what a surface legitimately holds still passes (tokens, g
   assert.match(ok, /data:image\/png;base64,AAAA/, 'a data: URL, even spelled with an escape, is the DS\'s own art')
 })
 
+// ---- r2: var() resolves through a custom property defined anywhere in the slide ---------------------------------------------------------------------------
+test('specimenSurface: a surface var cannot activate a remote URL held by a custom property elsewhere (QA r2)', async () => {
+  const { buildSlideDocument } = await import('../shared/slideDocument.ts')
+  const remote = 'https://example.invalid/pixel'
+  const surface = rawSurface('<style>body{background-image:var(--remote-background)}</style><body>x</body>', ['--ink'])
+  assert.equal(surface, '', 'a var() of a name the design system does not define is dropped')
+  const slide = `<section class="slide"><style>:root{--remote-background:url(${remote})}</style><p>slide</p></section>`
+  const applied = rawApply(slide, 'background-image:var(--remote-background)', ['--ink'])
+  assert.doesNotMatch(applied, /background-image:\s*var\(--remote-background\)/)
+  const rendered = buildSlideDocument(applied, null, { version: 2, mode: 'view' })
+  assert.doesNotMatch(rendered, /background-image:\s*var\(--remote-background\)/)
+  assert.doesNotMatch(rendered, /--remote-background:\s*url\(/)
+})
+
+test('specimenSurface: var() is kept for the design system\'s own token names only', () => {
+  const css = (v: string) => `<style>body{background:${v};color:red}</style><body>x</body>`
+  assert.match(rawSurface(css('var(--ink)'), ['--ink']), /background:var\(--ink\)/)
+  assert.match(rawSurface(css('linear-gradient(var(--ink), var(--a, #fff))'), ['--ink', '--a']), /linear-gradient/)
+  assert.doesNotMatch(rawSurface(css('var(--other)'), ['--ink']), /background/)
+  assert.doesNotMatch(rawSurface(css('var(--ink)'), []), /background/, 'no tokens known: no var()')
+  assert.doesNotMatch(rawSurface(css('var(--ink)')), /background/, 'tokens not given: no var()')
+  assert.doesNotMatch(rawSurface(css('var(--ink, var(--other))'), ['--ink']), /background/, 'a fallback that is not a token')
+  assert.doesNotMatch(rawSurface(css('linear-gradient(var(--ink), var(--other))'), ['--ink']), /background/)
+  assert.doesNotMatch(rawSurface(css('var(--INK)'), ['--ink']), /background/, 'custom property names are case-sensitive')
+  for (const v of [String.raw`v\61r(--other)`, String.raw`VAR(--other)`, String.raw`var(--\6fther)`, String.raw`var( /**/ --other)`, String.raw`var(\2d\2d other)`, String.raw`var(--oth\65 r)`]) {
+    assert.doesNotMatch(rawSurface(css(v), ['--ink']), /background/, v)
+  }
+  // a name spelled with escapes that decodes to a token is that token
+  assert.match(rawSurface(css(String.raw`var(--\69nk)`), ['--ink']), /background/)
+  assert.match(rawSurface(css(String.raw`v\61r(--ink)`), ['--ink']), /background/)
+})
+
+test('applySpecimenSurface: the same var() rule when the surface is handed in directly', () => {
+  const sec = '<section class="slide"><p>t</p></section>'
+  assert.doesNotMatch(rawApply(sec, 'background-image:var(--remote)', ['--ink']), /--remote/)
+  assert.match(rawApply(sec, 'background:var(--ink)', ['--ink']), /var\(--ink\)/)
+  assert.doesNotMatch(rawApply(sec, 'background:var(--ink)'), /var\(/)
+})
+
+test('deckTokenNames: the names the token style defines, nothing else', async () => {
+  const { deckTokenNames, buildDeckTokenStyle } = await import('../shared/deckTokenStyle.ts')
+  const tpl = { primaryColor: '#111111', accentColor: '#222222', headingFont: 'Georgia', palette: [{ varName: '--brand-1', value: '#333333' }, { varName: 'brand-2', value: '#444444' }, { varName: '--x;}body{', value: '#555555' }, { varName: '--url(', value: '#666666' }] }
+  const names = deckTokenNames(tpl)
+  for (const n of ['--primary', '--accent', '--brand-1', '--font-heading', '--font-body', '--shadow-sm']) assert.ok(names.has(n), n)
+  assert.ok(!names.has('--secondary'), 'a brand field the template leaves empty is not defined')
+  assert.ok(!names.has('--x;}body{') && !names.has('--url(') && !names.has('brand-2'), 'only well-formed custom property names')
+  // every name is one the style really defines
+  const style = buildDeckTokenStyle(tpl)
+  for (const n of names) assert.ok(style.includes(`${n}:`), n)
+  assert.equal(deckTokenNames(null).size, 0)
+})
+
+test('pickSpecimens: the surface keeps var() only for the tokens it is given', () => {
+  const capa = card('Capa', { group: 'Templates', html: BODY_SLIDE })
+  assert.match(pickSpecimens('cover', { kind: 'cover' }, [capa] as Loose, { tokens: ['--ink'] })[0]?.surface || '', /var\(--ink\)/)
+  assert.doesNotMatch(pickSpecimens('cover', { kind: 'cover' }, [capa] as Loose, { tokens: ['--other'] })[0]?.surface || '', /var\(--ink\)/)
+  assert.doesNotMatch(pickSpecimens('cover', { kind: 'cover' }, [capa] as Loose)[0]?.surface || '', /var\(/)
+})
+
 test('applySpecimenSurface: puts the surface on the <section> unless the slide already sets that property', () => {
   const surface = 'background:var(--ink);color:#fff;padding:88px'
   const out = applySpecimenSurface('<section class="slide"><h2>T</h2></section>', surface)
@@ -217,7 +280,7 @@ test('applySpecimenSurface: puts the surface on the <section> unless the slide a
 test('pickSpecimens carries the surface of the kind-matched body-authored specimen only', () => {
   const capa = card('Capa', { group: 'Templates', html: BODY_SLIDE })
   const content = card('Conteúdo', { html: BODY_SLIDE.replace('var(--ink)', 'var(--paper)') })
-  const [first, second] = pickSpecimens('cover', { kind: 'cover' }, [content, capa] as Loose)
+  const [first, second] = pickSpecimens('cover', { kind: 'cover' }, [content, capa] as Loose, { tokens: TOK })
   assert.equal(first?.title, 'Capa')
   assert.match(first?.surface || '', /var\(--ink\)/)
   assert.equal(second?.surface, undefined)

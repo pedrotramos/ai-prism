@@ -29,6 +29,7 @@ const slideNo = (r: Loose) => Number(/<section> do slide (\d+):/.exec(lastUser(r
 const BODY_COVER = '<html><head><style>body{background:var(--ink);color:#fff;padding:88px;width:1280px;height:720px}</style></head><body><!-- MARK-COVER --><h1>Capa</h1></body></html>'
 const TEMPLATE = {
   primaryColor: '#112233',
+  palette: [{ varName: '--ink', value: '#101018' }],
   dsCards: [
     { id: 'a', group: 'Slides', title: 'Content', html: '<section class="slide"><!-- MARK-CONTENT --></section>' },
     { id: 'b', group: 'Templates', title: 'Capa', html: BODY_COVER },
@@ -71,4 +72,10 @@ test('a deck without kinds keeps slide 0 as the anchor', async () => {
   gw.requests.length = 0
   await deck.generateDeckFromOutline('t', MODEL, { title: 'K', slides: [{ headline: 'A' }, { headline: 'B' }] }, { template: TEMPLATE })
   assert.equal(slideNo(slideCalls()[0]), 1)
+})
+
+test('a surface var() of a name the design system does not define never reaches the slide', async () => {
+  const tpl = { ...TEMPLATE, dsCards: [{ id: 'z', group: 'Templates', title: 'Capa', html: '<html><head><style>body{background:var(--remote-background);color:#fff}</style></head><body><h1>Capa</h1></body></html>' }] }
+  const built: Loose = await deck.generateDeckFromOutline('t', MODEL, { title: 'D', slides: [{ kind: 'cover', headline: 'Oi' }] }, { template: tpl })
+  assert.doesNotMatch(built.slides[0], /remote-background/)
 })
