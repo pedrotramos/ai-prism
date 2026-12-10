@@ -26,3 +26,7 @@
 - **Referências de caractere HTML não escondem uma URL externa.** Os atributos `style` são decodificados com a tabela
   completa do HTML5 (nomes como `&lpar;` e `&colon;`, as formas antigas sem ponto e vírgula e as numéricas), e uma
   propriedade personalizada que ainda guarda uma referência não decodificada é removida.
+- **Caracteres de controle e referências que não decodificam derrubam o atributo `style` inteiro.** Nada é trocado e
+  restaurado depois: um atributo `style` com caractere de controle C0 (cru, como `&#1;` ou como escape CSS `\1`) ou com
+  uma referência de caractere que não decodifica é removido por completo, e um bloco `<style>` com caractere de controle
+  perde todo o seu CSS. Estilos normais (tabulação, quebras de linha, `&quot;`, `&amp;`) ficam idênticos.

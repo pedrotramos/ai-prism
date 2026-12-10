@@ -55,15 +55,30 @@ function isRemoteCustomDecl(seg: string): boolean {
   const name = decodeCssEscapes(seg.slice(0, colon)).trim().toLowerCase()
   if (!name.startsWith('--') && name !== 'initial-value') return false
   const value = seg.slice(colon + 1)
-  return value.indexOf(REF_MARK) >= 0 || cssValueFetchesForeign(value)
+  return cssValueFetchesForeign(value)
+}
+
+// C0 control characters other than tab, LF, FF and CR, and DEL: nothing in a slide's CSS needs one, and a reader that disagrees with the browser about what one
+// does (is it whitespace? a separator? dropped?) could see another declaration than the one the browser applies. Fail closed (D124): there is no substituting and
+// restoring, the text that holds one is dropped whole.
+const CONTROL = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/
+// a CSS escape that decodes to NUL (`\0`, `\000000 `) is a control character too (the decoder maps it to U+FFFD, which would hide it)
+const NUL_ESCAPE = /\\0{1,6}(?![0-9a-fA-F])/
+
+/** True when the CSS text holds a control character, written raw or as a CSS escape (`\1 `, `\000001 `, `\7f `, `\0`). */
+export function hasControlChars(css: string): boolean {
+  return CONTROL.test(css) || (css.indexOf('\\') >= 0 && (NUL_ESCAPE.test(css) || CONTROL.test(decodeCssEscapes(css))))
 }
 
 /**
  * The CSS with every custom-property declaration (and @property `initial-value`) that fetches a foreign URL removed, wherever it is nested (@media, @supports…).
- * One pass: each character is looked at once. Returns the same string when nothing was dropped.
+ * One pass: each character is looked at once. Returns the same string when nothing was dropped. CSS that holds a control character (see hasControlChars) is dropped
+ * whole (''): the declaration boundaries of such a text are the ones a control character could hide.
  */
 export function stripRemoteCustomPropsCss(css: string): string {
-  if (!css || !/[-\\]/.test(css)) return css
+  if (!css) return css
+  if (hasControlChars(css)) return ''
+  if (!/[-\\]/.test(css)) return css
   let out = ''
   let segStart = 0
   let depth = 0
@@ -99,11 +114,9 @@ export function stripRemoteCustomPropsCss(css: string): string {
 }
 
 // A character reference left in a decoded attribute value (`&name;` that is not in the HTML table, `&#` that is not a number): the browser keeps it as text, but a
-// reader that disagrees with the browser about what it is could see something else, so a custom property that holds one is dropped (fail closed). `&ampx=1`
-// (no semicolon, not a reference in an attribute) is plain text and stays. The references are swapped for a marker while the CSS is read, so the `;` of one never
-// ends a declaration, and swapped back afterwards.
-const RESIDUAL_REF = /&(?:#|[A-Za-z][A-Za-z0-9]*;)/g
-const REF_MARK = '\u0001'
+// reader that disagrees with the browser about what it is could see something else, so the whole style attribute is dropped (fail closed, D124). `&ampx=1` (no
+// semicolon, not a reference in an attribute) is plain text and stays.
+const RESIDUAL_REF = /&(?:#|[A-Za-z][A-Za-z0-9]*;)/
 
 /** An attribute value as the HTML spec decodes it: every named reference (the legacy ones without a semicolon too, as attribute context allows) and every numeric one. */
 export function decodeEntities(v: string): string {
@@ -120,7 +133,7 @@ const isWs = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c 
  * that merely looks like a tag are skipped. One pass; `ops` (when given) counts its steps so a test can assert linear work. Returns the same string when nothing was dropped.
  */
 export function stripRemoteCustomProps(html: string, ops?: { n: number }): string {
-  if (!html || !/[-\\]/.test(html)) return html
+  if (!html || !/[-\\&\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(html)) return html
   const n = html.length
   const tick = (): void => {
     if (ops) ops.n++
@@ -213,16 +226,16 @@ export function stripRemoteCustomProps(html: string, ops?: { n: number }): strin
       }
       if (attr === 'style') {
         const raw = html.slice(vStart, vEnd)
-        if (/[-\\&]/.test(raw)) {
+        if (CONTROL.test(raw) || /[-\\&]/.test(raw)) {
           const decoded = decodeEntities(raw)
-          const refs: string[] = []
-          const marked = decoded.replace(RESIDUAL_REF, (m) => {
-            refs.push(m)
-            return `${REF_MARK}${refs.length - 1}${REF_MARK}`
-          })
-          const stripped = stripRemoteCustomPropsCss(marked)
-          const clean = stripped === marked ? decoded : stripped.replace(/\u0001(\d+)\u0001/g, (_m, k: string) => refs[Number(k)] ?? '')
-          if (clean !== decoded) replace(q === '"' || q === "'" ? vStart - 1 : vStart, j, `"${encodeAttr(clean)}"`) // the value, its quotes included, becomes a double-quoted one
+          const from = attrStart
+          // a numeric reference the spec replaces with U+FFFD (&#0;, a surrogate, past U+10FFFF) was something else on the wire: also not benign
+          if (hasControlChars(decoded) || RESIDUAL_REF.test(decoded) || (decoded.indexOf('\ufffd') >= 0 && raw.indexOf('\ufffd') < 0)) {
+            replace(from, j, '') // the whole attribute goes: nothing of it is rewritten
+          } else {
+            const clean = stripRemoteCustomPropsCss(decoded)
+            if (clean !== decoded) replace(q === '"' || q === "'" ? vStart - 1 : vStart, j, `"${encodeAttr(clean)}"`) // the value, its quotes included, becomes a double-quoted one
+          }
         }
       }
       i = j
