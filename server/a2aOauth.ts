@@ -293,14 +293,26 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
 
   const reconnect = (reason: string) => new A2aError('auth_required', 'A conexão com o provedor precisa ser refeita.', { reason })
 
-  async function refresh(who: Who, p: OAuthProvider, t: OAuthTokens): Promise<OAuthTokens> {
+  /** the validity rule of every credential this service hands out: not expired, with the refresh skew as margin (no expiry: valid until refused) */
+  const fresh = (x: OAuthTokens) => x.expiresAt === null || x.expiresAt - now() > REFRESH_SKEW_MS
+
+  /**
+   * Renews `t`. `retried` is true on the ONE extra attempt allowed after a compare-and-delete miss: it can never start another.
+   * A credential is only ever returned if it is valid by `fresh` (or was just obtained from the provider); otherwise this throws.
+   */
+  async function refresh(who: Who, p: OAuthProvider, t: OAuthTokens, retried = false): Promise<OAuthTokens> {
     // The refresh is over for this credential: disconnect the user, but ONLY by deleting the version we refreshed (one compare-and-delete statement).
-    // When it deletes nothing, someone saved a newer credential meanwhile (another replica's rotation, or a reconnect): that one is the answer.
+    // When it deletes nothing, someone saved a newer credential meanwhile (another replica's rotation, or a reconnect). That one is judged like any
+    // other: valid, it is the answer; expired, it is refreshed ONCE with its own refresh token (under the same rules); otherwise the user reconnects.
+    // An expired token is never returned, and there is no loop.
     const drop = async (): Promise<OAuthTokens> => {
       const gone = await store.deleteToken(who, p.id, { ifVersion: t.version }).catch(() => false)
       if (!gone) {
         const newer = await store.getToken(who, p.id).catch(() => null)
-        if (newer && newer.version !== t.version) return newer
+        if (newer && newer.version !== t.version) {
+          if (fresh(newer)) return newer
+          if (!retried) return refresh(who, p, newer, true)
+        }
       }
       throw reconnect('oauth_expired')
     }
@@ -313,7 +325,7 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
         // another replica may have rotated the token a moment ago: use what it stored before calling the user disconnected (an optimisation; the
         // delete below is what is safe if it saves one between this read and the delete)
         const again = await store.getToken(who, p.id).catch(() => null)
-        if (again && again.version !== t.version && (again.expiresAt === null || again.expiresAt - now() > REFRESH_SKEW_MS)) return again
+        if (again && again.version !== t.version && fresh(again)) return again
         return drop()
       }
       if (e instanceof A2aError && (e.code === 'canceled' || e.code === 'timeout')) throw e
@@ -401,7 +413,7 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
         throw new A2aError('unavailable', 'Não foi possível ler a conexão.')
       }
       if (!t) throw reconnect('oauth_not_connected')
-      if (t.expiresAt !== null && t.expiresAt - now() <= REFRESH_SKEW_MS) {
+      if (!fresh(t)) {
         const k = `${who.email.toLowerCase()}|${providerId}`
         let run = inflight.get(k)
         if (!run) {
