@@ -288,6 +288,22 @@ test('abort signal: a running job rejects aborted and closes its context; a queu
   await h.close()
 })
 
+test('completed renders remove their abort listener from a reused signal', async () => {
+  const w = fakeWorld()
+  const { h } = host(w)
+  const listeners = new Set<EventListenerOrEventListenerObject>()
+  const signal = {
+    aborted: false,
+    addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => { listeners.add(listener) },
+    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => { listeners.delete(listener) },
+  } as unknown as AbortSignal
+
+  for (let i = 0; i < 24; i++) await h.render(`<section>Slide ${i}</section>`, { signal })
+
+  assert.equal(listeners.size, 0, 'completed jobs must not retain abort callbacks')
+  await h.close()
+})
+
 test('crash: a dead browser fails its in-flight job, then relaunches after the backoff (doubling)', async () => {
   const w = fakeWorld()
   const { h, k } = host(w)
