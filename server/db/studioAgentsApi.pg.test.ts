@@ -186,6 +186,49 @@ test('writes: editor edits (CAS on revision) but not members, share or delete; a
   assert.ok(typeof ((await s.create(BOB, { name: 'mine' })) as { id: number }).id === 'number', 'the limit is per owner')
 })
 
+test('owner limit remains 25 for concurrent creates', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const base = storesOf(d).studio
+  for (let i = 0; i < 24; i++) await base.create(STR, { name: `existing${i}` })
+
+  let countReads = 0
+  let release!: () => void
+  const bothCountReads = new Promise<void>((resolve) => { release = resolve })
+  const tx = async (who: Who, fn: (c: any) => Promise<any>, o: { admin?: boolean } = {}) =>
+    as(d.db, d.sp, async (c) => {
+      await c.query('BEGIN')
+      try {
+        await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true), set_config('app.user_groups', $3, true)`, [who.email, o.admin ? 'on' : 'off', JSON.stringify(GROUPS[who.email] ?? [])])
+        const gated = {
+          query: async (sql: string, params?: unknown[]) => {
+            const result = await c.query(sql, params as any)
+            if (sql.includes('SELECT count(*)') && sql.includes('FROM studio_agents')) {
+              countReads++
+              if (countReads === 2) release()
+              await bothCountReads
+            }
+            return result
+          },
+        }
+        const result = await fn(gated as any)
+        await c.query('COMMIT')
+        return result
+      } catch (error) {
+        await c.query('ROLLBACK').catch(() => {})
+        throw error
+      }
+    })
+  const concurrent = createStudioStore(tx as any)
+  const results = await Promise.all([
+    concurrent.create(STR, { name: 'racing-one' }),
+    concurrent.create(STR, { name: 'racing-two' }),
+  ])
+
+  const limitCount = results.filter((result) => result === 'limit').length
+  const ownerCount = Number((await admin(`SELECT count(*) AS n FROM ai_prism.studio_agents WHERE owner_email = '${STR.email}'`, d.db)).rows[0].n)
+  assert.deepEqual({ limitCount, ownerCount }, { limitCount: 1, ownerCount: 25 })
+})
+
 test('save inserts the next immutable version by CAS on the latest version (the draft follows, the revision does not move); publish pins an existing version and validates it inside the transaction; versions are readable by owner and editor only', { skip: SKIP }, async () => {
   const d = await deployment()
   const { studio: s } = storesOf(d)
