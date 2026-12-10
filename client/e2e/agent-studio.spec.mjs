@@ -496,13 +496,14 @@ test('keyboard only: the whole graph is built and wired without a pointer (palet
   await pressAdd('Reply')
   await page.keyboard.type('{{llm_1.output}}')
   // The Connections select: focus it and use the KEYS, no pointer and no selectOption. How a closed native select takes keys differs by platform
-  // (macOS: type-ahead commits; Linux/Windows: Arrow keys commit and type-ahead may not), so the keys are tried in turn until the row shows.
+  // (Linux/Windows: ArrowDown commits the first option at once; macOS: ArrowDown only opens the popup, where typing picks and Enter commits), so the keys
+  // are tried in that order until the row shows. A key never runs once the row is there, so the first target is what ArrowDown picks.
   const rows = page.locator('[data-edge-row]')
   const chooseByKeyboard = async (text, wantRows) => {
     const sel = page.locator('[data-connect-select="out"]')
     await sel.focus()
     await expect(sel).toBeFocused()
-    for (const keys of [() => page.keyboard.type(text), () => page.keyboard.press('ArrowDown'), () => page.keyboard.press('Enter')]) {
+    for (const keys of [() => page.keyboard.press('ArrowDown'), () => page.keyboard.type(text), () => page.keyboard.press('Enter')]) {
       if ((await rows.count()) >= wantRows) break
       await keys()
       await rows.nth(wantRows - 1).waitFor({ timeout: 1500 }).catch(() => {})
