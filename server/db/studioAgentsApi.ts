@@ -5,6 +5,7 @@
 // alone for its meaning. A run always uses the INVOKER's identity; nothing here reads another user's run, chat or output.
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
+import { studioAgentsLockName } from '../lockKeys.ts'
 import { agentRank, createStudioAgent, getStudioAgent, graphHash, listVersions, pinVersion, saveVersion, sanitizeSteps, startRun as dbStartRun, versionGraph } from './studioAgents.ts'
 import type { AgentRank, MemberKind, MemberRole, RunStatus, RunTrigger, StudioAgent, StudioAgentVersion } from './studioAgents.ts'
 import { decideShare, listNotifications, markNotificationRead, requestShare, unshareApprovedShare, withdrawShare } from './agentSharing.ts'
@@ -140,7 +141,10 @@ async function runnableVersions(c: DbClient, id: number): Promise<StudioAgentVer
 
 export function createStudioStore(tx: Tx = realTx): StudioStore {
   const ownedCount = async (c: DbClient, email: string) => Number((await c.query(`SELECT count(*) AS n FROM studio_agents WHERE owner_email = lower($1)`, [email])).rows[0].n)
-  async function insertAgent(c: DbClient, email: string, i: { name: string; description?: string; icon?: string | null; graph?: unknown }): Promise<StudioAgent> {
+  /** The cap check and the insert as one step per owner: a transaction-level advisory lock (same on every replica; RLS does not apply to it) is held to COMMIT, so a second create counts after the first has inserted. */
+  async function insertAgent(c: DbClient, email: string, i: { name: string; description?: string; icon?: string | null; graph?: unknown }): Promise<StudioAgent | 'limit'> {
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [studioAgentsLockName(email.toLowerCase())])
+    if ((await ownedCount(c, email)) >= MAX_AGENTS_PER_OWNER) return 'limit'
     const a = await createStudioAgent(c, email, { name: i.name, description: i.description, icon: i.icon })
     if (i.graph === undefined) return a
     const r = await c.query(`UPDATE studio_agents SET draft_graph = $2::jsonb WHERE id = $1 RETURNING *`, [a.id, JSON.stringify(i.graph)])
@@ -173,7 +177,6 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
 
     async create(who, input) {
       return tx(who, async (c) => {
-        if ((await ownedCount(c, who.email)) >= MAX_AGENTS_PER_OWNER) return 'limit' as const
         return insertAgent(c, who.email, input)
       })
     },
@@ -279,7 +282,6 @@ export function createStudioStore(tx: Tx = realTx): StudioStore {
       const graph = src.rank >= 2 ? src.agent.draftGraph : src.version?.graph
       if (graph === undefined || graph === null) return null
       return tx(who, async (c) => {
-        if ((await ownedCount(c, who.email)) >= MAX_AGENTS_PER_OWNER) return 'limit' as const
         return insertAgent(c, who.email, { name: `${src.agent.name.slice(0, 74)} (2)`, description: src.agent.description, icon: src.agent.icon, graph })
       })
     },
