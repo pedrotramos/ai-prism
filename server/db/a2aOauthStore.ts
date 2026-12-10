@@ -5,7 +5,7 @@
 //   tokens      the user's own rows of user_oauth_tokens (AES-256-GCM, db/agentCatalog.ts), owner-only under RLS; every statement names its owner.
 import { realTx } from './studioAgentsApi.ts'
 import type { Tx, Who } from './studioAgentsApi.ts'
-import { deleteOAuthToken, getOAuthToken, listOAuthConnections, saveOAuthToken } from './agentCatalog.ts'
+import { consumeOAuthState, deleteOAuthToken, getOAuthToken, listOAuthConnections, saveOAuthToken } from './agentCatalog.ts'
 import { recordAdminAction, actorHash } from '../audit.ts'
 import { createOAuthService, parseProviderInput } from '../a2aOauth.ts'
 import type { OAuthProvider, OAuthService, OAuthStore } from '../a2aOauth.ts'
@@ -66,7 +66,8 @@ export function createOAuthStore(tx: Tx = realTx, providers: ProviderStore = cre
     providers: (who) => providers.list(who),
     getToken: (who, id) => tx(who, (c) => getOAuthToken(c, who.email, id)),
     saveToken: (who, id, t) => tx(who, (c) => saveOAuthToken(c, who.email, id, t)),
-    deleteToken: (who, id) => tx(who, (c) => deleteOAuthToken(c, who.email, id)),
+    deleteToken: (who, id, opts) => tx(who, (c) => deleteOAuthToken(c, who.email, id, opts)),
+    consumeState: (who, stateId, expiresAt) => tx(who, (c) => consumeOAuthState(c, stateId, expiresAt)),
     connections: (who) => tx(who, (c) => listOAuthConnections(c, who.email)),
   }
 }

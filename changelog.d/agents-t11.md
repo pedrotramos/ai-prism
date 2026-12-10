@@ -17,15 +17,25 @@
 ### Security
 
 - **Fluxo OAuth com PKCE (S256) e `state` selado (agentes, T11).** O `state` leva o verificador e o e-mail cifrados (AES-256-GCM) e
-  vale uma vez, por até 10 minutos; só é aceito para a mesma pessoa e o mesmo navegador (cookie `HttpOnly`, `SameSite=Lax`, restrito
-  ao caminho do fluxo). Uma tentativa recusada não chega ao provedor. O redirecionamento volta sempre para um caminho fixo do próprio
+  vale uma vez, por até 10 minutos, **em todas as réplicas**: o uso é registrado por uma única instrução atômica numa tabela do
+  Postgres (`a2a_oauth_states`, só o hash do nonce e a validade; as linhas vencidas são apagadas a cada uso). Só é aceito para a
+  mesma pessoa e o mesmo navegador (cookie `HttpOnly`, `SameSite=Lax`, restrito ao caminho do fluxo), e um retorno que não prova
+  ser dela (inclusive o `?error=` do provedor) nunca apaga o cookie de um fluxo em andamento. Uma tentativa recusada não chega ao provedor. O redirecionamento volta sempre para um caminho fixo do próprio
   app, só com o id do provedor e um código de um conjunto fixo: nunca token, código ou texto do provedor.
 - **O token da pessoa só vai aos endereços do provedor (agentes, T11).** O token OAuth é enviado apenas a hosts que casam com os
   `hostPatterns` do provedor, em https, e um token do Databricks nunca é usado como alternativa. Os tokens ficam cifrados
   (`user_oauth_tokens`, só a própria pessoa lê), são renovados antes de vencer (uma renovação só para chamadas simultâneas) e uma
-  renovação recusada pelo provedor desconecta a pessoa, enquanto uma falha passageira mantém a conexão.
+  renovação recusada pelo provedor desconecta a pessoa apagando **só a versão que ela renovou** (comparar-e-apagar numa instrução):
+  uma credencial mais nova salva por outra réplica nunca é apagada. Uma falha passageira mantém a conexão.
+
+### Fixed
+
+- **Autorizar abre a janela e o cartão passa a "aguardando" (agentes, T11).** A janela era aberta com `noopener`, que faz `window.open`
+  devolver `null` mesmo quando abriu; o cartão tratava isso como popup bloqueado. Agora abre normalmente e corta o `opener` em seguida.
 
 ### Deploy notes
+
+- A migração 0052 cria `a2a_oauth_states` (o registro compartilhado de uso único do `state`; RLS ENABLE + FORCE, com `.down.sql`). É só DDL, idempotente.
 
 - A migração 0050 acrescenta a coluna `chat_tool_calls.agent_meta` (o aviso "Autorizar" de um agente A2A fica guardado com a chamada, para
   continuar na conversa depois que a resposta termina). É só DDL, idempotente, com `.down.sql`.

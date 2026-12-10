@@ -24,9 +24,12 @@ test('a callback state is single-use across OAuth service replicas', async () =>
     tokenUrl: `http://127.0.0.1:${address.port}/token`, clientId: 'client', scopes: [],
     hostPatterns: ['api.crm.example.com'], clientSecretRef: null, clientAuth: 'post' as const,
   }
+  // the two replicas share ONE store, as they share one database: the ledger of used states is part of it (the interface the fix defines)
+  const used = new Set<string>()
   const store = {
     async provider() { return provider },
     async saveToken() {},
+    async consumeState(_who: unknown, id: string) { if (used.has(id)) return false; used.add(id); return true },
   }
   const deps = {
     store: store as any,

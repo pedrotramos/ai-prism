@@ -138,6 +138,10 @@ export const RLS_0044_TABLES = Object.freeze(['agent_share_requests', 'user_noti
 // per-agent state, the A2A context ids of a chat session and the encrypted per-user OAuth tokens. All ENABLE + FORCE (no definer reads them).
 export const RLS_0045_TABLES = Object.freeze(['agent_catalog', 'user_agent_state', 'agent_contexts', 'user_oauth_tokens'])
 
+// created with its policies by 0052_a2a_oauth_state_ledger (v2-scope agents-t11): the shared single-use ledger of the OAuth `state` of A2A agents (sha256 of a
+// nonce and an expiry: nothing per-user). ENABLE + FORCE (no definer reads it).
+export const RLS_0052_TABLES = Object.freeze(['a2a_oauth_states'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -157,4 +161,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0043_TABLES,
   ...RLS_0044_TABLES,
   ...RLS_0045_TABLES,
+  ...RLS_0052_TABLES,
 ])

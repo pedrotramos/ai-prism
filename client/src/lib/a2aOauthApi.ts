@@ -22,11 +22,22 @@ export async function disconnectOauth(provider: string): Promise<void> {
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
 }
 
-/** Opens the authorization (the server redirects to the provider) in its own window; false when there is nothing valid to open or the browser blocked it. */
+/**
+ * Opens the authorization (the server redirects to the provider) in its own window; false when there is nothing valid to open or the browser BLOCKED it.
+ * Not `noopener`: that makes window.open return null even when the window opened, so a null could not tell blocked from opened. The window is opened
+ * normally and its `opener` is cut at once, before the provider's page can load (the navigation is asynchronous), so it never reaches back into the app.
+ */
 export function openAuthorize(provider: string, agentKey?: string | null): boolean {
   const path = startPath(provider, agentKey)
   if (!path || typeof window === 'undefined') return false
-  return window.open(path, 'aip_a2a_oauth', 'noopener') !== null
+  const w = window.open(path, 'aip_a2a_oauth')
+  if (!w) return false
+  try {
+    w.opener = null
+  } catch {
+    /* it opened; an opener that cannot be written is not a blocked popup */
+  }
+  return true
 }
 
 /** The window the provider returned to tells the app that opened it how it went (same origin, nothing but the provider id and a code). */

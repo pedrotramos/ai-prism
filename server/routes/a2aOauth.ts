@@ -40,6 +40,8 @@ const COOKIE = 'aip_a2a_oauth'
 const COOKIE_PATH = '/api/a2a/oauth'
 const COOKIE_MAX_AGE_S = 600
 const AGENT_RE = /^a2a:([1-9][0-9]{0,14})$/
+/** the refusals that happen BEFORE a return is proven to be this user's and this browser's: they never clear the nonce */
+const UNBOUND: ReadonlySet<string> = new Set(['invalid_state', 'state_expired', 'state_mismatch'])
 /** the only codes a return to the app can carry */
 const RETURN_CODES: ReadonlySet<string> = new Set(['unknown_provider', 'not_configured', 'invalid_state', 'state_expired', 'state_mismatch', 'state_used', 'exchange_failed', 'denied'])
 const code = (res: Response, status: number, c: string) => res.status(status).json({ error: c, code: c })
@@ -135,24 +137,37 @@ export default function registerA2aOauthRoutes(app: Express, deps: A2aOauthRoute
 
   app.get('/api/a2a/oauth/:provider/callback', auth, guarded('callback', async (req, res) => {
     const id = String(req.params.provider)
-    const back = (status: 'ok' | 'error', provider: string, c?: string) => {
-      clearNonce(res)
+    // `clear` is true ONLY for a return proven to be this user's and this browser's (the state opened, named her, matched the cookie nonce). Anything
+    // else is a link anybody can make her browser follow (a top-level cross-site GET carries the cookie under SameSite=Lax): it gets the same redirect
+    // but never touches the nonce of a flow she may have under way.
+    const back = (status: 'ok' | 'error', provider: string, clear: boolean, c?: string) => {
+      if (clear) clearNonce(res)
       res.setHeader('Cache-Control', 'private, no-store')
       res.setHeader('Referrer-Policy', 'no-referrer')
       const q = new URLSearchParams({ a2a_oauth: status, provider })
       if (c) q.set('code', RETURN_CODES.has(c) ? c : 'exchange_failed')
       res.redirect(302, `/?${q.toString()}`)
     }
-    if (!PROVIDER_ID_RE.test(id)) return back('error', 'unknown', 'invalid_state')
-    // the provider turned the user down (or failed): its words are never read, only that it did
-    if (typeof req.query.error === 'string' && req.query.error) return back('error', id, 'denied')
+    if (!PROVIDER_ID_RE.test(id)) return back('error', 'unknown', false, 'invalid_state')
+    const nonce = cookieOf(req, COOKIE)
+    // the provider turned the user down (or failed): its words are never read, only that it did, and only from a return that proves it is hers
+    if (typeof req.query.error === 'string' && req.query.error) {
+      let bound = true
+      try {
+        svc().checkReturn(who(req), { state: req.query.state, nonce, provider: id })
+      } catch {
+        bound = false
+      }
+      return back('error', id, bound, 'denied')
+    }
     try {
-      const r = await svc().complete(who(req), { code: req.query.code, state: req.query.state, nonce: cookieOf(req, COOKIE), provider: id })
-      back('ok', r.providerId)
+      const r = await svc().complete(who(req), { code: req.query.code, state: req.query.state, nonce, provider: id })
+      back('ok', r.providerId, true)
     } catch (e) {
       const c = e instanceof OAuthError ? e.code : 'exchange_failed'
       logger.warn(`a2a oauth: callback refused (provider=${id} code=${c})`)
-      back('error', id, c)
+      // a state that did not open, expired or is not hers/this browser's proves nothing: only a refusal AFTER the binding ends her flow
+      back('error', id, !UNBOUND.has(c), c)
     }
   }))
 

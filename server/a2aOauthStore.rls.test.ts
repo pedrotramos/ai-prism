@@ -248,7 +248,7 @@ test('migration 0050: down drops the column, up brings it back, and both stateme
 
 // ---- QA r1: the shared single-use ledger of `state`, and compare-and-delete of a refused refresh (migration 0052) -------------------------------------
 
-test('state ledger: the first consume wins on ANY replica, a replay is refused, a stranger sees no row, expired rows go', { skip: SKIP }, async () => {
+test('state ledger: the first consume wins on ANY replica, a replay is refused, a live row is never deletable, expired rows go', { skip: SKIP }, async () => {
   const d = await deployment()
   const prev = process.env.A2A_TOKEN_ENC_KEY
   process.env.A2A_TOKEN_ENC_KEY = KEY.toString('base64')
@@ -265,8 +265,10 @@ test('state ledger: the first consume wins on ANY replica, a replay is refused, 
     // concurrent consumers of one state: exactly one wins
     const race = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? replicaA : replicaB).consumeState(i % 2 ? a : b, 'c'.repeat(64), exp)))
     assert.equal(race.filter(Boolean).length, 1)
-    // the ledger holds opaque hashes only: the app role reads no live row
-    assert.deepEqual(await rowsOf(d, ANA, `SELECT * FROM a2a_oauth_states`), [])
+    // the ledger holds opaque hashes and expiries only (no e-mail, no nonce); a request with no identity reads nothing
+    assert.deepEqual(Object.keys((await rowsOf(d, ANA, `SELECT * FROM a2a_oauth_states`))[0]).sort(), ['created_at', 'expires_at', 'state_id'])
+    assert.deepEqual(await rowsOf(d, NOID, `SELECT * FROM a2a_oauth_states`), [])
+    assert.equal((await asApp(d, ANA, (c) => c.query(`DELETE FROM a2a_oauth_states`))).rowCount, 0, 'a live row cannot be deleted by anyone')
     assert.equal((await admin(`SELECT count(*)::int AS n FROM ai_prism.a2a_oauth_states`, d.db)).rows[0].n, 3)
     // an expired row is garbage-collected by the next consume (of anybody), and its key is free again only after that
     await admin(`UPDATE ai_prism.a2a_oauth_states SET expires_at = now() - interval '1 minute' WHERE state_id = '${'b'.repeat(64)}'`, d.db)

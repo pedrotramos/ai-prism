@@ -4,11 +4,14 @@
 //   begin     the URL the user is sent to: PKCE challenge, the app's own callback as the only redirect URI, and a `state` that is SEALED (the verifier and
 //             the user ride inside it, encrypted with the token key, so neither the provider nor a link reader sees them) and bound to a cookie nonce of
 //             this browser
-//   complete  the provider's return: the state must open, be fresh, name THIS user and THIS browser and not have been used; only then is the code
-//             exchanged (with the verifier) and the tokens stored. A refused state never reaches the provider
+//   complete  the provider's return: the state must open, be fresh, name THIS user and THIS browser and not have been used (a row of the shared
+//             Postgres ledger, consumed by one atomic statement, so single use holds on every replica); only then is the code exchanged (with the
+//             verifier) and the tokens stored. A refused state never reaches the provider
+//   checkReturn  the same validation without consuming: how a provider's error return proves it belongs to this user and this browser
 //   accessFor the token for a call: refreshed when it is within a minute of expiry (one refresh shared by concurrent calls; a rotated refresh token
-//             replaces the old). A refresh the provider refuses with invalid_grant disconnects the user (the row is deleted, auth_required); a provider that
-//             is down is `unavailable` and the connection stays
+//             replaces the old). A refresh the provider refuses with invalid_grant disconnects the user (auth_required) by deleting EXACTLY the credential it
+//             refreshed (compare-and-delete on its version): a newer one saved by another replica meanwhile is used, never deleted. A provider that is down
+//             is `unavailable` and the connection stays
 //
 // Failures are codes (OAuthError / A2aError); no message here carries a token, a code, a verifier, a state, a secret or the provider's words. The client
 // secret, when the provider needs one, is a Unity Catalog secret REFERENCE read like D112's (a2aSecrets.ts): never in the database, a body or a response.
@@ -157,20 +160,8 @@ export function openState(state: unknown, key: Buffer, now = Date.now()): StateP
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
-/** Single use: a nonce is accepted once until its state expires. In memory (one process); a replay on another replica is still stopped by the provider,
- *  which honours an authorization code once. */
-function createLedger(max = 10_000) {
-  const used = new Map<string, number>()
-  return {
-    consume(nonce: string, exp: number, now: number): boolean {
-      for (const [n, x] of used) if (x < now) used.delete(n)
-      if (used.has(nonce)) return false
-      if (used.size >= max) used.delete(used.keys().next().value as string)
-      used.set(nonce, exp)
-      return true
-    },
-  }
-}
+/** The ledger key of a state: the digest of its nonce (the nonce itself is the cookie's value and never stored). */
+export const stateLedgerId = (nonce: string): string => createHash('sha256').update(nonce).digest('hex')
 
 // ---- the service ---------------------------------------------------------------------------------------------------------------------------
 
@@ -179,7 +170,10 @@ export interface OAuthStore {
   providers(who: Who): Promise<OAuthProvider[]>
   getToken(who: Who, id: string): Promise<OAuthTokens | null>
   saveToken(who: Who, id: string, t: { accessToken: string; refreshToken?: string | null; expiresAt?: number | null; scopes?: string[]; subject?: string }): Promise<void>
-  deleteToken(who: Who, id: string): Promise<boolean>
+  /** `ifVersion` (OAuthTokens.version): delete only that version of the row, in one statement; omitted: whatever is there (Disconnect) */
+  deleteToken(who: Who, id: string, opts?: { ifVersion?: string }): Promise<boolean>
+  /** the shared single-use ledger of `state` (all replicas): true only for the first caller that records it */
+  consumeState(who: Who, stateId: string, expiresAt: number): Promise<boolean>
   connections(who: Who): Promise<OAuthConnection[]>
 }
 export interface OAuthAccess {
@@ -200,6 +194,8 @@ export interface OAuthService {
   redirectUri(providerId: string): string | null
   begin(who: Who, providerId: string, agentKey: string | null): Promise<{ url: string; nonce: string }>
   complete(who: Who, a: { code: unknown; state: unknown; nonce: unknown; provider?: string }): Promise<{ providerId: string; agentKey: string | null }>
+  /** validates a return that carries no code (the provider's error) exactly like `complete` does, without consuming the state; throws an OAuthError */
+  checkReturn(who: Who, a: { state: unknown; nonce: unknown; provider?: string }): void
   accessFor(who: Who, providerId: string): Promise<OAuthAccess>
   connected(who: Who, providerId: string): Promise<boolean>
   connections(who: Who): Promise<OAuthConnection[]>
@@ -235,7 +231,6 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
   const secretsOf = () => deps.secrets ?? sharedSecretReader()
   const baseOf = deps.redirectBase ?? (() => defaultRedirectBase())
   const keyOf = deps.key ?? (() => tokenKeyFromEnv())
-  const ledger = createLedger()
   const inflight = new Map<string, Promise<OAuthTokens>>()
 
   const redirectUri = (id: string) => {
@@ -299,8 +294,14 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
   const reconnect = (reason: string) => new A2aError('auth_required', 'A conexão com o provedor precisa ser refeita.', { reason })
 
   async function refresh(who: Who, p: OAuthProvider, t: OAuthTokens): Promise<OAuthTokens> {
-    const drop = async () => {
-      await store.deleteToken(who, p.id).catch(() => false)
+    // The refresh is over for this credential: disconnect the user, but ONLY by deleting the version we refreshed (one compare-and-delete statement).
+    // When it deletes nothing, someone saved a newer credential meanwhile (another replica's rotation, or a reconnect): that one is the answer.
+    const drop = async (): Promise<OAuthTokens> => {
+      const gone = await store.deleteToken(who, p.id, { ifVersion: t.version }).catch(() => false)
+      if (!gone) {
+        const newer = await store.getToken(who, p.id).catch(() => null)
+        if (newer && newer.version !== t.version) return newer
+      }
       throw reconnect('oauth_expired')
     }
     if (!t.refreshToken) return drop()
@@ -309,9 +310,10 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
       r = await tokenRequest(p, { grant_type: 'refresh_token', refresh_token: t.refreshToken })
     } catch (e) {
       if (e instanceof GrantRefused) {
-        // another replica may have rotated the token a moment ago: use what it stored before calling the user disconnected
+        // another replica may have rotated the token a moment ago: use what it stored before calling the user disconnected (an optimisation; the
+        // delete below is what is safe if it saves one between this read and the delete)
         const again = await store.getToken(who, p.id).catch(() => null)
-        if (again && again.refreshToken !== t.refreshToken && (again.expiresAt === null || again.expiresAt - now() > REFRESH_SKEW_MS)) return again
+        if (again && again.version !== t.version && (again.expiresAt === null || again.expiresAt - now() > REFRESH_SKEW_MS)) return again
         return drop()
       }
       if (e instanceof A2aError && (e.code === 'canceled' || e.code === 'timeout')) throw e
@@ -319,7 +321,17 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
     }
     const next = { accessToken: r.accessToken, refreshToken: r.refreshToken ?? t.refreshToken, expiresAt: r.expiresAt, scopes: r.scopes ?? t.scopes }
     await store.saveToken(who, p.id, { ...next, refreshToken: r.refreshToken ?? null }) // a missing rotation keeps the stored refresh token
-    return next
+    return { ...next, version: '' } // the saved row has a new version; it is read again by the next call
+  }
+
+  /** The state of a return, if and only if it opens, is fresh and names THIS user, THIS browser (the cookie nonce) and this provider. Consumes nothing. */
+  function openBound(who: Who, a: { state: unknown; nonce: unknown; provider?: string }): StatePayload {
+    const key = sealKey()
+    const st = readState(a.state, key)
+    if (!st) throw new OAuthError('invalid_state')
+    if (st.exp < now()) throw new OAuthError('state_expired')
+    if (st.email !== who.email.toLowerCase() || typeof a.nonce !== 'string' || !a.nonce || !same(st.nonce, a.nonce) || (a.provider !== undefined && a.provider !== st.provider)) throw new OAuthError('state_mismatch')
+    return st
   }
 
   return {
@@ -345,14 +357,21 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
       return { url: u.toString(), nonce }
     },
 
+    checkReturn(who, a) {
+      openBound(who, a)
+    },
+
     async complete(who, a) {
-      const key = sealKey()
-      const st = readState(a.state, key)
-      if (!st || typeof a.code !== 'string' || !a.code || a.code.length > 4096) throw new OAuthError('invalid_state')
-      if (st.exp < now()) throw new OAuthError('state_expired')
-      // the binding: this user, this browser (the cookie nonce), this provider. A refused attempt neither burns the state nor reaches the provider
-      if (st.email !== who.email.toLowerCase() || typeof a.nonce !== 'string' || !a.nonce || !same(st.nonce, a.nonce) || (a.provider !== undefined && a.provider !== st.provider)) throw new OAuthError('state_mismatch')
-      if (!ledger.consume(st.nonce, st.exp, now())) throw new OAuthError('state_used')
+      if (typeof a.code !== 'string' || !a.code || a.code.length > 4096) throw new OAuthError('invalid_state')
+      const st = openBound(who, a)
+      // single use, on every replica: one statement against the shared ledger. A refused attempt above neither burns the state nor reaches the provider
+      let first: boolean
+      try {
+        first = await store.consumeState(who, stateLedgerId(st.nonce), st.exp)
+      } catch {
+        throw new OAuthError('exchange_failed') // no ledger, no exchange: fail closed
+      }
+      if (!first) throw new OAuthError('state_used')
       const p = await store.provider(who, st.provider)
       if (!p) throw new OAuthError('unknown_provider')
       const redirect = redirectUri(p.id)

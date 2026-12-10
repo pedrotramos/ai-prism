@@ -38,7 +38,9 @@ test('a real noopener popup leaves the OAuth card waiting instead of reporting a
     await card.getByRole('button', { name: 'Authorize' }).click()
     const popup = await popupPromise
     await popup.waitForLoadState('domcontentloaded')
-    expect(await page.evaluate(() => window.__nativeOpenReturnedNull)).toBe(true)
+    // not opened with noopener: the native call hands back the window (null would mean blocked), and the page cuts its opener at once
+    expect(await page.evaluate(() => window.__nativeOpenReturnedNull)).toBe(false)
+    expect(await popup.evaluate(() => window.opener)).toBe(null)
     expect(new URL(popup.url()).pathname).toBe('/api/a2a/oauth/crm/start')
     await expect(card).toHaveAttribute('data-phase', 'waiting')
   } finally {

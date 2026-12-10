@@ -93,7 +93,7 @@ for (const theme of THEMES) {
     // Authorize: the server's start route, with the agent, in its own window
     await card.getByRole('button', { name: 'Authorize' }).click()
     const opened = await page.evaluate(() => window.__opened)
-    expect(opened).toEqual([{ url: '/api/a2a/oauth/crm/start?agent=a2a%3A3', name: 'aip_a2a_oauth', features: 'noopener' }])
+    expect(opened).toEqual([{ url: '/api/a2a/oauth/crm/start?agent=a2a%3A3', name: 'aip_a2a_oauth' }]) // no `noopener` feature: it would make a blocked popup and an opened one both null
     await expect(card).toHaveAttribute('data-phase', 'waiting')
     await expect(card.getByText('Finish the authorization in the window that opened, then come back here.')).toBeVisible()
     await shoot(page, card, `card-waiting-${theme}`)

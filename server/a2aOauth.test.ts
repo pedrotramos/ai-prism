@@ -28,21 +28,29 @@ const providerOf = (idp: any, over: Record<string, unknown> = {}) => ({
   hostPatterns: ['api.crm.example.com'], clientSecretRef: null, clientAuth: 'post', ...over,
 })
 
-function fakeStore(providers: any[]) {
+/** The store as the service sees it, with the two shared things a real database gives every replica: versioned rows and the state ledger. */
+function fakeStore(providers: any[], shared = { used: new Set<string>() }) {
   const tokens = new Map<string, any>()
   const calls: string[] = []
+  let v = 0
   const k = (w: any, p: string) => `${w.email}|${p}`
   return {
-    tokens, calls,
+    tokens, calls, shared,
     async provider(_w: any, id: string) { return providers.find((p) => p.id === id) ?? null },
     async providers() { return providers },
-    async getToken(w: any, id: string) { calls.push(`get:${w.email}`); return tokens.get(k(w, id)) ?? null },
+    async getToken(w: any, id: string) { calls.push(`get:${w.email}`); const t = tokens.get(k(w, id)); return t ? { ...t } : null },
     async saveToken(w: any, id: string, t: any) {
       calls.push(`save:${w.email}`)
       const prev = tokens.get(k(w, id))
-      tokens.set(k(w, id), { accessToken: t.accessToken, refreshToken: t.refreshToken ?? prev?.refreshToken ?? null, expiresAt: t.expiresAt ?? null, scopes: t.scopes ?? [], subject: t.subject })
+      tokens.set(k(w, id), { version: `v${++v}`, accessToken: t.accessToken, refreshToken: t.refreshToken ?? prev?.refreshToken ?? null, expiresAt: t.expiresAt ?? null, scopes: t.scopes ?? [], subject: t.subject })
     },
-    async deleteToken(w: any, id: string) { calls.push(`delete:${w.email}`); return tokens.delete(k(w, id)) },
+    async deleteToken(w: any, id: string, o?: { ifVersion?: string }) {
+      calls.push(`delete:${w.email}`)
+      const t = tokens.get(k(w, id))
+      if (!t || (o?.ifVersion !== undefined && t.version !== o.ifVersion)) return false
+      return tokens.delete(k(w, id))
+    },
+    async consumeState(_w: any, id: string) { calls.push('consume'); if (shared.used.has(id)) return false; shared.used.add(id); return true },
     async connections() { return [] },
   }
 }
@@ -377,5 +385,69 @@ test('disconnect deletes the user\'s tokens and only theirs', async () => {
     assert.equal(h.store.tokens.size, 1)
     assert.equal(await h.svc.disconnect(ANA, 'crm'), true)
     assert.equal(h.store.tokens.size, 0)
+  } finally { await h.close() }
+})
+
+// ---- QA r1 ------------------------------------------------------------------------------------------------------------------------------------
+
+test('single use holds across services that share the ledger (replicas), and a refused attempt consumes nothing', async () => {
+  const h = await harness()
+  try {
+    const replica = createOAuthService({ store: h.store as any, cfg: () => cfg, key: () => KEY, now: () => h.clock.t, redirectBase: () => BASE })
+    const a = await h.authorize()
+    await assert.rejects(replica.complete(BIA, { code: a.code, state: a.state, nonce: a.nonce }), { code: 'state_mismatch' })
+    assert.equal(h.store.shared.used.size, 0, 'a refused attempt burns nothing')
+    await h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce })
+    await assert.rejects(replica.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce }), { code: 'state_used' })
+    assert.equal(h.idp.tokenRequests().length, 1)
+    assert.match([...h.store.shared.used][0]!, /^[0-9a-f]{64}$/, 'the ledger holds a digest, never the nonce')
+    assert.ok(![...h.store.shared.used].some((id) => id === a.nonce))
+  } finally { await h.close() }
+})
+
+test('a ledger that cannot be reached fails closed: nothing is exchanged', async () => {
+  const h = await harness()
+  try {
+    const a = await h.authorize()
+    h.store.consumeState = async () => { throw new Error('db down') }
+    await assert.rejects(h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce }), { code: 'exchange_failed' })
+    assert.equal(h.idp.tokenRequests().length, 0)
+    assert.equal(h.store.tokens.size, 0)
+  } finally { await h.close() }
+})
+
+test('checkReturn: the same binding as complete, and it consumes nothing', async () => {
+  const h = await harness()
+  try {
+    const a = await h.authorize()
+    h.svc.checkReturn(ANA, { state: a.state, nonce: a.nonce, provider: 'crm' })
+    assert.throws(() => h.svc.checkReturn(BIA, { state: a.state, nonce: a.nonce }), { code: 'state_mismatch' })
+    assert.throws(() => h.svc.checkReturn(ANA, { state: a.state, nonce: 'other' }), { code: 'state_mismatch' })
+    assert.throws(() => h.svc.checkReturn(ANA, { state: a.state, nonce: a.nonce, provider: 'other' }), { code: 'state_mismatch' })
+    assert.throws(() => h.svc.checkReturn(ANA, { state: 'forged', nonce: a.nonce }), { code: 'invalid_state' })
+    assert.throws(() => h.svc.checkReturn(ANA, { state: undefined, nonce: a.nonce }), { code: 'invalid_state' })
+    assert.equal(h.store.shared.used.size, 0)
+    await h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce })
+    h.clock.t += 11 * 60_000
+    assert.throws(() => h.svc.checkReturn(ANA, { state: a.state, nonce: a.nonce }), { code: 'state_expired' })
+  } finally { await h.close() }
+})
+
+test('a refused refresh deletes only the version it refreshed; a newer credential saved meanwhile is the answer', async () => {
+  const h = await harness()
+  try {
+    const first = await connected(h)
+    h.idp.scenario = 'revoked'
+    h.clock.t += 3600_001
+    // the other replica saves a rotated credential in the window between this one's re-read and its delete
+    const real = h.store.deleteToken.bind(h.store)
+    h.store.deleteToken = async (w: any, id: string, o?: { ifVersion?: string }) => {
+      await h.store.saveToken(w, id, { accessToken: 'fresh-access', refreshToken: 'fresh-refresh', expiresAt: h.clock.t + 3600_000 })
+      return real(w, id, o)
+    }
+    const a = await h.svc.accessFor(ANA, 'crm')
+    assert.equal(a.token, 'fresh-access')
+    assert.equal(h.store.tokens.get('ana@example.com|crm').accessToken, 'fresh-access', 'the row is the newer one')
+    assert.notEqual(first.access, 'fresh-access')
   } finally { await h.close() }
 })

@@ -18,8 +18,9 @@ test('a stale replica invalid_grant cannot delete the token another replica just
   const releaseDelete = gate()
   const saveFinished = gate()
   let requestCount = 0
-  let row: { accessToken: string; refreshToken: string | null; expiresAt: number | null; scopes: string[] } | null = {
-    accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: Date.now(), scopes: [],
+  let version = 1
+  let row: { version: string; accessToken: string; refreshToken: string | null; expiresAt: number | null; scopes: string[] } | null = {
+    version: 'v1', accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: Date.now(), scopes: [],
   }
   const server = http.createServer((req, res) => {
     req.resume()
@@ -50,15 +51,18 @@ test('a stale replica invalid_grant cannot delete the token another replica just
     async providers() { return [provider] },
     async getToken() { return row && { ...row } },
     async saveToken(_who: unknown, _id: string, tokens: { accessToken: string; refreshToken?: string | null; expiresAt?: number | null; scopes?: string[] }) {
-      row = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? row?.refreshToken ?? null, expiresAt: tokens.expiresAt ?? null, scopes: tokens.scopes ?? [] }
+      row = { version: `v${++version}`, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? row?.refreshToken ?? null, expiresAt: tokens.expiresAt ?? null, scopes: tokens.scopes ?? [] }
       saveFinished.open()
     },
-    async deleteToken() {
+    // compare-and-delete, decided when the statement runs (after the other replica's save), as one SQL statement is
+    async deleteToken(_who: unknown, _id: string, opts?: { ifVersion?: string }) {
       deleteStarted.open()
       await releaseDelete.promise
+      if (!row || (opts?.ifVersion !== undefined && row.version !== opts.ifVersion)) return false
       row = null
       return true
     },
+    async consumeState() { return true },
     async connections() { return [] },
   }
   const now = Date.now()

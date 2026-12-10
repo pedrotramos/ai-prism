@@ -28,14 +28,17 @@ const cfg = a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1' })
 
 function fakeTokens() {
   const rows = new Map<string, any>()
+  const used = new Set<string>() // the shared ledger of `state`
+  let v = 0
   return {
-    rows,
+    rows, used,
     async provider() { return null },
     async providers() { return [] },
-    async getToken(w: any, id: string) { return rows.get(`${w.email}|${id}`) ?? null },
-    async saveToken(w: any, id: string, t: any) { rows.set(`${w.email}|${id}`, { accessToken: t.accessToken, refreshToken: t.refreshToken ?? null, expiresAt: t.expiresAt ?? null, scopes: t.scopes ?? [], hasRefresh: !!t.refreshToken, updatedAt: 1 }) },
-    async deleteToken(w: any, id: string) { return rows.delete(`${w.email}|${id}`) },
-    async connections(w: any) { return [...rows.entries()].filter(([k]) => k.startsWith(`${w.email}|`)).map(([k, v]) => ({ providerId: k.split('|')[1], expiresAt: v.expiresAt, scopes: v.scopes, hasRefresh: v.hasRefresh, updatedAt: v.updatedAt })) },
+    async getToken(w: any, id: string) { const r = rows.get(`${w.email}|${id}`); return r ? { ...r } : null },
+    async saveToken(w: any, id: string, t: any) { rows.set(`${w.email}|${id}`, { version: `v${++v}`, accessToken: t.accessToken, refreshToken: t.refreshToken ?? null, expiresAt: t.expiresAt ?? null, scopes: t.scopes ?? [], hasRefresh: !!t.refreshToken, updatedAt: 1 }) },
+    async deleteToken(w: any, id: string, o?: { ifVersion?: string }) { const r = rows.get(`${w.email}|${id}`); return !!r && (o?.ifVersion === undefined || r.version === o.ifVersion) && rows.delete(`${w.email}|${id}`) },
+    async consumeState(_w: any, id: string) { if (used.has(id)) return false; used.add(id); return true },
+    async connections(w: any) { return [...rows.entries()].filter(([k]) => k.startsWith(`${w.email}|`)).map(([k, x]) => ({ providerId: k.split('|')[1], expiresAt: x.expiresAt, scopes: x.scopes, hasRefresh: x.hasRefresh, updatedAt: x.updatedAt })) },
   }
 }
 function fakeProviders(initial: any[]) {
