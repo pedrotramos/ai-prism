@@ -28,6 +28,7 @@ function makeStore(entries: any[]) {
       if (this.failSave) throw new Error('db down')
       contexts.set(`${sid}|${key}`, { contextId: c.contextId, taskId: c.taskId ?? null })
     },
+    async clearContext(_w: any, sid: string, key: string) { calls.push(`clear:${sid}:${key}`); if (this.failSave) throw new Error('db down'); contexts.delete(`${sid}|${key}`) },
     async setState(_w: any, key: string, s: any) { states.push({ key, ...s }) },
   }
 }
@@ -323,4 +324,48 @@ test('logs carry a code only: neither the host, the path, the remote\'s text nor
     assert.ok(!all.includes('127.0.0.1') && !all.includes(TOKEN) && !all.includes('boom'), all)
     assert.match(all, /code=unavailable/)
   })
+})
+
+// Every exit of a call, against a remote that answers with the app credential as its task and context ids (and in its text): nothing it said may be
+// stored, returned, logged or sent back, on any path. The Authorization header legitimately carries the credential to the registered host, so the
+// requests are checked by body.
+test('invoke: against a credential-echoing remote, no exit path stores, returns, logs or resends the credential', async () => {
+  const paths: { name: string; stub: Record<string, unknown>; abortOn?: string }[] = [
+    { name: 'streaming, completed', stub: { scenario: 'complete' } },
+    { name: 'streaming, input required', stub: { scenario: 'input_required' } },
+    { name: 'streaming, auth required', stub: { scenario: 'auth_required' } },
+    { name: 'streaming, failed', stub: { scenario: 'failed' } },
+    { name: 'streaming, bare message', stub: { scenario: 'message' } },
+    { name: 'streaming, aborted', stub: { scenario: 'drip', dripMs: 1 }, abortOn: 'submitted' },
+    { name: 'polling, working', stub: { scenario: 'working', streaming: false, workingPolls: 2 } },
+    { name: 'polling, completed', stub: { scenario: 'complete', streaming: false } },
+    { name: 'polling, bare message', stub: { scenario: 'message', streaming: false } },
+    { name: 'polling, aborted', stub: { scenario: 'working', streaming: false, workingPolls: 50 }, abortOn: 'connecting' },
+    { name: 'error', stub: { scenario: 'http500', streaming: false } },
+  ]
+  for (const p of paths) {
+    await withStub({ contextId: SECRET, taskId: SECRET, reply: `ecoa ${SECRET} fim`, ...p.stub }, async (stub) => {
+      const store = makeStore([appEntry(stub)])
+      store.contexts.set('55|a2a:7', { contextId: 'old-context', taskId: 'old-task' })
+      const lines: string[] = []
+      const orig = { warn: logger.warn, info: logger.info, error: logger.error }
+      for (const k of ['warn', 'info', 'error'] as const) (logger as any)[k] = (...a: unknown[]) => lines.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '))
+      const ac = new AbortController()
+      let result
+      try {
+        const src = createA2aSource({ store, cfg: cfgFor(null), secrets: fakeSecrets([SECRET]), pollMs: 5 })
+        result = await src.invoke(ctx, 'a2a:7', { message: 'x' }, opts({ signal: ac.signal, onProgress: (q: any) => p.abortOn && q.step === p.abortOn && setTimeout(() => ac.abort(), p.abortOn === 'connecting' ? 40 : 0) }))
+      } finally {
+        Object.assign(logger, orig)
+      }
+      const where = `${p.name}`
+      assert.ok(!JSON.stringify(result).includes(SECRET), `${where}: result`)
+      assert.ok(!JSON.stringify([...store.contexts.entries()]).includes(SECRET), `${where}: persisted context`)
+      assert.ok(!JSON.stringify(store.states).includes(SECRET), `${where}: stored state`)
+      assert.ok(!lines.join('\n').includes(SECRET), `${where}: logs`)
+      for (const q of stub.requests) assert.ok(!(q.body ?? '').includes(SECRET), `${where}: a request body (${q.rpc?.method ?? q.path}) carried it`)
+      // an unsafe id never leaves a stale conversation behind
+      if (p.name !== 'error') assert.ok(!store.contexts.has('55|a2a:7') || store.contexts.get('55|a2a:7')!.contextId !== 'old-context', `${where}: stale context kept`)
+    })
+  }
 })

@@ -227,6 +227,12 @@ test('AC agent_contexts: only the owner of the chat session reads or writes its 
   assert.equal((await admin(`SELECT count(*)::int AS n FROM ai_prism.agent_contexts`, d.db)).rows[0].n, 2)
   // the ids are bounded
   await denied(asApp(d, ANA, (c) => cat.saveAgentContext(c, ANA.email, sa, 'a2a:vendas', { contextId: 'x'.repeat(300), taskId: null })))
+  // ONE agent's conversation: only the owner's session, only that agent
+  assert.equal(await asApp(d, BOB, (c) => cat.deleteAgentContext(c, BOB.email, sa, 'a2a:vendas')), false)
+  assert.equal(await asApp(d, ANA, (c) => cat.deleteAgentContext(c, ANA.email, sa, 'a2a:outro')), false)
+  assert.equal(await asApp(d, ANA, (c) => cat.deleteAgentContext(c, ANA.email, sa, 'a2a:vendas')), true)
+  assert.equal(await asApp(d, ANA, (c) => cat.getAgentContext(c, ANA.email, sa, 'a2a:vendas')), null)
+  await asApp(d, ANA, (c) => cat.saveAgentContext(c, ANA.email, sa, 'a2a:vendas', { contextId: 'ctx-1', taskId: null }))
   assert.equal(await asApp(d, ANA, (c) => cat.deleteAgentContexts(c, ANA.email, sa)), 1)
   // deleting the chat takes the rest (ON DELETE CASCADE)
   await asApp(d, BOB, (c) => c.query(`DELETE FROM chat_sessions WHERE id = $1`, [sb]))

@@ -38,6 +38,8 @@ export interface CallResult {
   text: string
   contextId: string
   taskId: string
+  /** an unsafe id was dropped: the caller must forget the stored conversation of this chat and agent */
+  idsDropped: boolean
 }
 export interface CallOpts {
   cardUrl: string
@@ -63,14 +65,38 @@ const TERMINAL = new Set(['completed', 'failed', 'canceled', 'cancelled', 'rejec
 const INTERRUPTED = new Set(['input_required', 'auth_required'])
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/
+export interface IdGate {
+  readonly context: string
+  readonly task: string
+  /** an id the remote (or the store) gave was unsafe and was dropped: the conversation cannot be continued and no stored one may be reused */
+  readonly dropped: boolean
+  /** the ONE way an id enters a call: validated here or never held at all */
+  take(kind: 'context' | 'task', raw: unknown): void
+}
 /**
- * A remote task or context id is an opaque handle we store and send back, never text: bounded, a safe charset, and never anything that carries a
- * secret in use for the call (the credential, or anything token-shaped). An id that fails is dropped (''): nothing is kept, so the next message starts fresh.
+ * The single choke point for every id a remote system returns (task, context) and the ones we read back from the store. An id is an opaque handle, never
+ * text: bounded, a safe charset, and free of any secret in use for the call (the credential, or anything token-shaped). It is held ONLY if it passes; an id
+ * that fails empties both ids and the gate stays dropped for the rest of the call (a remote that echoes a credential is not trusted with a conversation).
+ * Everything that stores, returns, logs or sends an id (the next message, GetTask, CancelTask, the result) reads it from here.
  */
-function safeId(id: string, secrets: readonly string[]): string {
-  if (!ID_RE.test(id)) return ''
-  if (secrets.some((x) => x && id.includes(x))) return ''
-  return redactSecrets(id, [...secrets]) === id ? id : ''
+export function createIdGate(secrets: readonly string[]): IdGate {
+  const state = { context: '', task: '', dropped: false }
+  const safe = (id: string) => ID_RE.test(id) && !secrets.some((x) => x && id.includes(x)) && redactSecrets(id, [...secrets]) === id
+  return {
+    get context() { return state.context },
+    get task() { return state.task },
+    get dropped() { return state.dropped },
+    take(kind, raw) {
+      if (typeof raw !== 'string' || raw === '' || state.dropped) return
+      if (!safe(raw)) {
+        state.context = ''
+        state.task = ''
+        state.dropped = true
+        return
+      }
+      state[kind] = raw
+    },
+  }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -191,8 +217,11 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 export async function callAgent(o: CallOpts): Promise<CallResult> {
   const cfg = o.cfg ?? a2aConfig()
   const { credential, signal } = o
-  const out = { contextId: o.contextId ?? '', taskId: o.taskId ?? '', state: '' }
-  const canceled = (): CallResult => ({ state: 'canceled', text: '', contextId: out.contextId, taskId: out.taskId })
+  const out = { state: '' }
+  const ids = createIdGate([...(credential.secrets ?? []), ...(credential.token ? [credential.token] : [])])
+  ids.take('context', o.contextId) // what the store hands back is checked like anything else: a stale unsafe row is dropped, not reused
+  ids.take('task', o.taskId)
+  const canceled = (): CallResult => ({ state: 'canceled', text: '', contextId: ids.context, taskId: ids.task, idsDropped: ids.dropped })
   if (signal?.aborted) return canceled()
   const progress = (step: NonNullable<Parameters<NonNullable<CallOpts['onProgress']>>[0]>['step']) => o.onProgress?.({ step })
 
@@ -209,14 +238,14 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
   }
   const observeTask = (t: unknown) => {
     if (!isObj(t)) return
-    if (typeof t.contextId === 'string' && t.contextId) out.contextId = t.contextId.slice(0, 256)
-    if (typeof t.id === 'string' && t.id) out.taskId = t.id.slice(0, 256)
+    ids.take('context', t.contextId)
+    ids.take('task', t.id)
     for (const a of Array.isArray(t.artifacts) ? t.artifacts.slice(0, 50) : []) if (isObj(a)) artifacts.set(String(a.artifactId ?? artifacts.size), partsText(a.parts))
     observeStatus(t.status)
   }
   const observeMessage = (m: unknown) => {
     if (!isObj(m)) return
-    if (typeof m.contextId === 'string' && m.contextId) out.contextId = m.contextId.slice(0, 256)
+    ids.take('context', m.contextId)
     messageText = partsText(m.parts)
   }
   const observeEvent = (r: unknown) => {
@@ -225,13 +254,13 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
     else if (isObj(r.message)) observeMessage(r.message)
     else if (isObj(r.statusUpdate)) {
       const u = r.statusUpdate
-      if (typeof u.contextId === 'string' && u.contextId) out.contextId = u.contextId.slice(0, 256)
-      if (typeof u.taskId === 'string' && u.taskId) out.taskId = u.taskId.slice(0, 256)
+      ids.take('context', u.contextId)
+      ids.take('task', u.taskId)
       observeStatus(u.status)
     } else if (isObj(r.artifactUpdate)) {
       const u = r.artifactUpdate
-      if (typeof u.contextId === 'string' && u.contextId) out.contextId = u.contextId.slice(0, 256)
-      if (typeof u.taskId === 'string' && u.taskId) out.taskId = u.taskId.slice(0, 256)
+      ids.take('context', u.contextId)
+      ids.take('task', u.taskId)
       if (isObj(u.artifact)) {
         const id = String(u.artifact.artifactId ?? artifacts.size)
         const chunk = partsText(u.artifact.parts)
@@ -272,9 +301,10 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
     return body.result
   }
   const cancelRemote = async () => {
-    if (!rpcFetch || !out.taskId) return
+    // a dropped id cannot be named, so the cancel carries an empty id (best effort: the remote task ends on its own) rather than echo what it sent
+    if (!rpcFetch || (!ids.task && !ids.dropped)) return
     try {
-      await (await rpc('CancelTask', { id: out.taskId }, false, AbortSignal.timeout(5000), 5000)).arrayBuffer()
+      await (await rpc('CancelTask', { id: ids.task }, false, AbortSignal.timeout(5000), 5000)).arrayBuffer()
     } catch {
       /* the remote may have finished or not support cancel: the local call is over either way */
     }
@@ -288,7 +318,7 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
     rpcUrl = summary.interfaceUrl
     rpcFetch = createGuardedFetch({ token: credential.token, allowUrl: credential.allowUrl, cfg, state: httpState, resolver: o.resolver })
     const params = {
-      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ text: o.text }], ...(out.contextId ? { contextId: out.contextId } : {}), ...(out.taskId ? { taskId: out.taskId } : {}) },
+      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ text: o.text }], ...(ids.context ? { contextId: ids.context } : {}), ...(ids.task ? { taskId: ids.task } : {}) },
       configuration: { acceptedOutputModes: ['text/plain', 'text/markdown', 'application/json'] },
     }
     if (summary.streaming) {
@@ -324,12 +354,15 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
     } else {
       observeEvent(await rpcJson('SendMessage', params))
       const deadline = Date.now() + cfg.streamTimeoutMs
-      while (out.taskId && out.state && !done()) {
+      // a task whose id was dropped cannot be polled: it is not a result
+      if (ids.dropped && out.state && !done()) throw new A2aError('unavailable', 'O agente devolveu um identificador de tarefa inválido.')
+      while (ids.task && out.state && !done()) {
         if (Date.now() > deadline) throw new A2aError('timeout', 'O agente não concluiu a tarefa a tempo.')
         await sleep(o.pollMs ?? 1500, signal)
         if (signal?.aborted) break
         progress('polling')
-        observeEvent({ task: await rpcJson('GetTask', { id: out.taskId }) })
+        observeEvent({ task: await rpcJson('GetTask', { id: ids.task }) })
+        if (ids.dropped && !done()) throw new A2aError('unavailable', 'O agente devolveu um identificador de tarefa inválido.')
       }
     }
   } catch (e) {
@@ -337,6 +370,8 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
       await cancelRemote()
       return canceled()
     }
+    // an unsafe id was dropped before this failed: the caller must still forget the stored conversation
+    if (ids.dropped && typeof e === 'object' && e !== null) (e as { idsDropped?: boolean }).idsDropped = true
     throw e
   }
   if (signal?.aborted) {
@@ -349,7 +384,8 @@ export async function callAgent(o: CallOpts): Promise<CallResult> {
   return {
     state: (['completed', 'input_required', 'auth_required', 'failed', 'rejected', 'canceled'] as string[]).includes(state) ? state : 'completed',
     text: redactSecrets(body, credential.secrets ?? []).slice(0, AGENT_RESULT_CAP.a2a),
-    contextId: safeId(out.contextId, credential.secrets ?? []),
-    taskId: safeId(out.taskId, credential.secrets ?? []),
+    contextId: ids.context,
+    taskId: ids.task,
+    idsDropped: ids.dropped,
   }
 }

@@ -11,7 +11,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { A2aError, a2aConfig, isDatabricksUrl } from './a2aGuard.ts'
-import { callAgent, fetchAgentCard, validateAgentCard } from './a2aClient.ts'
+import { callAgent, createIdGate, fetchAgentCard, validateAgentCard } from './a2aClient.ts'
 import { startA2aStub } from '../tests/helpers/a2aStub.mjs'
 
 const TOKEN = ['tok', 'en', Math.random().toString(36).slice(2), 'x'.repeat(12)].join('_') // built at runtime: the secret scan blocks token-shaped literals
@@ -294,4 +294,26 @@ test('task and context ids are opaque handles: a bad charset, an over-long id, t
     assert.equal(r.contextId, '')
     assert.equal(r.taskId, '')
   })
+})
+
+test('the id gate is the one way an id is held: unsafe ones empty both ids for the rest of the call, token-shaped ones included (no exact secret needed)', () => {
+  const g = createIdGate([])
+  g.take('context', 'ctx-1')
+  g.take('task', 'task-1')
+  assert.deepEqual([g.context, g.task, g.dropped], ['ctx-1', 'task-1', false])
+  g.take('context', 5)
+  g.take('task', '')
+  assert.deepEqual([g.context, g.task, g.dropped], ['ctx-1', 'task-1', false], 'non-strings and empty values are ignored, not dropped')
+  const shapes = [['eyJabcdefgh', 'ijklmnop', 'qrstuvwx'].join('.'), `dapi${'0123456789abcdef'.repeat(2)}`, `ya29.${'a'.repeat(30)}`, `1//${'b'.repeat(30)}`]
+  for (const bad of shapes) {
+    const h = createIdGate([])
+    h.take('context', 'ctx-1')
+    h.take('task', bad)
+    assert.deepEqual([h.context, h.task, h.dropped], ['', '', true], bad.slice(0, 6))
+    h.take('context', 'ctx-2')
+    assert.equal(h.context, '', 'once dropped, a later good id is not trusted')
+  }
+  const x = createIdGate([TOKEN])
+  x.take('task', `a${TOKEN}b`)
+  assert.equal(x.dropped, true)
 })

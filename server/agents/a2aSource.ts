@@ -14,7 +14,7 @@ import type { Credential } from '../a2aAuth.ts'
 import type { SecretReader } from '../a2aSecrets.ts'
 import { realTx } from '../db/studioAgentsApi.ts'
 import type { Tx, Who } from '../db/studioAgentsApi.ts'
-import { getAgentContext, listCatalog, saveAgentContext, setAgentState } from '../db/agentCatalog.ts'
+import { deleteAgentContext, getAgentContext, listCatalog, saveAgentContext, setAgentState } from '../db/agentCatalog.ts'
 import type { CatalogEntry } from '../db/agentCatalog.ts'
 import { logger } from '../log.ts'
 import { errCode } from './sources.ts'
@@ -25,6 +25,8 @@ export interface A2aStore {
   entries(who: Who): Promise<CatalogEntry[]>
   getContext(who: Who, sessionId: string, key: string): Promise<{ contextId: string; taskId: string | null } | null>
   saveContext(who: Who, sessionId: string, key: string, c: { contextId: string; taskId: string | null }): Promise<void>
+  /** forget the conversation of this chat and agent (an unsafe remote id was dropped) */
+  clearContext(who: Who, sessionId: string, key: string): Promise<void>
   setState(who: Who, key: string, s: { status: string; reasonCode: string | null }): Promise<void>
 }
 export interface A2aSourceDeps {
@@ -41,6 +43,7 @@ export function createA2aStore(tx: Tx = realTx): A2aStore {
     entries: (who) => tx(who, (c) => listCatalog(c, { enabledOnly: true })),
     getContext: (who, sessionId, key) => tx(who, (c) => getAgentContext(c, who.email, sessionId, key)),
     saveContext: (who, sessionId, key, ctx) => tx(who, (c) => saveAgentContext(c, who.email, sessionId, key, ctx)),
+    clearContext: async (who, sessionId, key) => void (await tx(who, (c) => deleteAgentContext(c, who.email, sessionId, key))),
     setState: (who, key, s) => tx(who, (c) => setAgentState(c, who.email, key, s)),
   }
 }
@@ -160,7 +163,8 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
       const meta = { source: 'a2a' as const, key }
       const w = who(c)
       const sessionId = opts.sessionId
-      const fail = async (code: string): Promise<AgentToolResult> => {
+      const fail = async (code: string, dropped = false): Promise<AgentToolResult> => {
+        if (dropped && sessionId) await store.clearContext(w, sessionId, key).catch(() => {}) // an unsafe remote id: never reuse the stale conversation
         const state = stateOfFailure(code)
         logger.warn(`a2a agents: call failed (agent=${id} code=${code})`) // the error text can carry a host or a path: only the code is logged
         await store.setState(w, key, { status: state, reasonCode: /^[a-z_0-9.]{1,64}$/.test(code) ? code : 'unavailable' }).catch(() => {})
@@ -214,12 +218,13 @@ export function createA2aSource(deps: A2aSourceDeps = {}): AgentSourceAdapter {
           result = await call(await credentialFor(ref, { userToken: c.token, cfg, secrets: deps.secrets }))
         }
       } catch (e) {
-        return fail(a2aCode(e))
+        return fail(a2aCode(e), (e as { idsDropped?: boolean })?.idsDropped === true)
       }
 
-      if (sessionId && result.contextId) {
+      if (sessionId) {
         try {
-          await store.saveContext(w, sessionId, key, { contextId: result.contextId, taskId: result.state === 'input_required' ? result.taskId || null : null })
+          if (result.idsDropped) await store.clearContext(w, sessionId, key) // an unsafe id was dropped: never reuse the stale conversation
+          else if (result.contextId) await store.saveContext(w, sessionId, key, { contextId: result.contextId, taskId: result.state === 'input_required' ? result.taskId || null : null })
         } catch (e) {
           contextLost = true
           logger.warn(`a2a agents: keeping the context failed (agent=${id} code=${errCode(e)})`)

@@ -34,6 +34,8 @@ export async function startA2aStub(opts = {}) {
     streaming: opts.streaming ?? true,
     contextId: opts.contextId ?? 'ctx-1',
     taskId: opts.taskId ?? 'task-1',
+    // ids given explicitly are what this remote ALWAYS answers with (a hostile one that echoes a credential, whatever it was sent); by default it echoes the ids it was sent
+    fixedIds: opts.contextId !== undefined || opts.taskId !== undefined,
     reply: opts.reply ?? 'olá do agente',
     dripMs: opts.dripMs ?? 5,
     workingPolls: opts.workingPolls ?? 2,
@@ -86,8 +88,8 @@ export async function startA2aStub(opts = {}) {
       return task('canceled', { id: params?.id })
     }
     stub.contextSeen.push({ contextId: msg?.contextId ?? '', taskId: msg?.taskId ?? '' })
-    const contextId = msg?.contextId || stub.contextId
-    const id = msg?.taskId || stub.taskId
+    const contextId = stub.fixedIds ? stub.contextId : msg?.contextId || stub.contextId
+    const id = stub.fixedIds ? stub.taskId : msg?.taskId || stub.taskId
     switch (stub.scenario) {
       case 'message':
         return { message: { messageId: nextId('m'), role: 'ROLE_AGENT', contextId, parts: [{ text: stub.reply }] } }
@@ -106,8 +108,8 @@ export async function startA2aStub(opts = {}) {
 
   function streamEvents(params) {
     const msg = params?.message
-    const contextId = msg?.contextId || stub.contextId
-    const id = msg?.taskId || stub.taskId
+    const contextId = stub.fixedIds ? stub.contextId : msg?.contextId || stub.contextId
+    const id = stub.fixedIds ? stub.taskId : msg?.taskId || stub.taskId
     const status = (state, text) => ({ statusUpdate: { taskId: id, contextId, status: { state: STATE(state), ...(text ? { message: { messageId: nextId('m'), role: 'ROLE_AGENT', parts: [{ text }] } } : {}) } } })
     stub.contextSeen.push({ contextId: msg?.contextId ?? '', taskId: msg?.taskId ?? '' })
     if (stub.scenario === 'message') return [{ message: { messageId: nextId('m'), role: 'ROLE_AGENT', contextId, parts: [{ text: stub.reply }] } }]
