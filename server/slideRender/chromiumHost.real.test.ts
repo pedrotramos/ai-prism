@@ -38,9 +38,14 @@ after(async () => {
   await new Promise((r) => probe.close(r))
 })
 
-const skip = () => (usable ? false : '[infra-skip: no Chromium or Chrome available]')
+// decided when each test runs (the probe in before() has finished by then)
+const needsBrowser = (t: { skip: (m: string) => void }) => {
+  if (!usable) t.skip('[infra-skip: no Chromium or Chrome available]')
+  return usable
+}
 
-test('real: a clean slide renders a 1280x720 PNG and a lint report with no findings', { skip: skip() }, async () => {
+test('real: a clean slide renders a 1280x720 PNG and a lint report with no findings', async (t) => {
+  if (!needsBrowser(t)) return
   const r = await host.render('<section style="padding:60px"><h1 style="font:700 48px sans-serif;margin:0">Quarterly results</h1><p style="font:24px sans-serif">Revenue grew</p></section>')
   assert.ok(r.png && r.png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
   assert.equal(r.png.readUInt32BE(16), 1280)
@@ -50,13 +55,15 @@ test('real: a clean slide renders a 1280x720 PNG and a lint report with no findi
   assert.ok(r.metrics.renderMs > 0)
 })
 
-test('real: an overflowing slide is reported by the same checker the tests use', { skip: skip() }, async () => {
+test('real: an overflowing slide is reported by the same checker the tests use', async (t) => {
+  if (!needsBrowser(t)) return
   const r = await host.render('<section><div style="width:200px;height:20px;overflow:hidden;font:40px sans-serif">An extremely long title that cannot possibly fit its small box</div></section>', { png: false })
   assert.equal(r.png, undefined)
   assert.ok(r.lint.findings.some((f) => f.rule === 'text_overflow'), JSON.stringify(r.lint.findings.map((f) => f.rule)))
 })
 
-test('real: offline. A slide that points at a live URL reaches nothing (0 requests at the server)', { skip: skip() }, async () => {
+test('real: offline. A slide that points at a live URL reaches nothing (0 requests at the server)', async (t) => {
+  if (!needsBrowser(t)) return
   hits.length = 0
   const r = await host.render(
     `<section><h1 style="font:40px sans-serif">x</h1><img src="${base}/a.png" width=100 height=100><link rel=stylesheet href="${base}/b.css"><div style="background:url(${base}/c.png);width:50px;height:50px"></div></section>`,
@@ -67,12 +74,17 @@ test('real: offline. A slide that points at a live URL reaches nothing (0 reques
   assert.ok(r.lint.findings.some((f) => f.rule === 'broken_asset'), 'the blocked image shows as a broken asset')
 })
 
-test('real: page scripts never run (JS off + CSP), yet the checker runs through CDP', { skip: skip() }, async () => {
+test('real: page scripts, handlers and javascript: URLs never run (CSP), yet the checker runs through CDP', async (t) => {
+  if (!needsBrowser(t)) return
   const r = await host.render('<section><div id="a" style="width:100px;height:20px;overflow:hidden;font:12px sans-serif">ok</div><script>var a=document.getElementById("a");a.textContent="a very long text that would overflow the small box ".repeat(30)</script></section>', { png: false })
   assert.deepEqual(r.lint.findings.filter((f) => f.rule === 'text_overflow'), [], 'the inline script did not execute')
+  const long = 'a very long text that would overflow the small box '.repeat(30)
+  const h = await host.render(`<section><div id="b" style="width:100px;height:20px;overflow:hidden;font:12px sans-serif">ok</div><img src="data:image/gif;base64,AAAA" onerror="document.getElementById('b').textContent='${long}'" onload="document.getElementById('b').textContent='${long}'"></section>`, { png: false })
+  assert.deepEqual(h.lint.findings.filter((f) => f.rule === 'text_overflow'), [], 'inline event handlers did not execute')
 })
 
-test('real: 6 concurrent renders on a 2-page pool all complete', { skip: skip() }, async () => {
+test('real: 6 concurrent renders on a 2-page pool all complete', async (t) => {
+  if (!needsBrowser(t)) return
   const rs = await Promise.all(Array.from({ length: 6 }, (_, i) => host.render(`<section><h2 style="font:30px sans-serif">Slide ${i}</h2></section>`)))
   assert.equal(rs.length, 6)
   assert.ok(rs.every((r) => r.png && r.lint.findings.length === 0))

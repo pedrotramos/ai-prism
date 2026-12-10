@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=74fa6e8a0517e3430b10f3964182166532219760 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=32736dc9f6ef72561b9288f41fc4bfdf0a2c08e1 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1171,6 +1171,24 @@ O statement roda com o token do usuário trocado pelo escopo somente leitura `sq
 | `409` `not_exportable` | A resposta não tem o que exportar (o statement da Genie não teve sucesso, ou não é uma consulta única), ou o Databricks recusou o statement na sessão somente leitura. | Nenhuma: esperado para essa resposta. |
 
 A linha de log traz só o motivo, o status HTTP e o código de erro OAuth, nunca um token. Para desligar a exportação a qualquer momento, remova a variável ou use `off`, e republique.
+
+### 6.21 Host de renderização de slides: `DECK_VISUAL_REVIEW` e o navegador headless
+
+A revisão de decks (2.0.0) mede cada slide num navegador de verdade no servidor, para ler o mesmo layout que a pessoa vê. O host de renderização (`server/slideRender/`) é dono desse navegador. Ele sai **desligado**: `DECK_VISUAL_REVIEW` vale `off` no `env` do `app.yaml`, e com ele desligado nada é iniciado e nada é baixado em tempo de execução.
+
+`DECK_VISUAL_REVIEW` aceita `off` (padrão; qualquer outro valor também significa off), `check` (só verificações de geometria e contraste) ou `full` (verificações mais a passada de visão). Mude no `app.yaml` e faça o deploy de novo. Esta versão só adiciona o host: nenhum turno o usa até o orquestrador da revisão chegar, então a variável ainda não tem efeito visível.
+
+O que o host faz, e os limites que importam:
+
+- **Preguiçoso e limitado.** O navegador inicia no primeiro render, nunca no boot. No máximo 2 páginas renderizam ao mesmo tempo, 16 esperam na fila e o 19º trabalho é recusado na hora (o slide fica como não revisado, o deck é entregue). Cada trabalho tem 10 s. O navegador fecha após 5 min parado.
+- **Offline.** Cada trabalho roda num contexto novo: toda requisição é abortada, service workers ficam bloqueados e o documento traz uma política (`default-src 'none'`) que impede scripts e handlers da página. Fontes e imagens precisam estar embutidas (`data:`) para valer.
+- **Nenhum segredo no navegador.** O processo filho recebe só `PATH`, `HOME`, `TMPDIR`, `LANG`, `LD_LIBRARY_PATH` e o caminho de fontes: nenhum token, nenhum `DATABRICKS_*`, nenhum `PG*`. O sandbox do Chromium continua ligado.
+- **Quedas.** Um navegador que cai é reiniciado após um recuo (250 ms, dobrando, até 5 s). Três quedas ou falhas de início em 5 min abrem um disjuntor: a renderização fica desligada por 10 min e depois tenta de novo.
+- **Indisponível não é erro.** Se o navegador não consegue iniciar, `available()` é falso e a revisão informa `renderer_unavailable`; o deck é entregue do mesmo jeito.
+
+No Databricks Apps (x86_64, sem navegador no sistema) o host usa `@sparticuz/chromium` (cerca de 60 MB instalados do npm, cerca de 190 MB descompactados em `/tmp` no primeiro uso). O spike S0 mediu o sandbox real funcionando (namespaces de usuário disponíveis), cerca de 110 ms por slide e 230 MB (PSS) para 2 páginas. O host define `AWS_EXECUTION_ENV` sozinho antes de carregar o pacote, o que o faz descompactar as bibliotecas de sistema que o Apps não tem, e apaga um `/tmp/{chromium,al2023,fonts}` velho deixado por um início anterior sem elas. O `/tmp` é pequeno, então o host roda com `--disable-dev-shm-usage` e nunca grava capturas em disco. Em qualquer outro lugar usa o Chromium do Playwright ou, se faltar, o Google Chrome instalado. `SLIDE_RENDER_BROWSER` (`sparticuz`, `playwright` ou `chrome`) força um deles.
+
+Se o primeiro render num deploy novo responder `renderer_unavailable`, leia a linha de log `slide_render_unavailable` (a causa, nunca o texto do slide). As causas usuais são uma biblioteca ausente (a descompactação não rodou) ou uma plataforma sem namespaces de usuário; não existe chave que desligue o sandbox em produção.
 
 ---
 

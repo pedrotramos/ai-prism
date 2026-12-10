@@ -6,6 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createChromiumHost, scrubbedEnv, buildLaunchConfig, sanitizeBrowserArgs } from './chromiumHost.ts'
+import { setLogWriter } from '../log.ts'
 import { RenderError, visualReviewMode, isUnavailable } from './host.ts'
 
 const REPORT = {
@@ -147,12 +148,12 @@ test('render: png can be skipped (check mode needs only the lint report)', async
   await h.close()
 })
 
-test('offline: no JS, service workers blocked, every request aborted, the doc carries the check-mode CSP', async () => {
+test('offline: service workers blocked, every request aborted, the doc carries the check-mode CSP', async () => {
   const w = fakeWorld()
   const { h } = host(w)
   const r = await h.render('<section><img src="https://example.invalid/x.png"></section>')
   const o = w.contextOpts[0]
-  assert.equal(o.javaScriptEnabled, false)
+  assert.notEqual(o.javaScriptEnabled, false, 'the checker (axe) needs page JS; the CSP is what blocks the slide scripts')
   assert.equal(o.serviceWorkers, 'block')
   assert.deepEqual(o.viewport, { width: 1280, height: 720 })
   assert.match(w.docs[0], /Content-Security-Policy[^>]*default-src 'none'/)
@@ -417,4 +418,43 @@ test('a render failure inside the page is render_failed and does not count as a 
   assert.equal(w.launches.length, 1, 'the browser stays up; five bad slides do not trip the breaker')
   await h2.close()
   await h.close()
+})
+
+test('logs: a failed launch writes ONE slide_render_unavailable line with the cause and never the slide text', async () => {
+  const lines: string[] = []
+  const prev = setLogWriter((l: string) => void lines.push(l))
+  try {
+    const w = fakeWorld({ launchError: new Error('error while loading shared libraries: libnspr4.so') })
+    const { h } = host(w)
+    await h.render('<section>SECRET-SLIDE-TEXT</section>').catch(() => {})
+    await h.render('<section>SECRET-SLIDE-TEXT</section>').catch(() => {})
+    const mine = lines.filter((l) => l.includes('slide_render_unavailable'))
+    assert.equal(mine.length, 1, 'the second render is refused inside the backoff without another launch or log')
+    assert.match(mine[0]!, /libnspr4/)
+    assert.ok(!lines.join('\n').includes('SECRET-SLIDE-TEXT'))
+    await h.close()
+  } finally {
+    setLogWriter(prev)
+  }
+})
+
+test('wipeStaleExtraction: /tmp/chromium without the AL2023 libs is wiped; a complete unpack is left alone', async () => {
+  const { mkdtempSync, mkdirSync, existsSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { wipeStaleExtraction } = await import('./chromiumHost.ts')
+  const d = mkdtempSync(join(tmpdir(), 'slides-r1-wipe-'))
+  try {
+    mkdirSync(join(d, 'chromium'))
+    mkdirSync(join(d, 'fonts'))
+    assert.equal(wipeStaleExtraction(d), true)
+    assert.equal(existsSync(join(d, 'chromium')) || existsSync(join(d, 'fonts')), false)
+    mkdirSync(join(d, 'chromium'))
+    mkdirSync(join(d, 'al2023', 'lib'), { recursive: true })
+    assert.equal(wipeStaleExtraction(d), false)
+    assert.equal(existsSync(join(d, 'chromium')), true)
+    assert.equal(wipeStaleExtraction(join(d, 'nothing-here')), false)
+  } finally {
+    rmSync(d, { recursive: true, force: true })
+  }
 })
