@@ -122,6 +122,9 @@ test('AC1: share with a person as editor and a group as user; the server refusal
   await expect(dlg.locator('[data-share-unsaved]')).toHaveCount(0)
   await expect(dlg.getByRole('button', { name: 'Save access' })).toBeDisabled()
   await expect(dlg.locator('[data-share-row]').first()).toContainText('ana@example.com') // the person's order on screen is kept
+  // the group was typed "Data Team"; the server stores it lower-case and the row shows what is stored (the role and the order on screen are the person's)
+  await expect(dlg.locator('[data-share-row]').filter({ hasText: /data team/ })).toHaveCount(1)
+  await expect(dlg.locator('[data-share-row]').filter({ hasText: /Data Team/ })).toHaveCount(0)
   // closing and reopening shows the saved list
   await page.keyboard.press('Escape')
   await expect(dlg).toHaveCount(0)

@@ -1,6 +1,10 @@
 // Pure rules of the agent share dialog (agents-t8). The server is the authority (SCIM validation of every principal with the owner's token, the
 // 200 cap, the one pending request); this file only spares a round trip for what the client can already tell and maps the server's stable
 // codes to message keys. Every name that comes back from the server is shown as text.
+//
+// Identity of a member: shared/memberPrincipal.ts (trim + lower-case, every kind), the rule the server stores by. A group typed as "Data Team" is shown as
+// typed until the save answers, then as the server stored it ("data team"): the row adopts the server's spelling, the role on screen is kept.
+import { canonicalPrincipal, memberIdentity } from '../../../../shared/memberPrincipal.ts'
 
 export const MAX_MEMBERS = 200
 export type MemberKind = 'user' | 'group'
@@ -20,19 +24,19 @@ export function parsePrincipal(kind: MemberKind, raw: string): { ok: true; princ
   if (!v) return { ok: false, error: 'empty' }
   if (v.length > 256) return { ok: false, error: 'too_long' }
   if (kind === 'user') {
-    const e = v.toLowerCase()
+    const e = canonicalPrincipal(v)
     return EMAIL.test(e) ? { ok: true, principal: e } : { ok: false, error: 'invalid_email' }
   }
   return { ok: true, principal: v }
 }
 
-/** The identity of a row: its kind and principal (a person's address is case-insensitive). */
-export const rowKey = (r: { kind: string; principal: string }) => `${r.kind}:${r.kind === 'user' ? r.principal.toLowerCase() : r.principal}`
+/** The identity of a row: its kind and canonical principal, the SAME rule the server stores members by (shared/memberPrincipal.ts), for users and groups. */
+export const rowKey = memberIdentity
 
 export function addMember(rows: MemberRow[], draft: { kind: MemberKind; raw: string; role?: MemberRole }, ownerEmail: string): { ok: true; rows: MemberRow[] } | { ok: false; error: AddError } {
   const p = parsePrincipal(draft.kind, draft.raw)
   if (!p.ok) return p
-  if (draft.kind === 'user' && p.principal === ownerEmail.trim().toLowerCase()) return { ok: false, error: 'owner' }
+  if (draft.kind === 'user' && p.principal === canonicalPrincipal(ownerEmail)) return { ok: false, error: 'owner' }
   const row: MemberRow = { kind: draft.kind, principal: p.principal, role: draft.role ?? 'user' }
   if (rows.some((r) => rowKey(r) === rowKey(row))) return { ok: false, error: 'duplicate' }
   if (rows.length >= MAX_MEMBERS) return { ok: false, error: 'too_many' }
@@ -47,7 +51,7 @@ export function setRole(rows: MemberRow[], index: number, role: MemberRole): Mem
 export function rowIssues(rows: MemberRow[], ownerEmail: string): Map<number, 'invalid_email' | 'duplicate' | 'owner' | 'too_long' | 'empty'> {
   const out = new Map<number, 'invalid_email' | 'duplicate' | 'owner' | 'too_long' | 'empty'>()
   const seen = new Set<string>()
-  const owner = ownerEmail.trim().toLowerCase()
+  const owner = canonicalPrincipal(ownerEmail)
   rows.forEach((r, i) => {
     const p = parsePrincipal(r.kind, r.principal)
     if (!p.ok) out.set(i, p.error)

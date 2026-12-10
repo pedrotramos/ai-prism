@@ -124,7 +124,7 @@ test('parseRowErrors turns the server errors into per-row codes keyed by kind an
     null,
     'x',
   ])
-  assert.equal(m.get('group:Data Team'), 'invalid_member')
+  assert.equal(m.get('group:data team'), 'invalid_member', 'a group key is canonical (lower-case) too, like the rows it is looked up by')
   assert.equal(m.get('user:ana@example.com'), 'owner', 'a user key is lower-case, like the rows')
   assert.equal(m.get('user:x@example.com'), 'scim_unavailable')
   assert.equal(m.get('user:y@example.com'), 'invalid_member', 'an unknown code reads as a refused member')
@@ -198,4 +198,32 @@ test('sameMembers compares by identity and role, not by order (the server answer
   assert.equal(sameMembers(rows, rows.slice(1)), false, 'a row is missing')
   assert.equal(sameMembers([], []), true)
   assert.equal(sameMembers([u('A@Example.com')], [u('a@example.com')]), true, 'an address is case-insensitive')
+})
+
+// ---- one identity rule for every kind: trim + lower-case, as the server stores it (QA r3) ----
+test('sameMembers: a mixed-case group, a mixed-case user and stray whitespace are the same members as the server stored them', () => {
+  const onScreen = [g('Data Team', 'editor'), u('Ana@Example.com'), g('  OPS  ')]
+  const stored = [g('data team', 'editor'), g('ops'), u('ana@example.com')] // lower-cased, trimmed, sorted
+  assert.equal(sameMembers(onScreen, stored), true)
+  assert.equal(sameMembers(onScreen, [g('data team'), g('ops'), u('ana@example.com')]), false, 'a role still differs')
+})
+
+test('reconcileSaved: a group is matched by its canonical identity and shows the server (canonical) spelling; the role on screen is kept', () => {
+  const submitted = [g('Data Team'), u('Ana@Example.com', 'editor')]
+  const current = [g('Data Team', 'editor'), u('Ana@Example.com', 'editor')] // the group became editor in flight
+  const stored = [g('data team'), u('ana@example.com', 'editor')]
+  assert.deepEqual(reconcileSaved(submitted, current, stored), [g('data team', 'editor'), u('ana@example.com', 'editor')])
+  // and what it returns is not dirty against what the server stored (same roles) once nothing changed meanwhile
+  assert.equal(sameMembers(reconcileSaved(submitted, submitted, stored), stored), true)
+})
+
+test('reconcileSaved: whitespace and case differences never detach a row, for users and groups alike', () => {
+  const submitted = [g(' Ops ', 'editor'), u(' Bruno@Example.COM ')]
+  const stored = [g('ops', 'editor'), u('bruno@example.com')]
+  assert.deepEqual(reconcileSaved(submitted, submitted, stored), [g('ops', 'editor'), u('bruno@example.com')])
+})
+
+test('reconcileSaved: two groups that differ only by case are ONE identity after normalisation, so nothing is guessed for them', () => {
+  const submitted = [g('Data'), g('data', 'editor')]
+  assert.deepEqual(reconcileSaved(submitted, submitted, [g('data', 'editor')]), submitted)
 })
