@@ -128,3 +128,68 @@ test('stripRemoteCustomProps: linear work on hostile input', () => {
     assert.ok(Date.now() - t0 < 1500, `${bad.slice(0, 6)}: ${Date.now() - t0} ms`)
   }
 })
+
+// ---- r3: a style attribute in every form HTML allows (a real attribute tokenizer, not a quoted-only regex) -----------------------------------------------
+const DECL = `--x:url(${U});color:red`
+const FORMS: Record<string, string> = {
+  'double quoted': `<section class="slide" style="${DECL}"><p>t</p></section>`,
+  'single quoted': `<section class="slide" style='${DECL}'><p>t</p></section>`,
+  'unquoted': `<section class=slide style=--x:url(${U});color:red><p>t</p></section>`,
+  'unquoted, last attribute': `<section class=slide style=--x:url(${U})><p>t</p></section>`,
+  'unquoted, then more attributes': `<section style=--x:url(${U}) class=slide><p>t</p></section>`,
+  'upper case name': `<section STYLE="${DECL}"><p>t</p></section>`,
+  'mixed case name': `<section StYlE='${DECL}'><p>t</p></section>`,
+  'spaces around =': `<section style = "${DECL}"><p>t</p></section>`,
+  'newline and tab around =': `<section style\n=\t'${DECL}'><p>t</p></section>`,
+  'unquoted with spaces around =': `<section style =\n--x:url(${U})><p>t</p></section>`,
+  'slash before the attribute': `<section class="slide"/style="${DECL}"><p>t</p></section>`,
+  'self closing': `<img src="data:image/png;base64,AAAA" style="${DECL}"/>`,
+  'on an svg element': `<svg style='${DECL}'><rect style="${DECL}"/></svg>`,
+  'entity quotes in a quoted value': `<section style="--x:url(&quot;${U}&quot;);color:red"><p>t</p></section>`,
+  'numeric entity in an unquoted value': `<section style=--x:url(&#x68;ttps://example.invalid/pixel)><p>t</p></section>`,
+  'entity for the escape backslash': `<section style="--x:u&#92;72l(${U})"><p>t</p></section>`,
+  'duplicate attribute': `<section style="color:blue" style="${DECL}"><p>t</p></section>`,
+  'after another quoted attribute holding > and <': `<section title="a > b <i style=ok>" style="${DECL}"><p>t</p></section>`,
+  'after an unquoted attribute': `<section id=a data-x=b style='${DECL}'><p>t</p></section>`,
+  'inside a nested element': `<section><div><p style="${DECL}">t</p></div></section>`,
+  'in a second element after text with a >': `<section><p>1 > 0</p><div style=--x:url(${U})>t</div></section>`,
+}
+for (const [name, html] of Object.entries(FORMS)) {
+  test(`stripRemoteCustomProps: a style attribute is read in every HTML form (${name})`, () => {
+    const out = stripRemoteCustomProps(html)
+    assert.doesNotMatch(out, /example\.invalid/)
+    assert.match(out, /<(section|img|svg|div|p)\b/, 'the element survives')
+    if (!/duplicate/.test(name) && /color:red/.test(html)) assert.match(out, /color:red/, 'the other declarations stay')
+    for (const version of [1, 2] as const) {
+      for (const mode of ['view', 'live', 'edit', 'export', 'check'] as const) {
+        assert.doesNotMatch(buildSlideDocument(html, null, { version, mode }), /example\.invalid/, `${version} ${mode}`)
+      }
+    }
+  })
+}
+
+test('stripRemoteCustomProps: the attribute tokenizer leaves other attributes, text and legitimate styles alone', () => {
+  const ok = [
+    '<section class=slide style=color:red;--a:url(data:image/png;base64,AAAA)><p>t</p></section>',
+    '<section data-style="--x:url(https://example.invalid/pixel)" title=\'style=--x:url(https://example.invalid/pixel)\'><p>style=--x:url(https://example.invalid/pixel)</p></section>',
+    '<section class=slide><!-- a > b --><p style="color:red">t</p></section>',
+    '<section style=\'color:red\'><p>a<b</p></section>',
+  ]
+  for (const html of ok) assert.equal(stripRemoteCustomProps(html), html, html)
+})
+
+test('stripRemoteCustomProps: an unquoted value ends where HTML ends it', () => {
+  const out = stripRemoteCustomProps(`<p style=--x:url(${U}) data-keep=1 class=k>t</p>`)
+  assert.doesNotMatch(out, /example\.invalid/)
+  assert.match(out, /data-keep=1/)
+  assert.match(out, /class=k/)
+})
+
+test('stripRemoteCustomProps: tokenizing is linear on hostile attribute soup', () => {
+  const N = 20000
+  for (const bad of ['<a style='.repeat(N), '<a style="'.repeat(N), '<a style=\''.repeat(N), '<a '.repeat(N), '<a/'.repeat(N), '<a style=--x:url('.repeat(N), `<p ${'x=1 '.repeat(N)}>`, '<'.repeat(N)]) {
+    const ops = { n: 0 }
+    stripRemoteCustomProps(`<section>${bad}</section>`, ops)
+    assert.ok(ops.n <= 8 * bad.length + 100, `${bad.slice(0, 12)}: ${ops.n} steps for ${bad.length} chars`)
+  }
+})

@@ -350,3 +350,35 @@ test('buildVisionMessages: strict JSON contract, the seven rules, the light-logo
   assert.throws(() => buildVisionMessages('https://evil.test/x.png'), /data:image/)
   assert.throws(() => buildVisionMessages('data:text/html;base64,AAAA'), /data:image/)
 })
+
+// ---- r3: bounded work on hostile specimens ------------------------------------------------------------------------------------------------------------
+import { cssFunctionNames, SURFACE_VALUE_MAX, SURFACE_SCAN_MAX } from './deckHtmlPolicy.ts'
+
+test('cssFunctionNames: one pass, a step count linear in the input', () => {
+  for (const n of [1_000, 24_000, 240_000]) {
+    for (const text of ['a'.repeat(n), 'a '.repeat(n / 2), 'a('.repeat(n / 2), '('.repeat(n), ' '.repeat(n), '--x-'.repeat(n / 4), 'a"'.repeat(n / 2), '/'.repeat(n)]) {
+      const ops = { n: 0 }
+      cssFunctionNames(text, ops)
+      assert.ok(ops.n <= 4 * text.length + 16, `${text.slice(0, 6)}… ${text.length}: ${ops.n} steps`)
+    }
+  }
+  assert.deepEqual(cssFunctionNames('calc(1px + var(--a)) , rgb (1 2 3) url("x(")'), ['calc', 'var', 'rgb', 'url'])
+})
+
+test('specimenSurface: a value longer than a surface ever needs is refused before any scan; the 24k case does no per-character regex work', () => {
+  assert.ok(SURFACE_VALUE_MAX >= 500 && SURFACE_VALUE_MAX <= 8_000)
+  const long = (n: number) => `<style>body{color:red;background:${'a'.repeat(n)};padding:8px}</style><body>x</body>`
+  assert.doesNotMatch(specimenSurface(long(24_000)), /background/)
+  assert.doesNotMatch(specimenSurface(long(SURFACE_VALUE_MAX + 1)), /background/)
+  assert.match(specimenSurface(long(SURFACE_VALUE_MAX - 40)), /background/, 'a value at the bound is still judged on its content')
+  assert.match(specimenSurface(long(24_000)), /color:\s*red/, 'the other declarations stay')
+})
+
+test('specimenSurface: only the first SURFACE_SCAN_MAX characters of a specimen are read; the rule is found before the bound, not after', () => {
+  const rule = '<style>body{background:var(--ink);color:#fff}</style>'
+  const pad = (n: number) => `<!--${'x'.repeat(n)}-->`
+  const early = rule + pad(2_600_000) + '<body>x</body>'
+  const late = pad(SURFACE_SCAN_MAX + 10) + rule + '<body>x</body>'
+  assert.match(specimenSurface(early), /var\(--ink\)/)
+  assert.equal(specimenSurface(late), '')
+})
