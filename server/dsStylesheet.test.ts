@@ -176,3 +176,32 @@ test('a conflict between a Slides specimen and a Templates specimen goes to the 
   assert.match(a.css, /padding:72px 88px/)
   assert.match(b.css, /padding:72px 88px/)
 })
+
+test('a selector list is split per selector: one effective variant wins whole for each, and no other specimen\'s list rides along', () => {
+  const out = deriveDsStylesheet([
+    card('Slides', '.shared,.other{color:red;padding:10px}'),
+    card('Slides', '.shared{color:blue}'),
+  ])
+  // .shared: the variants are {red,10px} (1 specimen) and {blue} (1 specimen): the first seen wins whole, so .shared never gets blue + 10px
+  const sharedRules = out.css.match(/[^{}]*\.shared[^{}]*\{[^}]*\}/g) || []
+  assert.equal(sharedRules.length, 1, out.css)
+  assert.match(out.css, /\.shared,\.other\{color:red;padding:10px\}/) // identical neighbours are written as a list again
+  assert.doesNotMatch(out.css, /blue/)
+})
+
+test('a selector that two specimens write the same way is one rule, wherever each wrote it in a list', () => {
+  const out = deriveDsStylesheet([card('Slides', '.a,.b{margin:4px}'), card('Slides', '.b,.c{margin:4px}')])
+  assert.equal((out.css.match(/margin:4px/g) || []).length, 1, out.css)
+  for (const sel of ['.a', '.b', '.c']) assert.ok(out.css.includes(sel), sel)
+})
+
+test('equal-specificity selectors keep the order the specimen wrote them in', () => {
+  const out = deriveDsStylesheet([card('Slides', '.x{color:red}.y{color:blue}')])
+  assert.ok(out.css.indexOf('.x{') < out.css.indexOf('.y{'), out.css)
+})
+
+test('an at-rule context is part of the slot: the same selector in @media and outside it are two rules', () => {
+  const out = deriveDsStylesheet([card('Slides', '.a{color:red}@media print{.a{color:blue}}')])
+  assert.match(out.css, /\.a\{color:red\}/)
+  assert.match(out.css, /@media print\{\.a\{color:blue\}\}/)
+})

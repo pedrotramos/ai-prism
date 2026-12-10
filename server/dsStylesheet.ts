@@ -274,12 +274,12 @@ function styleRuleUnits(prelude: string, body: string, ctx: string[]): Unit[] {
   const prep = (ds: Decl[], strip: (d: Decl) => boolean): Array<{ prop: string; text: string }> =>
     ds.filter((d) => !strip(d)).map((d) => ({ prop: d.prop, text: declText(d, !GEOMETRY.test(d.prop)) }))
   const out: Unit[] = []
+  // One slot PER SELECTOR: `.a,.shared{…}` in one specimen and `.shared{…}` in another are two variants of `.shared`, and exactly one of them may reach the page
+  // (a list kept whole would cascade with the other and mix their declarations on the element).
   const emit = (selectors: string[], strip: (d: Decl) => boolean): void => {
-    if (!selectors.length) return
     const list = prep(decls, strip)
     if (!list.length) return
-    const sel = selectors.join(',')
-    out.push({ key: `${ctx.join('|')}||${sel}`, ctx, selector: sel, decls: list })
+    for (const sel of selectors) out.push({ key: `${ctx.join('|')}||${sel}`, ctx, selector: sel, decls: list })
   }
   emit(rest, () => false)
   emit(stage, (d) => STAGE_GEOMETRY.test(d.prop) || MOTION.test(d.prop))
@@ -384,20 +384,24 @@ export function deriveDsStylesheet(cards: DsCardLike[] | null | undefined): DsSt
     }
   })
   interface Entry {
-    text: string
+    ctx: string[]
+    selector?: string
+    body: string // the declarations, or the whole at-rule when there is no selector
     weight: number
     order: number
     first: boolean
   }
+  const textOf = (e: Entry): string => wrap(e.ctx, e.selector ? `${e.selector}{${e.body}}` : e.body)
   let entries: Entry[] = []
   for (const slot of slots.values()) {
     let win: Variant | undefined
     for (const v of slot.variants.values()) if (!win || better(v, win)) win = v
     if (!win) continue
     const u = slot.unit
-    entries.push({ text: wrap(u.ctx, u.selector ? `${u.selector}{${win.text}}` : win.text), weight: variantWeight(win), order: slot.order, first: !!u.first })
+    // ordered by where the WINNING variant was first written (its specimen's source order), so equal-specificity selectors keep their authored order
+    entries.push({ ctx: u.ctx, selector: u.selector, body: win.text, weight: variantWeight(win), order: win.seq, first: !!u.first })
   }
-  const size = (es: Entry[]): number => es.reduce((n, e) => n + Buffer.byteLength(e.text), 0)
+  const size = (es: Entry[]): number => es.reduce((n, e) => n + Buffer.byteLength(textOf(e)), 0)
   if (size(entries) > DS_CSS_MAX_BYTES) {
     // least shared first, the latest-seen first among equals
     const byWeight = [...entries].sort((a, b) => a.weight - b.weight || b.order - a.order)
@@ -406,13 +410,20 @@ export function deriveDsStylesheet(cards: DsCardLike[] | null | undefined): DsSt
     for (const e of byWeight) {
       if (total <= DS_CSS_MAX_BYTES) break
       drop.add(e)
-      total -= Buffer.byteLength(e.text)
+      total -= Buffer.byteLength(textOf(e))
     }
     entries = entries.filter((e) => !drop.has(e))
   }
   entries.sort((a, b) => Number(b.first) - Number(a.first) || a.order - b.order)
   // a closing style tag must not survive into the page that embeds this (valid CSS escapes inside strings)
-  const css = entries.map((e) => e.text).join('').replace(/<\/(style)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+  // neighbours with the same context and declarations are written as one list again (smaller; the cascade is unchanged)
+  const merged: Entry[] = []
+  for (const e of entries) {
+    const last = merged[merged.length - 1]
+    if (last && e.selector && last.selector && last.body === e.body && last.ctx.join('|') === e.ctx.join('|') && last.first === e.first) last.selector += `,${e.selector}`
+    else merged.push({ ...e })
+  }
+  const css = merged.map(textOf).join('').replace(/<\/(style)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
   return { css, hash: fingerprint(css), bytes: Buffer.byteLength(css), blocks }
 }
 
