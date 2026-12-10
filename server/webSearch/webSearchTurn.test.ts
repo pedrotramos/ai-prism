@@ -228,6 +228,22 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.ok(offered.includes('web_search') && offered.includes('web_fetch'))
   })
 
+  test('regression: a background title request that reaches the gateway first is not taken for the turn\'s own request', async () => {
+    // The sidebar title is a separate non-streamed Haiku call (no tools) that carries the user's prompt and
+    // is fired concurrently with the turn, so on a loaded runner it can be recorded BEFORE the turn's first
+    // request. CI hit that (TypeError reading `.map` of undefined tools). Force that arrival order here.
+    installMcp({ [MANAGED]: managedServer() })
+    await ws.warmWebSearch({ token: 'x', email: USER })
+    const tag = `order-${randomUUID().slice(0, 6)}`
+    assert.equal((await chat(USER, { prompt: `Qual a taxa Selic hoje? (${tag})` })).status, 200)
+    await waitFor(() => requestsFor(tag).some((q: Loose) => !q.body?.stream))
+    const log = gw!.requests
+    const titleFirst = [...log.filter((r: Loose) => !r.body?.stream), ...log.filter((r: Loose) => r.body?.stream)]
+    log.splice(0, log.length, ...titleFirst)
+    const offered = requestsFor(tag)[0].body.tools.map((t: Loose) => t.function.name)
+    assert.ok(offered.includes('web_search') && offered.includes('web_fetch'), offered.join(','))
+  })
+
   test('AC3: both MCP candidates fail → brave answers, cost 0.005', async () => {
     env.WEB_SEARCH_MCP_SERVICE = EXT
     env.BRAVE_SEARCH_API_KEY = 'fake-brave-key'
