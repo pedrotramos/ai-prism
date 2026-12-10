@@ -4,7 +4,7 @@
 //   node --test shared/cssCustomPropGuard.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { stripRemoteCustomProps, cssValueFetchesForeign, decodeCssEscapes } from './cssCustomPropGuard.ts'
+import { stripRemoteCustomProps, stripRemoteCustomPropsCss, cssValueFetchesForeign, decodeCssEscapes } from './cssCustomPropGuard.ts'
 import { buildSlideDocument } from './slideDocument.ts'
 
 const U = 'https://example.invalid/pixel'
@@ -301,8 +301,8 @@ test('fail closed: a style value that still holds a reference after decoding los
   }
   // an undecodable reference in a custom property is not a reason to keep the declaration, in a property that is not custom nothing changes
   assert.equal(stripRemoteCustomProps('<section style="color:red;font-family:&quot;A &amp; B&quot;"></section>'), '<section style="color:red;font-family:&quot;A &amp; B&quot;"></section>')
-  assert.equal(stripRemoteCustomProps('<section style="--a:1;--b:&bogus;"></section>'), '<section style="--a:1;"></section>', 'a custom property that does not decode is dropped')
-  assert.equal(stripRemoteCustomProps('<section style="color:red;content:&bogus;"></section>'), '<section style="color:red;content:&bogus;"></section>', 'a plain property is the deck sanitizer\'s business')
+  assert.equal(stripRemoteCustomProps('<section style="--a:1;--b:&bogus;"></section>'), '<section ></section>', 'a style attribute that holds a reference that does not decode is dropped whole (D124)')
+  assert.equal(stripRemoteCustomProps('<section style="color:red;content:&bogus;"></section>'), '<section ></section>', 'any undecodable reference drops the whole attribute, plain property or not (D124)')
 })
 
 test('the decoder is the HTML spec\'s: the same text the browser decodes (cross-checked against the entities package, attribute mode)', () => {
@@ -311,5 +311,102 @@ test('the decoder is the HTML spec\'s: the same text the browser decodes (cross-
     // whatever the decoder makes of it, the guard and the decoder agree: if the decoded text is a url() of the remote host the declaration is gone
     const decoded = decodeHTMLAttribute(`--x:url${raw}${U}`)
     if (/url\(https/i.test(decoded)) assert.doesNotMatch(out, /example\.invalid/, raw)
+  }
+})
+
+// ---- r5 (D124): no substitute-and-restore. A C0 control character or an undecodable reference drops the WHOLE style attribute; in a <style> block the whole block's CSS ----
+import { readFileSync } from 'node:fs'
+
+const CONTROLS: Record<string, string> = {
+  'raw U+0001': '\u0001',
+  'raw U+0000': '\u0000',
+  'raw U+001F': '\u001f',
+  'raw U+0008': '\u0008',
+  'raw U+000B': '\u000b',
+  'raw DEL': '\u007f',
+  'numeric &#1;': '&#1;',
+  'numeric &#x1;': '&#x1;',
+  'numeric without semicolon &#1': '&#1',
+  'numeric &#127; (DEL)': '&#127;',
+  'numeric &#0;': '&#0;',
+}
+const PAYLOAD = '--payload:url(https://payload.invalid/pixel);background-image:var(--payload)'
+for (const [cn, ctl] of Object.entries(CONTROLS)) {
+  for (const [form, tpl] of Object.entries({
+    'double quoted': (d: string) => `<section style="${d}"><p>t</p></section>`,
+    'single quoted': (d: string) => `<section style='${d}'><p>t</p></section>`,
+    'unquoted': (d: string) => `<section style=${d.replace(/ /g, '')}><p>t</p></section>`,
+    'upper case name': (d: string) => `<SECTION STYLE="${d}"><p>t</p></SECTION>`,
+    'spaces around =': (d: string) => `<section style = "${d}"><p>t</p></section>`,
+  })) {
+    test(`stripRemoteCustomProps: a style attribute with ${cn} is dropped whole (${form})`, () => {
+      const html = tpl(`color:red;--seed:url(${U})${ctl}0${ctl};${PAYLOAD}`)
+      const out = stripRemoteCustomProps(html)
+      assert.doesNotMatch(out, /style\s*=/i, 'the attribute is gone, nothing of it is rewritten')
+      assert.doesNotMatch(out, /payload\.invalid|example\.invalid|--payload/)
+      assert.match(out, /<p>t<\/p>/, 'the element and its content stay')
+      for (const version of [1, 2] as const) assert.doesNotMatch(buildSlideDocument(html, null, { version, mode: 'view' }), /payload\.invalid|--payload/)
+    })
+  }
+}
+
+test('stripRemoteCustomProps: the QA r5 case (marker text plus an undecodable reference) leaves no style attribute', () => {
+  const m = '\u00010\u0001'
+  const out = stripRemoteCustomProps(`<section style="--seed:url(${U});color:red&bogus;${m}${PAYLOAD}"></section>`)
+  assert.doesNotMatch(out, /style|payload|seed/)
+})
+
+test('control characters spelled as a CSS escape (\\1, \\000001 , \\0) fail closed in an attribute and in a <style> block', () => {
+  for (const esc of [String.raw`\1 `, String.raw`\1`, String.raw`\000001 `, String.raw`\01 `, String.raw`\1f `, String.raw`\7f `, String.raw`\0 `, String.raw`\0`]) {
+    const attr = stripRemoteCustomProps(`<section style="--a:x${esc}y;--b:url(${U});color:red"></section>`)
+    assert.doesNotMatch(attr, /style=|example\.invalid/, JSON.stringify(esc))
+    const block = stripRemoteCustomProps(`<section><style>.k{--a:x${esc}y;color:red}.z{--b:url(${U})}</style><p>t</p></section>`)
+    assert.doesNotMatch(block, /color:red|example\.invalid|--a/, `${JSON.stringify(esc)}: the block's CSS is dropped whole`)
+    assert.match(block, /<style><\/style>|<style>\s*<\/style>/, 'the element stays, empty')
+    assert.match(block, /<p>t<\/p>/)
+  }
+})
+
+test('control characters in a <style> block: the whole block is dropped (a declaration-level cut would need the boundaries a control character can hide); other blocks stay', () => {
+  const html = `<section><style>.a{color:red}</style><style>.b{--x:1;\u0001--y:2}</style><p>t</p></section>`
+  const out = stripRemoteCustomProps(html)
+  assert.match(out, /<style>\.a\{color:red\}<\/style>/)
+  assert.doesNotMatch(out, /--x|--y|\.b/)
+  assert.match(out, /<style><\/style>/)
+  assert.equal(stripRemoteCustomPropsCss('.k{color:red\u0001}'), '')
+  assert.equal(stripRemoteCustomPropsCss('.k{color:red}'), '.k{color:red}')
+})
+
+test('benign values stay byte for byte: tab, LF, CR and FF are allowed, so are references that decode, in an attribute and a block', () => {
+  for (const html of [
+    '<section style="color:red;\n  background:blue;\t--a:1;\r\n--b:2;\f"><p>t</p></section>',
+    '<section style="font-family:&quot;A &amp; B&quot;;content:&#x27;x&#x27;"><p>t</p></section>',
+    '<section style="--a:&#9;1;--b:&#10;2;--c:&#12;3;--d:&#13;4"><p>t</p></section>',
+    '<section><style>.k{color:red;\n\t--a:1}</style></section>',
+  ]) assert.equal(stripRemoteCustomProps(html), html)
+})
+
+test('an undecodable reference in any form drops the attribute: &name; not in the table, &#; &#xZZ;, and none of them is restored', () => {
+  for (const bad of ['&bogus;', '&nosuchname;', '&#;', '&#xZZ;', '&#x;', '&amp;lpar;', '&&lpar;&bogus;']) {
+    const out = stripRemoteCustomProps(`<section style="color:red;${bad};--x:url(${U})"></section>`)
+    assert.doesNotMatch(out, /style=|example\.invalid|bogus/, bad)
+  }
+  assert.equal(stripRemoteCustomProps('<section style="color:red;--a:1&ampx=1"></section>'), '<section style="color:red;--a:1&ampx=1"></section>', '&ampx=1 is plain text in an attribute: benign, unchanged')
+})
+
+test('there is no substitute-and-restore code path left in the guard module', () => {
+  const src = readFileSync(new URL('./cssCustomPropGuard.ts', import.meta.url), 'utf8')
+  for (const gone of [/REF_MARK/, /RESIDUAL_REF\s*=\s*\/.*\/g\b.*\n[\s\S]*replace\(RESIDUAL_REF/, /\\u0001/, /refs\.push/, /refs\[/, /marked\b/, /placeholder/i, /restore/i]) {
+    assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), gone, String(gone))
+  }
+  assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /\.replace\(\s*\/\\u0001/)
+})
+
+test('stripRemoteCustomProps: control characters and references stay linear (step count)', () => {
+  const N = 20000
+  for (const bad of [`<a style="${'\u0001'.repeat(N)}">`, `<a style="${'&#1;'.repeat(N)}">`, `<a style="${'&bogus;'.repeat(N / 4)}">`, `<style>${'\\1 '.repeat(N)}</style>`, `<style>${'\u0001'.repeat(N)}</style>`, '<a style="\u0001'.repeat(N / 4)]) {
+    const ops = { n: 0 }
+    stripRemoteCustomProps(`<section>${bad}</section>`, ops)
+    assert.ok(ops.n <= 8 * bad.length + 100, `${bad.slice(0, 12)}: ${ops.n} steps for ${bad.length} chars`)
   }
 })
