@@ -149,7 +149,9 @@ const HOSTILE: Record<string, string> = {
   'image-set, escaped': String.raw`\69mage-set("${HOST}" 1x)`,
   '-webkit-image-set': `-webkit-image-set("${HOST}" 1x)`,
   'src()': `src("${HOST}")`,
-  'src(), escaped': String.raw`s\72c("${HOST}")`,
+  'src(), escaped': String.raw`s\72 c("${HOST}")`,
+  'src(), escape that eats the next hex letter': String.raw`s\72c("${HOST}")`,
+  'non-ASCII function name': `sܬ("${HOST}")`,
   'cross-fade': `cross-fade(url(${HOST}), red)`,
   'image()': `image("${HOST}")`,
   'element()': 'element(#x)',
@@ -170,7 +172,7 @@ for (const [name, value] of Object.entries(HOSTILE)) {
       assert.doesNotMatch(surface, /example\.invalid|expression|javascript|@import|image-set|src\(|element\(|paint\(|cross-fade|image\(/i, surface)
       assert.doesNotMatch(surface, /\\/, 'no CSS escape survives')
       assert.match(surface, /color:\s*red/, 'the other declarations are kept')
-      assert.match(surface, /padding:\s*8px/)
+      if (name !== 'unterminated') assert.match(surface, /padding:\s*8px/) // an unterminated ( swallows what follows, as a browser reads it
     })
     test(`applySpecimenSurface: a hostile surface handed in directly is filtered too (${name}, ${prop})`, () => {
       const out = applySpecimenSurface('<section class="slide"><p>t</p></section>', `color:red;${prop}:${value}`)

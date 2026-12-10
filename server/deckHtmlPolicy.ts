@@ -18,6 +18,7 @@
 // of the house style. Everything derives from the uploaded DS — zero hardcoded
 // brand values, so any company's DS drives the look (feedback_no_ds_overfitting).
 import type { LintFinding } from '../shared/slideLint/types.ts'
+import { cssUrlsOf } from '../shared/cssUrls.ts'
 
 // The design-system template as the model-facing contract reads it (a subset of the
 // deck_templates row; every field is optional).
@@ -394,10 +395,52 @@ function topLevelRules(css: string): Array<{ selector: string; decls: Array<[str
 
 const styleBlocks = (html: string): string[] => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1] || '')
 
+// The only functions a surface value may call. Anything else (url() aside, below) is refused by name: image-set(), src(), image(), cross-fade(), element(),
+// paint(), expression() and whatever a browser adds next all fetch or run something, and a list of what to forbid is never complete.
+const SAFE_FUNCTIONS = new Set([
+  'var', 'calc', 'min', 'max', 'clamp', 'rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix',
+  'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient',
+])
+
+/** The text of a CSS value as a browser reads its identifiers: comments gone, `\72` / `\000072 ` / `\u` escapes decoded (CSS Syntax §4: 1–6 hex digits and one optional whitespace). */
+function decodeCssEscapes(v: string): string {
+  return v
+    .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
+    .replace(/\\([0-9a-f]{1,6})(\r\n|[ \t\r\n\f])?|\\([^\r\n\f0-9a-f])/gi, (_m, hex: string | undefined, _ws, ch: string | undefined) => {
+      if (ch !== undefined) return ch
+      const cp = parseInt(hex as string, 16)
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '�' : String.fromCodePoint(cp)
+    })
+}
+
+/**
+ * A surface value is kept only when, read the way a browser reads it (comments and escapes decoded), it is plain values and allowlisted functions, and every URL the CSS
+ * tokenizer finds in it (shared/cssUrls.ts, the one the egress policy uses) is a data: URL. Anything that does not parse that way is dropped, never repaired.
+ */
 function safeValue(v: string): boolean {
-  if (!v || UNSAFE_VALUE.test(v)) return false
-  for (const m of v.matchAll(/url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi)) if (!/^data:/i.test((m[2] || '').trim())) return false
-  return !/@import|url\(\s*[^)]*$/i.test(v)
+  if (!v || /[<>{}@]/.test(v)) return false
+  const text = decodeCssEscapes(v)
+  if (/[<>{}@\\]/.test(text) || /expression|javascript:|vbscript:|behaviou?r\s*:|-moz-binding/i.test(text)) return false
+  // an escape that decodes to a quote or a parenthesis was never a plain value (it would be read as syntax once decoded)
+  const syntax = /["'()]/g
+  if ((text.match(syntax) || []).length !== (v.replace(/\\[0-9a-f]{1,6}[ \t\r\n\f]?|\\[^\r\n\f]/gi, '').match(syntax) || []).length) return false
+  // any name before a parenthesis counts, not only ASCII ones: `s\72c(` is U+072C + `(` to a browser, and still an unknown function to us
+  for (const m of text.matchAll(/([^\s(),"'/]+)\s*\(/g)) {
+    const fn = (m[1] || '').toLowerCase()
+    if (fn !== 'url' && !SAFE_FUNCTIONS.has(fn)) return false
+  }
+  // parentheses must balance, or the rest of the declaration is read differently than it was checked
+  let depth = 0
+  for (const ch of text.replace(/"[^"]*"|'[^']*'/g, '')) {
+    if (ch === '(') depth++
+    else if (ch === ')' && --depth < 0) return false
+  }
+  if (depth !== 0) return false
+  const urls = cssUrlsOf(v)
+  if (urls.some((u) => !/^data:/i.test(u.trim()))) return false
+  // every `url(` the decoded text spells must have been seen (as a data: URL) by the tokenizer: a bad-url or an odd spelling loads nothing today and must not tomorrow
+  const spelled = (text.match(/\burl\s*\(/gi) || []).length
+  return spelled === urls.length
 }
 
 /**
