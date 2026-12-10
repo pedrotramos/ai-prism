@@ -14,6 +14,8 @@ import { migrateUp, migrateDown } from './db/migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
 import * as cat from './db/agentCatalog.ts'
 import { createOAuthStore, createProviderStore } from './db/a2aOauthStore.ts'
+import { insertOwnedToolCalls } from './ownerScopedWrites.ts'
+import { fetchActiveMessages } from './db.ts'
 import type { Tx } from './db/studioAgentsApi.ts'
 
 const env = process.env
@@ -205,4 +207,24 @@ test('tokens: a user\'s own rows, only as ciphertext; Disconnect is hers; a refr
     if (prev === undefined) delete process.env.A2A_TOKEN_ENC_KEY
     else process.env.A2A_TOKEN_ENC_KEY = prev
   }
+})
+
+test('tool calls: an A2A agent\'s auth descriptor survives the reload of the thread (migration 0050), and only that, bounded', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const sid = String((await asApp(d, ANA, (c) => c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [ANA.email]))).rows[0].id)
+  const mid = (await asApp(d, ANA, (c) => c.query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'assistant', 'a') RETURNING id`, [sid]))).rows[0].id
+  const auth = { source: 'a2a', key: 'a2a:3', state: 'auth_required', provider: 'crm', reason: 'oauth_expired', taskId: 'task-9' }
+  await asApp(d, ANA, (c) => insertOwnedToolCalls(c as any, ANA.email, mid, [
+    { id: 'c1', name: 'agent_a_crm', label: 'CRM', status: 'ok', result: 'x', agentMeta: auth },
+    { id: 'c2', name: 'agent_a_crm', status: 'ok', result: 'x', agentMeta: { ...auth, state: 'ready' } },
+  ]))
+  const msgs = await asApp(d, ANA, (c) => fetchActiveMessages(c as any, sid, ANA.email))
+  const calls = (msgs[0] as any).tool_calls
+  assert.deepEqual(calls[0].meta, { source: 'a2a', key: 'a2a:3', state: 'auth_required', provider: 'crm', reason: 'oauth_expired' })
+  assert.equal(calls[1].meta, undefined, 'a call that was fine stores no descriptor')
+  // the column is bounded: an object of a few fields, never a list or a blob
+  await denied(asApp(d, ANA, (c) => c.query(`UPDATE chat_tool_calls SET agent_meta = '[]'::jsonb`)))
+  await denied(asApp(d, ANA, (c) => c.query(`UPDATE chat_tool_calls SET agent_meta = jsonb_build_object('k', repeat('x', 5000))`)))
+  // and it is the owner's: bob reads none of it
+  assert.deepEqual(await asApp(d, BOB, (c) => fetchActiveMessages(c as any, sid, BOB.email)), [])
 })

@@ -72,6 +72,20 @@ test('tool calls go through an owned message, one row per trace entry, capped re
   assert.equal((c.calls[1]!.params[6] as string).length, 8000, 'result capped')
 })
 
+test('an agent call\'s auth descriptor is stored with the tool call (only the card\'s fields); any other meta is NULL', async () => {
+  const c = fakeClient(1)
+  const auth = { source: 'a2a', key: 'a2a:3', state: 'auth_required', provider: 'crm', reason: 'oauth_not_connected', taskId: 'task-9' }
+  await insertOwnedToolCalls(c, 'ana@example.com', 42, [
+    { id: 'c1', name: 'agent_a_crm', status: 'ok', agentMeta: auth },
+    { id: 'c2', name: 'agent_a_crm', status: 'ok', agentMeta: { ...auth, state: 'ready' } },
+    { id: 'c3', name: 'other', status: 'ok' },
+  ])
+  assert.deepEqual(JSON.parse(c.calls[0]!.params[12] as string), { source: 'a2a', key: 'a2a:3', state: 'auth_required', provider: 'crm', reason: 'oauth_not_connected' })
+  assert.equal(c.calls[1]!.params[12], null)
+  assert.equal(c.calls[2]!.params[12], null)
+  assert.match(c.calls[0]!.sql, /agent_meta/)
+})
+
 test('a foreign message writes nothing and the count says so', async () => {
   const n = await insertOwnedToolCalls(fakeClient(0), 'bia@example.com', 42, [{ name: 'a', status: 'ok' }])
   assert.equal(n, 0)
