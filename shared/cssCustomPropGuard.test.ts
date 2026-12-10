@@ -410,3 +410,58 @@ test('stripRemoteCustomProps: control characters and references stay linear (ste
     assert.ok(ops.n <= 8 * bad.length + 100, `${bad.slice(0, 12)}: ${ops.n} steps for ${bad.length} chars`)
   }
 })
+
+// ---- r6: the escape scanner follows the spec bound (1-6 hex digits, one optional whitespace), so a 7th hex character is a literal; and the token style is guarded whole ----
+import { hasControlChars } from './cssCustomPropGuard.ts'
+
+// after the escape: another hex digit, a non-hex character, each kind of whitespace, the end of the text
+const AFTER: Record<string, string> = { 'a hex digit': 'a', 'another hex digit': 'F', 'a digit': '7', 'a non-hex letter': 'g', 'a quote': "'", 'a semicolon': ';', 'a space': ' ', 'a tab': '\t', 'a newline': '\n', 'CRLF': '\r\n', 'a form feed': '\f', 'EOF': '' }
+for (let digits = 1; digits <= 6; digits++) {
+  for (const [an, after] of Object.entries(AFTER)) {
+    // the escape of U+0000 padded to `digits` digits, and of U+0001 (a control the decoder keeps as is)
+    for (const [cp, name] of [['0', 'NUL'], ['1', 'U+0001']] as const) {
+      const esc = `\\${cp.padStart(digits, '0')}${after}`
+      test(`hasControlChars: ${name} escaped with ${digits} digit(s) followed by ${an}`, () => {
+        // a hex digit after fewer than 6 digits is part of the number (`\0a` is LF, `\1a` is U+001A: still a control, `\01F` is U+001F: control)
+        const value = parseInt(cp.padStart(digits, '0') + (digits < 6 && /^[0-9a-f]$/i.test(after) ? after : ''), 16)
+        const control = value <= 8 || value === 11 || (value >= 14 && value <= 31) || value === 127
+        assert.equal(hasControlChars(`.k{color:red${esc}}`), control, JSON.stringify(esc))
+        const attr = stripRemoteCustomProps(`<section style="color:red${esc};--p:url(${U})"></section>`)
+        assert.equal(/style=/.test(attr), !control, JSON.stringify(esc)) // the attribute goes whole when a control is present; otherwise only the remote declaration goes
+        assert.doesNotMatch(attr, /example\.invalid/)
+        assert.equal(stripRemoteCustomPropsCss(`.k{color:red${esc}}`) === '', control, JSON.stringify(esc))
+      })
+    }
+  }
+}
+
+test('escape boundaries: six hex digits is the bound, a 7th hex character is a literal (\\000000a is NUL then "a"; \\00000a is LF)', () => {
+  assert.equal(hasControlChars(String.raw`\000000a`), true, 'NUL, then a literal a')
+  assert.equal(hasControlChars(String.raw`\0000000`), true, 'NUL, then a literal 0')
+  assert.equal(hasControlChars(String.raw`\00000a`), false, 'U+000A is LF, allowed')
+  assert.equal(hasControlChars(String.raw`\00000a `), false)
+  assert.equal(hasControlChars(String.raw`\000001a`), true, 'U+0001, then a literal a')
+  assert.equal(hasControlChars(String.raw`\\0`), false, 'an escaped backslash then a 0 is plain text')
+  assert.equal(hasControlChars(String.raw`\\000000a`), false)
+  assert.equal(hasControlChars(String.raw`\41 b`), false, 'a plain escape (A)')
+})
+
+test('the token style is guarded whole: a control character in its @font-face prefix empties it, as in its :root tail', () => {
+  for (const [name, tpl] of Object.entries({
+    'family with a raw control': { primaryColor: '#123456', fontAssets: [font('Evil\u0001Face')] },
+    'family with an escaped NUL before hex': { primaryColor: '#123456', fontAssets: [font(String.raw`Evil\000000a`)] },
+    'data url with a control': { primaryColor: '#123456', fontAssets: [font('Ok', 'data:font/woff2;base64,AA\u0002AA')] },
+    'control in the :root tail': { primaryColor: '#123456', palette: [{ varName: '--a', value: '#abcdef\u0001' }] },
+  })) {
+    const doc = buildSlideDocument('<section class="slide"></section>', tpl, { version: 2, mode: 'view' })
+    const tokens = /<style data-ds-tokens>([\s\S]*?)<\/style>/.exec(doc)![1]!
+    assert.equal(tokens, '', name)
+    assert.doesNotMatch(doc, /\u0001|\u0002/, name)
+  }
+  const ok = buildSlideDocument('<section class="slide"></section>', { primaryColor: '#123456', fontAssets: [font('Fine Face')] }, { version: 2, mode: 'view' })
+  assert.match(ok, /@font-face\{font-family:'Fine Face';[^}]*data:font\/woff2;base64,AAAA/)
+  assert.match(ok, /--primary:#123456/)
+  function font(family: string, dataUrl = 'data:font/woff2;base64,AAAA') {
+    return { family, dataUrl }
+  }
+})
