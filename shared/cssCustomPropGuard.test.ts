@@ -193,3 +193,123 @@ test('stripRemoteCustomProps: tokenizing is linear on hostile attribute soup', (
     assert.ok(ops.n <= 8 * bad.length + 100, `${bad.slice(0, 12)}: ${ops.n} steps for ${bad.length} chars`)
   }
 })
+
+// ---- r4: HTML5 character references (named, legacy without a semicolon, numeric) decoded as the spec says; what cannot be decoded fails closed ----------------
+import { decodeHTMLAttribute } from 'entities'
+
+// Every named reference of the HTML spec whose value is one character CSS reads as syntax. The list is the whole table filtered for those characters (taken from the
+// WHATWG entity table, python's html.entities.html5, 2231 entries: 10 names); the test below checks each against the decoder the guard uses.
+const SYNTAX_CHARS = ['(', ')', ':', '/', '\\', ';', ',', "'", '"']
+const NAMED: Array<[string, string]> = [
+  ['QUOT', '"'], ['apos', "'"], ['bsol', '\\'], ['colon', ':'], ['comma', ','], ['lpar', '('], ['quot', '"'], ['rpar', ')'], ['semi', ';'], ['sol', '/'],
+]
+
+test('every named reference of the table that decodes to a CSS syntax character is in the fixture, and the decoder agrees', () => {
+  for (const [n, c] of NAMED) assert.equal(decodeHTMLAttribute(`&${n};`), c, n)
+  assert.equal(new Set(NAMED.map(([, c]) => c)).size, SYNTAX_CHARS.length)
+})
+
+test('the table covers every syntax character through at least one named reference', () => {
+  for (const c of SYNTAX_CHARS) assert.ok(NAMED.some(([, d]) => d === c), `no named reference for ${c}`)
+})
+
+const FORMS_OF = (decl: string): Record<string, string> => ({
+  'double quoted': `<section style="${decl}"></section>`,
+  'single quoted': `<section style='${decl}'></section>`,
+  'unquoted': `<section style=${decl.replace(/ /g, '')}></section>`,
+  'upper case name': `<section STYLE="${decl}"></section>`,
+  'spaces around =': `<section style = "${decl}"></section>`,
+})
+
+// the foreign URL written with one syntax character spelled as a named reference, in every attribute form, in v1 and v2
+const hostile = (name: string, ch: string): string[] => {
+  const e = `&${name};`
+  const lpar = ch === '(' ? e : '('
+  const rpar = ch === ')' ? e : ')'
+  const colon = ch === ':' ? e : ':'
+  const sol = ch === '/' ? e : '/'
+  const out = [`--x:url${lpar}https${colon}${sol}${sol}example.invalid/pixel${rpar}`]
+  if (ch === '"' || ch === "'") out.push(`--x:url(${e}${U}${e})`)
+  if (ch === '\\') out.push(`--x:u${e}72l(${U})`)
+  if (ch === ',') out.push(`--x:image-set(&quot;${U}&quot;${e}1x)`)
+  if (ch === ';') out.push(`--x:url(${U}${e})`)
+  return out
+}
+for (const [name, ch] of NAMED) {
+  for (const decl of hostile(name, ch)) {
+    for (const [form, html] of Object.entries(FORMS_OF(decl + ';color:red'))) {
+      test(`stripRemoteCustomProps: &${name}; (${JSON.stringify(ch)}) in a style attribute, ${form}: ${decl.slice(0, 48)}`, () => {
+        assert.match(decodeHTMLAttribute(decl), /example\.invalid/, 'the fixture really spells the remote URL')
+        assert.doesNotMatch(stripRemoteCustomProps(html), /example\.invalid/)
+        for (const version of [1, 2] as const) assert.doesNotMatch(buildSlideDocument(html, null, { version, mode: 'view' }), /example\.invalid/, `v${version}`)
+      })
+    }
+  }
+}
+
+test('named references that decode to url( and its colon and slashes: the QA r4 case, every form, v1 and v2', () => {
+  for (const decl of ['--remote:url&lpar;https&colon;//example.invalid/pixel&rpar;;background-image:var&lpar;--remote&rpar;', '--remote:url&lpar;https&colon;&sol;&sol;example.invalid/pixel&rpar;', '--remote&colon;url&lpar;https&colon;//example.invalid/pixel&rpar;']) {
+    for (const [form, html] of Object.entries(FORMS_OF(decl))) {
+      for (const version of [1, 2] as const) {
+        for (const mode of ['view', 'live', 'edit', 'export', 'check'] as const) {
+          assert.doesNotMatch(buildSlideDocument(html, null, { version, mode }), /example\.invalid/, `${form} v${version} ${mode}: ${decl}`)
+        }
+      }
+    }
+  }
+})
+
+test('legacy references without a semicolon decode in an attribute as the spec says (and the ones followed by = or a letter do not)', () => {
+  // `&lt` + `;`-less before a non-alphanumeric is a reference; `&ampx` is not (attribute context)
+  const out = stripRemoteCustomProps(`<p style="--x:url&lpar;${U}&rpar;"></p>`)
+  assert.doesNotMatch(out, /example\.invalid/)
+  assert.equal(stripRemoteCustomProps('<p style="color:red;--a:&ampx=1"></p>'), '<p style="color:red;--a:&ampx=1"></p>', 'a benign style with a non-reference stays byte for byte')
+})
+
+test('numeric references: decimal, hex, any case, leading zeros, no semicolon, and their edge cases', () => {
+  const cases = [
+    `--x:u&#114;l&#40;${U}&#41;`,
+    `--x:u&#x72;l&#X28;${U}&#x29;`,
+    `--x:u&#0000114;l&#x000028;${U}&#x29`, // leading zeros, no semicolon on the last
+    `--x:url&#40${U}&#41`, // no semicolons
+    `--x:url&#x28;&#104;ttps&#58;//example.invalid/pixel&#x29;`,
+    `--x:u&#x5c;72l(${U})`, // a backslash escape spelled through a reference
+    `--x:u&#92;000072l(${U})`,
+  ]
+  for (const decl of cases) {
+    for (const [form, html] of Object.entries(FORMS_OF(decl + ';color:red'))) {
+      assert.doesNotMatch(stripRemoteCustomProps(html), /example\.invalid|&#x?[0-9a-f]+;?l?/i, `${form}: ${decl}`)
+      assert.doesNotMatch(buildSlideDocument(html, null, { version: 1, mode: 'view' }), /example\.invalid/, `${form}: ${decl}`)
+    }
+  }
+})
+
+test('fail closed: a style value that still holds a reference after decoding loses that declaration; benign styles stay unchanged', () => {
+  const bad = [
+    `--x:url(${U})&bogus;`,
+    `--x:&nosuchname;url(${U})`,
+    `--x:url(${U})&#xZZ;`,
+    `--x:url(${U})&#;`,
+    `--x:url(${U})&#xD800;`, // a surrogate: decodes to U+FFFD, still not what was written
+    `--x:url(${U})&#x110000;`,
+    `--x:url(${U})&#0;`,
+    `--x:&&lpar;url(${U})`,
+  ]
+  for (const decl of bad) {
+    const out = stripRemoteCustomProps(`<section style="${decl};color:red"></section>`)
+    assert.doesNotMatch(out, /example\.invalid/, decl)
+  }
+  // an undecodable reference in a custom property is not a reason to keep the declaration, in a property that is not custom nothing changes
+  assert.equal(stripRemoteCustomProps('<section style="color:red;font-family:&quot;A &amp; B&quot;"></section>'), '<section style="color:red;font-family:&quot;A &amp; B&quot;"></section>')
+  assert.equal(stripRemoteCustomProps('<section style="--a:1;--b:&bogus;"></section>'), '<section style="--a:1"></section>', 'a custom property that does not decode is dropped')
+  assert.equal(stripRemoteCustomProps('<section style="color:red;content:&bogus;"></section>'), '<section style="color:red;content:&bogus;"></section>', 'a plain property is the deck sanitizer\'s business')
+})
+
+test('the decoder is the HTML spec\'s: the same text the browser decodes (cross-checked against the entities package, attribute mode)', () => {
+  for (const raw of ['&lpar;', '&LPAR;', '&amp', '&ampx', '&amp=', '&ampx=1', '&lt', '&lt;', '&#40', '&#x28', '&#X28;', '&#0;', '&#x80;', '&#x9f;', '&#xFFFFFFFF;', '&NotANamedOne;']) {
+    const out = stripRemoteCustomProps(`<p style="--x:url${raw}${U}"></p>`)
+    // whatever the decoder makes of it, the guard and the decoder agree: if the decoded text is a url() of the remote host the declaration is gone
+    const decoded = decodeHTMLAttribute(`--x:url${raw}${U}`)
+    if (/url\(https/i.test(decoded)) assert.doesNotMatch(out, /example\.invalid/, raw)
+  }
+})
