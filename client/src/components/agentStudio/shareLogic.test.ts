@@ -107,6 +107,13 @@ test('reconcileSaved takes the server spelling of a principal it normalised, for
   assert.deepEqual(reconcileSaved([u('a@example.com'), u('a@example.com')], [u('a@example.com')], [u('a@example.com')]), [u('a@example.com')])
 })
 
+test('reconcileSaved keeps role edits attached to principals when the server returns its sorted member list', () => {
+  const submitted = [u('z@example.com', 'editor'), u('a@example.com', 'user'), u('m@example.com', 'user')]
+  const current = [u('z@example.com', 'editor'), u('a@example.com', 'editor'), u('m@example.com', 'user')]
+  const stored = [u('a@example.com', 'user'), u('m@example.com', 'user'), u('z@example.com', 'editor')]
+  assert.deepEqual(reconcileSaved(submitted, current, stored), current)
+})
+
 test('parseRowErrors turns the server errors into per-row codes keyed by kind and principal, ignoring anything else', () => {
   const m = parseRowErrors([
     { index: 1, kind: 'group', principal: 'Data Team', code: 'invalid_member' },
