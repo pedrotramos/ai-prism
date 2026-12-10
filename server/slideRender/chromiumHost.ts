@@ -312,21 +312,28 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
     }
   }
 
+  /** The ONE exit of a queued waiter (dequeued, aborted, host closed): leaves the queue, detaches its signal listener, then resolves or rejects. */
+  function settleWaiter(w: Waiter, err?: RenderError) {
+    const i = waiting.indexOf(w)
+    if (i >= 0) waiting.splice(i, 1)
+    if (w.signal && w.onAbort) w.signal.removeEventListener('abort', w.onAbort)
+    w.onAbort = undefined
+    if (err) w.reject(err)
+    else w.resolve()
+  }
+
   function acquire(signal?: AbortSignal): Promise<void> {
     if (running < poolSize && waiting.length === 0) {
       running++
       return Promise.resolve()
     }
+    // refused before any waiter or listener exists: nothing to clean up
     if (waiting.length >= queueMax) return Promise.reject(new RenderError('queue_full', 'the render queue is full'))
     return new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(new RenderError('aborted'))
       const w: Waiter = { resolve, reject, signal }
       if (signal) {
-        w.onAbort = () => {
-          const i = waiting.indexOf(w)
-          if (i >= 0) waiting.splice(i, 1)
-          reject(new RenderError('aborted'))
-        }
-        if (signal.aborted) return reject(new RenderError('aborted'))
+        w.onAbort = () => settleWaiter(w, new RenderError('aborted'))
         signal.addEventListener('abort', w.onAbort, { once: true })
       }
       waiting.push(w)
@@ -335,10 +342,9 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
   function release() {
     running--
     while (running < poolSize && waiting.length > 0) {
-      const w = waiting.shift()!
-      if (w.signal && w.onAbort) w.signal.removeEventListener('abort', w.onAbort)
+      const w = waiting[0]!
       running++
-      w.resolve()
+      settleWaiter(w)
     }
     armIdle()
   }
@@ -447,7 +453,7 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
       if (closed) return
       closed = true
       clearIdle()
-      for (const w of waiting.splice(0)) w.reject(new RenderError('closed'))
+      for (const w of [...waiting]) settleWaiter(w, new RenderError('closed'))
       const l = launching
       if (l) await l.then(() => {}, () => {})
       await shutBrowser()

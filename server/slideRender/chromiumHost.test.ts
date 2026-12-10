@@ -530,19 +530,69 @@ test('a reused signal keeps no listener after a timeout, a render failure, a cra
   await h3.close()
 })
 
-test('a reused signal keeps no listener after an abort during launch, an abort in the queue, or a queue_full refusal', async () => {
-  const { signal, listeners } = countingSignal()
+// A real AbortController whose abort listeners are counted (add/remove/once-fire), so aborts truly fire.
+function realCountingSignal() {
+  const ac = new AbortController()
+  const live = new Set<unknown>()
+  const add = ac.signal.addEventListener.bind(ac.signal)
+  const remove = ac.signal.removeEventListener.bind(ac.signal)
+  ac.signal.addEventListener = ((t: string, l: any, o?: any) => {
+    live.add(l)
+    add(t, l, o)
+    if (o?.once) add(t, () => live.delete(l), { once: true })
+  }) as any
+  ac.signal.removeEventListener = ((t: string, l: any, o?: any) => {
+    live.delete(l)
+    remove(t, l, o)
+  }) as any
+  return { ac, signal: ac.signal, live }
+}
+
+test('aborts really fire: during the browser launch, while queued and while running; no listener or queue slot survives, the host keeps working', async () => {
   const w = fakeWorld()
-  let release!: () => void
-  w.gate = new Promise<void>((r) => (release = r))
+  // hold the launch open so the first jobs sit in "launching" and "queued"
+  let releaseLaunch!: () => void
+  const launchGate = new Promise<void>((r) => (releaseLaunch = r))
+  const origLauncher = w.launcher
+  w.launcher = async (cfg: any) => {
+    await launchGate
+    return origLauncher(cfg)
+  }
   const { h } = host(w, { poolSize: 1, queueMax: 1 })
-  const running = h.render('<section>a</section>', { signal })
-  const queued = h.render('<section>b</section>', { signal })
+  const s = realCountingSignal()
+
+  // 1) abort during launch: job A holds the only page slot and waits for the browser
+  const launching = h.render('<section>a</section>', { signal: s.signal })
+  // 2) job B is queued behind A (queue of 1 is now full) on the SAME signal
+  const queued = h.render('<section>b</section>', { signal: s.signal })
   await new Promise((r) => setTimeout(r, 15))
-  await rejects(h.render('<section>c</section>', { signal }), 'queue_full')
-  release()
-  await Promise.all([running, queued])
-  assert.equal(listeners.size, 0, 'queued, running and refused jobs all detached')
+  assert.equal(w.launches.length, 0, 'the launch is still pending')
+  await rejects(h.render('<section>c</section>', { signal: s.signal }), 'queue_full')
+  s.ac.abort()
+  await rejects(launching, 'aborted')
+  await rejects(queued, 'aborted')
+  assert.equal(s.live.size, 0, 'launch-abort and queue-abort left no listener')
+
+  // the launch finishes in the background; the host is healthy and the queue slots are free again
+  releaseLaunch()
+  const ok = await h.render('<section>d</section>')
+  assert.ok(ok.lint)
+  const ok2 = await Promise.all([h.render('<section>e</section>'), h.render('<section>f</section>')])
+  assert.equal(ok2.length, 2, 'the aborted jobs freed their slot and their queue place')
+
+  // 3) abort while running (the page is blocked)
+  let releasePage!: () => void
+  w.gate = new Promise<void>((r) => (releasePage = r))
+  const s2 = realCountingSignal()
+  const running = h.render('<section>g</section>', { signal: s2.signal })
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(s2.live.size > 0, true, 'a running job listens for the abort')
+  s2.ac.abort()
+  await rejects(running, 'aborted')
+  assert.equal(s2.live.size, 0, 'running-abort left no listener')
+  assert.equal(w.open, 0, 'its context was closed')
+  releasePage()
+  w.gate = null
   await h.close()
 })
 
