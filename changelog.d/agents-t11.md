@@ -24,3 +24,10 @@
   `hostPatterns` do provedor, em https, e um token do Databricks nunca é usado como alternativa. Os tokens ficam cifrados
   (`user_oauth_tokens`, só a própria pessoa lê), são renovados antes de vencer (uma renovação só para chamadas simultâneas) e uma
   renovação recusada pelo provedor desconecta a pessoa, enquanto uma falha passageira mantém a conexão.
+
+### Deploy notes
+
+- A migração 0050 acrescenta a coluna `chat_tool_calls.agent_meta` (o aviso "Autorizar" de um agente A2A fica guardado com a chamada, para
+  continuar na conversa depois que a resposta termina). É só DDL, idempotente, com `.down.sql`.
+- Para usar agentes `oauth2-user`, configure o segredo `A2A_TOKEN_ENC_KEY` (veja `bundle/optional/a2a-token-key-secret.yml.example`) e
+  cadastre o endereço de retorno que a tela do administrador mostra no provedor de login.
