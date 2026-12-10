@@ -228,3 +228,18 @@ test('tool calls: an A2A agent\'s auth descriptor survives the reload of the thr
   // and it is the owner's: bob reads none of it
   assert.deepEqual(await asApp(d, BOB, (c) => fetchActiveMessages(c as any, sid, BOB.email)), [])
 })
+
+test('migration 0050: down drops the column, up brings it back, and both statements are idempotent', { skip: SKIP }, async () => {
+  const d = await deployment(false)
+  const has = async () => (await admin(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'chat_tool_calls' AND column_name = 'agent_meta'`, d.db)).rows.length === 1
+  assert.equal(await has(), true)
+  await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 49 }))
+  assert.equal(await has(), false)
+  await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
+  assert.equal(await has(), true)
+  const fs = await import('node:fs')
+  const up = fs.readFileSync(new URL('./migrations/0050_chat_tool_calls_agent_meta.up.sql', import.meta.url), 'utf8')
+  const down = fs.readFileSync(new URL('./migrations/0050_chat_tool_calls_agent_meta.down.sql', import.meta.url), 'utf8')
+  await as(d.db, d.sp, async (c) => { await c.query(`SET ROLE ${d.owner}`); await c.query(up); await c.query(up); await c.query(down); await c.query(down); await c.query(up) })
+  assert.equal(await has(), true)
+})
