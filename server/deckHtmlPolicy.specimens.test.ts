@@ -123,6 +123,80 @@ test('specimenSurface: a specimen that has its own <section> is the stage alread
   assert.match(hostile, /color:\s*red/)
 })
 
+test('specimenSurface: escaped CSS url tokens are rejected before a specimen surface reaches a slide', () => {
+  const specimen = String.raw`<style>body{background-image:u\72l(https://example.invalid/pixel)}</style><body>x</body>`
+  assert.equal(specimenSurface(specimen), '')
+})
+
+// every spelling a browser reads as a request for a foreign URL (CSS Syntax §4: escapes decode inside an ident, a trailing space ends a hex escape, idents are case-insensitive)
+const HOST = 'https://example.invalid/pixel'
+const HOSTILE: Record<string, string> = {
+  'hex escape': String.raw`u\72l(${HOST})`,
+  'hex escape, 6 digits': String.raw`u\000072l(${HOST})`,
+  'hex escape with a trailing space': String.raw`u\72 l(${HOST})`,
+  'first letter escaped, with space': String.raw`\75 rl(${HOST})`,
+  'first letter escaped, no space': String.raw`\75rl(${HOST})`,
+  'uppercase': `URL(${HOST})`,
+  'uppercase, escaped': String.raw`U\52 L(${HOST})`,
+  'escaped uppercase hex': String.raw`\55\52\4C(${HOST})`.replace(String.raw`\4C(`, String.raw`\4C (`),
+  'quoted argument': `url("${HOST}")`,
+  'quoted argument, spaces': `url( '${HOST}' )`,
+  'escape inside the argument': String.raw`url(\68ttps://example.invalid/pixel)`,
+  'escaped quoted function name': String.raw`\75\72\6c("${HOST}")`,
+  'comment inside the token': `u/**/rl(${HOST})`,
+  'comment before the argument': `url(/**/${HOST})`,
+  'image-set': `image-set("${HOST}" 1x)`,
+  'image-set, escaped': String.raw`\69mage-set("${HOST}" 1x)`,
+  '-webkit-image-set': `-webkit-image-set("${HOST}" 1x)`,
+  'src()': `src("${HOST}")`,
+  'src(), escaped': String.raw`s\72c("${HOST}")`,
+  'cross-fade': `cross-fade(url(${HOST}), red)`,
+  'image()': `image("${HOST}")`,
+  'element()': 'element(#x)',
+  'paint()': 'paint(x)',
+  'expression': 'expression(alert(1))',
+  'expression, escaped': String.raw`e\78pression(alert(1))`,
+  'javascript': 'javascript:alert(1)',
+  'import': `@import "${HOST}"`,
+  'import, escaped': String.raw`\40import "${HOST}"`,
+  'url nested in a gradient': `linear-gradient(red, u\\72l(${HOST}))`,
+  'url nested in a var fallback': `var(--x, u\\72l(${HOST}))`,
+  'unterminated': String.raw`u\72l(${HOST}`,
+}
+for (const [name, value] of Object.entries(HOSTILE)) {
+  for (const prop of ['background-image', 'background']) {
+    test(`specimenSurface: a hostile value never reaches the surface (${name}, ${prop})`, () => {
+      const surface = specimenSurface(`<style>body{color:red;${prop}:${value};padding:8px}</style><body>x</body>`)
+      assert.doesNotMatch(surface, /example\.invalid|expression|javascript|@import|image-set|src\(|element\(|paint\(|cross-fade|image\(/i, surface)
+      assert.doesNotMatch(surface, /\\/, 'no CSS escape survives')
+      assert.match(surface, /color:\s*red/, 'the other declarations are kept')
+      assert.match(surface, /padding:\s*8px/)
+    })
+    test(`applySpecimenSurface: a hostile surface handed in directly is filtered too (${name}, ${prop})`, () => {
+      const out = applySpecimenSurface('<section class="slide"><p>t</p></section>', `color:red;${prop}:${value}`)
+      assert.doesNotMatch(out, /example\.invalid|expression|javascript|@import|image-set|src\(|element\(|paint\(|cross-fade|image\(/i, out)
+      assert.match(out, /color:red/)
+    })
+  }
+}
+
+test('specimenSurface: a hostile value hidden in a comment-split declaration or a second rule cannot slip through either', () => {
+  const s = specimenSurface(String.raw`<style>body{back/**/ground:u\72l(${HOST})} html{background-image : U\72L( "${HOST}" )} body{color:blue}</style><body>x</body>`)
+  assert.doesNotMatch(s, /example\.invalid/)
+  assert.match(s, /color:\s*blue/)
+})
+
+test('specimenSurface: what a surface legitimately holds still passes (tokens, gradients, data: URLs, escaped or not)', () => {
+  const ok = specimenSurface(
+    String.raw`<style>body{background:linear-gradient(135deg,var(--a),rgb(10 20 30 / .5));color:var(--ink);padding:calc(8px + 2vw);font-family:"IBM Plex Sans",sans-serif;background-image:u\72l(data:image/png;base64,AAAA)}</style><body>x</body>`,
+  )
+  assert.match(ok, /linear-gradient\(135deg,\s*var\(--a\)/)
+  assert.match(ok, /color:var\(--ink\)/)
+  assert.match(ok, /padding:calc\(8px \+ 2vw\)/)
+  assert.match(ok, /font-family:"IBM Plex Sans",sans-serif/)
+  assert.match(ok, /data:image\/png;base64,AAAA/, 'a data: URL, even spelled with an escape, is the DS\'s own art')
+})
+
 test('applySpecimenSurface: puts the surface on the <section> unless the slide already sets that property', () => {
   const surface = 'background:var(--ink);color:#fff;padding:88px'
   const out = applySpecimenSurface('<section class="slide"><h2>T</h2></section>', surface)
