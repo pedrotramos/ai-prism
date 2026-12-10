@@ -181,6 +181,12 @@ test('the reasoning card shows the steps timeline: per-step time, generated SQL 
   await expect(head).toContainText('Worked for 9.7s in 3 steps')
   await expect(head).toHaveAttribute('aria-expanded', 'false')
   await head.click()
+  await expect(head).toHaveAttribute('aria-expanded', 'true')
+  // The card opens through a grid-rows transition and the reveals below it re-flow it. Every click here is aimed at a position, so each waits
+  // for the layout to be at rest first: on a slow runner the button moved after it was aimed at and the click left it closed (CI run
+  // 48659022946 attempt 1: "View code" still aria-expanded=false at the end, the SQL step above it open).
+  const atRest = () => row.locator('.reason-body').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => undefined))
+  await atRest()
   const steps = row.locator('[data-tool-state]')
   await expect(steps).toHaveCount(3)
   await expect(steps.nth(1)).toContainText('5.8s')
@@ -190,9 +196,14 @@ test('the reasoning card shows the steps timeline: per-step time, generated SQL 
   await expect(sqlBtn).toHaveAttribute('aria-expanded', 'false')
   await expect(row.getByText('SELECT quarter')).toHaveCount(0)
   await sqlBtn.click()
+  // the reveal link is named "Hide" once open
+  await expect(steps.nth(1).getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-expanded', 'true')
   await expect(row.locator('.code-block').filter({ hasText: 'SELECT quarter, margin FROM sales' })).toBeVisible()
+  await atRest()
   // Python source behind "View code"
-  await steps.nth(2).getByRole('button', { name: 'View code' }).click()
+  const codeBtn = steps.nth(2).getByRole('button', { name: 'View code' })
+  await codeBtn.click()
+  await expect(steps.nth(2).getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-expanded', 'true')
   await expect(row.locator('.code-block').filter({ hasText: 'print(1 + 1)' })).toBeVisible()
   expect(errors).toEqual([])
   await ctx.close()

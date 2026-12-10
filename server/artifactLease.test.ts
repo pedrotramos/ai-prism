@@ -443,6 +443,45 @@ test('R8: keepLease stops ONLY when a renewal answers a definitive false (lost);
   assert.equal(errors.length, 2, 'every thrown renewal is reported, none is swallowed in silence')
 })
 
+test('keepLease: a renewal already in flight when stop() is called lands AFTER stop(); drained() resolves only once it has, and no tick starts after stop', async () => {
+  const held = { email: A, token: 'tok', kind: 'deck', id: '1', claim: 'c', revision: 1 } as never
+  let started = 0
+  let finished = 0
+  let open!: () => void
+  const gate = new Promise<void>((r) => (open = r))
+  const renew = async () => {
+    started++
+    await gate // the renewal's transaction, held open by the test: no timing involved
+    finished++
+    return true
+  }
+  mock.timers.enable({ apis: ['setInterval'] })
+  let stop: ReturnType<typeof lease.keepLease>
+  try {
+    stop = lease.keepLease(held, { everyMs: 30, renew })
+    mock.timers.tick(30)
+    await new Promise((r) => setImmediate(r))
+    assert.equal(started, 1, 'the renewal is in flight')
+    stop()
+    let drained = false
+    const d = stop.drained().then(() => (drained = true))
+    mock.timers.tick(300) // no tick may start another renewal after stop
+    await new Promise((r) => setImmediate(r))
+    assert.equal(started, 1, 'a stopped keeper starts no renewal')
+    assert.equal(drained, false, 'drained() waits for the renewal that was already running')
+    open()
+    await d
+    assert.equal(finished, 1)
+    assert.equal(drained, true)
+    // stopped with nothing in flight: already drained
+    const idle = lease.keepLease(held, { everyMs: 30, renew: async () => true })
+    idle()
+    await idle.drained()
+  } finally {
+    mock.timers.reset()
+  }
+})
+
 test('R8: the renewal interval is at most a third of the lease (a missed tick or two cannot lapse it)', async () => {
   const shared = await import('../shared/artifactVersions.ts')
   assert.ok(lease.LEASE_RENEW_MS * 3 <= shared.ARTIFACT_LEASE_SECONDS * 1000)
