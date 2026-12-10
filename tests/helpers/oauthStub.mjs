@@ -122,6 +122,9 @@ export async function startOauthStub(opts = {}) {
     const r = await fetch(authorizeUrl, { redirect: 'manual' })
     return { status: r.status, location: r.headers.get('location') }
   }
+  /** a refresh token the provider honours / stops honouring (what another replica's rotation, or a revocation, looks like to this one) */
+  stub.grantRefresh = (t) => void refreshTokens.add(t)
+  stub.revokeRefresh = (t) => void refreshTokens.delete(t)
   stub.tokenRequests = () => stub.requests.filter((r) => r.path === '/token')
   stub.close = () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()) })
   return stub

@@ -451,3 +451,86 @@ test('a refused refresh deletes only the version it refreshed; a newer credentia
     assert.notEqual(first.access, 'fresh-access')
   } finally { await h.close() }
 })
+
+// ---- QA r2 (D123): after a compare-and-delete MISS the newer credential is judged like any other ----------------------------------------------------
+
+/** the other replica saves `row` between this one's re-read and its delete, once per call number in `onCall` (1-based); the real compare-and-delete follows */
+function racingDelete(h: Awaited<ReturnType<typeof harness>>, onCall: Record<number, { accessToken: string; refreshToken: string | null; expiresAt: number }>) {
+  const real = h.store.deleteToken.bind(h.store)
+  const tried: (string | undefined)[] = []
+  h.store.deleteToken = async (w: any, id: string, o?: { ifVersion?: string }) => {
+    tried.push(o?.ifVersion)
+    const saved = onCall[tried.length]
+    if (saved) await h.store.saveToken(w, id, saved)
+    return real(w, id, o)
+  }
+  return tried
+}
+const refreshRequests = (h: Awaited<ReturnType<typeof harness>>) => h.idp.tokenRequests().filter((r: any) => r.form.grant_type === 'refresh_token')
+
+test('a newer credential that EXPIRED during the race is never returned: it is refreshed once with its own refresh token', async () => {
+  const h = await harness()
+  try {
+    const first = await connected(h)
+    h.idp.revokeRefresh(first.refresh) // this replica's refresh is refused: another replica already rotated it ...
+    h.idp.grantRefresh('newer-refresh') // ... and the provider honours the rotated one
+    h.clock.t += 3600_001
+    const tried = racingDelete(h, { 1: { accessToken: 'expired-access', refreshToken: 'newer-refresh', expiresAt: h.clock.t - 1000 } })
+    const a = await h.svc.accessFor(ANA, 'crm')
+    assert.notEqual(a.token, 'expired-access', 'an expired token is never sent')
+    assert.notEqual(a.token, first.access)
+    assert.deepEqual(refreshRequests(h).map((r: any) => r.form.refresh_token), [first.refresh, 'newer-refresh'], 'the original, then the newer one, once')
+    assert.equal(h.store.tokens.get('ana@example.com|crm').accessToken, a.token, 'the renewed credential is the stored one')
+    assert.equal(tried.length, 1, 'nothing was deleted by the retry')
+  } finally { await h.close() }
+})
+
+test('the newer credential is also refused: auth_required, at most ONE extra refresh, and each delete names exactly the version it tried', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.idp.scenario = 'revoked' // every refresh is invalid_grant, including the second
+    h.clock.t += 3600_001
+    const first = h.store.tokens.get('ana@example.com|crm').version
+    const tried = racingDelete(h, { 1: { accessToken: 'expired-access', refreshToken: 'newer-refresh', expiresAt: h.clock.t - 1000 } })
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_expired' })
+    assert.deepEqual(refreshRequests(h).map((r: any) => r.form.refresh_token).filter((t: string) => t === 'newer-refresh').length, 1, 'the newer refresh token is tried once')
+    assert.equal(refreshRequests(h).length, 2, 'the original refresh and exactly one more: no loop')
+    assert.equal(tried.length, 2)
+    assert.equal(tried[0], first, 'the first delete names the version it refreshed')
+    assert.notEqual(tried[1], first, 'the second names the newer version it refreshed, not the old one')
+    assert.equal(h.store.tokens.size, 0, 'only the refused newer credential is gone (by its own version)')
+  } finally { await h.close() }
+})
+
+test('no credential saved after the retry started is deleted by it: a yet-newer VALID one is the answer', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.idp.scenario = 'revoked'
+    h.clock.t += 3600_001
+    racingDelete(h, {
+      1: { accessToken: 'expired-access', refreshToken: 'newer-refresh', expiresAt: h.clock.t - 1000 },
+      2: { accessToken: 'third-access', refreshToken: 'third-refresh', expiresAt: h.clock.t + 3600_000 },
+    })
+    const a = await h.svc.accessFor(ANA, 'crm')
+    assert.equal(a.token, 'third-access')
+    assert.equal(h.store.tokens.get('ana@example.com|crm').accessToken, 'third-access', 'the third credential is still stored')
+    assert.equal(refreshRequests(h).length, 2)
+  } finally { await h.close() }
+})
+
+test('a newer credential that expired and has no refresh token cannot be renewed: auth_required, no second request', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.idp.scenario = 'revoked'
+    h.clock.t += 3600_001
+    racingDelete(h, { 1: { accessToken: 'expired-access', refreshToken: null, expiresAt: h.clock.t - 1000 } })
+    // the save keeps the stored refresh token when the new one is null (the store's COALESCE), so clear it the way a real "no refresh" row would be
+    const real = h.store.getToken.bind(h.store)
+    h.store.getToken = async (w: any, id: string) => { const t = await real(w, id); return t && t.accessToken === 'expired-access' ? { ...t, refreshToken: null } : t }
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_expired' })
+    assert.equal(refreshRequests(h).length, 1, 'only the original refresh went out')
+  } finally { await h.close() }
+})
