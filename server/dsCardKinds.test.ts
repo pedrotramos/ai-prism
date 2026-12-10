@@ -28,7 +28,7 @@ const CARDS = [
 ]
 
 test('labelDsCardKinds returns a valid kind per card id and drops anything outside the vocabulary', async () => {
-  const out = await llm.labelDsCardKinds('tok', CARDS.slice(0, 2).map((c) => ({ id: c.id, title: c.title, group: c.group, text: 'x' })))
+  const out = await llm.labelDsCardKinds('tok', CARDS.slice(0, 2).map((c) => ({ id: c.id, title: c.title, group: c.group, text: c.html.replace(/<[^>]*>/g, ' ') })))
   assert.deepEqual(out, { k1: 'cover', k2: 'closing' })
 })
 
@@ -52,7 +52,7 @@ test('labelMissingCardKinds: unlabeled slide cards get a kind at import; labeled
   assert.equal(out.find((c: Loose) => c.id === 'k3').kind, undefined)
   assert.equal(out.find((c: Loose) => c.id === 'k4').kind, 'kpi')
   assert.equal(gw.requests.filter((r: Loose) => r.path.endsWith('/chat/completions')).length, 1, 'one call for the whole DS')
-  assert.equal(cards[0]!.kind, undefined, 'the input is not mutated')
+  assert.equal((cards[0] as Loose).kind, undefined, 'the input is not mutated')
 })
 
 test('labelMissingCardKinds: no call when every slide card is labeled; a client-sent kind outside the vocabulary is dropped; a gateway failure leaves the cards as they are', async () => {
