@@ -124,6 +124,16 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"entries\":[]}"
   },
+  "GET /api/admin/a2a-oauth-providers": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"providers\":[],\"redirectConfigured\":true}"
+  },
+  "GET /api/a2a/oauth": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"providers\":[]}"
+  },
   "GET /api/admin/uc-skills": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

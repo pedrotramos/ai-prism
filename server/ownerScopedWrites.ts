@@ -11,6 +11,7 @@
 // recebem um `client` com `query()` (pg Client/PoolClient ou um fake nos testes)
 // e não importam db.js, então não há ciclo.
 import { fitRefsToBudget } from './resultRefsBudget.ts'
+import { persistableAgentMeta } from './agents/agentMeta.ts'
 import { stampChartIds } from './chartIds.ts'
 
 // W2-3 (projetos, design D4): uma conversa pode estar num projeto. Aí quem a
@@ -100,14 +101,14 @@ export async function insertOwnedToolCalls(
   client: Queryable,
   userEmail: unknown,
   messageId: unknown,
-  trace: { id?: unknown; name?: unknown; label?: unknown; args?: unknown; result?: unknown; status?: unknown; durationMs?: unknown; uiResource?: unknown; resultRefs?: unknown }[]
+  trace: { id?: unknown; name?: unknown; label?: unknown; args?: unknown; result?: unknown; status?: unknown; durationMs?: unknown; uiResource?: unknown; resultRefs?: unknown; agentMeta?: unknown }[]
 ): Promise<number> {
   let seq = 0
   let written = 0
   for (const t of trace) {
     const result = await client.query(
-      `INSERT INTO chat_tool_calls (message_id, seq, call_id, tool_name, tool_label, arguments, result, status, duration_ms, ui_resource, result_refs)
-       SELECT m.id, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb, $12::jsonb
+      `INSERT INTO chat_tool_calls (message_id, seq, call_id, tool_name, tool_label, arguments, result, status, duration_ms, ui_resource, result_refs, agent_meta)
+       SELECT m.id, $2, $3, $4, $5, $6, $7, $8, $9, $11::jsonb, $12::jsonb, $13::jsonb
          FROM chat_messages m
         WHERE m.id = $1 AND ${ownedSessionSql('m.session_id', '$10')}`,
       [
@@ -128,6 +129,11 @@ export async function insertOwnedToolCalls(
         (() => {
           const refs = fitRefsToBudget(t.resultRefs)
           return refs ? JSON.stringify(refs) : null
+        })(),
+        // agents-t11 (0050): the auth descriptor of an A2A call that needs the user's sign-in (the five fields of the card, nothing else)
+        (() => {
+          const m = persistableAgentMeta(t.agentMeta)
+          return m ? JSON.stringify(m) : null
         })(),
       ]
     )

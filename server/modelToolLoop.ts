@@ -265,7 +265,7 @@ export async function runModelToolLoop({
           resultText = `ERROR: ${e.message}`
         }
         const durationMs = Date.now() - startedAt
-        toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource, resultRefs })
+        toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource, resultRefs, agentMeta })
         send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(agentMeta ? { meta: agentMeta } : {}), ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
         // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order
         const added = sourceRegistry && status === 'ok' && seeds.length ? registerToolSources(sourceRegistry, tc.id, seeds) : []

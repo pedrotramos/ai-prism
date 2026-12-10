@@ -1158,6 +1158,24 @@ The statement runs with the user's token exchanged for the read-only scope `sql:
 
 The log line carries only the reason, the HTTP status and the OAuth error code, never a token. To turn the export off at any time, remove the variable or set it to `off`, and redeploy.
 
+### 6.21 Slide render host: `DECK_VISUAL_REVIEW` and the headless browser
+
+The deck review (2.0.0) measures each slide in a real browser on the server, so it reads the same layout the user sees. The render host (`server/slideRender/`) owns that browser. It ships **off**: `DECK_VISUAL_REVIEW` is `off` in the `env` of `app.yaml`, and with it off nothing launches and nothing is downloaded at run time.
+
+`DECK_VISUAL_REVIEW` takes `off` (default; anything else also means off), `check` (geometry and contrast checks only) or `full` (checks plus the vision pass). Change it in `app.yaml` and redeploy. This release only adds the host: no turn uses it until the review orchestrator lands, so the variable has no visible effect yet.
+
+What the host does, and the limits to know:
+
+- **Lazy and bounded.** The browser starts on the first render, never at boot. At most 2 pages render at once, 16 more wait, and the 19th job is refused at once (the slide is reported as not reviewed, the deck is delivered). A job has 10 s. The browser closes after 5 min idle.
+- **Offline.** Each job runs in a fresh context: every request is aborted, service workers are blocked, and the document carries a policy (`default-src 'none'`) that stops page scripts and handlers. Fonts and images must be embedded (`data:`) to count.
+- **No secrets in the browser.** The child process gets only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LD_LIBRARY_PATH` and the font path: no token, no `DATABRICKS_*`, no `PG*`. The Chromium sandbox stays on.
+- **Crashes.** A crashed browser is relaunched after a backoff (250 ms, doubling, up to 5 s). Three crashes or failed launches within 5 min open a breaker: rendering is off for 10 min, then it tries again.
+- **Unavailable is not an error.** If the browser cannot start, `available()` is false and the review reports `renderer_unavailable`; the deck is still delivered.
+
+On Databricks Apps (x86_64, no system browser) the host uses `@sparticuz/chromium` (about 60 MB installed from npm, about 190 MB unpacked into `/tmp` on first use). Spike S0 measured the real sandbox working (user namespaces are available), about 110 ms per slide and 230 MB (PSS) for 2 pages. The host sets `AWS_EXECUTION_ENV` itself before loading the package, which makes it unpack the system libraries Apps lacks, and wipes a stale `/tmp/{chromium,al2023,fonts}` left by an earlier start without them. `/tmp` is small, so the host runs with `--disable-dev-shm-usage` and never writes screenshots to disk. Anywhere else it uses Playwright's Chromium, else the installed Google Chrome. `SLIDE_RENDER_BROWSER` (`sparticuz`, `playwright` or `chrome`) forces one.
+
+If the first render on a new deploy answers `renderer_unavailable`, read the log line `slide_render_unavailable` (the cause, never slide text). The usual causes are a missing library (the unpack did not run) or a platform without user namespaces; there is no switch that turns the sandbox off in production.
+
 ---
 
 ## 7. Scale and known limits

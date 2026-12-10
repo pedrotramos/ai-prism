@@ -52,6 +52,8 @@ export interface OAuthConnection {
   updatedAt: number
 }
 export interface OAuthTokens {
+  /** what this read saw: the sha256 of the stored access ciphertext, new on every save (a fresh nonce), for compare-and-delete */
+  version: string
   accessToken: string
   refreshToken: string | null
   expiresAt: number | null
@@ -244,19 +246,24 @@ export async function saveOAuthToken(
      VALUES (lower($1), $2, $3, $4, $5, $6::text[], $7)
      ON CONFLICT (user_email, provider_id) DO UPDATE SET enc_access = EXCLUDED.enc_access,
        enc_refresh = coalesce(EXCLUDED.enc_refresh, user_oauth_tokens.enc_refresh), expires_at = EXCLUDED.expires_at,
-       scopes = EXCLUDED.scopes, subject_hash = EXCLUDED.subject_hash, updated_at = now()`,
-    [userEmail, providerId, access, refresh, t.expiresAt ? new Date(t.expiresAt) : null, t.scopes ?? [], createHash('sha256').update(t.subject ?? '').digest('hex')]
+       scopes = EXCLUDED.scopes, subject_hash = CASE WHEN $8::boolean THEN EXCLUDED.subject_hash ELSE user_oauth_tokens.subject_hash END, updated_at = now()`,
+    // a refresh reply names no subject: it keeps the hash the authorization stored instead of replacing it with the hash of nothing
+    [userEmail, providerId, access, refresh, t.expiresAt ? new Date(t.expiresAt) : null, t.scopes ?? [], createHash('sha256').update(t.subject ?? '').digest('hex'), t.subject !== undefined]
   )
 }
 
 /** The caller's decrypted tokens for a provider, or null. For the server's own outbound call only: never returned to a client. */
 export async function getOAuthToken(c: DbClient, userEmail: string, providerId: string, key?: Buffer): Promise<OAuthTokens | null> {
-  const r = await c.query(`SELECT enc_access, enc_refresh, expires_at, scopes FROM user_oauth_tokens WHERE user_email = lower($1) AND provider_id = $2`, [userEmail, providerId])
+  const r = await c.query(
+    `SELECT enc_access, enc_refresh, expires_at, scopes, encode(sha256(enc_access), 'hex') AS version FROM user_oauth_tokens WHERE user_email = lower($1) AND provider_id = $2`,
+    [userEmail, providerId]
+  )
   const row = r.rows[0]
   if (!row) return null
   const k = checkKey(key)
   const aad = aadOf(userEmail, providerId)
   return {
+    version: row.version,
     accessToken: decryptToken(row.enc_access, k, aad),
     refreshToken: row.enc_refresh ? decryptToken(row.enc_refresh, k, aad) : null,
     expiresAt: row.expires_at ? ms(row.expires_at) : null,
@@ -273,8 +280,28 @@ export async function listOAuthConnections(c: DbClient, userEmail: string): Prom
   return r.rows.map((x: any) => ({ providerId: x.provider_id, expiresAt: x.expires_at ? ms(x.expires_at) : null, scopes: x.scopes ?? [], hasRefresh: x.has_refresh === true, updatedAt: ms(x.updated_at) }))
 }
 
-/** Disconnect: deletes the ciphertext. */
-export async function deleteOAuthToken(c: DbClient, userEmail: string, providerId: string): Promise<boolean> {
-  const r = await c.query(`DELETE FROM user_oauth_tokens WHERE user_email = lower($1) AND provider_id = $2`, [userEmail, providerId])
+/**
+ * Deletes the ciphertext. Disconnect passes no version and removes whatever is there. A refresh the provider REFUSED passes the version it refreshed
+ * (`OAuthTokens.version`): the row goes only if it still is that one, in the same statement, so a credential another replica saved meanwhile is never
+ * deleted by the one that lost the race. False when there was nothing (or nothing of that version) to delete.
+ */
+export async function deleteOAuthToken(c: DbClient, userEmail: string, providerId: string, opts: { ifVersion?: string } = {}): Promise<boolean> {
+  const r = await c.query(
+    `DELETE FROM user_oauth_tokens WHERE user_email = lower($1) AND provider_id = $2 AND ($3::text IS NULL OR encode(sha256(enc_access), 'hex') = $3)`,
+    [userEmail, providerId, opts.ifVersion ?? null]
+  )
   return (r.rowCount ?? 0) > 0
+}
+
+/**
+ * The shared, single-use ledger of OAuth `state` (migration 0052): true for the ONE caller that records it, false for every later one, on any replica.
+ * `stateId` is a sha256 hex digest (never the nonce); the expiry is the state's own. Expired rows are removed in the same statement, which is the cleanup.
+ */
+export async function consumeOAuthState(c: DbClient, stateId: string, expiresAt: number): Promise<boolean> {
+  const r = await c.query(
+    `WITH gc AS (DELETE FROM a2a_oauth_states WHERE expires_at < now())
+     INSERT INTO a2a_oauth_states (state_id, expires_at) VALUES ($1, $2) ON CONFLICT (state_id) DO NOTHING`,
+    [stateId, new Date(expiresAt)]
+  )
+  return (r.rowCount ?? 0) === 1
 }
