@@ -58,7 +58,7 @@ async function ownerBackend(page, init = {}) {
     if (path === `/${ID}/members` && m === 'PUT') {
       const b = req.postDataJSON()
       st.putBodies.push(b)
-      if (st.putError) return json(r, st.putError.status, { error: st.putError.code, code: st.putError.code })
+      if (st.putError) return json(r, st.putError.status, { error: st.putError.code, code: st.putError.code, ...(st.putError.errors ? { errors: st.putError.errors } : {}) })
       st.members = b.members
       return json(r, 200, { members: b.members })
     }
@@ -121,6 +121,42 @@ test('AC1: share with a person as editor and a group as user; the server refusal
   await expect(dlg).toHaveCount(0)
   await page.getByRole('button', { name: 'Share', exact: true }).click()
   await expect(page.getByRole('dialog').locator('[data-share-row]')).toHaveCount(2)
+  await ctx.close()
+})
+
+test('AC1 RED: server validation errors identify the invalid member row', async ({ browser }) => {
+  const { ctx, dlg, st } = await openStudio(browser, LIGHT)
+  await dlg.getByLabel('Type').selectOption('group')
+  await dlg.getByLabel('Group name').fill('Data Team')
+  await dlg.getByRole('button', { name: 'Add' }).click()
+  st.putError = { status: 400, code: 'invalid_member', errors: [{ kind: 'group', principal: 'Data Team', code: 'invalid_member' }] }
+  await dlg.getByRole('button', { name: 'Save access' }).click()
+  const row = dlg.locator('[data-share-row]').filter({ hasText: 'Data Team' })
+  await expect(row.locator('[data-share-row-issue]')).toBeVisible()
+  await ctx.close()
+})
+
+test('AC1 RED: edits made during a pending member save are not discarded', async ({ browser }) => {
+  const { ctx, page, dlg } = await openStudio(browser, LIGHT)
+  await dlg.getByLabel('E-mail').fill('ana@example.com')
+  await dlg.getByRole('button', { name: 'Add' }).click()
+  let announceRequest
+  let releaseSave
+  const requestStarted = new Promise((resolve) => { announceRequest = resolve })
+  const saveGate = new Promise((resolve) => { releaseSave = resolve })
+  await page.route(`**/api/studio-agents/${ID}/members`, async (route) => {
+    const members = route.request().postDataJSON().members
+    announceRequest()
+    await saveGate
+    await json(route, 200, { members })
+  })
+  await dlg.getByRole('button', { name: 'Save access' }).click()
+  await requestStarted
+  await dlg.getByLabel('E-mail').fill('bruno@example.com')
+  await dlg.getByRole('button', { name: 'Add' }).click()
+  releaseSave()
+  await expect(dlg.getByText('Access saved.', { exact: true })).toBeVisible()
+  await expect(dlg.locator('[data-share-row]')).toContainText(['ana@example.com', 'bruno@example.com'])
   await ctx.close()
 })
 

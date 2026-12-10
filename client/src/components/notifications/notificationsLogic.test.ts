@@ -36,3 +36,14 @@ test('marking one row read stamps it and keeps the others', () => {
   assert.equal(out[0]!.readAt, null)
   assert.equal(markedRead(out, 2, 123)[1]!.readAt, 99, 'already read stays as it was')
 })
+
+test('a decision that carries the agent name says the name, as text; without it the id is used', () => {
+  const v = describeNotification(n(7, 'agent.share.approved', { agentId: 7, agentName: '<i>Sales</i> desk', version: 3, scope: 'account' }))
+  assert.equal(v.titleKey, 'notifications.agentShare.approvedNamed')
+  assert.deepEqual(v.vars, { name: '<i>Sales</i> desk', id: '7', version: '3', scope: 'notifications.scope.account' })
+  assert.equal(describeNotification(n(8, 'agent.share.rejected', { agentId: 7, agentName: 'A', version: 1 })).titleKey, 'notifications.agentShare.rejectedNamed')
+  assert.equal(describeNotification(n(9, 'agent.share.revoked', { agentId: 7, agentName: 'A', version: 1 })).titleKey, 'notifications.agentShare.revokedNamed')
+  // an empty, blank or non-string name is no name; a long one is cut
+  for (const bad of ['', '   ', 5, null, {}]) assert.equal(describeNotification(n(10, 'agent.share.approved', { agentId: 7, agentName: bad })).titleKey, 'notifications.agentShare.approved')
+  assert.equal(describeNotification(n(11, 'agent.share.approved', { agentId: 7, agentName: 'x'.repeat(500) })).vars.name!.length, 80)
+})

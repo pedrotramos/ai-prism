@@ -221,6 +221,7 @@ test('AC decision: nothing takes effect before approval; approve is admin-only, 
   const notes = await asApp(d, ANA, (c) => listNotifications(c))
   assert.deepEqual(notes.map((n) => n.kind), ['agent.share.approved'])
   assert.equal(notes[0]!.payload.agentId, a.id)
+  assert.equal(notes[0]!.payload.agentName, 'Shared', 'the decision names the agent as it was when decided (0051), as plain text')
   assert.equal((await asApp(d, BOB, (c) => listNotifications(c))).length, 0)
 })
 
@@ -388,4 +389,25 @@ test('AC step timings (0049): a stored step may carry activeMs and waitMs (non-n
   await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
   assert.equal((await admin(`SELECT ai_prism.aip_run_steps_ok('[{"node":"n","activeMs":1,"waitMs":2}]'::jsonb) AS ok`, d.db)).rows[0].ok, true)
   assert.notEqual((await admin(`SELECT to_regprocedure('ai_prism.aip_owner_unshare_agent_share(bigint)') AS f`, d.db)).rows[0].f, null)
+})
+
+test('AC notification names the agent (0051): a clean, capped plain-text name; reject and revoke carry it too; up -> down -> up keeps 0044 behaviour', { skip: SKIP }, async () => {
+  let d = await deployment()
+  const a = await asApp(d, ANA, (c) => createStudioAgent(c, ANA.email, { name: 'Sales\u0007 <b>desk</b>\nagent', description: '' }))
+  await asApp(d, ANA, (c) => saveDraft(c, a.id, GRAPH, a.revision))
+  const v = await asApp(d, ANA, (c) => publishVersion(c, a.id, ANA.email))
+  const r1 = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: v.version, scope: 'account', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
+  assert.equal(await asApp(d, ADM, (c) => decideShare(c, { id: r1.id, decision: 'reject', expectedHash: v.graphHash, reviewerHash: HASH_ADM, reason: 'too broad' })), 'rejected')
+  const n = (await asApp(d, ANA, (c) => listNotifications(c)))[0]!
+  assert.equal(n.kind, 'agent.share.rejected')
+  assert.equal(n.payload.agentName, 'Sales <b>desk</b> agent', 'control characters become spaces; markup is kept as data (the bell renders text)')
+  assert.equal(n.payload.reason, 'too broad')
+  assert.equal(n.payload.agentId, a.id)
+  d = await deployment(false)
+  await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 50 }))
+  const r2 = await asApp(d, ANA, (c) => requestShare(c, { agentId: a.id, version: v.version, scope: 'workspace', requestedBy: ANA.email, requestedByHash: HASH_ANA }))
+  assert.equal(await asApp(d, ADM, (c) => decideShare(c, { id: r2.id, decision: 'reject', expectedHash: v.graphHash, reviewerHash: HASH_ADM, reason: 'again' })), 'rejected')
+  const rows = await asApp(d, ANA, (c) => listNotifications(c))
+  assert.equal(rows.find((x) => x.payload.reason === 'again')!.payload.agentName, undefined, 'rolled back: the 0044 payload again (no name)')
+  await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
 })

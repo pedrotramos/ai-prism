@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addMember, broadErrorKey, canRequestBroad, historyActions, memberErrorKey, parsePrincipal, rowIssues, setRole, statusTone, MAX_MEMBERS } from './shareLogic.ts'
+import { addMember, broadErrorKey, parseRowErrors, reconcileSaved, canRequestBroad, historyActions, memberErrorKey, parsePrincipal, rowIssues, setRole, statusTone, MAX_MEMBERS } from './shareLogic.ts'
 import type { MemberRow } from './shareLogic.ts'
 
 const OWNER = 'owner@example.com'
@@ -83,4 +83,45 @@ test('status tones are one of a fixed set, so no status lacks a colour', () => {
   assert.equal(statusTone('pending'), 'wait')
   for (const s of ['rejected', 'revoked']) assert.equal(statusTone(s), 'bad', s)
   for (const s of ['withdrawn', 'superseded', 'unknown']) assert.equal(statusTone(s), 'muted', s)
+})
+
+test('reconcileSaved keeps what was changed while the save was in flight, on top of what the server stored', () => {
+  const ana = u('ana@example.com', 'editor')
+  const submitted = [ana]
+  const stored = [ana]
+  // Bruno was added and Ana's role changed after the request left
+  const current = [{ ...ana, role: 'user' as const }, u('bruno@example.com')]
+  assert.deepEqual(reconcileSaved(submitted, current, stored), current)
+  // nothing changed meanwhile: the result is the stored list
+  assert.deepEqual(reconcileSaved(submitted, [ana], stored), stored)
+  // a row removed meanwhile stays removed
+  assert.deepEqual(reconcileSaved([ana, u('b@example.com')], [ana], [ana, u('b@example.com')]), [ana])
+})
+
+test('reconcileSaved takes the server spelling of a principal it normalised, for a row still on screen', () => {
+  const submitted = [u('ana@example.com')]
+  const stored = [u('Ana@Example.com')] // the workspace's own spelling
+  const current = [u('ana@example.com', 'editor'), u('bruno@example.com')]
+  assert.deepEqual(reconcileSaved(submitted, current, stored), [{ kind: 'user', principal: 'Ana@Example.com', role: 'editor' }, u('bruno@example.com')])
+  // when the server dropped or merged rows (lengths differ) nothing is guessed: the rows on screen stay as they are
+  assert.deepEqual(reconcileSaved([u('a@example.com'), u('a@example.com')], [u('a@example.com')], [u('a@example.com')]), [u('a@example.com')])
+})
+
+test('parseRowErrors turns the server errors into per-row codes keyed by kind and principal, ignoring anything else', () => {
+  const m = parseRowErrors([
+    { index: 1, kind: 'group', principal: 'Data Team', code: 'invalid_member' },
+    { index: 0, kind: 'user', principal: 'Ana@Example.com', code: 'owner' },
+    { index: 2, kind: 'user', principal: 'x@example.com', code: 'scim_unavailable' },
+    { index: 3, kind: 'user', principal: 'y@example.com', code: 'something_new' },
+    { index: 4, kind: 'user', code: 'invalid_member' },
+    null,
+    'x',
+  ])
+  assert.equal(m.get('group:Data Team'), 'invalid_member')
+  assert.equal(m.get('user:ana@example.com'), 'owner', 'a user key is lower-case, like the rows')
+  assert.equal(m.get('user:x@example.com'), 'scim_unavailable')
+  assert.equal(m.get('user:y@example.com'), 'invalid_member', 'an unknown code reads as a refused member')
+  assert.equal(m.size, 4)
+  assert.equal(parseRowErrors(undefined).size, 0)
+  assert.equal(parseRowErrors('x').size, 0)
 })

@@ -327,6 +327,59 @@ test('members: replaced as a whole, each principal validated with the OWNER toke
   }
 })
 
+test('members: a 400 names each refused row (index, kind, principal, code); the top-level code stays; a 503 names the rows it could not check; nothing is stored', async () => {
+  const verdicts: Record<string, string> = { 'ok@example.com': 'ok@example.com', 'nope@example.com': 'invalid', 'slow@example.com': 'unverified' }
+  const h = await start({ validatePrincipal: async (_k, p) => verdicts[String(p)] ?? 'invalid' })
+  try {
+    const id = await seeded(h)
+    const before = JSON.stringify(h.store.agents.get(id)!.members)
+    const put = (members: unknown) => h.call(OWNER, 'PUT', `/api/studio-agents/${id}/members`, { members })
+    const u = (principal: string, role = 'user') => ({ kind: 'user', principal, role })
+    // two refused rows among good ones: both are named, by their place in the submitted list and by the principal as sent
+    const bad = await put([u('ok@example.com'), u('nope@example.com'), { kind: 'group', principal: 'Ghost Team', role: 'editor' }, u(OWNER)])
+    assert.equal(bad.status, 400)
+    assert.equal(bad.json.code, 'invalid_member', 'backward compatible: the top-level code is unchanged')
+    assert.equal(bad.json.error, 'invalid_member')
+    assert.deepEqual(bad.json.errors, [
+      { index: 1, kind: 'user', principal: 'nope@example.com', code: 'invalid_member' },
+      { index: 2, kind: 'group', principal: 'Ghost Team', code: 'invalid_member' },
+      { index: 3, kind: 'user', principal: OWNER, code: 'owner' },
+    ])
+    // a malformed entry is named too (the principal only when it is a string); a bad role as well
+    const shape = await put([u('ok@example.com'), { kind: 'team', principal: 'x', role: 'user' }, { kind: 'user', principal: 7, role: 'user' }])
+    assert.equal(shape.status, 400)
+    assert.equal(shape.json.code, 'invalid_member')
+    assert.deepEqual(shape.json.errors, [{ index: 1, kind: 'team', principal: 'x', code: 'invalid_member' }, { index: 2, kind: 'user', code: 'invalid_member' }])
+    const role = await put([u('ok@example.com', 'admin')])
+    assert.equal(role.json.code, 'invalid_role')
+    assert.deepEqual(role.json.errors, [{ index: 0, kind: 'user', principal: 'ok@example.com', code: 'invalid_role' }])
+    // a refused row wins over an unverifiable one: that is what the owner can act on
+    const mixed = await put([u('slow@example.com'), u('nope@example.com')])
+    assert.equal(mixed.status, 400)
+    assert.deepEqual(mixed.json.errors, [{ index: 1, kind: 'user', principal: 'nope@example.com', code: 'invalid_member' }])
+    // only unverifiable rows: 503, still fail closed, and the rows are named
+    const slow = await put([u('ok@example.com'), u('slow@example.com')])
+    assert.equal(slow.status, 503)
+    assert.equal(slow.json.code, 'scim_unavailable')
+    assert.deepEqual(slow.json.errors, [{ index: 1, kind: 'user', principal: 'slow@example.com', code: 'scim_unavailable' }])
+    // a very long principal is echoed capped, never whole
+    const long = await put([u('n'.repeat(5000))])
+    assert.equal(long.status, 400)
+    assert.ok(long.json.errors[0].principal.length <= 256)
+    // success keeps its shape: { members } and no errors key
+    const ok = await put([u('ok@example.com', 'editor')])
+    assert.equal(ok.status, 200)
+    assert.deepEqual(Object.keys(ok.json), ['members'])
+    assert.notEqual(JSON.stringify(h.store.agents.get(id)!.members), before)
+    // every refusal left the stored list as it was
+    h.store.agents.get(id)!.members = JSON.parse(before)
+    await put([u('nope@example.com')])
+    assert.equal(JSON.stringify(h.store.agents.get(id)!.members), before)
+  } finally {
+    await h.close()
+  }
+})
+
 test('broad share requests: owner only; 409 pending_exists; withdraw; an approved one cannot be withdrawn here; off by the setting (404 agents_disabled)', async () => {
   const h = await start()
   try {
