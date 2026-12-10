@@ -36,7 +36,8 @@ export interface TurnLeases {
   /** Announces a phase on the turn's stream (an artifact still being created has no id yet: `null`). */
   announce(kind: VersionedKind, id: string | null, phase: ArtifactPhase, versionNo?: number): void
   release(kind: VersionedKind, id: unknown): Promise<void>
-  settle(kind: VersionedKind, id: unknown): void
+  /** Stops the renewals; the promise resolves once a renewal already running has finished (never rejects). */
+  settle(kind: VersionedKind, id: unknown): Promise<void>
   releaseAll(): Promise<void>
   classify(kind: VersionedKind, id: string): Promise<RefusedEdit>
   refuse(r: RefusedEdit): void
@@ -47,7 +48,7 @@ export interface TurnLeases {
 
 interface Held {
   lease: ArtifactLease
-  stop: () => void
+  stop: (() => void) & { drained: () => Promise<void> }
 }
 
 export function createTurnLeases({
@@ -123,8 +124,11 @@ export function createTurnLeases({
       }
       phase({ artifactKind: h.lease.kind, artifactId: h.lease.id, phase: 'idle' })
     },
-    settle(kind, id) {
-      held.get(keyOf(kind, id))?.stop()
+    async settle(kind, id) {
+      const h = held.get(keyOf(kind, id))
+      if (!h) return
+      h.stop()
+      await h.stop.drained()
     },
     async releaseAll() {
       const all = [...held.values()]
