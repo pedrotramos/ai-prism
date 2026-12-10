@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { Suspense, lazy, useId, useRef, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
@@ -6,6 +6,9 @@ import { ghostBtn, iconBtn, primaryBtn } from '../projects/ui.tsx'
 import { SourceBadge } from './SourceBadge.tsx'
 import { accessLine } from './agentsHubLogic.ts'
 import type { HubAgent } from './agentsHubLogic.ts'
+
+// the read-only published version of a shared agent loads with the Studio's chunk (and its strings), not with the main bundle
+const PublishedVersionView = lazy(() => import('../agentStudio/PublishedVersionView.tsx'))
 
 // The detail drawer of one agent: what it does, where it comes from, who it belongs to and its state, with the one action every agent has,
 // "Use in chat". A modal: focus moves in, Tab wraps, Escape closes, focus goes back to the card that opened it.
@@ -19,12 +22,14 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-export default function AgentDrawer({ agent: a, onClose, onUse, onEdit }: { agent: HubAgent; onClose: () => void; onUse: () => void; onEdit?: () => void }) {
+export default function AgentDrawer({ agent: a, onClose, onUse, onEdit, onDuplicated }: { agent: HubAgent; onClose: () => void; onUse: () => void; onEdit?: () => void; onDuplicated?: (id: number) => void }) {
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
   useModalDialog(ref, { onClose, initialFocus: (el) => el.querySelector<HTMLElement>('[data-drawer-close]') })
   const access = accessLine(a)
+  const [viewing, setViewing] = useState(false)
+  const studioId = a.source === 'studio' ? /^studio:(\d+)$/.exec(a.key)?.[1] : undefined
   const usable = a.state === 'ready'
   return (
     <div className="fixed inset-0 z-drawer flex justify-end bg-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -65,9 +70,19 @@ export default function AgentDrawer({ agent: a, onClose, onUse, onEdit }: { agen
               <Icon.Pencil size={16} /> {t('agentsHub.studio.edit')}
             </button>
           )}
+          {a.source === 'studio' && a.access === 'user' && studioId && onDuplicated && (
+            <button type="button" className={`${ghostBtn} w-full`} onClick={() => setViewing(true)} data-view-published>
+              <Icon.Eye size={16} /> {t('agentsHub.studio.viewPublished')}
+            </button>
+          )}
           {!usable && <p className="text-label text-[var(--muted)]">{t('agentsHub.notUsable')}</p>}
         </footer>
       </div>
+      {viewing && studioId && onDuplicated && (
+        <Suspense fallback={null}>
+          <PublishedVersionView agentId={studioId} name={a.name} onClose={() => setViewing(false)} onDuplicated={onDuplicated} />
+        </Suspense>
+      )}
     </div>
   )
 }

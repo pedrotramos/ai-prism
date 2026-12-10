@@ -18,6 +18,8 @@ interface Props {
   onOpenMenu: () => void
   onCreate: () => void
   onEdit: (agent: CatalogAgent) => void
+  /** opens the Studio of an agent by id (the copy a `user` member just made) */
+  onOpenStudio?: (id: number) => void
   onUseInChat: (agent: CatalogAgent) => void
 }
 
@@ -31,7 +33,7 @@ function Notice({ title, hint, children, tone = 'plain' }: { title: string; hint
   )
 }
 
-export default function AgentsTab({ onBack, onOpenMenu, onCreate, onEdit, onUseInChat }: Props) {
+export default function AgentsTab({ onBack, onOpenMenu, onCreate, onEdit, onOpenStudio, onUseInChat }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const { state, reload } = useAgentHub()
@@ -134,6 +136,10 @@ export default function AgentsTab({ onBack, onOpenMenu, onCreate, onEdit, onUseI
         <AgentDrawer
           agent={open}
           onClose={() => setOpen(null)}
+          onDuplicated={onOpenStudio ? (id) => {
+            setOpen(null)
+            onOpenStudio(id)
+          } : undefined}
           onEdit={() => {
             const agent = open
             setOpen(null)

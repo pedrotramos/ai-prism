@@ -62,4 +62,5 @@ export default {
   'agentsHub.drawer.callHint': 'In a chat, type @ and pick this agent, or let the model call it as a tool.',
   'agentsHub.studio.title': 'Agent Studio',
   'agentsHub.studio.back': 'Back to agents',
+  'agentsHub.studio.viewPublished': 'View published version',
 }

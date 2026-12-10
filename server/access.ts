@@ -20,6 +20,7 @@
 // (server/db/pool.js setTxGroupsResolver).
 import { fetchScimMe, workspaceHost } from './authz.ts'
 import { logger } from './log.ts'
+import { canonicalPrincipal } from '../shared/memberPrincipal.ts'
 
 export const PROJECT_ROLES = Object.freeze(['view', 'manage', 'owner'])
 const RANK = { view: 1, manage: 2, owner: 3 }
@@ -67,7 +68,7 @@ const CONTROL_RE = /[\u0000-\u001f\u007f]/
 /** A member principal, normalised (trimmed, lowercased), or null when invalid. */
 export function normalizePrincipal(kind: unknown, principal: unknown): string | null {
   if (typeof principal !== 'string' || CONTROL_RE.test(principal)) return null
-  const p = principal.trim().toLowerCase()
+  const p = canonicalPrincipal(principal) // the one rule the dialog matches rows by too (shared/memberPrincipal.ts)
   if (!p || p.length > 256) return null
   if (kind === 'user') return EMAIL_RE.test(p) ? p : null
   if (kind === 'group') return p
