@@ -1,7 +1,8 @@
 // The credential strategies of the A2A client (design-agents §6.6, D52, T10): which token a call carries and which hosts may see it.
 //   databricks-obo   the invoker's own Databricks token, ONLY to this workspace's host, its Apps and `databricks:` allowlisted hosts
 //   app-credential   a Unity Catalog secret REFERENCE the app's service principal reads at call time (D112), ONLY to that agent's own host; never a Databricks token
-//   oauth2-user      T11: until it lands, an agent that needs it answers auth_required
+//   oauth2-user      T11: the invoker's own token for the agent's provider (PKCE, stored encrypted, refreshed), ONLY to the provider's hostPatterns; with no
+//                    connection the call answers auth_required (reason oauth_not_connected) and no request is made
 //
 //   node --test server/a2aAuth.test.ts
 import test from 'node:test'
@@ -59,8 +60,40 @@ test('app-credential: a UC failure is its own code and the user token is never t
   }
 })
 
-test('oauth2-user is not available before T11: auth_required, never a fallback to another token', async () => {
-  await assert.rejects(credentialFor(entry({ authStrategy: 'oauth2-user', providerId: 'google' }), { userToken: USER, cfg: WS }), (e: unknown) => e instanceof A2aError && e.code === 'auth_required')
+const OAUTH = ['oa', 'tok', Math.random().toString(36).slice(2), 'm'.repeat(12)].join('_')
+const access = (token: string | null = OAUTH, patterns = ['api.crm.example.com']) => ({
+  calls: [] as string[],
+  async accessFor(providerId: string) {
+    this.calls.push(providerId)
+    if (token === null) throw new A2aError('auth_required', 'x', { reason: 'oauth_not_connected' })
+    return { token, allowUrl: (u: URL) => patterns.includes(u.host) && u.protocol === 'https:', secrets: [token] }
+  },
+})
+
+test('oauth2-user: the user\'s own OAuth token, only to the provider hosts, never the Databricks token', async () => {
+  const oauth = access()
+  const c = await credentialFor(entry({ authStrategy: 'oauth2-user', providerId: 'crm', cardUrl: 'https://api.crm.example.com/.well-known/agent-card.json' }), { userToken: USER, cfg: WS, oauth })
+  assert.deepEqual(oauth.calls, ['crm'])
+  assert.equal(c.token, OAUTH)
+  assert.notEqual(c.token, USER)
+  assert.equal(c.runsAs, 'invoker')
+  assert.ok(allows(c, 'https://api.crm.example.com/rpc'))
+  assert.ok(!allows(c, 'https://other.example.com/rpc'))
+  assert.ok(!allows(c, 'https://agent-1234567890.aws.databricksapps.com/rpc'), 'not a Databricks host just because it is one')
+  assert.ok(!allows(c, 'https://dbc-abc.cloud.databricks.com/serving-endpoints/x'))
+  assert.deepEqual(c.secrets, [OAUTH], 'scrubbed from anything bound for the model, the UI or a log')
+})
+
+test('oauth2-user: not connected is auth_required with its reason, and the Databricks token is never the fallback', async () => {
+  await assert.rejects(credentialFor(entry({ authStrategy: 'oauth2-user', providerId: 'crm' }), { userToken: USER, cfg: WS, oauth: access(null) }), (e: unknown) => e instanceof A2aError && e.code === 'auth_required' && (e as any).reason === 'oauth_not_connected')
+  // no OAuth service wired at all, same answer
+  await assert.rejects(credentialFor(entry({ authStrategy: 'oauth2-user', providerId: 'crm' }), { userToken: USER, cfg: WS }), (e: unknown) => e instanceof A2aError && e.code === 'auth_required' && (e as any).reason === 'oauth_not_connected')
+})
+
+test('oauth2-user without a provider on the entry is unsupported_auth and asks nobody', async () => {
+  const oauth = access()
+  await assert.rejects(credentialFor(entry({ authStrategy: 'oauth2-user', providerId: null }), { userToken: USER, cfg: WS, oauth }), (e: unknown) => e instanceof A2aError && e.code === 'unsupported_auth')
+  assert.deepEqual(oauth.calls, [])
 })
 
 test('an unknown strategy is refused', async () => {

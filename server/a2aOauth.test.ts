@@ -1,0 +1,381 @@
+// agents-t11 (design-agents §8 T11, §6.6, D52): the per-user OAuth of an `oauth2-user` A2A agent, driven against a loopback authorization server
+// (tests/helpers/oauthStub.mjs) through the real guard. What is pinned:
+//   - PKCE S256, a `state` that is sealed (the verifier never rides in the clear), bound to the user's email and the browser's cookie nonce,
+//     single use and short-lived; the redirect URI is the app's own callback and nothing else;
+//   - tokens are stored through the encrypted store, refreshed before they expire (one refresh for concurrent calls, a rotated refresh token kept),
+//     and a refresh the IdP refuses disconnects the user (auth_required, row deleted) while a transient failure keeps the row;
+//   - the token is offered ONLY to the provider's hostPatterns;
+//   - no token, code or verifier in an error, a log line or a response.
+//
+//   node --test server/a2aOauth.test.ts
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import { a2aConfig } from './a2aGuard.ts'
+import { logger } from './log.ts'
+import { createOAuthService, newPkce, openState, parseProviderInput, providerAllowUrl, sealState } from './a2aOauth.ts'
+import { startOauthStub } from '../tests/helpers/oauthStub.mjs'
+
+const KEY = randomBytes(32)
+const BASE = 'https://prism.example.com'
+const cfg = a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1' })
+const ANA = { email: 'ana@example.com', token: 'dbx-not-a-secret' }
+const BIA = { email: 'bia@example.com', token: 'dbx-not-a-secret' }
+const b64url = (b: Buffer) => b.toString('base64url')
+
+const providerOf = (idp: any, over: Record<string, unknown> = {}) => ({
+  id: 'crm', displayName: 'CRM', authorizeUrl: idp.authorizeUrl, tokenUrl: idp.tokenUrl, clientId: idp.clientId, scopes: ['read', 'offline_access'],
+  hostPatterns: ['api.crm.example.com'], clientSecretRef: null, clientAuth: 'post', ...over,
+})
+
+function fakeStore(providers: any[]) {
+  const tokens = new Map<string, any>()
+  const calls: string[] = []
+  const k = (w: any, p: string) => `${w.email}|${p}`
+  return {
+    tokens, calls,
+    async provider(_w: any, id: string) { return providers.find((p) => p.id === id) ?? null },
+    async providers() { return providers },
+    async getToken(w: any, id: string) { calls.push(`get:${w.email}`); return tokens.get(k(w, id)) ?? null },
+    async saveToken(w: any, id: string, t: any) {
+      calls.push(`save:${w.email}`)
+      const prev = tokens.get(k(w, id))
+      tokens.set(k(w, id), { accessToken: t.accessToken, refreshToken: t.refreshToken ?? prev?.refreshToken ?? null, expiresAt: t.expiresAt ?? null, scopes: t.scopes ?? [], subject: t.subject })
+    },
+    async deleteToken(w: any, id: string) { calls.push(`delete:${w.email}`); return tokens.delete(k(w, id)) },
+    async connections() { return [] },
+  }
+}
+
+async function harness(o: { idp?: Record<string, unknown>; provider?: Record<string, unknown>; secrets?: any } = {}) {
+  const idp = await startOauthStub(o.idp ?? {})
+  const store = fakeStore([providerOf(idp, o.provider)])
+  const clock = { t: 1_800_000_000_000 }
+  const svc = createOAuthService({ store: store as any, secrets: o.secrets, cfg: () => cfg, key: () => KEY, now: () => clock.t, redirectBase: () => BASE })
+  /** the user's browser: begin → authorization page → callback parameters */
+  const authorize = async (who = ANA, agent: string | null = 'a2a:3') => {
+    const b = await svc.begin(who, 'crm', agent)
+    const r = await idp.approve(b.url)
+    const back = new URL(r.location as string)
+    return { ...b, code: back.searchParams.get('code') as string, state: back.searchParams.get('state') as string, back }
+  }
+  return { idp, store, svc, clock, authorize, close: () => idp.close() }
+}
+
+// ---- PKCE and the sealed state ---------------------------------------------------------------------------------------------------------------
+
+test('PKCE: an unguessable verifier of the RFC 7636 alphabet and S256 of it as the challenge', () => {
+  const a = newPkce()
+  const b = newPkce()
+  assert.match(a.verifier, /^[A-Za-z0-9\-._~]{43,128}$/)
+  assert.equal(a.challenge, b64url(createHash('sha256').update(a.verifier).digest()))
+  assert.notEqual(a.verifier, b.verifier)
+})
+
+test('state: sealed (no verifier, email or provider in the clear), one user, expires, and any change refuses it', () => {
+  const p = newPkce()
+  const now = 1_000_000
+  const s = sealState({ email: 'ana@example.com', provider: 'crm', agent: 'a2a:3', verifier: p.verifier, nonce: 'n-1' }, KEY, now)
+  const clear = Buffer.from(s, 'base64url').toString('latin1') + s
+  assert.ok(!clear.includes(p.verifier) && !clear.includes('ana@example.com') && !clear.includes('crm'), 'nothing readable rides in the state')
+  const back = openState(s, KEY, now + 1000)
+  assert.deepEqual({ email: back?.email, provider: back?.provider, agent: back?.agent, verifier: back?.verifier, nonce: back?.nonce }, { email: 'ana@example.com', provider: 'crm', agent: 'a2a:3', verifier: p.verifier, nonce: 'n-1' })
+  assert.equal(openState(s, KEY, now + 11 * 60_000), null, 'ten minutes at most')
+  assert.equal(openState(s, randomBytes(32), now), null, 'another key')
+  const i = Math.floor(s.length / 2)
+  assert.equal(openState(s.slice(0, i) + (s[i] === 'A' ? 'B' : 'A') + s.slice(i + 1), KEY, now), null, 'tampered')
+  assert.equal(openState('', KEY, now), null)
+  assert.equal(openState('x'.repeat(5000), KEY, now), null)
+})
+
+// ---- the provider an admin configures --------------------------------------------------------------------------------------------------------
+
+const good = { displayName: 'CRM', authorizeUrl: 'https://login.example.com/authorize', tokenUrl: 'https://login.example.com/token', clientId: 'prism', scopes: ['read'], hostPatterns: ['api.crm.example.com', '*.agents.example.com'] }
+
+test('provider config: a valid one is normalised, every bad field answers its own code', () => {
+  const ok = parseProviderInput('crm', good, cfg)
+  assert.equal(ok.ok, true)
+  if (ok.ok) assert.deepEqual({ id: ok.provider.id, clientAuth: ok.provider.clientAuth, secret: ok.provider.clientSecretRef, scopes: ok.provider.scopes }, { id: 'crm', clientAuth: 'post', secret: null, scopes: ['read'] })
+  const bad = (id: unknown, over: Record<string, unknown>) => { const r = parseProviderInput(id, { ...good, ...over }, cfg); return r.ok ? 'ok' : r.code }
+  assert.equal(bad('CRM!', {}), 'invalid_provider_id')
+  assert.equal(bad('crm', { displayName: '' }), 'invalid_display_name')
+  assert.equal(bad('crm', { authorizeUrl: 'http://login.example.com/authorize' }), 'invalid_authorize_url', 'https only (loopback only under the test flag)')
+  assert.equal(bad('crm', { authorizeUrl: 'https://u:p@login.example.com/a' }), 'invalid_authorize_url', 'no userinfo')
+  assert.equal(bad('crm', { authorizeUrl: 'https://login.example.com/a#frag' }), 'invalid_authorize_url')
+  assert.equal(bad('crm', { authorizeUrl: 'https://169.254.169.254/a' }), 'invalid_authorize_url', 'the guard refuses a metadata address')
+  assert.equal(bad('crm', { tokenUrl: 'ftp://x/y' }), 'invalid_token_url')
+  assert.equal(bad('crm', { clientId: '' }), 'invalid_client_id')
+  assert.equal(bad('crm', { clientId: 'a b' }), 'invalid_client_id')
+  assert.equal(bad('crm', { scopes: 'read' }), 'invalid_scopes')
+  assert.equal(bad('crm', { scopes: ['re ad'] }), 'invalid_scopes', 'a scope is one token')
+  assert.equal(bad('crm', { hostPatterns: [] }), 'invalid_host_patterns', 'a token with no audience is never sent')
+  for (const p of ['*', '*.com', 'https://api.example.com', 'api.example.com/..', '*.*.example.com', 'a b.example.com', 'user@api.example.com']) assert.equal(bad('crm', { hostPatterns: [p] }), 'invalid_host_patterns', p)
+  assert.equal(bad('crm', { clientSecretRef: 'not a ref' }), 'invalid_secret_ref')
+  assert.equal(bad('crm', { clientSecretRef: 'main.agents.crm_secret' }), 'ok')
+  assert.equal(bad('crm', { clientAuth: 'digest' }), 'invalid_client_auth')
+  assert.equal(parseProviderInput('crm', null, cfg).ok, false)
+})
+
+test('provider hosts: the token is offered to the configured hosts and to no other', () => {
+  const allow = providerAllowUrl({ hostPatterns: ['api.crm.example.com', '*.agents.example.com'] })
+  const yes = (u: string) => allow(new URL(u))
+  assert.ok(yes('https://api.crm.example.com/rpc'))
+  assert.ok(yes('https://eu.agents.example.com/rpc'))
+  assert.ok(!yes('https://crm.example.com/rpc'))
+  assert.ok(!yes('https://api.crm.example.com.evil.com/rpc'))
+  assert.ok(!yes('https://evil.com/?u=api.crm.example.com'))
+  assert.ok(!yes('https://evil.com/api.crm.example.com'))
+  assert.ok(!yes('http://api.crm.example.com/rpc'), 'https only')
+  assert.ok(!yes('https://api.crm.example.com:8443/rpc'), 'the default port only')
+  assert.ok(!yes('https://user:pw@api.crm.example.com/rpc'))
+  assert.ok(!yes('https://agents.example.com/rpc'), 'a wildcard needs a label')
+  assert.ok(!yes('https://login.example.com/token'), 'the IdP itself is not an audience unless listed')
+})
+
+// ---- authorization ---------------------------------------------------------------------------------------------------------------------------
+
+test('begin: the authorization URL carries PKCE S256, the fixed redirect URI, the scopes and a sealed state, and never the verifier', async () => {
+  const h = await harness()
+  try {
+    const b = await h.svc.begin(ANA, 'crm', 'a2a:3')
+    const u = new URL(b.url)
+    assert.equal(`${u.origin}${u.pathname}`, h.idp.authorizeUrl)
+    assert.equal(u.searchParams.get('response_type'), 'code')
+    assert.equal(u.searchParams.get('client_id'), h.idp.clientId)
+    assert.equal(u.searchParams.get('redirect_uri'), `${BASE}/api/a2a/oauth/crm/callback`)
+    assert.equal(u.searchParams.get('scope'), 'read offline_access')
+    assert.equal(u.searchParams.get('code_challenge_method'), 'S256')
+    const st = openState(u.searchParams.get('state') as string, KEY, h.clock.t)!
+    assert.equal(st.email, 'ana@example.com')
+    assert.equal(st.nonce, b.nonce)
+    assert.equal(u.searchParams.get('code_challenge'), b64url(createHash('sha256').update(st.verifier).digest()))
+    assert.ok(!b.url.includes(st.verifier), 'the verifier never leaves the server in the clear')
+    assert.equal(h.idp.requests.length, 0, 'begin talks to nobody')
+  } finally { await h.close() }
+})
+
+test('begin: an unknown provider, or an app with no public URL to come back to, starts nothing', async () => {
+  const h = await harness()
+  try {
+    await assert.rejects(h.svc.begin(ANA, 'nope', null), { code: 'unknown_provider' })
+    const noBase = createOAuthService({ store: h.store as any, cfg: () => cfg, key: () => KEY, redirectBase: () => null })
+    await assert.rejects(noBase.begin(ANA, 'crm', null), { code: 'not_configured' })
+    const noKey = createOAuthService({ store: h.store as any, cfg: () => cfg, key: () => { throw new Error('A2A_TOKEN_ENC_KEY must be set') }, redirectBase: () => BASE })
+    await assert.rejects(noKey.begin(ANA, 'crm', null), { code: 'not_configured' })
+  } finally { await h.close() }
+})
+
+test('complete: the code is exchanged with the verifier, the tokens are stored for THIS user, and the IdP saw client authentication', async () => {
+  const h = await harness()
+  try {
+    const a = await h.authorize()
+    const r = await h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce })
+    assert.deepEqual(r, { providerId: 'crm', agentKey: 'a2a:3' })
+    const saved = h.store.tokens.get('ana@example.com|crm')
+    assert.equal(saved.accessToken, h.idp.issued[0].access)
+    assert.equal(saved.refreshToken, h.idp.issued[0].refresh)
+    assert.equal(saved.expiresAt, h.clock.t + 3600_000)
+    assert.deepEqual(saved.scopes, ['read', 'offline_access'])
+    assert.equal(saved.subject, 'subject-123', 'the subject comes from the id_token (hashed by the store)')
+    assert.equal(h.store.tokens.size, 1)
+    const t = h.idp.tokenRequests()
+    assert.equal(t.length, 1)
+    assert.equal(t[0].form.grant_type, 'authorization_code')
+    assert.equal(t[0].form.redirect_uri, `${BASE}/api/a2a/oauth/crm/callback`)
+    assert.ok(t[0].form.code_verifier.length >= 43)
+  } finally { await h.close() }
+})
+
+test('complete: client authentication is the configured one (a UC secret reference read at call time; basic or form), never stored', async () => {
+  const SECRET = `cs_${randomBytes(8).toString('hex')}`
+  for (const clientAuth of ['post', 'basic']) {
+    const reads: string[] = []
+    const secrets = { async read(ref: string) { reads.push(ref); return SECRET }, async check() {}, invalidate() {}, size: () => 0 }
+    const h = await harness({ idp: { clientSecret: SECRET }, provider: { clientSecretRef: 'main.agents.crm_secret', clientAuth }, secrets })
+    try {
+      const a = await h.authorize()
+      await h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce })
+      assert.deepEqual(reads, ['main.agents.crm_secret'])
+      const req = h.idp.tokenRequests()[0]
+      if (clientAuth === 'basic') { assert.match(req.headers.authorization, /^Basic /); assert.equal(req.form.client_secret, undefined) } else assert.equal(req.form.client_secret, SECRET)
+      assert.ok(!JSON.stringify([...h.store.tokens.values()]).includes(SECRET), 'the client secret is not part of what is stored')
+    } finally { await h.close() }
+  }
+})
+
+test('complete refuses a state that is not exactly this user\'s, this browser\'s, fresh and unused, and the IdP is never called for it', async () => {
+  const h = await harness()
+  try {
+    const a = await h.authorize()
+    const attempt = (who: any, over: Record<string, unknown> = {}) => h.svc.complete(who, { code: a.code, state: a.state, nonce: a.nonce, ...over })
+    await assert.rejects(attempt(BIA), { code: 'state_mismatch' }) // another person completes ana's flow
+    await assert.rejects(attempt(ANA, { nonce: 'another-browser' }), { code: 'state_mismatch' })
+    await assert.rejects(attempt(ANA, { nonce: '' }), { code: 'state_mismatch' }) // no cookie
+    await assert.rejects(attempt(ANA, { state: `${a.state.slice(0, -2)}xx` }), { code: 'invalid_state' })
+    await assert.rejects(attempt(ANA, { state: 'garbage' }), { code: 'invalid_state' })
+    await assert.rejects(attempt(ANA, { code: '' }), { code: 'invalid_state' })
+    assert.equal(h.idp.tokenRequests().length, 0, 'nothing was sent to the IdP')
+    assert.equal(h.store.tokens.size, 0)
+    // fresh, right user, right browser: it works exactly once
+    await attempt(ANA)
+    await assert.rejects(attempt(ANA), { code: 'state_used' })
+    assert.equal(h.idp.tokenRequests().length, 1)
+    // and a state past its time is refused
+    const late = await h.authorize()
+    h.clock.t += 11 * 60_000
+    await assert.rejects(h.svc.complete(ANA, { code: late.code, state: late.state, nonce: late.nonce }), { code: 'state_expired' })
+  } finally { await h.close() }
+})
+
+test('complete: a failed exchange is a code only, with no token, code, verifier or secret in the error, the logs or the store', async () => {
+  const h = await harness({ idp: { scenario: 'http500' } })
+  const lines: string[] = []
+  const orig = { w: logger.warn, e: logger.error, i: logger.info }
+  for (const k of ['warn', 'error', 'info'] as const) (logger as any)[k] = (...a: unknown[]) => void lines.push(a.map(String).join(' '))
+  try {
+    const a = await h.authorize()
+    const err: any = await h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce }).then(() => null, (e: unknown) => e)
+    assert.equal(err?.code, 'exchange_failed')
+    const text = [String(err?.message), JSON.stringify(err), ...lines].join('\n')
+    for (const leak of [a.code, a.state, a.nonce, KEY.toString('base64')]) assert.ok(!text.includes(leak), 'no sensitive value in the failure')
+    assert.equal(h.store.tokens.size, 0)
+  } finally { Object.assign(logger, { warn: orig.w, error: orig.e, info: orig.i }); await h.close() }
+})
+
+test('complete: a token response that is not a bearer token, or not JSON, stores nothing', async () => {
+  const h = await harness({ idp: { scenario: 'badjson' } })
+  try {
+    const a = await h.authorize()
+    await assert.rejects(h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce }), { code: 'exchange_failed' })
+    assert.equal(h.store.tokens.size, 0)
+  } finally { await h.close() }
+})
+
+// ---- the token at call time ------------------------------------------------------------------------------------------------------------------
+
+async function connected(h: Awaited<ReturnType<typeof harness>>) {
+  const a = await h.authorize()
+  await h.svc.complete(ANA, { code: a.code, state: a.state, nonce: a.nonce })
+  return h.idp.issued[0]
+}
+
+test('accessFor: a valid token is returned as is, with an audience of exactly the provider\'s hosts, and the IdP is not called', async () => {
+  const h = await harness()
+  try {
+    const t = await connected(h)
+    const before = h.idp.requests.length
+    const a = await h.svc.accessFor(ANA, 'crm')
+    assert.equal(a.token, t.access)
+    assert.deepEqual(a.secrets, [t.access])
+    assert.ok(a.allowUrl(new URL('https://api.crm.example.com/rpc')))
+    assert.ok(!a.allowUrl(new URL('https://evil.example.com/rpc')))
+    assert.ok(!a.allowUrl(new URL(h.idp.tokenUrl)), 'not even the IdP')
+    assert.equal(h.idp.requests.length, before)
+  } finally { await h.close() }
+})
+
+test('accessFor: nothing stored, or a provider an admin removed, is auth_required with its reason (and never the IdP)', async () => {
+  const h = await harness()
+  try {
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_not_connected' })
+    await assert.rejects(h.svc.accessFor(ANA, 'gone'), { code: 'auth_required', reason: 'oauth_provider_missing' })
+    assert.equal(h.idp.requests.length, 0)
+  } finally { await h.close() }
+})
+
+test('accessFor: a token about to expire is refreshed first, the new one is stored and a rotated refresh token replaces the old', async () => {
+  const h = await harness({ idp: { expiresIn: 3600 } })
+  try {
+    const first = await connected(h)
+    h.clock.t += 3600_000 - 30_000 // inside the one-minute margin
+    const a = await h.svc.accessFor(ANA, 'crm')
+    assert.notEqual(a.token, first.access)
+    const rt = h.idp.tokenRequests().at(-1)
+    assert.equal(rt.form.grant_type, 'refresh_token')
+    assert.equal(rt.form.refresh_token, first.refresh)
+    const saved = h.store.tokens.get('ana@example.com|crm')
+    assert.equal(saved.accessToken, a.token)
+    assert.equal(saved.refreshToken, h.idp.issued.at(-1).refresh)
+    assert.notEqual(saved.refreshToken, first.refresh)
+    assert.equal(saved.expiresAt, h.clock.t + 3600_000)
+    // and the next call within validity does not refresh again
+    const n = h.idp.tokenRequests().length
+    await h.svc.accessFor(ANA, 'crm')
+    assert.equal(h.idp.tokenRequests().length, n)
+  } finally { await h.close() }
+})
+
+test('accessFor: concurrent calls share ONE refresh', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.clock.t += 3600_000 + 1
+    const all = await Promise.all(Array.from({ length: 6 }, () => h.svc.accessFor(ANA, 'crm')))
+    assert.equal(new Set(all.map((a) => a.token)).size, 1)
+    assert.equal(h.idp.tokenRequests().filter((r: any) => r.form.grant_type === 'refresh_token').length, 1)
+  } finally { await h.close() }
+})
+
+test('accessFor: a token with no expiry is used until the remote refuses it', async () => {
+  const h = await harness({ idp: { scenario: 'no_expiry' } })
+  try {
+    const t = await connected(h)
+    h.clock.t += 365 * 86_400_000
+    assert.equal((await h.svc.accessFor(ANA, 'crm')).token, t.access)
+    assert.equal(h.idp.tokenRequests().length, 1)
+  } finally { await h.close() }
+})
+
+test('accessFor: a refresh the IdP refuses (revoked) disconnects the user: row deleted, auth_required oauth_expired', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.idp.scenario = 'revoked'
+    h.clock.t += 3600_001
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_expired' })
+    assert.equal(h.store.tokens.size, 0)
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_not_connected' })
+  } finally { await h.close() }
+})
+
+test('accessFor: an expired token with no refresh token cannot be renewed: auth_required, row deleted', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.store.tokens.get('ana@example.com|crm').refreshToken = null
+    h.clock.t += 3600_001
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_expired' })
+    assert.equal(h.store.tokens.size, 0)
+  } finally { await h.close() }
+})
+
+test('accessFor: an IdP that is down is unavailable and the connection is kept', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    h.idp.scenario = 'http500'
+    h.clock.t += 3600_001
+    await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'unavailable' })
+    assert.equal(h.store.tokens.size, 1, 'a hiccup does not disconnect anyone')
+  } finally { await h.close() }
+})
+
+test('accessFor reads only THIS user\'s row', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    await assert.rejects(h.svc.accessFor(BIA, 'crm'), { code: 'auth_required', reason: 'oauth_not_connected' })
+    assert.ok(h.store.calls.every((c) => !c.endsWith('bia@example.com') || c.startsWith('get:')), 'bia only ever read her own (empty) row')
+  } finally { await h.close() }
+})
+
+test('disconnect deletes the user\'s tokens and only theirs', async () => {
+  const h = await harness()
+  try {
+    await connected(h)
+    assert.equal(await h.svc.disconnect(BIA, 'crm'), false)
+    assert.equal(h.store.tokens.size, 1)
+    assert.equal(await h.svc.disconnect(ANA, 'crm'), true)
+    assert.equal(h.store.tokens.size, 0)
+  } finally { await h.close() }
+})

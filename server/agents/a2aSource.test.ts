@@ -369,3 +369,100 @@ test('invoke: against a credential-echoing remote, no exit path stores, returns,
     })
   }
 })
+
+// ---- oauth2-user (agents-t11) -----------------------------------------------------------------------------------------------------------------
+
+const OAUTH = ['oa', Math.random().toString(36).slice(2), 'p'.repeat(14)].join('_')
+/** the OAuth service as the source sees it: the invoker's token for a provider, or why there is none */
+function fakeOauth(stub: { port: number } | null, over: { token?: string | null; reason?: string; patterns?: string[]; connected?: boolean } = {}) {
+  const calls: { who: string; provider: string }[] = []
+  const patterns = over.patterns ?? (stub ? [`127.0.0.1:${stub.port}`] : [])
+  return {
+    calls,
+    async accessFor(who: { email: string }, provider: string) {
+      calls.push({ who: who.email, provider })
+      if (over.token === null || over.reason) throw Object.assign(new Error('x'), { code: 'auth_required', reason: over.reason ?? 'oauth_not_connected' })
+      const token = over.token ?? OAUTH
+      return { token, allowUrl: (u: URL) => patterns.some((p) => u.host === p), secrets: [token] }
+    },
+    async connected(_who: { email: string }, provider: string) { return over.connected ?? provider === 'crm' },
+  }
+}
+const oauthEntry = (stub: { cardUrl: string }, over: Record<string, unknown> = {}) => entry(stub, { authStrategy: 'oauth2-user', providerId: 'crm', ...over })
+
+test('oauth2-user invoke: the invoker\'s OAuth token goes to the agent, the card is fetched with none, and the Databricks token goes nowhere', async () => {
+  await withStub({ reply: 'do crm' }, async (stub) => {
+    const oauth = fakeOauth(stub)
+    const src = createA2aSource({ store: makeStore([oauthEntry(stub)]), cfg: cfgFor(null), oauth: oauth as any })
+    const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts())
+    assert.equal(r.text, 'do crm')
+    assert.equal(r.meta.state, 'ready')
+    assert.deepEqual(oauth.calls, [{ who: ctx.email, provider: 'crm' }])
+    assert.equal(stub.rpcRequests('SendStreamingMessage')[0].headers.authorization, `Bearer ${OAUTH}`)
+    assert.ok(stub.requests.filter((q: any) => !q.rpc).every((q: any) => !q.headers.authorization), 'the card is read with no credential')
+    assert.ok(!JSON.stringify(stub.requests).includes(TOKEN), 'the Databricks token never reached the remote')
+    assert.equal(r.meta.provider, undefined, 'a successful call carries no auth descriptor')
+  })
+})
+
+test('oauth2-user invoke: a host outside the provider\'s hostPatterns never sees the token (the call is blocked before it is made)', async () => {
+  await withStub({}, async (stub) => {
+    const src = createA2aSource({ store: makeStore([oauthEntry(stub)]), cfg: cfgFor(null), oauth: fakeOauth(stub, { patterns: ['api.crm.example.com'] }) as any })
+    const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts())
+    assert.equal(r.meta.state, 'unavailable')
+    assert.equal(stub.requests.filter((q: any) => q.headers.authorization).length, 0, 'no request carried any Authorization')
+    assert.ok(!JSON.stringify(r).includes(OAUTH))
+  })
+})
+
+test('oauth2-user invoke: not connected is auth_required with the provider and the reason, and nothing is sent', async () => {
+  await withStub({}, async (stub) => {
+    for (const reason of ['oauth_not_connected', 'oauth_expired', 'oauth_provider_missing']) {
+      const store = makeStore([oauthEntry(stub)])
+      const src = createA2aSource({ store, cfg: cfgFor(null), oauth: fakeOauth(stub, { reason }) as any })
+      const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts())
+      assert.equal(r.meta.state, 'auth_required')
+      assert.equal(r.meta.provider, 'crm')
+      assert.equal(r.meta.reason, reason)
+      assert.equal(store.states.at(-1).status, 'auth_required')
+      // what the tool hands the chat (and so the card) carries exactly these two, as codes
+      const out = await invokeAgentTool(createAgentRegistry([src]), 'a2a:7', { message: 'oi' }, { email: ctx.email, token: TOKEN, lang: 'pt', sessionId: '55' })
+      assert.deepEqual({ state: out.meta.state, provider: (out.meta as any).provider, reason: (out.meta as any).reason }, { state: 'auth_required', provider: 'crm', reason })
+    }
+    assert.equal(stub.requests.length, 0)
+  })
+})
+
+test('oauth2-user invoke: a token the remote refuses (401) is auth_required with reason oauth_rejected, once, never retried and never replaced by another token', async () => {
+  await withStub({ scenario: 'http401' }, async (stub) => {
+    const oauth = fakeOauth(stub)
+    const src = createA2aSource({ store: makeStore([oauthEntry(stub)]), cfg: cfgFor(null), oauth: oauth as any })
+    const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts())
+    assert.equal(r.meta.state, 'auth_required')
+    assert.equal(r.meta.provider, 'crm')
+    assert.equal(r.meta.reason, 'oauth_rejected')
+    assert.equal(oauth.calls.length, 1)
+    assert.equal(stub.rpcRequests('SendStreamingMessage').length, 1)
+  })
+})
+
+test('an obo agent\'s 401 carries no provider descriptor', async () => {
+  await withStub({ scenario: 'http401' }, async (stub) => {
+    const src = createA2aSource({ store: makeStore([entry(stub)]), cfg: cfgFor(stub) })
+    const r = await src.invoke(ctx, 'a2a:7', { message: 'oi' }, opts())
+    assert.equal(r.meta.state, 'auth_required')
+    assert.equal(r.meta.provider, undefined)
+    assert.equal(r.meta.reason, undefined)
+  })
+})
+
+test('oauth2-user list: auth_required until the user has connected, then ready', async () => {
+  await withStub({}, async (stub) => {
+    const store = makeStore([oauthEntry(stub)])
+    const off = createA2aSource({ store, cfg: cfgFor(null), oauth: fakeOauth(stub, { connected: false }) as any })
+    assert.equal((await off.list(ctx))[0]!.state, 'auth_required')
+    const on = createA2aSource({ store, cfg: cfgFor(null), oauth: fakeOauth(stub, { connected: true }) as any })
+    assert.equal((await on.list(ctx))[0]!.state, 'ready')
+    assert.equal((await on.resolve(ctx, 'a2a:7'))!.state, 'ready')
+  })
+})
