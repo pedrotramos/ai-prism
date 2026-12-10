@@ -4,7 +4,7 @@
 //   node --test tests/runner.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -175,6 +175,28 @@ test('hangCandidates: a started-and-unfinished test names its file; start marker
   assert.equal(summarizeEvents(open, '/repo').totals.tests, 1)
   assert.deepEqual(hangCandidates('', '/repo', files), { open: [], candidates: ['server/a.test.js'] })
   assert.deepEqual(hangCandidates('not json\n', '/repo'), { open: [], candidates: [] })
+})
+
+test('hangCandidates: a root and a reporter path that spell the same directory differently (/tmp vs /private/tmp) still match (QA r2, D104)', (t) => {
+  // a real symlink, so the test does not depend on the host: `alias` -> `real`, the reporter prints the resolved spelling
+  const base = mkdtempSync(path.join(tmpdir(), 'hang-alias-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const real = path.join(base, 'real')
+  const alias = path.join(base, 'alias')
+  mkdirSync(path.join(real, 'tests'), { recursive: true })
+  writeFileSync(path.join(real, 'tests', 'a.test.mjs'), '')
+  symlinkSync(real, alias)
+  const events = [
+    JSON.stringify({ event: 'start', file: path.join(real, 'tests/a.test.mjs'), name: 'ok', nesting: 0 }),
+    JSON.stringify({ event: 'pass', file: path.join(real, 'tests/a.test.mjs'), name: 'ok', nesting: 0, type: 'test' }),
+  ].join('\n')
+  const got = hangCandidates(events, alias, ['tests/a.test.mjs', 'tests/b.test.mjs'])
+  assert.deepEqual(got, { open: [], candidates: ['tests/a.test.mjs', 'tests/b.test.mjs'] })
+  // and the other way round: root resolved, reporter path through the alias
+  const events2 = events.split(real).join(alias)
+  assert.deepEqual(hangCandidates(events2, real, ['tests/a.test.mjs', 'tests/b.test.mjs']), got)
+  // a file that no longer exists on disk (deleted mid-run) falls back to the plain spelling instead of throwing
+  assert.deepEqual(hangCandidates(JSON.stringify({ event: 'start', file: '/nope/x.test.mjs', name: 'x', nesting: 0 }), '/nope', ['x.test.mjs']).open, ['x.test.mjs'])
 })
 
 test('hangCandidates: a file whose tests all passed but whose process stays alive is a candidate, next to the file after it (QA r1)', () => {
