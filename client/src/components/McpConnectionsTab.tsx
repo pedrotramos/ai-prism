@@ -4,6 +4,7 @@ import { McpMark } from './ProviderMark.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { getJSON, postJSON, del } from '../api.ts'
 import { mcpTitle } from '../lib/mcp.ts'
+import A2aConnectionsSection from './A2aConnectionsSection.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -123,6 +124,7 @@ export default function McpConnectionsTab({ open }: McpConnectionsTabProps) {
 
   return (
     <div className="space-y-4">
+      <A2aConnectionsSection open={open} />
       <div>
         <h3 className="text-title font-semibold flex items-center gap-2">
           <McpMark size={16} /> {t('settings.tab.mcp')}

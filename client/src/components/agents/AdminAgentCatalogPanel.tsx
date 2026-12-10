@@ -9,6 +9,7 @@ import { AgentsApiError } from './agentsApi.ts'
 import { catalogApi } from './adminCatalogApi.ts'
 import { STRATEGIES, canEnable, catalogErrorKey, catalogStatusKey, formProblem, secretIssueKey, strategyKey } from './adminCatalogLogic.ts'
 import type { CatalogEntry, CatalogForm } from './adminCatalogLogic.ts'
+import A2aOauthProvidersCard from './A2aOauthProvidersCard.tsx'
 
 // Settings → Agents → A2A agents (admins): register external agents that speak A2A, check their card, turn them on for the chat.
 // The card is read without any credential on the server; nothing typed here is a secret (an app-credential agent only NAMES a Unity Catalog secret,
@@ -152,6 +153,9 @@ export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean
           ))}
         </ul>
       )}
+      <div className="pt-4">
+        <A2aOauthProvidersCard open={open} />
+      </div>
     </section>
   )
 }

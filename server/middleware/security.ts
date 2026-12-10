@@ -328,6 +328,10 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/admin/agent-catalog/:id/verify', 'default'),
   route('PUT', '/api/admin/agent-catalog/:id/enabled', 'default'),
   route('DELETE', '/api/admin/agent-catalog/:id', 'default'),
+  // A2A oauth2-user (agents-t11): a provider config is a few urls and a short list of scopes and hosts; Disconnect has no body
+  route('PUT', '/api/admin/a2a-oauth-providers/:id', 'default'),
+  route('DELETE', '/api/admin/a2a-oauth-providers/:id', 'default'),
+  route('DELETE', '/api/a2a/oauth/:provider', 'default'),
   // white-label UI branding: save carries sanitized data-URL logos (<= 2.6 MB);
   // folder extraction may carry brand kit files and visual references
   route('PUT', '/api/admin/branding', 'workbook'),

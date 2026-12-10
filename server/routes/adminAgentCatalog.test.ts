@@ -59,14 +59,14 @@ function fakeSecrets(outcome: { code: string | null } = { code: null }) {
   return { outcome, checks, async read() { return SECRET }, invalidate() {}, size: () => 0, async check(ref: string) { checks.push(ref); if (outcome.code) throw Object.assign(new Error(outcome.code), { code: outcome.code }) } } as any
 }
 
-async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?: Record<string, string>; secrets?: any }) {
+async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?: Record<string, string>; secrets?: any; providers?: any }) {
   const store = fakeStore()
   const app = express()
   app.use(express.json())
   const auth = (req: Request, _res: Response, next: NextFunction) => { authed(req).email = req.header('x-user') ?? ADMIN; authed(req).token = 'obo-not-a-secret'; next() }
   const requireAdmin = (req: Request, res: Response, next: NextFunction) => (authed(req).email === ADMIN ? next() : void res.status(403).json({ error: 'forbidden', code: 'forbidden' }))
   const cfg = () => a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1', ...(opts.strategyHostIsWorkspace === false ? {} : { A2A_ALLOWED_HOSTS: `databricks:127.0.0.1:${opts.stub.port}` }) })
-  registerAdminAgentCatalogRoutes(app, { auth, requireAdmin, ensureReady: async () => {}, store: store as any, cfg, env: opts.env ?? {}, secrets: opts.secrets })
+  registerAdminAgentCatalogRoutes(app, { auth, requireAdmin, ensureReady: async () => {}, store: store as any, cfg, env: opts.env ?? {}, secrets: opts.secrets, oauthProviders: opts.providers })
   const server = await new Promise<import('node:http').Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const call = async (method: string, path: string, body?: unknown, user?: string) => {
@@ -76,9 +76,9 @@ async function start(opts: { stub: any; strategyHostIsWorkspace?: boolean; env?:
   }
   return { store, call, close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))) }
 }
-async function withRoutes<T>(o: { stubOpts?: Record<string, unknown>; strategyHostIsWorkspace?: boolean; env?: Record<string, string>; secrets?: any }, fn: (x: { stub: any; store: ReturnType<typeof fakeStore>; call: any }) => Promise<T>) {
+async function withRoutes<T>(o: { stubOpts?: Record<string, unknown>; strategyHostIsWorkspace?: boolean; env?: Record<string, string>; secrets?: any; providers?: any }, fn: (x: { stub: any; store: ReturnType<typeof fakeStore>; call: any }) => Promise<T>) {
   const stub = await startA2aStub(o.stubOpts ?? {})
-  const srv = await start({ stub, strategyHostIsWorkspace: o.strategyHostIsWorkspace, env: o.env, secrets: o.secrets })
+  const srv = await start({ stub, strategyHostIsWorkspace: o.strategyHostIsWorkspace, env: o.env, secrets: o.secrets, providers: o.providers })
   try { return await fn({ stub, store: srv.store, call: srv.call }) } finally { await srv.close(); await stub.close() }
 }
 
@@ -252,4 +252,31 @@ test('the write routes are audited and have a JSON body class', () => {
   assert.equal(ADMIN_MUTATION_ROUTES['DELETE /api/admin/agent-catalog/:id'], 'agent_catalog.delete')
   const limits = JSON.stringify(JSON_ROUTE_LIMITS)
   for (const p of ['/api/admin/agent-catalog', '/api/admin/agent-catalog/:id/verify', '/api/admin/agent-catalog/:id/enabled', '/api/admin/agent-catalog/:id']) assert.ok(limits.includes(p), p)
+})
+
+// ---- oauth2-user (agents-t11) ------------------------------------------------------------------------------------------------------------------
+
+const providersFor = (patterns: string[], present = true) => ({ async get(_w: any, id: string) { return present && id === 'crm' ? { id: 'crm', displayName: 'CRM', hostPatterns: patterns } : null }, async list() { return [] } })
+
+test('oauth2-user registration needs a configured provider whose hosts include the agent\'s own, and fetches the card with no credential', async () => {
+  // the stub's host:port is what the provider is allowed to receive the token at
+  await withRoutes({ strategyHostIsWorkspace: false }, async ({ stub, call, store }) => {
+    const unknown = await withRoutes({ strategyHostIsWorkspace: false, providers: providersFor([], false) }, async ({ stub: s2, call: c2 }) => c2('POST', '/api/admin/agent-catalog', { cardUrl: s2.cardUrl, authStrategy: 'oauth2-user', providerId: 'crm' }))
+    assert.equal(unknown.status, 400)
+    assert.equal(unknown.body.code, 'unknown_provider')
+    const mismatch = await withRoutes({ strategyHostIsWorkspace: false, providers: providersFor(['api.crm.example.com']) }, async ({ stub: s2, call: c2 }) => c2('POST', '/api/admin/agent-catalog', { cardUrl: s2.cardUrl, authStrategy: 'oauth2-user', providerId: 'crm' }))
+    assert.equal(mismatch.status, 422)
+    assert.equal(mismatch.body.code, 'provider_host_mismatch')
+    assert.equal(stub.requests.length, 0, 'nothing here touched this stub')
+  })
+  const stub = await startA2aStub({})
+  const srv = await start({ stub, strategyHostIsWorkspace: false, providers: providersFor([`127.0.0.1:${stub.port}`]) })
+  try {
+    const r = await srv.call('POST', '/api/admin/agent-catalog', { cardUrl: stub.cardUrl, authStrategy: 'oauth2-user', providerId: 'crm' })
+    assert.equal(r.status, 201)
+    assert.equal(r.body.entry.authStrategy, 'oauth2-user')
+    assert.equal(r.body.entry.providerId, 'crm')
+    assert.equal(r.body.entry.runsAs, 'invoker')
+    assert.ok(stub.requests.every((q: any) => !q.headers.authorization), 'the card is read with no credential')
+  } finally { await srv.close(); await stub.close() }
 })
