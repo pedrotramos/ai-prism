@@ -428,7 +428,8 @@ async function inlineCardHtml(html: string, cardPath: string, ctx: CardCtx): Pro
     const css = known ?? (await ctx.readText(resolved))
     // a sheet shared by several cards (or already a global CSS) is scanned once
     if (css != null && known == null) ctx.inlinedText.set(resolved, css)
-    return css != null ? `<style>${css}</style>` : ''
+    // data-ds-href marks the DS's shared sheet (vs. a card's own <style>): the server's stylesheet channel keeps every rule of a marked block
+    return css != null ? `<style data-ds-href="${resolved.replace(/[^\w./@+-]/g, '')}">${css}</style>` : ''
   })
   // scripts → inline. The HTML parser ends a <script> at the first literal
   // "</script" in its text, so any such sequence inside the JS body (e.g. a

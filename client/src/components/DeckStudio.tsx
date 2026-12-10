@@ -39,6 +39,7 @@ import {
 } from './studio/StudioChrome.tsx'
 import { clearDeckUndo, deckFingerprint, isHtmlDeckShape, readDeckUndo, restoreSlide, undoTimeLeft, writeDeckUndo } from './deck/deckStudioModel.ts'
 import { DECK_IMAGE_MAX_BYTES, DECK_MAX_IMAGES, budgetMessage, deckRequest, filesOverBudget, imagesOverBudget, noteOverBudget } from './deck/deckInputBudgets.ts'
+import { deckDocVersion } from '../../../shared/slideDocument.ts'
 
 // The studio/deck components below are still untyped JS (their groups convert
 // them separately); tsc infers their props from the destructuring, which marks
@@ -71,6 +72,7 @@ interface StudioAIPanelProps {
 interface HtmlSlideEditorProps {
   html: string
   template: unknown
+  docVersion?: 1 | 2
   title?: string
   className?: string
   background?: string
@@ -318,6 +320,7 @@ function PresentMode({ deck, template, onClose }: PresentModeProps) {
         <HtmlSlideFrame
           html={typeof slide === 'string' ? slide : slide?.html}
           template={template}
+          docVersion={deckDocVersion(deck)}
           title={`${deck.title} — ${index + 1}`}
           className="w-full shadow-modal"
         />
@@ -1315,6 +1318,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
         extractOpsFromSlides(slidesHtml, template, {
           fontMode,
           chartResolver,
+          docVersion: deckDocVersion(deck),
         })
       if (viewedVersion) {
         // an older version: the ops come off ITS slides (`deck` is the version on screen), and go to the version's own route
@@ -1626,7 +1630,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                   /* data */ style={{ animationDelay: `${Math.min(i, 12) * 40}ms` }}
                 >
                   {s ? (
-                    <HtmlSlideFrame decorative html={typeof s === 'string' ? s : s?.html} template={template} title={`${deck.title} — ${i + 1}`} className="rounded-card" />
+                    <HtmlSlideFrame decorative html={typeof s === 'string' ? s : s?.html} template={template} docVersion={deckDocVersion(deck)} title={`${deck.title} — ${i + 1}`} className="rounded-card" />
                   ) : (
                     <div className="relative aspect-video rounded-card bg-surface-2 motion-safe:animate-pulse" aria-hidden={deck.live?.[i] === undefined || undefined}>
                       {deck.live?.[i] !== undefined && <span className="absolute inset-x-0 bottom-1 text-center text-caption text-muted">{t('deckStudio.live.chip')}</span>}
@@ -1719,6 +1723,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                       ref={htmlEditorRef}
                       html={slideHtml(slide)}
                       template={template}
+                      docVersion={deckDocVersion(deck)}
                       tool={htmlTool}
                       title={`${deck.title} — ${activeIndex + 1}`}
                       className={`w-full rounded-card shadow-overlay ring-1 ring-accent/40 ${htmlTool !== 'select' ? 'cursor-crosshair' : ''}`}
@@ -1734,7 +1739,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
 <SlideGridOverlay html={slideHtml(slide)} grid={htmlGrid} />
 </div>
                   ) : (
-                    <HtmlSlideFrame html={slideHtml(slide)} template={template} title={`${deck.title} — ${activeIndex + 1}`} className="w-full rounded-card shadow-overlay" />
+                    <HtmlSlideFrame html={slideHtml(slide)} template={template} docVersion={deckDocVersion(deck)} title={`${deck.title} — ${activeIndex + 1}`} className="w-full rounded-card shadow-overlay" />
                   )
                 ) : deck.live?.[activeIndex] !== undefined ? (
                   <LiveSlideFrame html={deck.live[activeIndex] as string} template={template} title={t('deckStudio.live.title', { n: activeIndex + 1 })} className="rounded-card shadow-overlay ring-1 ring-accent/40" />

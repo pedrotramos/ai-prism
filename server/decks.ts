@@ -1,5 +1,6 @@
 import PptxGenJS from 'pptxgenjs'
 import JSZip from 'jszip'
+import { rasterizeSvg } from './chartRaster.ts'
 
 // A paint op the client extracted off the DOM (client/lib/domToSlideOps.js). Loose on
 // purpose: it arrives as request JSON, so every field but `type` may be absent.
@@ -76,6 +77,7 @@ export async function renderPptxFromOps(
 
   // marker colours that differ from the item's text colour, per slide in text-op order: pptxgenjs has no bullet colour, so a:buClr is injected after
   const bulletColors: Array<Array<string | null>> = []
+  let hasSvg = false
   for (const slide of slides || []) {
     const s = pptx.addSlide()
     const slideBulletColors: Array<string | null> = []
@@ -101,6 +103,7 @@ export async function renderPptxFromOps(
           if (shape === 'roundRect') opts.rectRadius = Math.min(IN(op.radius!, kx), Math.min(w, h) / 2)
           s.addShape(shape, opts)
         } else if (op.type === 'image' && op.dataUrl) {
+          if (/^data:image\/svg/i.test(op.dataUrl)) hasSvg = true
           // opacity from the DOM extractor → pptxgenjs `transparency` (0..100 %).
           // object-fit contain/cover → pptxgenjs `sizing` so the exported image
           // keeps its aspect ratio (matches the preview) instead of stretching to
@@ -149,6 +152,7 @@ export async function renderPptxFromOps(
   // pptxgenjs still accepts the legacy bare string at runtime; its types only know the props object
   let buf = (await pptx.write('nodebuffer' as unknown as PptxGenJS.WriteProps)) as Buffer
   if (bulletColors.some((c) => c.some(Boolean))) buf = await injectBulletColors(buf, bulletColors)
+  if (hasSvg) buf = await fixSvgFallbackPngs(buf)
   if (embedFonts && fontAssets.length) {
     try {
       return await embedFontsInPptx(buf, fontAssets)
@@ -158,6 +162,36 @@ export async function renderPptxFromOps(
     }
   }
   return buf
+}
+
+// A 1x1 transparent PNG: the last-resort bytes for a fallback picture that cannot be drawn (a valid PNG, so the part's type is honest).
+const BLANK_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==', 'base64')
+
+// pptxgenjs stores an SVG picture as TWO parts: the .svg, and a `.png` fallback for readers that cannot draw SVG, but it writes the SVG text itself into
+// that `.png` (so a reader that trusts the extension sees a corrupt image). Draw each such fallback for real; the vector .svg part stays as it is.
+async function fixSvgFallbackPngs(buf: Buffer): Promise<Buffer> {
+  try {
+    const zip = await JSZip.loadAsync(buf)
+    let changed = false
+    for (const name of Object.keys(zip.files)) {
+      if (!/^ppt\/media\/[^/]+\.png$/i.test(name)) continue
+      const bytes = await zip.file(name)!.async('nodebuffer')
+      if (bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) continue // already a PNG
+      const text = bytes.toString('utf8')
+      if (!/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)?<svg\b/i.test(text)) continue
+      let png: Buffer = BLANK_PNG
+      try {
+        png = (await rasterizeSvg(text, { scale: 2 })).png
+      } catch {
+        // no rasterizer here: the part still has to be what its name says
+      }
+      zip.file(name, png)
+      changed = true
+    }
+    return changed ? await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }) : buf
+  } catch {
+    return buf // the export never fails over a fallback picture
+  }
 }
 
 // pptxgenjs bullet options for a list-item op: a character bullet (4-hex code, default dot when the marker is not a BMP character) or an auto-number

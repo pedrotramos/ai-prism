@@ -6,7 +6,7 @@
 // AC2 cards carry the source badge (Studio, A2A, Unity Gateway); the filters All, Mine, Shared with me, Unity Gateway, A2A narrow the list
 // AC3 Unity Gateway and A2A answer with a calm empty state when no such agent exists (never an error)
 // AC4 a card opens a drawer (modal: Escape closes and gives the focus back); "Use in chat" opens a new chat with the chip, which sends mentionedAgents
-// AC5 "Create agent" opens the Studio entry placeholder, which says it is not available yet
+// AC5 "Create agent" opens the Studio entry (the form that names the agent; the Studio itself is agent-studio.spec.mjs)
 // AC6 loading, error with Retry, and "turned off by the administrator" (404 agents_disabled) states
 // AC7 axe clean, light and dark and on a phone; the filters are reachable by keyboard
 // Screenshots go to AGENTS_HUB_SHOTS when set.
@@ -161,12 +161,13 @@ test('AC4: a card opens a drawer; Use in chat opens a new chat with the @ chip a
   await ctx.close()
 })
 
-test('AC5: Create agent opens the Studio entry, a placeholder that says so', async ({ browser }) => {
+test('AC5: Create agent opens the Studio entry, a form that names the agent', async ({ browser }) => {
   const { ctx, page } = await open(browser, { theme: 'light', mobile: false })
   await page.getByRole('button', { name: 'Create agent' }).click()
   await expect(page).toHaveURL(/#\/agents\/new$/)
   await expect(page.getByRole('heading', { name: 'Agent Studio', level: 1 })).toBeVisible()
-  await expect(page.getByText('The Studio is not available in this version yet')).toBeVisible()
+  await expect(page.getByLabel('Name', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create and open the Studio' })).toBeDisabled() // nothing typed yet
   await page.getByRole('button', { name: 'Back to agents' }).click()
   await expect(page).toHaveURL(/#\/agents$/)
   await ctx.close()

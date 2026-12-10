@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, Dispatch, SetStateAction } from 'react'
 import Sidebar from '../components/Sidebar.tsx'
 import HistoryPage from '../components/HistoryPage.tsx'
@@ -11,7 +11,6 @@ import SpreadsheetStudio from '../components/SpreadsheetStudio.tsx'
 import DocumentStudio from '../components/DocumentStudio.tsx'
 import type { CatalogAgent } from '../lib/agentCatalog.ts'
 import AgentsTab from '../components/agentsHub/AgentsTab.tsx'
-import AgentStudioEntry from '../components/agentsHub/AgentStudioEntry.tsx'
 import AgentsPanel from '../components/agents/AgentsPanel.tsx'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
@@ -42,6 +41,20 @@ import type { SettingsState } from './hooks/useSettingsState.ts'
 import type { StudiosState } from './hooks/useStudios.ts'
 import type { DeckFocusState } from './hooks/useDeckFocus.ts'
 import type { TurnActions } from './hooks/useTurnStream.ts'
+
+// The Agent Studio (canvas library included) and its "Create agent" form are their own chunks: nothing of them loads until the route opens.
+const AgentStudio = lazy(() => import('../components/agentStudio/AgentStudio.tsx'))
+const AgentStudioEntry = lazy(() => import('../components/agentsHub/AgentStudioEntry.tsx'))
+function StudioLoading() {
+  const t = useT()
+  return (
+    <main className="flex-1 min-w-0 grid place-items-center">
+      <p role="status" className="text-body text-[var(--muted)]">
+        {t('agentsHub.studio.loading')}
+      </p>
+    </main>
+  )
+}
 
 // Layout of the app: sidebar, the main view (chat, history or the admin Costs page), the Settings
 // dialog, voice mode, the three artifact Studios and the toast stack. State
@@ -279,7 +292,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         observabilityActive={s.view === 'observability'}
         // the Agents tab is always there (the catalog says by itself when the admin turned agents off); the scheduled-agents page only while its feature is on
         onOpenAgents={() => (closeDrawer(), s.openAgents())}
-        agentsActive={s.view === 'agents' || s.view === 'agentNew'}
+        agentsActive={s.view === 'agents' || s.view === 'agentNew' || s.view === 'agentStudio'}
         onOpenSchedules={agents.enabled ? () => (closeDrawer(), s.openSchedules()) : undefined}
         schedulesActive={s.view === 'schedules' && agents.enabled}
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
@@ -354,13 +367,24 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           onBack={s.closeHistory}
           onOpenMenu={() => layout.setSidebarOpen(true)}
           onCreate={s.openAgentNew}
+          onEdit={(agent) => {
+            const id = /^studio:(\d+)$/.exec(agent.key)?.[1]
+            if (id) s.openAgentStudio(id)
+          }}
           onUseInChat={(agent) =>
             void s.newChat().then((went) => {
               if (went) setSeedAgent(agent) // the studios kept their work otherwise: nothing is seeded
             })}
         />
       ) : s.view === 'agentNew' ? (
-        <AgentStudioEntry onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} />
+        <Suspense fallback={<StudioLoading />}>
+          <AgentStudioEntry onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} onCreated={s.openAgentStudio} />
+        </Suspense>
+      ) : s.view === 'agentStudio' && s.agentStudioId ? (
+        // its own chunk (the canvas library is large): the chat and the other tabs never load it
+        <Suspense fallback={<StudioLoading />}>
+          <AgentStudio key={s.agentStudioId} id={s.agentStudioId} onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} leaveRef={s.viewLeaveRef} />
+        </Suspense>
       ) : s.view === 'schedules' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}

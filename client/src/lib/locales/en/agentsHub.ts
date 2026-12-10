@@ -2,6 +2,8 @@
 // Namespaces owned by this file: agentsHub.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
+  'agentsHub.studio.edit': 'Edit in Studio',
+  'agentsHub.studio.loading': 'Opening the Studio…',
   'agentsHub.nav': 'Agents',
   'agentsHub.schedulesNav': 'Scheduled agents',
   'agentsHub.title': 'Agents',
@@ -59,7 +61,5 @@ export default {
   'agentsHub.drawer.runsAs': 'Runs as',
   'agentsHub.drawer.callHint': 'In a chat, type @ and pick this agent, or let the model call it as a tool.',
   'agentsHub.studio.title': 'Agent Studio',
-  'agentsHub.studio.soon': 'The Studio is not available in this version yet',
-  'agentsHub.studio.soonHint': 'Agents you build there will show up in the Agents tab. Until then, use the agents already listed.',
   'agentsHub.studio.back': 'Back to agents',
 }

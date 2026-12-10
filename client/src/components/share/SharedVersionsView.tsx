@@ -11,6 +11,7 @@ import { ghostBtn, primaryBtn, selectCls } from '../projects/ui.tsx'
 import { ShareApiError, shareApi } from './shareApi.ts'
 import type { ReceivedShare, VersionFull } from './shareApi.ts'
 import { shareErrorKey } from './shareLogic.ts'
+import { deckDocVersion } from '../../../../shared/slideDocument.ts'
 
 // A received `versions` share (versioning-v5, design-versioning.md §4.8): read only, and ONLY the versions the owner listed. The reader switches between them,
 // exports the one she is looking at (a deck is rendered here and its paint-ops are posted, as the studio does for the head) and can make her own copy of it.
@@ -97,7 +98,7 @@ export default function SharedVersionsView({ token, share, header, onOpenArtifac
       // the ops come off THIS version's rendered slides (never the head's), as the server's slide-count guard expects
       const chartResolver = await makeDeckChartResolver(template, t, locale, slides) // the geometry of any map loads first: never rasterized empty
       const { extractOpsFromSlides } = await import('../../lib/domToSlideOps.ts') // export-only: loaded on demand
-      const ops = await extractOpsFromSlides(slides, template, { fontMode, chartResolver })
+      const ops = await extractOpsFromSlides(slides, template, { fontMode, chartResolver, docVersion: deckDocVersion(version?.content as { meta?: { docVersion?: unknown } } | undefined) })
       download(await shareApi.exportDeckVersion(token, no, ops, fontMode === 'brand'), `${safeName(version?.title ?? share.title ?? '', 'apresentacao')}.pptx`)
     })
   const exportGet = (format: string | undefined, ext: string) =>
@@ -166,7 +167,7 @@ export default function SharedVersionsView({ token, share, header, onOpenArtifac
           <ol aria-label={version.title} className="space-y-3">
             {slides.map((html, i) => (
               <li key={i} className="rounded-card border border-[var(--border)] overflow-hidden">
-                <HtmlSlideFrame html={html} template={template} title={`${version.title} · ${i + 1}`} />
+                <HtmlSlideFrame html={html} template={template} docVersion={deckDocVersion(version.content as { meta?: { docVersion?: unknown } } | undefined)} title={`${version.title} · ${i + 1}`} />
               </li>
             ))}
           </ol>
