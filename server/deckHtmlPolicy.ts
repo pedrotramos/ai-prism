@@ -19,6 +19,7 @@
 // brand values, so any company's DS drives the look (feedback_no_ds_overfitting).
 import type { LintFinding } from '../shared/slideLint/types.ts'
 import { cssUrlsOf } from '../shared/cssUrls.ts'
+import { decodeCssEscapes } from '../shared/cssCustomPropGuard.ts'
 
 // The design-system template as the model-facing contract reads it (a subset of the
 // deck_templates row; every field is optional).
@@ -266,7 +267,7 @@ function carriesData(brief: SlideBrief | null | undefined): boolean {
  *   3. a chart or table specimen when the kind is chart or the brief carries data.
  * A kind with no match in the DS is not guessed at: the slide gets the vocabulary specimen, and a DS with no labels at all its first card.
  */
-export function pickSpecimens(kind: string | undefined, brief: SlideBrief | null | undefined, cards: DsCard[] | null | undefined, opts: { dsCssLoaded?: boolean } = {}): Specimen[] {
+export function pickSpecimens(kind: string | undefined, brief: SlideBrief | null | undefined, cards: DsCard[] | null | undefined, opts: { dsCssLoaded?: boolean; tokens?: Iterable<string> | null } = {}): Specimen[] {
   const withHtml = (cards || []).filter((c): c is DsCard & { html: string } => !!c && typeof c.html === 'string' && c.html.length > 0)
   const inGroup = withHtml.filter((c) => SLIDE_GROUP.test(fold(c.group)))
   const pool = inGroup.length ? inGroup : withHtml
@@ -274,12 +275,13 @@ export function pickSpecimens(kind: string | undefined, brief: SlideBrief | null
   const eligible = single.length ? single : pool
   if (!eligible.length) return []
   const want = canonicalKind(kind ?? brief?.kind) ?? 'content'
+  const tokens = new Set(opts.tokens || [])
   const used = new Set<DsCard>()
   const chosen: Specimen[] = []
   const add = (c: DsCard | null, withSurface = false) => {
     if (!c || used.has(c) || chosen.length >= MAX_SPECIMENS) return
     used.add(c)
-    const surface = withSurface ? specimenSurface(c.html || '') : ''
+    const surface = withSurface ? specimenSurface(c.html || '', tokens) : ''
     chosen.push({ ...c, html: trimSpecimen(c.html || '', SPECIMEN_MAX_CHARS, opts), ...(surface ? { surface } : {}) })
   }
   add(bestCard(eligible, want, used), true)
@@ -402,22 +404,11 @@ const SAFE_FUNCTIONS = new Set([
   'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient',
 ])
 
-/** The text of a CSS value as a browser reads its identifiers: comments gone, `\72` / `\000072 ` / `\u` escapes decoded (CSS Syntax §4: 1–6 hex digits and one optional whitespace). */
-function decodeCssEscapes(v: string): string {
-  return v
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
-    .replace(/\\([0-9a-f]{1,6})(\r\n|[ \t\r\n\f])?|\\([^\r\n\f0-9a-f])/gi, (_m, hex: string | undefined, _ws, ch: string | undefined) => {
-      if (ch !== undefined) return ch
-      const cp = parseInt(hex as string, 16)
-      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '�' : String.fromCodePoint(cp)
-    })
-}
-
 /**
  * A surface value is kept only when, read the way a browser reads it (comments and escapes decoded), it is plain values and allowlisted functions, and every URL the CSS
  * tokenizer finds in it (shared/cssUrls.ts, the one the egress policy uses) is a data: URL. Anything that does not parse that way is dropped, never repaired.
  */
-function safeValue(v: string): boolean {
+function safeValue(v: string, tokens: ReadonlySet<string>): boolean {
   if (!v || /[<>{}@]/.test(v)) return false
   const text = decodeCssEscapes(v)
   if (/[<>{}@\\]/.test(text) || /expression|javascript:|vbscript:|behaviou?r\s*:|-moz-binding/i.test(text)) return false
@@ -429,6 +420,9 @@ function safeValue(v: string): boolean {
     const fn = (m[1] || '').toLowerCase()
     if (fn !== 'url' && !SAFE_FUNCTIONS.has(fn)) return false
   }
+  // var() resolves through a custom property defined ANYWHERE in the slide (`:root{--x:url(https://…)}` makes `background:var(--x)` fetch it): only the names the design
+  // system's own token style defines may be referenced, so the slide cannot supply what a surface reads. Names are read decoded and are case-sensitive.
+  for (const m of text.matchAll(/(?:^|[^a-z0-9_-])var\s*\(\s*([^\s,)]*)/gi)) if (!tokens.has(m[1] || '')) return false
   // parentheses must balance, or the rest of the declaration is read differently than it was checked
   let depth = 0
   for (const ch of text.replace(/"[^"]*"|'[^']*'/g, '')) {
@@ -447,7 +441,8 @@ function safeValue(v: string): boolean {
  * The surface a body-authored specimen paints: the colour, background, padding, font and flow declarations of its bare html/body rules (page geometry — size, margin,
  * overflow, position — is the stage's, never copied). A specimen with its own <section> IS a stage already and has none. `prop:value;prop:value`, '' when none.
  */
-export function specimenSurface(html: string): string {
+export function specimenSurface(html: string, tokens?: Iterable<string> | null): string {
+  const known = new Set(tokens || [])
   const markup = html.replace(/<style\b[\s\S]*?<\/style>/gi, '').replace(/<script\b[\s\S]*?<\/script>/gi, '')
   if (/<section\b|<deck-stage\b/i.test(markup)) return ''
   const picked = new Map<string, string>()
@@ -456,7 +451,7 @@ export function specimenSurface(html: string): string {
       if (!r.selector.split(',').some((sel) => /^(html|body)$/i.test(sel.trim()))) continue
       for (const [prop, raw] of r.decls) {
         const value = raw.replace(/\s*!important\s*$/i, '').trim()
-        if (SURFACE_PROP.test(prop) && safeValue(value)) picked.set(prop, value)
+        if (SURFACE_PROP.test(prop) && safeValue(value, known)) picked.set(prop, value)
       }
     }
   }
@@ -467,8 +462,9 @@ export function specimenSurface(html: string): string {
  * Puts a specimen's surface on the slide's <section>, for each property the slide does not already set (inline, or in a rule of its own aimed at the section / .slide):
  * the model's own choice always wins, the specimen only fills what it left to the shared stylesheet.
  */
-export function applySpecimenSurface(html: string, surface: string): string {
+export function applySpecimenSurface(html: string, surface: string, tokens?: Iterable<string> | null): string {
   if (!surface) return html
+  const known = new Set(tokens || [])
   const open = /^(\s*)<section\b([^>]*)>/i.exec(html)
   if (!open) return html
   const attrs = open[2] || ''
@@ -480,7 +476,7 @@ export function applySpecimenSurface(html: string, surface: string): string {
       if (r.selector.split(',').some((sel) => /^(section|\.slide|section\.slide)$/i.test(sel.trim()))) for (const [p] of r.decls) taken.add(surfaceGroup(p))
     }
   }
-  const add = splitDeclarations(surface).filter(([p, v]) => SURFACE_PROP.test(p) && safeValue(v) && !taken.has(surfaceGroup(p)))
+  const add = splitDeclarations(surface).filter(([p, v]) => SURFACE_PROP.test(p) && safeValue(v, known) && !taken.has(surfaceGroup(p)))
   if (!add.length) return html
   const text = (inline.trim().replace(/;+\s*$/, '') + (inline.trim() ? ';' : '') + add.map(([p, v]) => `${p}:${v}`).join(';')).replace(/"/g, '&quot;')
   const attrsOut = styleAttr ? attrs.replace(styleAttr[0], ` style="${text}"`) : `${attrs} style="${text}"`

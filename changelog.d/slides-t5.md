@@ -18,3 +18,8 @@
 - **O CSS de um modelo de slide não faz o navegador buscar URLs externas.** A superfície que um exemplo do design system
   passa ao slide só aceita valores simples, funções conhecidas (`var`, `calc`, cores, gradientes) e URLs `data:`; `url()`
   escrito com escapes CSS (`u\72l(`), `image-set()`, `src()`, `expression()` e afins são descartados.
+- **Um slide não consegue pedir uma imagem externa por uma variável CSS.** A superfície copiada de um exemplo só pode
+  usar `var()` com os nomes que o próprio design system define; uma propriedade personalizada (`--x`) cujo valor busca uma
+  URL que não é `data:` é removida do slide, do CSS do design system e dos atributos `style` (nomes e valores lidos com os
+  escapes CSS decodificados); e os documentos de slide da versão 2 (visualização e construção ao vivo) só aceitam imagens,
+  fontes e mídia `data:`, sem conexões.

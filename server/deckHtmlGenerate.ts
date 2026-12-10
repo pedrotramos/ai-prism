@@ -14,6 +14,8 @@ import { streamChat, modelById } from './llm.ts'
 import { createSlideStreamer } from './deckSlideStream.ts'
 import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract, pickSpecimens, buildSpecimenSection, applySpecimenSurface, anchorIndex } from './deckHtmlPolicy.ts'
 import type { DsTemplate, SlideBrief, DeckOutline, Specimen } from './deckHtmlPolicy.ts'
+import { deckTokenNames } from '../shared/deckTokenStyle.ts'
+import { stripRemoteCustomProps } from '../shared/cssCustomPropGuard.ts'
 
 // token counters of a model call, summed per key (numbers only)
 type Usage = Record<string, number>
@@ -24,6 +26,8 @@ interface SlideContext {
   // the DS specimens of THIS slide's kind (pickSpecimens), chosen per slide
   specimens?: Specimen[] | undefined
   dsCssLoaded?: boolean | undefined
+  // the custom property names the DS's token style defines: all a specimen surface may reach through var()
+  tokens?: ReadonlySet<string> | undefined
 }
 interface SlideResult {
   html: string
@@ -172,7 +176,8 @@ async function genOneSlide(
     if (signal?.aborted) return null
     const clean = cleanSlideHtml(text)
     // the specimen's own surface (a template that is only a body/section variant of the shared sheet) rides on the section, where the model left it unsaid
-    const html = clean ? applySpecimenSurface(clean, ctx.specimens?.[0]?.surface || '') : ''
+    // and no custom property of the slide carries a foreign URL: the slide is shown live before it is persisted (the deck sanitizer strips them there)
+    const html = clean ? stripRemoteCustomProps(applySpecimenSurface(clean, ctx.specimens?.[0]?.surface || '', ctx.tokens)) : ''
     return { html: html || fallbackSlide(brief), usage, ok: !!html }
   } catch {
     if (signal?.aborted) return null
@@ -204,12 +209,14 @@ export async function generateDeckFromOutline(
   const dsContract = buildDsStyleContract(template, { specimens: false })
   const plan = planSummary(outline)
   const dsCssLoaded = !!template?.dsCss
+  const tokens = deckTokenNames(template)
   const ctxFor = (i: number, anchorHtml?: string): SlideContext => ({
     dsContract,
     plan,
     anchorHtml,
     dsCssLoaded,
-    specimens: pickSpecimens(outline.slides[i]?.kind, outline.slides[i], template?.dsCards, { dsCssLoaded }),
+    tokens,
+    specimens: pickSpecimens(outline.slides[i]?.kind, outline.slides[i], template?.dsCards, { dsCssLoaded, tokens }),
   })
   onTitle?.(outline.title as string, n) // sanitizeDeckOutline rejects an outline without a title
 
