@@ -456,7 +456,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef 
       </button>
       {load.status === 'ready' && (
         <>
-          <div className="min-w-[10rem] flex-1 max-w-md">
+          <div className="studio-name flex-1 max-w-md">
             <label htmlFor={`${uid}-name`} className="sr-only">
               {t('agentStudio.name.label')}
             </label>
@@ -552,11 +552,11 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef 
           )}
         </div>
       )}
-      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[14rem_minmax(0,1fr)_22rem]">
+      <div className="studio-body flex-1 min-h-0 flex flex-col">
         <div className="lg:border-r border-[var(--border)] max-lg:max-h-56 max-lg:border-b min-h-0 overflow-y-auto bg-surface">
           <Palette catalog={catalog} graph={graph} onAdd={(type) => addAt(type)} />
         </div>
-        <div className="min-h-[22rem] lg:min-h-0 flex-1 relative">
+        <div className="studio-canvas flex-1 relative">
           {graph.nodes.length === 0 && (
             <p className="absolute inset-x-0 top-4 z-10 mx-auto w-fit max-w-[90%] rounded-control border border-dashed border-[var(--border)] bg-raised px-4 py-2 text-label text-[var(--muted)] pointer-events-none text-center" data-empty-canvas>
               {t('agentStudio.canvas.empty')}
@@ -577,7 +577,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef 
             onRefuse={() => say(t('agentStudio.notice.cannotConnect'))}
           />
         </div>
-        <aside className="lg:border-l border-[var(--border)] max-lg:border-t min-h-0 max-lg:max-h-[32rem] flex flex-col bg-surface" aria-label={t('agentStudio.panel.label')}>
+        <aside className="studio-aside lg:border-l border-[var(--border)] max-lg:border-t min-h-0 flex flex-col bg-surface" aria-label={t('agentStudio.panel.label')}>
           <div role="tablist" aria-label={t('agentStudio.panel.label')} data-tour="studio-panel" className="shrink-0 flex border-b border-[var(--border)]">
             {tabs.map((k) => (
               <button

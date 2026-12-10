@@ -65,9 +65,11 @@ function StudioNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
       {data.outputs.map((h, i) =>
         branching ? (
           <span key={h}>
+            {/* data: the handle sits at its branch's share of the node's height */}
             <span className="studio-handle-label" style={{ top: `${28 + i * 34}%`, transform: 'translateY(-50%)' }}>
               {data.handleLabels[h] ?? h}
             </span>
+            {/* data */}
             <Handle type="source" id={h} position={Position.Right} style={{ top: `${28 + i * 34}%` }} />
           </span>
         ) : (

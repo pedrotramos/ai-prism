@@ -162,3 +162,26 @@
     transition: border-color 150ms;
   }
 }
+
+/* The page layout: palette | canvas | panel on a wide screen, stacked on a narrow one. Named classes (not arbitrary utilities) so the sizes live in one place. */
+.studio-name {
+  min-width: 10rem;
+}
+.studio-canvas {
+  min-height: 22rem;
+}
+.studio-aside {
+  max-height: 32rem;
+}
+@media (min-width: 1024px) {
+  .studio-body {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr) 22rem;
+  }
+  .studio-canvas {
+    min-height: 0;
+  }
+  .studio-aside {
+    max-height: none;
+  }
+}

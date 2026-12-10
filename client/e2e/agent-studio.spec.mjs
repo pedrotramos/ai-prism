@@ -496,7 +496,8 @@ test('keyboard only: the whole graph is built and wired without a pointer (palet
   await pressAdd('Reply')
   await page.keyboard.type('{{llm_1.output}}')
   // the select of the Connections section: focus it, type the option's name; no pointer, no selectOption
-  for (const [from, to] of [['trigger_manual_1', 'Model call'], ['llm_1', 'Reply']]) {
+  // one word, no space: a space inside a closed select's type-ahead can open its popup instead of continuing the search
+  for (const [from, to] of [['trigger_manual_1', 'Model'], ['llm_1', 'Reply']]) {
     await page.locator(`.react-flow__node[data-id="${from}"]`).focus() // a canvas node is a focusable element: Enter selects it
     await page.keyboard.press('Enter')
     const sel = page.locator('[data-connect-select="out"]')
