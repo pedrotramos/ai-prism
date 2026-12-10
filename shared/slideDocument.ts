@@ -106,10 +106,8 @@ ${
  * id back). Chart placeholders are drawn by the caller first (client-only ECharts).
  */
 export function buildSlideDocument(sectionHtml: string | null | undefined, template: SlideDocTemplate | null | undefined, opts: SlideDocOptions): string {
-  // the token style's font payloads are data: URLs of any size and define no custom property: only its :root{…} tail is read
-  const rawTokens = buildDeckTokenStyle(template)
-  const rootAt = rawTokens.lastIndexOf(':root{')
-  const tokenStyle = rootAt < 0 ? rawTokens : rawTokens.slice(0, rootAt) + stripRemoteCustomPropsCss(rawTokens.slice(rootAt))
+  // the whole token style (its generated @font-face prefix as much as its :root tail) goes through the control and remote guard
+  const tokenStyle = stripRemoteCustomPropsCss(buildDeckTokenStyle(template))
   const check = opts.mode === 'check'
   // `data-ds-resolved` is ours alone: drop any the model wrote (any tag, any spelling of the
   // value) so only the resolver below can set it, and only on <img> it filled from the asset map.

@@ -62,12 +62,18 @@ function isRemoteCustomDecl(seg: string): boolean {
 // does (is it whitespace? a separator? dropped?) could see another declaration than the one the browser applies. Fail closed (D124): there is no substituting and
 // restoring, the text that holds one is dropped whole.
 const CONTROL = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/
-// a CSS escape that decodes to NUL (`\0`, `\000000 `) is a control character too (the decoder maps it to U+FFFD, which would hide it)
-const NUL_ESCAPE = /\\0{1,6}(?![0-9a-fA-F])/
+// one CSS escape as the spec reads it: a backslash, then at most 6 hex digits and one optional whitespace (a 7th hex character is a literal), or any one other character
+const CSS_ESCAPE = /\\([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\\[^\r\n\f0-9a-f]/gi
+/** True when a CSS escape in the text is U+0000 (`\0`, `\000000 `, `\000000a`): the decoder maps it to U+FFFD, which would hide it. Escapes are read left to right, so `\\0` (an escaped backslash) is not one. */
+function hasNulEscape(css: string): boolean {
+  CSS_ESCAPE.lastIndex = 0
+  for (let m = CSS_ESCAPE.exec(css); m; m = CSS_ESCAPE.exec(css)) if (m[1] !== undefined && parseInt(m[1], 16) === 0) return true
+  return false
+}
 
 /** True when the CSS text holds a control character, written raw or as a CSS escape (`\1 `, `\000001 `, `\7f `, `\0`). */
 export function hasControlChars(css: string): boolean {
-  return CONTROL.test(css) || (css.indexOf('\\') >= 0 && (NUL_ESCAPE.test(css) || CONTROL.test(decodeCssEscapes(css))))
+  return CONTROL.test(css) || (css.indexOf('\\') >= 0 && (hasNulEscape(css) || CONTROL.test(decodeCssEscapes(css))))
 }
 
 /**

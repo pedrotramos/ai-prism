@@ -30,3 +30,6 @@
   restaurado depois: um atributo `style` com caractere de controle C0 (cru, como `&#1;` ou como escape CSS `\1`) ou com
   uma referência de caractere que não decodifica é removido por completo, e um bloco `<style>` com caractere de controle
   perde todo o seu CSS. Estilos normais (tabulação, quebras de linha, `&quot;`, `&amp;`) ficam idênticos.
+- **Escapes CSS seguem o limite da especificação.** Um escape tem no máximo 6 dígitos hexadecimais; `\000000a` é o
+  caractere nulo seguido de um `a` literal e também derruba o atributo `style` ou esvazia o bloco `<style>`. O CSS
+  gerado dos tokens do design system (inclusive o `@font-face`) passa pela mesma proteção por inteiro.
