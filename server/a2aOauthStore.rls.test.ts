@@ -129,6 +129,8 @@ async function denied(p: Promise<unknown>) {
 const ANA: Who = { email: 'ana@test.invalid' }
 const BOB: Who = { email: 'bob@test.invalid' }
 const ADM: Who = { email: 'adm@test.invalid', admin: true }
+const NOID: Who = { email: '' }
+const rowsOf = async (d: Dep, who: Who, sql: string, args: unknown[] = []) => (await asApp(d, who, (c) => c.query(sql, args))).rows
 const KEY = Buffer.alloc(32, 7)
 const tok = (tag: string) => ['at', tag, 'zq', String(Math.floor(Math.random() * 1e9))].join('_')
 
@@ -242,4 +244,86 @@ test('migration 0050: down drops the column, up brings it back, and both stateme
   const down = fs.readFileSync(new URL('./migrations/0050_chat_tool_calls_agent_meta.down.sql', import.meta.url), 'utf8')
   await as(d.db, d.sp, async (c) => { await c.query(`SET ROLE ${d.owner}`); await c.query(up); await c.query(up); await c.query(down); await c.query(down); await c.query(up) })
   assert.equal(await has(), true)
+})
+
+// ---- QA r1: the shared single-use ledger of `state`, and compare-and-delete of a refused refresh (migration 0052) -------------------------------------
+
+test('state ledger: the first consume wins on ANY replica, a replay is refused, a stranger sees no row, expired rows go', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const prev = process.env.A2A_TOKEN_ENC_KEY
+  process.env.A2A_TOKEN_ENC_KEY = KEY.toString('base64')
+  try {
+    const replicaA = createOAuthStore(txFor(d))
+    const replicaB = createOAuthStore(txFor(d))
+    const a = { email: ANA.email, token: 't' }
+    const b = { email: BOB.email, token: 't' }
+    const exp = Date.now() + 600_000
+    assert.equal(await replicaA.consumeState(a, 'a'.repeat(64), exp), true)
+    assert.equal(await replicaB.consumeState(a, 'a'.repeat(64), exp), false, 'the second replica sees it used')
+    assert.equal(await replicaB.consumeState(b, 'a'.repeat(64), exp), false, 'whoever presents it')
+    assert.equal(await replicaA.consumeState(a, 'b'.repeat(64), exp), true, 'another state is unaffected')
+    // concurrent consumers of one state: exactly one wins
+    const race = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? replicaA : replicaB).consumeState(i % 2 ? a : b, 'c'.repeat(64), exp)))
+    assert.equal(race.filter(Boolean).length, 1)
+    // the ledger holds opaque hashes only: the app role reads no live row
+    assert.deepEqual(await rowsOf(d, ANA, `SELECT * FROM a2a_oauth_states`), [])
+    assert.equal((await admin(`SELECT count(*)::int AS n FROM ai_prism.a2a_oauth_states`, d.db)).rows[0].n, 3)
+    // an expired row is garbage-collected by the next consume (of anybody), and its key is free again only after that
+    await admin(`UPDATE ai_prism.a2a_oauth_states SET expires_at = now() - interval '1 minute' WHERE state_id = '${'b'.repeat(64)}'`, d.db)
+    assert.equal(await replicaB.consumeState(b, 'd'.repeat(64), exp), true)
+    assert.equal((await admin(`SELECT count(*)::int AS n FROM ai_prism.a2a_oauth_states WHERE state_id = '${'b'.repeat(64)}'`, d.db)).rows[0].n, 0, 'expired rows are removed')
+    // nothing can be rewritten or forged by the app role
+    await denied(asApp(d, ANA, (c) => c.query(`UPDATE a2a_oauth_states SET expires_at = now() + interval '10 years'`).then((r) => { if (!r.rowCount) throw new Error('row-level security: no row updated') })))
+    await denied(asApp(d, NOID, (c) => c.query(`INSERT INTO a2a_oauth_states (state_id, expires_at) VALUES ('${'e'.repeat(64)}', now() + interval '1 minute')`)))
+    await denied(asApp(d, ANA, (c) => c.query(`INSERT INTO a2a_oauth_states (state_id, expires_at) VALUES ('short', now() + interval '1 minute')`)))
+    await denied(asApp(d, ANA, (c) => c.query(`INSERT INTO a2a_oauth_states (state_id, expires_at) VALUES ('${'f'.repeat(64)}', now() + interval '2 days')`)))
+  } finally {
+    if (prev === undefined) delete process.env.A2A_TOKEN_ENC_KEY
+    else process.env.A2A_TOKEN_ENC_KEY = prev
+  }
+})
+
+test('tokens: a refused refresh deletes only the version it refreshed (compare-and-delete, one statement)', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const prev = process.env.A2A_TOKEN_ENC_KEY
+  process.env.A2A_TOKEN_ENC_KEY = KEY.toString('base64')
+  try {
+    const store = createOAuthStore(txFor(d))
+    const a = { email: ANA.email, token: 't' }
+    await store.saveToken(a, 'crm', { accessToken: tok('old'), refreshToken: tok('r1'), expiresAt: Date.now() + 1000 })
+    const stale = (await store.getToken(a, 'crm'))!
+    assert.match(stale.version, /^[0-9a-f]{64}$/)
+    // another replica rotates the token meanwhile
+    await store.saveToken(a, 'crm', { accessToken: tok('fresh'), refreshToken: tok('r2'), expiresAt: Date.now() + 3600_000 })
+    const fresh = (await store.getToken(a, 'crm'))!
+    assert.notEqual(fresh.version, stale.version, 'every save is a new version')
+    assert.equal(await store.deleteToken(a, 'crm', { ifVersion: stale.version }), false, 'the stale replica deletes nothing')
+    assert.equal((await store.getToken(a, 'crm'))?.accessToken, fresh.accessToken)
+    assert.equal(await store.deleteToken(a, 'crm', { ifVersion: 'f'.repeat(64) }), false)
+    assert.equal(await store.deleteToken(a, 'crm', { ifVersion: fresh.version }), true, 'the current version goes')
+    assert.equal(await store.getToken(a, 'crm'), null)
+    // Disconnect (no version) is unconditional, and still hers only
+    await store.saveToken(a, 'crm', { accessToken: tok('again'), refreshToken: null })
+    assert.equal(await store.deleteToken({ email: BOB.email, token: 't' }, 'crm'), false)
+    assert.equal(await store.deleteToken(a, 'crm'), true)
+  } finally {
+    if (prev === undefined) delete process.env.A2A_TOKEN_ENC_KEY
+    else process.env.A2A_TOKEN_ENC_KEY = prev
+  }
+})
+
+test('migration 0052: up creates the ledger with its policies (FORCE), down drops it, both idempotent', { skip: SKIP }, async () => {
+  const d = await deployment(false)
+  const state = async () => (await admin(`SELECT relrowsecurity AS rls, relforcerowsecurity AS forced, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies FROM pg_class c WHERE c.oid = to_regclass('ai_prism.a2a_oauth_states')`, d.db)).rows[0]
+  assert.deepEqual(await state(), { rls: true, forced: true, policies: 3 })
+  await as(d.db, d.sp, (c) => migrateDown(c, { log: quiet, ownerRole: d.owner, to: 50 }))
+  assert.equal(await state(), undefined)
+  assert.equal((await admin(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'chat_tool_calls' AND column_name = 'agent_meta'`, d.db)).rows.length, 1, '0050 stays')
+  await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
+  assert.deepEqual(await state(), { rls: true, forced: true, policies: 3 })
+  const fs = await import('node:fs')
+  const up = fs.readFileSync(new URL('./migrations/0052_a2a_oauth_state_ledger.up.sql', import.meta.url), 'utf8')
+  const down = fs.readFileSync(new URL('./migrations/0052_a2a_oauth_state_ledger.down.sql', import.meta.url), 'utf8')
+  await as(d.db, d.sp, async (c) => { await c.query(`SET ROLE ${d.owner}`); await c.query(up); await c.query(up); await c.query(down); await c.query(down); await c.query(up) })
+  assert.deepEqual(await state(), { rls: true, forced: true, policies: 3 })
 })

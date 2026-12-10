@@ -172,6 +172,36 @@ test('callback: not this browser, not this user, a forged state, another provide
   } finally { await h.close() }
 })
 
+test('callback: a cross-site provider error without matching state cannot clear the active browser nonce', async () => {
+  const h = await boot()
+  try {
+    const f = await h.toCallback()
+    const forged = await h.call('GET', '/api/a2a/oauth/crm/callback?error=access_denied', { cookie: f.cookie })
+    assert.equal(forged.location, '/?a2a_oauth=error&provider=crm&code=denied')
+    assert.equal(forged.setCookie.length, 0, 'an unbound callback must not clear the active nonce')
+    assert.equal((await h.call('GET', f.path, { cookie: f.cookie })).location, '/?a2a_oauth=ok&provider=crm')
+  } finally { await h.close() }
+})
+
+test('callback: nothing that is not bound to this user and this browser may clear the nonce (forged state, another user\'s flow, no code, a provider error with a valid state)', async () => {
+  const h = await boot()
+  try {
+    const f = await h.toCallback()
+    const cleared = async (path: string, init: { user?: string; cookie?: string }) => (await h.call('GET', path, init)).setCookie.length
+    assert.equal(await cleared(`/api/a2a/oauth/crm/callback?code=${f.code}&state=forged`, { cookie: f.cookie }), 0, 'a forged state')
+    assert.equal(await cleared(`/api/a2a/oauth/crm/callback?code=${f.code}&state=${f.state}`, { user: BIA, cookie: f.cookie }), 0, 'bia with ana\'s state')
+    assert.equal(await cleared(`/api/a2a/oauth/crm/callback?code=${f.code}&state=${f.state}`, { cookie: 'aip_a2a_oauth=other' }), 0, 'another browser')
+    assert.equal(await cleared(`/api/a2a/oauth/crm/callback?error=access_denied&state=forged`, { cookie: f.cookie }), 0, 'a provider error with a forged state')
+    assert.equal(await cleared(`/api/a2a/oauth/crm/callback?error=access_denied&state=${f.state}`, { user: BIA, cookie: f.cookie }), 0, 'a provider error of another user\'s flow')
+    // the owner's own return is the one that clears it: a refusal by the provider with HER state in HER browser ends HER flow
+    assert.equal(await cleared(`/api/a2a/oauth/crm/callback?error=access_denied&state=${f.state}`, { cookie: f.cookie }), 1, 'her own provider error')
+    // and every refused attempt above left the flow alive
+    const g = await h.toCallback()
+    for (const bad of [`code=${g.code}&state=forged`, 'error=access_denied']) await h.call('GET', `/api/a2a/oauth/crm/callback?${bad}`, { cookie: g.cookie })
+    assert.equal((await h.call('GET', g.path, { cookie: g.cookie })).location, '/?a2a_oauth=ok&provider=crm')
+  } finally { await h.close() }
+})
+
 test('callback: a provider that refuses the exchange is a code, and nothing is stored', async () => {
   const h = await boot()
   try {
