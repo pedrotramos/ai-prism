@@ -128,11 +128,16 @@ const searchPrompt = (tag: string) => `Pesquise na web [fake:tool:web_search] ${
 const ledger = (sessionId: string) => query(`SELECT kind, model, cost_usd, prompt_tokens, completion_tokens FROM usage_ledger WHERE session_id = $1 AND kind = 'web_search' ORDER BY id`, [sessionId])
 const sessionOf = (r: Loose) => String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
 const toolResult = (r: Loose) => r.events.find((e: Loose) => e.type === 'tool_result')
-/** Chat-completion requests whose last user message contains `tag`. */
-function requestsFor(tag: string): Loose[] {
+/** Every chat-completion request whose messages contain `tag`: the turn's own rounds AND background calls such as the sidebar title. */
+function gatewayRequestsFor(tag: string): Loose[] {
   // only called inside the (non-skipped) suite, where the gateway exists
   return gw!.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && JSON.stringify(r.body?.messages || []).includes(tag))
 }
+/**
+ * The turn's own rounds (streamed), in order. The title call is non-streamed, carries the prompt too and is fired
+ * concurrently with the turn, so its position in the log depends on scheduling: never index into it as "the turn".
+ */
+const requestsFor = (tag: string): Loose[] => gatewayRequestsFor(tag).filter((r: Loose) => r.body?.stream)
 
 const mcpError = (message: string, code: unknown) => Object.assign(new Error(message), { code })
 function installMcp(servers: Record<string, Loose>) {
@@ -216,8 +221,8 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.equal(candidateState(USER, { kind: 'managed-mcp', service: MANAGED }).code, 'forbidden')
     assert.equal(candidateState(OTHER, { kind: 'managed-mcp', service: MANAGED }).state, 'unknown')
     // AC9: the designated service's tool descriptions and instructions appear in no gateway request
-    const bodies = requestsFor(tag).map((q: Loose) => JSON.stringify(q.body))
-    assert.ok(bodies.length >= 2, 'the tool round and the answer round')
+    const bodies = gatewayRequestsFor(tag).map((q: Loose) => JSON.stringify(q.body))
+    assert.ok(requestsFor(tag).length >= 2, 'the tool round and the answer round')
     for (const b of bodies) {
       assert.ok(!b.includes(FIRECRAWL_INSTRUCTIONS))
       for (const t of FIRECRAWL_TOOLS) assert.ok(!b.includes(t.description), `description of ${t.name} leaked`)
@@ -226,6 +231,22 @@ describe('web search turns', { skip: SKIP }, () => {
     // the tool offered to the model is the native one
     const offered = requestsFor(tag)[0].body.tools.map((t: Loose) => t.function.name)
     assert.ok(offered.includes('web_search') && offered.includes('web_fetch'))
+  })
+
+  test('regression: a background title request that reaches the gateway first is not taken for the turn\'s own request', async () => {
+    // The sidebar title is a separate non-streamed Haiku call (no tools) that carries the user's prompt and
+    // is fired concurrently with the turn, so on a loaded runner it can be recorded BEFORE the turn's first
+    // request. CI hit that (TypeError reading `.map` of undefined tools). Force that arrival order here.
+    installMcp({ [MANAGED]: managedServer() })
+    await ws.warmWebSearch({ token: 'x', email: USER })
+    const tag = `order-${randomUUID().slice(0, 6)}`
+    assert.equal((await chat(USER, { prompt: `Qual a taxa Selic hoje? (${tag})` })).status, 200)
+    await waitFor(() => gatewayRequestsFor(tag).some((q: Loose) => !q.body?.stream))
+    const log = gw!.requests
+    const titleFirst = [...log.filter((r: Loose) => !r.body?.stream), ...log.filter((r: Loose) => r.body?.stream)]
+    log.splice(0, log.length, ...titleFirst)
+    const offered = requestsFor(tag)[0].body.tools.map((t: Loose) => t.function.name)
+    assert.ok(offered.includes('web_search') && offered.includes('web_fetch'), offered.join(','))
   })
 
   test('AC3: both MCP candidates fail → brave answers, cost 0.005', async () => {
@@ -254,7 +275,7 @@ describe('web search turns', { skip: SKIP }, () => {
     const r = await chat(USER, { prompt: `Escreva um documento sobre a Selic (${tag})` })
     assert.equal(r.status, 200)
     assert.ok(r.events.some((e: Loose) => e.type === 'done'))
-    const reqs = requestsFor(tag).filter((q: Loose) => q.body?.stream)
+    const reqs = requestsFor(tag)
     assert.ok(reqs.length >= 1)
     for (const q of reqs) {
       const offered = (q.body.tools || []).map((t: Loose) => t.function.name)
@@ -276,7 +297,7 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.equal(tr.status, 'error')
     assert.match(tr.result, /estimativa/)
     assert.ok(!tr.result.includes(QUERY) && !tr.result.includes(`upstream-detail-${RUN}`))
-    const answerRound = requestsFor(tag).filter((q: Loose) => q.body?.stream).at(-1).body.messages
+    const answerRound = requestsFor(tag).at(-1).body.messages
     const toolMsg = answerRound.find((m: Loose) => m.role === 'tool')
     // a prompt-cached message arrives as text blocks
     const content = typeof toolMsg.content === 'string' ? toolMsg.content : toolMsg.content.map((b: Loose) => b?.text || '').join('')
@@ -294,7 +315,7 @@ describe('web search turns', { skip: SKIP }, () => {
       enabledTools: [{ kind: 'mcp-external', connectionName: MANAGED }, { kind: 'mcp-external', connectionName: EXT }],
     })
     assert.equal(r.status, 200)
-    const offered = (requestsFor(tag).find((q: Loose) => q.body?.stream).body.tools || []).map((t: Loose) => t.function.name)
+    const offered = (requestsFor(tag)[0].body.tools || []).map((t: Loose) => t.function.name)
     assert.ok(offered.includes('web_search'))
     assert.ok(!offered.some((n: Loose) => n.startsWith('mcp_')), offered.join(','))
   })
@@ -360,7 +381,7 @@ describe('web search turns', { skip: SKIP }, () => {
     const toolNames = (since: number): string[][] =>
       gw!.requests
         .slice(since)
-        .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions')
+        .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream) // the turn's rounds, not the background title call
         .map((r: Loose) => (r.body?.tools || []).map((x: Loose) => x.function?.name))
     const prompt = `Qual a taxa Selic hoje? (optout ${RUN})`
     const OFF = [{ kind: 'web-search', off: true }]

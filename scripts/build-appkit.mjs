@@ -47,6 +47,10 @@ const VERSION_DEFINE = {
   __AI_PRISM_VERSION__: JSON.stringify(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version),
 }
 
+// The slide render host (server/slideRender/chromiumHost.ts) loads these at runtime from node_modules, which Apps
+// installs from package.json: the browser binary (tens of MB, read from the package's bin/ folder) cannot live in a bundle.
+const RENDER_HOST_EXTERNALS = ['playwright-core', '@sparticuz/chromium']
+
 // Heavy vendor packages the legacy bundle loads from their own CJS files instead of
 // inlining (the rollback listener alone was 9.53 MB, 1.4 KB under the 9.5 MB file gate).
 // legacy.cjs `require('./legacy-vendor-<name>.cjs')`, resolved relative to itself, and each
@@ -82,7 +86,7 @@ function buildLegacyVendor(outdir, v) {
     logLevel: 'warning',
     define: VERSION_DEFINE,
     logOverride: quietImportMeta,
-    external: ['pg-native', 'pg-cloudflare'],
+    external: ['pg-native', 'pg-cloudflare', ...RENDER_HOST_EXTERNALS],
   })
 }
 
@@ -98,7 +102,7 @@ function buildLegacy(outfile) {
     logLevel: 'warning',
     define: VERSION_DEFINE,
     logOverride: quietImportMeta,
-    external: ['pg-native', 'pg-cloudflare'],
+    external: ['pg-native', 'pg-cloudflare', ...RENDER_HOST_EXTERNALS],
     // the rollback bundle is at the Apps 10 MB file limit: it leaves out the chart rasterizer (ECharts + zrender), see the stub
     plugins: [
       legacyVendorPlugin,
@@ -138,7 +142,7 @@ function buildAppkit(outdir) {
       fsevents: path.join(stub, 'native-dev.mjs'),
     },
     // Optional native accelerators: pg/ws probe for them inside try/catch at runtime.
-    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport'],
+    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', ...RENDER_HOST_EXTERNALS],
   })
 }
 
@@ -161,7 +165,7 @@ function buildArchiveWorker(outdir) {
     banner: {
       js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
     },
-    external: ['pg-native', 'bufferutil', 'utf-8-validate'],
+    external: ['pg-native', 'bufferutil', 'utf-8-validate', ...RENDER_HOST_EXTERNALS],
   })
 }
 
