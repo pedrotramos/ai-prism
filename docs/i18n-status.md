@@ -14,6 +14,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 |---|---|---|---|---|
 | `CONTRIBUTING.md` | `0b19196` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
 | `README.md` | `b92f547` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
+| `RELEASE.md` | `7d84b56` | [current](pt-BR/RELEASE.md) | [current](es/RELEASE.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `48663cb` | [current](pt-BR/README.md) | [current](es/README.md) |  |
