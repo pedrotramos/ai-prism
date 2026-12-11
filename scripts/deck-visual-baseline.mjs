@@ -114,7 +114,7 @@ const TARGET_LABELS = {
   adherence: 'Adherence does not drop (mean, 0.02 tolerance)',
   firstVisible: 'Live first element <= 3 s (median)',
   reviewTail: 'Review tail p50 <= 30 s and p95 <= 90 s',
-  tokens: 'Tokens per deck <= +35% (generation + review)',
+  tokens: 'Tokens per deck <= +35% (whole turn, review included)',
 }
 
 /**
@@ -123,7 +123,8 @@ const TARGET_LABELS = {
  */
 export function compareSets(before, after) {
   const rows = []
-  const tok = (d) => (d.promptTokens || 0) + (d.completionTokens || 0) + (d.reviewTokens || 0)
+  // the turn's `usage` event already sums every ledger kind of the turn, `deck_review` included (checked against usage_ledger): the review share is a part of it, never added on top
+  const tok = (d) => (d.promptTokens || 0) + (d.completionTokens || 0)
   for (const ds of Object.keys(after)) {
     const b = setStats((before[ds]?.decks) || [], ['overflow', 'misalignment', 'contrast', 'errors', 'adherence', 'firstVisibleMs', 'reviewTailMs'])
     const a = setStats(after[ds].decks, ['overflow', 'misalignment', 'contrast', 'errors', 'adherence', 'firstVisibleMs', 'reviewTailMs'])

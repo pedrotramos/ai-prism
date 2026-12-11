@@ -382,7 +382,7 @@ test('deckMetrics carries the review: outcome, tail, skipped reasons and the rev
 test('compareSets: the §7.2 targets per DS, met or missed, with the "not measurable" flag for a near-silent baseline', () => {
   const deck = (o) => ({ overflow: 0, misalignment: 0, contrast: 0, errors: 0, zeroErrors: true, adherence: 0.9, firstVisibleMs: 2000, reviewTailMs: 10000, promptTokens: 100, completionTokens: 100, reviewTokens: 0, ...o })
   const before = { ref: { decks: [deck({ overflow: 5, errors: 5, contrast: 3 }), deck({ overflow: 5, errors: 5, contrast: 3 }), deck({ overflow: 0, contrast: 1 })] }, ctl: { decks: [deck({}), deck({})] } }
-  const good = { ref: { decks: [deck({ reviewTokens: 40 }), deck({ reviewTokens: 40 }), deck({ reviewTokens: 40 })] }, ctl: { decks: [deck({}), deck({})] } }
+  const good = { ref: { decks: [deck({ promptTokens: 120, completionTokens: 120 }), deck({ promptTokens: 120, completionTokens: 120 }), deck({ promptTokens: 120, completionTokens: 120 })] }, ctl: { decks: [deck({}), deck({})] } }
   const rows = compareSets(before, good)
   const row = (ds, id) => rows.find((r) => r.ds === ds && r.id === id)
   assert.equal(row('ref', 'overflow').met, true)
@@ -390,7 +390,7 @@ test('compareSets: the §7.2 targets per DS, met or missed, with the "not measur
   assert.equal(row('ref', 'tokens').met, true, '+20%')
   assert.equal(row('ref', 'misalignment').measurable, false, 'a baseline of 0 cannot show -50%')
   assert.equal(row('ctl', 'noRegression').met, true)
-  const bad = { ref: { decks: [deck({ overflow: 5, contrast: 2, reviewTailMs: 100000, firstVisibleMs: 4000, reviewTokens: 100, adherence: 0.5 }), deck({ reviewTokens: 100 }), deck({ reviewTokens: 100 })] }, ctl: { decks: [deck({ overflow: 1 }), deck({})] } }
+  const bad = { ref: { decks: [deck({ overflow: 5, contrast: 2, reviewTailMs: 100000, firstVisibleMs: 4000, promptTokens: 150, completionTokens: 150, adherence: 0.5 }), deck({ promptTokens: 150, completionTokens: 150 }), deck({ promptTokens: 150, completionTokens: 150 })] }, ctl: { decks: [deck({ overflow: 1 }), deck({})] } }
   const rb = compareSets(before, bad)
   const rowb = (ds, id) => rb.find((r) => r.ds === ds && r.id === id)
   assert.equal(rowb('ref', 'overflow').met, false)
