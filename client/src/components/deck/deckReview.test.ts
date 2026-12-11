@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alertLines, applySlideReview, bannerFor, chipFor, summaryView } from './deckReview.ts'
+import { alertLines, applySlideReview, bannerFor, chipFor, findingLines, summaryView } from './deckReview.ts'
 import type { ReviewSummaryLike } from './deckReview.ts'
 
 const sum = (over: Partial<ReviewSummaryLike> = {}): ReviewSummaryLike => ({ checked: 4, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', ...over })
@@ -81,4 +81,22 @@ test('bannerFor: generating carries n of total only when both are known; reviewi
   assert.deepEqual(bannerFor({ phase: 'reviewing' }), { key: 'deck.review.reviewing', vars: {} })
   assert.equal(bannerFor({ phase: null }), null)
   assert.deepEqual(bannerFor({ phase: 'busy' }), { key: 'versions.lock.busy', vars: {} })
+})
+
+test('findingLines: slide number (1-based), rule and the snippet, from the persisted findings; at most 20; malformed entries dropped', () => {
+  const f = [
+    { index: 1, rule: 'text_overflow', text: 'Receita cresceu 12%' },
+    { index: 0, rule: 'contrast', text: '' },
+  ]
+  assert.deepEqual(findingLines(sum({ findings: f })), [
+    { n: 2, rule: 'text_overflow', text: 'Receita cresceu 12%' },
+    { n: 1, rule: 'contrast', text: '' },
+  ])
+  assert.deepEqual(findingLines(sum()), [], 'an older deck has none: the rule-count line is the fallback')
+  assert.deepEqual(findingLines(sum({ findings: 'x' as never })), [])
+  assert.deepEqual(findingLines(sum({ findings: [null, { index: -1, rule: 'a', text: 'b' }, { index: 'x', rule: 'a' }, { index: 2, rule: 7 }, { index: 3, rule: 'crowded', text: 5 }] as never })), [{ n: 4, rule: 'crowded', text: '' }])
+  assert.equal(findingLines(sum({ findings: Array.from({ length: 50 }, (_, i) => ({ index: i, rule: 'contrast', text: 'x'.repeat(500) })) })).length, 20)
+  assert.equal(findingLines(sum({ findings: [{ index: 0, rule: 'contrast', text: 'y'.repeat(500) }] }))[0]!.text.length, 80)
+  // markup stays text: it is returned untouched for the renderer, which only ever sets text
+  assert.equal(findingLines(sum({ findings: [{ index: 0, rule: 'contrast', text: '<img src=x onerror=alert(1)>' }] }))[0]!.text, '<img src=x onerror=alert(1)>')
 })

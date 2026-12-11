@@ -9,6 +9,8 @@ export interface ReviewSummaryLike {
   skipped: number
   remaining: Record<string, number>
   mode: string
+  /** the findings left (server/deckReview.ts ReviewFinding): absent on a deck reviewed before they were persisted */
+  findings?: Array<{ index: number; rule: string; text: string }>
 }
 
 export type ChipState = 'building' | 'checking' | 'fixing' | 'ok' | 'fixed' | 'alerts' | 'skipped'
