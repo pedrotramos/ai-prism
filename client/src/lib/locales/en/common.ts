@@ -64,6 +64,7 @@ export default {
   'meter.kind.asset_label': 'Design system labels',
   'meter.kind.other': 'Other',
   'meter.kind.web_search': 'Web search',
+  'meter.kind.deck_review': 'Deck visual review',
   'meter.kind.artifact': 'Artifact generation',
   'meter.disclaimer': 'Estimate at list price, recorded on every model call. Negotiated discounts are not included; the billed amount is in your organization’s cost dashboard.',
   'meter.estimatedNote': '≈ Some usage was estimated from text length because the model did not report tokens.',

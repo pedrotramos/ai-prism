@@ -67,6 +67,7 @@ const catalog: Record<keyof typeof en, string> = {
   'meter.kind.asset_label': 'Etiquetas del design system',
   'meter.kind.other': 'Otros',
   'meter.kind.web_search': 'Búsqueda web',
+  'meter.kind.deck_review': 'Revisión visual del deck',
   'meter.kind.artifact': 'Generación de artefactos',
   'meter.disclaimer': 'Estimación a precio de lista, registrada en cada llamada a los modelos. Los descuentos negociados no están incluidos; el monto facturado está en el dashboard de costos de tu organización.',
   'meter.estimatedNote': '≈ Parte del consumo se estimó por el largo del texto, porque el modelo no informó los tokens.',
