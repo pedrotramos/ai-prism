@@ -121,3 +121,14 @@ test('review off: the tools are what T6 shipped — no phase call, no review eve
   assert.equal(blocks[0].review, undefined)
   assert.ok(!('review' in contentOf(blocks[0]).deck!.meta))
 })
+
+test('update_deck marks an unresolved review incomplete instead of passed', async () => {
+  const unresolved = { checked: 1, fixed: 0, issues: 1, skipped: 0, remaining: { contrast: 1 }, mode: 'lint' }
+  const s = setup({ review: reviewer() })
+  s.deps.generateDeckFromOutline = async (_t: unknown, _m: unknown, _outline: Loose, options: Loose) => {
+    options.onReviewing?.()
+    return { slides: ['<section class="slide"><h2>A2</h2></section>'], usage: null, ok: 0, cancelled: false, review: unresolved }
+  }
+  await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, s.ctx, s.deps)
+  assert.equal(s.phases.at(-1)?.[2], 'incomplete')
+})
