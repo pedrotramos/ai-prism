@@ -23,7 +23,7 @@ import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { ReviewChip, ReviewSummary } from './deck/DeckReviewParts.tsx'
 import { bannerFor, chipFor } from './deck/deckReview.ts'
 import type { ReviewSummaryLike, SlideReviews } from './deck/deckReview.ts'
-import { VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
+import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
 import { inertAttr } from './studio/versionsLogic.ts'
 import {
@@ -1557,12 +1557,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
         }
       />
 
-      {lockBanner && (
-        <div role="status" data-version-lock={lockPhase} className="shrink-0 flex items-center gap-2 border-b border-border bg-warning-soft px-3 md:px-4 py-1.5 text-label text-warning">
-          <span className="w-3 h-3 rounded-pill border-2 border-current border-t-transparent motion-safe:animate-spin shrink-0" aria-hidden />
-          <span className="font-semibold">{t(lockBanner.key, lockBanner.vars)}</span>
-        </div>
-      )}
+      <LockBanner v={versioning} override={lockBanner && lockPhase ? { phase: lockPhase, text: t(lockBanner.key, lockBanner.vars) } : null} />
       <ViewingBar v={versioning} onExport={() => exportPptx('universal')} />
       {reviewSummary && (
         <div className="shrink-0 border-b border-border-soft px-3 md:px-4 py-1.5">

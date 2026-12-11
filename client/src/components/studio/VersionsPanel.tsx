@@ -35,13 +35,15 @@ export function VersionsButton({ v, className = '' }: { v: ArtifactVersioning; c
   )
 }
 
-export function LockBanner({ v }: { v: ArtifactVersioning }) {
+/** `override`: a studio that words the lock itself (the deck: the visual review's copy, and a deck still being created has no row to lock). null = no banner. */
+export function LockBanner({ v, override }: { v: ArtifactVersioning; override?: { phase: string; text: string } | null }) {
   const t = useT()
-  if (!v.locked || !v.lock.phase) return null
+  const shown = override !== undefined ? override : v.locked && v.lock.phase ? { phase: v.lock.phase, text: t(`versions.lock.${v.lock.phase}`) } : null
+  if (!shown) return null
   return (
-    <div role="status" data-version-lock={v.lock.phase} className="shrink-0 flex items-center gap-2 border-b border-border bg-warning-soft px-3 md:px-4 py-1.5 text-label text-warning">
+    <div role="status" data-version-lock={shown.phase} className="shrink-0 flex items-center gap-2 border-b border-border bg-warning-soft px-3 md:px-4 py-1.5 text-label text-warning">
       <span className="w-3 h-3 rounded-pill border-2 border-current border-t-transparent motion-safe:animate-spin shrink-0" aria-hidden />
-      <span className="font-semibold">{t(`versions.lock.${v.lock.phase}`)}</span>
+      <span className="font-semibold">{shown.text}</span>
     </div>
   )
 }
