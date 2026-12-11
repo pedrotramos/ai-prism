@@ -8,7 +8,8 @@
   `GET /api/shares/:token` (a single 404 for a link that does not exist, is expired, is revoked,
   belongs to someone who is not a recipient, or with the mode off), `PATCH` (expiry) and `DELETE`
   (revoke, idempotent) for the owner only, list, add and remove recipients (only the owner changes a
-  copy; leaving is always allowed), `POST /api/shares/:token/fork` ("Make my copy": a new
+  copy; leaving is always allowed), `POST /api/shares/:token/fork` ("Fazer
+  minha cópia": a new
   conversation for the recipient, with their own artifacts and without the raw tool results) and
   `GET /api/shares/:token/images/:imageId` (only images that are in the copy). Raw tool results are
   only included when the owner opts in and the policy is `sharing.toolPayloads = 'owner_choice'`,

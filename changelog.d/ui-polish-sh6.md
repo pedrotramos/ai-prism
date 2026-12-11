@@ -1,16 +1,16 @@
 ### Added
 
-- **Share conversations and artifacts as a copy (snapshot) from the UI.** A "Share" button in the conversation
+- **Share conversations and artifacts as a copy (snapshot) from the UI.** A "Compartilhar" button in the conversation
   header, on the cards of the Artifacts tab, and in the deck, spreadsheet, and document studios opens the sharing
-  dialog: copy mode (the default, always read-only, with an icon explaining copy versus live; "live" appears
-  disabled, "coming soon"), search for people and groups, the expiry (7, 30, or 90 days), and the list of data
+  dialog: copy mode (the default, always read-only, with an icon explaining copy versus live; "ao vivo" appears
+  disabled, "em breve"), search for people and groups, the expiry (7, 30, or 90 days), and the list of data
   sources that must be confirmed before sharing. In a conversation with more than one person, the dialog warns
   that the copy includes who sent each message. The management panel lists the shares, adds and removes people,
   changes the expiry, and revokes (owner only).
 - **Opening a received copy: `#/s/<token>`.** The view is read-only, shows who shared it and when it expires,
-  and offers "Make my copy". Any failure (nonexistent, expired, or revoked link, or one from someone who is not a
-  recipient) shows the same "no longer available" screen.
-- **Artifacts tab: "Shared with me" and "Shared by me".** Each card shows the mode and your role. When deleting
+  and offers "Fazer minha cópia". Any failure (nonexistent, expired, or revoked link, or one from someone who is not a
+  recipient) shows the same "não está mais disponível" screen.
+- **Artifacts tab: "Compartilhados comigo" and "Compartilhados por mim".** Each card shows the mode and your role. When deleting
   an artifact, the confirmation counts the shared conversation copies that remain with it
   (`GET /api/artifacts/:kind/:id/chat-snapshots`).
 - **Sharing card in the admin panel.** It lists the active shares (metadata only: type, mode, who created it,

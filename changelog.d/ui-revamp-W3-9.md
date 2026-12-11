@@ -1,7 +1,8 @@
 ### Fixed
 
 - **Switching conversations no longer loses unsaved edits in a studio.** When choosing another conversation in the
-  sidebar, opening "New chat" (including inside a project, from Home, Projects or Agents), using "Create with Claude"
+  sidebar, opening "Nova conversa" (including inside a project, from Home, Projects or Agents), using "Criar com
+  Claude"
   or going back/forward in the browser, any studio with unsaved work (presentation in edit mode or document) now goes
   through its own Save / Discard / Cancel prompt before navigation. Cancel (or a save that fails) keeps the
   conversation, the draft and the URL as they were; discarding or saving leads to the requested conversation. Studios

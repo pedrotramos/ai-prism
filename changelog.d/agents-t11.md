@@ -4,11 +4,11 @@
   app credential. The administrator registers the login provider in Settings → Agents → Login providers (OAuth)
   (`/api/admin/a2a-oauth-providers`, audited as `a2a_oauth_provider.upsert` and `.delete`): authorization and token endpoints,
   client ID, scopes, and the addresses allowed to receive the token (`hostPatterns`). A client secret, if the provider requires
-  one, is only a Unity Catalog reference (`catalog.schema.secret`); the value is never typed, stored or returned. Registering the
+  one, is only a Unity Catalog reference (`catalogo.esquema.segredo`); the value is never typed, stored or returned. Registering the
   agent requires a provider that exists and whose addresses include the agent's own address.
-- **"Authorize" card in the chat and "My connections" in the settings.** When the agent replies `auth_required`, the message shows a
-  card with the provider and the reason; Authorize opens the provider in another window and, on return, "Try again" redoes the turn
-  through the same path as Retry. In Settings → MCP, "My connections" lists each provider, shows whether the person is connected and
+- **"Autorizar" card in the chat and "Minhas conexões" in the settings.** When the agent replies `auth_required`, the message shows a
+  card with the provider and the reason; Authorize opens the provider in another window and, on return, "Tentar novamente" redoes the turn
+  through the same path as Retry. In Settings → MCP, "Minhas conexões" lists each provider, shows whether the person is connected and
   allows Connect, Reconnect and Disconnect (which deletes their tokens). Texts in Portuguese, English and Spanish.
 - The key that encrypts the tokens (`A2A_TOKEN_ENC_KEY`, 32 bytes in base64) comes from an app secret; see
   `bundle/optional/a2a-token-key-secret.yml.example` and the new block in `app.yaml`. The provider's return address is the app's
@@ -32,7 +32,7 @@
 
 ### Fixed
 
-- **Authorize opens the window and the card switches to "waiting" (agents, T11).** The window was opened with `noopener`, which
+- **Authorize opens the window and the card switches to "aguardando" (agents, T11).** The window was opened with `noopener`, which
   makes `window.open` return `null` even when it opened; the card treated that as a blocked popup. It now opens normally and cuts
   the `opener` right after.
 
@@ -45,7 +45,7 @@
 
 - Migration 0052 creates `a2a_oauth_states` (the shared single-use record of the `state`; RLS ENABLE + FORCE, with `.down.sql`). DDL only, idempotent.
 
-- Migration 0050 adds the column `chat_tool_calls.agent_meta` (the "Authorize" notice of an A2A agent is stored with the call, so it
+- Migration 0050 adds the column `chat_tool_calls.agent_meta` (the "Autorizar" notice of an A2A agent is stored with the call, so it
   carries on in the conversation after the response ends). DDL only, idempotent, with `.down.sql`.
 - To use `oauth2-user` agents, configure the `A2A_TOKEN_ENC_KEY` secret (see `bundle/optional/a2a-token-key-secret.yml.example`) and
   register the return address shown on the administrator screen with the login provider.

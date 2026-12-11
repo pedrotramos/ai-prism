@@ -8,10 +8,10 @@
   `POST …/versions/:n/export` with the painting operations, with the same slide-count guard as the versions API. An
   unlisted version, the current version, and an invalid, expired or revoked share all give the same 404. An artifact that
   predates history gets its v1 in the share's own transaction (with the same 409 `<kind>_busy` and `<kind>_conflict`).
-  "Make my copy" of a versions share carries `versionNo` and creates a new artifact (v1, origin `fork`).
-- **Access choice in the share dialog** (deck, spreadsheet and document): "Only these versions" (with the list of versions
-  to tick), "Can see every version" and "Can edit" (with "Can also manage who has access"), in pt, en and es. A recipient
-  of "Only these versions" sees a selector limited to the listed versions, and exports and copies the open version.
+  «Fazer minha cópia» of a versions share carries `versionNo` and creates a new artifact (v1, origin `fork`).
+- **Access choice in the share dialog** (deck, spreadsheet and document): «Só estas versões» (with the list of versions
+  to tick), «Pode ver todas as versões» and «Pode editar» (with «também pode gerenciar»), in pt, en and es. A recipient
+  of «Só estas versões» sees a selector limited to the listed versions, and exports and copies the open version.
 - Tests: isolation 9-11 and the deck export of an unlisted version (`server/isolation.shareversions.test.js`), routes
   (`tests/routes/shares.versions.test.mjs`) and logic (`shareAccess.test.ts`, `shareLogic.test.ts`).
 

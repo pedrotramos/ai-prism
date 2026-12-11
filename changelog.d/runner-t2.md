@@ -27,6 +27,6 @@
 
 ### Fixed
 
-- **A turn the server lost midway no longer stays "in progress" forever.** A run whose lease expired
+- **A turn the server lost midway no longer stays "em andamento" forever.** A run whose lease expired
   becomes `interrupted` the next time someone looks at the chat (or in the maintenance round), the
   events of a finished run disappear after 1 h and the runs after 30 days.

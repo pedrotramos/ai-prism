@@ -13,7 +13,7 @@
   `aipj_session_guard` (edit: `updated_at`, `chart_candidates`; manage adds title, prompt,
   model and tools; only the creator changes `user_email`, `project_id`, `ephemeral`, `embedding`). A live-shared
   artifact requires the base revision on save (`428 revision_required`), and someone who receives
-  only the artifact opens and edits it without access to the conversation. "Make my copy" also works in live mode
+  only the artifact opens and edits it without access to the conversation. "Fazer minha cópia" also works in live mode
   (it builds the copy under the copier's RLS). Attaching to a project a conversation with a valid live share
   is `409 live_shared`. `GET /api/sessions/:id` carries `share`. `server/routeClassification.ts`
   lists every route that reaches a conversation or artifact, and a test fails if a new route is not

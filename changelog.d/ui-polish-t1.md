@@ -9,7 +9,7 @@
   focus appears as an outline (focus token color) around the whole rounded container.
 - **Select arrow moved away from the edge.** Every native `<select>` draws the same arrow, inset
   from the edge, and the text never passes under it (`client/src/index.css`).
-- **"Available" centered with the Verify button** in the web search resolution list (admin Tools).
+- **"Disponível" centered with the Verify button** in the web search resolution list (admin Tools).
 
 ### Added
 

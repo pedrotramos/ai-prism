@@ -2,7 +2,7 @@
 
 - **Turn sources wired into the chat and saved with the message (C2, behind `CITATIONS`).** Each response with data now
   records the sources the tools actually used, derived only from structured data: the tables read by the SQL
-  that Genie executed (with the "Open in Catalog Explorer" link built on the server from the workspace host), the Vector Search
+  that Genie executed (with the "Abrir no Catalog Explorer" link built on the server from the workspace host), the Vector Search
   documents and pages, the web search results and the URL read by `web_fetch`, the Unity
   Catalog function and the external MCP tool name (never the result text). Python and image generation never become a source.
   The attachments of the last message enter the same way in `/api/chat`, `/continue`, `/regenerate` and agent runs.

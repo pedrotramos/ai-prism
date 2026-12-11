@@ -1,6 +1,6 @@
 ### Fixed
 
-- **CSS sanitizer linearity test without flakes**: the "~2 MB of malformed CSS" tests compared the time of 1 MB and 2 MB
+- **CSS sanitizer linearity test without flakes**: the "~2 MB de CSS malformado" tests compared the time of 1 MB and 2 MB
   and failed under CPU load (8 of 30 runs with all cores busy), with no real regression. Linearity is now measured by
   **work**, not by time: `cssScanWork` (`server/sanitizeDsHtml.js`) counts each character the CSS pass reads, including
   lookahead, and the test requires at most 8 reads per character and at most 5× the reads for 4× the input (linear gives

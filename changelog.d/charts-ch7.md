@@ -8,9 +8,9 @@
   cells, the table does not change); target lines and waterfalls use the same range. Annotations Excel does not draw (notes, bands)
   become a one-line caption below the chart. Types Excel does not draw (box, treemap, funnel, sankey, bullet, dumbbell, KPI,
   point map) stay as the table, with a note; the server never swaps the type. v1 spreadsheets and charts come out byte for byte as before.
-- **`update_chart` also edits a spreadsheet's chart** (`s:<spreadsheet>:<sheet>:<n>`): only that chart's type and format change,
+- **`update_chart` also edits a spreadsheet's chart** (`s:<planilha>:<aba>:<n>`): only that chart's type and format change,
   the table (the data) stays identical and the spreadsheet becomes the next version through the same path as `update_spreadsheet`, with the same
-  isolation (409 while the spreadsheet is being edited; from another chat, another person, deleted or a malformed id all give the same "not found").
+  isolation (409 while the spreadsheet is being edited; from another chat, another person, deleted or a malformed id all give the same "não encontrado").
 
 ### Fixed
 

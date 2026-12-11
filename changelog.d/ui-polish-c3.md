@@ -11,5 +11,5 @@
   `CITATIONS=off`.
 - **Review date and attached images.** The server can only check dates that are in text (your message, text
   attachments, including a .pptx's speaker notes, and tool results). A date that appears only inside an attached
-  image does not count as evidence: the uncertainty mark and the reason still appear, but without the "Review by"
+  image does not count as evidence: the uncertainty mark and the reason still appear, but without the "Revisar em"
   line. Image reading is left for 2.1.

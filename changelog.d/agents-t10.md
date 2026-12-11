@@ -5,10 +5,10 @@
   `agent_catalog.*`). The card is read **without any credential**, only from its own host and without following redirects; the registration
   starts turned off. The agent is attached to chat as an `agent` tool: streaming (SSE) response or `SendMessage` with task
   polling, `CancelTask` on stop, and the conversation's `contextId` stored per chat and agent. The Databricks token only goes to hosts of this workspace; an agent on another host uses an app credential: the registration stores only the
-  reference to a Unity Catalog secret (`catalog.schema.secret`), which the app's service principal reads at call time
+  reference to a Unity Catalog secret (`catalogo.esquema.segredo`), which the app's service principal reads at call time
   (short in-memory cache, `A2A_SECRET_TTL_MS`, default 5 minutes; never stored or displayed). Access is controlled in Unity
   Catalog: the card shows the `GRANT` to run when the app cannot read the secret. The agent shows the "Runs as the
-  app" badge. The administration card is in Settings → Tools, independent of the scheduled agents feature. The returned text is limited to 20,000 characters and marked as
+  app" badge. The administration card is in Settings → Tools, independent of the scheduled agents feature. The returned text is limited to 20.000 characters and marked as
   external and untrusted; the logs carry only a code. Text in Portuguese, English and Spanish.
 
 ### Security

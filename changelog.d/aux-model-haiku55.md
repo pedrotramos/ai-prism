@@ -7,4 +7,4 @@
   The intent classifier timeout stays at 4s (it is awaited before the first token, and the first-token
   target is p95 <= 4s); on overrun, the regex result applies, and the title still falls back to the
   message excerpt. Memory extraction uses the same auxiliary model and also moves to 5.5. Haiku 4.5 stays in the catalog, disabled by default, for those who already
-  chose it. Only one real title call was made (2.14s); the latency distribution was not measured. READMEs (en, pt-BR, es) updated.
+  chose it. Only one real title call was made (2,14s); the latency distribution was not measured. READMEs (en, pt-BR, es) updated.

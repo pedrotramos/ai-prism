@@ -1,8 +1,8 @@
 ### Added
 
-- **Administrators can remove models from the catalog (item 9).** In a model's panel, under Settings → Models, the "Remove"
+- **Administrators can remove models from the catalog (item 9).** In a model's panel, under Settings → Models, the "Remover"
   button opens a confirmation that says what happens: a model added by the administrator is deleted; a built-in (curated)
-  model cannot be deleted, so it is hidden and reappears under "Removed models", from where "Restore" returns it to the list of
+  model cannot be deleted, so it is hidden and reappears under "Modelos removidos", from where "Restaurar" returns it to the list of
   models that can be added (without re-enabling it). Users stop seeing the model immediately; chats, agents and the model
   preference that still cite the id stay on the app's default model, and usage history and budgets are not changed. The routes
   `DELETE /api/admin/model-endpoints/:id` and `POST /api/admin/model-endpoints/:id/restore` are administrator-only (403 for
@@ -18,6 +18,6 @@
   offers a chat model" now runs inside the removal's own transaction, under a transactional advisory lock that
   serializes removals: of two simultaneous removals of the last two models, one completes and the other gets 409 `last_model`.
 
-- **Disabling a model also respects the "last chat model" rule.** Turning a model off (PUT `enabled:false`) now uses the same transactional lock
+- **Disabling a model also respects the "último modelo de chat" rule.** Turning a model off (PUT `enabled:false`) now uses the same transactional lock
   and the same check as remove/hide: a disable that happens at the same time as a removal no longer leaves the chat picker
   empty (the second operation gets 409 `last_model`). The concurrency tests undo everything they write, including the audit rows.

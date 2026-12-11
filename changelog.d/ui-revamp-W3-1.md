@@ -6,7 +6,7 @@
   color dots, the theme and the rail; the home screen with the three cards and recent conversations; the model,
   tools and response style pickers inside the composer and the `/deck`, `/memo`, `/planilha`, `/imagem`, `/genie` and
   `/python` shortcuts; the steps card of responses; the chart view selector with the Table tab (replacing "Ver
-  dados"); the artifact cards; the studios panel, the quick actions on deck selection, the AI actions and "Explain
+  dados"); os cartões de artefato; o painel dos estúdios, as ações rápidas na seleção do deck, as ações de IA e "Explain
   formula" in the spreadsheet, and Share in the three studios; the defaults for new conversations and the read-aloud
   speed; the models table with the provider marks, the Brand, Assets and Charts tabs of the design system and the Access
   and policies page; and the project color. The header pickers, which no longer exist, were removed from the text.
@@ -18,5 +18,5 @@
 ### Fixed
 
 - **The documentation i18n check passes again.** The glossary key `models.remove` no longer exists with the new models
-  table (the remove button became the "Active" key); the glossary now cites `models.col.active`, and gains
+  table (the remove button became the "Ativo" key); the glossary now cites `models.col.active`, and gains
   `shell.share`, `chart.view.table` and `sheetStudio.quick.explain`.

@@ -1,7 +1,7 @@
 ### Security
 
 - **Admin card for external asset origins (md-exfil T3).** The Administrators tab gained the
-  "External asset origins" card: the administrator adds, removes, and saves the `https` origins images, fonts, and
+  "Origens externas de recursos" card: the administrator adds, removes, and saves the `https` origins images, fonts, and
   stylesheets may load from. Each entry is validated on the client with the same rules as the
   server (no wildcard, `http`, path, IP, or platform hosts) and the origins the server refuses are
   listed. The card shows, read-only, the floor set by `EXTERNAL_ASSET_ORIGINS` and the current mode

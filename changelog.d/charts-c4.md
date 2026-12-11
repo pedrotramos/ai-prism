@@ -2,7 +2,7 @@
 
 - **Server-side maps: region matching, layout and SVG.** `matchGeo` (`shared/geo/match.ts`) reads a label column as
   countries (ISO 2/3 and names in pt, en and es), states (abbreviation, `BR-SP`, name, IBGE code) or municipalities (7-digit code,
-  «Name - UF», «Name/UF», «Name (UF)»; a bare name that exists in several municipalities is never guessed) and requires an 80% match.
+  «Nome - UF», «Nome/UF», «Nome (UF)»; a bare name that exists in several municipalities is never guessed) and requires an 80% match.
   `layoutMap` and `mapToSvg` (`shared/geo/layout.ts`) paint the choropleth (5 quantile classes, diverging when it crosses zero,
   «sem dados») and the point map (square-root radius, color by group only up to 3 groups) with already-resolved colors: the SVG has
   no `var(` and no external reference.

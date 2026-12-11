@@ -5,7 +5,7 @@
   data) and also in v1 blocks, which are still accepted. The type and `format` the model chose (axes, data labels,
   highlight, annotations, legend, order) reach the renderer with no swap or reordering; only what cannot be drawn is
   removed, and a chart that cannot be drawn becomes a table with a discreet footer. Each stored chart carries
-  `chartId` (`c:<message>:<n>`), the basis for format editing by tool (CH4).
+  `chartId` (`c:<mensagem>:<n>`), the basis for format editing by tool (CH4).
 - **On-demand chart guide.** The core of the chart policy became short (about 770 tokens) and the full reference (when
   each type fits, every format control, the storytelling method and six examples) only enters chart or data turns
   (`detectCapabilities` gained `chart`). `CHART_SPEC=v1` restores the old text and writes v1 blocks.

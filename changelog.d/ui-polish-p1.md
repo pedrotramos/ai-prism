@@ -1,6 +1,6 @@
 ### Changed
 
-- **Sidebar: a "Pin sidebar" button in both states.** In the mode that hides and shows on hover there is
+- **Sidebar: a "Fixar barra lateral" button in both states.** In the mode that hides and shows on hover there is
   now a clear control to pin it expanded again; the same button (with a hint and `aria-pressed`) appears on the
   pinned bar and on the hover-revealed bar, works by keyboard and the choice is still saved.
 - **Settings: the Admin section no longer repeats the "Admin" badge.** Only the section title remains, with the shield icon.

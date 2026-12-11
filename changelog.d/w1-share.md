@@ -2,11 +2,11 @@
 
 - **Share with a custom expiry or no expiry.** The sharing dialog now offers
   the preset durations (7, 30, and 90 days), a custom duration in hours or days (up to the maximum set by the
-  administrator in `sharing.maxExpiryDays`), and «Never». The API accepts `expiresIn: { value, unit: 'hours' | 'days' } | null`
+  administrator in `sharing.maxExpiryDays`), and «Nunca». The API accepts `expiresIn: { value, unit: 'hours' | 'days' } | null`
   (`null` = never expires) on `POST /api/shares` and `PATCH /api/shares/:token`, and still accepts `expiresInDays`.
-  «Never» stores `expires_at` NULL (migration 0031: the column is no longer NOT NULL and the validity functions treat
+  «Nunca» stores `expires_at` NULL (migration 0031: the column is no longer NOT NULL and the validity functions treat
   NULL as current); the administrator can turn it off with `sharing.allowNeverExpire` (default: on). A
-  share with no expiry is never swept by retention and appears as «Never expires» in the list.
+  share with no expiry is never swept by retention and appears as «Nunca expira» in the list.
 
 ### Changed
 

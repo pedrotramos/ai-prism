@@ -3,7 +3,7 @@
 - **Foundation of the artifact version history (migration 0036, no visible change yet).** Presentations,
   spreadsheets and documents gain the columns `version_no`, `head_dirty`, `version_phase` and `superseded_by`, the table
   `artifact_versions` (immutable, numbered copies of each version) and `share_versions` (the versions that an
-  «only these versions» share lists). Versions are written by the database itself, through triggers on the
+  «só estas versões» share lists). Versions are written by the database itself, through triggers on the
   artifact row, so the artifact's UPDATE policy remains the only write gate; sealed versions do not
   change, and only the trigger inserts. Rows from before the migration keep `version_no = 0` (legacy) and are sealed on the
   first versioned write. No route, screen or write path uses this yet.

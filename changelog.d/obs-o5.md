@@ -1,6 +1,6 @@
 ### Added
 
-- **The agent approval queue lives in the Observability Center.** The "Agent approvals" tab approves, rejects and revokes
+- **The agent approval queue lives in the Observability Center.** The "Aprovações de agentes" tab approves, rejects and revokes
   broad agent shares (rejecting and revoking require a reason of 1 to 500 characters), and the sidebar entry and the tab
   itself show how many requests are waiting for a decision. With the agent settings off, the tab and the counter
   disappear.

@@ -10,7 +10,7 @@
 - **`update_chart` also edits a slide's chart** (`d:<deck>:<slide>:<n>`): only that figure's attribute is rewritten, the data
   stays identical and the deck becomes the next version through the same path as `update_deck`. While the deck is being generated or reviewed the response
   is 409 with the phase, before reading anything; a deck from another chat, from another person, deleted, or a malformed id gives the same
-  "not found".
+  "não encontrado".
 
 ### Fixed
 

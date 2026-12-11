@@ -8,5 +8,5 @@
 
   Hosts from strings inside `image-set()`/`-webkit-image-set()` and from scheme-less handler URLs with a port,
   path or `localhost` (`//localhost:43143/p.png`) are now also logged; a comment inside an unquoted `url()`
-  no longer produces a false host. When a work limit is reached (256 candidates or 2,048 characters per URL), the
+  no longer produces a false host. When a work limit is reached (256 candidates or 2.048 characters per URL), the
   log entry carries `truncated: true`, indicating that hosts may be missing.

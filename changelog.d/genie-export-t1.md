@@ -1,7 +1,7 @@
 ### Added
 
 - **Server side of the "Baixar resultado completo (CSV)" download for Genie One answers.** Genie returns only 50 sample rows
-  to the app (5,000 at most, in its internal block), so the CSV of a chat table never contained the full result. The
+  to the app (5.000 at most, in its internal block), so the CSV of a chat table never contained the full result. The
   server now stores, alongside the tool call, the SQL that Genie ran (`chat_tool_calls.result_refs`, migration 0035; the
   SQL never goes to the browser) and, on demand, runs that SQL again with the token **of the person downloading**
   (Statement Execution, `EXTERNAL_LINKS` + CSV), so Unity Catalog row filters and masks apply as they do in Genie. The file

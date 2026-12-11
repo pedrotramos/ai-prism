@@ -2,7 +2,7 @@
 
 - **Genie receives the chat context when its conversation starts.** When a person's first use of Genie (or of
   Genie One), in a space, in a chat that has already used Genie, opens a new conversation, the question goes
-  with a short context (up to 1,200 characters, total message up to 2,000, the question always whole and last).
+  with a short context (up to 1.200 characters, total message up to 2.000, the question always whole and last).
   The context comes only from what the person can see: their own requests and the visible text of the replies; never the
   result or arguments of tools, chart candidates, source rows, reasoning, attachments or other
   members' requests. A compaction summary is only reused if it was made without payloads and without other

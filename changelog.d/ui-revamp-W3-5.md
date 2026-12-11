@@ -9,7 +9,7 @@
 
 ### Fixed
 
-- **Slide margins: editing one side does not rewrite the others.** Before, editing only the "Top" of a slide with
+- **Slide margins: editing one side does not rewrite the others.** Before, editing only the "Superior" of a slide with
   `padding: 2rem 3rem 4rem 5rem` wrote all four sides in px, reading `3rem` as 3. Now only the edited side is written (the
   `padding-top` itself, etc.) and the others keep the original CSS (rem, em, %, `calc()`). The fields show the value as
   written, and a number without a unit is px.

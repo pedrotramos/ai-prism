@@ -14,8 +14,8 @@
   anyone who has not yet chosen one; the person's own choice always wins. The default is stored in `app_settings`
   (`default_deck_template_id`), is audited (`template.default`) and only the admin changes it (403 for everyone else, 400 if it is not a global
   design system). If the default is deleted or becomes personal again, it stops applying and everyone falls back to the first global one,
-  never being left without a design system. In Settings, the label for global ones now says "Shared with everyone" (previously
-  "Organization default", which made no sense with several) and the default appears as "Default for users".
+  never being left without a design system. In Settings, the label for global ones now says "Compartilhado com todos" (previously
+  "Padrão da organização", which made no sense with several) and the default appears as "Padrão dos usuários".
 
 - **The owner of a global design system can still edit it.** Whoever created a design system shared with everyone (and
   is no longer an administrator) now edits logos, assets and the design system itself, and can delete it: the list, the queries and
