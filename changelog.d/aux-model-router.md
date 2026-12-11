@@ -1,36 +1,36 @@
 ### Added
 
-- **Roteador de intenção com o OpenJev (Qwen3.5 4B), atrás de `INTENT_ROUTER`.** O classificador de intenção
-  do turno (deck, documento, planilha, imagem, dados da empresa) agora pode consultar o OpenJev no System One:
-  uma única requisição em lote por turno, com uma pergunta de sim/não por rota e por ferramenta habilitada
-  (cerca de 0,3 s e US$ 0,04 por 1.000 turnos). Regras sobre as probabilidades e o sinal dos regex decidem
-  quando o modelo está confiante. `INTENT_ROUTER=race` (padrão: os dois saem juntos; o OpenJev decide quando confiante e o Haiku é abortado,
-  senão o Haiku decide; se os dois falham, decidem os regex), `shadow` (o Haiku decide; o OpenJev roda em
-  paralelo, sem ser aguardado, e só alimenta a telemetria) e `haiku` (só o classificador de antes: a reversão).
-  No re-score offline de 40 itens novos, o race acertou 40/40, igual ao Haiku, com 7/7 de recall de deck nos
-  pedidos multi-rota. O roteador nunca remove uma ferramenta habilitada nem a busca na web: o veredito sobre
-  elas é só dica e telemetria. `INTENT_OPENJEV_ENDPOINT` troca o modelo (padrão `system.ai.openjev-qwen35-4b`);
-  vazio, ou um workspace sem o endpoint (404), volta ao Haiku com uma linha de log. Cada chamada vira uma linha
-  `intent_openjev` no taxímetro (entrada US$ 0,042 por 1M de tokens, saída 0), o modelo não entra no seletor e o
-  evento `intent_router` leva só decisões e probabilidades, nunca o texto da mensagem. Operações §6.18 (EN,
+- **Intent router with OpenJev (Qwen3.5 4B), behind `INTENT_ROUTER`.** The turn's intent classifier
+  (deck, document, spreadsheet, image, company data) can now query OpenJev on System One:
+  a single batched request per turn, with one yes/no question per route and per enabled tool
+  (about 0.3 s and US$ 0.04 per 1,000 turns). Rules over the probabilities and the regex signal decide
+  when the model is confident. `INTENT_ROUTER=race` (default: both go out together; OpenJev decides when confident and Haiku is aborted,
+  otherwise Haiku decides; if both fail, the regexes decide), `shadow` (Haiku decides; OpenJev runs in
+  parallel, is not awaited, and only feeds telemetry) and `haiku` (only the previous classifier: the rollback).
+  In the offline re-score of 40 new items, race got 40/40 right, the same as Haiku, with 7/7 deck recall on
+  multi-route requests. The router never removes an enabled tool or web search: its verdict on
+  them is only a hint and telemetry. `INTENT_OPENJEV_ENDPOINT` swaps the model (default `system.ai.openjev-qwen35-4b`);
+  empty, or a workspace without the endpoint (404), falls back to Haiku with a log line. Each call becomes an
+  `intent_openjev` line in the usage ledger (input US$ 0.042 per 1M tokens, output 0), the model does not appear in the picker, and the
+  `intent_router` event carries only decisions and probabilities, never the message text. Operations §6.18 (EN,
   pt-BR, es).
 
 ### Changed
 
-- **O gate do classificador de intenção entende espanhol e o orçamento do Haiku subiu de 60 para 150 tokens.**
-  Pedidos em espanhol (presentación, diapositivas, hoja de cálculo, informe, carta, imagen, logotipo, com e
-  sem acento) agora chegam ao classificador, e uma resposta sem texto por raciocínio oculto
-  (`finish_reason: length`) deixou de ser comum. O orçamento do título não mudou.
+- **The intent classifier gate understands Spanish and the Haiku budget went from 60 to 150 tokens.**
+  Spanish requests (presentación, diapositivas, hoja de cálculo, informe, carta, imagen, logotipo, with and
+  without accents) now reach the classifier, and a reply with no text because of hidden reasoning
+  (`finish_reason: length`) is no longer common. The title budget did not change.
 
-- **Falhas do OpenJev e respostas truncadas do Haiku.** Um erro HTTP, timeout, erro de rede ou resposta
-  ilegível do OpenJev agora gera um aviso de log por tipo (a cada 10 minutos, sem o texto da mensagem), e o
-  Haiku segue decidindo. Uma resposta do Haiku cortada pelo limite de tokens (`finish_reason: length`) vale
-  como "sem resposta" (decidem os regex), mesmo que o JSON truncado pareça válido. Os substantivos de dados em
-  espanhol (datos, ventas, ingresos…) só contam junto de um possessivo ou verbo de consulta e nunca abrem o
-  gate sozinhos.
+- **OpenJev failures and truncated Haiku replies.** An HTTP error, timeout, network error or unreadable reply
+  from OpenJev now produces one log warning per type (every 10 minutes, without the message text), and
+  Haiku keeps deciding. A Haiku reply cut off by the token limit (`finish_reason: length`) counts
+  as "sem resposta" (the regexes decide), even if the truncated JSON looks valid. Spanish data nouns
+  (datos, ventas, ingresos…) only count alongside a possessive or a query verb and never open the
+  gate on their own.
 
 ### Deploy notes
 
-- O padrão agora é `INTENT_ROUTER=race` com o endpoint `system.ai.openjev-qwen35-4b`; um workspace sem o
-  endpoint (404) cai para o Haiku sozinho, com uma linha de log. Para reverter, descomente `INTENT_ROUTER` com
-  o valor `haiku` no `env` do `app.yaml` e faça o redeploy do mesmo build (sem migração).
+- The default is now `INTENT_ROUTER=race` with the endpoint `system.ai.openjev-qwen35-4b`; a workspace without the
+  endpoint (404) falls back to Haiku on its own, with a log line. To roll back, uncomment `INTENT_ROUTER` with
+  the value `haiku` in the `env` of `app.yaml` and redeploy the same build (no migration).

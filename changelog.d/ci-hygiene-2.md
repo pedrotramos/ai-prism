@@ -1,6 +1,7 @@
 ### Fixed
 
-- **Três testes instáveis da CI e o caminho do detector de travamento no macOS.** `keepLease` ganhou `stop.drained()` (e
-  `settle` agora resolve quando a renovação em andamento termina), o que torna determinístico o teste "no renewal after
-  settle"; o teste E2E do cartão de raciocínio espera o layout assentar antes de clicar e confirma o efeito de cada clique;
-  `hangCandidates` compara caminhos resolvidos (`/tmp` e `/private/tmp`), preservando a ambiguidade do diagnóstico.
+- **Three flaky CI tests and the hang detector's path on macOS.** `keepLease` gained `stop.drained()` (and `settle` now
+  resolves when the in-flight renewal finishes), which makes the "no renewal after
+  settle" test deterministic; the E2E test
+  of the reasoning card waits for the layout to settle before clicking and confirms the effect of each click;
+  `hangCandidates` compares resolved paths (`/tmp` and `/private/tmp`), preserving the diagnostic's ambiguity.

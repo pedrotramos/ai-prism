@@ -1,6 +1,6 @@
 ### Added
 
-- **Miniaturas de pré-visualização dos artefatos**: os cards da aba Artefatos, os cards de planilha e
-  documento no chat e cada linha do painel de versões mostram a miniatura 16:9 do artefato
-  (`ArtifactThumbnail`, `<img>` preguiçoso vindo de `thumbnailUrl`). Sem URL (`ARTIFACT_THUMBNAILS=off`),
-  em erro ou em 204, o card mantém o ícone do tipo, sem deslocar o layout. Nenhuma tela de admin as exibe.
+- **Artifact preview thumbnails**: the cards in the Artifacts tab, the spreadsheet and document cards
+  in chat and each row of the versions panel show the artifact's 16:9 thumbnail
+  (`ArtifactThumbnail`, a lazy `<img>` from `thumbnailUrl`). Without a URL (`ARTIFACT_THUMBNAILS=off`),
+  on error or on 204, the card keeps the type icon, without shifting the layout. No admin screen shows them.

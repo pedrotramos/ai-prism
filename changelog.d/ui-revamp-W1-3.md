@@ -1,7 +1,7 @@
 ### Changed
 
-- **O compositor e os seletores foram redesenhados.** A mensagem agora fica num cartão elevado com o botão Enviar em tinta (neutro), e os seletores saíram do cabeçalho para dentro dele: o botão de ferramentas mostra os ícones do que está ligado e a contagem, as fontes escolhidas (Genie Agents, Vector Search, funções do Unity Catalog) viram chips removíveis acima da caixa, e há um seletor de estilo de resposta que grava o `system_prompt` do chat. O seletor de modelo mostra a marca de cada provedor, a etiqueta "Padrão", a descrição e barras de custo relativo, e o raciocínio ganhou a opção Automático (não envia nenhum esforço). O modo de voz virou um diálogo com foco, Esc e a marca do modelo.
+- **The composer and the pickers were redesigned.** The message now sits in an elevated card with the Send button in ink (neutral), and the pickers moved from the header into it: the tools button shows the icons of what is on and the count, the chosen sources (Genie Agents, Vector Search, Unity Catalog functions) become removable chips above the box, and there is a response style picker that writes the chat's `system_prompt`. The model picker shows each provider's mark, the "Padrão" label, the description and relative cost bars, and reasoning gained the Auto option (sends no effort). Voice mode became a dialog with focus, Esc and the model's mark.
 
 ### Added
 
-- **Atalhos de artefato no menu "/".** `/deck`, `/memo`, `/planilha`, `/imagem`, `/genie` e `/python` preenchem a caixa com o começo do pedido, sem enviar nada; os comandos de hoje continuam iguais.
+- **Artifact shortcuts in the "/" menu.** `/deck`, `/memo`, `/planilha`, `/imagem`, `/genie` and `/python` fill the box with the start of the request, without sending anything; today's commands stay the same.

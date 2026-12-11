@@ -1,31 +1,31 @@
 ### Security
 
-- **Logos e ativos de um design system só mudam para quem pode editá-lo.** Cada rota de escrita de ativos e marcas de logo
-  (`PATCH /api/deck-templates/:id/logos`, `PATCH /api/deck-templates/:id`, `DELETE /api/deck-templates/:id`) confere o
-  dono no servidor e responde 403 para qualquer outra pessoa, sem alterar a linha; a regra existente segue valendo: o dono
-  edita o próprio design system e, num design system global, quem é administrador do app também. Quem não pode editar vê
-  os logos somente leitura, sem os controles de marcar, variante, rótulo e desmarcar. Testes de rota cobrem dono 200 e
-  não dono 403 (inclusive o id do design system de outra pessoa).
+- **A design system's logos and assets change only for whoever can edit it.** Each write route for assets and logo marks
+  (`PATCH /api/deck-templates/:id/logos`, `PATCH /api/deck-templates/:id`, `DELETE /api/deck-templates/:id`) checks the
+  owner on the server and responds 403 to anyone else, without changing the row; the existing rule still holds: the owner
+  edits their own design system and, on a global design system, so does an app administrator. Anyone who cannot edit sees
+  the logos read-only, without the controls to mark, set variant, label and unmark. Route tests cover owner 200 and
+  non-owner 403 (including another person's design system id).
 
 ### Added
 
-- **Vários design systems globais e um padrão escolhido pelo admin.** Quem é administrador pode compartilhar quantos design
-  systems quiser com todos e marcar um deles (a estrela na barra do design system, só para os globais) como o padrão de
-  quem ainda não escolheu um; a escolha da própria pessoa sempre vale. O padrão fica em `app_settings`
-  (`default_deck_template_id`), é auditado (`template.default`) e só o admin altera (403 para os demais, 400 se não for um
-  design system global). Se o padrão é excluído ou volta a ser pessoal, deixa de valer e todos caem no primeiro global,
-  sem ficar sem design system. Em Configurações, a etiqueta dos globais passa a dizer "Compartilhado com todos" (antes
-  "Padrão da organização", que não fazia sentido com vários) e o padrão aparece como "Padrão dos usuários".
+- **Several global design systems and a default chosen by the admin.** An administrator can share as many design
+  systems as they like with everyone and mark one of them (the star in the design system bar, only for global ones) as the default for
+  anyone who has not yet chosen one; the person's own choice always wins. The default is stored in `app_settings`
+  (`default_deck_template_id`), is audited (`template.default`) and only the admin changes it (403 for everyone else, 400 if it is not a global
+  design system). If the default is deleted or becomes personal again, it stops applying and everyone falls back to the first global one,
+  never being left without a design system. In Settings, the label for global ones now says "Compartilhado com todos" (previously
+  "Padrão da organização", which made no sense with several) and the default appears as "Padrão dos usuários".
 
-- **O dono de um design system global continua podendo editá-lo.** Quem criou um design system compartilhado com todos (e
-  não é mais administrador) agora edita logos, ativos e o próprio design system, e pode excluí-lo: a lista, as consultas e
-  as políticas de linha do banco (migração `0024_ds_owner_edits_global`) seguem a mesma regra, dono ou administrador. Só
-  administrador troca o escopo de um design system.
-- **Padrão sem estado velho.** Atribuir o padrão e tornar o design system pessoal (ou excluí-lo) ao mesmo tempo não deixa
-  mais um padrão fantasma que voltava a valer ao compartilhar de novo: as duas operações se serializam na linha do design
-  system.
+- **The owner of a global design system can still edit it.** Whoever created a design system shared with everyone (and
+  is no longer an administrator) now edits logos, assets and the design system itself, and can delete it: the list, the queries and
+  the database row policies (migration `0024_ds_owner_edits_global`) follow the same rule, owner or administrator. Only an
+  administrator changes a design system's scope.
+- **Default without stale state.** Assigning the default and making the design system personal (or deleting it) at the same time no longer
+  leaves a phantom default that took effect again on re-sharing: the two operations serialize on the design system
+  row.
 
-- **Excluir o design system padrão sempre limpa e audita o padrão, e atribuir × excluir não dá mais deadlock.** Antes, só a
-  exclusão feita por um administrador limpava o padrão; agora a do dono (não administrador) de um design system global
-  também limpa e registra a auditoria. Atribuir, tornar pessoal e excluir seguem uma única ordem de bloqueio (primeiro a
-  linha de `app_settings`, depois a do design system), então operações simultâneas se serializam em vez de falhar com 500.
+- **Deleting the default design system always clears and audits the default, and assign × delete no longer deadlocks.** Previously, only
+  deletion by an administrator cleared the default; now the owner's deletion (non-administrator) of a global design system
+  also clears it and records the audit. Assigning, making personal and deleting follow a single lock order (first the
+  `app_settings` row, then the design system's), so concurrent operations serialize instead of failing with a 500.

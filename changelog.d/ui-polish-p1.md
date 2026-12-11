@@ -1,17 +1,17 @@
 ### Changed
 
-- **Barra lateral: um botão "Fixar barra lateral" nos dois estados.** No modo que se esconde e aparece ao passar o mouse
-  agora há um controle claro para voltar a fixá-la expandida; o mesmo botão (com dica e `aria-pressed`) aparece na barra
-  fixada e na barra que aparece ao passar o mouse, funciona pelo teclado e a escolha continua salva.
-- **Configurações: a seção Admin não repete mais o selo "Admin".** Fica só o título da seção, com o ícone de escudo.
-- **Cabeçalho do chat sem o selo de custo mensal.** O gasto do mês continua na barra lateral; `/cost` abre um painel com o gasto
-  do mês, o gasto da conversa por tipo (respostas, imagens...) e os avisos de preço estimado ou sem preço configurado.
+- **Sidebar: a "Fixar barra lateral" button in both states.** In the mode that hides and shows on hover there is
+  now a clear control to pin it expanded again; the same button (with a hint and `aria-pressed`) appears on the
+  pinned bar and on the hover-revealed bar, works by keyboard and the choice is still saved.
+- **Settings: the Admin section no longer repeats the "Admin" badge.** Only the section title remains, with the shield icon.
+- **Chat header without the monthly cost badge.** The month's spend stays in the sidebar; `/cost` opens a panel with the
+  month's spend, the conversation's spend by type (responses, images...) and the notices for estimated price or no price configured.
 
 ### Fixed
 
-- **Os menus de ferramentas, estilo e modelo do compositor não ficam mais cortados no topo.** Na tela de novo chat
-  (compositor no meio da página) eles descontam a altura do cabeçalho, viram para baixo quando falta espaço em cima e
-  limitam a altura; no celular a folha respeita a altura da tela.
+- **The composer's tools, style and model menus are no longer cut off at the top.** On the new chat screen
+  (composer in the middle of the page) they subtract the header height, flip downward when there is no room above and
+  limit their height; on mobile the sheet respects the screen height.
 
-- **`/cost` não reabre o painel de outra conversa.** Se a resposta de `/cost` chega depois de trocar de conversa, ela é
-  descartada: o painel (e o aviso de erro) só aparecem na conversa que fez o pedido.
+- **`/cost` does not reopen another conversation's panel.** If the `/cost` response arrives after switching conversations, it is
+  discarded: the panel (and the error notice) only appear in the conversation that made the request.

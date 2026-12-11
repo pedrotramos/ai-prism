@@ -1,10 +1,10 @@
 ### Changed
 
-- **Título da sessão, classificador de intenção e rótulos de assets do DS agora usam o Claude Haiku 5.5.**
-  O Haiku 4.5 está sendo aposentado, então as chamadas auxiliares migraram para o 5.5 (uma única constante,
-  `AUX_FAST_MODEL`). Como o 5.5 rejeita `temperature`, essas chamadas não a enviam mais, e pedem o menor
-  esforço de raciocínio (`low`) para que o raciocínio oculto não consuma o orçamento minúsculo de tokens.
-  O timeout do classificador de intenção continua em 4s (ele é aguardado antes do primeiro token, e a meta
-  de primeiro token é p95 <= 4s); ao estourar, vale o resultado do regex, e o título continua caindo no
-  trecho da mensagem. A extração de memória usa o mesmo modelo auxiliar e também passa ao 5.5. O Haiku 4.5 segue no catálogo, desativado por padrão, para quem já o
-  escolheu. Só uma chamada real de título foi feita (2,14s); a distribuição de latência não foi medida. READMEs (en, pt-BR, es) atualizados.
+- **Session title, intent classifier and DS asset labels now use Claude Haiku 5.5.**
+  Haiku 4.5 is being retired, so the auxiliary calls migrated to 5.5 (a single constant,
+  `AUX_FAST_MODEL`). Since 5.5 rejects `temperature`, these calls no longer send it, and they ask for the lowest
+  reasoning effort (`low`) so hidden reasoning does not consume the tiny token budget.
+  The intent classifier timeout stays at 4s (it is awaited before the first token, and the first-token
+  target is p95 <= 4s); on overrun, the regex result applies, and the title still falls back to the
+  message excerpt. Memory extraction uses the same auxiliary model and also moves to 5.5. Haiku 4.5 stays in the catalog, disabled by default, for those who already
+  chose it. Only one real title call was made (2.14s); the latency distribution was not measured. READMEs (en, pt-BR, es) updated.

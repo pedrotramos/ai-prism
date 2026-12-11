@@ -1,9 +1,9 @@
 ### Fixed
 
-- **Ajustes de acessibilidade, custo e cache antes da 2.0.0.** O popover de ferramentas do compositor agora limita a altura
-  ao espaço acima do botão e abre para baixo quando falta espaço, então o foco do teclado nunca sai da tela em janelas
-  baixas. Ao abrir um estúdio (apresentação, planilha ou documento) pelo teclado, o foco vai para o painel do estúdio e,
-  ao fechar, volta ao cartão que o abriu. Todos os `placeholder` agora usam a cor `--faint` (contraste mínimo de 4,5:1 nos
-  dois temas). O texto de custo usa um só termo nos três idiomas, "estimativa a preço de lista", e diz que descontos
-  negociados não estão incluídos. Os arquivos com hash em `/assets` passam a sair com `Cache-Control: public,
-  max-age=31536000, immutable`, e o `index.html` com `no-cache`.
+- **Accessibility, cost and cache adjustments before 2.0.0.** The composer's tools popover now limits its height
+  to the space above the button and opens downward when there is no room, so keyboard focus never leaves the screen in
+  short windows. When opening a studio (presentation, spreadsheet or document) by keyboard, focus goes to the studio panel and,
+  on closing, returns to the card that opened it. All `placeholder`s now use the `--faint` color (minimum 4.5:1 contrast in
+  both themes). The cost text uses a single term in all three languages, "estimativa a preço de lista", and says that negotiated
+  discounts are not included. Hashed files in `/assets` now go out with `Cache-Control: public,
+  max-age=31536000, immutable`, and `index.html` with `no-cache`.

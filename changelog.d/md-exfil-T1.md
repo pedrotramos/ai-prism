@@ -1,10 +1,10 @@
 ### Security
 
-- **Base da política de saída de URLs (fundação da correção de vazamento por imagem/link, T1).** Novo módulo
-  compartilhado `shared/urlEgressPolicy` (cliente e servidor): valida a lista de origens permitidas
-  (`EXTERNAL_ASSET_ORIGINS` e a lista do admin; só `https`, sem curinga, IP, caminho, credenciais, no máximo 32,
-  nunca os hosts do app, do workspace ou da Databricks), classifica o `src` de uma imagem com o parser de URL do
-  navegador (sufixo, subdomínio, userinfo, porta, ponto final, `%2e`, protocolo relativo, `file:` e `ftp:` ficam
-  bloqueados) e lista os hosts externos de um markdown ou HTML. Novo `logEgress` (`server/egressLog.ts`) grava
-  `egress_blocked` com apenas o host (nunca caminho nem query), com limite por usuário (`EGRESS_LOG_PER_MIN`,
-  padrão 60). Nenhuma mudança de comportamento ainda: as próximas tarefas ligam a política.
+- **Foundation of the URL egress policy (base of the image/link leak fix, T1).** New shared
+  module `shared/urlEgressPolicy` (client and server): validates the allowed-origins list
+  (`EXTERNAL_ASSET_ORIGINS` and the admin's list; `https` only, no wildcard, IP, path, credentials, at most 32,
+  never the app's, workspace's or Databricks's hosts), classifies an image's `src` with the browser's URL parser
+  (suffix, subdomain, userinfo, port, trailing dot, `%2e`, protocol-relative, `file:` and `ftp:` are
+  blocked) and lists the external hosts of a markdown or HTML. New `logEgress` (`server/egressLog.ts`) records
+  `egress_blocked` with only the host (never path or query), with a per-user limit (`EGRESS_LOG_PER_MIN`,
+  default 60). No behavior change yet: the next tasks wire up the policy.

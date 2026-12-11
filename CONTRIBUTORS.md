@@ -32,9 +32,13 @@
 - en: A2A agents (client and credentials): idea by jcsn13 ([PR #182](https://github.com/pedrotramos/ai-prism/pull/182))
 - es: Agentes A2A (cliente y credenciales): idea de jcsn13 ([PR #182](https://github.com/pedrotramos/ai-prism/pull/182))
 
+- pt: Agendamento de agentes (dorme até a próxima execução, cron personalizado, custos por agente e por dia): ideia de jcsn13 ([PR #185](https://github.com/pedrotramos/ai-prism/pull/185))
+- en: Agent scheduling (sleeps until the next due run, custom cron, per-agent and per-day costs): idea by jcsn13 ([PR #185](https://github.com/pedrotramos/ai-prism/pull/185))
+- es: Programación de agentes (duerme hasta la próxima ejecución, cron personalizado, costos por agente y por día): idea de jcsn13 ([PR #185](https://github.com/pedrotramos/ai-prism/pull/185))
+
 <!--
-Placeholders: add one pt/en/es line each (with the original PR link) when these land.
-- item 4
-- item 12
-- item 20
+Placeholders: add one pt/en/es line each (with the original PR link) when a matching PR is identified.
+jcsn13 has no PR for these: leave them unlinked.
+- item 4 (one best chart per dataset): the closest is #181 (map and donut charts), already credited above for the maps
+- item 20 (artifact versioning): the closest is #180, which versions agents, not artifacts, and is already credited above
 -->

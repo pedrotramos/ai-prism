@@ -1,10 +1,10 @@
 ### Changed
 
-- **Os testes de banco exigem `PGPORT` explícito em vez de assumir a porta 55432.** Cerca de 70 arquivos de
-  teste tinham `env.PGPORT ||= '55432'`, a porta do Postgres de desenvolvimento local (`npm run local:up`), então
-  rodar a suíte sem o ambiente certo conectava nesse banco por engano. Agora todos chamam
-  `requirePgPort(env)` (`tests/helpers/requirePgPort.mjs`), que lança "PGPORT is not set…" quando a variável
-  falta, e `node tests/run.mjs` falha antes de iniciar qualquer arquivo. Um teste varre o código de teste e
-  falha se algum voltar a assumir a porta. Quem usa o banco local deve exportar `PGPORT=55432` (CONTRIBUTING
-  em en, pt-BR e es atualizado); a CI já publica o serviço nessa porta e agora a declara no passo de testes.
-  Só testes: o app e `scripts/local-postgres.sh` não mudam.
+- **Database tests require an explicit `PGPORT` instead of assuming port 55432.** About 70 test
+  files had `env.PGPORT ||= '55432'`, the port of the local development Postgres (`npm run local:up`), so
+  running the suite without the right environment connected to that database by mistake. Now all of them call
+  `requirePgPort(env)` (`tests/helpers/requirePgPort.mjs`), which throws "PGPORT is not set…" when the variable
+  is missing, and `node tests/run.mjs` fails before starting any file. A test scans the test code and
+  fails if any file goes back to assuming the port. Anyone using the local database must export `PGPORT=55432` (CONTRIBUTING
+  in en, pt-BR and es updated); CI already publishes the service on that port and now declares it in the test step.
+  Tests only: the app and `scripts/local-postgres.sh` do not change.

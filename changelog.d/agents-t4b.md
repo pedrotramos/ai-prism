@@ -1,21 +1,21 @@
 ### Added
 
-- **Descompartilhar um agente do Studio aprovado**: o criador encerra sozinho o compartilhamento
-  amplo (workspace ou conta) que um admin aprovou, com `DELETE /api/studio-agents/:id/broad-share-requests/:rid`
-  (antes respondia 409 `not_pending`). O pedido vai para `withdrawn`, o acesso termina na hora,
-  a auditoria `agent.share.unshare` é gravada pelo banco na mesma transação e ninguém é notificado.
-  Pedidos rejeitados, retirados ou revogados continuam 409.
-- **Tempos por etapa guardados na execução**: `studio_agent_runs.steps` passa a guardar `activeMs`
-  e `waitMs` de cada etapa (inteiros não negativos), além de `node`, `status`, `ms` e `code`.
+- **Unshare an approved Studio agent**: the creator ends on their own the broad sharing
+  (workspace or account) that an admin approved, with `DELETE /api/studio-agents/:id/broad-share-requests/:rid`
+  (before, it answered 409 `not_pending`). The request goes to `withdrawn`, access ends immediately,
+  the `agent.share.unshare` audit is written by the database in the same transaction and nobody is notified.
+  Rejected, withdrawn or revoked requests are still 409.
+- **Per-step timings stored in the run**: `studio_agent_runs.steps` now stores `activeMs`
+  and `waitMs` for each step (non-negative integers), in addition to `node`, `status`, `ms` and `code`.
 
 ### Changed
 
-- Os logs de `server/routes/studioAgents.ts` registram só o código (ou a classe) do erro e os ids
-  do agente, da execução e do pedido, nunca o texto da exceção.
+- The logs of `server/routes/studioAgents.ts` record only the error's code (or class) and the ids
+  of the agent, the run and the request, never the exception text.
 
 ### Deploy notes
 
-- Migração `0049_agent_share_owner_unshare`: função `aip_owner_unshare_agent_share(bigint)`
-  (SECURITY DEFINER), o guard e o trigger de auditoria de `agent_share_requests` aceitam
-  `approved -> withdrawn`, a política de auditoria admite `agent.share.unshare` e
-  `aip_run_steps_ok` aceita `activeMs`/`waitMs`. Idempotente, com `.down.sql`.
+- Migration `0049_agent_share_owner_unshare`: function `aip_owner_unshare_agent_share(bigint)`
+  (SECURITY DEFINER), the guard and the audit trigger of `agent_share_requests` accept
+  `approved -> withdrawn`, the audit policy admits `agent.share.unshare` and
+  `aip_run_steps_ok` accepts `activeMs`/`waitMs`. Idempotent, with `.down.sql`.

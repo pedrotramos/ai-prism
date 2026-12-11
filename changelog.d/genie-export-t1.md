@@ -1,36 +1,36 @@
 ### Added
 
-- **Servidor do "Baixar resultado completo (CSV)" de respostas da Genie One.** A Genie devolve ao app só 50 linhas de amostra
-  (5.000 no máximo, no bloco interno dela), então o CSV de uma tabela do chat nunca trazia o resultado inteiro. Agora o
-  servidor guarda, junto da chamada de ferramenta, o SQL que a Genie executou (`chat_tool_calls.result_refs`, migração 0035; o
-  SQL nunca vai ao navegador) e, sob demanda, executa esse SQL de novo com o token **de quem baixa** (Statement Execution,
-  `EXTERNAL_LINKS` + CSV), de modo que filtros de linha e máscaras do Unity Catalog valem como na Genie. O arquivo é
-  transmitido por streaming, sem ficar na memória: BOM único, cabeçalho único, proteção contra fórmulas (`=`, `+`, `-`, `@`)
-  só em colunas de texto, teto de 1 GiB (`GENIE_EXPORT_MAX_BYTES` só pode baixar o teto), cancelamento do statement quando o
-  navegador desconecta ou passam 10 minutos. Pode exportar o dono do chat e, em chat de projeto, qualquer membro do projeto,
-  cada um com a própria identidade; quem recebeu um compartilhamento ao vivo não exporta. Rotas: `POST
-  /api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export`, `GET|DELETE /api/full-exports/:exportId` e `GET
-  /api/full-exports/:exportId/file`. O recurso sai **desligado**: só `GENIE_FULL_EXPORT=on` o liga (qualquer outro valor, ou ausente, deixa as quatro rotas em 404 e tira `exportRefs` do payload das mensagens, então a interface não mostra nada). O botão na interface vem na tarefa seguinte.
-- **Somente leitura garantido pelo Databricks, não pelo nosso parser.** O SQL guardado vem de um modelo e um `SELECT` pode ter efeito
-  colateral (`SELECT create_file(...)` grava arquivos), e um analisador de texto não consegue provar o contrário. Por isso a execução
-  da exportação troca o token de quem baixa por um limitado a `sql:restricted-query` (`/oidc/v1/token`) e envia o statement só com ele:
-  o workspace recusa DML, DDL e acesso a volumes nessa sessão. Se a troca falhar, a rota responde `503 readonly_unavailable` e **nenhum**
-  statement é enviado (não há retorno ao token completo); a interface deve oferecer "Abrir na Genie". O token restrito faz uma única
-  requisição e não é guardado; status, blocos e cancelamento usam o token de quem baixa, porque o workspace os recusa ao token restrito.
-- **Só se exporta o que a Genie executou com sucesso.** Um item entra em `result_refs` apenas se `genie_get_query_result` disser
-  `ready` e `SUCCEEDED`, e o SQL é guardado byte a byte (se tiver NUL ou surrogate solto, que o `jsonb` não guarda, o item não é exportável).
-  A verificação de texto virou só de forma (`isSingleSelectStatement`): uma única consulta `SELECT`/`WITH ... SELECT`. A lista de palavras
-  proibidas saiu, e colunas chamadas `set`, `use`, `call` ou `copy` voltam a funcionar.
+- **Server side of the "Baixar resultado completo (CSV)" download for Genie One answers.** Genie returns only 50 sample rows
+  to the app (5,000 at most, in its internal block), so the CSV of a chat table never contained the full result. The
+  server now stores, alongside the tool call, the SQL that Genie ran (`chat_tool_calls.result_refs`, migration 0035; the
+  SQL never goes to the browser) and, on demand, runs that SQL again with the token **of the person downloading**
+  (Statement Execution, `EXTERNAL_LINKS` + CSV), so Unity Catalog row filters and masks apply as they do in Genie. The file
+  is streamed without being held in memory: a single BOM, a single header, formula protection (`=`, `+`, `-`, `@`) only on
+  text columns, a 1 GiB cap (`GENIE_EXPORT_MAX_BYTES` can only lower the cap), and the statement is cancelled when the
+  browser disconnects or after 10 minutes. The chat owner can export and, in a project chat, so can any project member,
+  each with their own identity; someone who received a live share cannot export. Routes: `POST
+  /api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export`, `GET|DELETE /api/full-exports/:exportId` and `GET
+  /api/full-exports/:exportId/file`. The feature ships **off**: only `GENIE_FULL_EXPORT=on` turns it on (any other value, or none, leaves the four routes returning 404 and removes `exportRefs` from the message payload, so the interface shows nothing). The button in the interface comes in the next task.
+- **Read-only enforced by Databricks, not by our parser.** The stored SQL comes from a model and a `SELECT` can have a side
+  effect (`SELECT create_file(...)` writes files), and a text analyzer cannot prove otherwise. So the export execution
+  swaps the downloader's token for one limited to `sql:restricted-query` (`/oidc/v1/token`) and sends the statement with only that token:
+  the workspace refuses DML, DDL and volume access in that session. If the exchange fails, the route answers `503 readonly_unavailable` and **no**
+  statement is sent (there is no fallback to the full token); the interface should offer "Abrir na Genie". The restricted token makes a single
+  request and is not stored; status, blocks and cancellation use the downloader's token, because the workspace refuses them for the restricted token.
+- **Only what Genie ran successfully can be exported.** An item enters `result_refs` only if `genie_get_query_result` reports
+  `ready` and `SUCCEEDED`, and the SQL is stored byte for byte (if it contains NUL or a lone surrogate, which `jsonb` cannot store, the item is not exportable).
+  The text check became shape-only (`isSingleSelectStatement`): a single `SELECT`/`WITH ... SELECT` query. The list of forbidden
+  words was removed, and columns named `set`, `use`, `call` or `copy` work again.
 
 ### Deploy notes
 
-- A migração `0035_tool_call_result_refs` adiciona uma coluna anulável a `chat_tool_calls` (sem política nova; o total continua em 173).
-  O usuário que baixa precisa de CAN USE no SQL Warehouse do app (`SQL_WAREHOUSE_ID`) e de SELECT nas tabelas da consulta.
-- O token do usuário no app (`x-forwarded-access-token`) precisa ser aceito em `POST /oidc/v1/token` com `scope=sql:restricted-query`
-  (o escopo `sql` já está em `user_api_scopes`). Isso foi medido com um token OAuth de usuário, **não** com o token de um app implantado:
-  depois do primeiro deploy, confira que a exportação não responde `503 readonly_unavailable`; o log traz `genie_readonly_exchange_failed`
-  com o status HTTP e o código OAuth, nunca o token. Se o workspace recusar a troca, a exportação completa fica indisponível e só "Abrir na Genie" é oferecido.
-- **Exportação completa da Genie sai desligada.** Nem `app.yaml` nem o bundle definem `GENIE_FULL_EXPORT`; um deploy novo não a oferece. Depois do
-  deploy final, ligue com `GENIE_FULL_EXPORT=on` e faça a verificação P1b (`docs/operations.md` §6.20): inicie uma exportação e, se ela responder
-  `503 readonly_unavailable` com a linha de log `genie_readonly_exchange_failed`, o workspace recusa a troca do token on-behalf-of por
-  `sql:restricted-query`: volte para `off` e fique com "Abrir na Genie".
+- Migration `0035_tool_call_result_refs` adds a nullable column to `chat_tool_calls` (no new policy; the total stays at 173).
+  The downloading user needs CAN USE on the app's SQL Warehouse (`SQL_WAREHOUSE_ID`) and SELECT on the query's tables.
+- The user's token in the app (`x-forwarded-access-token`) must be accepted at `POST /oidc/v1/token` with `scope=sql:restricted-query`
+  (the `sql` scope is already in `user_api_scopes`). This was measured with a user OAuth token, **not** with the token of a deployed app:
+  after the first deploy, check that the export does not answer `503 readonly_unavailable`; the log carries `genie_readonly_exchange_failed`
+  with the HTTP status and the OAuth code, never the token. If the workspace refuses the exchange, the full export is unavailable and only "Abrir na Genie" is offered.
+- **The full Genie export ships off.** Neither `app.yaml` nor the bundle sets `GENIE_FULL_EXPORT`; a new deploy does not offer it. After the
+  final deploy, turn it on with `GENIE_FULL_EXPORT=on` and run the P1b check (`docs/operations.md` §6.20): start an export and, if it answers
+  `503 readonly_unavailable` with the log line `genie_readonly_exchange_failed`, the workspace refuses the exchange of the on-behalf-of token for
+  `sql:restricted-query`: go back to `off` and stay with "Abrir na Genie".

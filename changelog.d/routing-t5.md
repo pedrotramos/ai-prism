@@ -1,23 +1,24 @@
 ### Added
 
-- **Roteamento inteligente no cliente (T5): "Automático" no seletor, o chip "Auto → modelo · nível" e a seção do admin.**
-  O seletor de modelo oferece **Automático** só quando `GET /api/models` diz `routing.available` (modo `on` com os três
-  níveis ativos); escolhê-lo grava `auto` no `localStorage` e na conversa, e o controle de esforço de raciocínio some (o
-  OpenJev escolhe o nível, então o turno não envia `reasoning_effort`). Conversas novas começam em Automático quando o
-  roteamento está ligado; uma escolha explícita vale para aquela conversa e nunca passa pelo roteador. Se o admin desliga
-  o roteamento com uma conversa em Automático, ela volta ao modelo padrão do catálogo em vez de enviar `auto`.
-- **Chip da resposta** "Auto → <modelo> · <nível>" (ou "Padrão" quando o roteador não pediu esforço), com a divulgação do
-  custo do roteador ("roteado pelo OpenJev") no mesmo padrão da intenção. Ele aparece ao vivo pelo evento SSE
-  `model_route` e, depois do turno, pelo registro `model_route` que só a dona da conversa recebe; sem registro (quem lê
-  por compartilhamento ao vivo, modo sombra, respostas antigas) fica o chip comum do modelo.
-- **Seção "Roteamento inteligente" na aba Modelos (admin):** modo desligado / sombra / ligado (o "ligado" com selo
-  Beta), três seletores com os modelos de chat ativos (Complexo, Equilibrado, Rápido), avisos do `tierStatus` (sem
-  definição, modelo desativado, sem imagens) e mensagens claras para o 503 `catalog_unavailable` e para cada código 400.
-  Textos em pt, en e es.
+- **Smart routing on the client (T5): "Automático" in the picker, the "Auto → modelo · nível" chip and the admin section.**
+  The model picker offers **Auto** only when `GET /api/models` says `routing.available` (mode `on` with all three
+  tiers active); choosing it stores `auto` in `localStorage` and in the conversation, and the reasoning effort control
+  disappears (OpenJev picks the tier, so the turn does not send `reasoning_effort`). New conversations start in Auto
+  when routing is on; an explicit choice applies to that conversation and never goes through the router. If the admin
+  turns routing off while a conversation is in Auto, it goes back to the catalog's default model instead of sending
+  `auto`.
+- **Response chip** "Auto → <modelo> · <nível>" (or "Padrão" when the router did not ask for effort), with the router
+  cost disclosure ("roteado pelo OpenJev") in the same pattern as intent. It appears live via the `model_route` SSE event
+  and, after the turn, via the `model_route` record that only the conversation owner receives; with no record (someone
+  reading through live sharing, shadow mode, old responses) the regular model chip is shown.
+- **"Roteamento inteligente" section in the Models tab (admin):** mode off / shadow / on (the "ligado" with a Beta badge), three
+  selectors with the active chat models (Complex, Balanced, Fast), `tierStatus` warnings (no definition, model
+  disabled, no images) and clear messages for the 503 `catalog_unavailable` and for each 400 code. Text in pt, en and
+  es.
 
 ### Fixed
 
-- **Uma conversa nova em Automático volta a rotear depois de reaberta.** A primeira mensagem criava a conversa com o
-  modelo padrão do catálogo em vez de `auto`; ao reabrir, o cliente restaurava um modelo concreto e os turnos seguintes
-  deixavam de passar pelo roteador. Agora `/api/chat` grava `auto` na conversa quando o turno optou por Automático
-  (`createSession`); um modelo explícito continua gravando o modelo escolhido.
+- **A new conversation in Auto routes again after being reopened.** The first message created the conversation with
+  the catalog's default model instead of `auto`; on reopening, the client restored a concrete model and later turns
+  stopped going through the router. Now `/api/chat` stores `auto` in the conversation when the turn opted for Auto
+  (`createSession`); an explicit model still stores the chosen model.

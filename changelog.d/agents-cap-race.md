@@ -1,5 +1,5 @@
 ### Fixed
 
-- **O limite de 25 agentes do Studio por dono vale também com criações simultâneas.** Criar e duplicar um agente
-  contam e inserem sob um lock transacional por dono, então duas requisições no limite não passam de 25 (antes
-  chegavam a 26).
+- **The Studio's 25-agents-per-owner limit also holds with simultaneous creations.** Creating and duplicating an agent
+  count and insert under a per-owner transactional lock, so two requests at the limit do not exceed 25 (before,
+  they reached 26).

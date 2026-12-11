@@ -1,12 +1,12 @@
 ### Security
 
-- **O log de saída bloqueada passa a nomear todos os hosts (md-exfil T10).** O extrator de hosts de `url()` e `@import`
-  agora usa um tokenizador CSS de verdade (strings, escapes, comentários e bad-url conforme a especificação), então aspas
-  ou espaços escapados dentro de `url()` não escondem mais o host. Os hosts citados em handlers `on*` removidos são lidos
-  com `new URL()`, cobrindo userinfo, barras escapadas e hosts de um só rótulo. Só telemetria: a saída do sanitizador e a
-  aplicação (CSP e sanitizadores) não mudam; o trabalho é linear e continua limitado pelo mesmo teto de tamanho.
+- **The blocked-output log now names every host (md-exfil T10).** The host extractor for `url()` and `@import`
+  now uses a real CSS tokenizer (strings, escapes, comments and bad-url per the specification), so escaped quotes
+  or spaces inside `url()` no longer hide the host. Hosts cited in removed `on*` handlers are read
+  with `new URL()`, covering userinfo, escaped slashes and single-label hosts. Telemetry only: the sanitizer output and the
+  enforcement (CSP and sanitizers) do not change; the work is linear and remains bounded by the same size ceiling.
 
-  Também passam a ser registrados os hosts de strings dentro de `image-set()`/`-webkit-image-set()` e de URLs de handler
-  sem esquema com porta, caminho ou `localhost` (`//localhost:43143/p.png`); um comentário dentro de `url()` sem aspas
-  deixa de gerar host falso. Quando um limite de trabalho é atingido (256 candidatos ou 2.048 caracteres por URL), a
-  entrada do log traz `truncated: true`, indicando que podem faltar hosts.
+  Hosts from strings inside `image-set()`/`-webkit-image-set()` and from scheme-less handler URLs with a port,
+  path or `localhost` (`//localhost:43143/p.png`) are now also logged; a comment inside an unquoted `url()`
+  no longer produces a false host. When a work limit is reached (256 candidates or 2,048 characters per URL), the
+  log entry carries `truncated: true`, indicating that hosts may be missing.

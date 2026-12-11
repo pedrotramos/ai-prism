@@ -1,7 +1,7 @@
 ### Added
 
-- **Exportar tabelas do chat para CSV e Excel.** Toda tabela renderizada (markdown, bloco `table` e pivô) tem os
-  botões "CSV" e "Excel (.xlsx)". O CSV segue a RFC 4180 (UTF-8 com BOM, células que uma planilha executaria como
-  fórmula levam apóstrofo). No Excel, números pt-BR/en ("1.234,56", "R$ 1.234,56", "12,5%") viram células numéricas
-  (percentual com formato %), datas ISO viram datas e o resto fica como texto. O nome do arquivo vem do título da
-  tabela ou do chat, com sufixo de data. O ExcelJS é carregado sob demanda no navegador (chunk separado).
+- **Export chat tables to CSV and Excel.** Every rendered table (markdown, `table` block and pivot) has the
+  "CSV" and "Excel (.xlsx)" buttons. The CSV follows RFC 4180 (UTF-8 with BOM, cells that a spreadsheet would execute as a
+  formula get an apostrophe). In Excel, pt-BR/en numbers ("1.234,56", "R$ 1.234,56", "12,5%") become numeric cells
+  (percentages with % format), ISO dates become dates and the rest stays as text. The file name comes from the
+  table's or the chat's title, with a date suffix. ExcelJS is loaded on demand in the browser (separate chunk).

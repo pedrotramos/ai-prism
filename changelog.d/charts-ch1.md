@@ -1,16 +1,16 @@
 ### Added
 
-- **Especificação de gráfico v2 (`shared/chartSpec.ts`), sem mudança visível ainda.** O modelo passa a escolher o tipo do gráfico e
-  o formato (eixos, rótulos, destaque, anotações, legenda, ordem); este PR entrega só a base pura que valida e deriva essa escolha:
-  21 tipos (`bar`, `line`, `area`, `combo`, `scatter`, `bubble`, `histogram`, `box`, `heatmap`, `treemap`, `waterfall`, `funnel`,
-  `sankey`, `pie`, `donut`, `kpi`, `bullet`, `slope`, `dumbbell`, `choropleth`, `pointmap`) e o objeto `format`.
-- **`validateChartSpec` só remove o que não dá para desenhar e nunca troca a escolha do modelo.** Um erro fatal (tipo desconhecido,
-  forma errada, pizza com valor negativo, ciclo no sankey, spec acima de 48 KB) vira tabela com nota; o resto é reparado e vira um
-  código de problema. Os problemas trazem só o código e um caminho estrutural, nunca rótulo nem valor.
-- **`chartDerive`** calcula o que o modelo não deve calcular (faixas de histograma, quartis de Tukey do boxplot, degraus da
-  cascata, média e mediana de linhas de referência, pilha em 100%, ordenação) e **`chartSpecUpgrade`** converte os blocos v1
-  (`chartType` + `series`) de e para o v2, com identidade para os 8 tipos antigos. `chartProfile.classifyLabels` (do #253) descreve
-  os rótulos (temporal, ordinal ou categórico) como fato para o modelo, e `chartDataSignature` passa a incluir o tipo.
-- **O validador não coage nem engole.** Um número escrito como texto (`"4"`) é do tipo errado: vira problema `unknown_key` e o ponto
-  sai (nunca é convertido). Chaves desconhecidas dentro de séries, pontos, nós, ligações e itens também viram problema. Os tetos de
-  256 KB (entrada) e 48 KB (spec final) contam bytes UTF-8, não unidades UTF-16.
+- **Chart spec v2 (`shared/chartSpec.ts`), no visible change yet.** The model now chooses the chart type and
+  the format (axes, labels, highlight, annotations, legend, order); this PR delivers only the pure foundation that validates and derives that choice:
+  21 types (`bar`, `line`, `area`, `combo`, `scatter`, `bubble`, `histogram`, `box`, `heatmap`, `treemap`, `waterfall`, `funnel`,
+  `sankey`, `pie`, `donut`, `kpi`, `bullet`, `slope`, `dumbbell`, `choropleth`, `pointmap`) and the `format` object.
+- **`validateChartSpec` only removes what cannot be drawn and never swaps the model's choice.** A fatal error (unknown type,
+  wrong shape, pie with a negative value, cycle in the sankey, spec above 48 KB) becomes a table with a note; the rest is repaired and becomes
+  an issue code. Issues carry only the code and a structural path, never a label or value.
+- **`chartDerive`** computes what the model should not compute (histogram bins, Tukey quartiles of the boxplot, waterfall
+  steps, mean and median of reference lines, 100% stacking, sorting) and **`chartSpecUpgrade`** converts v1 blocks
+  (`chartType` + `series`) to and from v2, with identity for the 8 old types. `chartProfile.classifyLabels` (from #253) describes
+  the labels (temporal, ordinal or categorical) as a fact for the model, and `chartDataSignature` now includes the type.
+- **The validator neither coerces nor swallows.** A number written as text (`"4"`) is the wrong type: it becomes an `unknown_key` issue and the point
+  is dropped (never converted). Unknown keys inside series, points, nodes, links and items also become an issue. The caps of
+  256 KB (input) and 48 KB (final spec) count UTF-8 bytes, not UTF-16 units.

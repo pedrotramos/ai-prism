@@ -1,5 +1,5 @@
 ### Security
 
-- Segurança: o modelo não consegue mais usar o `web_fetch` para vazar dados numa URL. A ferramenta só abre endereços que o usuário digitou ou que uma busca na web listou; qualquer outro volta como `url_not_in_prior_context`, sem abrir conexão, e a tentativa fica no log (`egress_blocked`, só o host). URLs com credencial (`token=`, `key=`, usuário:senha@) só passam se estiverem na mensagem do usuário.
-- Segurança: toda resposta (chat, continuar, regenerar e agentes agendados) agora leva a regra de nunca embutir dados da conversa numa URL, e imagens externas na resposta são registradas no log (só o host).
-- Segurança: texto extraído de arquivos e transcrições anexados não autoriza mais o `web_fetch`; só o que o usuário digitou (antes do delimitador de anexos) conta, também no histórico reaproveitado em continuar, regenerar e agentes.
+- Security: the model can no longer use `web_fetch` to leak data in a URL. The tool only opens addresses the user typed or that a web search listed; any other comes back as `url_not_in_prior_context`, without opening a connection, and the attempt is logged (`egress_blocked`, host only). URLs with a credential (`token=`, `key=`, user:password@) only pass if they are in the user's message.
+- Security: every response (chat, continue, regenerate, and scheduled agents) now carries the rule never to embed conversation data in a URL, and external images in the response are logged (host only).
+- Security: text extracted from attached files and transcripts no longer authorizes `web_fetch`; only what the user typed (before the attachments delimiter) counts, also in the history reused on continue, regenerate, and agents.

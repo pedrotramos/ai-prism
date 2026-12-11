@@ -1,48 +1,51 @@
 ### Added
 
-- **Login por usuário em agentes A2A (`oauth2-user`, agentes, T11).** Um agente A2A pode usar a conta de cada pessoa em vez de uma
-  credencial do app. O administrador cadastra o provedor de login em Configurações → Agentes → Provedores de login (OAuth)
-  (`/api/admin/a2a-oauth-providers`, auditado como `a2a_oauth_provider.upsert` e `.delete`): endereços de autorização e de token, ID do
-  cliente, escopos e os endereços que podem receber o token (`hostPatterns`). Um segredo do cliente, se o provedor exigir, é só uma
-  referência do Unity Catalog (`catalogo.esquema.segredo`); o valor nunca é digitado, gravado nem devolvido. O cadastro do agente
-  exige um provedor que exista e cujos endereços incluam o do próprio agente.
-- **Cartão "Autorizar" no chat e "Minhas conexões" nas configurações.** Quando o agente responde `auth_required`, a mensagem mostra um
-  cartão com o provedor e o motivo; Autorizar abre o provedor em outra janela e, ao voltar, "Tentar novamente" refaz o turno pelo mesmo
-  caminho do Retry. Em Configurações → MCP, "Minhas conexões" lista cada provedor, mostra se a pessoa está conectada e permite
-  Conectar, Reconectar e Desconectar (apaga os tokens dela). Textos em português, inglês e espanhol.
-- A chave que cifra os tokens (`A2A_TOKEN_ENC_KEY`, 32 bytes em base64) vem de um segredo do app; veja
-  `bundle/optional/a2a-token-key-secret.yml.example` e o bloco novo em `app.yaml`. O endereço de retorno do provedor é o
-  `DATABRICKS_APP_URL` do app (ou `A2A_OAUTH_REDIRECT_BASE`), e aparece na tela do administrador para ser cadastrado no provedor.
+- **Per-user login for A2A agents (`oauth2-user`, agents, T11).** An A2A agent can use each person's own account instead of an
+  app credential. The administrator registers the login provider in Settings → Agents → Login providers (OAuth)
+  (`/api/admin/a2a-oauth-providers`, audited as `a2a_oauth_provider.upsert` and `.delete`): authorization and token endpoints,
+  client ID, scopes, and the addresses allowed to receive the token (`hostPatterns`). A client secret, if the provider requires
+  one, is only a Unity Catalog reference (`catalogo.esquema.segredo`); the value is never typed, stored or returned. Registering the
+  agent requires a provider that exists and whose addresses include the agent's own address.
+- **"Autorizar" card in the chat and "Minhas conexões" in the settings.** When the agent replies `auth_required`, the message shows a
+  card with the provider and the reason; Authorize opens the provider in another window and, on return, "Tentar novamente" redoes the turn
+  through the same path as Retry. In Settings → MCP, "Minhas conexões" lists each provider, shows whether the person is connected and
+  allows Connect, Reconnect and Disconnect (which deletes their tokens). Texts in Portuguese, English and Spanish.
+- The key that encrypts the tokens (`A2A_TOKEN_ENC_KEY`, 32 bytes in base64) comes from an app secret; see
+  `bundle/optional/a2a-token-key-secret.yml.example` and the new block in `app.yaml`. The provider's return address is the app's
+  `DATABRICKS_APP_URL` (or `A2A_OAUTH_REDIRECT_BASE`), and it is shown on the administrator screen so it can be registered with the provider.
 
 ### Security
 
-- **Fluxo OAuth com PKCE (S256) e `state` selado (agentes, T11).** O `state` leva o verificador e o e-mail cifrados (AES-256-GCM) e
-  vale uma vez, por até 10 minutos, **em todas as réplicas**: o uso é registrado por uma única instrução atômica numa tabela do
-  Postgres (`a2a_oauth_states`, só o hash do nonce e a validade; as linhas vencidas são apagadas a cada uso). Só é aceito para a
-  mesma pessoa e o mesmo navegador (cookie `HttpOnly`, `SameSite=Lax`, restrito ao caminho do fluxo), e um retorno que não prova
-  ser dela (inclusive o `?error=` do provedor) nunca apaga o cookie de um fluxo em andamento. Uma tentativa recusada não chega ao provedor. O redirecionamento volta sempre para um caminho fixo do próprio
-  app, só com o id do provedor e um código de um conjunto fixo: nunca token, código ou texto do provedor.
-- **O token da pessoa só vai aos endereços do provedor (agentes, T11).** O token OAuth é enviado apenas a hosts que casam com os
-  `hostPatterns` do provedor, em https, e um token do Databricks nunca é usado como alternativa. Os tokens ficam cifrados
-  (`user_oauth_tokens`, só a própria pessoa lê), são renovados antes de vencer (uma renovação só para chamadas simultâneas) e uma
-  renovação recusada pelo provedor desconecta a pessoa apagando **só a versão que ela renovou** (comparar-e-apagar numa instrução):
-  uma credencial mais nova salva por outra réplica nunca é apagada. Uma falha passageira mantém a conexão.
+- **OAuth flow with PKCE (S256) and a sealed `state` (agents, T11).** The `state` carries the verifier and the email encrypted
+  (AES-256-GCM) and is valid once, for up to 10 minutes, **across all replicas**: its use is recorded by a single atomic statement
+  in a Postgres table (`a2a_oauth_states`, only the nonce hash and the expiry; expired rows are deleted on each use). It is only
+  accepted for the same person and the same browser (`HttpOnly`, `SameSite=Lax` cookie, restricted to the flow's path), and a
+  return that does not prove it is theirs (including the provider's `?error=`) never deletes the cookie of a flow in progress. A
+  rejected attempt does not reach the provider. The redirect always goes back to a fixed path of the app itself, with only the
+  provider id and a code from a fixed set: never a token, code or provider text.
+- **The person's token only goes to the provider's addresses (agents, T11).** The OAuth token is sent only to hosts that match the
+  provider's `hostPatterns`, over https, and a Databricks token is never used as a fallback. Tokens are stored encrypted
+  (`user_oauth_tokens`, readable only by the person themselves), are renewed before they expire (a single renewal for concurrent
+  calls), and a renewal refused by the provider disconnects the person by deleting **only the version they renewed**
+  (compare-and-delete in one statement): a newer credential saved by another replica is never deleted. A transient failure keeps
+  the connection.
 
 ### Fixed
 
-- **Autorizar abre a janela e o cartão passa a "aguardando" (agentes, T11).** A janela era aberta com `noopener`, que faz `window.open`
-  devolver `null` mesmo quando abriu; o cartão tratava isso como popup bloqueado. Agora abre normalmente e corta o `opener` em seguida.
+- **Authorize opens the window and the card switches to "aguardando" (agents, T11).** The window was opened with `noopener`, which
+  makes `window.open` return `null` even when it opened; the card treated that as a blocked popup. It now opens normally and cuts
+  the `opener` right after.
 
-- **Uma credencial mais nova que expirou durante a corrida nunca é enviada (agentes, T11).** Quando o comparar-e-apagar de uma renovação
-  recusada não apaga nada, a credencial mais nova salva por outra réplica passa pela mesma regra de validade (expiração com margem). Se
-  expirou, é renovada **uma única vez** com o próprio refresh token, sob as mesmas regras; se isso falha ou não é possível, o agente
-  responde `auth_required`. Sem laço, e nenhuma credencial salva nesse meio-tempo é apagada.
+- **A newer credential that expired during the race is never sent (agents, T11).** When the compare-and-delete of a refused
+  renewal deletes nothing, the newer credential saved by another replica goes through the same validity rule (expiry with margin).
+  If it expired, it is renewed **only once** with its own refresh token, under the same rules; if that fails or is not possible,
+  the agent replies `auth_required`. No loop, and no credential saved in the meantime is deleted.
 
 ### Deploy notes
 
-- A migração 0052 cria `a2a_oauth_states` (o registro compartilhado de uso único do `state`; RLS ENABLE + FORCE, com `.down.sql`). É só DDL, idempotente.
+- Migration 0052 creates `a2a_oauth_states` (the shared single-use record of the `state`; RLS ENABLE + FORCE, with `.down.sql`). DDL only, idempotent.
 
-- A migração 0050 acrescenta a coluna `chat_tool_calls.agent_meta` (o aviso "Autorizar" de um agente A2A fica guardado com a chamada, para
-  continuar na conversa depois que a resposta termina). É só DDL, idempotente, com `.down.sql`.
-- Para usar agentes `oauth2-user`, configure o segredo `A2A_TOKEN_ENC_KEY` (veja `bundle/optional/a2a-token-key-secret.yml.example`) e
-  cadastre o endereço de retorno que a tela do administrador mostra no provedor de login.
+- Migration 0050 adds the column `chat_tool_calls.agent_meta` (the "Autorizar" notice of an A2A agent is stored with the call, so it
+  carries on in the conversation after the response ends). DDL only, idempotent, with `.down.sql`.
+- To use `oauth2-user` agents, configure the `A2A_TOKEN_ENC_KEY` secret (see `bundle/optional/a2a-token-key-secret.yml.example`) and
+  register the return address shown on the administrator screen with the login provider.
