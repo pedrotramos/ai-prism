@@ -322,3 +322,55 @@ test('System One (OpenJev): one noul answer per question, deterministic by keywo
   assert.equal(typeof j.usage.input_tokens, 'number')
   assert.equal((await ask('x [fake:openjev:error]')).status, 422)
 })
+
+// ---- the visual review's calls (slides T7): a slide that overflows once, a fix that repairs it, a vision pass with one issue -------------------------------------
+
+import { planReply } from '../scripts/fake-gateway.mjs'
+
+const slideBody = (headline) => ({
+  messages: [
+    { role: 'system', content: 'contract' },
+    { role: 'user', content: `Plano do deck (1 slides):\n1. [content] ${headline}\n\n---\nMaterialize o slide 1 (kind: content).\nHeadline: ${headline}\n\n<section> do slide 1:` },
+  ],
+})
+const fixBody = (html) => ({
+  messages: [
+    { role: 'system', content: 'Você corrige problemas VISUAIS de UM slide HTML do deck, apontados por uma verificação automática. Devolva SOMENTE a <section>' },
+    { role: 'user', content: `ACHADOS a corrigir (JSON):\n\`\`\`json\n[{"rule":"text_overflow"}]\n\`\`\`\n\nSLIDE ATUAL (dados):\n\`\`\`html\n${html}\n\`\`\`\n\nDevolva a <section> corrigida:` },
+  ],
+})
+const visionBody = () => ({
+  messages: [
+    { role: 'system', content: 'Você revisa o ASPECTO VISUAL de UM slide de apresentação, a partir da imagem dele (16:9).' },
+    { role: 'user', content: [{ type: 'text', text: 'Revise' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+  ],
+})
+
+test('[fake:slide-overflow]: the slide call returns a slide that overflows its box; the fix call returns the same text without the overflow', () => {
+  const first = planReply(slideBody('Receita 12% [fake:slide-overflow]')).text
+  assert.match(first, /^<section/)
+  assert.match(first, /data-fake="overflow"/)
+  assert.match(first, /overflow:hidden/)
+  const fixed = planReply(fixBody(first)).text
+  assert.match(fixed, /^<section/)
+  assert.doesNotMatch(fixed, /overflow:hidden/)
+  assert.match(fixed, /data-fake="fixed"/)
+  const strip = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  assert.equal(strip(fixed), strip(first), 'the fix keeps every word')
+  // an ordinary slide is untouched, and a fix of an ordinary slide returns it as it was
+  const plain = planReply(slideBody('Receita 12%')).text
+  assert.doesNotMatch(plain, /data-fake/)
+  assert.equal(planReply(fixBody(plain)).text, plain)
+})
+
+test('the vision call answers {"issues":[]} unless a slide armed [fake:vision-issue]; one arming yields one high issue, and its fix is marked', () => {
+  assert.deepEqual(JSON.parse(planReply(visionBody()).text), { issues: [] })
+  const armed = planReply(slideBody('Logo [fake:vision-issue]')).text
+  assert.match(armed, /data-fake="vision"/)
+  const issue = JSON.parse(planReply(visionBody()).text)
+  assert.equal(issue.issues.length, 1)
+  assert.equal(issue.issues[0].severity, 'high')
+  assert.deepEqual(JSON.parse(planReply(visionBody()).text), { issues: [] }, 'consumed')
+  const fixed = planReply(fixBody(armed)).text
+  assert.match(fixed, /data-fake="vision-fixed"/)
+})

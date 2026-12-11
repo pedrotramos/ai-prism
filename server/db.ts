@@ -2173,12 +2173,15 @@ export interface StudioWriteOpts {
   /** a save that makes a version (Save, Accept); absent = an autosave: the head changes, no version is written */
   commit?: boolean
   source?: StudioSource
+  /** the visual-review outcome the holder's committing write records on the version it makes (only a claim-fenced write may carry it) */
+  review?: 'passed' | 'fixed' | 'incomplete'
 }
 /** Who is writing, for the head trigger: the holder (its claim) or a manual save (none); and the source a committing write records. */
 async function declareWrite(c: DbClient, claim: string | null, opts: StudioWriteOpts) {
   // an AI edit that writes IS the AI's version; a client may name only studio_save or studio_ai (anything else is studio_save)
   const source: StudioSource = claim != null || opts.source === 'studio_ai' ? 'studio_ai' : 'studio_save'
   await withLeaseWrite(c, claim != null ? { claim } : null, source)
+  if (claim != null && opts.review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [opts.review])
 }
 
 /**
