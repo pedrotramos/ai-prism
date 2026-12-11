@@ -1,12 +1,12 @@
 ### Added
 
-- **Skills do Unity Catalog, lado do usuário.** Em Configurações > Skills, cada usuário vê as skills que o administrador
-  liberou e se tem acesso a elas no Unity Catalog (ok, sem acesso ou não verificado), e escolhe o modo de cada uma:
-  **automática** (o roteador pode aplicá-la), **manual** (aparece em `/` e só roda quando você a escolhe; é o padrão de uma
-  skill recém-liberada) ou **desativada**. No compositor, um seletor altera o modo só naquele chat. O acesso é verificado a
-  cada uso com o token do próprio usuário (leitura do `SKILL.md` pela API de Arquivos; sem token ou sem resposta clara, a
-  skill não entra), com cache de até 5 minutos, e o texto que vai ao modelo é sempre a cópia aprovada pelo administrador.
-  Uma skill cujo `SKILL.md` traz `disable-model-invocation: true` nunca passa de manual. A resposta mostra qual skill do
-  Unity Catalog foi aplicada e a versão aprovada (sha256), registrada na mensagem. Mesmo comportamento nas três rotas de
-  turno (chat, continuar e regenerar). Migração `0028_uc_skill_prefs` (`user_skill_prefs`, `chat_sessions.skill_modes`,
+- **Unity Catalog skills, user side.** In Settings > Skills, each user sees the skills the administrator
+  released and whether they have access to them in Unity Catalog (ok, no access, or not verified), and chooses each one's mode:
+  **automatic** (the router may apply it), **manual** (appears in `/` and only runs when you choose it; it is the default for a
+  newly released skill) or **disabled**. In the composer, a selector changes the mode for that chat only. Access is verified on
+  each use with the user's own token (reading `SKILL.md` through the Files API; with no token or no clear response, the
+  skill is not included), with a cache of up to 5 minutes, and the text that goes to the model is always the copy approved by the administrator.
+  A skill whose `SKILL.md` carries `disable-model-invocation: true` never goes beyond manual. The response shows which Unity Catalog
+  skill was applied and the approved version (sha256), recorded in the message. Same behavior on the three
+  turn routes (chat, continue, and regenerate). Migration `0028_uc_skill_prefs` (`user_skill_prefs`, `chat_sessions.skill_modes`,
   `chat_messages.uc_skills`).

@@ -1,6 +1,6 @@
 ### Fixed
 
-- **O smoke (`npm run smoke`, gate G-smoke da CI e smoke pós-deploy) voltou a ler o stream do turno.** Desde que o stream passou a
-  numerar os eventos (`id:` no mesmo bloco do `data:`), `scripts/smoke.mjs` e `scripts/load-test.mjs` descartavam todos os quadros e o
-  check "chat turn" falhava com "stream sem evento meta com sessionId". Os dois scripts agora leem o bloco pelo leitor compartilhado
-  (`shared/sse.ts`), e `server/smoke.script.test.ts` roda o smoke contra o servidor real e o gateway falso dentro da suíte de testes.
+- **The smoke (`npm run smoke`, CI gate G-smoke and post-deploy smoke) reads the turn stream again.** Since the stream started
+  numbering events (`id:` in the same block as `data:`), `scripts/smoke.mjs` and `scripts/load-test.mjs` dropped every frame and the
+  "chat turn" check failed with "stream sem evento meta com sessionId". Both scripts now read the block through the shared reader
+  (`shared/sse.ts`), and `server/smoke.script.test.ts` runs the smoke against the real server and the fake gateway inside the test suite.

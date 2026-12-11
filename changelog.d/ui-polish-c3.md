@@ -1,15 +1,15 @@
 ### Added
 
-- **Marcas de incerteza no servidor (bloco `uncertainty`).** Quando um valor da resposta é provisório, o modelo
-  pode marcá-lo no texto (`[[?u1|0,2 p.p.]]`) e explicá-lo num bloco `uncertainty`. O servidor valida cada item:
-  no máximo 3 por resposta, `id` `u1`…`u99`, rótulo (até 80 caracteres) e motivo (até 300) obrigatórios,
-  confiança só `low` ou `medium` (valor confiante nunca é marcado), fontes só entre as da própria resposta
-  (reescritas para os números exibidos) e a data de revisão só quando está entre hoje e 400 dias e aparece nas
-  evidências do turno (resultado de ferramentas, anexos ou texto do usuário, em ISO, dd/mm e dia + mês em
-  en/pt/es). Marca sem item válido vira texto simples; item sem marca aparece só como cartão. A política de
-  citações ganha um parágrafo de ~100 tokens com as quatro condições, só em turnos de dados e desligado com
+- **Uncertainty marks on the server (`uncertainty` block).** When a value in the response is provisional, the model
+  can mark it in the text (`[[?u1|0,2 p.p.]]`) and explain it in an `uncertainty` block. The server validates each
+  item: at most 3 per response, `id` `u1`…`u99`, label (up to 80 characters) and reason (up to 300) required,
+  confidence only `low` or `medium` (a confident value is never marked), sources only among the response's own
+  (rewritten to the displayed numbers) and the review date only when it falls between today and 400 days out and
+  appears in the turn's evidence (tool results, attachments or user text, in ISO, dd/mm and day + month in
+  en/pt/es). A mark with no valid item becomes plain text; an item with no mark appears only as a card. The citation
+  policy gains a ~100-token paragraph with the four conditions, only in data turns and turned off with
   `CITATIONS=off`.
-- **Data de revisão e imagens anexadas.** O servidor só consegue conferir datas que estão em texto (sua mensagem,
-  anexos de texto, incluindo as notas do apresentador de um .pptx, e resultados de ferramentas). Uma data que aparece
-  apenas dentro de uma imagem anexada não conta como evidência: a marca de incerteza e o motivo continuam
-  aparecendo, mas sem a linha "Revisar em". A leitura de imagens fica para a 2.1.
+- **Review date and attached images.** The server can only check dates that are in text (your message, text
+  attachments, including a .pptx's speaker notes, and tool results). A date that appears only inside an attached
+  image does not count as evidence: the uncertainty mark and the reason still appear, but without the "Revisar em"
+  line. Image reading is left for 2.1.

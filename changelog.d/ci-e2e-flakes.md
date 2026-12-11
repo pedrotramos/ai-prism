@@ -1,3 +1,3 @@
 ### Fixed
 
-- **Dois testes E2E deixam de oscilar na CI**: o de estados da aba Artefatos (agora com a lista de projetos realmente vazia, em vez de depender de um único frame de lista vazia herdada) e o do switch de Python nas Ferramentas (o stub de `/api/tool-policy` agora guarda o estado, como o app relê a política depois de cada PUT). Sem mudança de produto, sem mudar asserções nem workers.
+- **Two E2E tests stop flaking in CI**: the Artifacts tab states test (now with the projects list actually empty, instead of depending on a single frame of an inherited empty list) and the Python switch test in Tools (the `/api/tool-policy` stub now keeps state, since the app re-reads the policy after each PUT). No product change, no assertion or worker changes.

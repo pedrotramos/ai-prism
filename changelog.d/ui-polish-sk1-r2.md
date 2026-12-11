@@ -1,7 +1,7 @@
 ### Fixed
 
-- **Skills do Unity Catalog: uma liberação ativa nunca some da tela do administrador.** Quando a origem de uma skill
-  liberada deixa de estar na lista configurada, a liberação continua listada, agrupada pela origem, com o aviso
-  "Origem removida da configuração", o estado "Origem indisponível" e a ação de remover a liberação (que nunca precisa
-  da origem). Tirar uma origem da lista é permitido mesmo com liberações ativas: a cópia fixada continua em uso até o
-  administrador removê-la.
+- **Unity Catalog skills: an active release never disappears from the administrator screen.** When the source of a released
+  skill is no longer in the configured list, the release stays listed, grouped by source, with the notice
+  "Origem removida da configuração", the state "Origem indisponível" and the action to remove the release (which never needs
+  the source). Removing a source from the list is allowed even with active releases: the pinned copy stays in use until the
+  administrator removes it.

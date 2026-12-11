@@ -1,26 +1,32 @@
 ### Added
 
-- **Os turnos do chat continuam rodando quando a aba é recarregada ou fechada, e a resposta é salva.** Os três
-  caminhos (`/api/chat`, continuar e regenerar) agora rodam num `TurnRunner` no servidor, separado da requisição
-  HTTP: fechar a aba só desanexa o cliente, nunca cancela a chamada ao modelo. Cada evento recebe um número
-  (`id:` do SSE; o primeiro quadro é `run`), é gravado em lotes (a cada 250 ms) e pode ser retomado com
-  `GET /api/turns/:id/events` (`Last-Event-ID` ou `?after=`); `GET /api/sessions/:id/turn` diz se há um turno
-  ativo. **Parar** (`POST /api/turns/:id/cancel`) mantém o texto parcial com um aviso; o teto de 10 minutos
-  (`TURN_MAX_MS`) e o desligamento do servidor fazem o mesmo. Um turno por chat em todas as instâncias (409
-  `turn_in_flight`, código `turn_busy`) e no máximo `TURN_MAX_ACTIVE_PER_USER` (3) por usuário (429
-  `turn_limit`). `TURN_RUNNER=0` restaura o comportamento anterior, sem mudança de esquema. O `id:` de cada evento vai no mesmo bloco do `data:` (um `EventSource` nativo vê `lastEventId` e reenvia `Last-Event-ID`); o limite por usuário é contado e inserido de forma atômica; se o armazenamento da execução estiver indisponível o turno é recusado com 503 `turn_storage_unavailable` (nunca roda sem rastreio); um 401 do gateway num turno do usuário é registrado como `token_expired`.
+- **Chat turns keep running when the tab is reloaded or closed, and the answer is saved.** The three
+  paths (`/api/chat`, continue and regenerate) now run in a server-side `TurnRunner`, separate from
+  the HTTP request: closing the tab only detaches the client, it never cancels the model call. Each
+  event gets a number (the SSE `id:`; the first frame is `run`), is written in batches (every
+  250 ms) and can be resumed with `GET /api/turns/:id/events` (`Last-Event-ID` or `?after=`);
+  `GET /api/sessions/:id/turn` says whether there is an active turn. **Stop**
+  (`POST /api/turns/:id/cancel`) keeps the partial text with a notice; the 10-minute ceiling
+  (`TURN_MAX_MS`) and server shutdown do the same. One turn per chat across all instances (409
+  `turn_in_flight`, code `turn_busy`) and at most `TURN_MAX_ACTIVE_PER_USER` (3) per user (429
+  `turn_limit`). `TURN_RUNNER=0` restores the previous behavior, with no schema change. Each event's
+  `id:` goes in the same block as its `data:` (a native `EventSource` sees `lastEventId` and re-sends
+  `Last-Event-ID`); the per-user limit is counted and inserted atomically; if the run storage is
+  unavailable the turn is refused with 503 `turn_storage_unavailable` (it never runs untracked); a
+  gateway 401 on a user turn is recorded as `token_expired`.
 
 ### Changed
 
-- **A manutenção por hora não tem mais timer: o banco pode suspender.** As varreduras de retenção, de chats
-  temporários, de compartilhamentos e a nova de turnos agora começam na primeira requisição autenticada depois de
-  uma hora, em segundo plano e nunca no caminho da requisição; sem requisições, nenhuma consulta ao banco. Um carimbo
-  gravado (`maintenance_last_sweep_at`) e um advisory lock fazem N instâncias iniciarem uma só rodada. Um
-  compartilhamento expirado já é ilegível na leitura, então a limpeza tardia é segura. A migração 0040 dá à
-  identidade de manutenção as políticas da varredura de turnos. Docs de operações atualizados em EN, pt-BR e es.
+- **Hourly maintenance no longer has a timer: the database can suspend.** The retention sweeps, the
+  temporary-chat sweeps, the share sweeps and the new turns sweep now start on the first
+  authenticated request after an hour, in the background and never on the request path; with no
+  requests, no database query. A stored timestamp (`maintenance_last_sweep_at`) and an advisory lock
+  make N instances start a single round. An expired share is already unreadable on read, so the late
+  cleanup is safe. Migration 0040 gives the maintenance identity the policies for the turns sweep.
+  Operations docs updated in EN, pt-BR and es.
 
 ### Fixed
 
-- **Um turno que o servidor perdeu no meio não fica "em andamento" para sempre.** Uma execução cuja concessão
-  (lease) expirou vira `interrupted` na próxima vez que alguém olha o chat (ou na rodada de manutenção), os
-  eventos de uma execução terminada somem após 1 h e as execuções após 30 dias.
+- **A turn the server lost midway no longer stays "em andamento" forever.** A run whose lease expired
+  becomes `interrupted` the next time someone looks at the chat (or in the maintenance round), the
+  events of a finished run disappear after 1 h and the runs after 30 days.

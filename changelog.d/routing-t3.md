@@ -1,7 +1,7 @@
 ### Added
 
-- **Núcleo do roteador de modelo (T3).** Novo cliente System One (`server/systemOne.ts`, nunca lança; um 404
-  suspende o endpoint por 10 minutos) e o núcleo do roteador (`server/modelRouter.ts`): duas perguntas
-  `choice` (nível de complexidade e nível de raciocínio, conjunto `r1`), limite rígido de 1 s,
-  `decideRoute` e `effectiveReasoning` puros e o evento `model_router` sem texto de mensagem. Ainda não está
-  ligado a nenhum turno e não muda nenhum comportamento; o roteador de intenção não foi alterado.
+- **Model router core (T3).** New System One client (`server/systemOne.ts`, never throws; a 404
+  suspends the endpoint for 10 minutes) and the router core (`server/modelRouter.ts`): two
+  `choice` questions (complexity level and reasoning level, set `r1`), a hard 1 s limit,
+  pure `decideRoute` and `effectiveReasoning`, and the `model_router` event with no message text. It is not yet
+  wired into any turn and changes no behavior; the intent router was not changed.

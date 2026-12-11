@@ -1,8 +1,8 @@
 ### Changed
 
-- **As fontes sob a resposta viram um carrossel.** Em vez de uma grade com linhas de 3 cards, a faixa de
-  fontes é uma linha horizontal com 3 cards e cerca de 1/3 do próximo, o sinal de que há mais. Com mais
-  fontes do que cabem aparecem os botões de anterior/próximo; com 3 ou menos, não há prévia nem botões. Em
-  telas estreitas cabem menos cards inteiros (2, e 1 no celular), sempre com um pedaço do próximo. As setas
-  do teclado movem o foco entre os cards, e a lista tem semântica de lista para leitores de tela. O
-  "+N consultadas" continua atrás do botão, com o mesmo carrossel.
+- **The sources under the response become a carousel.** Instead of a grid with rows of 3 cards, the sources strip
+  is a horizontal row with 3 cards and about 1/3 of the next one, the sign that there is more. With more sources
+  than fit, previous/next buttons appear; with 3 or fewer, there is no peek and no buttons. On narrow screens fewer
+  whole cards fit (2, and 1 on mobile), always with a piece of the next. The keyboard arrows move focus between the
+  cards, and the list has list semantics for screen readers. The "+N consultadas" stays behind the button, with the same
+  carousel.

@@ -1,5 +1,5 @@
 ### Fixed
 
-- **Compartilhar um agente com um grupo de nome longo mostra o erro certo.** O limite de 256 caracteres de um grupo agora
-  é medido depois de converter para minúsculas (como o servidor guarda), e o servidor e o diálogo usam a mesma constante.
-  Antes, 129 caracteres `İ` passavam no diálogo e o servidor recusava ao salvar.
+- **Sharing an agent with a group with a long name shows the right error.** The 256-character limit on a group is now
+  measured after converting to lowercase (as the server stores it), and the server and the dialog use the same constant.
+  Before, 129 `İ` characters passed the dialog and the server refused on save.

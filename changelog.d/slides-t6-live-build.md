@@ -1,7 +1,7 @@
 ### Added
 
-- **Slides montados ao vivo, parte por parte**: cada slide é gerado em streaming e o estúdio mostra o título e depois os blocos à medida que o modelo escreve, em vez de esperar o slide inteiro. O servidor emite `deck_slide_delta` (trechos só-de-acréscimo, no máximo 10 por segundo por slide, passando pelo mesmo sanitizador do slide final); o `deck_slide` final continua sendo a fonte da verdade. O estúdio acompanha o slide em construção até o usuário navegar; depois disso nunca rouba o foco. Vale nas três rotas de turno (chat, continuar e regenerar) e no replay após reconectar.
+- **Slides built live, part by part**: each slide is generated in streaming and the studio shows the title and then the blocks as the model writes, instead of waiting for the whole slide. The server emits `deck_slide_delta` (append-only chunks, at most 10 per second per slide, passing through the same sanitizer as the final slide); the final `deck_slide` remains the source of truth. The studio follows the slide being built until the user navigates; after that it never steals focus. It applies to all three turn routes (chat, continue and regenerate) and to replay after reconnecting.
 
 ### Changed
 
-- As chamadas de slide agora usam streaming e prompt caching do gateway; o tipo de uso no ledger (`artifact` ou `chat`) é preservado (`streamChat` passa a respeitar `usageKind`).
+- Slide calls now use gateway streaming and prompt caching; the usage kind in the ledger (`artifact` or `chat`) is preserved (`streamChat` now honors `usageKind`).

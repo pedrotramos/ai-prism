@@ -1,6 +1,6 @@
 ### Fixed
 
-- **O glossário da documentação voltou a bater com os catálogos da interface.** `docs/glossary.md` ficou
-  desatualizado quando o rótulo `deckStudio.toolbar.present` mudou ("Present (fullscreen)" virou "Present");
-  o passo "Docs translations (G-docs)" da CI falhava. O arquivo foi regenerado com
+- **The documentation glossary matches the UI catalogs again.** `docs/glossary.md` became
+  outdated when the `deckStudio.toolbar.present` label changed ("Present (fullscreen)" became "Present");
+  the "Docs translations (G-docs)" step in CI was failing. The file was regenerated with
   `node scripts/check-docs-i18n.mjs --glossary`.

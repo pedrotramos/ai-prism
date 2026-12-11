@@ -1,15 +1,15 @@
 ### Added
 
-- **Mapas coroplético e por coordenadas no chat.** Quando o modelo escolhe `choropleth` ou `pointmap`, o bloco de
-  gráfico desenha o mapa em SVG a partir da geometria de `/api/geo` (buscada sob demanda, com esqueleto até chegar,
-  sem nenhuma requisição externa): UFs e países por região, ou pontos por latitude e longitude sobre o Brasil ou o
-  mundo. Dois rótulos que apontam para a mesma região mantêm o primeiro e nunca são somados; o que não encontra região
-  aparece na contagem "sem correspondência". Tem dica ao passar o mouse, legenda, atribuição "Natural Earth · IBGE",
-  paletas separadas para claro e escuro, exportação em PNG e a visão em tabela como caminho de teclado e leitor de
-  tela (o texto alternativo cita a maior e a menor região). A política de gráficos e o guia do modelo passaram a
-  citar os dois tipos; o servidor nunca troca o tipo escolhido. O preview de planilha também desenha o mapa de um
-  gráfico `choropleth`. Ideia de jcsn13 (#181).
+- **Choropleth and coordinate maps in chat.** When the model chooses `choropleth` or `pointmap`, the chart
+  block draws the map in SVG from the geometry of `/api/geo` (fetched on demand, with a skeleton until it arrives,
+  with no external request): states (UFs) and countries by region, or points by latitude and longitude over Brazil or the
+  world. Two labels that point to the same region keep the first and are never summed; whatever finds no region
+  shows up in the "sem correspondência" count. It has a hover tooltip, legend, "Natural Earth · IBGE" attribution,
+  separate light and dark palettes, PNG export and the table view as the keyboard and screen reader
+  path (the alt text names the largest and smallest region). The chart policy and the model guide now
+  mention both types; the server never swaps the chosen type. The spreadsheet preview also draws the map of a
+  `choropleth` chart. Idea from jcsn13 (#181).
 
 ### Fixed
 
-- **A tabela de um mapa por coordenadas mostra `lat`, `lng`, `value` e `label`**, em vez de `region` e `value`.
+- **The table of a coordinate map shows `lat`, `lng`, `value` and `label`**, instead of `region` and `value`.

@@ -1,7 +1,7 @@
 ### Changed
 
-- **Configurações com a nova identidade.** O modal ganha o painel arredondado e a navegação lateral com o
-  grupo "Sua conta" (Preferências, Conexões MCP, Skills, Design system) e o grupo de administração com o selo
-  "Admin". O tema tem três opções (Sistema, Claro, Escuro), o modelo de imagem sai de "Avançado" e mostra a
-  marca do provedor, as conexões MCP usam a marca MCP e os botões primários passam a ser de tinta
+- **Settings with the new identity.** The modal gets the rounded panel and the side navigation with the
+  "Sua conta" group (Preferences, MCP connections, Skills, Design system) and the admin group with the
+  "Admin" badge. The theme has three options (System, Light, Dark), the image model leaves "Avançado" and shows the
+  provider's brand, MCP connections use the MCP brand and primary buttons become ink
   (`bg-action`).

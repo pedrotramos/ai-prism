@@ -1,22 +1,23 @@
 ### Added
 
-- **Instruções e arquivos do projeto chegam ao turno** (`server/projectContext.js`, ADR 0013). Até aqui as
-  instruções (até 20.000 caracteres) e os arquivos de um projeto eram guardados, mas nenhum turno os lia.
-  Agora todo turno de uma conversa de projeto, em `/api/chat`, `/continue` e `/regenerate`, leva as instruções
-  por inteiro e os arquivos na ordem de envio, até `PROJECT_CONTEXT_FILES_MAX_TOKENS` tokens (padrão 32.000;
-  `0` desliga os arquivos). O primeiro arquivo que não cabe entra em parte se sobrar ao menos 1.000 tokens; os
-  que não foram lidos são nomeados ao modelo. Entra pelo registro de provedores de contexto (sem tocar em
-  `server/turn.js` nem `server/llm.js`), com a leitura feita como quem pergunta (RLS): membros, direto ou por
-  grupo, recebem o mesmo contexto; quem não é membro e o admin do app não recebem nada. A saída é idêntica
-  byte a byte para um projeto inalterado (cache de prompt) e a leitura tem limite de 1,5 s: lenta ou
-  falhando, o turno segue sem o projeto.
-- **`GET /api/projects`** devolve `{ projects, limits }` com os limites reais (nome, descrição, instruções,
-  tamanho e número de arquivos, caracteres extraídos, orçamento do contexto, extensões aceitas).
-- **`GET /api/projects/:id/files`** informa, por arquivo, `context` (`full` | `partial` | `excluded`),
-  `context_tokens`, `extracted_chars` e `truncated_at_upload`, e os totais em `context`, pela mesma seleção
-  que o turno usa.
-- **Autoria por mensagem** (migração `0009_project_context`, ADR 0014): `chat_messages.sent_by`, carimbado
-  por um trigger a partir da identidade da transação (o cliente não consegue falsificar); as mensagens da
-  API trazem `sent_by` (nulo nas antigas). A coluna `project_files.context_tokens` guarda a contagem feita no
-  envio (arquivos antigos são contados no banco, na leitura, sem trazer o texto para o app e sem gravar nada: `project_files` não tem política de UPDATE de propósito).
-- **Leitura do contexto limitada também no banco**: a transação roda com `SET LOCAL statement_timeout` logo abaixo do limite de 1,5 s do provedor, então o Postgres cancela a consulta lenta e a conexão volta ao pool (antes só se parava de esperar e a conexão ficava ocupada até 60 s). Só o texto dos arquivos que a seleção lê é buscado; com orçamento 0 nenhum texto é transferido.
+- **Project instructions and files reach the turn** (`server/projectContext.js`, ADR 0013). Until now a project's
+  instructions (up to 20,000 characters) and files were stored, but no turn read them. Now every turn of a project
+  conversation, in `/api/chat`, `/continue` and `/regenerate`, carries the instructions in full and the files in upload
+  order, up to `PROJECT_CONTEXT_FILES_MAX_TOKENS` tokens (default 32,000; `0` turns files off). The first file that does
+  not fit is included in part if at least 1,000 tokens remain; the ones that were not read are named to the model. It
+  enters through the context provider registry (without touching `server/turn.js` or `server/llm.js`), with the read done
+  as the asker (RLS): members, directly or through a group, get the same context; non-members and the app admin get
+  nothing. The output is byte-for-byte identical for an unchanged project (prompt cache) and the read has a 1.5 s limit:
+  if slow or failing, the turn proceeds without the project.
+- **`GET /api/projects`** returns `{ projects, limits }` with the real limits (name, description, instructions, size and
+  number of files, extracted characters, context budget, accepted extensions).
+- **`GET /api/projects/:id/files`** reports, per file, `context` (`full` | `partial` | `excluded`), `context_tokens`,
+  `extracted_chars` and `truncated_at_upload`, and the totals in `context`, using the same selection the turn uses.
+- **Per-message authorship** (migration `0009_project_context`, ADR 0014): `chat_messages.sent_by`, stamped by a trigger
+  from the transaction's identity (the client cannot forge it); API messages carry `sent_by` (null on old ones). The
+  `project_files.context_tokens` column stores the count made at upload (old files are counted in the database, on read,
+  without bringing the text to the app and without writing anything: `project_files` has no UPDATE policy on purpose).
+- **Context read also limited in the database**: the transaction runs with `SET LOCAL statement_timeout` just below the
+  provider's 1.5 s limit, so Postgres cancels the slow query and the connection returns to the pool (before, it only
+  stopped waiting and the connection stayed busy for up to 60 s). Only the text of the files that the selection reads is
+  fetched; with budget 0 no text is transferred.

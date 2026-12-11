@@ -1,7 +1,7 @@
 ### Fixed
 
-- **O "Result" expandido do Genie One e dos Genie Agents não mostra mais tags HTML cruas.** Os blocos
-  `<details><summary>` viram seções recolhíveis de verdade (aninhadas, com teclado e leitor de tela nativos),
-  comentários de instrução ao agente somem, e tabelas, listas, código e links continuam pelo renderizador
-  de markdown seguro. O conteúdo é filtrado por lista de permissão: `script`, `style`, `img onerror` e demais
-  tags são removidos, nunca injetados. Vale para qualquer resultado de ferramenta com o mesmo formato.
+- **The expanded "Result" of Genie One and Genie Agents no longer shows raw HTML tags.** The
+  `<details><summary>` blocks become real collapsible sections (nested, with native keyboard and screen reader support),
+  instruction comments to the agent disappear, and tables, lists, code and links still go through the safe markdown
+  renderer. The content is filtered by an allowlist: `script`, `style`, `img onerror` and other
+  tags are removed, never injected. Applies to any tool result with the same format.

@@ -1,27 +1,27 @@
 ### Added
 
-- **O modelo escolhe o gráfico e o servidor o entrega como está (CH3).** O bloco `chart` agora é a especificação v2
-  (`{"type":"chart","v":2,"spec":{type,data,format}}`), validada nos dois modos (referência a um candidato ou dados em
-  linha) e também nos blocos v1, que continuam aceitos. O tipo e o `format` que o modelo escolheu (eixos, rótulos de
-  dados, destaque, anotações, legenda, ordem) chegam ao renderizador sem troca nem reordenação; só o que não pode ser
-  desenhado é removido, e um gráfico que não pode ser desenhado vira uma tabela com o rodapé discreto. Cada gráfico
-  guardado carrega `chartId` (`c:<mensagem>:<n>`), base da edição de formato por tool (CH4).
-- **Guia de gráficos sob demanda.** O núcleo da política de gráficos ficou curto (cerca de 770 tokens) e a referência
-  completa (quando cada tipo serve, todos os controles de formato, o método de storytelling e seis exemplos) só entra
-  em turnos de gráfico ou de dados (`detectCapabilities` ganhou `chart`). `CHART_SPEC=v1` restaura o texto antigo e
-  grava blocos v1.
-- **Observabilidade dos gráficos:** uma linha `chart_spec` por gráfico (tipo, modo, fatal, códigos de problema e
-  recursos de formato usados) e os contadores `chart_duplicate_dropped` e `chart_same_data_forms`, sem nenhum rótulo
-  ou valor.
+- **The model chooses the chart and the server delivers it as is (CH3).** The `chart` block is now the v2 spec
+  (`{"type":"chart","v":2,"spec":{type,data,format}}`), validated in both modes (reference to a candidate or inline
+  data) and also in v1 blocks, which are still accepted. The type and `format` the model chose (axes, data labels,
+  highlight, annotations, legend, order) reach the renderer with no swap or reordering; only what cannot be drawn is
+  removed, and a chart that cannot be drawn becomes a table with a discreet footer. Each stored chart carries
+  `chartId` (`c:<mensagem>:<n>`), the basis for format editing by tool (CH4).
+- **On-demand chart guide.** The core of the chart policy became short (about 770 tokens) and the full reference (when
+  each type fits, every format control, the storytelling method and six examples) only enters chart or data turns
+  (`detectCapabilities` gained `chart`). `CHART_SPEC=v1` restores the old text and writes v1 blocks.
+- **Chart observability:** one `chart_spec` line per chart (type, mode, fatal, issue codes and format features used)
+  and the `chart_duplicate_dropped` and `chart_same_data_forms` counters, with no label or value.
 
 ### Changed
 
-- **Candidatos de gráfico são conjuntos de dados neutros.** Não carregam mais `chartType`: o gêmeo em pizza sumiu e
-  pivot e mapa de calor viraram uma só matriz. Cada candidato traz descritores (forma, linhas, tipo dos rótulos,
-  sinais dos valores) e `describeCandidates` imprime só eles (nenhum rótulo, valor ou nome de grupo; o modelo já tem os dados da tool). Uma referência sem `type` não ganha tipo do servidor: vira tabela e `chart_spec` registra `unknown_type`; o `format` que chega ao renderizador é exatamente o do modelo. Os números não mudaram; o
-  arquivo de referência (`scripts/fixtures/analysis-candidates.golden.json`) foi regenerado (23 → 15 candidatos).
-- **Duplicatas:** o mesmo dado no mesmo tipo é descartado; o mesmo dado em outro tipo é mantido (e contado).
-- **Mapas pelo caminho do servidor:** um candidato com descritor geográfico alimenta `choropleth`/`pointmap` por
-  referência, conferido contra o índice de chaves.
-- **Séries de tempo guardam até 120 pontos** (`line`, `area`, `combo`; os demais tipos de série seguem em 30), de modo
-  que o zoom automático acima de 60 pontos finalmente pode disparar e uma série diária não é cortada após um mês.
+- **Chart candidates are neutral datasets.** They no longer carry `chartType`: the pie twin is gone and pivot and heat
+  map became a single matrix. Each candidate carries descriptors (shape, rows, label type, value signals) and
+  `describeCandidates` prints only those (no label, value or group name; the model already has the tool's data). A
+  reference without `type` does not get a type from the server: it becomes a table and `chart_spec` records
+  `unknown_type`; the `format` that reaches the renderer is exactly the model's. The numbers did not change; the
+  reference file (`scripts/fixtures/analysis-candidates.golden.json`) was regenerated (23 → 15 candidates).
+- **Duplicates:** the same data in the same type is dropped; the same data in another type is kept (and counted).
+- **Maps through the server path:** a candidate with a geographic descriptor feeds `choropleth`/`pointmap` by
+  reference, checked against the key index.
+- **Time series keep up to 120 points** (`line`, `area`, `combo`; the other series types stay at 30), so that automatic
+  zoom above 60 points can finally trigger and a daily series is not cut off after a month.

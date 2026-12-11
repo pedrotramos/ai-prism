@@ -1,22 +1,22 @@
 ### Added
 
-- **Fontes, citações numeradas e valores provisórios no chat (cliente).** A resposta ganha uma faixa de fontes
-  acima do texto (cartões numerados, na ordem em que foram citadas; as consultadas e não citadas ficam atrás de
-  "+N consultadas", e sem nenhuma citação os cartões aparecem sem número). No texto, cada citação vira um chip
-  numérico e cada valor provisório ganha sublinhado pontilhado. Chip, cartão e valor abrem um popover acessível
-  (botão com `aria-expanded`/`aria-controls`; Enter ou Espaço abre, Esc fecha e devolve o foco, Tab entra nos
-  links; o mouse abre depois de ~150 ms e mantém aberto sobre o popover). O bloco `uncertainty` aparece como
-  cartão de confiança com medidor de 3 passos, sem botão de aviso. Durante o streaming, marcadores incompletos
-  ficam ocultos e ids desconhecidos não geram chip; mensagens antigas com `{{cite:n}}` e sem fontes continuam
-  legíveis. Copiar, ouvir e exportar em PDF usam o texto sem marcadores (o valor provisório permanece).
-  Nada faz requisição externa: sem favicons, sem prefetch; o link de uma página web só abre ao clicar, com
-  `rel="noopener noreferrer"` e `referrerpolicy="no-referrer"`. Textos em en, pt-BR e es.
+- **Sources, numbered citations and provisional values in the chat (client).** The response gets a sources strip
+  above the text (numbered cards, in the order they were cited; those consulted but not cited go behind
+  "+N consultadas", and with no citation at all the cards appear unnumbered). In the text, each citation becomes a
+  numeric chip and each provisional value gets a dotted underline. Chip, card and value open an accessible popover
+  (button with `aria-expanded`/`aria-controls`; Enter or Space opens, Esc closes and returns focus, Tab enters the
+  links; the mouse opens after ~150 ms and keeps it open over the popover). The `uncertainty` block appears as a
+  confidence card with a 3-step meter, without a warning button. During streaming, incomplete markers
+  stay hidden and unknown ids produce no chip; old messages with `{{cite:n}}` and no sources remain
+  readable. Copy, listen and PDF export use the text without markers (the provisional value remains).
+  Nothing makes an external request: no favicons, no prefetch; a web page's link only opens on click, with
+  `rel="noopener noreferrer"` and `referrerpolicy="no-referrer"`. Texts in en, pt-BR and es.
 
 ### Fixed
 
-- **Marcadores estruturais dentro de código ficam literais no chat.** `{{block:N}}`, `{{toolcall:ID}}`, `{{cite:n}}`,
-  `{{unc:…}}` e `[[…]]` dentro de um trecho de código ou de um bloco cercado agora aparecem como texto, em vez de
-  renderizar um bloco ou um chip de verdade; a cópia e o "ouvir" seguem a mesma regra.
-- **Marcadores de citação incompletos nunca aparecem durante o streaming, qualquer que seja o tamanho.** A retenção
-  do trecho final deixou de usar um limite fixo e passou a seguir a gramática do marcador (até 24 fontes, valor de
-  até 40 caracteres); texto comum depois de `[[` continua aparecendo na hora.
+- **Structural markers inside code stay literal in the chat.** `{{block:N}}`, `{{toolcall:ID}}`, `{{cite:n}}`,
+  `{{unc:…}}` and `[[…]]` inside a code span or a fenced block now appear as text, instead of
+  rendering an actual block or chip; copy and "ouvir" follow the same rule.
+- **Incomplete citation markers never appear during streaming, whatever their length.** Holding back
+  the trailing fragment no longer uses a fixed limit and follows the marker's grammar (up to 24 sources, value of
+  up to 40 characters); ordinary text after `[[` still appears immediately.

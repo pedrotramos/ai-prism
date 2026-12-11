@@ -1,13 +1,13 @@
 ### Added
 
-- **Compartilhamento de agentes no Studio.** Quem criou o agente o compartilha com pessoas e grupos como editor ou usuário, pede o compartilhamento com todo o workspace ou toda a conta (um administrador aprova ou rejeita com motivo) e pode retirar o pedido ou parar de compartilhar o que já foi aprovado. Um membro usuário lê a versão publicada e a duplica.
-- **Fila de compartilhamentos amplos em Configurações → Admin → Agentes**, com os conectores e a definição somente leitura da versão; aprovar envia o hash da versão revisada. O sino na barra lateral avisa quem criou o agente da decisão, com o motivo e o nome do agente.
-- `PUT /api/studio-agents/:id/members` aponta cada linha recusada (`errors: [{ index, kind, principal, code }]`), e o diálogo marca a linha; o que a pessoa altera enquanto o salvamento está em andamento não é mais sobrescrito pela resposta.
+- **Agent sharing in the Studio.** The agent's creator shares it with people and groups as editor or user, requests sharing with the whole workspace or the whole account (an administrator approves or rejects with a reason) and can withdraw the request or stop sharing what was already approved. A user member reads the published version and duplicates it.
+- **Queue of broad shares in Settings → Admin → Agents**, with the connectors and the read-only definition of the version; approving sends the hash of the reviewed version. The bell in the sidebar notifies the agent's creator of the decision, with the reason and the agent's name.
+- `PUT /api/studio-agents/:id/members` points out each refused row (`errors: [{ index, kind, principal, code }]`), and the dialog marks the row; what the person changes while the save is in progress is no longer overwritten by the response.
 
 ### Changed
 
-- A aba Agentes de Configurações agora aparece sempre para administradores (é onde fica a fila); o painel de agentes agendados dentro dela continua só com o recurso ligado.
+- The Agents tab in Settings now always appears for administrators (it is where the queue lives); the scheduled agents panel inside it still shows only with the feature on.
 
 ### Deploy notes
 
-- Migração `0051_agent_share_notification_name`: recria `aip_admin_decide_agent_share` para gravar `agentName` na notificação da decisão (idempotente, com `.down`). Notificações antigas continuam sem nome e o sino mostra o id.
+- Migration `0051_agent_share_notification_name`: recreates `aip_admin_decide_agent_share` to write `agentName` into the decision notification (idempotent, with `.down`). Old notifications remain without a name and the bell shows the id.

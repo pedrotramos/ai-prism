@@ -1,20 +1,20 @@
 ### Added
 
-- **Geometria dos mapas, offline e no próprio app.** Países (Natural Earth 1:110m, domínio público), os 27 estados e os
-  5.570 municípios (IBGE, CC BY 4.0) são simplificados e projetados na hora de gerar (`node scripts/geo/build-geo.mjs`) e
-  ficam versionados em `shared/geo/data` (arquivos com hash no nome, `manifest.json` e `NOTICE` com licença e atribuição
-  «Fonte: IBGE»). O mundo usa Equal Earth e o Brasil usa uma cônica de áreas iguais, então a área colorida de um mapa
-  coroplético continua honesta. Reexecutar o script com as mesmas fontes gera os mesmos bytes.
-- **`GET /api/geo/:file`** serve esses arquivos no mesmo domínio (sem tiles nem CDN): só nomes listados no manifesto
-  respondem, tudo o mais é 404; os arquivos com hash saem com `Cache-Control: public, immutable`.
+- **Map geometry, offline and inside the app itself.** Countries (Natural Earth 1:110m, public domain), the 27 states and the
+  5,570 municipalities (IBGE, CC BY 4.0) are simplified and projected at generation time (`node scripts/geo/build-geo.mjs`) and
+  are versioned in `shared/geo/data` (files with a hash in the name, `manifest.json` and `NOTICE` with license and attribution
+  «Fonte: IBGE»). The world uses Equal Earth and Brazil uses an equal-area conic, so the colored area of a
+  choropleth map stays honest. Rerunning the script with the same sources produces the same bytes.
+- **`GET /api/geo/:file`** serves those files on the same domain (no tiles or CDN): only names listed in the manifest
+  respond, everything else is 404; hashed files go out with `Cache-Control: public, immutable`.
 
 ### Deploy notes
 
-- Sem migração. `d3-geo` (ISC) entra como dependência de execução e `mapshaper` como devDependency (só a geração). O
-  `package-lock.json` foi reescrito para apontar para `registry.npmjs.org` (os hashes `integrity` não mudaram).
+- No migration. `d3-geo` (ISC) enters as a runtime dependency and `mapshaper` as a devDependency (generation only). The
+  `package-lock.json` was rewritten to point to `registry.npmjs.org` (the `integrity` hashes did not change).
 
 ### Security
 
-- **`GET /api/geo/:file` não segue links simbólicos nem sai da pasta de dados.** Um nome listado no manifesto que seja um
-  link simbólico, que resolva para fora de `shared/geo/data` ou que não seja um arquivo comum responde 404, e o tamanho é
-  conferido antes de ler qualquer byte (teto de 2 MiB por arquivo; no máximo 8 MiB em memória, descartando o menos usado).
+- **`GET /api/geo/:file` does not follow symbolic links or leave the data folder.** A name listed in the manifest that is a
+  symbolic link, that resolves outside `shared/geo/data` or that is not a regular file answers 404, and the size is
+  checked before reading any byte (2 MiB cap per file; at most 8 MiB in memory, evicting the least recently used).

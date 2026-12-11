@@ -1,26 +1,26 @@
 ### Changed
 
-- **A nova interface funciona como um app só, em 1440 e em 390 px.** A tela inicial passa a mostrar o seletor de
-  projeto, o campo de mensagem centralizado e as conversas recentes; a barra do topo mostra o projeto como
-  caminho, o botão do painel de artefatos e "Compartilhar". Compartilhar (no deck e na barra do topo) coloca a
-  conversa em um projeto e abre os membros; uma conversa que já está num projeto vai direto aos membros. Cada
-  projeto tem uma só cor, derivada do id, na tela inicial, na barra lateral e nas telas de projetos. Em larguras
-  de 768 a 1100 px o painel do deck ganha um fundo escurecido que fecha ao clique e com Esc, devolvendo o foco.
-  Em Configurações > Preferências aparecem o modelo e as ferramentas com que uma nova conversa começa e a
-  velocidade da leitura em voz alta. Toda tela tem um único título de página (`h1`), e o teste de acessibilidade
-  cobre também projetos, agentes e custos.
+- **The new interface works as a single app, at 1440 and at 390 px.** The home screen now shows the project
+  picker, the centered message field and recent conversations; the top bar shows the project as a
+  path, the artifact panel button and "Compartilhar". Sharing (in the deck and in the top bar) puts the
+  conversation in a project and opens the members; a conversation that is already in a project goes straight to the members. Each
+  project has a single color, derived from the id, on the home screen, in the sidebar and on the projects screens. At widths
+  of 768 to 1100 px the deck panel gets a dimmed backdrop that closes on click and with Esc, returning focus.
+  In Settings > Preferences the model and tools a new conversation starts with and the
+  read-aloud speed appear. Every screen has a single page title (`h1`), and the accessibility test
+  also covers projects, agents and costs.
 
 ### Fixed
 
-- **O estilo de resposta confirmado não volta para "Padrão" ao reabrir a conversa.** Depois de sair de uma
-  conversa e voltar, o app lia o estilo de uma lista carregada no início; agora o estilo que o servidor aceitou
-  é gravado nessa lista (um salvamento que falha não a altera).
-- **Alvos de toque pequenos:** o nome do projeto na barra lateral tem no mínimo 24 px de altura, e o botão de
-  anexar imagem do painel de IA tem 44 px no celular.
+- **The confirmed response style does not go back to "Padrão" when reopening the conversation.** After leaving a
+  conversation and coming back, the app read the style from a list loaded at startup; now the style the server
+  accepted is written to that list (a failed save does not change it).
+- **Small touch targets:** the project name in the sidebar is at least 24 px tall, and the
+  attach image button of the AI panel is 44 px on mobile.
 
 ### Changed
 
-- **"Compartilhar" também nos estúdios de documento e de planilha.** O botão já aparecia no deck; agora faz a
-  mesma coisa nos três: uma conversa pessoal abre a escolha de projeto e depois os membros, e uma conversa que já
-  está num projeto vai direto aos membros. Se a lista de projetos ainda está carregando, o clique espera por ela
-  em vez de levar à tela de Projetos; se ela falha, aparece um aviso e você continua na conversa.
+- **"Compartilhar" also in the document and spreadsheet studios.** The button already appeared in the deck; now it does the
+  same thing in all three: a personal conversation opens the project choice and then the members, and a conversation that is
+  already in a project goes straight to the members. If the project list is still loading, the click waits for it
+  instead of leading to the Projects screen; if it fails, a notice appears and you stay in the conversation.

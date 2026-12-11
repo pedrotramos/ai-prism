@@ -1,12 +1,12 @@
 ### Added
 
-- **Rotas do Agent Studio, fila de aprovação de compartilhamentos amplos e sino de notificações (agentes, T4).** Novas rotas
-  `/api/studio-agents/*` (criar, editar, versões, publicar, duplicar, membros, pedidos de compartilhamento com o workspace ou a
-  conta), `/api/studio-agent-runs/*` e a execução em SSE (`run.start`, `step.start`, `step.end`, `token`, `awaiting_approval`,
-  `run.end`), com aprovação e cancelamento só pelo próprio executor. A fila de aprovação fica em
-  `/api/admin/agent-share-requests/*` (aprovar com o hash revisado, rejeitar e revogar com motivo, auditado; o dono não aprova o
-  próprio pedido) e as notificações em `/api/notifications`. Quem não tem acesso a um agente recebe o mesmo 404 de um id que não
-  existe. Cada execução usa a identidade e o token de quem executa, relógio monotônico e o teto de tempo das configurações; os
-  gastos entram no taxímetro como `studio_agent`. Os avisos de fim de execução (`approval_timeout`, `approval_cap`,
-  `run_deadline`, entre outros) saem em português, inglês e espanhol. Os interruptores `agent_studio_enabled` e
-  `agent_broad_share_enabled` desligam as rotas (404 `agents_disabled`).
+- **Agent Studio routes, approval queue for broad shares and notification bell (agents, T4).** New routes
+  `/api/studio-agents/*` (create, edit, versions, publish, duplicate, members, share requests with the workspace or the
+  account), `/api/studio-agent-runs/*` and SSE execution (`run.start`, `step.start`, `step.end`, `token`, `awaiting_approval`,
+  `run.end`), with approval and cancellation only by the executor themself. The approval queue lives at
+  `/api/admin/agent-share-requests/*` (approve with the reviewed hash, reject and revoke with a reason, audited; the owner does not approve their
+  own request) and notifications at `/api/notifications`. Anyone without access to an agent gets the same 404 as for an id that does not
+  exist. Each run uses the identity and token of whoever runs it, a monotonic clock and the time ceiling from the settings; the
+  spend enters the meter as `studio_agent`. The end-of-run notices (`approval_timeout`, `approval_cap`,
+  `run_deadline`, among others) are emitted in Portuguese, English and Spanish. The `agent_studio_enabled` and
+  `agent_broad_share_enabled` switches turn the routes off (404 `agents_disabled`).

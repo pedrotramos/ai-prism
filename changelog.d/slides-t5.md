@@ -1,35 +1,35 @@
 ### Changed
 
-- **Cada slide vê o exemplo do design system do seu tipo.** Um slide de capa recebe a capa do design system, um de
-  encerramento o encerramento, e assim por diante (no máximo 3 exemplos por slide, até 12 mil caracteres cada). O tipo
-  vem do título do cartão, em português, inglês ou espanhol, ou de um rótulo gravado na importação: um design system
-  cujos cartões não têm tipo ganha os tipos numa única chamada barata ao importar. O primeiro slide de conteúdo é
-  gerado antes (é a âncora de estilo dos outros), e a capa vem logo depois.
-- **Um modelo que só varia a superfície mantém a sua.** Quando a capa de um design system é um `body` escuro e os demais
-  slides são claros, o slide gerado a partir dessa capa leva o fundo, a cor e o espaçamento do próprio exemplo.
+- **Each slide sees the design system example of its own type.** A cover slide gets the design system's cover, a closing
+  slide gets its closing, and so on (at most 3 examples per slide, up to 12 thousand characters each). The type comes
+  from the card title, in Portuguese, English or Spanish, or from a label recorded at import: a design system whose
+  cards have no type gets the types in a single cheap call at import. The first content slide is generated first (it is
+  the style anchor for the others), and the cover comes right after.
+- **A template that only varies the surface keeps its own.** When a design system's cover is a dark `body` and the other
+  slides are light, the slide generated from that cover carries the example's own background, color and spacing.
 
 ### Added
 
-- **Prompts da revisão visual.** O pedido de correção (achados do verificador mais o HTML do slide, citados como
-  dados) e o pedido de visão (inclui o logo claro sobre fundo claro) ficam prontos para o laço de revisão.
+- **Visual review prompts.** The fix request (verifier findings plus the slide HTML, quoted as data) and the vision
+  request (including the light logo on a light background) are ready for the review loop.
 
 ### Security
 
-- **O CSS de um modelo de slide não faz o navegador buscar URLs externas.** A superfície que um exemplo do design system
-  passa ao slide só aceita valores simples, funções conhecidas (`var`, `calc`, cores, gradientes) e URLs `data:`; `url()`
-  escrito com escapes CSS (`u\72l(`), `image-set()`, `src()`, `expression()` e afins são descartados.
-- **Um slide não consegue pedir uma imagem externa por uma variável CSS.** A superfície copiada de um exemplo só pode
-  usar `var()` com os nomes que o próprio design system define; uma propriedade personalizada (`--x`) cujo valor busca uma
-  URL que não é `data:` é removida do slide, do CSS do design system e dos atributos `style`, em qualquer forma HTML (com aspas, sem aspas, em qualquer caixa; nomes e valores lidos com os
-  escapes CSS decodificados); e os documentos de slide da versão 2 (visualização, edição e construção ao vivo) só aceitam imagens,
-  fontes e mídia `data:`, sem conexões.
-- **Referências de caractere HTML não escondem uma URL externa.** Os atributos `style` são decodificados com a tabela
-  completa do HTML5 (nomes como `&lpar;` e `&colon;`, as formas antigas sem ponto e vírgula e as numéricas), e uma
-  propriedade personalizada que ainda guarda uma referência não decodificada é removida.
-- **Caracteres de controle e referências que não decodificam derrubam o atributo `style` inteiro.** Nada é trocado e
-  restaurado depois: um atributo `style` com caractere de controle C0 (cru, como `&#1;` ou como escape CSS `\1`) ou com
-  uma referência de caractere que não decodifica é removido por completo, e um bloco `<style>` com caractere de controle
-  perde todo o seu CSS. Estilos normais (tabulação, quebras de linha, `&quot;`, `&amp;`) ficam idênticos.
-- **Escapes CSS seguem o limite da especificação.** Um escape tem no máximo 6 dígitos hexadecimais; `\000000a` é o
-  caractere nulo seguido de um `a` literal e também derruba o atributo `style` ou esvazia o bloco `<style>`. O CSS
-  gerado dos tokens do design system (inclusive o `@font-face`) passa pela mesma proteção por inteiro.
+- **A slide template's CSS does not make the browser fetch external URLs.** The surface that a design system example
+  passes to the slide only accepts plain values, known functions (`var`, `calc`, colors, gradients) and `data:` URLs;
+  `url()` written with CSS escapes (`u\72l(`), `image-set()`, `src()`, `expression()` and the like are discarded.
+- **A slide cannot request an external image through a CSS variable.** The surface copied from an example can only use
+  `var()` with names that the design system itself defines; a custom property (`--x`) whose value fetches a URL that is
+  not `data:` is removed from the slide, from the design system CSS and from `style` attributes, in any HTML form (quoted,
+  unquoted, in any case; names and values read with CSS escapes decoded); and version 2 slide documents (preview, editing
+  and live build) only accept `data:` images, fonts and media, with no connections.
+- **HTML character references do not hide an external URL.** `style` attributes are decoded with the full HTML5 table
+  (names such as `&lpar;` and `&colon;`, the legacy forms without a semicolon, and numeric ones), and a custom property
+  that still holds an undecoded reference is removed.
+- **Control characters and references that do not decode drop the whole `style` attribute.** Nothing is swapped and
+  restored later: a `style` attribute with a C0 control character (raw, as `&#1;` or as the CSS escape `\1`) or with a
+  character reference that does not decode is removed entirely, and a `<style>` block with a control character loses all
+  of its CSS. Normal styles (tab, line breaks, `&quot;`, `&amp;`) stay identical.
+- **CSS escapes follow the specification limit.** An escape has at most 6 hexadecimal digits; `\000000a` is the null
+  character followed by a literal `a` and also drops the `style` attribute or empties the `<style>` block. The CSS
+  generated from the design system tokens (including the `@font-face`) goes through the same protection in full.

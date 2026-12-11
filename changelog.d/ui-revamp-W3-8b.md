@@ -1,5 +1,4 @@
 ### Fixed
 
-- **Testes e2e estáveis em máquinas lentas (CI), segunda rodada.** O teste do painel de slides ancorado (1440 px) espera a
-  barra lateral recolher antes de clicar ao lado do painel (antes o clique caía numa conversa da barra e navegava), e todas
-  as leituras do slide no editor de design passam por um leitor que tolera a troca do iframe. Nenhum código do produto muda.
+- **Stable e2e tests on slow machines (CI), second round.** The docked slide panel test (1440 px) waits for the sidebar to collapse before clicking beside the panel (before, the click landed on a sidebar conversation and navigated), and all
+  slide reads in the design editor go through a reader that tolerates the iframe being swapped. No product code changes.

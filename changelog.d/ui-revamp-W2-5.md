@@ -1,6 +1,5 @@
 ### Fixed
 
-- **Testes e2e mais estáveis para a versão 2.0.0.** Os testes que falhavam de forma intermitente em execuções
-  completas passam a esperar por condições (o envio do composer, a abertura de cada View, o fim do carregamento
-  de projetos) em vez de tempos fixos, e um teste que dependia do registro de chamadas do servidor de fixtures
-  deixa de falhar ao ser repetido. Nenhum código do produto mudou.
+- **More stable e2e tests for version 2.0.0.** Tests that failed intermittently in full runs now wait for conditions (the
+  composer send, the opening of each View, the end of project loading) instead of fixed times, and a test that depended on
+  the fixture server's call log stops failing when repeated. No product code changed.

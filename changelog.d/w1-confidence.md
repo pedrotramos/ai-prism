@@ -1,15 +1,15 @@
 ### Added
 
-- **Preferência "Mostrar nível de confiança".** Em Configurações → Preferências, cada pessoa decide se o chat destaca os
-  valores provisórios (sublinhado pontilhado) e mostra o bloco de confiança que os explica. Vem ligada por padrão, é salva
-  na conta (tabela `user_preferences`, migração 0033, `GET`/`PUT /api/preferences`) e vale na hora, sem recarregar. O modelo
-  continua gerando os dados; só a exibição é controlada, inclusive em conversas compartilhadas, que seguem a preferência de
-  quem está vendo.
+- **"Mostrar nível de confiança" preference.** In Settings → Preferences, each person decides whether the chat highlights
+  provisional values (dotted underline) and shows the confidence block that explains them. It is on by default, saved
+  to the account (table `user_preferences`, migration 0033, `GET`/`PUT /api/preferences`) and takes effect immediately, with no reload. The model
+  still generates the data; only the display is controlled, including in shared conversations, which follow the preference of
+  whoever is viewing.
 
 ### Fixed
 
-- **Caixa de confiança alinhada.** Ícone, título e barrinhas ficam na mesma linha e no mesmo eixo vertical, também com
-  título longo que quebra em duas linhas (as regras de `.prose-chat h4` e `p` sobrescreviam as do cartão).
-- **Título da caixa de confiança com dois pontos em todos os idiomas.** Em português e espanhol o título saía sem o
-  "Confiança {nível}." com dois pontos que o inglês já tinha; agora é "Confiança: baixa." / "Confianza: baja." / "Confidence: low.",
-  sempre no idioma da interface (como o popover).
+- **Confidence box aligned.** Icon, title and little bars sit on the same line and the same vertical axis, also with a
+  long title that wraps onto two lines (the `.prose-chat h4` and `p` rules were overriding the card's).
+- **Confidence box title with a colon in every language.** In Portuguese and Spanish the title came out without the
+  "Confiança {nível}." colon that English already had; it is now "Confiança: baixa." / "Confianza: baja." / "Confidence: low.",
+  always in the interface language (like the popover).

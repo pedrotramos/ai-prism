@@ -1,9 +1,9 @@
 ### Fixed
 
-- **O `databricks bundle deploy` de uma instalação nova não falha mais nos alertas de telemetria.** As descrições dos
-  alertas A2 e A7 usavam `${resources.dashboards.ai_prism_telemetry.url}`, que a CLI v1.19.0 não resolve (motor
-  direto: `cannot resolve`; Terraform: `Unsupported attribute "url"`) e que o `bundle validate` não detecta. Agora
-  o link é montado com `${workspace.host}/sql/dashboardsv3/<id>` (rota do rascunho). Um teste estático passa a recusar referências
-  `${resources.*}` fora de uma lista de campos comprovados, e o CI (CLI fixada em 1.28.0) roda `bundle plan` com o
-  motor direct quando há credenciais. A documentação de implantação (en, pt-BR, es) informa a faixa de CLI
-  suportada (Terraform só até a 1.19), `DATABRICKS_BUNDLE_ENGINE` e a solução para a colisão do nome do warehouse numa reinstalação.
+- **`databricks bundle deploy` on a fresh install no longer fails on the telemetry alerts.** The descriptions of
+  alerts A2 and A7 used `${resources.dashboards.ai_prism_telemetry.url}`, which CLI v1.19.0 does not resolve (direct
+  engine: `cannot resolve`; Terraform: `Unsupported attribute "url"`) and which `bundle validate` does not detect. Now
+  the link is built with `${workspace.host}/sql/dashboardsv3/<id>` (draft route). A static test now rejects
+  `${resources.*}` references outside a list of proven fields, and CI (CLI pinned to 1.28.0) runs `bundle plan` with the
+  direct engine when credentials are available. The deployment documentation (en, pt-BR, es) states the supported CLI
+  range (Terraform only up to 1.19), `DATABRICKS_BUNDLE_ENGINE` and the workaround for the warehouse name collision on a reinstall.

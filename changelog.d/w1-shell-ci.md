@@ -1,8 +1,8 @@
 ### Fixed
 
-- **O menu da conta recebe o foco ao abrir pelo avatar da barra lateral recolhida.** Aberto pelo teclado a partir do
-  avatar da barra recolhida, o menu fica dentro da gaveta de pré-visualização, que ainda está oculta no primeiro
-  quadro da animação; a chamada única de `focus()` caía num elemento oculto e o foco ficava fora do menu.
-  Agora o foco é tentado por alguns quadros até entrar no menu. Também estabilizamos o teste e2e do avatar
-  recolhido: com o ponteiro sobre a barra, a gaveta cobre o avatar e `click()` esperava para sempre (falhou na CI da
-  base); o teste agora cobre o caminho do ponteiro (clique onde a gaveta mostra a linha da conta) e o do teclado.
+- **The account menu receives focus when opened from the collapsed sidebar's avatar.** Opened by keyboard from the
+  collapsed rail's avatar, the menu sits inside the preview drawer, which is still hidden on the first
+  frame of the animation; the single `focus()` call landed on a hidden element and focus stayed outside the menu.
+  Now focus is attempted for a few frames until it enters the menu. We also stabilized the e2e test for the collapsed
+  avatar: with the pointer over the bar, the drawer covers the avatar and `click()` waited forever (it failed on the base's
+  CI); the test now covers the pointer path (clicking where the drawer shows the account row) and the keyboard one.
