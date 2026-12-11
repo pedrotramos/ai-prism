@@ -1,0 +1,831 @@
+// The visual review of a generated deck (design-slides §4.4, T7). Each slide is rendered by the render host (server/slideRender, offline headless Chromium), checked
+// by the generic checker (shared/slideLint), fixed by the deck's own model when the checker finds something, and looked at once by a vision model (mode `full`).
+//
+// Three rules keep it safe:
+//   MONOTONIC   a lint-driven candidate replaces the slide only if its score is strictly lower and it brings no error rule the slide did not have; a
+//               vision-driven one if it is not worse (score lower or equal, no new error rule: the lint cannot measure what the vision saw). The loop can
+//               never make a slide worse (the original is the floor).
+//   CONTENT     a candidate that drops or invents a number, drifts in text (token Jaccard < 0.85), brings a remote image or touches a DS image (id, srcset, the
+//               <source> of its <picture>) is refused before it is even rendered: a fix changes layout, never what the slide says.
+//   BOUNDED     per slide (2 lint fixes + 1 vision fix), per deck (fix calls, tokens), and a wall-clock tail after the last slide is generated. The bounds are HARD:
+//               a model call reserves its tokens (input estimate + a capped output) in ONE synchronous step before it starts, so concurrent slides can never
+//               over-admit, the gateway request carries the capped max_tokens, and the tail deadline aborts what is in flight. Every bound has an env knob
+//               with a safe default and a ceiling; a spent budget leaves the slide as it is and says so (`issues`, reason budget). The review never blocks
+//               a delivery: any failure is a `skipped` slide.
+//   PROVENANCE  the model never supplies a review: the summary lives in the turn's in-memory ledger, bound to a digest of the exact slides it reviewed, and the
+//               server attaches it to a deck block at commit time only when the block's slides match (attachReviews). No key, nothing to forge or replay.
+// Everything model-facing goes through the AI Gateway with the caller's token, ledgered as kind `deck_review`. Telemetry carries counts only, never slide text.
+import { createHash } from 'node:crypto'
+import { Parser } from 'htmlparser2'
+import { completeWithUsage, modelById, AUX_FAST_MODEL } from './llm.ts'
+import { buildDsStyleContract, buildFixMessages, buildVisionMessages, VISION_RULES } from './deckHtmlPolicy.ts'
+import type { DsTemplate, SlideBrief, VisionFinding } from './deckHtmlPolicy.ts'
+import { getSlideRenderHost, isUnavailable, RenderError, visualReviewMode } from './slideRender/host.ts'
+import type { SlideRenderHost } from './slideRender/host.ts'
+import { startSpan, finishSpan } from './telemetry.ts'
+import { logger } from './log.ts'
+import { score } from '../shared/slideLint/types.ts'
+import type { LintFinding, LintReport, LintRule } from '../shared/slideLint/types.ts'
+import type { SlideDocTemplate, SlideDocVersion } from '../shared/slideDocument.ts'
+import { sanitizeHtmlDeck } from './blocks.ts'
+
+export type ReviewMode = 'off' | 'lint' | 'full'
+/** What a review leaves behind: counts only, never slide text. */
+export interface DeckReviewSummary {
+  checked: number
+  fixed: number
+  issues: number
+  skipped: number
+  remaining: Record<string, number>
+  mode: ReviewMode
+}
+
+type Usage = Record<string, number>
+export type VisionRule = (typeof VISION_RULES)[number]
+export type SlideReviewState = 'checking' | 'fixing' | 'passed' | 'fixed' | 'issues' | 'skipped'
+export type SkipReason = 'renderer_unavailable' | 'render_failed' | 'budget' | 'cancelled' | 'mode_off'
+export interface SlideReview {
+  index: number
+  outcome: 'passed' | 'fixed' | 'issues' | 'skipped'
+  before: Partial<Record<LintRule, number>>
+  after: Partial<Record<LintRule, number>>
+  vision: 'ok' | 'issues' | 'skipped'
+  fixCalls: number
+  renderMs: number
+  reason?: SkipReason
+  /** vision rules a `high` issue of which is still open (counts only) */
+  visionRules?: string[]
+}
+
+// ---------------------------------------------------------------- budget
+
+export interface ReviewLimits {
+  /** lint-driven fix calls per slide */
+  maxLintFixes: number
+  /** vision-driven fix calls per slide */
+  maxVisionFixes: number
+  /** fix calls (lint and vision) per deck */
+  deckFixCalls: number
+  /** wall time the review may run past the last generated slide */
+  tailMs: number
+  /** prompt + completion tokens the review's model calls may spend per deck */
+  deckTokens: number
+}
+export const DEFAULT_LIMITS: ReviewLimits = { maxLintFixes: 2, maxVisionFixes: 1, deckFixCalls: 24, tailMs: 90_000, deckTokens: 400_000 }
+// the ceilings: an env typo cannot lift a bound without limit
+const CEILINGS: ReviewLimits = { maxLintFixes: 4, maxVisionFixes: 2, deckFixCalls: 100, tailMs: 600_000, deckTokens: 5_000_000 }
+const ENV_KEYS: Record<keyof ReviewLimits, string> = {
+  maxLintFixes: 'DECK_REVIEW_LINT_FIXES',
+  maxVisionFixes: 'DECK_REVIEW_VISION_FIXES',
+  deckFixCalls: 'DECK_REVIEW_FIX_CALLS',
+  tailMs: 'DECK_REVIEW_TAIL_MS',
+  deckTokens: 'DECK_REVIEW_MAX_TOKENS',
+}
+
+/** The limits of this process: the defaults, overridden by DECK_REVIEW_* (positive integers only, clamped to a ceiling). */
+export function budgetFromEnv(env: Record<string, string | undefined> = process.env): ReviewLimits {
+  const out = { ...DEFAULT_LIMITS }
+  for (const k of Object.keys(ENV_KEYS) as Array<keyof ReviewLimits>) {
+    const raw = env[ENV_KEYS[k]]
+    if (raw == null || !/^\d+$/.test(raw.trim())) continue
+    const n = Number(raw.trim())
+    if (n > 0) out[k] = Math.min(n, CEILINGS[k])
+  }
+  return out
+}
+
+/** What a model call asks the budget for: the input it will send (estimated) and the output it would like, with the least output that is still useful. */
+export interface ReserveRequest {
+  kind: 'fix' | 'vision'
+  inputTokens: number
+  minOutput: number
+  maxOutput: number
+}
+/** A granted reservation: `maxTokens` is the output cap the gateway request must carry. */
+export interface Reservation {
+  kind: 'fix' | 'vision'
+  /** the output cap granted: the request's max_tokens */
+  maxTokens: number
+  /** input estimate + the output cap: what is held until the call settles */
+  reserved: number
+}
+
+export interface BudgetTimers {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+// THE TOKEN CEILING, AND WHAT IT CAN AND CANNOT PROMISE (decision D131). The provider counts the input, so no client can make a total absolute. The contract:
+//   - the real usage is ALWAYS recorded when it is present (settle never clamps it to the reservation or the cap: the budget and the ledger never under-report);
+//   - usage that is missing or partial (either side absent) charges the WHOLE reservation (fail closed);
+//   - a call is admitted only while spent + reserved is under the cap, and only if its estimated input + the least useful output still fit in what is left, so once the
+//     cap is reached nothing more is admitted;
+//   - the output is bounded exactly (the request carries max_tokens = the granted cap), the input by a conservative estimate (chars / 3, +25%: INPUT_ESTIMATE_MARGIN).
+// So the only way past the cap is an input estimate that was too low: the overshoot is that call's own estimate error (actual input - estimated input), per call in
+// flight at that moment, and after it no further call is admitted.
+export interface BudgetState {
+  limits: ReviewLimits
+  /** fix calls admitted so far, deck-wide */
+  fixCalls: number
+  /** tokens charged so far (settled calls), deck-wide */
+  tokens: number
+  /** tokens held by calls in flight */
+  reserved: number
+  /** aborts when the tail deadline passes: every call in flight is given this signal */
+  signal: AbortSignal
+  startTail(): void
+  tailExpired(): boolean
+  /** a model call may still be admitted at all */
+  canCall(): boolean
+  /** a fix call may still be admitted */
+  canFix(): boolean
+  /**
+   * Admits a model call or refuses it, in ONE synchronous step (no await between the check and the hold), so concurrent slides can never over-admit: the
+   * input estimate and an output cap are held against the deck's token cap, and a fix call counts against the deck's fix-call cap. null = refused.
+   */
+  reserve(req: ReserveRequest): Reservation | null
+  /** Ends a reservation: charges the call's real usage, or the WHOLE reservation when no usable usage came back (fail closed). */
+  settle(r: Reservation, usage: Usage | null | undefined): void
+  /** Charges usage directly. Usage that cannot be read closes the budget (an unmetered call must not authorize more). */
+  spend(usage: Usage | null | undefined): void
+}
+
+// Whole usage only: BOTH sides (prompt and completion, in either naming) must be present as numbers. A reply with one side, none, or garbage is partial, and a partial
+// reading is never trusted to be smaller than what was reserved: settle() then charges the whole reservation (fail closed).
+const usageTotal = (u: Usage | null | undefined): number | null => {
+  if (!u) return null
+  const p = u.prompt_tokens ?? u.input_tokens
+  const c = u.completion_tokens ?? u.output_tokens
+  if (typeof p !== 'number' || typeof c !== 'number' || !Number.isFinite(p) || !Number.isFinite(c) || p < 0 || c < 0) return null
+  return p + c
+}
+
+const realTimers: BudgetTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }
+
+export function createBudget(limits: ReviewLimits = DEFAULT_LIMITS, now: () => number = Date.now, timers: BudgetTimers = realTimers): BudgetState {
+  let tailAt: number | null = null
+  let expired = false
+  let closed = false
+  const stop = new AbortController()
+  const expire = () => {
+    expired = true
+    stop.abort()
+  }
+  const s: BudgetState = {
+    limits,
+    fixCalls: 0,
+    tokens: 0,
+    reserved: 0,
+    signal: stop.signal,
+    startTail() {
+      if (tailAt != null) return
+      tailAt = now()
+      const handle = timers.setTimeout(expire, limits.tailMs)
+      ;(handle as { unref?: () => void } | null)?.unref?.() // a pending review must never keep the process alive
+    },
+    tailExpired: () => expired || (tailAt != null && now() - tailAt > limits.tailMs),
+    canCall: () => !closed && !s.tailExpired() && s.tokens + s.reserved < limits.deckTokens,
+    canFix: () => s.canCall() && s.fixCalls < limits.deckFixCalls,
+    reserve(req) {
+      if (!s.canCall()) return null
+      if (req.kind === 'fix' && s.fixCalls >= limits.deckFixCalls) return null
+      const available = limits.deckTokens - s.tokens - s.reserved
+      if (req.inputTokens + req.minOutput > available) return null
+      const maxTokens = Math.max(1, Math.min(req.maxOutput, available - req.inputTokens))
+      if (req.kind === 'fix') s.fixCalls++
+      const reserved = req.inputTokens + maxTokens
+      s.reserved += reserved
+      return { kind: req.kind, maxTokens, reserved }
+    },
+    settle(r, usage) {
+      s.reserved = Math.max(0, s.reserved - r.reserved)
+      s.tokens += usageTotal(usage) ?? r.reserved
+    },
+    spend(usage) {
+      const n = usageTotal(usage)
+      if (n == null) closed = true
+      else s.tokens += n
+    },
+  }
+  return s
+}
+
+// ---------------------------------------------------------------- acceptance and guards
+
+const errorRules = (r: Pick<LintReport, 'findings'>): Set<string> => new Set(r.findings.filter((f) => f.severity === 'error').map((f) => f.rule))
+
+/** Monotonic acceptance: strictly lower score AND no error rule the current report did not already have. */
+export function acceptCandidate(current: Pick<LintReport, 'findings'>, candidate: Pick<LintReport, 'findings'>): boolean {
+  if (!(score(candidate) < score(current))) return false
+  const had = errorRules(current)
+  for (const r of errorRules(candidate)) if (!had.has(r)) return false
+  return true
+}
+
+/**
+ * Acceptance of a candidate that came from a VISION fix (design-slides §4.4: the post-vision render is kept when it is "not worse"). The lint cannot measure what
+ * the vision saw (a light logo on a light background scores the same before and after), so an equal lint score is kept, as long as it is not worse: a lower or equal
+ * score and no error rule the current slide did not have. The content guards ran before the candidate was rendered. Lint rounds keep the strict rule (acceptCandidate).
+ */
+export function acceptVisionCandidate(current: Pick<LintReport, 'findings'>, candidate: Pick<LintReport, 'findings'>): boolean {
+  if (score(candidate) > score(current)) return false
+  const had = errorRules(current)
+  for (const r of errorRules(candidate)) if (!had.has(r)) return false
+  return true
+}
+
+interface Facts {
+  hasSection: boolean
+  text: string
+  /** the DS images, as identities: id, src, srcset, and the <source>s of the <picture> around them */
+  assets: Set<string>
+  /** every non-data URL the slide would fetch (src, srcset, poster, CSS url()), by value */
+  remote: Set<string>
+  /** every script, handler and javascript: URL, by value */
+  unsafe: Set<string>
+}
+const SRC_DESCRIPTOR = /^\d+(?:\.\d+)?[wx]$/i
+const isData = (u: string): boolean => /^data:/i.test(u.trim())
+const UNSAFE_TAGS = new Set(['script', 'iframe', 'frame', 'object', 'embed', 'base'])
+const FETCH_ATTRS = new Set(['src', 'poster', 'data', 'srcset', 'imagesrcset'])
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'data'])
+
+/** The URLs of a srcset value (descriptors dropped). */
+const srcsetUrls = (v: string): string[] =>
+  v
+    .split(/,(?=\s)|,$/)
+    .flatMap((part) => part.trim().split(/\s+/).filter((t) => t && !SRC_DESCRIPTOR.test(t)))
+    .filter(Boolean)
+/** The non-data URLs a piece of CSS fetches (url(), @import). */
+function cssUrls(css: string): string[] {
+  const out: string[] = []
+  for (const m of css.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gis)) out.push(m[2]!.trim())
+  for (const m of css.matchAll(/@import\s+(?:url\(\s*)?(['"])(.*?)\1/gis)) out.push(m[2]!.trim())
+  return out
+}
+const attrKey = (a: Record<string, string>): string =>
+  Object.keys(a)
+    .sort()
+    .map((k) => `${k}=${a[k]}`)
+    .join('&')
+
+function factsOf(html: string): Facts {
+  const f: Facts = { hasSection: false, text: '', assets: new Set(), remote: new Set(), unsafe: new Set() }
+  const words: string[] = []
+  // a <source> counts for the DS image only if a DS image sits in the same <picture>
+  const pictures: Array<{ sources: string[]; ds: boolean }> = []
+  const raw: Array<{ tag: string; attrs: string; body: string }> = [] // script / style elements being read
+  const addRemote = (u: string) => {
+    const v = u.trim()
+    if (v && !isData(v) && !v.startsWith('#')) f.remote.add(v)
+  }
+  const parser = new Parser(
+    {
+      onopentag(name, a) {
+        if (name === 'section') f.hasSection = true
+        if (name === 'style' || name === 'script') raw.push({ tag: name, attrs: attrKey(a), body: '' })
+        if (UNSAFE_TAGS.has(name) && name !== 'script') f.unsafe.add(`tag:${name}|${attrKey(a)}`)
+        for (const k of Object.keys(a)) {
+          if (/^on/i.test(k)) f.unsafe.add(`on:${name}@${k}=${a[k]}`)
+          if (URL_ATTRS.has(k) && a[k]!.replace(/[\s\u0000-\u001f]/g, '').toLowerCase().startsWith('javascript:')) f.unsafe.add(`js:${name}@${k}=${a[k]}`)
+        }
+        for (const k of Object.keys(a)) if (FETCH_ATTRS.has(k) && (name === 'img' || name === 'source' || name === 'video' || name === 'audio' || name === 'image' || name === 'input' || name === 'embed' || name === 'iframe' || name === 'object' || name === 'track')) {
+          if (k === 'srcset' || k === 'imagesrcset') srcsetUrls(a[k]!).forEach(addRemote)
+          else addRemote(a[k]!)
+        }
+        if (name === 'link' && a.href) addRemote(a.href)
+        if (a.style) cssUrls(a.style).forEach(addRemote)
+        if (name === 'picture') pictures.push({ sources: [], ds: false })
+        if (name === 'img' && (a['data-ds-asset-id'] !== undefined || a['data-ds-logo'] !== undefined)) {
+          const id = a['data-ds-asset-id'] !== undefined ? `id:${String(a['data-ds-asset-id']).trim()}` : 'logo'
+          f.assets.add(id)
+          f.assets.add(`src:${id}=${(a.src ?? '').trim()}`)
+          if (a.srcset) f.assets.add(`srcset:${a.srcset.trim()}`)
+          const pic = pictures.at(-1)
+          if (pic) pic.ds = true
+        }
+        if (name === 'source') pictures.at(-1)?.sources.push((a.srcset ?? a.src ?? '').trim())
+      },
+      onclosetag(name) {
+        if (name === 'style' || name === 'script') {
+          const r = raw.pop()
+          if (r?.tag === 'style') cssUrls(r.body).forEach(addRemote)
+          else if (r) f.unsafe.add(`script:${r.attrs}|${r.body}`)
+        }
+        if (name === 'picture') {
+          const pic = pictures.pop()
+          if (pic?.ds) for (const src of pic.sources) f.assets.add(`source:${src}`)
+        }
+      },
+      ontext(t) {
+        const open = raw.at(-1)
+        if (open) open.body += t
+        else words.push(t)
+      },
+    },
+    { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true },
+  )
+  parser.write(html)
+  parser.end()
+  f.text = words.join(' ')
+  return f
+}
+
+/** The numbers of a text, as a multiset, each with its sign (a typographic minus is a minus). A sign counts only when it starts the number's own word. */
+function numbersOf(text: string): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const m of text.matchAll(/[-+\u2212]?\d+(?:[.,]\d+)*/g)) {
+    let n = m[0]
+    const sign = /^[-+\u2212]/.test(n)
+    if (sign && m.index! > 0 && !/[\s(\[{:;,/]/.test(text[m.index! - 1]!)) n = n.slice(1) // "2024-2025": the hyphen is not a sign
+    n = n.replace(/^\u2212/, '-')
+    out.set(n, (out.get(n) ?? 0) + 1)
+  }
+  return out
+}
+const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+export function jaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size && !b.size) return 1
+  let inter = 0
+  for (const w of a) if (b.has(w)) inter++
+  return inter / (a.size + b.size - inter)
+}
+export const MIN_TEXT_SIMILARITY = 0.85
+
+export type GuardResult = { ok: true } | { ok: false; reason: 'no_section' | 'unsafe' | 'remote_image' | 'asset_invented' | 'asset_dropped' | 'numbers_dropped' | 'numbers_invented' | 'text_drift' }
+
+const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b.has(x))
+
+/**
+ * Whether `after` says what `before` said and brings nothing from outside. Everything is compared by IDENTITY, never by count:
+ *   numbers   multisets with the sign: none dropped, none gained (a number of the brief may return only as many times as the brief has it)
+ *   text      token Jaccard >= 0.85
+ *   remote    every URL the slide fetches already was in `before` (a swapped URL is a new resource)
+ *   unsafe    every script, handler and javascript: URL already was in `before`, byte for byte
+ *   DS images ids, src, srcset and the picture's <source>s are identical
+ */
+export function checkContent({ before, after, briefText }: { before: string; after: string; briefText: string }): GuardResult {
+  const a = factsOf(before)
+  const b = factsOf(after)
+  if (!b.hasSection) return { ok: false, reason: 'no_section' }
+  if (notIn(b.unsafe, a.unsafe)) return { ok: false, reason: 'unsafe' }
+  if (notIn(b.remote, a.remote)) return { ok: false, reason: 'remote_image' }
+  if (notIn(b.assets, a.assets)) return { ok: false, reason: 'asset_invented' }
+  if (notIn(a.assets, b.assets)) return { ok: false, reason: 'asset_dropped' }
+  const was = numbersOf(a.text)
+  const now = numbersOf(b.text)
+  const fromBrief = numbersOf(briefText)
+  for (const [n, c] of was) if ((now.get(n) ?? 0) < c) return { ok: false, reason: 'numbers_dropped' }
+  for (const [n, c] of now) if (c > Math.max(was.get(n) ?? 0, fromBrief.get(n) ?? 0)) return { ok: false, reason: 'numbers_invented' }
+  if (jaccard(wordsOf(a.text), wordsOf(b.text)) < MIN_TEXT_SIMILARITY) return { ok: false, reason: 'text_drift' }
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- the vision reply
+
+const VISION_RULE_SET = new Set<string>(VISION_RULES)
+/** The issues of a vision reply, or null when it is not the JSON the prompt asked for (the vision pass is then `skipped`). */
+export function parseVisionIssues(text: string): VisionFinding[] | null {
+  let s = String(text ?? '').trim()
+  const fenced = /^```[a-z]*\s*([\s\S]*?)\s*```$/i.exec(s)
+  if (fenced) s = fenced[1]!.trim()
+  let j: unknown
+  try {
+    j = JSON.parse(s)
+  } catch {
+    return null
+  }
+  const list = (j as { issues?: unknown } | null)?.issues
+  if (!Array.isArray(list)) return null
+  const out: VisionFinding[] = []
+  for (const it of list.slice(0, 12)) {
+    const r = it as Record<string, unknown> | null
+    if (!r || typeof r.rule !== 'string' || !VISION_RULE_SET.has(r.rule)) continue
+    const f: VisionFinding = { rule: r.rule, severity: r.severity === 'high' ? 'high' : 'low' }
+    if (typeof r.where === 'string') f.where = r.where.slice(0, 200)
+    if (typeof r.description === 'string') f.description = r.description.slice(0, 300)
+    out.push(f)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- one slide
+
+/** `maxTokens` is the output cap the budget granted: the gateway request must carry it. */
+export type FixFn = (html: string, findings: Array<LintFinding | VisionFinding>, signal: AbortSignal, maxTokens: number) => Promise<{ html: string; usage?: Usage | null } | null>
+export type VisionFn = (png: Buffer, signal: AbortSignal, maxTokens: number) => Promise<{ issues: VisionFinding[]; usage?: Usage | null } | null>
+export interface ReviewDeps {
+  host: SlideRenderHost
+  fix: FixFn
+  vision: VisionFn | null
+  budget: BudgetState
+  signal: AbortSignal
+  mode: 'lint' | 'full'
+  emit: (state: SlideReviewState, extra?: Record<string, unknown>) => void
+  template?: SlideDocTemplate | null
+  docVersion?: SlideDocVersion
+  /** input tokens of a fix request for this slide and these findings (the real messages' size); a default estimate when absent */
+  estimateFixTokens?: (html: string, findings: Array<LintFinding | VisionFinding>) => number
+}
+
+// What the budget is asked for. The input of a fix is its prompt (the DS contract is the big part), estimated at 3 chars a token, on the safe side; the output is the
+// whole <section> again, so it scales with the slide, with a floor and the generator's own ceiling. A vision call is one image and a short JSON.
+const FIX_PROMPT_OVERHEAD_CHARS = 3_000
+const FIX_OUTPUT_CEILING = 16_384
+const VISION_INPUT_TOKENS = 2_500 // one image (~1.2k) + the prompt (~0.8k), with the margin
+const VISION_OUTPUT_MIN = 200
+const VISION_OUTPUT_MAX = 600
+/** The margin every input estimate carries on top of chars / 3 (see the token contract at BudgetState). */
+export const INPUT_ESTIMATE_MARGIN = 1.25
+export const withInputMargin = (rawTokens: number): number => Math.ceil(rawTokens * INPUT_ESTIMATE_MARGIN)
+export const defaultFixEstimate = (html: string, findings: unknown[]): number => withInputMargin(Math.ceil((FIX_PROMPT_OVERHEAD_CHARS + html.length + JSON.stringify(findings).length) / 3))
+/** The least output a fix is useful with (the section whole, plus a margin) and the most it is allowed to ask for. */
+export function fixOutputBounds(html: string): { min: number; max: number } {
+  const body = Math.ceil(html.length / 3)
+  const max = Math.min(FIX_OUTPUT_CEILING, Math.max(1_024, body * 2 + 512))
+  return { min: Math.min(max, body + 200), max }
+}
+
+export const briefTextOf = (b: Partial<SlideBrief> | null | undefined): string => [b?.kicker, b?.headline, b?.support, b?.content, b?.footnote].filter(Boolean).join('\n')
+
+const countsOf = (r: Pick<LintReport, 'findings'>): Partial<Record<LintRule, number>> => {
+  const c: Partial<Record<LintRule, number>> = {}
+  for (const f of r.findings) c[f.rule] = (c[f.rule] ?? 0) + 1
+  return c
+}
+
+/** `<section>…</section>` out of a model reply (fences and chatter dropped), or '' when there is none. */
+export function extractSection(raw: unknown): string {
+  const s = String(raw ?? '').replace(/```[a-z]*\n?/gi, '').trim()
+  const open = s.search(/<section\b/i)
+  if (open < 0) return ''
+  const body = s.slice(open)
+  const close = body.toLowerCase().lastIndexOf('</section>')
+  return (close >= 0 ? body.slice(0, close + '</section>'.length) : body).trim()
+}
+
+const skipReasonOf = (e: unknown, signal: AbortSignal): SkipReason => {
+  if (signal.aborted || (e instanceof RenderError && e.code === 'aborted')) return 'cancelled'
+  return isUnavailable(e) ? 'renderer_unavailable' : 'render_failed'
+}
+
+/** `promise`, or a rejection the moment `signal` aborts (a call that ignores its signal still cannot outlive its deadline). */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {})
+    return Promise.reject(new RenderError('aborted'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new RenderError('aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (v) => (signal.removeEventListener('abort', onAbort), resolve(v)),
+      (e) => (signal.removeEventListener('abort', onAbort), reject(e)),
+    )
+  })
+}
+
+export async function reviewSlide(input: { html: string; brief: Partial<SlideBrief>; index: number }, deps: ReviewDeps): Promise<{ html: string; review: SlideReview }> {
+  const { html: original, brief, index } = input
+  const { budget } = deps
+  const lim = budget.limits
+  // the caller's cancel and the tail deadline both end whatever is in flight; which one it was decides the reason
+  const signal = AbortSignal.any([deps.signal, budget.signal])
+  const stoppedReason = (): SkipReason => (deps.signal.aborted ? 'cancelled' : 'budget')
+  const review: SlideReview = { index, outcome: 'passed', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0 }
+  const skip = (reason: SkipReason) => {
+    review.outcome = 'skipped'
+    review.reason = reason
+    deps.emit('skipped', { reason })
+    return { html: original, review }
+  }
+  if (deps.signal.aborted) return skip('cancelled')
+  if (budget.tailExpired()) return skip('budget')
+  deps.emit('checking')
+  const briefText = briefTextOf(brief)
+  const wantPng = deps.mode === 'full'
+  const render = async (html: string) => {
+    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, signal }), signal)
+    review.renderMs += r.metrics?.renderMs ?? 0
+    return r
+  }
+  let best: { html: string; report: LintReport; png?: Buffer }
+  try {
+    const r = await render(original)
+    best = { html: original, report: r.lint, png: r.png }
+  } catch (e) {
+    return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))
+  }
+  review.before = countsOf(best.report)
+  let blocked = false // a bound (tokens, calls, the tail) stopped work the slide still wanted
+
+  // One fix call: the budget admits it (or not) in one step, the request carries the granted output cap, the call can be ended by the deadline, and the
+  // reservation is settled whatever happens (a call that never answered is charged in full). The candidate is then guarded and rendered; null = nothing usable.
+  const tryFix = async (findings: Array<LintFinding | VisionFinding>, attempt: number): Promise<{ html: string; report: LintReport; png?: Buffer } | null> => {
+    const bounds = fixOutputBounds(best.html)
+    const res = budget.reserve({ kind: 'fix', inputTokens: (deps.estimateFixTokens ?? defaultFixEstimate)(best.html, findings), minOutput: bounds.min, maxOutput: bounds.max })
+    if (!res) {
+      blocked = true
+      return null
+    }
+    review.fixCalls++
+    deps.emit('fixing', { attempt })
+    let out: Awaited<ReturnType<FixFn>> = null
+    let usage: Usage | null | undefined = null
+    try {
+      out = await abortable(deps.fix(best.html, findings, signal, res.maxTokens), signal)
+      usage = out?.usage
+    } catch (e) {
+      if (signal.aborted) blocked = true
+      else logger.warn('deck review: the fix call failed', { err: e })
+    } finally {
+      budget.settle(res, usage)
+    }
+    if (!out?.html || signal.aborted) return null
+    const cand = extractSection(out.html)
+    if (!cand || cand === best.html) return null
+    if (!checkContent({ before: best.html, after: cand, briefText }).ok) return null
+    try {
+      const r = await render(cand)
+      return { html: cand, report: r.lint, png: r.png }
+    } catch {
+      return null
+    }
+  }
+
+  // lint rounds: the first when there is any finding, the next only while an error remains
+  let rounds = 0
+  while (rounds < lim.maxLintFixes && !signal.aborted && !blocked) {
+    const errors = best.report.findings.some((f) => f.severity === 'error')
+    if (rounds === 0 ? best.report.findings.length === 0 : !errors) break
+    rounds++
+    const cand = await tryFix(best.report.findings, rounds)
+    if (cand && acceptCandidate(best.report, cand.report)) best = cand
+  }
+
+  // vision: once, on the best render; a high issue earns one fix, kept when it is not worse (acceptVisionCandidate: the lint cannot see what the vision saw)
+  if (deps.mode === 'full' && deps.vision && best.png && !signal.aborted) {
+    const vres = budget.reserve({ kind: 'vision', inputTokens: VISION_INPUT_TOKENS, minOutput: VISION_OUTPUT_MIN, maxOutput: VISION_OUTPUT_MAX })
+    if (!vres) blocked = true
+    else {
+      let seen: Awaited<ReturnType<VisionFn>> = null
+      let usage: Usage | null | undefined = null
+      try {
+        seen = await abortable(deps.vision(best.png, signal, vres.maxTokens), signal)
+        usage = seen?.usage
+      } catch (e) {
+        if (signal.aborted) blocked = true
+        else logger.warn('deck review: the vision call failed', { err: e })
+      } finally {
+        budget.settle(vres, usage)
+      }
+      if (seen) {
+        const high = seen.issues.filter((i) => i.severity === 'high')
+        review.vision = high.length ? 'issues' : 'ok'
+        if (high.length) {
+          if (lim.maxVisionFixes > 0 && !signal.aborted) {
+            const cand = await tryFix(high, rounds + 1)
+            if (cand && acceptVisionCandidate(best.report, cand.report)) {
+              best = cand
+              review.vision = 'ok'
+            }
+          }
+          if (review.vision === 'issues') review.visionRules = [...new Set(high.map((i) => i.rule))]
+        }
+      }
+    }
+  }
+
+  review.after = countsOf(best.report)
+  // any finding left, warnings included, or a high vision issue left: the slide is an issue
+  if (best.report.findings.length > 0 || review.vision === 'issues') {
+    review.outcome = 'issues'
+    if (blocked || signal.aborted) review.reason = stoppedReason()
+  } else review.outcome = best.html !== original ? 'fixed' : 'passed'
+  deps.emit(review.outcome, { counts: review.after })
+  return { html: best.html, review }
+}
+
+// ---------------------------------------------------------------- the deck
+
+/** The summary of a deck's slide reviews: counts only. */
+export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): DeckReviewSummary {
+  const s: DeckReviewSummary = { checked: 0, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode }
+  for (const r of reviews) {
+    if (r.outcome === 'skipped') {
+      s.skipped++
+      continue
+    }
+    s.checked++
+    if (r.outcome === 'fixed') s.fixed++
+    if (r.outcome === 'issues') s.issues++
+    for (const [k, n] of Object.entries(r.after)) if (n) s.remaining[k] = (s.remaining[k] ?? 0) + n
+    for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
+  }
+  return s
+}
+
+/** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
+export function reviewModeOf(env: Record<string, string | undefined> = process.env): ReviewMode {
+  const m = visualReviewMode(env)
+  return m === 'check' ? 'lint' : m === 'full' ? 'full' : 'off'
+}
+
+/**
+ * The lease outcome a review leaves on the open version: `incomplete` unless the review is fully clean. Any finding left (warnings too), any slide that was not
+ * checked and a review that checked nothing are `incomplete`; a clean review is `fixed` when it changed a slide and `passed` when it did not.
+ */
+export function leaseOutcomeOf(summary: DeckReviewSummary): 'passed' | 'fixed' | 'incomplete' {
+  if (summary.issues > 0 || summary.skipped > 0 || summary.checked === 0 || Object.values(summary.remaining).some((n) => n > 0)) return 'incomplete'
+  return summary.fixed > 0 ? 'fixed' : 'passed'
+}
+
+// ---------------------------------------------------------------- the server-side review ledger
+// The summary of a review is the SERVER's result, so it never travels in anything the model can write. It is kept in memory for the turn, bound to a digest of the
+// exact slides it reviewed (as the block parser will see them), and attached to a deck block at commit time only when the block's slides have that digest.
+// A fence the model writes (replayed, edited, or made up) matches nothing, so it gets no review; there is no key to share across replicas or to lose on a restart.
+
+const digestOf = (slides: unknown[]): string => createHash('sha256').update(JSON.stringify(slides)).digest('hex')
+
+export interface ReviewLedger {
+  /** Records the summary for the deck whose fence carries `fenceSlides` (the slides as the block parser will resolve them). */
+  record(fenceSlides: unknown[], summary: DeckReviewSummary): void
+  summaryFor(slides: unknown[]): DeckReviewSummary | null
+}
+export function createReviewLedger(): ReviewLedger {
+  const byDigest = new Map<string, DeckReviewSummary>()
+  return {
+    record(fenceSlides, summary) {
+      const resolved = sanitizeHtmlDeck({ title: 'x', slides: fenceSlides })?.slides // the very function the block parser applies to the fence
+      if (resolved) byDigest.set(digestOf(resolved), { ...summary, remaining: { ...summary.remaining } })
+    },
+    summaryFor(slides) {
+      const hit = byDigest.get(digestOf(slides))
+      return hit ? { ...hit, remaining: { ...hit.remaining } } : null
+    },
+  }
+}
+const ledgers = new WeakMap<object, ReviewLedger>()
+/** The turn's ledger, kept on an object the turn already owns (its artifact stage). */
+export function reviewLedgerOf(owner: object): ReviewLedger {
+  let l = ledgers.get(owner)
+  if (!l) ledgers.set(owner, (l = createReviewLedger()))
+  return l
+}
+
+/** The blocks with the review of this turn attached to the deck blocks whose slides were reviewed; whatever `review` the blocks came with is dropped first. */
+export function attachReviews<B extends { type?: unknown; slides?: unknown }>(blocks: B[], ledger: ReviewLedger): B[] {
+  return blocks.map((b) => {
+    if (b?.type !== 'deck-html') return b
+    const { review: _review, reviewSeal: _seal, ...clean } = b as B & { review?: unknown; reviewSeal?: unknown }
+    const summary = Array.isArray(b.slides) ? ledger.summaryFor(b.slides) : null
+    return (summary ? { ...clean, review: summary } : clean) as B
+  })
+}
+
+/** What the pipeline needs of a review (deckHtmlGenerate): one call per slide, the tail clock, the summary. */
+export interface DeckReviewer {
+  mode: ReviewMode
+  reviewSlide(html: string, brief: Partial<SlideBrief>, index: number, emit: (state: SlideReviewState, extra?: Record<string, unknown>) => void): Promise<{ html: string; review: SlideReview }>
+  startTail(): void
+  summary(): DeckReviewSummary
+  /** the tokens the review's own model calls spent */
+  usage(): Usage | null
+}
+
+/** Seams the tests replace (the process-wide Chromium host is not started by a unit test). */
+export const reviewDeps = {
+  getHost: (env: Record<string, string | undefined> = process.env): Promise<SlideRenderHost> => getSlideRenderHost(env),
+}
+
+const FIX_MAX_TOKENS = 16_384
+const VISION_MAX_TOKENS = 600
+const VISION_TIMEOUT_MS = 8_000
+const USAGE_KIND = 'deck_review'
+
+export interface DeckReviewerOptions {
+  token: string | null | undefined
+  /** the deck's model: it writes the fixes (same author, same voice) */
+  model: string | undefined
+  template?: (DsTemplate & Record<string, unknown>) | null
+  docVersion?: SlideDocVersion
+  signal?: AbortSignal
+  env?: Record<string, string | undefined>
+  now?: () => number
+}
+
+/** The reviewer of one deck, or null when the review is off (the pipeline then runs exactly as before). Never throws. */
+export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<DeckReviewer | null> {
+  const env = opts.env ?? process.env
+  const mode = reviewModeOf(env)
+  if (mode === 'off') return null
+  const limits = budgetFromEnv(env)
+  const budget = createBudget(limits, opts.now)
+  const own = new AbortController()
+  const signal = opts.signal ? AbortSignal.any([opts.signal, own.signal]) : own.signal
+  let host: SlideRenderHost | null = null
+  try {
+    host = await reviewDeps.getHost(env)
+    if (!(await host.available())) host = null
+  } catch (e) {
+    logger.warn('deck review: no render host', { err: e })
+    host = null
+  }
+  const model = opts.model as string
+  const dsContract = buildDsStyleContract(opts.template as DsTemplate | null | undefined, { specimens: false })
+  const ceiling = (modelById(model)?.maxOut as number | undefined) || 8192
+  const visionModel = modelById(AUX_FAST_MODEL)?.vision ? AUX_FAST_MODEL : modelById(model)?.vision ? model : null
+  const spent: Usage = {}
+  const add = (u: Usage | null | undefined) => {
+    for (const k of Object.keys(u ?? {})) if (typeof u![k] === 'number') spent[k] = (spent[k] ?? 0) + (u as Usage)[k]!
+  }
+  let visionCalls = 0
+  const reviews: SlideReview[] = []
+  let tailStartedAt: number | null = null
+  const nowFn = opts.now ?? Date.now
+
+  const messagesOf = (html: string, findings: Array<LintFinding | VisionFinding>) => buildFixMessages({ dsContract }, html, findings)
+  const fix: FixFn = async (html, findings, sig, maxTokens) => {
+    const { text, usage } = await completeWithUsage(opts.token as string, model, messagesOf(html, findings) as never, { maxTokens: Math.min(maxTokens, FIX_MAX_TOKENS, ceiling), temperature: 0.2, signal: sig, usageKind: USAGE_KIND })
+    add(usage)
+    return { html: text, usage }
+  }
+  const estimateFixTokens = (html: string, findings: Array<LintFinding | VisionFinding>) => withInputMargin(Math.ceil(JSON.stringify(messagesOf(html, findings)).length / 3))
+  const vision: VisionFn | null = visionModel
+    ? async (png, sig, maxTokens) => {
+        visionCalls++
+        const guard = AbortSignal.any([sig, AbortSignal.timeout(VISION_TIMEOUT_MS)])
+        try {
+          const { text, usage } = await completeWithUsage(opts.token as string, visionModel, buildVisionMessages(`data:image/png;base64,${png.toString('base64')}`) as never, { maxTokens: Math.min(maxTokens, VISION_MAX_TOKENS), temperature: 0, signal: guard, usageKind: USAGE_KIND })
+          add(usage)
+          const issues = parseVisionIssues(text)
+          return issues ? { issues, usage } : null
+        } catch {
+          return null // garbage, a timeout or a gateway error: the lint result stands
+        }
+      }
+    : null
+
+  let reported = false
+  const reporter: DeckReviewer = {
+    mode,
+    async reviewSlide(html, brief, index, emit) {
+      let out: { html: string; review: SlideReview }
+      if (!host) {
+        const review: SlideReview = { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'renderer_unavailable' }
+        emit('skipped', { reason: 'renderer_unavailable' })
+        out = { html, review }
+      } else {
+        try {
+          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, estimateFixTokens })
+        } catch (e) {
+          // a bug or a surprise here is a lost review, never a lost slide
+          logger.warn('deck review: the slide review failed', { err: e })
+          emit('skipped', { reason: 'render_failed' })
+          out = { html, review: { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'render_failed' } }
+        }
+      }
+      reviews.push(out.review)
+      return out
+    },
+    startTail() {
+      budget.startTail()
+      tailStartedAt ??= nowFn()
+    },
+    summary() {
+      const s = summarizeReviews(reviews, mode)
+      if (!reported) {
+        reported = true
+        reportTelemetry(reviews, s, { fixCalls: budget.fixCalls, visionCalls, tokens: budget.tokens, tailMs: tailStartedAt == null ? 0 : nowFn() - tailStartedAt })
+      }
+      return s
+    },
+    usage: () => (Object.keys(spent).length ? spent : null),
+  }
+  return reporter
+}
+
+const pct = (xs: number[], p: number): number => {
+  if (!xs.length) return 0
+  const s = [...xs].sort((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)]!
+}
+
+/** The `deck_review` telemetry event: counts and timings only, never slide text. */
+function reportTelemetry(reviews: SlideReview[], s: DeckReviewSummary, x: { fixCalls: number; visionCalls: number; tokens: number; tailMs: number }) {
+  try {
+    const attrs: Record<string, string | number> = { slides: reviews.length, checked: s.checked, fixed: s.fixed, issues: s.issues, skipped: s.skipped, mode: s.mode, fix_calls: x.fixCalls, vision_calls: x.visionCalls, tokens: x.tokens, tail_ms: x.tailMs }
+    const renders = reviews.map((r) => r.renderMs)
+    attrs.render_p50_ms = pct(renders, 50)
+    attrs.render_p95_ms = pct(renders, 95)
+    const skipped = reviews.find((r) => r.reason)?.reason
+    if (skipped) attrs.skipped_reason = skipped
+    for (const r of reviews) {
+      for (const [k, n] of Object.entries(r.before)) attrs[`before_${k}`] = ((attrs[`before_${k}`] as number) ?? 0) + (n ?? 0)
+      for (const [k, n] of Object.entries(r.after)) attrs[`after_${k}`] = ((attrs[`after_${k}`] as number) ?? 0) + (n ?? 0)
+    }
+    finishSpan(startSpan('deck_review', attrs))
+  } catch {
+    /* telemetry never fails the review */
+  }
+}

@@ -76,7 +76,7 @@ export async function reviseOwnedArtifact(
   kind: VersionedKind,
   id: string,
   content: RevisedContent,
-  lease: { claim: string } | null,
+  lease: { claim: string; review?: 'passed' | 'fixed' | 'incomplete' } | null,
   { final = true }: { final?: boolean } = {}
 ): Promise<{ versionNo: number } | { refused: RefusedEdit }> {
   const table = TABLE[kind]
@@ -98,12 +98,22 @@ export async function reviseOwnedArtifact(
     }
     await withLeaseWrite(c, lease, 'chat_edit')
     const set = contentSet(kind, content, 4 + fenceParams.length)
-    const r = await c.query(
-      `UPDATE ${table} SET ${set.sets}, revision = revision + 1, updated_at = NOW(), updated_by = $3, version_phase = 'idle',
-              version_no = CASE WHEN version_no = 0 THEN 2 ELSE version_no + 1 END${final ? ', tweak_claim = NULL, tweak_claim_until = NULL' : ''}
-        WHERE ${own}${fence} RETURNING version_no`,
-      [id, sessionId, userEmail, ...fenceParams, ...set.params]
-    )
+    let r
+    try {
+      // the visual review's outcome, on the version this write makes (the trigger reads it from the transaction; only the answer's last write for the artifact carries it)
+      if (final && lease?.review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [lease.review])
+      r = await c.query(
+        `UPDATE ${table} SET ${set.sets}, revision = revision + 1, updated_at = NOW(), updated_by = $3, version_phase = 'idle',
+                version_no = CASE WHEN version_no = 0 THEN 2 ELSE version_no + 1 END${final ? ', tweak_claim = NULL, tweak_claim_until = NULL' : ''}
+          WHERE ${own}${fence} RETURNING version_no`,
+        [id, sessionId, userEmail, ...fenceParams, ...set.params]
+      )
+    } finally {
+      // the outcome is for this write only: reset it right after (another artifact's write in this transaction must not inherit it). Best effort: when the write
+      // failed the transaction may be aborted, and the reset must never replace the real error (the lease-busy 55006 is handled by the caller); withLeaseWrite
+      // clears it again at the start of the next write either way.
+      await c.query(`SELECT set_config('app.version_review', '', true)`).catch(() => {})
+    }
     if (!r.rows.length) return await refuse()
     await c.query('RELEASE SAVEPOINT revise_artifact')
     return { versionNo: Number(r.rows[0].version_no) }

@@ -16,6 +16,7 @@ import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract, pickSpecimens, buildSpe
 import type { DsTemplate, SlideBrief, DeckOutline, Specimen } from './deckHtmlPolicy.ts'
 import { deckTokenNames } from '../shared/deckTokenStyle.ts'
 import { stripRemoteCustomProps } from '../shared/cssCustomPropGuard.ts'
+import type { DeckReviewer, DeckReviewSummary, SlideReviewState } from './deckReview.ts'
 
 // token counters of a model call, summed per key (numbers only)
 type Usage = Record<string, number>
@@ -42,6 +43,12 @@ interface GenerateOptions {
   onSlideDelta?: ((index: number, chunk: string, reset?: boolean) => void) | undefined
   signal?: AbortSignal | undefined
   usageKind?: string | undefined
+  // the visual review (server/deckReview.ts): absent or null = the pipeline as it was, byte for byte. With one, each cleanly generated slide is reviewed as soon as it
+  // is complete (pipelined: generation never waits for a review) and its finished onSlide carries the reviewed html.
+  review?: DeckReviewer | null | undefined
+  onSlideReview?: ((index: number, state: SlideReviewState, extra?: Record<string, unknown>) => void) | undefined
+  // every slide is generated and some reviews are still running (the lease goes to `reviewing`); awaited before the reviews are
+  onReviewing?: (() => void | Promise<void>) | undefined
 }
 
 // Um slide isolado cabe MUITO abaixo disto (o cap de caracteres por slide é 60k ≈
@@ -200,8 +207,8 @@ export async function generateDeckFromOutline(
   token: string | null | undefined, // the caller's token; absent in local mode
   model: string | undefined,
   outlineIn: unknown,
-  { template, onTitle, onSlide, onSlideDelta, signal, usageKind }: GenerateOptions = {},
-): Promise<{ slides: string[]; usage: Usage | null; ok: number; cancelled: boolean }> {
+  { template, onTitle, onSlide, onSlideDelta, signal, usageKind, review, onSlideReview, onReviewing }: GenerateOptions = {},
+): Promise<{ slides: string[]; usage: Usage | null; ok: number; cancelled: boolean; review: DeckReviewSummary | null }> {
   const outline = outlineIn as DeckOutline // already sanitized by sanitizeDeckOutline (blocks.js) at every call site
   const n = outline.slides.length
   const maxTokens = slideBudget(model as string) // llm.js (JS) types the model as required; modelById tolerates undefined
@@ -233,15 +240,29 @@ export async function generateDeckFromOutline(
     onSlide?.(r.html, i)
   }
 
-  if (!n) return { slides: [], usage: null, ok: 0, cancelled: false }
-  const cancelledResult = () => ({ slides: [], usage, ok: cleanCount, cancelled: true })
+  if (!n) return { slides: [], usage: null, ok: 0, cancelled: false, review: null }
+  const cancelledResult = () => ({ slides: [], usage, ok: cleanCount, cancelled: true, review: null })
+  // a cleanly generated slide goes to its review at once and is recorded when the review settles; a fallback slide, or no reviewer, records right away
+  const reviews: Promise<void>[] = []
+  let reviewsOpen = 0
+  const settle = (i: number, r: SlideResult | null) => {
+    if (!r || stopped()) return
+    if (!review || !r.ok) return record(i, r)
+    reviewsOpen++
+    reviews.push(
+      review
+        .reviewSlide(r.html, outline.slides[i]!, i, (state, extra) => onSlideReview?.(i, state, extra))
+        .then((out) => record(i, { ...r, html: out.html }), () => record(i, r))
+        .finally(() => void reviewsOpen--),
+    )
+  }
   if (stopped()) return cancelledResult()
 
   // The first content slide first (sequential): it anchors headers, footers and type scale for the rest (a cover or divider sets none of them).
   const anchor = anchorIndex(outline)
   const first = await genOneSlide(token, model, outline, anchor, ctxFor(anchor), maxTokens, signal, usageKind, deltaOf(anchor))
   if (!first || stopped()) return cancelledResult()
-  record(anchor, first)
+  settle(anchor, first)
   const anchorHtml = first.ok ? first.html : undefined
 
   // The rest with bounded concurrency in deck order (the cover first), each anchored to the first content slide and shown its own kind's specimens.
@@ -252,7 +273,7 @@ export async function generateDeckFromOutline(
       if (stopped()) return
       const i = rest[next++]
       if (i === undefined) return
-      record(i, await genOneSlide(token, model, outline, i, ctxFor(i, anchorHtml), maxTokens, signal, usageKind, deltaOf(i)))
+      settle(i, await genOneSlide(token, model, outline, i, ctxFor(i, anchorHtml), maxTokens, signal, usageKind, deltaOf(i)))
     }
   }
   const workers = []
@@ -260,5 +281,13 @@ export async function generateDeckFromOutline(
   await Promise.all(workers)
   if (stopped()) return cancelledResult()
 
-  return { slides, usage, ok: cleanCount, cancelled: false }
+  if (review) {
+    // every slide is generated: the tail clock starts, and while reviews are still running the deck is `reviewing`
+    review.startTail()
+    if (reviewsOpen > 0) await onReviewing?.()
+    await Promise.all(reviews)
+    if (stopped()) return cancelledResult()
+    usage = addUsage(usage, review.usage())
+  }
+  return { slides, usage, ok: cleanCount, cancelled: false, review: review ? review.summary() : null }
 }

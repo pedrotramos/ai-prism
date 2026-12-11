@@ -32,6 +32,8 @@ export interface ArtifactLease {
   revision: number
   /** the artifact's version_no when the lease was taken (0 = a legacy, unversioned row); absent on a lease built by hand */
   versionNo?: number
+  /** the visual-review outcome the final write records on the version it makes (set by the holder when its review ends; absent = none) */
+  review?: 'passed' | 'fixed' | 'incomplete'
 }
 
 export type ClaimResult = { lease: ArtifactLease } | { busy: true; phase: ArtifactPhase; until: Date | null } | null
@@ -87,7 +89,7 @@ export async function claimArtifact(
  * Moves the lease between `generating` and `reviewing` and renews it. false = the lease is lost (another holder has the artifact, or it was released):
  * the caller stops writing. `review` records the visual-review outcome on the open version, when one exists (it amends, never creates, a version).
  */
-export async function setArtifactPhase(lease: ArtifactLease, phase: 'generating' | 'reviewing', review?: 'passed' | 'fixed', seconds = ARTIFACT_LEASE_SECONDS): Promise<boolean> {
+export async function setArtifactPhase(lease: ArtifactLease, phase: 'generating' | 'reviewing', review?: 'passed' | 'fixed' | 'incomplete', seconds = ARTIFACT_LEASE_SECONDS): Promise<boolean> {
   const table = tableOf(lease.kind)
   return withTx(lease.email, lease.token, async (c: DbClient) => {
     if (review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [review])
@@ -142,7 +144,9 @@ export const HOLDER_SQL = `SELECT set_config('app.artifact_claim', $1, true)`
  * with the transaction.
  */
 export async function withLeaseWrite(c: DbClient, lease: Pick<ArtifactLease, 'claim'> | null, source: VersionSource): Promise<void> {
-  await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', $2, true)`, [lease?.claim ?? '', source])
+  // `app.version_review` is cleared with them: the review outcome belongs to ONE write (the one that sets it right after this call, and resets it when it is done), so a
+  // later write of another artifact in the same transaction never inherits it
+  await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', $2, true), set_config('app.version_review', '', true)`, [lease?.claim ?? '', source])
 }
 
 /**
