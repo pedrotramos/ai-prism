@@ -74,6 +74,7 @@ import { routeSkills, renderSkillsInstruction } from './skills.ts'
 import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
 import { parseSkillModes } from './ucSkills/modes.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
+import { createDeckReviewer, sealReview } from './deckReview.ts'
 import { applyStagedArtifacts } from './artifactPersist.ts'
 import { runModelToolLoop } from './modelToolLoop.ts'
 import { toolCallLabel } from './toolLabels.ts'
@@ -648,13 +649,32 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
   if (!found) return answer
   // the turn's signal stops the slide queue (no new slide call, in-flight ones
   // aborted); the caller sees the cancel and persists nothing
-  const built = await generateDeckFromOutline(req.token, model, found.outline, {
-    template,
-    signal,
-    onTitle: (title: Loose, total: Loose) => send({ type: 'deck_stream_start', title, total }),
-    onSlide: (html: Loose, index: Loose) => send({ type: 'deck_slide', html, index }),
-    onSlideDelta: (index: number, chunk: string, reset?: boolean) => send({ type: 'deck_slide_delta', index, attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
-  })
+  // the visual review (DECK_VISUAL_REVIEW, off by default): null leaves the expansion exactly as it was
+  const review = await createDeckReviewer({ token: req.token, model, template, docVersion: 2, signal })
+  // a deck being created has no row yet: its phase rides the stream with a null id (the lock the client derives from it)
+  const phase = (p: string) => review && send({ type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: p })
+  phase('generating')
+  let built
+  try {
+    built = await generateDeckFromOutline(req.token, model, found.outline, {
+      template,
+      signal,
+      onTitle: (title: Loose, total: Loose) => send({ type: 'deck_stream_start', title, total }),
+      onSlide: (html: Loose, index: Loose) => send({ type: 'deck_slide', html, index }),
+      onSlideDelta: (index: number, chunk: string, reset?: boolean) => send({ type: 'deck_slide_delta', index, attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
+      ...(review
+        ? {
+            review,
+            onSlideReview: (index: number, state: string, extra?: Record<string, unknown>) =>
+              send({ type: 'deck_slide_review', index, state, attempt: Number(extra?.attempt) || 0, ...(extra?.counts ? { counts: extra.counts } : {}) }),
+            onReviewing: () => phase('reviewing'),
+          }
+        : {}),
+    })
+  } finally {
+    phase('idle')
+  }
+  if (built.review) send({ type: 'deck_review_summary', summary: built.review })
   if (built.cancelled || !built.slides.length) return answer
   const fence =
     '```prism-block\n' +
@@ -664,6 +684,7 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
       audience: found.outline.audience,
       author: found.outline.author,
       slides: built.slides,
+      ...(built.review ? sealReview(built.review) : {}),
     }) +
     '\n```'
   if (built.usage && usage) {

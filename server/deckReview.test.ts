@@ -5,13 +5,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf } from './deckReview.ts'
 import { RenderError } from './slideRender/host.ts'
+import type { LintRule } from '../shared/slideLint/types.ts'
 
 type Loose = any // the stubs replay arbitrary reports, the assertions read arbitrary fields
 
 const slide = (body: string, attrs = '') => `<section class="slide"${attrs}>${body}</section>`
 const BASE = slide('<h2>Receita cresceu 12%</h2><p>Meta de 2026: R$ 4,5 mi em 3 regiões</p><p>Margem estável e caixa saudável no trimestre</p>')
 
-const finding = (rule: string, severity: 'error' | 'warn' = 'error', path = 'section>p') => ({ rule, severity, path, text: 'x', box: { x: 0, y: 0, w: 10, h: 10 }, detail: {} })
+const finding = (rule: LintRule, severity: 'error' | 'warn' = 'error', path = 'section>p') => ({ rule, severity, path, text: 'x', box: { x: 0, y: 0, w: 10, h: 10 }, detail: {} })
 const report = (...f: Array<ReturnType<typeof finding>>) => ({ v: 1, stage: { w: 1280, h: 720 }, findings: f, metrics: { textElements: 3, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 }, contrastIncomplete: 0, ms: 1, work: 1 })
 
 // a host whose report is looked up by the slide's html

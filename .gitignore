@@ -33,3 +33,6 @@ scratch-decks/
 # local orchestration notes
 .kilobrain/
 .kilobrain/
+
+# kilobrain working notes (briefs, evidence)
+.kilobrain/

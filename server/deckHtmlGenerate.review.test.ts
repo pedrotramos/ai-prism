@@ -88,6 +88,7 @@ test('with a reviewer: each slide is reviewed, the finished slide is the reviewe
 })
 
 test('the review is pipelined: slide 0 is under review while the other slides are still being generated', async () => {
+  const base = slideCalls()
   let openGate: () => void = () => {}
   const gate = new Promise<void>((r) => (openGate = r))
   const { reviewer } = stubReviewer({
@@ -95,11 +96,11 @@ test('the review is pipelined: slide 0 is under review while the other slides ar
       if (index !== 0) return
       // the anchor's review waits until the OTHER slides have been asked for: a pipeline that reviewed before generating the rest would never get here
       const t0 = Date.now()
-      while (slideCalls() < 3 + 1 /* this run's four calls, minus the earlier tests' */ && Date.now() - t0 < 5_000) await new Promise((r) => setTimeout(r, 10))
+      while (slideCalls() < base + 3 /* the anchor and two more slides asked for */ && Date.now() - t0 < 5_000) await new Promise((r) => setTimeout(r, 10))
       openGate()
     },
   })
-  const before = slideCalls()
+  const before = base
   const calls: number[] = []
   const p = deck.generateDeckFromOutline('t', MODEL, OUTLINE, { review: reviewer, onSlide: (_h: string, i: number) => calls.push(i) })
   await Promise.race([gate, new Promise((_, rej) => setTimeout(() => rej(new Error("the anchor review never started while the other slides were generated")), 8_000))])

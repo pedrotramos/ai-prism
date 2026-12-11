@@ -76,7 +76,7 @@ export function contentOf(b: Block) {
     // pure-HTML deck: slides is an array of self-contained <section> strings;
     // meta.format='html' marks the format on reload (the Studio render path); meta.docVersion=2 is the slide document the deck renders and exports in
     // (the DS stylesheet layer, design-slides §4.2): older decks have none and stay v1
-    return { title: b.title, deck: { slides: b.slides, meta: { audience: b.audience, author: b.author, format: 'html', docVersion: 2 } } }
+    return { title: b.title, deck: { slides: b.slides, meta: { audience: b.audience, author: b.author, format: 'html', docVersion: 2, ...(b.review ? { review: b.review } : {}) } } }
   }
   if (b.type === 'spreadsheet') {
     // the whole spec (title + sheets), so the export route can render the .xlsx

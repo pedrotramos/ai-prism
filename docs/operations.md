@@ -1162,7 +1162,9 @@ The log line carries only the reason, the HTTP status and the OAuth error code, 
 
 The deck review (2.0.0) measures each slide in a real browser on the server, so it reads the same layout the user sees. The render host (`server/slideRender/`) owns that browser. It ships **off**: `DECK_VISUAL_REVIEW` is `off` in the `env` of `app.yaml`, and with it off nothing launches and nothing is downloaded at run time.
 
-`DECK_VISUAL_REVIEW` takes `off` (default; anything else also means off), `check` (geometry and contrast checks only) or `full` (checks plus the vision pass). Change it in `app.yaml` and redeploy. This release only adds the host: no turn uses it until the review orchestrator lands, so the variable has no visible effect yet.
+`DECK_VISUAL_REVIEW` takes `off` (default; anything else also means off), `check` (geometry and contrast checks only) or `full` (checks plus one vision pass per slide). Change it in `app.yaml` and redeploy. With it on, each generated slide is rendered and checked as soon as it is complete, fixed by the deck's own model when the checker finds something (a fix is kept only if the score strictly improves, never drops or invents a number, and never touches a design-system image), and looked at once by the fast vision model (`full`). The deck is never blocked: what cannot be fixed is delivered and reported. The review's model calls are ledgered as kind `deck_review` and count toward budgets.
+
+Every bound has a default and a ceiling, and is set in `env` like the mode: `DECK_REVIEW_LINT_FIXES` (2 per slide, max 4), `DECK_REVIEW_VISION_FIXES` (1 per slide, max 2), `DECK_REVIEW_FIX_CALLS` (24 fix calls per deck, max 100), `DECK_REVIEW_TAIL_MS` (90000: how long the review may run after the last slide is generated, max 600000) and `DECK_REVIEW_MAX_TOKENS` (400000 tokens of review calls per deck, max 5000000). A value that is not a positive integer is ignored.
 
 What the host does, and the limits to know:
 

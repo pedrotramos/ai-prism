@@ -45,6 +45,10 @@
 //       the per-slide materialization calls then get one <section> each, and
 //       the intent router reports deck:true for presentation-like prompts
 //       (and spreadsheet:true for "planilha"/"spreadsheet"/"excel"/"xlsx")
+//   - "[fake:slide-overflow]" in a slide's brief → that slide is first written with a box its text overflows (data-fake="overflow");
+//       the visual review's fix call ("Você corrige problemas VISUAIS…") then returns the same text without the overflow (data-fake="fixed"), and a fix of any
+//       other slide returns it as it was. "[fake:vision-issue]" in a slide's brief arms ONE high `contrast` issue for the next vision call ("Você revisa o
+//       ASPECTO VISUAL…"; unarmed it answers {"issues":[]}); the fix of such a slide (data-fake="vision") comes back marked data-fake="vision-fixed"
 //   - otherwise → "OK" (after a tool result: "The tool returned: <result>")
 //
 // Tests can also HOLD a request: gw.hold(match) parks every request for which
@@ -91,6 +95,19 @@ const SHEET_RE = /\b(planilha|spreadsheet|excel|xlsx)\b/i
 const IMAGE_RE = /\[fake:image\]/
 // the user turn of a per-slide materialization call (server/deckHtmlGenerate.js)
 const SLIDE_RE = /<section> do slide (\d+):\s*$/
+// the visual review's fakes: an overflowing slide and its fix (same words, no overflow), and the armed vision issue
+let armedVisionIssues = 0
+const OVERFLOW_TEXT = 'Este parágrafo é longo de propósito para não caber numa caixa estreita de uma linha só e por isso transborda o espaço reservado a ele no slide'
+function overflowSlide(n, fixed) {
+  const box = fixed ? 'width:900px' : 'width:320px;height:24px;overflow:hidden;white-space:nowrap'
+  return `<section class="slide" data-fake="${fixed ? 'fixed' : 'overflow'}" style="display:flex;flex-direction:column;gap:12px;padding:56px 72px"><h2>Fake slide ${n}</h2><p style="${box}">${OVERFLOW_TEXT}</p></section>`
+}
+function reviewFix(prompt) {
+  const html = /```html\n([\s\S]*?)\n```\n\nDevolva a <section> corrigida:/.exec(prompt)?.[1] ?? ''
+  if (/data-fake="overflow"/.test(html)) return overflowSlide(/Fake slide (\d+)/.exec(html)?.[1] ?? '1', true)
+  if (/data-fake="vision"/.test(html)) return html.replace('data-fake="vision"', 'data-fake="vision-fixed"')
+  return html
+}
 const roughTokens = (s) => Math.max(1, Math.ceil(String(s).length / 4))
 
 /** Deterministic unit vector for an input string (same text → same vector). */
@@ -187,8 +204,26 @@ export function planReply(body) {
   if (fence) return { text: fenceAnswer(fence[1]) }
   const tool = Array.isArray(body?.tools) ? body.tools[0]?.function?.name : null
   if (/\[fake:tool\]/.test(prompt) && tool) return { toolCall: { name: tool, arguments: '{"question":"fake"}' } }
+  const system = messages.filter((m) => m?.role === 'system').map((m) => textOf(m.content)).join('\n')
+  // the visual review's calls (slides T7): the fix of a slide and the vision look at its PNG
+  if (/Você corrige problemas VISUAIS/.test(system)) return { text: reviewFix(prompt) }
+  if (/Você revisa o ASPECTO VISUAL/.test(system)) {
+    if (armedVisionIssues > 0) {
+      armedVisionIssues--
+      return { text: JSON.stringify({ issues: [{ rule: 'contrast', severity: 'high', where: 'logo', description: 'logo claro sobre fundo claro' }] }) }
+    }
+    return { text: '{"issues":[]}' }
+  }
   const slide = SLIDE_RE.exec(prompt)
-  if (slide) return { text: `<section class="slide"><h2>Fake slide ${slide[1]}</h2></section>` }
+  if (slide) {
+    const own = prompt.split('\n---\n').pop() || ''
+    if (/\[fake:vision-issue\]/.test(own)) {
+      armedVisionIssues++
+      return { text: `<section class="slide" data-fake="vision"><h2>Fake slide ${slide[1]}</h2><p>Logo claro sobre fundo claro</p></section>` }
+    }
+    if (/\[fake:slide-overflow\]/.test(own)) return { text: overflowSlide(slide[1], false) }
+    return { text: `<section class="slide"><h2>Fake slide ${slide[1]}</h2></section>` }
+  }
   if (/\[fake:deck\]/.test(prompt)) return { text: deckOutlineAnswer() }
   if (DOC_RE.test(prompt)) return { text: documentAnswer(prompt) }
   return { text: 'OK' }
