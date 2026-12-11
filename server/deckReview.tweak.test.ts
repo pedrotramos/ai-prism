@@ -399,3 +399,24 @@ test('the lease is given back when the review ends, even when it fails: the next
     assert.equal(again.status, 200, again.text)
   })
 })
+
+test('a tweak whose review leaves findings is still written once, and meta.review says `issues` (never a clean pass)', { skip: SKIP }, async () => {
+  await withReview('check', async () => {
+    const { reviewDeps } = await import('./deckReview.ts')
+    const prev = reviewDeps.getHost
+    reviewDeps.getHost = async () => ({ ...stubHost, render: async () => ({ lint: lint('text_overflow'), png: Buffer.from('PNG'), metrics: { queuedMs: 0, renderMs: 1, requestsBlocked: 0 } }) }) as never
+    try {
+      const id = await newDeck(A)
+      const before = (await versions(id)).length
+      const r = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mude', slideIndex: 0, baseRevision: 1 })
+      assert.equal(r.status, 200, r.text)
+      assert.equal((await versions(id)).length - before, 1)
+      const m = (await metaOf(id)).meta.review
+      assert.equal(m.issues, 1)
+      assert.equal(m.fixed, 0)
+      assert.equal(m.remaining.text_overflow >= 1, true)
+    } finally {
+      reviewDeps.getHost = prev
+    }
+  })
+})

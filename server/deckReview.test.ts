@@ -3,7 +3,7 @@
 //   node --test server/deckReview.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf } from './deckReview.ts'
+import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews } from './deckReview.ts'
 import { RenderError } from './slideRender/host.ts'
 import type { LintRule } from '../shared/slideLint/types.ts'
 
@@ -42,6 +42,7 @@ function depsOf(over: Loose = {}) {
     budget,
     signal: over.signal ?? noSignal,
     mode: over.mode ?? 'lint',
+    ...(over.estimateFixTokens ? { estimateFixTokens: over.estimateFixTokens } : {}),
     emit: (s: string) => states.push(s),
   }
   return { d, states, budget }
@@ -81,6 +82,45 @@ test('guards: a number of the brief that the slide lacked may come back, anythin
   const restored = slide('<h2>Receita cresceu 12%</h2><p>Meta de 2026 em 3 regiões</p><p>Margem estável e caixa saudável no trimestre</p>')
   assert.equal(checkContent({ before: lacking, after: restored, briefText: 'Receita cresceu 12%. Meta de 2026 em 3 regiões' }).ok, true)
   assert.equal(checkContent({ before: lacking, after: restored, briefText: '' }).ok, false)
+})
+
+test('guards: numbers are compared as multisets with their sign; a brief number returns only as many times as the brief has it', () => {
+  const twice = slide('<p>Receita 7</p><p>Margem 7</p><p>Crescimento 8</p>')
+  assert.deepEqual(checkContent({ before: twice, after: twice.replace('Margem 7', 'Margem 8'), briefText: '' }), { ok: false, reason: 'numbers_dropped' }, 'a repeated value cannot lose an occurrence')
+  assert.deepEqual(checkContent({ before: twice, after: twice.replace('Margem 7', 'Margem 7 e 7'), briefText: '' }), { ok: false, reason: 'numbers_invented' }, 'nor gain one')
+  const neg = slide('<p>Lucro -12 neste trimestre</p><p>Outro texto de apoio aqui</p>')
+  assert.equal(checkContent({ before: neg, after: neg.replace('-12', '12'), briefText: '' }).ok, false, 'a sign flip is a different number')
+  assert.equal(checkContent({ before: neg, after: neg.replace('-12', '−12'), briefText: '' }).ok, true, 'a typographic minus is the same sign')
+  const lacking = slide('<p>Receita cresceu</p><p>Outro texto de apoio aqui</p>')
+  const brief = 'Receita cresceu 12%'
+  assert.equal(checkContent({ before: lacking, after: lacking.replace('cresceu', 'cresceu 12%'), briefText: brief }).ok, true, 'the brief has it once: it may return once')
+  assert.equal(checkContent({ before: lacking, after: lacking.replace('cresceu', 'cresceu 12% (12%)'), briefText: brief }).ok, false, 'not twice')
+  const has = lacking.replace('cresceu', 'cresceu 12%')
+  assert.equal(checkContent({ before: has, after: has.replace('Outro', '12% Outro'), briefText: brief }).ok, false, 'a number the slide already has gains nothing from the brief')
+})
+
+test('guards: swapping one remote URL for another is a new remote resource (identity, not count)', () => {
+  const before = slide('<p>Receita 7 e margem 9 estáveis</p><img src="https://a.example/x.png"><div style="background:url(https://a.example/bg.png)"></div>')
+  assert.equal(checkContent({ before, after: before.replace('x.png', 'y.png'), briefText: '' }).ok, false, 'img src swapped')
+  assert.equal(checkContent({ before, after: before.replace('bg.png', 'other.png'), briefText: '' }).ok, false, 'css url swapped')
+  assert.equal(checkContent({ before, after: before.replace('<p>', '<p style="font-size:20px">'), briefText: '' }).ok, true, 'the same URLs stay')
+  const srcset = slide('<p>Receita 7 e margem 9 estáveis</p><img srcset="https://a.example/1.png 1x, https://a.example/2.png 2x">')
+  assert.equal(checkContent({ before: srcset, after: srcset.replace('2.png', '3.png'), briefText: '' }).ok, false, 'srcset entry swapped')
+})
+
+test('guards: unsafe markup the input already has cannot change — a replaced script, handler or javascript: URL is refused, an untouched one is not a new risk', () => {
+  const before = slide('<p>Receita 7 e margem 9 estáveis</p><script>one()</script><img src="data:image/png;base64,AAAA" onerror="a()"><a href="javascript:b()">x</a>')
+  assert.equal(checkContent({ before, after: before.replace('one()', 'two()'), briefText: '' }).ok, false, 'script body changed')
+  assert.equal(checkContent({ before, after: before.replace('a()', 'c()'), briefText: '' }).ok, false, 'handler changed')
+  assert.equal(checkContent({ before, after: before.replace('b()', 'd()'), briefText: '' }).ok, false, 'javascript: URL changed')
+  assert.equal(checkContent({ before, after: before.replace('<p>', '<p onclick="e()">'), briefText: '' }).ok, false, 'a handler added')
+  assert.equal(checkContent({ before, after: before.replace('<p>', '<p style="font-size:20px">'), briefText: '' }).ok, true, 'the same unsafe markup, restyled around: nothing new')
+})
+
+test('guards: a DS image keeps its src as well as its id (a swapped src with the same id is refused)', () => {
+  const before = slide('<p>Receita 7 e margem 9 estáveis</p><img data-ds-asset-id="mark" src="data:image/png;base64,AAAA" alt="">')
+  assert.equal(checkContent({ before, after: before.replace('AAAA', 'BBBB'), briefText: '' }).ok, false)
+  assert.equal(checkContent({ before, after: before.replace('<p>', '<p style="font-size:20px">'), briefText: '' }).ok, true)
 })
 
 test('guards: text that drifts (token Jaccard below 0.85) is rejected, a small reflow is not', () => {
@@ -167,13 +207,13 @@ test('the second round runs only while errors remain; at most `maxLintFixes` fix
   assert.equal(out.review.outcome, 'issues', 'an error is left')
 })
 
-test('warnings alone get one fix round and no more', async () => {
+test('warnings alone get one fix round and no more, and a warning that survives is an issue', async () => {
   let fixes = 0
   const { host } = hostOf((h) => (h === BASE ? report(finding('misalignment', 'warn')) : report(finding('misalignment', 'warn'))))
   const { d } = depsOf({ host, fix: async () => (fixes++, { html: BASE.replace('<h2>', '<h2 id="a">'), usage: null }) })
   const out = await reviewSlide(input(), d)
   assert.equal(fixes, 1)
-  assert.equal(out.review.outcome, 'passed', 'warns that survive a fix attempt do not make a slide an issue')
+  assert.equal(out.review.outcome, 'issues', 'any finding left after the fixes makes the slide `issues`, warnings included')
   assert.equal(out.review.after.misalignment, 1)
 })
 
@@ -218,22 +258,153 @@ test('budget: the tail — after the last slide is generated the review has `tai
   assert.equal(late.review.outcome, 'skipped')
   assert.equal(late.review.reason, 'budget')
   assert.equal(late.html, BASE, 'delivered as generated')
-  assert.equal(host.render.length >= 0, true)
 })
 
-test('budget: the token cap stops further model calls once the deck has spent it', async () => {
-  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 1_000 })
+test('budget: tokens are reserved before the call, settled with the real usage, and a call that no longer fits is refused', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 3_000 })
   const { host } = hostOf(() => report(finding('text_overflow')))
   let fixes = 0
   const fix = async () => (fixes++, { html: BASE.replace('<h2>', `<h2 data-n="${fixes}">`), usage: { prompt_tokens: 900, completion_tokens: 300 } })
-  const first = await reviewSlide(input(), depsOf({ host, budget, fix }).d)
-  assert.equal(fixes, 1, 'the second round is refused: 1,200 tokens are spent against a cap of 1,000')
-  assert.equal(first.review.reason, 'budget')
-  assert.equal(budget.tokens, 1_200)
-  const next = await reviewSlide(input(), depsOf({ host, budget, fix }).d)
-  assert.equal(fixes, 1, 'and no later slide calls the model')
+  const deps = () => depsOf({ host, budget, fix, estimateFixTokens: () => 1_000 }).d
+  const first = await reviewSlide(input(), deps())
+  // 1,000 reserved for the input + up to 1,024 for the output; the real call used 1,200, so the next one (needs 1,000 + 264) still fits in 1,800 left
+  assert.equal(budget.tokens, 2_400, 'two rounds, 1,200 each, settled with the real usage')
+  assert.equal(budget.reserved, 0, 'nothing stays reserved once the calls settled')
+  assert.equal(fixes, 2)
+  assert.equal(first.review.fixCalls, 2)
+  const next = await reviewSlide(input(), deps())
+  assert.equal(fixes, 2, '600 tokens are left: no later slide calls the model')
   assert.equal(next.review.reason, 'budget')
+  assert.ok(budget.tokens <= budget.limits.deckTokens)
 })
+
+test('budget: a fix is asked for at most the tokens that are left (the gateway request carries the cap)', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 1_500 })
+  const { host } = hostOf(() => report(finding('text_overflow')))
+  const asked: number[] = []
+  const fix = async (_h: string, _f: unknown, _s: AbortSignal, maxTokens: number) => (asked.push(maxTokens), null)
+  await reviewSlide(input(), depsOf({ host, budget, fix, estimateFixTokens: () => 1_000 }).d)
+  assert.deepEqual(asked, [500], '1,500 - 1,000 reserved for the input = 500 for the output, not the 1,024 the slide would like')
+})
+
+test('budget: a model call whose reply carries no usage is charged its whole reservation (fail closed)', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 10_000 })
+  const { host } = hostOf(() => report(finding('text_overflow')))
+  await reviewSlide(input(), depsOf({ host, budget, fix: async () => ({ html: '', usage: null }), estimateFixTokens: () => 1_000 }).d)
+  assert.equal(budget.tokens, 4_048, 'two rounds of 1,000 + 1,024 reserved, each charged in full')
+  assert.equal(budget.reserved, 0)
+})
+
+test('budget: concurrent slides never over-admit — the reservation is taken before the call starts, so only one of two fits', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 2_500 })
+  const { host } = hostOf(() => report(finding('text_overflow')))
+  let started = 0
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  let markStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markStarted = r))
+  const fix = async () => {
+    started++
+    markStarted()
+    await gate
+    return { html: '', usage: { prompt_tokens: 600, completion_tokens: 100 } }
+  }
+  const deps = () => depsOf({ host, budget, fix, estimateFixTokens: () => 1_000 }).d
+  const a = reviewSlide(input(BASE, 0), deps())
+  await firstStarted
+  // the first call is in flight and holds 2,024 of the 2,500: the second slide must be refused before any call
+  const b = await reviewSlide(input(BASE, 1), deps())
+  assert.equal(started, 1, 'the second slide made no model call while the first held the reservation')
+  assert.equal(b.review.reason, 'budget')
+  assert.equal(budget.reserved, 2_024)
+  release()
+  await a
+  assert.equal(budget.reserved, 0)
+  assert.ok(budget.tokens <= budget.limits.deckTokens)
+})
+
+test('budget: the deck fix-call cap is taken atomically too: two slides racing for the last call, one gets it', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckFixCalls: 1 })
+  const { host } = hostOf(() => report(finding('text_overflow')))
+  let started = 0
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  let markStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markStarted = r))
+  const fix = async () => (started++, markStarted(), await gate, null)
+  const a = reviewSlide(input(BASE, 0), depsOf({ host, budget, fix }).d)
+  await firstStarted
+  const b = await reviewSlide(input(BASE, 1), depsOf({ host, budget, fix }).d)
+  assert.equal(started, 1)
+  assert.equal(b.review.reason, 'budget')
+  release()
+  await a
+  assert.equal(budget.fixCalls, 1)
+})
+
+test('budget: the tail deadline aborts the model call in flight (the signal the call was given fires) and the slide settles as it was', async () => {
+  const timers = fakeTimers()
+  const budget = createBudget({ ...DEFAULT_LIMITS, tailMs: 5_000 }, Date.now, timers)
+  const { host } = hostOf(() => report(finding('text_overflow')))
+  let seen!: AbortSignal
+  let markStarted!: () => void
+  const started = new Promise<void>((r) => (markStarted = r))
+  // a call that never answers and ignores its signal: only the deadline can end this review
+  const fix = (_h: string, _f: unknown, sig: AbortSignal) => ((seen = sig), markStarted(), new Promise<never>(() => {}))
+  budget.startTail()
+  const pending = reviewSlide(input(), depsOf({ host, budget, fix, estimateFixTokens: () => 1_000 }).d)
+  await started
+  assert.equal(seen.aborted, false)
+  assert.equal(timers.pending.length, 1, 'the tail armed one timer, at tailMs')
+  assert.equal(timers.pending[0]!.ms, 5_000)
+  timers.fire()
+  const out = await pending
+  assert.equal(seen.aborted, true, 'the call in flight was told to stop')
+  assert.equal(out.html, BASE)
+  assert.equal(out.review.outcome, 'issues')
+  assert.equal(out.review.reason, 'budget')
+  assert.equal(budget.reserved, 0, 'the aborted call was settled')
+  assert.equal(budget.tokens, 2_024, 'and charged its whole reservation, since no usage came back')
+})
+
+test('budget: the tail deadline also ends a render in flight', async () => {
+  const timers = fakeTimers()
+  const budget = createBudget({ ...DEFAULT_LIMITS, tailMs: 5_000 }, Date.now, timers)
+  let markStarted!: () => void
+  const started = new Promise<void>((r) => (markStarted = r))
+  const host = { available: async () => true, close: async () => {}, render: () => (markStarted(), new Promise<never>(() => {})) } as Loose
+  budget.startTail()
+  const pending = reviewSlide(input(), depsOf({ host, budget }).d)
+  await started
+  timers.fire()
+  const out = await pending
+  assert.equal(out.review.outcome, 'skipped')
+  assert.equal(out.review.reason, 'budget')
+  assert.equal(out.html, BASE)
+})
+
+test('budget: a user cancel in flight is `cancelled`, not `budget`', async () => {
+  const ac = new AbortController()
+  const { host } = hostOf(() => report(finding('text_overflow')))
+  let markStarted!: () => void
+  const started = new Promise<void>((r) => (markStarted = r))
+  const fix = () => (markStarted(), new Promise<never>(() => {}))
+  const pending = reviewSlide(input(), depsOf({ host, fix, signal: ac.signal }).d)
+  await started
+  ac.abort()
+  const out = await pending
+  assert.equal(out.review.reason, 'cancelled')
+})
+
+function fakeTimers() {
+  const pending: Array<{ fn: () => void; ms: number }> = []
+  return {
+    pending,
+    setTimeout: (fn: () => void, ms: number) => (pending.push({ fn, ms }), pending.length as unknown as ReturnType<typeof setTimeout>),
+    clearTimeout: () => {},
+    fire: () => pending.splice(0).forEach((t) => t.fn()),
+  }
+}
 
 test('budget limits come from the environment, with safe defaults and a ceiling on every knob', () => {
   assert.deepEqual(budgetFromEnv({}), DEFAULT_LIMITS)
@@ -278,17 +449,33 @@ test('mode lint never calls the vision model; mode full calls it once on a clean
 })
 
 test('a high vision issue triggers exactly one vision fix; a low one triggers none', async () => {
-  const FIXED = BASE.replace('<h2>', '<h2 data-v="1">')
   let fixes = 0
-  const fix = async () => (fixes++, { html: FIXED, usage: null })
+  const fix = async () => (fixes++, { html: BASE.replace('<h2>', '<h2 data-v="1">'), usage: null })
   const { host } = hostOf(() => report())
   const low = await reviewSlide(input(), depsOf({ host, fix, mode: 'full', vision: async () => ({ issues: [{ rule: 'crowded', severity: 'low' }], usage: null }) }).d)
   assert.equal(fixes, 0)
   assert.equal(low.review.outcome, 'passed')
-  const high = await reviewSlide(input(), depsOf({ host, fix, mode: 'full', vision: async () => ({ issues: [{ rule: 'contrast', severity: 'high', where: 'logo' }], usage: null }) }).d)
+  await reviewSlide(input(), depsOf({ host, fix, mode: 'full', vision: async () => ({ issues: [{ rule: 'contrast', severity: 'high', where: 'logo' }], usage: null }) }).d)
   assert.equal(fixes, 1, 'one vision fix')
-  assert.equal(high.html, FIXED, 'a fix that is not worse is kept')
-  assert.equal(high.review.outcome, 'fixed')
+})
+
+test('vision acceptance is as strict as lint: an equal score is NOT kept; a strictly lower one is', async () => {
+  const EQUAL = BASE.replace('<h2>', '<h2 data-v="equal">')
+  const BETTER = BASE.replace('<h2>', '<h2 data-v="better">')
+  const vision = async () => ({ issues: [{ rule: 'contrast', severity: 'high' as const, where: 'logo' }], usage: null })
+  // lint-clean slide, a vision fix that is lint-clean too: 0 is not < 0, so the original stays
+  const clean = hostOf(() => report())
+  const equal = await reviewSlide(input(), depsOf({ host: clean.host, mode: 'full', vision, fix: async () => ({ html: EQUAL, usage: null }) }).d)
+  assert.equal(equal.html, BASE, 'an equal score never replaces the slide')
+  assert.equal(equal.review.outcome, 'issues', 'and the unresolved high issue is reported')
+  assert.equal(equal.review.vision, 'issues')
+  // a slide with one warning that the lint round could not improve; the vision fix removes it: 1 > 0, kept
+  const warn = hostOf((h) => (h === BETTER ? report() : report(finding('misalignment', 'warn'))))
+  let call = 0
+  const fix = async () => ({ html: ++call === 1 ? EQUAL : BETTER, usage: null })
+  const better = await reviewSlide(input(), depsOf({ host: warn.host, mode: 'full', vision, fix }).d)
+  assert.equal(better.html, BETTER)
+  assert.equal(better.review.outcome, 'fixed')
 })
 
 test('a vision fix that makes the lint worse is dropped, and the slide is flagged', async () => {
@@ -393,4 +580,36 @@ test('a fix that rewrites the srcset of a DS image is rejected even though its l
   assert.ok(!calls.some((c) => c.html === bad), 'not even rendered')
   const kept = await reviewSlide(input(cur), depsOf({ host, fix: async () => ({ html: good, usage: null }) }).d)
   assert.equal(kept.html, good)
+})
+
+// ---- the lease outcome and the server-side review ledger ---------------------------------------------------------------------------------------------------
+
+test('leaseOutcomeOf: every finding left, and every slide not checked, keeps the review `incomplete`; only a fully clean review is passed or fixed', () => {
+  const sum = (o: Loose) => ({ checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'lint', ...o })
+  assert.equal(leaseOutcomeOf(sum({})), 'passed')
+  assert.equal(leaseOutcomeOf(sum({ fixed: 2 })), 'fixed')
+  assert.equal(leaseOutcomeOf(sum({ fixed: 2, issues: 1, remaining: { contrast: 1 } })), 'incomplete', 'a fix elsewhere does not clear an issue')
+  assert.equal(leaseOutcomeOf(sum({ remaining: { misalignment: 1 } })), 'incomplete', 'a warning left is a finding left')
+  assert.equal(leaseOutcomeOf(sum({ skipped: 1 })), 'incomplete', 'a slide that was not checked')
+  assert.equal(leaseOutcomeOf(sum({ checked: 0, skipped: 3 })), 'incomplete', 'a review that checked nothing')
+})
+
+test('the review ledger binds a summary to the exact slides it reviewed; attachReviews gives it to that content only and strips anything the model wrote', () => {
+  const ledger = createReviewLedger()
+  const SUM = { checked: 1, fixed: 1, issues: 0, skipped: 0, remaining: {}, mode: 'lint' } as Loose
+  const slides = [slide('<h2>A</h2>'), slide('<h2>B</h2>')]
+  ledger.record(slides, SUM)
+  const same = { type: 'deck-html', title: 't', slides: [...slides] }
+  const edited = { type: 'deck-html', title: 't', slides: [slide('<h2>A</h2>'), slide('<h2>B!</h2>')] }
+  const forged = { type: 'deck-html', title: 't', slides: [slide('<h2>other</h2>')], review: { ...SUM, checked: 99 }, reviewSeal: 'f'.repeat(64) }
+  const reordered = { type: 'deck-html', title: 't', slides: [slides[1], slides[0]] }
+  const other = { type: 'document', title: 'd', markdown: '#', review: SUM }
+  const out = attachReviews([same, edited, forged, reordered, other] as Loose, ledger) as Loose[]
+  assert.deepEqual(out[0].review, SUM)
+  assert.equal(out[1].review, undefined, 'changed content: no review')
+  assert.equal(out[2].review, undefined, 'a forged claim is stripped')
+  assert.equal(out[2].reviewSeal, undefined)
+  assert.equal(out[3].review, undefined, 'the same slides in another order are another deck')
+  assert.equal(out[4].review, undefined, 'only deck blocks carry one')
+  assert.equal(attachReviews([same] as Loose, createReviewLedger())[0]!.review, undefined, 'another turn\'s ledger knows nothing of it')
 })
