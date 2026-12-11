@@ -7,7 +7,7 @@ import { resolveSlideCharts } from './charts.ts'
 import { encodeChartAttr } from '../../shared/deckChartPlaceholders.ts'
 
 const BAR = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }] }] }, format: { title: 'Sul lidera' } }
-const MAP = { v: 2, type: 'choropleth', data: { series: [{ name: 'Vendas', data: [{ label: 'SP', value: 10 }] }] }, format: { title: 'Mapa' } }
+const MAP = { v: 2, type: 'choropleth', data: { geo: [['SP', 10], ['RJ', 20]] }, format: { title: 'Mapa' } }
 const figure = (spec: unknown) => `<figure class="prism-chart" data-size="half" data-prism-chart='${encodeChartAttr(spec)}'></figure>`
 const slide = (inner: string) => `<section><h2>Título</h2>${inner}</section>`
 
@@ -31,8 +31,8 @@ test('a map the server cannot draw offline stays unrendered (never counted as dr
   assert.equal(r.unrendered, 1)
 })
 
-test('a spec that does not validate falls back to its data table, which is visible content', async () => {
+test('a spec that cannot be drawn at all is removed by the resolver: nothing is left to review, nothing is counted', async () => {
   const r = await resolveSlideCharts(slide(`<figure data-prism-chart='{"v":2,"type":"nope"}'></figure>`), null)
-  assert.equal(r.figures, 1)
-  assert.equal(r.unrendered, 1, 'a figure with no drawing and no table is unrendered')
+  assert.equal(r.figures, 0)
+  assert.equal(r.unrendered, 0)
 })

@@ -91,8 +91,39 @@ test('real: 6 concurrent renders on a 2-page pool all complete', async (t) => {
 })
 
 // ---- T9 chart gate: a chart region carries visible marks, not an empty plot ---------------------------------------------------------------------------
-import { PNG } from 'pngjs'
+import { inflateSync } from 'node:zlib'
 import { encodeChartAttr } from '../../shared/deckChartPlaceholders.ts'
+
+/** Decodes an 8-bit non-interlaced RGB/RGBA PNG (what Chromium writes) with node's zlib: no image dependency for one test. */
+function decodePng(buf: Buffer): { width: number; height: number; px: (x: number, y: number) => [number, number, number] } {
+  const width = buf.readUInt32BE(16)
+  const height = buf.readUInt32BE(20)
+  const channels = buf[25] === 6 ? 4 : 3
+  assert.equal(buf[24], 8)
+  assert.equal(buf[28], 0, 'not interlaced')
+  const idat: Buffer[] = []
+  for (let o = 8; o < buf.length; ) {
+    const len = buf.readUInt32BE(o)
+    if (buf.toString('latin1', o + 4, o + 8) === 'IDAT') idat.push(buf.subarray(o + 8, o + 8 + len))
+    o += 12 + len
+  }
+  const raw = inflateSync(Buffer.concat(idat))
+  const stride = width * channels
+  const out = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (stride + 1)]!
+    for (let i = 0; i < stride; i++) {
+      const x = raw[y * (stride + 1) + 1 + i]!
+      const a = i >= channels ? out[y * stride + i - channels]! : 0
+      const b = y > 0 ? out[(y - 1) * stride + i]! : 0
+      const c = i >= channels && y > 0 ? out[(y - 1) * stride + i - channels]! : 0
+      const p = a + b - c
+      const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c)
+      out[y * stride + i] = (x + (f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255
+    }
+  }
+  return { width, height, px: (x, y) => [out[y * stride + x * channels]!, out[y * stride + x * channels + 1]!, out[y * stride + x * channels + 2]!] }
+}
 
 const BAR_SPEC = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }, { label: 'Leste', value: 22 }] }] }, format: { title: 'Sul lidera' } }
 const chartSlide = (spec: unknown) =>
@@ -103,12 +134,12 @@ test('real: a chart figure is drawn offline: non-background pixels inside the ch
   const r = await host.render(chartSlide(BAR_SPEC))
   assert.equal(r.charts?.figures, 1)
   assert.equal(r.charts?.unrendered, 0)
-  const png = PNG.sync.read(r.png as Buffer)
+  const png = decodePng(r.png as Buffer)
   // the figure sits under the 32px title inside a 40px padding: the 1120x520 plot box starts near (40, 100)
   let ink = 0
   for (let y = 120; y < 600; y++) for (let x = 60; x < 1180; x++) {
-    const i = (y * png.width + x) * 4
-    if (png.data[i]! < 235 || png.data[i + 1]! < 235 || png.data[i + 2]! < 235) ink++
+    const [pr, pg, pb] = png.px(x, y)
+    if (pr < 235 || pg < 235 || pb < 235) ink++
   }
   assert.ok(ink > 5000, `the plot area has marks, not an empty box (ink pixels: ${ink})`)
   assert.equal(r.metrics.requestsBlocked, 0)

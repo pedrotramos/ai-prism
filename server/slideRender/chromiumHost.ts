@@ -18,6 +18,7 @@ import path from 'node:path'
 import { buildSlideDocument, SLIDE_STAGE_H, SLIDE_STAGE_W } from '../../shared/slideDocument.ts'
 import { lintInPage, type LintReport } from '../../shared/slideLint/index.ts'
 import { logger } from '../log.ts'
+import { resolveSlideCharts } from './charts.ts'
 import { RenderError, type RenderOptions, type RenderResult, type SlideRenderHost } from './host.ts'
 
 // ---- the slice of Playwright the host uses (so tests can fake it) -------------------------------
@@ -353,6 +354,7 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
     const t0 = performance.now()
     let blocked = 0
     let ctx: ContextLike | null = null
+    const charted: { v: Awaited<ReturnType<typeof resolveSlideCharts>> | null } = { v: null }
     const work = (async () => {
       ctx = await r.br.newContext({
         viewport: { width: SLIDE_STAGE_W, height: SLIDE_STAGE_H },
@@ -369,7 +371,9 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
         await route.abort()
       })
       const page = await ctx.newPage()
-      await page.setContent(buildSlideDocument(html, opts.template ?? null, { version: opts.version ?? 1, mode: 'check' }), { waitUntil: 'load' })
+      // the chart figures are drawn on the server first (no page script, offline); `charted` says how many stay empty
+      charted.v = await resolveSlideCharts(html, opts.template as never)
+      await page.setContent(buildSlideDocument(charted.v.html, opts.template ?? null, { version: opts.version ?? 1, mode: 'check' }), { waitUntil: 'load' })
       const cdp = await ctx.newCDPSession(page)
       const evaluator = {
         evaluate: async <T>(expression: string): Promise<T> => {
@@ -392,7 +396,7 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
     const abort = abortRace(opts.signal)
     try {
       const { lint, png } = await Promise.race([work, timeout, abort.promise, r.gone])
-      const result: RenderResult = { lint, metrics: { queuedMs: 0, renderMs: Math.round((performance.now() - t0) * 10) / 10, requestsBlocked: blocked } }
+      const result: RenderResult = { lint, ...(charted.v && charted.v.figures ? { charts: { figures: charted.v.figures, unrendered: charted.v.unrendered } } : {}), metrics: { queuedMs: 0, renderMs: Math.round((performance.now() - t0) * 10) / 10, requestsBlocked: blocked } }
       if (png) result.png = png
       return result
     } catch (e) {

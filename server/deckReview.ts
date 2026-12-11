@@ -43,7 +43,7 @@ export interface DeckReviewSummary {
 type Usage = Record<string, number>
 export type VisionRule = (typeof VISION_RULES)[number]
 export type SlideReviewState = 'checking' | 'fixing' | 'passed' | 'fixed' | 'issues' | 'skipped'
-export type SkipReason = 'renderer_unavailable' | 'render_failed' | 'budget' | 'cancelled' | 'mode_off'
+export type SkipReason = 'renderer_unavailable' | 'render_failed' | 'budget' | 'cancelled' | 'mode_off' | 'chart_unrendered'
 export interface SlideReview {
   index: number
   outcome: 'passed' | 'fixed' | 'issues' | 'skipped'
@@ -512,6 +512,8 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   let best: { html: string; report: LintReport; png?: Buffer }
   try {
     const r = await render(original)
+    // a chart region the check could not draw is not reviewed: the slide is skipped (so the deck is incomplete), never passed
+    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered')
     best = { html: original, report: r.lint, png: r.png }
   } catch (e) {
     return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))

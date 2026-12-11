@@ -55,6 +55,8 @@ export interface RenderMetrics {
 }
 
 export interface RenderResult {
+  /** Chart figures in the slide and how many are still not drawn (T9): an unrendered chart region is not reviewed, so the review skips such a slide. */
+  charts?: { figures: number; unrendered: number }
   png?: Buffer
   lint: LintReport
   metrics: RenderMetrics
