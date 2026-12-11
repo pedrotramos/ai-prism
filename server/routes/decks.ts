@@ -329,6 +329,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         })
         const reviewer = await createDeckReviewer({ token: authed(req).token, model, template, docVersion: deckDocVersion(deck), signal: gone.signal })
         let review: DeckReviewSummary | null = null
+        let reviewOutcome: 'passed' | 'fixed' | 'incomplete' | undefined // the version the commit makes records it
         const reviewHtmls = async (htmls: string[]): Promise<string[]> => {
           if (!reviewer) return htmls
           const lease = held ? { email: String(authed(req).email), token: authed(req).token, kind: 'deck' as const, id: String(req.params.id), claim: held.claim as string, revision: held.revision as number } : null
@@ -347,7 +348,8 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           }
           await Promise.all(Array.from({ length: Math.min(4, htmls.length) }, worker))
           review = reviewer.summary()
-          if (lease && !(await setArtifactPhase(lease, 'reviewing', leaseOutcomeOf(review)))) throw lost()
+          reviewOutcome = leaseOutcomeOf(review)
+          if (lease && !(await setArtifactPhase(lease, 'reviewing', reviewOutcome))) throw lost()
           return out
         }
         const chatDigest = await buildTweakChatContext(authed(req), deck.sessionId).catch(() => '')
@@ -404,7 +406,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           })
           const updated = { ...deck, slides: merged }
           if (!preview) {
-            const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck), ...(review ? { review } : {}) }, writeBase as null, (held?.claim ?? null) as null)
+            const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck), ...(review ? { review } : {}) }, writeBase as null, (held?.claim ?? null) as null, reviewOutcome ? { review: reviewOutcome } : {})
             if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
             held.stop?.()
             held = null // the write cleared the lease
@@ -423,7 +425,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         slides[slideIndex] = prev && typeof prev === 'object' && prev.notes ? { html: san.slides[0], notes: prev.notes } : san.slides[0]
         const updated = { ...deck, slides }
         if (!preview) {
-          const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck), ...(review ? { review } : {}) }, writeBase as null, (held?.claim ?? null) as null)
+          const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck), ...(review ? { review } : {}) }, writeBase as null, (held?.claim ?? null) as null, reviewOutcome ? { review: reviewOutcome } : {})
           if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
           held.stop?.()
           held = null // the write cleared the lease

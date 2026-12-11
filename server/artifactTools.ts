@@ -413,7 +413,10 @@ async function buildSlides(
   if (built?.review) {
     ctx.send?.({ type: 'deck_review_summary', summary: built.review })
     // the outcome is marked on the lease before the write (an amend of the open version, never a version of its own)
-    if (lease && !leaseLost && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing', leaseOutcomeOf(built.review)).catch(() => false))) leaseLost = true
+    const outcome = leaseOutcomeOf(built.review)
+    if (lease && !leaseLost && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing', outcome).catch(() => false))) leaseLost = true
+    // the final write of the answer records it on the version it makes (the phase call alone has no open version to mark when the version is made by that write)
+    if (lease && !leaseLost) lease.review = outcome
     if (leaseLost) throw new Error('the deck lease was lost during the visual review; the edit was not staged')
   }
   return built

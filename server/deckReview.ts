@@ -2,8 +2,9 @@
 // by the generic checker (shared/slideLint), fixed by the deck's own model when the checker finds something, and looked at once by a vision model (mode `full`).
 //
 // Three rules keep it safe:
-//   MONOTONIC   a candidate replaces the slide only if its score is strictly lower and it brings no error rule the slide did not have: the loop can never make a
-//               slide worse (the original is the floor).
+//   MONOTONIC   a lint-driven candidate replaces the slide only if its score is strictly lower and it brings no error rule the slide did not have; a
+//               vision-driven one if it is not worse (score lower or equal, no new error rule: the lint cannot measure what the vision saw). The loop can
+//               never make a slide worse (the original is the floor).
 //   CONTENT     a candidate that drops or invents a number, drifts in text (token Jaccard < 0.85), brings a remote image or touches a DS image (id, srcset, the
 //               <source> of its <picture>) is refused before it is even rendered: a fix changes layout, never what the slide says.
 //   BOUNDED     per slide (2 lint fixes + 1 vision fix), per deck (fix calls, tokens), and a wall-clock tail after the last slide is generated. The bounds are HARD:
@@ -114,6 +115,14 @@ export interface BudgetTimers {
   clearTimeout(handle: unknown): void
 }
 
+// THE TOKEN CEILING, AND WHAT IT CAN AND CANNOT PROMISE (decision D131). The provider counts the input, so no client can make a total absolute. The contract:
+//   - the real usage is ALWAYS recorded when it is present (settle never clamps it to the reservation or the cap: the budget and the ledger never under-report);
+//   - usage that is missing or partial (either side absent) charges the WHOLE reservation (fail closed);
+//   - a call is admitted only while spent + reserved is under the cap, and only if its estimated input + the least useful output still fit in what is left, so once the
+//     cap is reached nothing more is admitted;
+//   - the output is bounded exactly (the request carries max_tokens = the granted cap), the input by a conservative estimate (chars / 3, +25%: INPUT_ESTIMATE_MARGIN).
+// So the only way past the cap is an input estimate that was too low: the overshoot is that call's own estimate error (actual input - estimated input), per call in
+// flight at that moment, and after it no further call is admitted.
 export interface BudgetState {
   limits: ReviewLimits
   /** fix calls admitted so far, deck-wide */
@@ -141,12 +150,14 @@ export interface BudgetState {
   spend(usage: Usage | null | undefined): void
 }
 
+// Whole usage only: BOTH sides (prompt and completion, in either naming) must be present as numbers. A reply with one side, none, or garbage is partial, and a partial
+// reading is never trusted to be smaller than what was reserved: settle() then charges the whole reservation (fail closed).
 const usageTotal = (u: Usage | null | undefined): number | null => {
   if (!u) return null
   const p = u.prompt_tokens ?? u.input_tokens
   const c = u.completion_tokens ?? u.output_tokens
-  if (typeof p !== 'number' && typeof c !== 'number') return null
-  return (Number.isFinite(p) ? (p as number) : 0) + (Number.isFinite(c) ? (c as number) : 0)
+  if (typeof p !== 'number' || typeof c !== 'number' || !Number.isFinite(p) || !Number.isFinite(c) || p < 0 || c < 0) return null
+  return p + c
 }
 
 const realTimers: BudgetTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }
@@ -206,6 +217,18 @@ const errorRules = (r: Pick<LintReport, 'findings'>): Set<string> => new Set(r.f
 /** Monotonic acceptance: strictly lower score AND no error rule the current report did not already have. */
 export function acceptCandidate(current: Pick<LintReport, 'findings'>, candidate: Pick<LintReport, 'findings'>): boolean {
   if (!(score(candidate) < score(current))) return false
+  const had = errorRules(current)
+  for (const r of errorRules(candidate)) if (!had.has(r)) return false
+  return true
+}
+
+/**
+ * Acceptance of a candidate that came from a VISION fix (design-slides §4.4: the post-vision render is kept when it is "not worse"). The lint cannot measure what
+ * the vision saw (a light logo on a light background scores the same before and after), so an equal lint score is kept, as long as it is not worse: a lower or equal
+ * score and no error rule the current slide did not have. The content guards ran before the candidate was rendered. Lint rounds keep the strict rule (acceptCandidate).
+ */
+export function acceptVisionCandidate(current: Pick<LintReport, 'findings'>, candidate: Pick<LintReport, 'findings'>): boolean {
+  if (score(candidate) > score(current)) return false
   const had = errorRules(current)
   for (const r of errorRules(candidate)) if (!had.has(r)) return false
   return true
@@ -409,10 +432,13 @@ export interface ReviewDeps {
 // whole <section> again, so it scales with the slide, with a floor and the generator's own ceiling. A vision call is one image and a short JSON.
 const FIX_PROMPT_OVERHEAD_CHARS = 3_000
 const FIX_OUTPUT_CEILING = 16_384
-const VISION_INPUT_TOKENS = 2_500
+const VISION_INPUT_TOKENS = 2_500 // one image (~1.2k) + the prompt (~0.8k), with the margin
 const VISION_OUTPUT_MIN = 200
 const VISION_OUTPUT_MAX = 600
-const defaultFixEstimate = (html: string, findings: unknown[]): number => Math.ceil((FIX_PROMPT_OVERHEAD_CHARS + html.length + JSON.stringify(findings).length) / 3)
+/** The margin every input estimate carries on top of chars / 3 (see the token contract at BudgetState). */
+export const INPUT_ESTIMATE_MARGIN = 1.25
+export const withInputMargin = (rawTokens: number): number => Math.ceil(rawTokens * INPUT_ESTIMATE_MARGIN)
+export const defaultFixEstimate = (html: string, findings: unknown[]): number => withInputMargin(Math.ceil((FIX_PROMPT_OVERHEAD_CHARS + html.length + JSON.stringify(findings).length) / 3))
 /** The least output a fix is useful with (the section whole, plus a margin) and the most it is allowed to ask for. */
 export function fixOutputBounds(html: string): { min: number; max: number } {
   const body = Math.ceil(html.length / 3)
@@ -537,7 +563,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
     if (cand && acceptCandidate(best.report, cand.report)) best = cand
   }
 
-  // vision: once, on the best render; a high issue earns one fix, kept only under the same strict rule as every other candidate
+  // vision: once, on the best render; a high issue earns one fix, kept when it is not worse (acceptVisionCandidate: the lint cannot see what the vision saw)
   if (deps.mode === 'full' && deps.vision && best.png && !signal.aborted) {
     const vres = budget.reserve({ kind: 'vision', inputTokens: VISION_INPUT_TOKENS, minOutput: VISION_OUTPUT_MIN, maxOutput: VISION_OUTPUT_MAX })
     if (!vres) blocked = true
@@ -559,7 +585,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
         if (high.length) {
           if (lim.maxVisionFixes > 0 && !signal.aborted) {
             const cand = await tryFix(high, rounds + 1)
-            if (cand && acceptCandidate(best.report, cand.report)) {
+            if (cand && acceptVisionCandidate(best.report, cand.report)) {
               best = cand
               review.vision = 'ok'
             }
@@ -724,7 +750,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
     add(usage)
     return { html: text, usage }
   }
-  const estimateFixTokens = (html: string, findings: Array<LintFinding | VisionFinding>) => Math.ceil(JSON.stringify(messagesOf(html, findings)).length / 3)
+  const estimateFixTokens = (html: string, findings: Array<LintFinding | VisionFinding>) => withInputMargin(Math.ceil(JSON.stringify(messagesOf(html, findings)).length / 3))
   const vision: VisionFn | null = visionModel
     ? async (png, sig, maxTokens) => {
         visionCalls++

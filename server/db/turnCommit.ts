@@ -53,7 +53,7 @@ type Block = Record<string, any>
 
 /** The lease the turn holds on an artifact it revises (server/turnLeases.ts): the commit writes as its holder. */
 export interface LeaseSource {
-  get(kind: VersionedKind, id: string): { claim: string } | null
+  get(kind: VersionedKind, id: string): { claim: string; review?: 'passed' | 'fixed' | 'incomplete' } | null
 }
 
 /** One artifact the answer made or revised: what the turn announces as `artifact_version` once the answer is committed. */

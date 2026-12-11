@@ -108,4 +108,3 @@ test('tail deadline settles an in-flight fix instead of waiting without a bound'
   await pending
   assert.equal(settledByDeadline, true, 'in-flight review must settle when the configured wall-time tail expires')
 })
-

@@ -32,6 +32,8 @@ export interface ArtifactLease {
   revision: number
   /** the artifact's version_no when the lease was taken (0 = a legacy, unversioned row); absent on a lease built by hand */
   versionNo?: number
+  /** the visual-review outcome the final write records on the version it makes (set by the holder when its review ends; absent = none) */
+  review?: 'passed' | 'fixed' | 'incomplete'
 }
 
 export type ClaimResult = { lease: ArtifactLease } | { busy: true; phase: ArtifactPhase; until: Date | null } | null

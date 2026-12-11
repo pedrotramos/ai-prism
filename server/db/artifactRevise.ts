@@ -76,7 +76,7 @@ export async function reviseOwnedArtifact(
   kind: VersionedKind,
   id: string,
   content: RevisedContent,
-  lease: { claim: string } | null,
+  lease: { claim: string; review?: 'passed' | 'fixed' | 'incomplete' } | null,
   { final = true }: { final?: boolean } = {}
 ): Promise<{ versionNo: number } | { refused: RefusedEdit }> {
   const table = TABLE[kind]
@@ -97,6 +97,8 @@ export async function reviseOwnedArtifact(
       await c.query(`UPDATE ${table} SET version_no = version_no + 1, version_phase = 'idle' WHERE ${own}${fence}`, [id, sessionId, userEmail, ...fenceParams])
     }
     await withLeaseWrite(c, lease, 'chat_edit')
+    // the visual review's outcome, on the version this write makes (the trigger reads it from the transaction; only the answer's last write for the artifact carries it)
+    if (final && lease?.review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [lease.review])
     const set = contentSet(kind, content, 4 + fenceParams.length)
     const r = await c.query(
       `UPDATE ${table} SET ${set.sets}, revision = revision + 1, updated_at = NOW(), updated_by = $3, version_phase = 'idle',
