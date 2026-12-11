@@ -30,7 +30,51 @@ import type { SlideDocTemplate, SlideDocVersion } from '../shared/slideDocument.
 import { sanitizeHtmlDeck } from './blocks.ts'
 
 export type ReviewMode = 'off' | 'lint' | 'full'
-/** What a review leaves behind: counts only, never slide text. */
+/** One finding the review left on the deck (the user's own text: it lives in the deck's metadata, never in telemetry or logs). */
+export interface ReviewFinding {
+  /** slide index (0-based) */
+  index: number
+  rule: string
+  /** the element's visible text: plain, one line, at most 80 characters; '' when the finding has no element text */
+  text: string
+}
+export const MAX_REVIEW_FINDINGS = 20
+const MAX_FINDING_TEXT = 80
+
+/** Plain text of an element snippet: tags and URLs dropped, whitespace collapsed, at most 80 characters (by code point). */
+export function plainSnippet(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const t = raw
+    .replace(/<[^>]*>?/g, ' ')
+    .replace(/\b(?:https?|ftp|data|javascript):\S*/gi, ' ')
+    .replace(/[<>\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return [...t].slice(0, MAX_FINDING_TEXT).join('').trim()
+}
+
+/** A findings list as the deck may carry it: well-formed entries only, cleaned, at most 20. Whatever it is given. */
+export function cleanFindings(list: unknown): ReviewFinding[] {
+  if (!Array.isArray(list)) return []
+  const out: ReviewFinding[] = []
+  for (const f of list) {
+    if (out.length >= MAX_REVIEW_FINDINGS) break
+    if (!f || typeof f !== 'object') continue
+    const { index, rule, text } = f as Record<string, unknown>
+    if (!Number.isInteger(index) || (index as number) < 0 || typeof rule !== 'string' || !/^[a-z_]{1,40}$/.test(rule)) continue
+    out.push({ index: index as number, rule, text: plainSnippet(text) })
+  }
+  return out
+}
+
+/** The summary as it may be stored or attached: a copy whose findings are cleaned and capped (the one place the cap lives). */
+export function sealReview(s: DeckReviewSummary): DeckReviewSummary {
+  const { findings, ...rest } = s
+  const clean = cleanFindings(findings)
+  return { ...rest, remaining: { ...s.remaining }, ...(clean.length ? { findings: clean } : {}) }
+}
+
+/** What a review leaves behind: counts, plus the leftover findings (the user's own text, kept only in the deck's `meta.review`). */
 export interface DeckReviewSummary {
   checked: number
   fixed: number
@@ -38,6 +82,8 @@ export interface DeckReviewSummary {
   skipped: number
   remaining: Record<string, number>
   mode: ReviewMode
+  /** the findings left, by slide order, at most 20 */
+  findings?: ReviewFinding[]
 }
 
 type Usage = Record<string, number>
@@ -55,6 +101,8 @@ export interface SlideReview {
   reason?: SkipReason
   /** vision rules a `high` issue of which is still open (counts only) */
   visionRules?: string[]
+  /** what is still open on the slide, with the element text of the lint ones (goes to the deck's metadata only) */
+  findings?: Array<{ rule: string; text: string }>
 }
 
 // ---------------------------------------------------------------- budget
@@ -597,6 +645,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
 
   review.after = countsOf(best.report)
+  review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '' })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
   // any finding left, warnings included, or a high vision issue left: the slide is an issue
   if (best.report.findings.length > 0 || review.vision === 'issues') {
     review.outcome = 'issues'
@@ -608,10 +657,11 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
 
 // ---------------------------------------------------------------- the deck
 
-/** The summary of a deck's slide reviews: counts only. */
+/** The summary of a deck's slide reviews: counts, and the leftover findings (capped, plain text). */
 export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): DeckReviewSummary {
   const s: DeckReviewSummary = { checked: 0, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode }
-  for (const r of reviews) {
+  const all: ReviewFinding[] = []
+  for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     if (r.outcome === 'skipped') {
       s.skipped++
       continue
@@ -621,8 +671,9 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     if (r.outcome === 'issues') s.issues++
     for (const [k, n] of Object.entries(r.after)) if (n) s.remaining[k] = (s.remaining[k] ?? 0) + n
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
+    for (const f of r.findings ?? []) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return s
+  return sealReview({ ...s, findings: all })
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -657,11 +708,11 @@ export function createReviewLedger(): ReviewLedger {
   return {
     record(fenceSlides, summary) {
       const resolved = sanitizeHtmlDeck({ title: 'x', slides: fenceSlides })?.slides // the very function the block parser applies to the fence
-      if (resolved) byDigest.set(digestOf(resolved), { ...summary, remaining: { ...summary.remaining } })
+      if (resolved) byDigest.set(digestOf(resolved), sealReview(summary))
     },
     summaryFor(slides) {
       const hit = byDigest.get(digestOf(slides))
-      return hit ? { ...hit, remaining: { ...hit.remaining } } : null
+      return hit ? sealReview(hit) : null
     },
   }
 }
