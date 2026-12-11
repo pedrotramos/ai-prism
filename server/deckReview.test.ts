@@ -648,3 +648,21 @@ test('the review ledger binds a summary to the exact slides it reviewed; attachR
   assert.equal(out[4], other, 'a block that is not a deck is not touched (no deck review is ever attached to it)')
   assert.equal((attachReviews([same] as Loose, createReviewLedger())[0] as Loose).review, undefined, 'another turn\'s ledger knows nothing of it')
 })
+
+// ---- T9 chart gate: a slide whose chart region did not render is skipped, never passed -------------------------------------------------------------------
+
+test('a chart region that did not render skips the slide (chart_unrendered) and the deck is incomplete, never passed', async () => {
+  const host: Loose = { available: async () => true, close: async () => {}, render: async () => ({ lint: report(), png: Buffer.from('PNG'), charts: { figures: 1, unrendered: 1 }, metrics: { queuedMs: 0, renderMs: 3, requestsBlocked: 0 } }) }
+  const { d } = depsOf({ host })
+  const r = await reviewSlide(input(), d)
+  assert.equal(r.review.outcome, 'skipped')
+  assert.equal(r.review.reason, 'chart_unrendered')
+  assert.equal(leaseOutcomeOf(summarizeReviews([r.review], 'full')), 'incomplete')
+})
+
+test('a chart that rendered is reviewed like any other slide', async () => {
+  const host: Loose = { available: async () => true, close: async () => {}, render: async () => ({ lint: report(), png: Buffer.from('PNG'), charts: { figures: 2, unrendered: 0 }, metrics: { queuedMs: 0, renderMs: 3, requestsBlocked: 0 } }) }
+  const { d } = depsOf({ host })
+  const r = await reviewSlide(input(), d)
+  assert.equal(r.review.outcome, 'passed')
+})

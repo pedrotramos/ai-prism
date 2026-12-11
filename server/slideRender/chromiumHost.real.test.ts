@@ -89,3 +89,27 @@ test('real: 6 concurrent renders on a 2-page pool all complete', async (t) => {
   assert.equal(rs.length, 6)
   assert.ok(rs.every((r) => r.png && r.lint.findings.length === 0))
 })
+
+// ---- T9 chart gate: a chart region carries visible marks, not an empty plot ---------------------------------------------------------------------------
+import { PNG } from 'pngjs'
+import { encodeChartAttr } from '../../shared/deckChartPlaceholders.ts'
+
+const BAR_SPEC = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }, { label: 'Leste', value: 22 }] }] }, format: { title: 'Sul lidera' } }
+const chartSlide = (spec: unknown) =>
+  `<section style="padding:40px;background:#ffffff"><h2 style="font:700 32px sans-serif;margin:0 0 16px">Receita por região</h2><figure id="c" class="prism-chart" data-size="full" style="margin:0" data-prism-chart='${encodeChartAttr(spec)}'></figure></section>`
+
+test('real: a chart figure is drawn offline: non-background pixels inside the chart rect, and the host reports 0 unrendered', async (t) => {
+  if (!needsBrowser(t)) return
+  const r = await host.render(chartSlide(BAR_SPEC))
+  assert.equal(r.charts?.figures, 1)
+  assert.equal(r.charts?.unrendered, 0)
+  const png = PNG.sync.read(r.png as Buffer)
+  // the figure sits under the 32px title inside a 40px padding: the 1120x520 plot box starts near (40, 100)
+  let ink = 0
+  for (let y = 120; y < 600; y++) for (let x = 60; x < 1180; x++) {
+    const i = (y * png.width + x) * 4
+    if (png.data[i]! < 235 || png.data[i + 1]! < 235 || png.data[i + 2]! < 235) ink++
+  }
+  assert.ok(ink > 5000, `the plot area has marks, not an empty box (ink pixels: ${ink})`)
+  assert.equal(r.metrics.requestsBlocked, 0)
+})
