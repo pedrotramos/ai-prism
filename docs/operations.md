@@ -1178,6 +1178,72 @@ On Databricks Apps (x86_64, no system browser) the host uses `@sparticuz/chromiu
 
 If the first render on a new deploy answers `renderer_unavailable`, read the log line `slide_render_unavailable` (the cause, never slide text). The usual causes are a missing library (the unpack did not run) or a platform without user namespaces; there is no switch that turns the sandbox off in production.
 
+### 6.22 Observability Center (2.0.0): what admins see and do
+
+The Observability Center is an admin page that shows what is happening on the platform without showing what people wrote.
+It has four tabs: **Activity**, **Shares**, **Agent approvals** and **Audit**.
+
+**Who can open it and how.** Only administrators. The sidebar has an **Observability** entry for admins (in the collapsed rail it
+is an icon with the same name); a non-admin has no entry. The page lives at `#/observability` and each tab at
+`#/observability/<tab>` (`activity`, `shares`, `agentApprovals`, `audit`). A non-admin who opens the link by hand sees the
+**Admins only** panel and nothing else: the server answers `403` to `GET /api/admin/observability/meta` and the page makes no other
+request. An unknown or hidden tab in the URL lands on the first visible tab.
+
+**Metadata only.** Admins see counts, kinds, e-mails and dates, never the title or content of a chat or an artifact. The page
+says so under its title. For Activity, Shares and Audit the database enforces it: those reads go through fixed-column
+`SECURITY DEFINER` functions that return no content column. One deliberate exception: to decide on an agent share request, the
+admin sees the **definition** of the exact agent version being approved (its graph and settings), so they approve what they read.
+That is the agent's definition only: never a run, a chat, an output or an artifact.
+
+| Tab | What it shows | Source |
+|---|---|---|
+| **Activity** | Totals for a period (active users, chats, turns, artifacts created and edited, images, tool calls and errors, model calls, tokens, estimated cost, calls without a price), turns per day, a top-100 users table (by cost, then turns), and breakdowns by kind, model, tool and artifact kind. The period is 7, 30 (the default) or 90 days, or a custom range of at most 90 days that ends today or earlier. | `GET /api/admin/observability/activity?from=&to=` |
+| **Shares** | Every share on the platform: owner, recipients, item kind, versions, access, expiry, creation, status and last viewed. Filter by status (`active` by default, `expired`, `revoked`, `all`) and by the owner's full e-mail. No title, token or snapshot is returned. | `GET /api/admin/shares?status=&owner=&limit=&cursor=` |
+| **Agent approvals** | The queue of Studio agents whose owner asked to share them workspace-wide or account-wide: approve, reject or revoke. | `GET /api/admin/agent-share-requests` and the decisions below it |
+| **Audit** | The admin audit trail, newest first, filtered by an action prefix (for example `share.`) and an actor hash. | `GET /api/admin/audit` (§6.8) |
+
+- **Drill-down is audited.** In Activity, opening one user from the users table reads `activity?user=<exact e-mail>`. The server writes
+  an `observability.user_view` row (the user as a keyed hash, never the e-mail, plus the period) **before** it reads the data. If the
+  audit write fails, the request fails and returns no data. The page says "This view is recorded in the audit log."
+- **Revoke a share.** In Shares an admin revokes an active share with `POST /api/admin/shares/:id/revoke`. A **reason of 1 to 500
+  characters** (after trimming) is required: an empty reason answers `400 reason_required`, a longer one `400 reason_too_long`. The
+  revoke, the owner's notification and the `share.revoke` audit row (`{ by: 'admin', reason }`) commit in one transaction, so none of
+  them exists without the others. A share that is unknown, expired or already revoked answers `404 share_not_found`. The owner
+  sees "An administrator revoked a share of yours." in the notifications bell (nothing is sent when the admin revokes their own share).
+- **Reject or revoke an agent share.** In Agent approvals, rejecting a request and revoking an approved share also need a reason of
+  1 to 500 characters. Each decision writes its `agent.share.*` audit row and the owner's bell notification together. Approving needs
+  the hash the admin reviewed (`409 hash_mismatch` if the agent changed), and an admin cannot decide their own request (`403 own_request`).
+- **Pending badge.** The number of requests waiting for a decision shows on the **Agent approvals** tab and on the sidebar entry
+  (it shows from 1 and reads `99+` above 99). It comes from `pendingAgentRequests` in `GET /api/admin/observability/meta` and refreshes
+  on every route change and after each decision.
+- **When agents are off.** The Agent approvals tab is hidden, and no badge shows, if `agent_studio_enabled` or
+  `agent_broad_share_enabled` is explicitly `false` in the app settings, or if the agent tables do not exist. The other tabs are
+  unaffected, and `meta` reports `agentApprovals: false` with `pendingAgentRequests: null`.
+- **Errors.** A period that is invalid or longer than 90 days answers `400 bad_period`, a malformed e-mail `400 invalid_user`, and a
+  query that exceeds the database's 10 s limit `503 activity_timeout` (the page asks for a shorter period). Every answer of the
+  `observability` and `shares` routes is `Cache-Control: private, no-store`: successes, route errors and the admin refusals (401, 403,
+  404). The app's global CSRF refusal (403) and malformed-JSON refusal (400) happen before these routes and carry no data, so they have
+  nothing to cache.
+
+**The hardening of the admin reads (migration 0046, "O1").** Before 2.0.0 two row-level security policies let the admin flag alone read
+all of `admin_audit` (0007) and `usage_ledger` (0010). That flag is a per-transaction setting the app writes itself, so a forged flag
+could read every row. Both policies are gone. The admin reads now use four `SECURITY DEFINER` functions
+(`aip_admin_list_audit`, `aip_admin_audit_count`, `aip_admin_bootstrap_seen`, `aip_admin_ledger_rollup`) over one policy,
+`aipo_definer_read`, that matches only inside those functions. Each function needs the flag, and every one but the boot check also needs
+a user identity, otherwise it returns nothing; none returns a content column. The migration is idempotent and has a `down`; roll the
+code back before running `down`, because the previous release reads the raw tables (§6.4).
+
+**Schedules are not in the center.** There is no Schedules tab in 2.0.0. The slot exists in the code but is hidden by a build flag, and
+a link to `#/observability/schedules` lands on the first visible tab. A view of every schedule with average cost per run, frequency, the
+last access date and an admin **pause** is **not shipped**: it comes in 2.x. Today schedules are managed in other places:
+
+- Owners manage their own scheduled agents at `#/schedules` (**Scheduled agents** in the sidebar and the Agents tab), where they enable
+  or disable a schedule and read the run history (see [agents.md](agents.md#scheduled-agents)).
+- Admins approve, reject or revoke a scheduled agent, and set the cost cap, with `GET /api/admin/agents`, its `approve`, `reject` and
+  `revoke` routes and `PUT /api/admin/agents/settings` (§6.15).
+
+Of what the request asked for, shares are the part the center both lists and acts on today: an admin can cancel a share there.
+
 ---
 
 ## 7. Scale and known limits

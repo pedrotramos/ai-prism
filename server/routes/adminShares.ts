@@ -40,6 +40,10 @@ export default function registerAdminShareRoutes(app: Express, deps: AdminShareR
     next()
   }
 
+  // Mounted before every route of the family (and so before auth and requireAdmin): an unknown path's 404 carries it too. The per-route
+  // `noStore` below stays, so a route registered without this prefix still has it.
+  app.use('/api/admin/shares', noStore)
+
   app.get('/api/admin/shares', noStore, auth, requireAdmin, async (req, res) => {
     try {
       const q = req.query

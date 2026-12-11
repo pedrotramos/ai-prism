@@ -36,13 +36,25 @@ export function parseUserFilter(v: unknown): string | null {
   return m && s.length <= USER_MAX && (m[1] as string).length <= LOCAL_MAX ? s : null
 }
 
-const fail = (res: import('express').Response, status: number, code: string) => res.status(status).json({ error: code, code })
+// every error carries the same `private, no-store` as a success (a cached 503 or 400 must never be replayed)
+const fail = (res: import('express').Response, status: number, code: string) => {
+  res.setHeader('Cache-Control', 'private, no-store')
+  return res.status(status).json({ error: code, code })
+}
 
 export default function registerAdminObservabilityRoutes(app: Express, deps: ObservabilityRouteDeps = {}) {
   const auth = deps.auth ?? realAuth
   const requireAdmin = deps.requireAdmin ?? realRequireAdmin
   const ensureReady = deps.ensureReady ?? realEnsureReady
   const db = deps.observability ?? realObservability
+
+  // Mounted FIRST, before auth and requireAdmin: their 401/403 (and an unknown path's 404) are sent from inside the middleware chain, so a
+  // header set only in the handlers or in fail() would miss them. Every response under this prefix is never cached.
+  const noStore: RequestHandler = (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store')
+    next()
+  }
+  app.use('/api/admin/observability', noStore)
 
   app.get('/api/admin/observability/meta', auth, requireAdmin, async (req, res) => {
     try {
