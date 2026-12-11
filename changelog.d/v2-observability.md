@@ -9,5 +9,6 @@
 
 ### Fixed
 
-- **The Observability Center's activity and meta routes now send `Cache-Control: private, no-store` on errors too.** An invalid
-  period, an invalid user, a timeout or an internal error used to answer without it, so only successful answers were uncacheable.
+- **Every answer of the Observability Center's `observability` and `shares` admin routes now sends `Cache-Control: private, no-store`.**
+  The header is set by a middleware mounted before authentication and the admin check, so the 401 and 403 refusals, an unknown
+  path's 404, invalid input, a timeout and an internal error carry it, not only the successful answers.

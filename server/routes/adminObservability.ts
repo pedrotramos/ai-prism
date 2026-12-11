@@ -48,6 +48,13 @@ export default function registerAdminObservabilityRoutes(app: Express, deps: Obs
   const ensureReady = deps.ensureReady ?? realEnsureReady
   const db = deps.observability ?? realObservability
 
+  // Mounted FIRST, before auth and requireAdmin: their 401/403 (and an unknown path's 404) are sent from inside the middleware chain, so a
+  // header set only in the handlers or in fail() would miss them. Every response under this prefix is never cached.
+  app.use('/api/admin/observability', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store')
+    next()
+  })
+
   app.get('/api/admin/observability/meta', auth, requireAdmin, async (req, res) => {
     try {
       await ensureReady(authed(req))
