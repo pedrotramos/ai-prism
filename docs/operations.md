@@ -1188,8 +1188,10 @@ is an icon with the same name); a non-admin has no entry. The page lives at `#/o
 request. An unknown or hidden tab in the URL lands on the first visible tab.
 
 **Metadata only.** Admins see counts, kinds, e-mails and dates, never the title or content of a chat or an artifact. The page
-says so under its title. The database enforces it: admin reads go through fixed-column `SECURITY DEFINER` functions that return
-no content column.
+says so under its title. For Activity, Shares and Audit the database enforces it: those reads go through fixed-column
+`SECURITY DEFINER` functions that return no content column. One deliberate exception: to decide on an agent share request, the
+admin sees the **definition** of the exact agent version being approved (its graph and settings), so they approve what they read.
+That is the agent's definition only: never a run, a chat, an output or an artifact.
 
 | Tab | What it shows | Source |
 |---|---|---|
@@ -1216,8 +1218,8 @@ no content column.
   `agent_broad_share_enabled` is explicitly `false` in the app settings, or if the agent tables do not exist. The other tabs are
   unaffected, and `meta` reports `agentApprovals: false` with `pendingAgentRequests: null`.
 - **Errors.** A period that is invalid or longer than 90 days answers `400 bad_period`, a malformed e-mail `400 invalid_user`, and a
-  query that exceeds the database's 10 s limit `503 activity_timeout` (the page asks for a shorter period). Every answer is
-  `Cache-Control: private, no-store`.
+  query that exceeds the database's 10 s limit `503 activity_timeout` (the page asks for a shorter period). Every answer of the
+  `observability` and `shares` routes, errors included, is `Cache-Control: private, no-store`.
 
 **The hardening of the admin reads (migration 0046, "O1").** Before 2.0.0 two row-level security policies let the admin flag alone read
 all of `admin_audit` (0007) and `usage_ledger` (0010). That flag is a per-transaction setting the app writes itself, so a forged flag
@@ -1229,7 +1231,7 @@ code back before running `down`, because the previous release reads the raw tabl
 
 **Schedules are not in the center.** There is no Schedules tab in 2.0.0. The slot exists in the code but is hidden by a build flag, and
 a link to `#/observability/schedules` lands on the first visible tab. A view of every schedule with average cost per run, frequency, the
-last run and an admin **pause** is **not shipped**: it comes in 2.x. Today schedules are managed in other places:
+last access date and an admin **pause** is **not shipped**: it comes in 2.x. Today schedules are managed in other places:
 
 - Owners manage their own scheduled agents at `#/schedules` (**Scheduled agents** in the sidebar and the Agents tab), where they enable
   or disable a schedule and read the run history (see [agents.md](agents.md#scheduled-agents)).

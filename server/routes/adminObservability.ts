@@ -36,7 +36,11 @@ export function parseUserFilter(v: unknown): string | null {
   return m && s.length <= USER_MAX && (m[1] as string).length <= LOCAL_MAX ? s : null
 }
 
-const fail = (res: import('express').Response, status: number, code: string) => res.status(status).json({ error: code, code })
+// every error carries the same `private, no-store` as a success (a cached 503 or 400 must never be replayed)
+const fail = (res: import('express').Response, status: number, code: string) => {
+  res.setHeader('Cache-Control', 'private, no-store')
+  return res.status(status).json({ error: code, code })
+}
 
 export default function registerAdminObservabilityRoutes(app: Express, deps: ObservabilityRouteDeps = {}) {
   const auth = deps.auth ?? realAuth

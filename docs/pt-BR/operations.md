@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=f92d243ccab5b240828480b7e6698085b6028578 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=fe9f11b00912019430ada2060a317da621428b18 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1202,14 +1202,16 @@ um ícone com o mesmo nome); quem não é admin não tem a entrada. A página fi
 requisição. Uma aba desconhecida ou oculta na URL cai na primeira aba visível.
 
 **Somente metadados.** Os admins veem contagens, tipos, e-mails e datas, nunca o título nem o conteúdo de um chat ou de um artefato. A
-página diz isso sob o título. O banco garante: as leituras de admin passam por funções `SECURITY DEFINER` de colunas fixas que não
-devolvem nenhuma coluna de conteúdo.
+página diz isso sob o título. Em Atividade, Compartilhamentos e Auditoria o banco garante: essas leituras passam por funções
+`SECURITY DEFINER` de colunas fixas que não devolvem nenhuma coluna de conteúdo. Uma exceção deliberada: para decidir sobre um
+pedido de compartilhamento de agente, o admin vê a **definição** da versão exata do agente que está aprovando (grafo e
+configurações), para aprovar o que leu. É só a definição do agente: nunca uma execução, um chat, uma saída ou um artefato.
 
 | Aba | O que mostra | Origem |
 |---|---|---|
 | **Atividade** | Totais do período (usuários ativos, chats, turnos, artefatos criados e editados, imagens, chamadas e erros de ferramentas, chamadas de modelo, tokens, custo estimado, chamadas sem preço), turnos por dia, uma tabela dos 100 primeiros usuários (por custo e depois turnos) e quebras por tipo, modelo, ferramenta e tipo de artefato. O período é de 7, 30 (o padrão) ou 90 dias, ou um intervalo livre de no máximo 90 dias que termina hoje ou antes. | `GET /api/admin/observability/activity?from=&to=` |
 | **Compartilhamentos** | Todo compartilhamento da plataforma: dono, destinatários, tipo do item, versões, acesso, validade, criação, status e última visualização. Filtre por status (`active` por padrão, `expired`, `revoked`, `all`) e pelo e-mail completo do dono. Nenhum título, token ou snapshot é devolvido. | `GET /api/admin/shares?status=&owner=&limit=&cursor=` |
-| **Aprovações de agentes** | A fila de agentes do Studio cujo dono pediu para compartilhá-los com todo o workspace ou toda a conta: aprovar, rejeitar ou revogar. | `GET /api/admin/agent-share-requests` e as decisões abaixo dela |
+| **Aprovações de agentes** | A fila de agentes do Studio cujo dono pediu para compartilhá-los com todo o workspace ou toda a conta: aprovar, rejeitar ou revogar. | `GET /api/admin/agent-share-requests` e as rotas de decisão |
 | **Auditoria** | A trilha de auditoria de admin, da mais nova para a mais antiga, filtrada por prefixo de ação (por exemplo `share.`) e por hash do ator. | `GET /api/admin/audit` (§6.8) |
 
 - **A consulta por usuário é auditada.** Em Atividade, abrir um usuário da tabela lê `activity?user=<e-mail exato>`. O servidor grava
@@ -1232,8 +1234,8 @@ devolvem nenhuma coluna de conteúdo.
   `agent_broad_share_enabled` estiver explicitamente `false` nas configurações do app, ou se as tabelas de agentes não existirem. As
   outras abas não mudam, e o `meta` informa `agentApprovals: false` com `pendingAgentRequests: null`.
 - **Erros.** Um período inválido ou maior que 90 dias responde `400 bad_period`, um e-mail malformado `400 invalid_user`, e uma
-  consulta que passa do limite de 10 s do banco `503 activity_timeout` (a página pede um período menor). Toda resposta leva
-  `Cache-Control: private, no-store`.
+  consulta que passa do limite de 10 s do banco `503 activity_timeout` (a página pede um período menor). Toda resposta das rotas
+  `observability` e `shares`, erros incluídos, leva `Cache-Control: private, no-store`.
 
 **O endurecimento das leituras de admin (migração 0046, "O1").** Antes da 2.0.0 duas políticas de segurança por linha deixavam só a
 flag de admin ler todo o `admin_audit` (0007) e todo o `usage_ledger` (0010). Essa flag é uma configuração por transação que o próprio
@@ -1245,7 +1247,7 @@ tem `down`; volte o código antes de rodar o `down`, porque a versão anterior l
 
 **Os agendamentos não estão na central.** Não há aba Agendamentos na 2.0.0. O espaço existe no código, mas fica oculto por uma flag de
 build, e um link para `#/observability/schedules` cai na primeira aba visível. Uma visão de todos os agendamentos com custo médio por
-execução, frequência, última execução e **pausa** pelo admin **não foi entregue**: vem na 2.x. Hoje os agendamentos são geridos em
+execução, frequência, data do último acesso e **pausa** pelo admin **não foi entregue**: vem na 2.x. Hoje os agendamentos são geridos em
 outros lugares:
 
 - Cada dono gere os próprios agentes agendados em `#/schedules` (**Agentes agendados** na barra lateral e na aba Agentes), onde liga ou

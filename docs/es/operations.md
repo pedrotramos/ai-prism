@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=f92d243ccab5b240828480b7e6698085b6028578 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=fe9f11b00912019430ada2060a317da621428b18 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1214,14 +1214,16 @@ contraída es un ícono con el mismo nombre); quien no es admin no tiene la entr
 solicitud. Una pestaña desconocida u oculta en la URL cae en la primera pestaña visible.
 
 **Solo metadatos.** Los admins ven conteos, tipos, correos y fechas, nunca el título ni el contenido de un chat o de un artefacto. La
-página lo dice bajo el título. La base de datos lo garantiza: las lecturas de admin pasan por funciones `SECURITY DEFINER` de columnas
-fijas que no devuelven ninguna columna de contenido.
+página lo dice bajo el título. En Actividad, Recursos compartidos y Auditoría la base de datos lo garantiza: esas lecturas pasan por
+funciones `SECURITY DEFINER` de columnas fijas que no devuelven ninguna columna de contenido. Una excepción deliberada: para decidir
+sobre una solicitud de compartir un agente, el admin ve la **definición** de la versión exacta del agente que aprueba (grafo y
+ajustes), para aprobar lo que leyó. Es solo la definición del agente: nunca una ejecución, un chat, una salida ni un artefacto.
 
 | Pestaña | Qué muestra | Origen |
 |---|---|---|
 | **Actividad** | Totales del período (usuarios activos, chats, turnos, artefactos creados y editados, imágenes, llamadas y errores de herramientas, llamadas al modelo, tokens, costo estimado, llamadas sin precio), turnos por día, una tabla de los 100 primeros usuarios (por costo y luego turnos) y desgloses por tipo, modelo, herramienta y tipo de artefacto. El período es de 7, 30 (el predeterminado) o 90 días, o un rango libre de máximo 90 días que termina hoy o antes. | `GET /api/admin/observability/activity?from=&to=` |
 | **Recursos compartidos** | Todo recurso compartido de la plataforma: propietario, destinatarios, tipo del elemento, versiones, acceso, vencimiento, creación, estado y última visualización. Filtre por estado (`active` por defecto, `expired`, `revoked`, `all`) y por el correo completo del propietario. No se devuelve título, token ni snapshot. | `GET /api/admin/shares?status=&owner=&limit=&cursor=` |
-| **Aprobaciones de agentes** | La cola de agentes del Studio cuyo propietario pidió compartirlos con todo el workspace o toda la cuenta: aprobar, rechazar o revocar. | `GET /api/admin/agent-share-requests` y las decisiones debajo de ella |
+| **Aprobaciones de agentes** | La cola de agentes del Studio cuyo propietario pidió compartirlos con todo el workspace o toda la cuenta: aprobar, rechazar o revocar. | `GET /api/admin/agent-share-requests` y las rutas para decidir |
 | **Auditoría** | El registro de auditoría de admin, del más nuevo al más antiguo, filtrado por prefijo de acción (por ejemplo `share.`) y por hash del actor. | `GET /api/admin/audit` (§6.8) |
 
 - **La consulta por usuario se audita.** En Actividad, abrir un usuario de la tabla lee `activity?user=<correo exacto>`. El servidor
@@ -1245,8 +1247,8 @@ fijas que no devuelven ninguna columna de contenido.
   `agent_broad_share_enabled` está explícitamente en `false` en los ajustes de la app, o si las tablas de agentes no existen. Las demás
   pestañas no cambian, y `meta` informa `agentApprovals: false` con `pendingAgentRequests: null`.
 - **Errores.** Un período inválido o de más de 90 días responde `400 bad_period`, un correo mal formado `400 invalid_user`, y una
-  consulta que supera el límite de 10 s de la base `503 activity_timeout` (la página pide un período menor). Toda respuesta lleva
-  `Cache-Control: private, no-store`.
+  consulta que supera el límite de 10 s de la base `503 activity_timeout` (la página pide un período menor). Toda respuesta de las rutas
+  `observability` y `shares`, errores incluidos, lleva `Cache-Control: private, no-store`.
 
 **El endurecimiento de las lecturas de admin (migración 0046, "O1").** Antes de la 2.0.0 dos políticas de seguridad por fila dejaban
 que solo la bandera de admin leyera todo `admin_audit` (0007) y todo `usage_ledger` (0010). Esa bandera es un ajuste por transacción que
@@ -1259,7 +1261,7 @@ versión anterior lee las tablas crudas (§6.4).
 
 **Las programaciones no están en el centro.** No hay pestaña Programaciones en la 2.0.0. El espacio existe en el código, pero queda
 oculto por una bandera de build, y un enlace a `#/observability/schedules` cae en la primera pestaña visible. Una vista de todas las
-programaciones con costo medio por ejecución, frecuencia, última ejecución y **pausa** por el admin **no se entregó**: llega en la 2.x.
+programaciones con costo medio por ejecución, frecuencia, fecha del último acceso y **pausa** por el admin **no se entregó**: llega en la 2.x.
 Hoy las programaciones se gestionan en otros lugares:
 
 - Cada propietario gestiona sus agentes programados en `#/schedules` (**Agentes programados** en la barra lateral y en la pestaña
