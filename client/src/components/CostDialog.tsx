@@ -8,7 +8,7 @@ import type { UsageSummary } from './CostMeter.tsx'
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 
 // the ledger kinds, in the order the breakdown lists them
-const KINDS = ['chat', 'tweak', 'artifact', 'image', 'media', 'intent', 'title', 'embedding', 'asset_label', 'web_search']
+const KINDS = ['chat', 'tweak', 'artifact', 'image', 'media', 'intent', 'title', 'embedding', 'asset_label', 'web_search', 'deck_review']
 
 // $0 reads better as "$0.00" than "<$0.01" on a ledger that hasn't run yet
 const money = (v?: number) => (v !== undefined && v > 0 ? fmtCost(v) : '$0.00')

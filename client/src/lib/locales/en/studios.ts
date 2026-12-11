@@ -1,5 +1,5 @@
 // English UI catalog — studios: deck, spreadsheet and document studios.
-// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
+// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deck.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // DocumentStudio
@@ -253,6 +253,37 @@ export default {
   'deckStudio.building': 'Building the slides…',
   'deckStudio.live.title': 'Slide {n}, being built',
   'deckStudio.live.chip': 'building',
+  // the visual review of a deck (T8): the banner, the rail chips, the summary
+  'deck.review.generating': 'Building slides ({n} of {total})',
+  'deck.review.reviewing': 'Reviewing the deck visually: you can browse, editing is back when it finishes',
+  'deck.review.summary': 'Visual review: {checked} slides checked, {fixed} adjusted',
+  'deck.review.remaining': '{n} visual alerts left',
+  'deck.review.remainingOne': '1 visual alert left',
+  'deck.review.skipped': 'Visual review unavailable: the deck was delivered without verification',
+  'deck.review.notChecked': '{n} slides were not checked',
+  'deck.review.notCheckedOne': '1 slide was not checked',
+  'deck.review.alertsLeft': 'Alerts left',
+  'deck.review.chip.building': 'building',
+  'deck.review.chip.checking': 'checking',
+  'deck.review.chip.fixing': 'fixing',
+  'deck.review.chip.ok': 'ok',
+  'deck.review.chip.fixed': 'fixed',
+  'deck.review.chip.alerts': '{n} alerts',
+  'deck.review.chip.alertsOne': '1 alert',
+  'deck.review.chip.skipped': 'not checked',
+  'deck.review.rule.text_overflow': 'Text overflow',
+  'deck.review.rule.out_of_bounds': 'Out of bounds',
+  'deck.review.rule.text_overlap': 'Text overlap',
+  'deck.review.rule.misalignment': 'Misalignment',
+  'deck.review.rule.spacing': 'Spacing',
+  'deck.review.rule.contrast': 'Low contrast',
+  'deck.review.rule.font_fallback': 'Font fallback',
+  'deck.review.rule.broken_asset': 'Broken image',
+  'deck.review.rule.unknown_token': 'Unknown token',
+  'deck.review.rule.empty_slide': 'Empty slide',
+  'deck.review.rule.cropped_image': 'Cropped image',
+  'deck.review.rule.crowded': 'Crowded',
+  'deck.review.rule.inconsistent_style': 'Inconsistent style',
   'deckStudio.revertSemanticTitle': 'Discards the elements and returns to the original structured layout',
   'deckStudio.revertSemantic': 'Revert to semantic layout',
   'deckStudio.field.background': 'Background',

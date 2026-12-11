@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applySlideDelta } from '../../components/deck/liveSlide.ts'
+import { applySlideReview } from '../../components/deck/deckReview.ts'
+import type { ReviewSummaryLike } from '../../components/deck/deckReview.ts'
 import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
@@ -34,6 +36,8 @@ type TurnEvent =
   | { type: 'deck_stream_start'; title?: string; total?: number }
   | { type: 'deck_slide'; index: number; html: string }
   | { type: 'deck_slide_delta'; index: number; attempt: number; chunk: string; reset?: boolean }
+  | { type: 'deck_slide_review'; index: number; state: string; attempt?: number; counts?: Record<string, number> }
+  | { type: 'deck_review_summary'; summary: ReviewSummaryLike }
   | { type: 'reasoning'; value: string }
   | { type: 'skill_active'; skills?: unknown[] }
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
@@ -132,6 +136,8 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // finalize (run in every stream `finally`), tear the streaming deck down and
   // surface an honest error instead of leaving a dead spinner.
   let deckStreamStarted = false
+  // the lock's phase of a deck being created arrives BEFORE its deck_stream_start (the lease is announced first): kept here until the streaming deck exists
+  let newDeckPhase: 'generating' | 'reviewing' | null = null
   let deckDelivered = false
   // Coalesce high-frequency content updates into ONE paint per animation frame
   // instead of one setState (→ full App re-render + markdown reparse) per token.
@@ -174,7 +180,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         // the blind spinner). The persisted deck (blocks event) supersedes it.
         // `total` (slides planned) drives "Building slide N of M"; absent when the
         // model writes the deck inline and the count is unknown until it ends
-        setStreamingDeck?.({ title: ev.title || '', total: Number.isInteger(ev.total) ? ev.total : null, slides: [], meta: { format: 'html' }, streaming: true })
+        setStreamingDeck?.({ title: ev.title || '', total: Number.isInteger(ev.total) ? ev.total : null, slides: [], meta: { format: 'html' }, streaming: true, phase: newDeckPhase })
         setDeckStudioId?.('streaming')
         deckStreamStarted = true
         break
@@ -199,6 +205,13 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
           while (slides.length <= ev.index) slides.push(undefined)
           return { ...(d || { meta: { format: 'html' }, streaming: true }), slides, live: applySlideDelta(d?.live, ev) }
         })
+        break
+      case 'deck_slide_review':
+        // the visual review of a slide (design-slides §4.5): the rail chip follows it. Only a deck already streaming is touched: a review event never opens one
+        setStreamingDeck?.((d) => (d ? { ...d, reviews: applySlideReview(d.reviews, ev) } : d))
+        break
+      case 'deck_review_summary':
+        setStreamingDeck?.((d) => (d ? { ...d, review: ev.summary } : d))
         break
       case 'reasoning':
         // native reasoning/thinking tokens streamed by the model — shown live in
@@ -274,6 +287,11 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
       // versioning-v4: an AI edit holds an artifact (the studio of that artifact locks), its sealed version landed (it unlocks and reloads), or the edit was refused
       // (no row, no version: a notice under the answer, once per artifact). The three turn routes share this handler, so they stay in parity.
       case 'artifact_phase':
+        // a deck being created has no row yet (artifactId null): its phase rides the streaming deck, which is what the studio's banner reads
+        if (ev.artifactKind === 'deck' && ev.artifactId == null) {
+          newDeckPhase = ev.phase === 'generating' || ev.phase === 'reviewing' ? ev.phase : null
+          setStreamingDeck?.((d) => (d ? { ...d, phase: newDeckPhase } : d))
+        }
         emitArtifactPhase({ artifactKind: ev.artifactKind, artifactId: ev.artifactId, phase: ev.phase, versionNo: ev.versionNo })
         break
       case 'artifact_version':

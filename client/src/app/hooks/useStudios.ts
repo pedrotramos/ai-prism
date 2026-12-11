@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReviewSummaryLike, SlideReviews } from '../../components/deck/deckReview.ts'
 
 // Which artifact Studio is open (deck, spreadsheet, document). A Studio is
 // scoped to the conversation it was opened from: all three close when the
@@ -14,6 +15,10 @@ interface StreamingDeck {
   slides: (string | undefined)[]
   /** live build: partial HTML of the slides still being written, by index (cleared per slide when its deck_slide lands) */
   live?: Record<number, string>
+  /** the visual review: each slide's chip, the phase of the lock (a deck being created has no row to carry it) and the summary once it ends */
+  reviews?: SlideReviews
+  phase?: 'generating' | 'reviewing' | null
+  review?: ReviewSummaryLike
   meta: { format: string }
   streaming: boolean
 }

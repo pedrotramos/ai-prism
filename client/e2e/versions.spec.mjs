@@ -312,7 +312,7 @@ for (const theme of ['light', 'dark']) {
     await expect(root.getByText('Slide 2 of 3').first()).toBeVisible()
     await shot(page, `lock-generating-${theme}-en`)
     await page.evaluate((id) => emit('prism:artifact-phase', { artifactKind: 'deck', artifactId: id, phase: 'reviewing' }), ids.deck)
-    await expect(root.locator('[data-version-lock="reviewing"]')).toContainText('Reviewing visually…')
+    await expect(root.locator('[data-version-lock="reviewing"]')).toContainText('Reviewing the deck visually')
     // the commit lands: the lease ended with it, so the studio unlocks on artifact_version (no wait for idle) and reloads the head
     model.versionNo = 5
     model.head = { ...model.head, revision: 12 }

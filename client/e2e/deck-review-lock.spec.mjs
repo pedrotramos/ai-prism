@@ -6,7 +6,10 @@
 // The turn stream is fed through window.__sse and the versions API from page.route, so nothing here needs a model.
 import { mkdirSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
-import { loadFixtures, newVariantContext, sendPrompt, contextOptions, FETCH_SHIM } from './lib.mjs'
+import AxeBuilder from '@axe-core/playwright'
+import { loadFixtures, newVariantContext, sendPrompt, contextOptions, FETCH_SHIM, AXE_TAGS } from './lib.mjs'
+
+const VIEWPORT = { width: 1280, height: 800 } // the review screenshots are taken at 1280 px
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -18,6 +21,11 @@ const shot = async (page, name) => {
   await page.waitForTimeout(700) // the slide iframes paint after the studio's fade-in
   await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
+const axeClean = async (page) => {
+  await page.waitForTimeout(900) // the studio and its banners fade in: axe must read the settled colors
+  const res = await new AxeBuilder({ page }).include(STUDIO).exclude('iframe').withTags(AXE_TAGS).analyze()
+  expect(res.violations.map((x) => `${x.id} (${x.nodes.length}): ${x.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([])
+}
 const EMIT = `window.emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }))`
 
 const REVIEW_INCOMPLETE = { checked: 3, fixed: 1, issues: 1, skipped: 0, remaining: { text_overflow: 2, contrast: 1 }, mode: 'full' }
@@ -27,7 +35,7 @@ const REVIEW_SKIPPED = { checked: 0, fixed: 0, issues: 0, skipped: 3, remaining:
 /** The persisted deck of the fixture with a `meta.review`, and a /state that follows `model.phase`. */
 async function open(browser, { theme = 'dark', locale = 'en-US', review = undefined } = {}) {
   const model = { phase: 'idle', review }
-  const ctx = await browser.newContext({ ...contextOptions({ theme, mobile: false, locale }) })
+  const ctx = await browser.newContext({ ...contextOptions({ theme, mobile: false, locale }), viewport: VIEWPORT })
   await ctx.addInitScript((th) => { try { localStorage.setItem('prism-theme', th) } catch {} }, theme)
   await ctx.addInitScript(FETCH_SHIM)
   await ctx.addInitScript(EMIT)
@@ -123,9 +131,10 @@ async function openStream(page, baseURL, total = 3) {
 const push = (page, ev) => page.evaluate((e) => window.__sse.push(e), ev)
 const SECTION = '<section class="slide" style="display:flex;flex-direction:column;padding:64px;background:var(--background);color:var(--primary)">'
 
-test('a deck being created: the rail chips follow the review events and the summary lands with the deck', async ({ browser, baseURL }) => {
-  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+for (const theme of ['light', 'dark']) test(`a deck being created: the rail chips follow the review events and the summary lands with the deck (${theme})`, async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme, mobile: false })
   const page = await ctx.newPage()
+  await page.setViewportSize(VIEWPORT)
   await openStream(page, baseURL)
   const root = page.locator(STUDIO)
   const chip = (n) => root.locator(`[data-review-chip][data-slide="${n}"]`)
@@ -139,6 +148,8 @@ test('a deck being created: the rail chips follow the review events and the summ
   await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
   await push(page, { type: 'deck_slide_review', index: 0, state: 'fixing', attempt: 1 })
   await expect(chip(1)).toHaveAttribute('data-review-chip', 'fixing')
+  await axeClean(page)
+  await shot(page, `studio-building-reviewing-${theme}`)
   await push(page, { type: 'deck_slide_review', index: 0, state: 'fixed', attempt: 1, counts: {} })
   await push(page, { type: 'deck_slide', index: 0, html: SECTION + '<h2>Receita cresceu</h2></section>' })
   await expect(chip(1)).toHaveAttribute('data-review-chip', 'fixed')
@@ -150,13 +161,17 @@ test('a deck being created: the rail chips follow the review events and the summ
   await push(page, { type: 'deck_slide', index: 2, html: SECTION + '<h2>Três</h2></section>' })
   await push(page, { type: 'deck_slide_review', index: 2, state: 'passed', attempt: 0, counts: {} })
   await expect(chip(3)).toHaveAttribute('data-review-chip', 'ok')
+  await axeClean(page) // ok, fixed and alerts chips on the rail
 
+  // the server's order: the lease is released (idle), then the summary
+  await push(page, { type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: 'idle' })
+  await expect(root.locator('[data-version-lock]')).toHaveCount(0)
   await push(page, { type: 'deck_review_summary', summary: REVIEW_INCOMPLETE })
   const summary = root.locator('[data-deck-review="incomplete"]')
   await expect(summary).toContainText('Visual review: 3 slides checked, 1 adjusted')
   await expect(summary).toContainText('3 visual alerts left')
   await expect(root.locator('[data-deck-review="fixed"], [data-deck-review="passed"]')).toHaveCount(0)
-  await shot(page, 'studio-after-review-dark')
+  await shot(page, `studio-stream-after-review-${theme}`)
   await ctx.close()
 })
 
@@ -210,3 +225,18 @@ test('the summary line is localized (pt, es)', async ({ browser, baseURL }) => {
     await ctx.close()
   }
 })
+
+for (const theme of ['light', 'dark']) {
+  test(`axe is clean with the reviewing banner, the chips and the summary (${theme})`, async ({ browser, baseURL }) => {
+    const { ctx, page, model } = await open(browser, { theme, review: REVIEW_INCOMPLETE })
+    const root = await openDeckStudio(page, baseURL)
+    await expect(root.locator('[data-deck-review="incomplete"]')).toBeVisible()
+    const clean = () => axeClean(page)
+    await clean()
+    model.phase = 'reviewing'
+    await phase(page, 'reviewing')
+    await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+    await clean()
+    await ctx.close()
+  })
+}

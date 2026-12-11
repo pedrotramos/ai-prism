@@ -20,7 +20,10 @@ import { usePromptImages } from '../hooks/usePromptImages.ts'
 import { tweakImagePayload } from '../lib/promptImages.ts'
 import StudioAIPanelJs from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
-import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
+import { ReviewChip, ReviewSummary } from './deck/DeckReviewParts.tsx'
+import { bannerFor, chipFor } from './deck/deckReview.ts'
+import type { ReviewSummaryLike, SlideReviews } from './deck/deckReview.ts'
+import { VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
 import { inertAttr } from './studio/versionsLogic.ts'
 import {
@@ -127,6 +130,10 @@ interface Deck {
   streaming?: boolean
   total?: number
   live?: Record<number, string>
+  /** the visual review (T8): the rail chips, the lock's phase while the deck is being created, and the summary the stream delivered */
+  reviews?: SlideReviews
+  phase?: 'generating' | 'reviewing' | null
+  review?: ReviewSummaryLike
   [key: string]: unknown
 }
 interface DsTemplate {
@@ -1345,6 +1352,10 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   const canTweak = isHtmlDeck && !!deck && !deck.streaming && !!deck.id && !!slide
   /* data */ const stageMax = { maxWidth: 'calc((100dvh - 24rem) * 1.7778)' }
   const received = deck?.slides ? deck.slides.filter(Boolean).length : 0
+  // the lock's banner (T8). A deck being created has no row to lock: its phase rides the stream. Editing is off for both (the lock), navigation and Present are not.
+  const lockPhase = deck?.streaming ? (deck.phase ?? null) : versioning.locked ? versioning.lock.phase : null
+  const lockBanner = bannerFor({ phase: lockPhase, received, total: deck?.total })
+  const reviewSummary = lockPhase ? null : deck?.streaming ? deck.review : (deck?.meta as { review?: ReviewSummaryLike } | undefined)?.review
   const aiPlaceholder =
     effectiveScope === 'deck'
       ? t('deckStudio.tweak.placeholderDeck')
@@ -1546,8 +1557,18 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
         }
       />
 
-      <LockBanner v={versioning} />
+      {lockBanner && (
+        <div role="status" data-version-lock={lockPhase} className="shrink-0 flex items-center gap-2 border-b border-border bg-warning-soft px-3 md:px-4 py-1.5 text-label text-warning">
+          <span className="w-3 h-3 rounded-pill border-2 border-current border-t-transparent motion-safe:animate-spin shrink-0" aria-hidden />
+          <span className="font-semibold">{t(lockBanner.key, lockBanner.vars)}</span>
+        </div>
+      )}
       <ViewingBar v={versioning} onExport={() => exportPptx('universal')} />
+      {reviewSummary && (
+        <div className="shrink-0 border-b border-border-soft px-3 md:px-4 py-1.5">
+          <ReviewSummary review={reviewSummary} />
+        </div>
+      )}
 
       {loadError && !loading ? (
         <div className="flex-1 grid place-items-center">
@@ -1632,10 +1653,12 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
                   {s ? (
                     <HtmlSlideFrame decorative html={typeof s === 'string' ? s : s?.html} template={template} docVersion={deckDocVersion(deck)} title={`${deck.title} — ${i + 1}`} className="rounded-card" />
                   ) : (
-                    <div className="relative aspect-video rounded-card bg-surface-2 motion-safe:animate-pulse" aria-hidden={deck.live?.[i] === undefined || undefined}>
-                      {deck.live?.[i] !== undefined && <span className="absolute inset-x-0 bottom-1 text-center text-caption text-muted">{t('deckStudio.live.chip')}</span>}
-                    </div>
+                    <div className="relative aspect-video rounded-card bg-surface-2 motion-safe:animate-pulse" aria-hidden />
                   )}
+                  {(() => {
+                    const chip = chipFor(i, { slides: deck.slides, live: deck.live, reviews: deck.reviews })
+                    return chip ? <ReviewChip chip={chip} index={i} /> : null
+                  })()}
                   <button
                     type="button"
                     onClick={() => goSlide(i)}

@@ -1,5 +1,5 @@
 // Portuguese (pt-BR) UI catalog — studios: deck, spreadsheet and document studios.
-// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
+// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deck.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/studios.ts'
 
@@ -155,6 +155,37 @@ const catalog: Record<keyof typeof en, string> = {
   'deckStudio.building': 'Montando os slides…',
   'deckStudio.live.title': 'Slide {n}, em construção',
   'deckStudio.live.chip': 'montando',
+  // the visual review of a deck (T8): the banner, the rail chips, the summary
+  'deck.review.generating': 'Gerando slides ({n} de {total})',
+  'deck.review.reviewing': 'Revisando o deck visualmente: você pode navegar; a edição volta ao terminar',
+  'deck.review.summary': 'Revisão visual: {checked} slides verificados, {fixed} com ajustes',
+  'deck.review.remaining': '{n} alertas visuais restantes',
+  'deck.review.remainingOne': '1 alerta visual restante',
+  'deck.review.skipped': 'Revisão visual indisponível: o deck foi entregue sem verificação',
+  'deck.review.notChecked': '{n} slides não foram verificados',
+  'deck.review.notCheckedOne': '1 slide não foi verificado',
+  'deck.review.alertsLeft': 'Alertas restantes',
+  'deck.review.chip.building': 'montando',
+  'deck.review.chip.checking': 'verificando',
+  'deck.review.chip.fixing': 'ajustando',
+  'deck.review.chip.ok': 'ok',
+  'deck.review.chip.fixed': 'ajustado',
+  'deck.review.chip.alerts': '{n} alertas',
+  'deck.review.chip.alertsOne': '1 alerta',
+  'deck.review.chip.skipped': 'não verificado',
+  'deck.review.rule.text_overflow': 'Texto transbordando',
+  'deck.review.rule.out_of_bounds': 'Fora dos limites',
+  'deck.review.rule.text_overlap': 'Texto sobreposto',
+  'deck.review.rule.misalignment': 'Desalinhamento',
+  'deck.review.rule.spacing': 'Espaçamento',
+  'deck.review.rule.contrast': 'Contraste baixo',
+  'deck.review.rule.font_fallback': 'Fonte substituída',
+  'deck.review.rule.broken_asset': 'Imagem quebrada',
+  'deck.review.rule.unknown_token': 'Token desconhecido',
+  'deck.review.rule.empty_slide': 'Slide vazio',
+  'deck.review.rule.cropped_image': 'Imagem cortada',
+  'deck.review.rule.crowded': 'Slide carregado',
+  'deck.review.rule.inconsistent_style': 'Estilo inconsistente',
   'deckStudio.htmlEdit.toggle': 'Editar',
   'deckStudio.htmlEdit.toggleTitle': 'Editar o slide diretamente: clique em qualquer elemento para ajustá-lo',
   'deckStudio.htmlEdit.layers': 'Elementos',
