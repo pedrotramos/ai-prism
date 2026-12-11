@@ -3,7 +3,7 @@
 //   node --test server/deckReview.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN } from './deckReview.ts'
+import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN, reviewEventOf } from './deckReview.ts'
 import { RenderError } from './slideRender/host.ts'
 import type { LintRule } from '../shared/slideLint/types.ts'
 
@@ -665,4 +665,11 @@ test('a chart that rendered is reviewed like any other slide', async () => {
   const { d } = depsOf({ host })
   const r = await reviewSlide(input(), d)
   assert.equal(r.review.outcome, 'passed')
+})
+
+test('reviewEventOf: the one SSE shape of a per-slide review state; a skip carries its reason, nothing else leaks', () => {
+  assert.deepEqual(reviewEventOf(2, 'checking'), { type: 'deck_slide_review', index: 2, state: 'checking', attempt: 0 })
+  assert.deepEqual(reviewEventOf(0, 'fixed', { attempt: 1, counts: { text_overflow: 0 } }), { type: 'deck_slide_review', index: 0, state: 'fixed', attempt: 1, counts: { text_overflow: 0 } })
+  assert.deepEqual(reviewEventOf(1, 'skipped', { reason: 'chart_unrendered', html: '<p>secret</p>' }), { type: 'deck_slide_review', index: 1, state: 'skipped', attempt: 0, reason: 'chart_unrendered' })
+  assert.equal('reason' in reviewEventOf(1, 'skipped', { reason: 42 }), false, 'a non-string reason is dropped')
 })

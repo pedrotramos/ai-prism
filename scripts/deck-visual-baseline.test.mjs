@@ -12,7 +12,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
-  precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS,
+  precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS, reviewOutcomeOf, compareSets,
 } from './deck-visual-baseline.mjs'
 
 const finding = (rule, severity = 'error') => ({ rule, severity, path: 'section>div', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} })
@@ -335,4 +335,67 @@ test('BudgetGuard settles a reservation: reserved goes back to 0 and the actual 
   assert.equal(g.spent, 5)
   assert.equal(g.canStart(5), true)
   assert.equal(g.canStart(0.01), false)
+})
+
+// ---- T9: the AFTER run records the review and compares against the §7.2 targets ---------------------------------------------------------------------
+
+test('collectTurn records the review: per-slide states with their skip reason, the summary and the tail after the last streamed slide', () => {
+  const ev = (t, event) => ({ t, event })
+  const turn = collectTurn([
+    ev(10, { type: 'meta', sessionId: 5 }),
+    ev(1000, { type: 'deck_slide_delta', index: 0, chunk: 'a' }),
+    ev(2000, { type: 'deck_slide_review', index: 0, state: 'checking', attempt: 0 }),
+    ev(3000, { type: 'deck_slide_delta', index: 1, chunk: 'b' }),
+    ev(4000, { type: 'deck_slide_review', index: 0, state: 'fixed', attempt: 1, counts: { contrast: 0 } }),
+    ev(9000, { type: 'deck_slide_review', index: 1, state: 'skipped', attempt: 0, reason: 'chart_unrendered' }),
+    ev(10000, { type: 'deck_review_summary', summary: { checked: 1, fixed: 1, issues: 0, skipped: 1, remaining: {}, mode: 'full' } }),
+    ev(10100, { type: 'blocks', blocks: [{ type: 'deck-html', slides: ['<section>a</section>', '<section>b</section>'] }] }),
+  ])
+  assert.equal(turn.review.tailMs, 7000, 'summary time minus the last streamed delta')
+  assert.deepEqual(turn.review.slides, { 0: { state: 'fixed', fixes: 1 }, 1: { state: 'skipped', reason: 'chart_unrendered', fixes: 0 } })
+  assert.equal(turn.review.summary.skipped, 1)
+  assert.equal(collectTurn([ev(1, { type: 'done' })]).review, null, 'no review events, no review')
+})
+
+test('reviewOutcomeOf mirrors leaseOutcomeOf: incomplete unless fully clean; passed vs fixed', () => {
+  const s = (o) => ({ checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', ...o })
+  assert.equal(reviewOutcomeOf(s({})), 'passed')
+  assert.equal(reviewOutcomeOf(s({ fixed: 1 })), 'fixed')
+  assert.equal(reviewOutcomeOf(s({ skipped: 1 })), 'incomplete')
+  assert.equal(reviewOutcomeOf(s({ issues: 1 })), 'incomplete')
+  assert.equal(reviewOutcomeOf(s({ remaining: { contrast: 2 } })), 'incomplete')
+  assert.equal(reviewOutcomeOf(s({ checked: 0 })), 'incomplete')
+  assert.equal(reviewOutcomeOf(null), null)
+})
+
+test('deckMetrics carries the review: outcome, tail, skipped reasons and the review ledger share', () => {
+  const m = deckMetrics([{ html: '<section>a</section>', m: slideMetrics(report([])) }], {
+    review: { tailMs: 12000, summary: { checked: 1, fixed: 0, issues: 0, skipped: 1, remaining: {}, mode: 'full' }, slides: { 0: { state: 'skipped', reason: 'budget', fixes: 0 } } },
+    reviewUsage: { prompt_tokens: 500, completion_tokens: 50, usd: 0.01 },
+  })
+  assert.equal(m.reviewOutcome, 'incomplete')
+  assert.equal(m.reviewTailMs, 12000)
+  assert.deepEqual(m.reviewSkipReasons, { budget: 1 })
+  assert.equal(m.reviewTokens, 550)
+})
+
+test('compareSets: the §7.2 targets per DS, met or missed, with the "not measurable" flag for a near-silent baseline', () => {
+  const deck = (o) => ({ overflow: 0, misalignment: 0, contrast: 0, errors: 0, zeroErrors: true, adherence: 0.9, firstVisibleMs: 2000, reviewTailMs: 10000, promptTokens: 100, completionTokens: 100, reviewTokens: 0, ...o })
+  const before = { ref: { decks: [deck({ overflow: 5, errors: 5, contrast: 3 }), deck({ overflow: 5, errors: 5, contrast: 3 }), deck({ overflow: 0, contrast: 1 })] }, ctl: { decks: [deck({}), deck({})] } }
+  const good = { ref: { decks: [deck({ reviewTokens: 40 }), deck({ reviewTokens: 40 }), deck({ reviewTokens: 40 })] }, ctl: { decks: [deck({}), deck({})] } }
+  const rows = compareSets(before, good)
+  const row = (ds, id) => rows.find((r) => r.ds === ds && r.id === id)
+  assert.equal(row('ref', 'overflow').met, true)
+  assert.equal(row('ref', 'contrast').met, true)
+  assert.equal(row('ref', 'tokens').met, true, '+20%')
+  assert.equal(row('ref', 'misalignment').measurable, false, 'a baseline of 0 cannot show -50%')
+  assert.equal(row('ctl', 'noRegression').met, true)
+  const bad = { ref: { decks: [deck({ overflow: 5, contrast: 2, reviewTailMs: 100000, firstVisibleMs: 4000, reviewTokens: 100, adherence: 0.5 }), deck({}), deck({})] }, ctl: { decks: [deck({ overflow: 1 }), deck({})] } }
+  const rb = compareSets(before, bad)
+  const rowb = (ds, id) => rb.find((r) => r.ds === ds && r.id === id)
+  assert.equal(rowb('ref', 'overflow').met, false)
+  assert.equal(rowb('ref', 'contrast').met, false, '1 of 3 decks with contrast is not >= 95% at 0')
+  assert.equal(rowb('ref', 'tokens').met, false, '+50%')
+  assert.equal(rowb('ref', 'adherence').met, false)
+  assert.equal(rowb('ctl', 'noRegression').met, false)
 })
