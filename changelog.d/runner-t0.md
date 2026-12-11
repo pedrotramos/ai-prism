@@ -1,7 +1,7 @@
 ### Fixed
 
-- **A varredura de compartilhamentos não disputa mais a trava com o agendador de agentes.** As duas usavam a
-  mesma chave de advisory lock (`0x41505234`), então uma pulava a outra quando coincidiam. A varredura agora
-  usa `0x41505235` ("APR5"). Todas as chaves de advisory lock do servidor passam a morar em `server/lockKeys.ts`
-  (valores inalterados); um teste confere que são distintas e que nenhum outro arquivo de `server/` toma um
-  advisory lock com literal, constante local ou expressão.
+- **The share sweep no longer competes for the lock with the agent scheduler.** Both used the
+  same advisory lock key (`0x41505234`), so one skipped the other when they coincided. The sweep now
+  uses `0x41505235` ("APR5"). All of the server's advisory lock keys now live in `server/lockKeys.ts`
+  (values unchanged); a test checks that they are distinct and that no other file in `server/` takes an
+  advisory lock with a literal, local constant or expression.

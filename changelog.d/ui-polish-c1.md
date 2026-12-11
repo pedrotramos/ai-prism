@@ -1,8 +1,8 @@
 ### Added
 
-- **Núcleo das citações de fontes (C1, ainda sem efeito visível).** Novos módulos puros: `shared/citations`
-  (leitura dos marcadores `[[S1]]` e `[[?u1|valor]]`, ignorando código, e as formas persistidas `{{cite:…}}` e
-  `{{unc:…}}`) e `server/citations` (registro de fontes por turno com limites de 24 por turno e 10 por chamada,
-  linha de fontes para o modelo, política de citação que só existe quando há fonte possível, resolução que descarta
-  ids desconhecidos e remove marcadores canônicos forjados pelo modelo, e extração das tabelas de um SQL do Genie).
-  Nada é ligado ao turno ainda; a variável `CITATIONS=off` já desliga a política.
+- **Source-citation core (C1, no visible effect yet).** New pure modules: `shared/citations`
+  (reading the `[[S1]]` and `[[?u1|valor]]` markers, ignoring code, and the persisted forms `{{cite:…}}` and
+  `{{unc:…}}`) and `server/citations` (per-turn source registry with limits of 24 per turn and 10 per call,
+  sources line for the model, a citation policy that only exists when a source is possible, resolution that discards
+  unknown ids and removes canonical markers forged by the model, and extraction of the tables from a Genie SQL).
+  Nothing is wired to the turn yet; the `CITATIONS=off` variable already turns the policy off.

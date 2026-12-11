@@ -1,18 +1,18 @@
 ### Added
 
-- **Base do histórico de versões dos artefatos (migração 0036, sem mudança visível ainda).** Apresentações,
-  planilhas e documentos ganham as colunas `version_no`, `head_dirty`, `version_phase` e `superseded_by`, a tabela
-  `artifact_versions` (cópias imutáveis, numeradas, de cada versão) e `share_versions` (as versões que um
-  compartilhamento «só estas versões» lista). As versões são gravadas pelo próprio banco, por gatilhos na linha do
-  artefato, então a política de UPDATE do artefato continua sendo o único portão de escrita; versões seladas não
-  mudam, e só o gatilho insere. Linhas anteriores à migração ficam com `version_no = 0` (legado) e são seladas na
-  primeira escrita versionada. Nenhuma rota, tela ou caminho de escrita usa isso ainda.
-- **`server/artifactLease.ts`**: a concessão (lease) de edição por IA generalizada para decks, planilhas e documentos
-  (`claimArtifact`, `setArtifactPhase`, `renewArtifactLease`, `releaseArtifact`, `withLeaseWrite`). O banco recusa
-  (`55006`) uma escrita de conteúdo sob uma concessão viva que não é do titular, **sempre** (a trava vem ligada): o
-  titular se declara por `app.artifact_claim` (a escrita final do ajuste por IA já o faz) e só o salvamento manual e o
-  autosave de hoje saem da trava, por `markLegacyWrite` (apenas na V1: a V2 remove essa saída). Renovar ou mudar a
-  fase só vale para uma concessão ainda não expirada, e renovar não fecha a versão aberta. `claimDeckTweak` e
-  `releaseDeckTweak` (e os de planilha e documento) delegam a ele, com o mesmo contrato.
-- **`ai_prism.aip_share_access()`** (migração 0036): nomeia a concessão de um compartilhamento (`chat_snapshot`,
+- **Foundation of the artifact version history (migration 0036, no visible change yet).** Presentations,
+  spreadsheets and documents gain the columns `version_no`, `head_dirty`, `version_phase` and `superseded_by`, the table
+  `artifact_versions` (immutable, numbered copies of each version) and `share_versions` (the versions that an
+  «only these versions» share lists). Versions are written by the database itself, through triggers on the
+  artifact row, so the artifact's UPDATE policy remains the only write gate; sealed versions do not
+  change, and only the trigger inserts. Rows from before the migration keep `version_no = 0` (legacy) and are sealed on the
+  first versioned write. No route, screen or write path uses this yet.
+- **`server/artifactLease.ts`**: the AI-edit lease generalized to decks, spreadsheets and documents
+  (`claimArtifact`, `setArtifactPhase`, `renewArtifactLease`, `releaseArtifact`, `withLeaseWrite`). The database refuses
+  (`55006`) a content write under a live lease that does not belong to the holder, **always** (the lock ships on): the
+  holder declares itself through `app.artifact_claim` (the final write of the AI tweak already does) and only today's manual save and
+  autosave bypass the lock, through `markLegacyWrite` (V1 only: V2 removes that bypass). Renewing or changing the
+  phase only applies to a lease that has not yet expired, and renewing does not close the open version. `claimDeckTweak` and
+  `releaseDeckTweak` (and the spreadsheet and document ones) delegate to it, with the same contract.
+- **`ai_prism.aip_share_access()`** (migration 0036): names a share's grant (`chat_snapshot`,
   `chat_live_*`, `all_versions`, `edit`, `manage`, `versions`, `legacy_snapshot`).

@@ -1,10 +1,10 @@
 ### Security
 
-- **Cartão de administração das origens externas de recursos (md-exfil T3).** A aba Administradores ganhou o
-  cartão "Origens externas de recursos": o administrador adiciona, remove e salva as origens `https` de onde
-  imagens, fontes e folhas de estilo podem carregar. Cada entrada é validada no cliente com as mesmas regras do
-  servidor (sem curinga, `http`, caminho, IP ou hosts da plataforma) e as origens que o servidor recusar são
-  listadas. O cartão mostra, somente leitura, o piso definido por `EXTERNAL_ASSET_ORIGINS` e o modo atual
-  (`enforce` ou `report`), e avisa que uma origem permitida pode receber o que o modelo escrever em uma URL de
-  imagem, que a mudança chega à política em cerca de 15 s e vale só para páginas carregadas depois, e que a origem
-  libera apenas imagens, fontes e folhas de estilo. Quem não é administrador não vê o cartão. Textos em pt-BR, en e es.
+- **Admin card for external asset origins (md-exfil T3).** The Administrators tab gained the
+  "External asset origins" card: the administrator adds, removes, and saves the `https` origins images, fonts, and
+  stylesheets may load from. Each entry is validated on the client with the same rules as the
+  server (no wildcard, `http`, path, IP, or platform hosts) and the origins the server refuses are
+  listed. The card shows, read-only, the floor set by `EXTERNAL_ASSET_ORIGINS` and the current mode
+  (`enforce` or `report`), and warns that an allowed origin may receive what the model writes into an image
+  URL, that the change reaches the policy in about 15 s and only applies to pages loaded afterward, and that the origin
+  allows only images, fonts, and stylesheets. Non-administrators do not see the card. Text in pt-BR, en, and es.

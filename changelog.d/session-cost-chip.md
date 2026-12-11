@@ -1,6 +1,6 @@
 ### Fixed
 
-- **O cabeçalho do chat volta a mostrar o gasto da conversa.** Ao tirar o selo de custo mensal, o gasto do chat saiu junto.
-  Agora o cabeçalho mostra só o total desta conversa (o mesmo do "Total do chat" do diálogo de custos, vindo do mesmo
-  ledger), atualiza ao fim de cada resposta, troca ao mudar de conversa, não aparece num chat novo e abre o diálogo de
-  custos por clique ou teclado. O gasto do mês continua só na barra lateral.
+- **The chat header shows the conversation's spend again.** When the monthly cost badge was removed, the chat's spend went with it.
+  Now the header shows only this conversation's total (the same as the "Chat total" in the cost dialog, coming from the same
+  ledger), updates at the end of each reply, switches when the conversation changes, does not appear in a new chat and opens the cost
+  dialog by click or keyboard. The month's spend stays only in the sidebar.

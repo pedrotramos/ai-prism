@@ -1,18 +1,19 @@
 ### Added
 
-- **A resposta volta depois de recarregar a página (item 27).** O turno agora roda no servidor, e o cliente o
-  acompanha: ao abrir (ou recarregar) um chat com um turno em andamento, a resposta reaparece do início, sem
-  texto duplicado, e termina normalmente. Uma conexão que cai (rede, aba em segundo plano) reconecta sozinha em
-  `GET /api/turns/:id/events?after=<último seq>`, e voltar para a aba (`visibilitychange`) reconecta também. O
-  botão de parar chama `POST /api/turns/:id/cancel` e o texto parcial fica salvo. Um turno interrompido pelo
-  servidor mostra o aviso "interrompida" com **Continuar**. Textos em pt, en e es.
+- **The answer comes back after reloading the page (item 27).** The turn now runs on the server, and
+  the client follows it: when opening (or reloading) a chat with a turn in progress, the answer
+  reappears from the start, with no duplicated text, and finishes normally. A dropped connection
+  (network, background tab) reconnects on its own at `GET /api/turns/:id/events?after=<last seq>`,
+  and returning to the tab (`visibilitychange`) reconnects too. The stop button calls
+  `POST /api/turns/:id/cancel` and the partial text is saved. A turn interrupted by the server shows
+  the "interrupted" notice with **Continue**. Texts in pt, en and es.
 
 ### Changed
 
-- **O keep-alive do banco para quando o usuário fica ocioso (D52).** A aba visível deixa de chamar
-  `GET /api/keepalive` depois de 10 minutos sem entrada (clique, tecla, rolagem, toque), para o Lakebase poder
-  suspender com uma aba esquecida aberta; a primeira entrada depois disso volta a chamar na hora.
+- **The database keep-alive stops when the user is idle (D52).** The visible tab stops calling
+  `GET /api/keepalive` after 10 minutes without input (click, key, scroll, touch), so Lakebase can
+  suspend with a forgotten tab left open; the first input after that calls it again right away.
 
-- **O ping do keep-alive não inicia mais a manutenção (D52).** `GET /api/keepalive` deixou de acionar a manutenção
-  preguiçosa (`touchMaintenance()` em `server/middleware/auth.ts`): o app nunca acorda o banco só para limpeza.
-  Qualquer outra requisição autenticada continua acionando.
+- **The keep-alive ping no longer starts maintenance (D52).** `GET /api/keepalive` no longer triggers
+  the lazy maintenance (`touchMaintenance()` in `server/middleware/auth.ts`): the app never wakes
+  the database just for cleanup. Any other authenticated request still triggers it.

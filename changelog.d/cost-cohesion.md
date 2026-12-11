@@ -1,11 +1,11 @@
 ### Fixed
 
-- **Custos coerentes entre rodapé da resposta, barra lateral e `/cost`**: o rodapé de cada resposta reprecificava os
-  tokens brutos a preço de lista (sem o desconto de cache), então a soma das conversas passava do total da barra
-  lateral. Agora o rodapé mostra o valor que o ledger gravou (`chat_messages.cost_usd`, migração 0032); o diálogo
-  `/cost` separa **Respostas** e **Overhead** (títulos, roteador, embeddings, busca na web…) e lista todo tipo de
-  chamada. A aba Custos passa a se chamar "Faturado (system tables, com atraso)", com tooltip sobre o atraso.
-  Nova página `docs/cost-reconciliation.md` (en, pt-BR, es).
-- **`/cost` mostra "Este mês" e "Total do chat"**: o gasto da conversa dentro da mesma janela e fuso da barra lateral, e o
-  gasto de toda a vida da conversa, rotulados. A soma das conversas "Este mês" mais o gasto sem conversa fecha com a barra
-  lateral, ao centavo, inclusive na virada do mês. O rodapé de cada resposta continua sendo o custo daquela resposta.
+- **Consistent costs across the response footer, sidebar and `/cost`**: each response's footer repriced the raw
+  tokens at list price (without the cache discount), so the sum of the chats exceeded the sidebar's
+  total. Now the footer shows the value the ledger recorded (`chat_messages.cost_usd`, migration 0032); the `/cost`
+  dialog separates **Answers** and **Overhead** (titles, router, embeddings, web search…) and lists every type of
+  call. The Costs tab is now called "Billed (system tables, delayed)", with a tooltip about the delay.
+  New page `docs/cost-reconciliation.md` (en, pt-BR, es).
+- **`/cost` shows "This month" and "Chat total"**: the chat's spend within the same window and time zone as the
+  sidebar, and the spend over the chat's whole life, labeled. The sum of the "This month" chats plus the spend with
+  no chat matches the sidebar to the cent, including at the month rollover. Each response's footer is still the cost of that response.

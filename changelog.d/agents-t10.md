@@ -1,28 +1,28 @@
 ### Added
 
-- **Cliente A2A: agentes externos no catálogo e no chat (agentes, T10).** Um administrador cadastra um agente A2A 1.0 pela URL do
-  cartão em Configurações → Agentes (`/api/admin/agent-catalog`: cadastrar, verificar, ligar e desligar, remover; tudo auditado como
-  `agent_catalog.*`). O cartão é lido **sem nenhuma credencial**, só do próprio host e sem seguir redirecionamentos; o cadastro
-  nasce desligado. O agente liga-se ao chat como uma ferramenta `agent`: resposta em streaming (SSE) ou `SendMessage` com consulta
-  da tarefa, `CancelTask` ao parar, e o `contextId` da conversa guardado por chat e agente. O token do Databricks só vai a hosts deste workspace; um agente em outro host usa uma credencial do app: o cadastro guarda só a
-  referência de um segredo do Unity Catalog (`catalogo.esquema.segredo`), que o service principal do app lê na hora da chamada
-  (cache curto em memória, `A2A_SECRET_TTL_MS`, padrão 5 minutos; nunca gravado nem exibido). O acesso se controla no Unity
-  Catalog: o cartão mostra o `GRANT` a executar quando o app não consegue ler o segredo. O agente mostra o selo "Executa como o
-  app". O cartão de administração fica em Configurações → Ferramentas, independente do recurso de agentes agendados. O texto devolvido é limitado a 20.000 caracteres e marcado como
-  externo e não confiável; os logs trazem só um código. Textos em português, inglês e espanhol.
+- **A2A client: external agents in the catalog and in chat (agents, T10).** An administrator registers an A2A 1.0 agent by its card
+  URL in Settings → Agents (`/api/admin/agent-catalog`: register, verify, turn on and off, remove; all audited as
+  `agent_catalog.*`). The card is read **without any credential**, only from its own host and without following redirects; the registration
+  starts turned off. The agent is attached to chat as an `agent` tool: streaming (SSE) response or `SendMessage` with task
+  polling, `CancelTask` on stop, and the conversation's `contextId` stored per chat and agent. The Databricks token only goes to hosts of this workspace; an agent on another host uses an app credential: the registration stores only the
+  reference to a Unity Catalog secret (`catalog.schema.secret`), which the app's service principal reads at call time
+  (short in-memory cache, `A2A_SECRET_TTL_MS`, default 5 minutes; never stored or displayed). Access is controlled in Unity
+  Catalog: the card shows the `GRANT` to run when the app cannot read the secret. The agent shows the "Runs as the
+  app" badge. The administration card is in Settings → Tools, independent of the scheduled agents feature. The returned text is limited to 20,000 characters and marked as
+  external and untrusted; the logs carry only a code. Text in Portuguese, English and Spanish.
 
 ### Security
 
-- **O transporte http de loopback do cliente A2A não pode ser ligado em produção (agentes, T10).** `A2A_ALLOW_INSECURE_LOCAL=1` só vale
-  fora de `NODE_ENV=production` e fora do runtime de Apps; e um Agent Card com mais de 16 interfaces é recusado inteiro, em vez de
-  validar só as primeiras.
+- **The A2A client's loopback http transport cannot be turned on in production (agents, T10).** `A2A_ALLOW_INSECURE_LOCAL=1` only applies
+  outside `NODE_ENV=production` and outside the Apps runtime; and an Agent Card with more than 16 interfaces is rejected whole, instead of
+  validating only the first ones.
 
-- **Ids de tarefa e contexto do agente remoto são tratados como identificadores opacos (agentes, T10).** Um id fora do formato
-  seguro (até 128 caracteres de `A-Za-z0-9._:~-`) ou que carregue a credencial do app, ou algo com formato de token, é descartado:
-  nunca é gravado nem devolvido. O `GRANT` mostrado ao administrador agora cita os identificadores com crases, então catálogos e
-  esquemas com hífen geram um comando válido.
+- **Task and context ids from the remote agent are treated as opaque identifiers (agents, T10).** An id outside the safe
+  format (up to 128 characters of `A-Za-z0-9._:~-`) or that carries the app's credential, or something shaped like a token, is discarded:
+  it is never stored or returned. The `GRANT` shown to the administrator now quotes identifiers with backticks, so catalogs and
+  schemas with a hyphen produce a valid command.
 
-- **Todo identificador que o agente remoto devolve passa por um único filtro (agentes, T10).** Ids de tarefa e de contexto são aceitos
-  só por um ponto de entrada: se um id é inseguro (formato, tamanho, a credencial ou algo com formato de token), os dois ids são
-  descartados pelo resto da chamada, inclusive ao parar (Stop) e no corpo do `CancelTask`, e a conversa guardada daquele chat e
-  agente é apagada, para a próxima mensagem começar do zero em vez de reaproveitar um contexto antigo.
+- **Every identifier the remote agent returns goes through a single filter (agents, T10).** Task and context ids are accepted
+  through only one entry point: if an id is unsafe (format, length, the credential or something shaped like a token), both ids are
+  discarded for the rest of the call, including on stop (Stop) and in the `CancelTask` body, and the stored conversation for that chat and
+  agent is erased, so the next message starts from scratch instead of reusing an old context.

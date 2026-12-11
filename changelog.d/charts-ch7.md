@@ -1,27 +1,27 @@
 ### Added
 
-- **Gráficos de planilha viram gráficos nativos do Excel com o formato que o modelo escolheu.** O tipo (barra, linha, área, combo,
-  dispersão, bolhas, histograma, cascata, pizza, rosca, slope) e o formato (título, eixos com escala log e formato de número, segundo
-  eixo, rótulos por ponto, destaque de um ponto ou série, empilhamento 100%, ordenação, legenda, linhas de meta) agora saem no
-  `.xlsx` como partes de gráfico editáveis (`c:dPt`, `c:dLbl`, `c:logBase`, `c:numFmt`), com as cores, a tinta e a fonte do design
-  system selecionado. Uma ordenação sobre uma tabela fora de ordem plota de um intervalo oculto `_prism_charts` (cópias vivas das
-  células, a tabela não muda); linhas de meta e cascatas usam o mesmo intervalo. Anotações que o Excel não desenha (notas, faixas)
-  viram uma legenda de uma linha abaixo do gráfico. Tipos que o Excel não desenha (box, treemap, funil, sankey, bullet, dumbbell, KPI,
-  mapa de pontos) continuam como a tabela, com uma nota; o servidor nunca troca o tipo. Planilhas e gráficos v1 saem byte a byte como antes.
-- **`update_chart` também edita o gráfico de uma planilha** (`s:<planilha>:<aba>:<n>`): só o tipo e o formato daquele gráfico mudam,
-  a tabela (os dados) fica idêntica e a planilha vira a versão seguinte pelo mesmo caminho do `update_spreadsheet`, com o mesmo
-  isolamento (409 com a planilha em edição; de outro chat, de outra pessoa, apagada ou id malformado dão o mesmo "não encontrado").
+- **Spreadsheet charts become native Excel charts with the format the model chose.** The type (bar, line, area, combo,
+  scatter, bubble, histogram, waterfall, pie, donut, slope) and the format (title, axes with log scale and number format, second
+  axis, per-point labels, highlight of a point or series, 100% stacking, sorting, legend, target lines) now come out in the
+  `.xlsx` as editable chart parts (`c:dPt`, `c:dLbl`, `c:logBase`, `c:numFmt`), with the colors, ink and font of the selected design
+  system. A sort over an unsorted table plots from a hidden `_prism_charts` range (live copies of the
+  cells, the table does not change); target lines and waterfalls use the same range. Annotations Excel does not draw (notes, bands)
+  become a one-line caption below the chart. Types Excel does not draw (box, treemap, funnel, sankey, bullet, dumbbell, KPI,
+  point map) stay as the table, with a note; the server never swaps the type. v1 spreadsheets and charts come out byte for byte as before.
+- **`update_chart` also edits a spreadsheet's chart** (`s:<spreadsheet>:<sheet>:<n>`): only that chart's type and format change,
+  the table (the data) stays identical and the spreadsheet becomes the next version through the same path as `update_spreadsheet`, with the same
+  isolation (409 while the spreadsheet is being edited; from another chat, another person, deleted or a malformed id all give the same "not found").
 
 ### Fixed
 
-- **Duas edições da mesma planilha na mesma resposta não se perdem mais.** Um `update_spreadsheet` depois de um `update_chart` (ou o
-  contrário) parte da planilha já preparada nessa resposta.
+- **Two edits of the same spreadsheet in the same reply are no longer lost.** An `update_spreadsheet` after an `update_chart` (or the
+  other way around) starts from the spreadsheet already prepared in that reply.
 
 ### Changed
 
-- **Gráfico de planilha com tipo desconhecido não vira mais barra.** O servidor nunca troca o tipo escolhido pelo modelo: um tipo
-  que não existe (ou ausente) exporta a tabela com uma nota, sem gráfico, e registra `unknown_type`. Os tipos v1 saem como antes.
-- **Barras e áreas 100% empilhadas mostram o eixo de 0% a 100%** (antes 0 a 1), a menos que o formato do modelo diga outra coisa.
-- **Textos do modelo no `.xlsx` perdem os caracteres que o XML 1.0 não permite** (controles C0, substitutos soltos, U+FFFE e U+FFFF):
-  um tipo de gráfico desconhecido com esses caracteres deixava a planilha impossível de reabrir. A limpeza é única e vale para todo texto
-  da planilha (títulos, notas, rótulos, células, nomes de série, formato do gráfico).
+- **A spreadsheet chart with an unknown type no longer becomes a bar.** The server never swaps the type the model chose: a type
+  that does not exist (or is missing) exports the table with a note, no chart, and logs `unknown_type`. v1 types come out as before.
+- **100% stacked bars and areas show the axis from 0% to 100%** (before 0 to 1), unless the model's format says otherwise.
+- **Model text in the `.xlsx` loses the characters XML 1.0 does not allow** (C0 controls, lone surrogates, U+FFFE and U+FFFF):
+  an unknown chart type with those characters made the spreadsheet impossible to reopen. The cleanup is single-pass and applies to all text
+  in the spreadsheet (titles, notes, labels, cells, series names, chart format).

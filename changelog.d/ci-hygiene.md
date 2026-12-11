@@ -1,5 +1,5 @@
 ### Fixed
 
-- **O workflow `lakebase-branch.yml` deixa de aparecer como falho em 0 s em todo push.** O `env` do job usava o
-  contexto `runner`, que só existe a partir dos steps; o GitHub rejeitava o arquivo inteiro. O diretório de
-  evidência agora é definido em um step. O que o workflow faz quando roda de fato não muda.
+- **The `lakebase-branch.yml` workflow no longer shows up as failed in 0 s on every push.** The job's `env` used the
+  `runner` context, which only exists from the steps onward; GitHub rejected the whole file. The evidence
+  directory is now set in a step. What the workflow does when it actually runs does not change.

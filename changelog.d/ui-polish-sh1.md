@@ -1,43 +1,43 @@
 ### Security
 
-- **Endurecimento dos projetos antes de qualquer compartilhamento de chats e artefatos (D84; migração
-  `0020_sharing_hardening`).** Adicionar um membro a um projeto desclassifica, para ele, os dados que outro
-  membro buscou com o próprio token (o Unity Catalog só audita a consulta da primeira pessoa). Agora: mover uma
-  conversa para um projeto lista antes as fontes de dados que ela contém (`GET /api/shares/preview`: tipos,
-  nomes e contagens, nunca linhas) e exige a confirmação "Entendo que todos do projeto verão esses dados"
-  (409 `acknowledgment_required` sem `acknowledge: true`); os resultados brutos das ferramentas
-  (`arguments` e `result`) só voltam para quem executou o turno, a menos que o admin ative
-  `sharing.sharedToolPayloads = 'all'`; a conversa Genie passa a ser por (sessão, space, usuário), então o
-  turno de um membro nunca continua a conversa Genie de outro com o próprio token (uma linha antiga é do
-  criador da conversa); o principal de um membro é validado no SCIM com o token de quem adiciona (400
-  `invalid_recipient`; SCIM fora do ar = 503 `scim_unavailable`, falha fechada; token sem permissão para
-  filtrar o SCIM = aceito como "não verificado"); adicionar, alterar e remover membro e mover ou desanexar uma
-  conversa gravam `project.member_add|member_role|member_remove|session_attach|session_detach` em
-  `admin_audit` (sem e-mail nem conteúdo); e a chave `app_settings['sharing']` (`PUT /api/admin/settings`,
-  `{ sharing: { projects: 'off' } }`) recusa novos membros e novas conversas em projetos com 403
-  `sharing_disabled`, sem tirar quem já está. Revisão r1: o mesmo
-  critério "só o autor" vale para a View e o contexto do MCP Apps (403 `payload_author_only`), para o recap enviado
-  ao modelo (sempre emitido: "executado por outro participante") e para a compactação (resumo de conversa
-  compartilhada não leva argumentos nem resultados); a política de auditoria (`aipa_project_audit_insert`) só aceita
-  `project:<id>` de um projeto de que quem grava é membro, com `details` de até 2 KB; a validação do SCIM repete a
-  consulta exata com o service principal do app quando o token do usuário é negado; a divulgação conta todas as
-  variantes de uma resposta; um resumo de compactação feito quando a conversa ainda era pessoal (leva os resultados brutos do dono) deixa de ser lido, como divisor ou no replay do modelo, assim que a conversa entra num projeto (`chat_compactions.payload_free`; a próxima compactação é sem payload); e `app_settings['sharing']` ganha `allowCopy` (padrão ligado). Modelo de ameaças (TB9)
-  atualizado em EN, pt-BR e es.
+- **Project hardening before any sharing of chats and artifacts (D84; migration
+  `0020_sharing_hardening`).** Adding a member to a project declassifies, for that member, the data another
+  member fetched with their own token (Unity Catalog only audits the first person's query). Now: moving a
+  conversation into a project first lists the data sources it contains (`GET /api/shares/preview`: types,
+  names and counts, never rows) and requires the confirmation "I understand that everyone in the project will see
+  this data" (409 `acknowledgment_required` without `acknowledge: true`); raw tool results
+  (`arguments` and `result`) only go back to whoever ran the turn, unless the admin enables
+  `sharing.sharedToolPayloads = 'all'`; the Genie conversation becomes per (session, space, user), so one
+  member's turn never continues another member's Genie conversation with their own token (an old row belongs to
+  the conversation's creator); a member's principal is validated in SCIM with the token of whoever adds them (400
+  `invalid_recipient`; SCIM down = 503 `scim_unavailable`, fail closed; a token without permission to
+  filter SCIM = accepted as "not verified"); adding, changing and removing a member and moving or detaching a
+  conversation write `project.member_add|member_role|member_remove|session_attach|session_detach` to
+  `admin_audit` (no email or content); and the `app_settings['sharing']` key (`PUT /api/admin/settings`,
+  `{ sharing: { projects: 'off' } }`) rejects new members and new conversations in projects with 403
+  `sharing_disabled`, without removing existing ones. Review r1: the same
+  "author only" criterion applies to the View and the MCP Apps context (403 `payload_author_only`), to the recap sent
+  to the model (always emitted: "executed by another participant") and to compaction (a shared conversation's
+  summary carries no arguments or results); the audit policy (`aipa_project_audit_insert`) only accepts
+  `project:<id>` of a project the writer is a member of, with `details` up to 2 KB; SCIM validation repeats the
+  exact query with the app's service principal when the user's token is denied; the disclosure counts all
+  variants of a response; a compaction summary made while the conversation was still personal (it carries the owner's raw results) is no longer read, as a divider or in the model replay, once the conversation enters a project (`chat_compactions.payload_free`; the next compaction is payload-free); and `app_settings['sharing']` gains `allowCopy` (default on). Threat model (TB9)
+  updated in EN, pt-BR and es.
 
 ### Added
 
-- **Índices da futura aba de artefatos e colunas do contexto Genie (migração `0020`).** Índices
-  `(user_email, updated_at DESC)` em apresentações, planilhas e documentos e `(user_email, created_at DESC)`
-  em imagens; `seed_chars` e `seed_source` em `chat_genie_conversations`, ainda sem uso.
+- **Indexes for the future artifacts tab and Genie context columns (migration `0020`).** Indexes
+  `(user_email, updated_at DESC)` on presentations, spreadsheets and documents and `(user_email, created_at DESC)`
+  on images; `seed_chars` and `seed_source` in `chat_genie_conversations`, not yet used.
 
 ### Deploy notes
 
-- **A migração `0020` tem rollback com condição.** O `down` recoloca a chave `(session_id, space_id)` em
-  `chat_genie_conversations` e se recusa a rodar enquanto alguma conversa tiver linhas de vários usuários
-  para o mesmo space. `node scripts/migrate.mjs down --to 19 --yes` desfaz **todas** as migrações acima de 19, da
-  mais nova para a mais antiga, cada uma na própria transação (hoje `0024`, `0021` e `0020`), e as mais novas são
-  desfeitas antes de o runner chegar à `0020`: confira antes, com a consulta de só leitura do runbook, que não há
-  linhas duplicadas e, se houver, rode `node scripts/migrate.mjs dedupe-genie-conversations` (como dono, fora do
-  horário; mantém uma linha por conversa e space, a do criador primeiro, e imprime só contagens). Se o `down` parar
-  na `0020`, rode `node scripts/migrate.mjs up` para reaplicar as mais novas e recomece (`docs/operations.md`,
-  §6.4). As linhas `project.*` já gravadas em `admin_audit` ficam (a tabela é só de inclusão).
+- **Migration `0020` has a conditional rollback.** The `down` restores the `(session_id, space_id)` key on
+  `chat_genie_conversations` and refuses to run while any conversation has rows from several users
+  for the same space. `node scripts/migrate.mjs down --to 19 --yes` reverts **all** migrations above 19, from
+  newest to oldest, each in its own transaction (currently `0024`, `0021` and `0020`), and the newer ones are
+  reverted before the runner reaches `0020`: check beforehand, with the runbook's read-only query, that there are no
+  duplicate rows and, if there are, run `node scripts/migrate.mjs dedupe-genie-conversations` (as owner, outside
+  business hours; it keeps one row per conversation and space, the creator's first, and prints only counts). If the `down` stops
+  at `0020`, run `node scripts/migrate.mjs up` to reapply the newer ones and start over (`docs/operations.md`,
+  §6.4). `project.*` rows already written to `admin_audit` stay (the table is append-only).

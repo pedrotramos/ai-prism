@@ -1,24 +1,24 @@
 ### Added
 
-- **Roteamento inteligente ligado ao turno (T4), seguro em sombra.** As três rotas que geram um turno (`/api/chat`,
-  `/continue` e `/regenerate`) passam pela mesma fiação em `prepareTurn`/`finishTurn`, atrás do modo da política
-  (`off`, `shadow`, `on`; `MODEL_ROUTER=off` desliga tudo). Em `on`, uma conversa que escolhe o modelo `auto` roda o
-  modelo e o esforço de raciocínio decididos pelo OpenJev (o cliente recebe o evento SSE `model_route` antes do
-  primeiro token); um modelo concreto escolhido pelo usuário nunca chama o roteador, e execuções de agentes
-  (headless) nunca são roteadas. Em `shadow` (o padrão), todo turno interativo pergunta ao roteador só para medir:
-  a decisão nunca é aplicada e o turno não espera pela resposta. Qualquer falha cai no nível Balanced sem campo de
-  raciocínio, o comportamento de hoje.
-- **Registro do roteamento por resposta** (migração `0037_model_routing`: coluna `chat_messages.model_route`, JSONB,
-  só DDL e idempotente; sem tabela nem política novas). `GET /api/sessions/:id/messages` devolve `model_route`
-  (modo, rota, `applied`, decisão, status e latência do roteador, tokens). O custo da chamada entra no razão como o
-  tipo `model_route` (como `intent_openjev`), descartado se o turno é cancelado, e o `backfill-usage` o inclui. O
-  evento `model_router` e o registro não levam o texto da mensagem nem da resposta. O commit da resposta nunca
-  espera o roteador em sombra: se ele já respondeu, o registro vai junto; senão é gravado na mensagem logo depois
-  (só pela dona, uma vez), e a linha do razão só é escrita com o registro. `model_route` é devolvido apenas à dona
-  da conversa, nunca a quem lê por compartilhamento ao vivo nem a membros de projeto.
+- **Smart routing wired into the turn (T4), safe in shadow mode.** The three routes that generate a turn (`/api/chat`,
+  `/continue` and `/regenerate`) go through the same wiring in `prepareTurn`/`finishTurn`, behind the policy mode
+  (`off`, `shadow`, `on`; `MODEL_ROUTER=off` turns everything off). In `on`, a conversation that picks the `auto` model runs the
+  model and the reasoning effort decided by OpenJev (the client receives the `model_route` SSE event before the
+  first token); a concrete model chosen by the user never calls the router, and agent runs
+  (headless) are never routed. In `shadow` (the default), every interactive turn asks the router only to measure:
+  the decision is never applied and the turn does not wait for the response. Any failure falls back to the Balanced level with no
+  reasoning field, which is today's behavior.
+- **Per-response routing record** (migration `0037_model_routing`: column `chat_messages.model_route`, JSONB,
+  DDL only and idempotent; no new table or policy). `GET /api/sessions/:id/messages` returns `model_route`
+  (mode, route, `applied`, decision, router status and latency, tokens). The call's cost goes into the ledger as the
+  `model_route` type (like `intent_openjev`), discarded if the turn is cancelled, and `backfill-usage` includes it. The
+  `model_router` event and the record carry neither the message text nor the response text. The response commit never
+  waits for the shadow router: if it has already answered, the record goes along; otherwise it is written to the message right after
+  (only by the owner, once), and the ledger row is only written with the record. `model_route` is returned only to the owner
+  of the conversation, never to someone reading through live sharing nor to project members.
 
 ### Changed
 
-- O isolamento entre usuários ganha o caso `model_route` (a outra usuária não lê o registro): `isolation.test.js`
-  passa a ter 22 casos (inclui a gravação tardia só pela dona) e o CI espera `--expect server/isolation.test.js=22`; o
-  caso do leitor por compartilhamento ao vivo está em `isolation.live.test.js`.
+- Cross-user isolation gains the `model_route` case (the other user does not read the record): `isolation.test.js`
+  now has 22 cases (including the late write only by the owner) and CI expects `--expect server/isolation.test.js=22`; the
+  live-sharing reader case is in `isolation.live.test.js`.

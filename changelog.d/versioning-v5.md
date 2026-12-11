@@ -1,23 +1,24 @@
 ### Added
 
-- **Compartilhar versões de um artefato.** `POST /api/shares` de um deck, planilha ou documento aceita `access`:
-  `edit` e `manage` (ao vivo, com o papel), `all_versions` (ao vivo, só leitura: vê todas as versões, as futuras também)
-  e `versions` (uma cópia congelada que lista só as versões escolhidas em `versionNos`, de 1 a 20, só as já salvas).
-  Quem recebe `versions` lê exatamente essas versões e nunca a versão atual: `GET /api/shares/:token/versions`,
-  `…/versions/:n` e `…/versions/:n/export` (`.xlsx`, `.docx`, `.md`); o `.pptx` de um deck sai por
-  `POST …/versions/:n/export` com as operações de pintura, com o mesmo guarda de quantidade de slides da API de versões.
-  Versão não listada, a versão atual, e share inválido, expirado ou revogado dão o mesmo 404. Um artefato anterior ao
-  histórico ganha a sua v1 na própria transação do share (com os mesmos 409 `<kind>_busy` e `<kind>_conflict`).
-  «Fazer minha cópia» de um share de versões leva `versionNo` e cria um artefato novo (v1, origem `fork`).
-- **Escolha de acesso no diálogo de compartilhar** (deck, planilha e documento): «Só estas versões» (com a lista de
-  versões para marcar), «Pode ver todas as versões» e «Pode editar» (com «também pode gerenciar»), em pt, en e es.
-  Quem recebe «Só estas versões» vê um seletor limitado às versões listadas, exporta e copia a versão aberta.
-- Testes: isolamento 9-11 e o export de deck de uma versão não listada (`server/isolation.shareversions.test.js`),
-  rotas (`tests/routes/shares.versions.test.mjs`) e lógica (`shareAccess.test.ts`, `shareLogic.test.ts`).
+- **Share versions of an artifact.** `POST /api/shares` for a deck, spreadsheet or document accepts `access`: `edit` and
+  `manage` (live, with the role), `all_versions` (live, read-only: sees all versions, future ones too) and `versions` (a
+  frozen copy that lists only the versions chosen in `versionNos`, from 1 to 20, only ones already saved). A recipient of
+  `versions` reads exactly those versions and never the current version: `GET /api/shares/:token/versions`,
+  `…/versions/:n` and `…/versions/:n/export` (`.xlsx`, `.docx`, `.md`); a deck's `.pptx` comes out through
+  `POST …/versions/:n/export` with the painting operations, with the same slide-count guard as the versions API. An
+  unlisted version, the current version, and an invalid, expired or revoked share all give the same 404. An artifact that
+  predates history gets its v1 in the share's own transaction (with the same 409 `<kind>_busy` and `<kind>_conflict`).
+  "Make my copy" of a versions share carries `versionNo` and creates a new artifact (v1, origin `fork`).
+- **Access choice in the share dialog** (deck, spreadsheet and document): "Only these versions" (with the list of versions
+  to tick), "Can see every version" and "Can edit" (with "Can also manage who has access"), in pt, en and es. A recipient
+  of "Only these versions" sees a selector limited to the listed versions, and exports and copies the open version.
+- Tests: isolation 9-11 and the deck export of an unlisted version (`server/isolation.shareversions.test.js`), routes
+  (`tests/routes/shares.versions.test.mjs`) and logic (`shareAccess.test.ts`, `shareLogic.test.ts`).
 
 ### Fixed
 
-- **Compartilhar versões de um artefato anterior ao histórico não deixa mais uma escrita parcial.** Se o share é recusado
-  depois de a v1 ter sido gravada (a linha de versão não apareceu), a transação é desfeita e o artefato volta a `version_no 0`,
-  com o mesmo 400 `share_versions_invalid`. `shareAccessOf` agora devolve o mesmo que `aip_share_access()` para papel
-  ausente ou nulo (`null`, sem assumir `view`). O rodapé do diálogo de compartilhar fica fixo ao rolar.
+- **Sharing versions of an artifact that predates history no longer leaves a partial write.** If the share is refused after
+  v1 was written (the version row did not appear), the transaction is rolled back and the artifact returns to
+  `version_no 0`, with the same 400 `share_versions_invalid`. `shareAccessOf` now returns the same as
+  `aip_share_access()` for an absent or null role (`null`, without assuming `view`). The share dialog footer stays fixed
+  when scrolling.

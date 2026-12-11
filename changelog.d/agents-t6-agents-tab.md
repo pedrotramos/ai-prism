@@ -1,16 +1,16 @@
 ### Added
 
-- **Aba Agentes** (`#/agents`): uma lista só com os agentes que a pessoa pode usar, de qualquer origem. O selo de
-  origem (Studio, A2A, Unity Gateway) é a única diferença entre eles. Filtros Todos, Meus, Compartilhados
-  comigo, Unity Gateway e A2A, busca por nome ou descrição e um painel de detalhes com "Usar no chat", que abre
-  um chat novo com o chip `@` do agente já no campo de mensagem. Unity Gateway e A2A mostram um estado vazio
-  claro enquanto não houver agentes dessas origens; uma origem que não respondeu é dita, sem esconder as outras.
-  Quando o administrador desliga os agentes, a aba diz isso. Textos em português, inglês e espanhol.
-- "Criar agente" abre a entrada do Agent Studio (`#/agents/new`), que por ora avisa que o Studio ainda não está
-  disponível nesta versão.
+- **Agents tab** (`#/agents`): a single list with only the agents the person can use, from any origin. The origin
+  badge (Studio, A2A, Unity Gateway) is the only difference between them. Filters All, Mine, Shared with
+  me, Unity Gateway and A2A, search by name or description, and a details panel with "Use in chat", which opens
+  a new chat with the agent's `@` chip already in the message field. Unity Gateway and A2A show a clear empty
+  state while there are no agents from those origins; an origin that did not respond is called out, without hiding the others.
+  When the administrator turns agents off, the tab says so. Texts in Portuguese, English and Spanish.
+- "Create agent" opens the Agent Studio entry (`#/agents/new`), which for now says the Studio is not yet
+  available in this version.
 
 ### Changed
 
-- O item "Agentes" da barra lateral agora fica sempre visível e abre a nova aba. Os agentes agendados (W4-4)
-  passam para `#/schedules`, com o item "Agentes agendados", que continua só aparecendo quando o recurso está
-  ligado; a página em si não mudou.
+- The sidebar's "Agents" item is now always visible and opens the new tab. Scheduled agents (W4-4)
+  move to `#/schedules`, with the "Scheduled agents" item, which still only appears when the feature
+  is on; the page itself did not change.

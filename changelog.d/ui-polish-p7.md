@@ -1,11 +1,11 @@
 ### Fixed
 
-- **Página Custos mais fiel.** O rodapé mostra a versão/commit do build em execução e a tag de custo da
-  instalação; a parte de IA é rotulada como estimativa a preço de lista e o aviso de que o Lakebase sem tag
-  fica de fora aparece quando é o caso. Cada instalação pode ter um valor de tag próprio
-  (`AI_PRISM_COST_TAG`, padrão = nome do app) e o Lakebase Autoscaling é atribuído pelos UIDs do projeto e da branch do próprio app
-  (`AI_PRISM_LAKEBASE_PROJECT_ID` / `AI_PRISM_LAKEBASE_BRANCH_ID`, ou resolvidos em runtime pela API do
-  Lakebase; sem a branch o Lakebase não é contado, nunca o projeto inteiro; Provisioned: `AI_PRISM_LAKEBASE_INSTANCE_ID`). A cobrança, que é da conta
-  inteira, agora é restrita ao workspace do app. O aviso de Lakebase sem tag só some quando ele é identificado. Teste de regressão: o custo de IA alocado por endpoint-dia nunca passa
-  do custo do endpoint.
-  Sem `DATABRICKS_WORKSPACE_ID` válido a infraestrutura não é consultada (falha fechada) e a página avisa.
+- **More faithful Costs page.** The footer shows the version/commit of the running build and the installation's cost
+  tag; the AI part is labeled as an estimate at list price and the notice that untagged Lakebase
+  is left out appears when applicable. Each installation can have its own tag value
+  (`AI_PRISM_COST_TAG`, default = app name) and Lakebase Autoscaling is attributed by the UIDs of the app's own project and branch
+  (`AI_PRISM_LAKEBASE_PROJECT_ID` / `AI_PRISM_LAKEBASE_BRANCH_ID`, or resolved at runtime by the
+  Lakebase API; without the branch Lakebase is not counted, never the whole project; Provisioned: `AI_PRISM_LAKEBASE_INSTANCE_ID`). Billing, which is account-wide,
+  is now restricted to the app's workspace. The untagged-Lakebase notice only goes away when it is identified. Regression test: the AI cost allocated per endpoint-day never exceeds
+  the endpoint's cost.
+  Without a valid `DATABRICKS_WORKSPACE_ID` the infrastructure is not queried (fail closed) and the page warns.

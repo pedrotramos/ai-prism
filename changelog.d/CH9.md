@@ -1,18 +1,18 @@
 ### Added
 
-- **Avaliação dos gráficos escolhidos pelo modelo (CH9).** `scripts/chart-eval.mjs` roda 24 casos (tipos de dado, pedidos
-  explícitos com negação, "melhor/mejor/prefiero" e 4 edições com `update_chart`) contra o AI Gateway, com o texto de
-  sistema, o validador e a ferramenta reais, e pontua tipo aceitável, pedido atendido, contenção, destaque e dados
-  intactos nas edições. Não roda no CI (custo do gateway).
+- **Evaluation of the charts the model picks (CH9).** `scripts/chart-eval.mjs` runs 24 cases (data types, explicit
+  requests with negation, "melhor/mejor/prefiero" and 4 edits with `update_chart`) against the AI Gateway, with the real system
+  text, validator and tool, and scores acceptable type, request honored, restraint, emphasis and data
+  intact on edits. It does not run in CI (gateway cost).
 
 ### Changed
 
-- **O guia de gráficos diz que uma distribuição já agrupada em faixas é desenhada como histograma.** Antes o modelo
-  desenhava as faixas de um candidato de distribuição como barras (0 de 3 no caso da avaliação).
+- **The chart guide says that a distribution already grouped into bins is drawn as a histogram.** Before, the model
+  drew the bins of a distribution candidate as bars (0 of 3 in the evaluation case).
 
 ### Fixed
 
-- **Um gráfico cujo JSON perdeu as últimas chaves não some mais.** Quando a cerca `prism-block` fecha com o objeto ainda
-  aberto por faltarem só `}` ou `]` no final, o app completa os fechamentos e lê o bloco. Valor cortado no meio, texto
-  aberto ou qualquer outra coisa continua sendo descartado como antes. Na avaliação (CH9) isso acontecia em cerca de 2%
-  das respostas do modelo.
+- **A chart whose JSON lost its last keys no longer disappears.** When the `prism-block` fence closes with the object still
+  open because only `}` or `]` are missing at the end, the app completes the closings and reads the block. A value cut mid-way, open
+  text or anything else is still discarded as before. In the evaluation (CH9) this happened in about 2%
+  of the model's responses.

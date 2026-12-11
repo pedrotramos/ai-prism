@@ -1,9 +1,9 @@
 ### Changed
 
-- **Página de Custos redesenhada (admin).** Os totais viram quatro cartões (total no período, pessoas, por pessoa e
-  DBUs), calculados só com os dados que a página já tinha: pessoas e média por pessoa vêm da visão "Por pessoa" do mesmo
-  período, que agora é pedida uma vez por período, qualquer que seja a aba. O gráfico de barras dá lugar a linhas de
-  participação (top 10 por custo, com a fatia de cada uma), no padrão do novo visual; na aba "Por modelo", cada linha, na
-  lista e na tabela, mostra a marca do provedor, deduzida do nome do endpoint. Período e abas viram controles segmentados
-  e os botões primários (como "Tentar de novo") passam a usar a cor de ação em tinta, nos temas claro e escuro.
-  A página continua só para administradores.
+- **Costs page redesigned (admin).** The totals become four cards (total in the period, people, per person and
+  DBUs), computed only from data the page already had: people and the per-person average come from the "By person"
+  view of the same period, which is now requested once per period, whichever tab is open. The bar chart gives way to
+  share rows (top 10 by cost, with each one's slice), in the pattern of the new look; in the "By model" tab, each row,
+  in the list and in the table, shows the provider mark, inferred from the endpoint name. Period and tabs become
+  segmented controls and primary buttons (such as "Try again") now use the ink action color, in light and dark
+  themes. The page is still admin-only.

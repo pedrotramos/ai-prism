@@ -1,12 +1,12 @@
 ### Changed
 
-- **Configurações de administração e do design system no novo visual.** A tabela de modelos agora mostra a marca do
-  provedor em cada linha (no lugar da bolinha colorida), a origem do preço (tabela curada ou negociado) e uma chave
-  «Ativo» por modelo: desligar tira o modelo do seletor de todos, como o antigo botão de remover, e a linha continua na
-  lista para desfazer com um clique. Ferramentas ganha duas listas («Ligadas por padrão» e «Catálogos para escolher em
-  cada conversa»), com os cartões de busca na web, memória e MCP Apps dentro delas. «Administradores» vira «Acesso e
-  políticas»: administradores como etiquetas no campo de adição, e links externos para a documentação de guardrails do AI
-  Gateway e de orçamentos do Databricks. O design system passa a ter um seletor e três abas (Marca, Ativos, Gráficos) sobre
-  os dados que o modelo já carrega: cores, fontes, logo, ícones e as cores das séries dos gráficos. Nenhuma ação foi
-  removida: reordenar, editar, duplicar, publicar para a organização, excluir, importar pasta ou arquivos e baixar o kit
-  continuam disponíveis. Os botões primários dessas telas usam a tinta (`--action`).
+- **Administration and design system settings in the new look.** The models table now shows the
+  provider's mark on each row (in place of the colored dot), the price source (curated table or negotiated) and an
+  «Active» switch per model: turning it off removes the model from everyone's picker, like the old remove button, and the row stays in the
+  list to undo with one click. Tools gets two lists («On by default» and «Catalogs to choose from in
+  each conversation»), with the web search, memory and MCP Apps cards inside them. «Administrators» becomes «Access and
+  policies»: administrators as tags in the add field, and external links to the AI
+  Gateway guardrails and Databricks budgets documentation. The design system now has a selector and three tabs (Brand, Assets, Charts) over
+  the data the model already loads: colors, fonts, logo, icons and the chart series colors. No action was
+  removed: reordering, editing, duplicating, publishing to the organization, deleting, importing a folder or files and downloading the kit
+  are still available. The primary buttons on these screens use the ink (`--action`).

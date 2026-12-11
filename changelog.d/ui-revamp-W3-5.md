@@ -1,19 +1,19 @@
 ### Changed
 
-- **Editor de slides: painel Design no nível do slide e foco visível na prévia.** Com nenhum elemento selecionado, o painel
-  Design agora mostra a seção "Slide N": fundo com as cores do design system ativo, margens do slide (superior, direita,
-  inferior, esquerda) e uma grade (colunas e espaçamento) que é só uma guia do editor, desligada por padrão, e nunca é
-  salva nem exportada. Fundo e margens passam pela mesma operação de edição dos elementos, então desfazer/refazer,
-  Salvar/Descartar e a exportação .pptx os levam junto. A prévia do slide, que é uma parada do teclado, passa a mostrar o
-  anel de foco padrão do aplicativo.
+- **Slide editor: slide-level Design panel and visible focus on the preview.** With no element selected, the Design
+  panel now shows the "Slide N" section: background with the colors of the active design system, slide margins (top, right,
+  bottom, left) and a grid (columns and spacing) that is only an editor guide, off by default, and is never
+  saved or exported. Background and margins go through the same edit operation as elements, so undo/redo,
+  Save/Discard and the .pptx export carry them along. The slide preview, which is a keyboard stop, now shows the
+  application's standard focus ring.
 
 ### Fixed
 
-- **Margens do slide: editar um lado não reescreve os outros.** Antes, editar só o "Superior" de um slide com
-  `padding: 2rem 3rem 4rem 5rem` gravava os quatro lados em px lendo `3rem` como 3. Agora só o lado editado é gravado (o
-  próprio `padding-top` etc.) e os outros mantêm o CSS original (rem, em, %, `calc()`). Os campos mostram o valor como foi
-  escrito, e um número sem unidade vale px.
-- **Margens do slide: um valor digitado é uma edição só.** Antes, cada tecla gravava uma edição e uma entrada de
-  desfazer (digitar `40` sobre 96px e desfazer uma vez deixava `4px`). Agora o campo guarda um rascunho enquanto se digita e
-  grava uma única edição ao sair do campo ou com Enter; Esc descarta o rascunho. Valor igual ao atual ou inválido não grava
-  nada nem deixa o slide como alterado.
+- **Slide margins: editing one side does not rewrite the others.** Before, editing only the "Top" of a slide with
+  `padding: 2rem 3rem 4rem 5rem` wrote all four sides in px, reading `3rem` as 3. Now only the edited side is written (the
+  `padding-top` itself, etc.) and the others keep the original CSS (rem, em, %, `calc()`). The fields show the value as
+  written, and a number without a unit is px.
+- **Slide margins: a typed value is a single edit.** Before, each keystroke wrote an edit and an undo entry
+  (typing `40` over 96px and undoing once left `4px`). Now the field keeps a draft while typing and
+  writes a single edit on leaving the field or with Enter; Esc discards the draft. A value equal to the current one or invalid writes
+  nothing and does not leave the slide marked as changed.

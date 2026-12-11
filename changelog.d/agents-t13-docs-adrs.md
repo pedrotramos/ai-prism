@@ -1,11 +1,11 @@
 ### Added
 
-- **Documentação dos agentes e ADRs 0020 a 0025 (agentes, T13).** `docs/agents.md` (e as versões em português e espanhol)
-  foi reescrita para o que foi entregue: o catálogo unificado com as três origens (Studio, A2A e Unity Gateway) e o selo de
-  origem, o Agent Studio (versões imutáveis, painel de execução, nós de aprovação), o compartilhamento por papel e por
-  pedido aprovado por um administrador (sem autoaprovação), os agentes A2A com as três estratégias de credencial
-  (`databricks-obo`, `oauth2-user`, `app-credential`) e os passos de configuração, incluindo o `GRANT` do segredo no Unity
-  Catalog, os agentes do Unity Gateway e a mudança dos agentes agendados para `#/schedules`. Os ADRs registram o catálogo
-  único, os grafos versionados compartilhados por papel, as execuções que agem como quem as inicia, as credenciais A2A (D112 e
-  as regras de renovação do `oauth2-user`), os agentes Unity e o relógio único da execução. O `CONTRIBUTORS.md` credita as
-  ideias de jcsn13.
+- **Agents documentation and ADRs 0020 to 0025 (agents, T13).** `docs/agents.md` (and the Portuguese and Spanish versions)
+  was rewritten to match what was delivered: the unified catalog with its three origins (Studio, A2A and Unity Gateway) and the origin
+  badge, the Agent Studio (immutable versions, run panel, approval nodes), sharing by role and by
+  request approved by an administrator (no self-approval), A2A agents with the three credential strategies
+  (`databricks-obo`, `oauth2-user`, `app-credential`) and the setup steps, including the secret's `GRANT` in Unity
+  Catalog, Unity Gateway agents and the move of scheduled agents to `#/schedules`. The ADRs record the single
+  catalog, versioned graphs shared by role, runs that act as whoever starts them, A2A credentials (D112 and
+  the `oauth2-user` renewal rules), Unity agents and the single run clock. `CONTRIBUTORS.md` credits the
+  ideas of jcsn13.

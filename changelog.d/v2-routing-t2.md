@@ -1,8 +1,8 @@
 ### Added
 
-- **Política de roteamento inteligente de modelos (API do administrador).** Admins podem definir qual modelo de chat atende as
-  tarefas Complexas, Equilibradas e Rápidas, e o modo (desligado, sombra ou ligado), por `GET`/`PUT /api/admin/model-routing`.
-  A gravação é restrita a administradores, validada (modo, modelo habilitado, modelo de imagem recusado, três níveis
-  obrigatórios para ligar), auditada na mesma transação e vale em até 30 s. Sem configuração, o modo é "sombra" (nada muda para
-  as pessoas). `MODEL_ROUTER=off` desliga tudo. `GET /api/models` passa a informar `routing` (disponível só com o modo ligado
-  e os três níveis em modelos habilitados). A escolha do modelo pelo roteador chega em PRs seguintes.
+- **Smart model routing policy (administrator API).** Admins can define which chat model serves the Complex,
+  Balanced and Fast tasks, and the mode (off, shadow or on), via `GET`/`PUT /api/admin/model-routing`.
+  Writing is restricted to administrators, validated (mode, enabled model, image model rejected, three tiers
+  required to turn on), audited in the same transaction and takes effect within 30 s. With no configuration, the mode is "shadow" (nothing changes for
+  people). `MODEL_ROUTER=off` turns everything off. `GET /api/models` now reports `routing` (available only with the mode on
+  and all three tiers on enabled models). The router's model choice arrives in later PRs.

@@ -1,11 +1,11 @@
 ### Added
 
-- **Preços de lista dos modelos vêm do AI Gateway.** Na aba Modelos das configurações, o botão "Buscar preços de lista"
-  consulta as tarifas de lista do gateway (entrada e saída por 1M de tokens), mostra por modelo o preço atual contra o
-  de lista e só grava quando a pessoa admin aplica a linha. Ao adicionar um modelo sem preço curado, os campos de custo
-  já vêm preenchidos com o preço de lista, com a origem indicada (gateway ou manual). A busca é opcional e só sugere: tenta o service principal do app e depois o token da pessoa admin, é tudo ou nada
-  em caso de falha (erro de rede, tempo esgotado, 401/403, qualquer erro HTTP ou parte do lote falhando: nada é mostrado nem
-  guardado), e uma resposta fora do formato esperado também conta como falha (validação estrita); só uma resposta bem formada pode omitir um modelo, que fica como "sem preço de lista" (manual) sem afetar os demais e não grava nada. Os preços cobrados no taxímetro só mudam
-  quando a pessoa admin aplica uma linha (override persistido e auditado), então todas as instâncias precificam igual.
-  Se o gateway recusar ou estiver fora do ar, a aba avisa e o preenchimento manual segue funcionando. Modelos de imagem
-  e endpoints que não são `databricks-*` continuam manuais.
+- **List prices for models come from the AI Gateway.** In the Models tab of settings, the "Fetch list prices" button
+  queries the gateway's list rates (input and output per 1M tokens), shows per model the current price against the
+  list one and only writes when the admin applies the row. When adding a model with no curated price, the cost fields
+  come pre-filled with the list price, with the origin indicated (gateway or manual). The lookup is optional and only suggests: it tries the app's service principal and then the admin's token, is all-or-nothing
+  on failure (network error, timeout, 401/403, any HTTP error or part of the batch failing: nothing is shown or
+  stored), and a response outside the expected format also counts as a failure (strict validation); only a well-formed response can omit a model, which stays as "no list price" (manual) without affecting the others and writes nothing. The prices charged in the usage ledger only change
+  when the admin applies a row (persisted, audited override), so all instances price the same.
+  If the gateway refuses or is down, the tab warns and manual entry keeps working. Image models
+  and endpoints that are not `databricks-*` remain manual.

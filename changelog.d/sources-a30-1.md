@@ -1,7 +1,7 @@
 ### Fixed
 
-- **Um turno que só cria um deck não mostra mais "Unity Catalog".** O passo de qualquer ferramenta sem família
-  conhecida (como `create_deck`) caía em "Unity Catalog" e ganhava o chip e o ícone dele. Agora só as ferramentas
-  `uc__*` são Unity Catalog; as de artefato (deck, documento, planilha) mostram o ícone do artefato, uma
-  ferramenta desconhecida mostra uma chave inglesa neutra, e nenhuma das duas adiciona chip no cabeçalho
+- **A turn that only creates a deck no longer shows "Unity Catalog".** The step of any tool with no known family
+  (such as `create_deck`) fell into "Unity Catalog" and got its chip and icon. Now only the
+  `uc__*` tools are Unity Catalog; artifact ones (deck, document, spreadsheet) show the artifact icon, an unknown
+  tool shows a neutral wrench, and neither adds a chip to the header
   (`client/src/components/message/logic.ts`).

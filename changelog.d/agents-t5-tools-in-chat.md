@@ -1,22 +1,22 @@
 ### Added
 
-- **Agentes como ferramentas do chat**: o chat chama um agente do Studio por tool call ou por `@`. `@` no
-  campo de mensagem lista os agentes que a pessoa pode executar e insere um chip (estado, não texto); o
-  servidor oferece ao modelo, só naquele turno, a ferramenta de cada agente mencionado (até 8 por turno,
-  mencionados primeiro). A mesma ferramenta é oferecida nos três caminhos do turno (chat, continuar e
-  regenerar) e na execução sem supervisão.
-- `GET /api/agent-catalog` (`?source=`, `?q=`) devolve os cartões dos agentes executáveis pelo chamador,
-  escopados no app pelo dono e pelos compartilhamentos; `server/agents/sources.ts` é o encaixe das fontes
-  (Studio agora; Unity e A2A plugam o mesmo adaptador).
-- A chamada roda o agente com a identidade de quem chamou, o relógio monotônico e o tempo que resta do
-  turno (`wallBudgetMs`); o resultado volta marcado como dado não confiável, limitado a 60.000 caracteres,
-  e o uso é registrado como `studio_agent` só durante a chamada. Dentro de uma execução de agente o
-  grupo `agents` nunca é oferecido (profundidade 1). Um pedido de aprovação dentro da chamada é recusado.
-- Política da organização: o grupo `agents` (e `agents.studio`, `agents.a2a`, `agents.unity`) liga e
-  desliga os agentes como ferramentas; novo cartão em Configurações → Administração → Ferramentas.
-- `tool_choice`: com uma única menção, o turno força a ferramenta na primeira rodada se o modelo tem a flag
-  `toolChoice` no catálogo; sem a flag, uma diretiva de sistema pede o uso da ferramenta.
-- Seção **Agentes** no seletor de ferramentas (desligados por padrão) e textos em pt, en e es.
+- **Agents as chat tools**: the chat calls a Studio agent by tool call or by `@`. `@` in the message
+  field lists the agents the person can run and inserts a chip (state, not text); the
+  server offers the model, only in that turn, the tool of each mentioned agent (up to 8 per turn,
+  mentioned first). The same tool is offered on the three turn paths (chat, continue and
+  regenerate) and in unattended execution.
+- `GET /api/agent-catalog` (`?source=`, `?q=`) returns the cards of the agents the caller can run,
+  scoped in the app by owner and shares; `server/agents/sources.ts` is the source socket
+  (Studio now; Unity and A2A plug into the same adapter).
+- The call runs the agent with the caller's identity, the monotonic clock and the time left in the
+  turn (`wallBudgetMs`); the result comes back marked as untrusted data, limited to 60,000 characters,
+  and usage is recorded as `studio_agent` only during the call. Inside an agent run the
+  `agents` group is never offered (depth 1). An approval request inside the call is refused.
+- Organization policy: the `agents` group (and `agents.studio`, `agents.a2a`, `agents.unity`) turns
+  agents as tools on and off; new card in Settings → Administration → Tools.
+- `tool_choice`: with a single mention, the turn forces the tool on the first round if the model has the
+  `toolChoice` flag in the catalog; without the flag, a system directive asks for the tool to be used.
+- **Agents** section in the tool picker (off by default) and texts in pt, en and es.
 
-- Interruptor global `agents_catalog_enabled`: desligado, `GET /api/agent-catalog` responde `404 agents_disabled` e o registro de fontes não lista, não resolve e não executa agentes (inclusive referências antigas `agent:<key>` de um turno iniciado antes da troca), nos três caminhos do turno e na execução sem supervisão.
-- O interruptor `agents_catalog_enabled` falha fechado: se a leitura da configuração falhar, o catálogo e as ferramentas de agente ficam desligados (mesma resposta `agents_disabled`), e os logs do código de agentes registram só um código de erro e ids, nunca o texto da exceção.
+- Global switch `agents_catalog_enabled`: when off, `GET /api/agent-catalog` answers `404 agents_disabled` and the source registry does not list, resolve or run agents (including old `agent:<key>` references from a turn started before the switch), on the three turn paths and in unattended execution.
+- The `agents_catalog_enabled` switch fails closed: if reading the setting fails, the catalog and agent tools are turned off (same `agents_disabled` response), and the agent code's logs record only an error code and ids, never the exception text.

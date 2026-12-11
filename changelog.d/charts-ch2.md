@@ -1,16 +1,16 @@
 ### Added
 
-- **Os gráficos do chat passam a ser desenhados com ECharts** a partir do spec v2 que o modelo escolheu: os 19 tipos que não são mapas (barras, linhas, área, combo, dispersão, bolhas, histograma, boxplot, mapa de calor, treemap, cascata, funil, sankey, pizza, rosca, indicador, bullet, inclinação e haltere), com eixos, rótulos de dados, destaque, anotações, legenda, ordenação e orientação como o modelo definiu. O renderizador nunca troca o tipo. Dica de ferramenta, alternar série pela legenda, destaque ao passar o mouse, zoom, Gráfico/Tabela, PNG, CSV e "Redefinir zoom" funcionam em todos. Textos do modelo são sempre texto: tooltips e rótulos usam formatadores nossos que escapam HTML (`shared/chart/*`).
-- **Exportar os dados do gráfico em CSV** (`Exportar dados (CSV)`), com células de texto que parecem fórmula neutralizadas.
-- **`CHART_ENGINE`**: `legacy` mantém o caminho Recharts para os 8 tipos v1 (chave `prism.chartEngine` no `localStorage` ou `VITE_CHART_ENGINE` no build); qualquer outro tipo vira tabela.
-- **`scripts/check-chart-chunks.mjs`** (`npm run check:chart-chunks`): lê o manifest do build e falha se algum chunk de gráfico passar de 250 KB gzip ou se o bundle inicial crescer.
+- **Chat charts are now drawn with ECharts** from the v2 spec the model chose: the 19 non-map types (bars, lines, area, combo, scatter, bubbles, histogram, boxplot, heat map, treemap, waterfall, funnel, sankey, pie, donut, gauge, bullet, slope and dumbbell), with axes, data labels, highlight, annotations, legend, sorting and orientation as the model defined them. The renderer never swaps the type. Tooltip, toggling a series via the legend, hover highlight, zoom, Chart/Table, PNG, CSV and "Reset zoom" work on all of them. Model text is always text: tooltips and labels use our own formatters that escape HTML (`shared/chart/*`).
+- **Export the chart data as CSV** (`Export data (CSV)`), with text cells that look like formulas neutralized.
+- **`CHART_ENGINE`**: `legacy` keeps the Recharts path for the 8 v1 types (`prism.chartEngine` key in `localStorage` or `VITE_CHART_ENGINE` at build time); any other type becomes a table.
+- **`scripts/check-chart-chunks.mjs`** (`npm run check:chart-chunks`): reads the build manifest and fails if any chart chunk exceeds 250 KB gzip or if the initial bundle grows.
 
 ### Changed
 
-- **Gráficos em chunks sob demanda**: o núcleo do ECharts (232,5 KB gzip) carrega com o primeiro gráfico; heatmap, treemap, sankey, boxplot, funil e haltere carregam só quando aparecem, atrás do esqueleto. Se um chunk falhar, o bloco mostra a tabela, uma nota e **Tentar de novo**. O Recharts saiu do bundle inicial (de 690,0 para 579,7 KB gzip).
-- **O bloco de gráfico oferece só Gráfico e Tabela**: as alternativas de tipo (barras/linhas/área/pizza) saíram, porque um formato escrito para um tipo não vale para outro; mudar o tipo é um pedido ao modelo. Uma matriz (mapa de calor ou pivô) lê a tabela como tabela dinâmica.
-- Um gráfico que não pode ser desenhado (spec inválido, tipo de mapa antes do renderizador de mapas, série malformada) mostra os dados em tabela com uma nota discreta, em vez de quebrar o bloco.
+- **Charts in on-demand chunks**: the ECharts core (232.5 KB gzip) loads with the first chart; heatmap, treemap, sankey, boxplot, funnel and dumbbell load only when they appear, behind the skeleton. If a chunk fails, the block shows the table, a note and **Try again**. Recharts left the initial bundle (from 690.0 to 579.7 KB gzip).
+- **The chart block offers only Chart and Table**: the type alternatives (bars/lines/area/pie) are gone, because a format written for one type does not apply to another; changing the type is a request to the model. A matrix (heat map or pivot) reads the table as a pivot table.
+- A chart that cannot be drawn (invalid spec, map type before the map renderer, malformed series) shows the data in a table with a discreet note, instead of breaking the block.
 
 ### Deploy notes
 
-- Nova dependência de runtime `echarts@6.1.0` (com `zrender`). O `package-lock.json` aponta para `registry.npmjs.org`.
+- New runtime dependency `echarts@6.1.0` (with `zrender`). `package-lock.json` points to `registry.npmjs.org`.

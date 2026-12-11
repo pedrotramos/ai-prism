@@ -1,12 +1,12 @@
 ### Changed
 
-- **Os estúdios de documento e de planilha ganharam o novo layout.** Os dois abrem como painel ao lado do chat
-  (acima de 1100 px), como camada sobre o chat entre 768 e 1100 px e em tela cheia no celular, com o mesmo
-  cabeçalho do estúdio de apresentações: ícone, nome, tipo com a contagem ("Documento · 312 palavras",
-  "Planilha · 3 abas"), Editar e o botão Exportar em tinta. No documento, a barra de formatação agora tem o menu
-  "Estilo do texto" e a página aparece em papel branco nos dois temas, como sairá no .docx. Na planilha, a barra
-  de fórmulas ocupa a largura toda, as abas ficam embaixo com a legenda das cores das células, e as ações de IA
-  (Pedir à IA, Adicionar variação %, Gráfico da seleção e, quando há fórmula, Explicar fórmula) ficam ancoradas ao intervalo selecionado, abrem com as setas do teclado e fecham com Esc, em vez de numa barra
-  fixa; elas enviam o mesmo pedido de ajuste de sempre, com o intervalo selecionado no texto. A planilha continua
-  somente leitura e não há modo de sugestão, versões nem comentários. O botão Compartilhar só aparece quando o
-  estúdio recebe o gesto de compartilhar.
+- **The document and spreadsheet studios got the new layout.** Both open as a panel beside the chat
+  (above 1100 px), as a layer over the chat between 768 and 1100 px and full screen on mobile, with the same
+  header as the presentations studio: icon, name, type with count ("Document · 312 words",
+  "Spreadsheet · 3 tabs"), Edit and the ink Export button. In the document, the formatting bar now has the
+  "Text style" menu and the page appears on white paper in both themes, as it will come out in the .docx. In the spreadsheet, the formula bar
+  takes the full width, the tabs sit at the bottom with the cell color legend, and the AI actions
+  (Ask AI, Add % variance, Chart from selection and, when there is a formula, Explain formula) are anchored to the selected range, open with the keyboard arrows and close with Esc, instead of living in a fixed
+  bar; they send the same adjustment request as always, with the selected range in the text. The spreadsheet remains
+  read-only and there is no suggestion mode, versions or comments. The Share button only appears when the
+  studio receives the share gesture.

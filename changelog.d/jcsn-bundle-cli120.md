@@ -1,6 +1,6 @@
 ### Changed
 
-- **Databricks CLI ≥ 1.20 passa a ser obrigatória (a partir da 2.0.0)**: a partir da 1.20 o único motor de bundle é o
-  direct (sem Terraform). O `deploy.sh` e o `deploy.ps1` agora param cedo, com erro claro e sem deployar nada, numa CLI
-  mais antiga (1.20 e 1.28 passam; a versão menor é comparada como número). O gate de release roda `bundle plan -o json`,
-  não só `bundle validate`. Docs (en, pt-BR, es) e CONTRIBUTING atualizados. Ideia de jcsn13.
+- **Databricks CLI ≥ 1.20 becomes mandatory (from 2.0.0)**: from 1.20 the only bundle engine is the
+  direct one (no Terraform). `deploy.sh` and `deploy.ps1` now stop early, with a clear error and without deploying anything, on an
+  older CLI (1.20 and 1.28 pass; the minor version is compared as a number). The release gate runs `bundle plan -o json`,
+  not just `bundle validate`. Docs (en, pt-BR, es) and CONTRIBUTING updated. Idea from jcsn13.

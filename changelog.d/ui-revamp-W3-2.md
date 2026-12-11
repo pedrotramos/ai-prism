@@ -1,7 +1,7 @@
 ### Fixed
 
-- **Preferências**: o título "Padrões para novas conversas" aparecia duas vezes; fica só o da seção de padrões (h3), e a ordem dos títulos volta a passar no axe. O padrão do modelo de imagem continua logo abaixo, com o seu próprio rótulo.
-- **Estúdio de planilhas**: números, percentuais e as estatísticas da seleção (Soma, Média, Mín, Máx) agora seguem o idioma da interface (en, pt, es) em vez de sempre usar o formato pt-BR; "Sum: 208,2" vira "Sum: 208.2" em uma interface em inglês. O .xlsx exportado não muda.
-- **Estúdio de planilhas**: a nota do rodapé descreve o arquivo baixado e agora chama a aba exatamente como ela aparece nele ("Instruções de Uso", em qualquer idioma da interface), usando a mesma constante da exportação.
-- **Estúdio de planilhas**: o botão Exportar fica desativado, com uma dica explicando o motivo (en, pt, es), enquanto uma alteração aceita está sendo salva; assim o arquivo baixado e a nota do rodapé sempre falam da mesma aba.
-- **Estúdio de planilhas**: o Exportar também fica desativado durante "Tentar de novo" após uma falha ao salvar (o salvamento passou a marcar o estado ocupado em um só lugar, para o primeiro Aceitar e para a nova tentativa).
+- **Preferences**: the title "Defaults for new chats" appeared twice; only the one for the defaults section (h3) remains, and the heading order passes axe again. The image model default stays right below, with its own label.
+- **Spreadsheet studio**: numbers, percentages, and the selection statistics (Sum, Average, Min, Max) now follow the interface language (en, pt, es) instead of always using the pt-BR format; "Sum: 208,2" becomes "Sum: 208.2" in an English interface. The exported .xlsx does not change.
+- **Spreadsheet studio**: the footer note describes the downloaded file and now names the sheet exactly as it appears in it ("Instruções de Uso", in any interface language), using the same constant as the export.
+- **Spreadsheet studio**: the Export button is disabled, with a tooltip explaining why (en, pt, es), while an accepted change is being saved; this way the downloaded file and the footer note always refer to the same sheet.
+- **Spreadsheet studio**: Export is also disabled during "Try again" after a save failure (saving now marks the busy state in a single place, for the first Accept and for the retry).

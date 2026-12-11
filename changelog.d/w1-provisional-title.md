@@ -1,7 +1,7 @@
 ### Added
 
-- **Uma conversa nova aparece na barra lateral assim que a primeira mensagem é enviada.** A conversa é criada
-  com um título provisório (os primeiros ~40 caracteres do prompt, cortados no fim de uma palavra, ou os nomes
-  dos anexos quando não há texto) e o evento `meta` o entrega ao cliente antes do primeiro token. O título da
-  IA renomeia a mesma entrada no lugar; se a geração falhar, o título provisório (já gravado) permanece.
-  Conversas temporárias não mudam.
+- **A new conversation appears in the sidebar as soon as the first message is sent.** The conversation is created
+  with a provisional title (the first ~40 characters of the prompt, cut at the end of a word, or the
+  attachment names when there is no text) and the `meta` event delivers it to the client before the first token. The
+  AI title renames the same entry in place; if generation fails, the provisional title (already saved) stays.
+  Temporary conversations do not change.

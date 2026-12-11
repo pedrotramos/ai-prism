@@ -1,17 +1,17 @@
 ### Added
 
-- **Comando do dono para ligar as duplicatas antigas de artefatos: `node scripts/migrate.mjs backfill-artifact-versions [--apply | --undo]`.**
-  Antes da 2.0, uma edição pelo chat de uma apresentação, planilha ou documento criava uma cópia nova. O comando
-  reconstrói essas cadeias a partir das chamadas `update_*` registradas (nunca por título), mantém a linha mais nova
-  como identidade, copia o conteúdo das mais antigas como v1..vk (origem `backfill`) e marca as antigas com
-  `superseded_by` (ligadas, nunca mescladas nem apagadas). Todo outro artefato sem versão ganha a v1 com o conteúdo atual.
-  Por padrão é uma simulação que só informa contagens; `--apply` é idempotente (a segunda execução grava 0 linhas) e
-  `--undo` restaura o estado anterior, mantendo o artefato que já ganhou versões próprias ou cuja versão um
-  compartilhamento lista. Recusa-se sem os direitos do dono, pula (e informa) a cadeia que tem uma concessão de
-  edição ativa, nunca renumera um artefato que já tem versões e não escreve conteúdo nem título em nenhum log.
-  Procedimento em `docs/artifact-versions-backfill.md` (pt-BR, en e es).
-  Também confere, antes de confirmar, que os números de versão não têm buracos, que cada última versão bate com a sua linha e
-  que toda cabeça tocada está ociosa e que os seis gatilhos de versão voltaram a ficar ligados (senão desfaz tudo); pula a cadeia cuja cópia antiga já tem versões
-  próprias; registra a linhagem verdadeira em `base_version_no`; o `--undo` mantém o artefato com autosave posterior e respeita
-  as concessões; e toda execução informa `lockHeldMs` (se a simulação segurou os locks por mais de 30 s, pare o app para o `--apply`).
-  Uma fase velha («generating» ou «reviewing», sem concessão ativa) nas cabeças que o comando versiona ou restaura volta para `idle` e é contada em `stalePhasesReset`.
+- **Owner command to link old artifact duplicates: `node scripts/migrate.mjs backfill-artifact-versions [--apply | --undo]`.**
+  Before 2.0, a chat edit of a presentation, spreadsheet or document created a new copy. The command
+  rebuilds those chains from the recorded `update_*` calls (never by title), keeps the newest row
+  as the identity, copies the content of the older ones as v1..vk (origin `backfill`) and marks the old ones with
+  `superseded_by` (linked, never merged or deleted). Every other artifact without a version gets v1 with its current content.
+  By default it is a dry run that only reports counts; `--apply` is idempotent (the second run writes 0 rows) and
+  `--undo` restores the previous state, keeping any artifact that already gained its own versions or whose version a
+  share lists. It refuses to run without the owner's rights, skips (and reports) a chain that has an active
+  edit lease, never renumbers an artifact that already has versions and writes no content or title to any log.
+  Procedure in `docs/artifact-versions-backfill.md` (pt-BR, en and es).
+  It also checks, before committing, that version numbers have no gaps, that each latest version matches its row and
+  that every touched head is idle and that the six version triggers are back on (otherwise it rolls everything back); it skips a chain whose old copy already has its own
+  versions; records the true lineage in `base_version_no`; `--undo` keeps an artifact with a later autosave and respects
+  leases; and every run reports `lockHeldMs` (if the dry run held the locks for more than 30 s, stop the app for `--apply`).
+  A stale phase («generating» or «reviewing», with no active lease) on heads the command versions or restores goes back to `idle` and is counted in `stalePhasesReset`.

@@ -1,6 +1,6 @@
 ### Fixed
 
-- **O shard 4/4 do CI não trava mais até o limite de 15 min.** `server/ucSkills/user.turn.test.ts` assumia que algum arquivo
-  anterior já tinha migrado o banco `ai_prism`; num shard em que ele corre antes, o `DELETE` do `before` falhava e o `after`
-  esperava para sempre o `close` de um servidor que nunca subiu. O teste agora migra o banco por conta própria e o `after`
-  não espera um servidor inexistente. Quando o limite do shard estoura, `tests/run.mjs` passa a nomear o arquivo que estava rodando.
+- **CI shard 4/4 no longer hangs until the 15 min limit.** `server/ucSkills/user.turn.test.ts` assumed some earlier file
+  had already migrated the `ai_prism` database; in a shard where it runs first, the `before`'s `DELETE` failed and the `after`
+  waited forever for the `close` of a server that never started. The test now migrates the database on its own and the `after`
+  does not wait for a nonexistent server. When the shard limit is exceeded, `tests/run.mjs` now names the file that was running.

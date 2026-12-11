@@ -1,9 +1,9 @@
 ### Added
 
-- **Marcas dos provedores de modelos** (base da revisão da interface). Nova biblioteca `providerMarks` e componentes
-  `ProviderMark` e `McpMark`: cada modelo recebe a marca monocromática do seu provedor (Claude, OpenAI, Gemini,
-  DeepSeek, Zhipu, Kimi, Qwen, Meta) desenhada em `currentColor`, e o MCP tem a sua. A marca vem do provedor cadastrado
-  no catálogo e, para modelos sem provedor conhecido (por exemplo endpoints adicionados pelo administrador), do id do
-  modelo; o que não casa recebe um ponto neutro. Sem título, a marca é decorativa (`aria-hidden`); com título, o nome
-  do provedor é o rótulo acessível. Os caminhos SVG vêm do lobe-icons (MIT), creditados em `THIRD_PARTY_NOTICES.md`. Os
-  três README ganham a linha de marcas registradas. Nenhuma tela usa os componentes ainda.
+- **Model provider marks** (base of the interface revamp). New `providerMarks` library and `ProviderMark` and
+  `McpMark` components: each model gets its provider's monochrome mark (Claude, OpenAI, Gemini,
+  DeepSeek, Zhipu, Kimi, Qwen, Meta) drawn in `currentColor`, and MCP has its own. The mark comes from the provider registered
+  in the catalog and, for models without a known provider (for example endpoints added by the administrator), from the model
+  id; anything that does not match gets a neutral dot. Without a title, the mark is decorative (`aria-hidden`); with a title, the
+  provider name is the accessible label. The SVG paths come from lobe-icons (MIT), credited in `THIRD_PARTY_NOTICES.md`. The
+  three READMEs gain the trademarks line. No screen uses the components yet.

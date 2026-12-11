@@ -1,22 +1,22 @@
 ### Added
 
-- **Aba Artefatos.** Todas as apresentações, planilhas, documentos e imagens dos seus chats e dos seus projetos num só lugar
-  (`#/artifacts`, entrada "Artefatos" na barra lateral), das mais recentes para as mais antigas, com filtro por tipo, busca
-  pelo título, "Meus" e "Projetos", "Carregar mais" e estados de carregando, vazio e erro. Abrir um artefato leva ao chat que o
-  criou e, para apresentação, planilha e documento, ao estúdio. O dono de um artefato é quem criou o chat de origem
-  (D83): para o resto, o artefato mostra "de <nome>" e não oferece apagar. Em en, pt-BR e es; teclado e leitor de tela cobertos.
-- **`GET /api/artifacts` e `DELETE /api/artifacts/:kind/:id`.** A lista usa um cursor por chave (data, tipo e id) e não
-  seleciona o conteúdo, só os metadados. Só o dono (quem criou o chat de origem) apaga, inclusive o artefato que outro membro
-  criou nesse chat (403 `not_owner` para quem só pode ler; 404 para o que não é seu). O arquivo de uma imagem sai do Volume depois da exclusão.
+- **Artifacts tab.** All presentations, spreadsheets, documents and images from your chats and your projects in one place
+  (`#/artifacts`, "Artifacts" entry in the sidebar), newest to oldest, with a type filter, title
+  search, "Mine" and "Projects", "Load more" and loading, empty and error states. Opening an artifact leads to the chat that
+  created it and, for presentation, spreadsheet and document, to the studio. An artifact's owner is whoever created the source chat
+  (D83): for everyone else, the artifact shows "from <name>" and offers no delete. In en, pt-BR and es; keyboard and screen reader covered.
+- **`GET /api/artifacts` and `DELETE /api/artifacts/:kind/:id`.** The list uses a keyset cursor (date, type and id) and does not
+  select the content, only metadata. Only the owner (who created the source chat) deletes, including an artifact another member
+  created in that chat (403 `not_owner` for someone who can only read; 404 for what is not yours). An image's file leaves the Volume after deletion.
 
 ### Security
 
-- **Cada exclusão de artefato grava `artifact.delete` em `admin_audit` por um trigger do banco**, na mesma transação, sem
-  título nem e-mail: a linha só existe se a exclusão aconteceu, e o papel do app não consegue gravá-la por conta própria
-  (a política de INSERT só admite a linha vinda de dentro do trigger). O ator é sempre derivado de `app.user_email` pelo banco (hash sem chave); nenhum valor enviado pelo chamador chega à auditoria. A migração `0026_artifact_audit` também adiciona
-  `aips_session_owner_delete` e a trava restritiva `aips_owner_delete_gate` (só o criador do chat apaga, mesmo com SQL do papel do app); o `down` remove tudo e não toca em dados.
+- **Each artifact deletion writes `artifact.delete` to `admin_audit` through a database trigger**, in the same transaction, with no
+  title or email: the row only exists if the deletion happened, and the app role cannot write it on its own
+  (the INSERT policy only admits the row coming from inside the trigger). The actor is always derived from `app.user_email` by the database (unkeyed hash); no value sent by the caller reaches the audit. Migration `0026_artifact_audit` also adds
+  `aips_session_owner_delete` and the restrictive gate `aips_owner_delete_gate` (only the chat creator deletes, even with SQL from the app role); the `down` removes everything and does not touch data.
 
 ### Deploy notes
 
-- Migração nova `0026_artifact_audit` (só DDL). O rollback passa a incluí-la ("desfaz todas as migrações acima de N, da mais
-  nova para a mais antiga"); ver `docs/operations.md` §6.
+- New migration `0026_artifact_audit` (DDL only). Rollback now includes it ("undo all migrations above N, from newest to
+  oldest"); see `docs/operations.md` §6.

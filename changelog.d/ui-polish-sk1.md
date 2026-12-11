@@ -1,13 +1,13 @@
 ### Added
 
-- **Skills do Unity Catalog, lado do administrador.** Em Configurações > Skills, o administrador agora cadastra
-  origens (um schema `catalog.schema` do Unity Catalog ou uma pasta de volume), vê cada skill com o estado
-  (nova, liberada, mudou na origem), libera uma skill, revisa o diff quando a origem muda e remove a liberação.
-  Liberar copia o `SKILL.md` para o Lakebase com o sha256: o modelo nunca é guiado pela origem ao vivo, e uma
-  mudança na origem só vale depois que o administrador revisa e libera de novo. Só Markdown é lido (pasta
-  `scripts/` ignorada, corpo até 20.000 caracteres). A leitura usa a API de Arquivos com o token do próprio
-  administrador (o token do usuário não alcança a API de metadados de skills); etag e descrição vêm do service
-  principal quando a API responde, senão do frontmatter. Quando a API devolve 404, a aba diz que a prévia está
-  desligada ou o schema não existe, sem escolher um dos dois. Migração `0025_uc_skills`; auditoria
-  `uc_skills.sources`, `uc_skill.release|rerelease|unrelease|changed`. O bundle passa a pedir o escopo `files`
-  (cada usuário consente de novo uma vez). O lado do usuário (modos, menu `/`, roteador) vem em outra entrega.
+- **Unity Catalog skills, administrator side.** In Settings > Skills, the administrator now registers
+  sources (a Unity Catalog `catalog.schema` schema or a volume folder), sees each skill with its state
+  (new, released, changed at source), releases a skill, reviews the diff when the source changes and removes the release.
+  Releasing copies the `SKILL.md` to Lakebase with its sha256: the model is never guided by the live source, and a
+  change at the source only takes effect after the administrator reviews and releases again. Only Markdown is read (the `scripts/`
+  folder is ignored, body up to 20,000 characters). Reading uses the Files API with the administrator's own
+  token (the user's token does not reach the skills metadata API); etag and description come from the service
+  principal when the API answers, otherwise from the frontmatter. When the API returns 404, the tab says the preview
+  is off or the schema does not exist, without choosing one of the two. Migration `0025_uc_skills`; audit
+  `uc_skills.sources`, `uc_skill.release|rerelease|unrelease|changed`. The bundle now asks for the `files` scope
+  (each user consents again once). The user side (modes, `/` menu, router) comes in another delivery.

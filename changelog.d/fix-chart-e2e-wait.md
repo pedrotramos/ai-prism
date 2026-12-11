@@ -1,8 +1,8 @@
 ### Fixed
 
-- **Teste e2e do gráfico intermitente** (`client/e2e/message.spec.mjs`, "the chart has a text alternative
-  and a View data table"): o Recharts remonta as barras a cada quadro da animação de entrada, e a leitura
-  das cores em dois passos (localizar, depois ler) às vezes pegava nós já desanexados (cor `""`), falhando
-  em `fills.length >= 2`. Agora a leitura acontece numa única tarefa do navegador e o teste espera, com
-  `expect.poll`, as 2 séries × 4 barras pintadas em 2 cores antes de checar que o vermelho da marca não
-  aparece. Só o teste muda; o componente já estava correto (0 remontagens depois que o gráfico assenta).
+- **Flaky chart e2e test** (`client/e2e/message.spec.mjs`, "the chart has a text alternative
+  and a View data table"): Recharts remounts the bars on every frame of the entry animation, and reading
+  the colors in two steps (locate, then read) sometimes hit already-detached nodes (color `""`), failing
+  on `fills.length >= 2`. The read now happens in a single browser task and the test waits, with
+  `expect.poll`, for the 2 series × 4 bars painted in 2 colors before checking that the brand red
+  does not appear. Only the test changes; the component was already correct (0 remounts after the chart settles).

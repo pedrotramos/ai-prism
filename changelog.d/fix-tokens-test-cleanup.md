@@ -1,10 +1,10 @@
 ### Fixed
 
-- **Teste de navegador instável no CI** (`client/src/styles/tokens.browser.test.js`): falhava em
-  cerca de 3 de 4 execuções com `ENOTEMPTY: directory not empty, rmdir '<perfil>/Default'`, porque
-  o perfil temporário do Chrome era apagado enquanto os processos auxiliares do Chrome (que
-  sobrevivem ao processo principal) ainda gravavam nele. A limpeza agora espera o `close` do
-  processo (todos os auxiliares encerrados), com limite de tempo e SIGKILL de reserva, remove os
-  diretórios temporários com novas tentativas e só avisa, sem reprovar o teste, se a remoção falhar
-  (`tests/helpers/browserProcess.mjs`, testado por `tests/browserProcess.test.mjs`). O que o teste
-  verifica não mudou.
+- **Flaky browser test in CI** (`client/src/styles/tokens.browser.test.js`): it failed in
+  about 3 of 4 runs with `ENOTEMPTY: directory not empty, rmdir '<profile>/Default'`, because
+  the temporary Chrome profile was deleted while Chrome's helper processes (which
+  outlive the main process) were still writing to it. Cleanup now waits for the process's `close`
+  (all helpers terminated), with a time limit and a SIGKILL fallback, removes the temporary
+  directories with retries and only warns, without failing the test, if the removal fails
+  (`tests/helpers/browserProcess.mjs`, tested by `tests/browserProcess.test.mjs`). What the test
+  verifies did not change.

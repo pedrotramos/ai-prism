@@ -1,7 +1,7 @@
 ### Changed
 
-- **A tela inicial (nova conversa) segue a nova identidade.** Saudação em tamanho de destaque com a pergunta
-  "O que vamos analisar?", linha de apoio, três cartões de início (Analisar dados, Criar um artefato, Pesquisar
-  documentos) que preenchem o campo de mensagem, e um seletor opcional para começar dentro de um projeto, com
-  teclado e foco tratados (setas, Esc, retorno do foco). Os 4–6 atalhos anteriores deram lugar aos três cartões.
-  "Continue de onde parou" mostra as conversas recentes do próprio usuário (sem miniaturas nem dados fictícios).
+- **The home screen (new conversation) follows the new identity.** A greeting in display size with the question "What
+  shall we analyze?", a support line, three start cards (Analyze data, Create an artifact, Search documents) that fill in
+  the message field, and an optional selector to start inside a project, with keyboard and focus handled (arrows, Esc,
+  focus return). The previous 4–6 shortcuts gave way to the three cards. "Pick up where you left off" shows the user's own
+  recent conversations (no thumbnails or fake data).

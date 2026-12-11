@@ -1,23 +1,23 @@
 ### Added
 
-- **Gráficos nos slides: o modelo escolhe o tipo e o formato, e o slide guarda só o dado.** No deck HTML o modelo escreve uma figura
-  `data-prism-chart` com o mesmo spec v2 do chat (qualquer tipo, mais título com a conclusão, eixos, rótulos, destaque, anotações e
-  legenda) em vez de desenhar SVG à mão. O servidor valida o spec pelo mesmo caminho do chat e grava só o atributo canônico; um spec
-  que não pode ser desenhado vira uma tabela com os dados. Na pré-visualização, no editor e no documento da exportação o gráfico é
-  desenhado com as cores, a tinta e a fonte do design system selecionado (nada é ajustado a um DS específico: a leitura é por papel do
-  token, e uma cor de alta/baixa que some no fundo do DS é aproximada da tinta). O editor tira o desenho ao salvar. Decks antigos com
-  SVG desenhado à mão não mudam.
-- **`update_chart` também edita o gráfico de um slide** (`d:<deck>:<slide>:<n>`): só o atributo daquela figura é reescrito, os dados
-  ficam idênticos e o deck vira a versão seguinte pelo mesmo caminho do `update_deck`. Com o deck sendo gerado ou revisado a resposta
-  é 409 com a fase, antes de ler qualquer coisa; deck de outro chat, de outra pessoa, apagado ou id malformado dão o mesmo
-  "não encontrado".
+- **Charts in slides: the model chooses the type and the form, and the slide stores only the data.** In the HTML deck the model writes a
+  `data-prism-chart` figure with the same v2 spec as the chat (any type, plus a conclusion title, axes, labels, highlight, annotations and
+  legend) instead of drawing SVG by hand. The server validates the spec through the same path as the chat and stores only the canonical attribute; a spec
+  that cannot be drawn becomes a table with the data. In the preview, in the editor and in the export document the chart is
+  drawn with the colors, ink and font of the selected design system (nothing is tuned to a specific DS: it is read by token
+  role, and an up/down color that disappears against the DS background is approximated to the ink). The editor strips the drawing on save. Old decks with
+  hand-drawn SVG do not change.
+- **`update_chart` also edits a slide's chart** (`d:<deck>:<slide>:<n>`): only that figure's attribute is rewritten, the data
+  stays identical and the deck becomes the next version through the same path as `update_deck`. While the deck is being generated or reviewed the response
+  is 409 with the phase, before reading anything; a deck from another chat, from another person, deleted, or a malformed id gives the same
+  "not found".
 
 ### Fixed
 
-- **Duas edições do mesmo deck na mesma resposta não se perdem mais.** Um `update_deck` depois de um `update_chart` (ou o contrário)
-  agora parte do deck já preparado nessa resposta, em vez de reler os slides gravados e descartar a edição anterior.
+- **Two edits to the same deck in the same reply are no longer lost.** An `update_deck` after an `update_chart` (or the other way around)
+  now starts from the deck already prepared in that reply, instead of re-reading the saved slides and discarding the previous edit.
 
 ### Performance
 
-- **O pacote inicial não cresce com os gráficos de slide.** O resolvedor, o tema e o renderizador SVG carregam juntos, sob demanda, só
-  quando um slide tem uma figura `data-prism-chart`; o editor manual de slides passou a ser um pedaço carregado só ao editar.
+- **The initial bundle does not grow with slide charts.** The resolver, the theme and the SVG renderer load together, on demand, only
+  when a slide has a `data-prism-chart` figure; the manual slide editor became a chunk loaded only when editing.

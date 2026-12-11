@@ -1,12 +1,12 @@
 ### Changed
 
-- **Painel dos estúdios e editor de apresentações no novo desenho.** O cabeçalho do painel agora mostra o ícone do tipo,
-  o nome com a linha "Apresentação · N slides", desfazer e refazer (no deck, durante a edição), o botão de exportar
-  em tinta (`--action`/`--on-action`) e fechar. A largura do painel passa a vir de `--panel-w` (`min(46vw, 760px)`,
-  mínimo de 420 px); até 1100 px ele flutua sobre o chat como diálogo, com laço de foco, e abaixo de 768 px ocupa a
-  tela inteira. No editor do deck, a barra de ferramentas vira uma trilha vertical ao lado da tela, a coluna da esquerda
-  ganha as abas Slides e Camadas (navegáveis por teclado, com a árvore de elementos acessível por teclado) e a coluna da
-  direita vira o painel Design. Ao selecionar um elemento, uma barra rápida oferece "Ajustar com IA", "Mais executivo",
-  "Encurtar" e "Traduzir" sobre a IA de escopo de elemento que já existia, com a prévia Aceitar/Descartar de sempre. Os
-  slides continuam renderizando pelo design system carregado, sem tokens do aplicativo. Sem seletor de versões,
-  comentários nem presença, e sem botão de compartilhar no painel.
+- **Studios panel and presentation editor in the new design.** The panel header now shows the type icon,
+  the name with the line "Presentation · N slides", undo and redo (in the deck, while editing), the ink export button
+  (`--action`/`--on-action`) and close. The panel width now comes from `--panel-w` (`min(46vw, 760px)`,
+  minimum 420 px); up to 1100 px it floats over the chat as a dialog, with a focus trap, and below 768 px it takes the
+  full screen. In the deck editor, the toolbar becomes a vertical rail beside the canvas, the left column
+  gains the Slides and Layers tabs (keyboard navigable, with the element tree keyboard accessible) and the right column
+  becomes the Design panel. When an element is selected, a quick bar offers "Adjust with AI", "More executive",
+  "Shorten" and "Translate" on top of the element-scoped AI that already existed, with the usual Accept/Discard preview. Slides
+  still render through the loaded design system, with no app tokens. No version selector,
+  comments or presence, and no share button in the panel.

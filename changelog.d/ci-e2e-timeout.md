@@ -1,3 +1,3 @@
 ### Changed
 
-- **Job de E2E termina na CI**: o Playwright roda com 4 workers (`E2E_WORKERS` sobrescreve; 1 volta ao modo serial) em vez de 1. A suíte completa cai de cerca de 25 min (o timeout do job) para cerca de 8 min, com os mesmos 675 testes e o mesmo baseline.
+- **E2E job finishes in CI**: Playwright runs with 4 workers (`E2E_WORKERS` overrides; 1 goes back to serial mode) instead of 1. The full suite drops from about 25 min (the job timeout) to about 8 min, with the same 675 tests and the same baseline.

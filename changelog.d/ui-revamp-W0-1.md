@@ -1,12 +1,12 @@
 ### Changed
 
-- **Nova identidade visual: acento índigo, botões primários em tinta e IBM Plex.** A camada de tokens
-  (`client/src/styles/tokens.css`) troca a paleta vermelha por índigo nos dois temas, com os papéis novos `--raised`,
-  `--action`/`--on-action`, `--code-bg`, `--chart-neg` e o gradiente `--spectrum`, a escala de texto de sete passos (mínimo
-  12 px, com `reading` 15,5/26) e os raios e tempos de movimento do novo desenho. Os nomes dos papéis não mudam, então
-  nenhum componente muda. Quatro cores do desenho foram escurecidas para atingir contraste AA (`--faint` nos dois temas,
-  `--warning` e `--success` no claro). A fonte passa a ser IBM Plex Sans, Serif e Mono, empacotada com o aplicativo
-  (pacotes `@fontsource`): não há mais chamada ao Google Fonts. A marca do prisma e o favicon foram redesenhados. O tema
-  padrão agora segue o sistema (`system`); quem já escolheu claro ou escuro mantém a escolha. Um teste novo
-  (`dsIsolation.test.ts`) garante que slides, documentos, planilhas e prévias do design system não leem tokens do
-  aplicativo.
+- **New visual identity: indigo accent, ink primary buttons and IBM Plex.** The token layer
+  (`client/src/styles/tokens.css`) swaps the red palette for indigo in both themes, with the new roles `--raised`,
+  `--action`/`--on-action`, `--code-bg`, `--chart-neg` and the `--spectrum` gradient, the seven-step text scale (minimum
+  12 px, with `reading` 15.5/26) and the radii and motion timings of the new design. The role names do not change, so
+  no component changes. Four colors of the design were darkened to reach AA contrast (`--faint` in both themes,
+  `--warning` and `--success` in light). The font becomes IBM Plex Sans, Serif and Mono, bundled with the app
+  (`@fontsource` packages): there is no longer any call to Google Fonts. The prism mark and the favicon were redesigned. The default
+  theme now follows the system (`system`); people who already chose light or dark keep their choice. A new test
+  (`dsIsolation.test.ts`) guarantees that slides, documents, spreadsheets and design system previews do not read app
+  tokens.

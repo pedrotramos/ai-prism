@@ -1,9 +1,9 @@
 ### Changed
 
-- **Rodapé da barra lateral: menu da conta e crédito do gateway.** A linha com nome e e-mail no fim da barra
-  lateral agora abre um menu da conta (nome e e-mail completos, sem reticências), com Configurações e dois
-  submenus, Aparência e Idioma da interface, cada um mostrando o valor atual (por exemplo "Sistema (Escuro)").
-  Na barra recolhida, o avatar abre o mesmo menu. O botão de Configurações saiu do cabeçalho e o botão de
-  tema saiu da barra lateral (o tema continua no menu e em Configurações). A barra termina com
-  "Powered by Databricks Unity Gateway" (um ícone com dica na barra recolhida). O menu reserva um espaço vazio
-  para o consumo de budgets; nenhuma API de budget é chamada.
+- **Sidebar footer: account menu and gateway credit.** The row with name and email at the bottom of the
+  sidebar now opens an account menu (full name and email, no ellipsis), with Settings and two
+  submenus, Appearance and Interface language, each showing the current value (for example "System (Dark)").
+  In the collapsed sidebar, the avatar opens the same menu. The Settings button left the header and the
+  theme button left the sidebar (the theme remains in the menu and in Settings). The sidebar ends with
+  "Powered by Databricks Unity Gateway" (an icon with a tooltip in the collapsed sidebar). The menu reserves an empty space
+  for budget consumption; no budget API is called.
