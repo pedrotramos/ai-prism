@@ -36,3 +36,14 @@ test('a spec that cannot be drawn at all is removed by the resolver: nothing is 
   assert.equal(r.figures, 0)
   assert.equal(r.unrendered, 0)
 })
+
+test('a chart with no drawing or table fallback remains unrendered so review cannot pass it', async () => {
+  const r = await resolveSlideCharts(slide(`<figure data-prism-chart='{"v":2,"type":"nope"}'></figure>`), null)
+  assert.equal(r.unrendered, 1)
+})
+
+test('the server check render formats a Portuguese chart using the client locale', async () => {
+  const spec = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'A', value: 1234.5 }, { label: 'B', value: 2345.6 }] }] }, format: { numbers: { decimals: 1 } } }
+  const r = await resolveSlideCharts(slide(figure(spec)), null)
+  assert.match(r.html, />1\.000,0<\/text>/)
+})
