@@ -181,6 +181,22 @@ for (const theme of ['light', 'dark']) test(`a deck being created: the rail chip
   await ctx.close()
 })
 
+test('an existing deck stays visibly locked when update_deck begins visual review', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const root = await openDeckStudio(page, baseURL)
+  await page.getByPlaceholder('Ask something, or attach a document…').fill('Revise the existing deck')
+  await expect(page.locator('button[title="Send"]')).toBeEnabled()
+  await page.locator('button[title="Send"]').click()
+  await page.waitForFunction(() => !!window.__sse)
+  await page.evaluate((sessionId) => window.__sse.push({ type: 'meta', sessionId, isNew: false }), ids.s1)
+  await push(page, { type: 'artifact_phase', artifactKind: 'deck', artifactId: ids.deck, phase: 'generating' })
+  await push(page, { type: 'deck_stream_start', title: 'Q3 FY26 Exec Review', total: 3 })
+  await push(page, { type: 'deck_slide', index: 0, html: SECTION + '<h2>Revised</h2></section>' })
+  await push(page, { type: 'artifact_phase', artifactKind: 'deck', artifactId: ids.deck, phase: 'reviewing' })
+  await expect(root.locator('[data-version-lock="reviewing"]')).toBeVisible()
+  await ctx.close()
+})
+
 for (const theme of ['light', 'dark']) {
   test(`persisted summary with leftover alerts: the studio and the chat card show it, never as success (${theme})`, async ({ browser, baseURL }) => {
     const { ctx, page, errors } = await open(browser, { theme, review: REVIEW_INCOMPLETE })
