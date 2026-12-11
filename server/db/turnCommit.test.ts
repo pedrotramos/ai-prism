@@ -533,6 +533,18 @@ test('round 2: with the HOLDER\'s lease the same edit lands as vN+1 on the same 
   assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, 'none']])
 })
 
+test('slides T7: the visual-review outcome the lease carries is recorded on the version the commit writes (passed, fixed, incomplete); a lease with none leaves `none`', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  for (const outcome of ['incomplete', 'passed', 'fixed', undefined] as const) {
+    const { sessionId, deckId } = await seedDeck(`review-${outcome ?? 'none'}`)
+    const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+    assert.ok(got && 'lease' in got)
+    if (outcome) got.lease.review = outcome // what update_deck does when its review ends
+    await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'r')], message: { content: 'y', model: 'm1' }, leases: { get: (k: string, id: string) => (k === 'deck' && id === deckId ? got.lease : null) } })
+    assert.deepEqual(await versionsOf('deck', deckId), [[1, 'chat_create', true, 'none'], [2, 'chat_edit', true, outcome ?? 'none']], String(outcome))
+  }
+})
+
 test('round 2: two blocks revising the same artifact in one answer are two versions with the holder\'s lease (only the LAST write clears it)', { skip: SKIP }, async () => {
   const lease = await import('../artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('twice')

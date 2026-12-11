@@ -92,19 +92,32 @@ async function scratch(max: number) {
 
 const src = async (c: pg.Client) => (await c.query(`SELECT prosrc FROM pg_proc WHERE proname = 'aipv_head_after' AND pronamespace = 'ai_prism'::regnamespace`)).rows[0].prosrc as string
 let seq = 0
-/** One AI edit under a lease that ends with `outcome` on the open version; returns the review the version was sealed with. */
-async function reviewAfterEdit(c: pg.Client, outcome: string): Promise<string> {
+/**
+ * One AI edit under a lease that ends with `outcome`; returns the review the new version was sealed with. `how`: 'bump' is the chat edit (the final write is the
+ * version bump, carrying the outcome); 'amend' is the lease flow (an open version under the lease, amended by the holder with the outcome, sealed when the phase
+ * goes back to idle).
+ */
+async function reviewAfterEdit(c: pg.Client, outcome: string, how: 'bump' | 'amend' = 'bump'): Promise<string> {
   await c.query(`SET search_path TO ai_prism, public`)
   const email = `rvi${++seq}@test.invalid`
   const sid = (await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [email])).rows[0].id
   const id = (await c.query(`INSERT INTO chat_decks (session_id, user_email, title, slides) VALUES ($1, $2, 'T', '[{"n":1}]'::jsonb) RETURNING id`, [sid, email])).rows[0].id
   const claim = (await c.query(`UPDATE chat_decks SET tweak_claim = gen_random_uuid(), tweak_claim_until = now() + interval '120 seconds', version_phase = 'reviewing' WHERE id = $1 RETURNING tweak_claim::text AS claim`, [id])).rows[0].claim
-  await c.query('BEGIN')
-  await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', 'studio_ai', true), set_config('app.version_review', $2, true)`, [claim, outcome])
-  await c.query(`UPDATE chat_decks SET slides = '[{"n":2}]'::jsonb, tweak_claim = NULL, tweak_claim_until = NULL, version_phase = 'idle' WHERE id = $1`, [id])
-  await c.query('COMMIT')
-  const rows = (await c.query(`SELECT version_no, review FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 ORDER BY version_no`, [id])).rows
+  const holder = async (review: string | null, update: string) => {
+    await c.query('BEGIN')
+    await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', 'studio_ai', true), set_config('app.version_review', $2, true)`, [claim, review ?? ''])
+    await c.query(update, [id])
+    await c.query('COMMIT')
+  }
+  if (how === 'bump') {
+    await holder(outcome, `UPDATE chat_decks SET version_no = version_no + 1, slides = '[{"n":2}]'::jsonb, tweak_claim = NULL, tweak_claim_until = NULL, version_phase = 'idle' WHERE id = $1`)
+  } else {
+    await holder(null, `UPDATE chat_decks SET version_no = version_no + 1, slides = '[{"n":2}]'::jsonb WHERE id = $1`) // opens v2 under the lease
+    await holder(outcome, `UPDATE chat_decks SET slides = '[{"n":3}]'::jsonb, tweak_claim = NULL, tweak_claim_until = NULL, version_phase = 'idle' WHERE id = $1`)
+  }
+  const rows = (await c.query(`SELECT version_no, review, sealed_at IS NOT NULL AS sealed FROM artifact_versions WHERE artifact_kind = 'deck' AND artifact_id = $1 ORDER BY version_no`, [id])).rows
   assert.equal(rows.length, 2, JSON.stringify(rows))
+  assert.equal(rows[1].sealed, true, JSON.stringify(rows))
   return rows[1].review as string
 }
 
@@ -116,7 +129,8 @@ test(`${FILE}: the file pair exists and is the next free number after 0052`, () 
 test(`${FILE}: up records an incomplete review on the version (passed and fixed still work, junk is still none); down restores 0036; up again is the identity; the body is idempotent`, { skip: SKIP }, async () => {
   const c = await scratch(THIS - 1)
   try {
-    assert.equal(await reviewAfterEdit(c, 'incomplete'), 'none', '0036: incomplete falls back to none')
+    assert.equal(await reviewAfterEdit(c, 'incomplete'), 'none', '0036: incomplete falls back to none (bump)')
+    assert.equal(await reviewAfterEdit(c, 'incomplete', 'amend'), 'none', '0036: incomplete falls back to none (amend)')
     const before = await src(c)
     const up = fs.readFileSync(path.join(MIGRATIONS, `${FILE}.up.sql`), 'utf8')
     const down = fs.readFileSync(path.join(MIGRATIONS, `${FILE}.down.sql`), 'utf8')
@@ -124,14 +138,17 @@ test(`${FILE}: up records an incomplete review on the version (passed and fixed 
     await c.query(up) // idempotent
     const after = await src(c)
     assert.notEqual(after, before)
-    assert.equal(await reviewAfterEdit(c, 'incomplete'), 'incomplete')
-    assert.equal(await reviewAfterEdit(c, 'passed'), 'passed')
-    assert.equal(await reviewAfterEdit(c, 'fixed'), 'fixed')
-    assert.equal(await reviewAfterEdit(c, 'banana'), 'none', 'anything else is still no outcome')
+    for (const how of ['bump', 'amend'] as const) {
+      assert.equal(await reviewAfterEdit(c, 'incomplete', how), 'incomplete', how)
+      assert.equal(await reviewAfterEdit(c, 'passed', how), 'passed', how)
+      assert.equal(await reviewAfterEdit(c, 'fixed', how), 'fixed', how)
+      assert.equal(await reviewAfterEdit(c, 'banana', how), 'none', `${how}: anything else is still no outcome`)
+    }
     await c.query(down)
     await c.query(down)
     assert.equal(await src(c), before, 'down restores the 0036 body exactly')
     assert.equal(await reviewAfterEdit(c, 'incomplete'), 'none')
+    assert.equal(await reviewAfterEdit(c, 'incomplete', 'amend'), 'none')
     await c.query(up)
     assert.equal(await src(c), after, 'up again is the identity')
   } finally {
