@@ -564,6 +564,59 @@ test('slides T7: a review outcome does not leak to another artifact in the same 
   assert.deepEqual((await versionsOf('deck', unreviewedId)).map((row: unknown[]) => row[3]), ['none', 'none'])
 })
 
+test('slides T7: the review outcome belongs to ONE write — a reviewed deck then a spreadsheet, and an unreviewed deck then a reviewed one, in one answer', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId } = await seedDeck('review-order')
+  const made = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [{ type: 'spreadsheet', title: 't', sheets: [] }], message: { content: 'a', model: 'm1' } })
+  const sheetId = String(made.blocks[0]!.spreadsheetId)
+  const deckLease = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
+  const sheetLease = await lease.claimArtifact(A, TOKEN, 'spreadsheet', sheetId, { phase: 'generating' })
+  assert.ok(deckLease && 'lease' in deckLease && sheetLease && 'lease' in sheetLease)
+  deckLease.lease.review = 'incomplete'
+  const leases = { get: (k: string, id: string) => (k === 'deck' && id === deckId ? deckLease.lease : k === 'spreadsheet' && id === sheetId ? sheetLease.lease : null) }
+  await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [editBlock('deck-html', deckId, 'd'), editBlock('spreadsheet', sheetId, 's')], message: { content: 'y', model: 'm1' }, leases })
+  assert.equal((await versionsOf('deck', deckId))[1]![3], 'incomplete', 'the reviewed deck keeps its outcome')
+  assert.equal((await versionsOf('spreadsheet', sheetId))[1]![3], 'none', 'the spreadsheet after it is unreviewed')
+
+  // the other order: the unreviewed artifact first, the reviewed one second, still gets its own outcome
+  const { sessionId: s2, deckId: d2 } = await seedDeck('review-order-2')
+  const second = await commitTurnAnswer(A, TOKEN, { sessionId: s2, blocks: [{ type: 'spreadsheet', title: 't2', sheets: [] }], message: { content: 'a', model: 'm1' } })
+  const sheet2 = String(second.blocks[0]!.spreadsheetId)
+  const dl = await lease.claimArtifact(A, TOKEN, 'deck', d2, { phase: 'generating' })
+  const sl = await lease.claimArtifact(A, TOKEN, 'spreadsheet', sheet2, { phase: 'generating' })
+  assert.ok(dl && 'lease' in dl && sl && 'lease' in sl)
+  sl.lease.review = 'fixed'
+  await commitTurnAnswer(A, TOKEN, { sessionId: s2, blocks: [editBlock('deck-html', d2, 'd'), editBlock('spreadsheet', sheet2, 's')], message: { content: 'y', model: 'm1' }, leases: { get: (k: string, id: string) => (k === 'deck' && id === d2 ? dl.lease : k === 'spreadsheet' && id === sheet2 ? sl.lease : null) } })
+  assert.equal((await versionsOf('deck', d2))[1]![3], 'none')
+  assert.equal((await versionsOf('spreadsheet', sheet2))[1]![3], 'fixed')
+})
+
+test('slides T7: every write declares itself with a clean review slate (withLeaseWrite clears app.version_review); the tweak write sets its own outcome and nothing else does', { skip: SKIP }, async () => {
+  const { withLeaseWrite } = await import('../artifactLease.ts')
+  const read = async () => (await raw.query(`SELECT current_setting('app.version_review', true) AS v`)).rows[0].v ?? ''
+  await raw.query('BEGIN')
+  try {
+    await raw.query(`SELECT set_config('app.version_review', 'incomplete', true)`)
+    await withLeaseWrite(raw as never, { claim: '00000000-0000-0000-0000-000000000000' }, 'chat_edit')
+    assert.equal(await read(), '', 'a previous write\'s outcome is gone')
+    await withLeaseWrite(raw as never, null, 'studio_save')
+    assert.equal(await read(), '')
+  } finally {
+    await raw.query('ROLLBACK')
+  }
+  // the /tweak write: its outcome is recorded on its version, and the next AI write of the same deck (another transaction) starts clean
+  const { sessionId, deckId } = await seedDeck('tweak-review')
+  for (const [outcome, want] of [['incomplete', 'incomplete'], [undefined, 'none']] as const) {
+    const got = await (await import('../artifactLease.ts')).claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'reviewing' })
+    assert.ok(got && 'lease' in got)
+    const saved = await db.updateDeckSlides(A, TOKEN, deckId, 'deck tweak-review', [`<section>${outcome}</section>`], { format: 'html' }, null as never, got.lease.claim as never, outcome ? { review: outcome } : {})
+    assert.ok(saved)
+    const last = (await versionsOf('deck', deckId)).at(-1)!
+    assert.equal(last[3], want, String(outcome))
+  }
+  void sessionId
+})
+
 test('round 2: two blocks revising the same artifact in one answer are two versions with the holder\'s lease (only the LAST write clears it)', { skip: SKIP }, async () => {
   const lease = await import('../artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('twice')
