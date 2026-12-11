@@ -1,0 +1,84 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { alertLines, applySlideReview, bannerFor, chipFor, summaryView } from './deckReview.ts'
+import type { ReviewSummaryLike } from './deckReview.ts'
+
+const sum = (over: Partial<ReviewSummaryLike> = {}): ReviewSummaryLike => ({ checked: 4, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', ...over })
+
+test('applySlideReview walks the chip: checking, fixing, then the outcome', () => {
+  let r = applySlideReview(undefined, { index: 1, state: 'checking' })
+  assert.deepEqual(r[1], { state: 'checking' })
+  r = applySlideReview(r, { index: 1, state: 'fixing', attempt: 1 })
+  assert.deepEqual(r[1], { state: 'fixing' })
+  assert.deepEqual(applySlideReview(r, { index: 1, state: 'passed' })[1], { state: 'ok' })
+  assert.deepEqual(applySlideReview(r, { index: 1, state: 'fixed', counts: { text_overflow: 0 } })[1], { state: 'fixed' })
+})
+
+test('applySlideReview: leftover findings are "n alerts" (the counts summed), a skipped slide says so, an unknown state changes nothing', () => {
+  const r = applySlideReview(undefined, { index: 0, state: 'issues', counts: { text_overflow: 2, contrast: 1 } })
+  assert.deepEqual(r[0], { state: 'alerts', n: 3, rules: { text_overflow: 2, contrast: 1 } })
+  // issues with no countable finding (a vision-only one) is still an alert, never "ok"
+  assert.deepEqual(applySlideReview(undefined, { index: 0, state: 'issues' })[0], { state: 'alerts', n: 1, rules: {} })
+  assert.deepEqual(applySlideReview(undefined, { index: 2, state: 'skipped' })[2], { state: 'skipped' })
+  const before = applySlideReview(undefined, { index: 0, state: 'checking' })
+  assert.equal(applySlideReview(before, { index: 0, state: 'bogus' }), before)
+  assert.equal(applySlideReview(before, { index: -1, state: 'checking' }), before)
+})
+
+test('applySlideReview never mutates its input', () => {
+  const a = applySlideReview(undefined, { index: 0, state: 'checking' })
+  const b = applySlideReview(a, { index: 0, state: 'passed' })
+  assert.notEqual(a, b)
+  assert.deepEqual(a[0], { state: 'checking' })
+})
+
+test('chipFor: a review state wins; a slide being written is "building"; a finished, unreviewed slide has no chip', () => {
+  const slides = ['<section>0</section>', undefined, undefined]
+  assert.deepEqual(chipFor(0, { slides, live: {}, reviews: { 0: { state: 'ok' } } }), { state: 'ok' })
+  assert.deepEqual(chipFor(1, { slides, live: { 1: '<section>x' }, reviews: {} }), { state: 'building' })
+  assert.deepEqual(chipFor(1, { slides, live: { 1: '<section>x' }, reviews: { 1: { state: 'checking' } } }), { state: 'checking' })
+  assert.equal(chipFor(0, { slides, live: {}, reviews: {} }), null)
+  assert.equal(chipFor(2, { slides, live: undefined, reviews: undefined }), null)
+})
+
+test('summaryView: nothing for a review that did not run; skipped when it could not check anything', () => {
+  assert.equal(summaryView(null), null)
+  assert.equal(summaryView(undefined), null)
+  assert.equal(summaryView(sum({ mode: 'off', checked: 0 })), null, 'off: the operator turned it off, there is nothing to disclose')
+  assert.equal(summaryView(sum({ checked: 0, skipped: 0 })), null)
+  assert.deepEqual(summaryView(sum({ checked: 0, skipped: 5 })), { kind: 'skipped', checked: 0, fixed: 0, remaining: 0, skipped: 5 })
+})
+
+test('summaryView mirrors leaseOutcomeOf: passed | fixed | incomplete, and an incomplete review is never a success', () => {
+  assert.equal(summaryView(sum())?.kind, 'passed')
+  assert.equal(summaryView(sum({ fixed: 2 }))?.kind, 'fixed')
+  for (const bad of [sum({ issues: 1 }), sum({ skipped: 1 }), sum({ remaining: { contrast: 1 } }), sum({ fixed: 3, remaining: { text_overflow: 2 } })]) {
+    assert.equal(summaryView(bad)?.kind, 'incomplete', JSON.stringify(bad))
+  }
+  assert.deepEqual(summaryView(sum({ fixed: 3, remaining: { text_overflow: 2, contrast: 1 }, skipped: 1 })), { kind: 'incomplete', checked: 4, fixed: 3, remaining: 3, skipped: 1 })
+})
+
+test('summaryView survives a malformed persisted summary', () => {
+  assert.equal(summaryView('x' as never), null)
+  assert.equal(summaryView({} as never), null)
+  assert.equal(summaryView({ checked: 'a', remaining: 'b' } as never), null)
+  assert.equal(summaryView(sum({ remaining: { contrast: -1, text_overflow: Number.NaN } }))?.kind, 'passed')
+})
+
+test('alertLines: the leftover rules by count, then by name', () => {
+  assert.deepEqual(alertLines(sum({ remaining: { contrast: 1, text_overflow: 3, crowded: 1, spacing: 0 } })), [
+    { rule: 'text_overflow', n: 3 },
+    { rule: 'contrast', n: 1 },
+    { rule: 'crowded', n: 1 },
+  ])
+  assert.deepEqual(alertLines(null), [])
+})
+
+test('bannerFor: generating carries n of total only when both are known; reviewing and idle', () => {
+  assert.deepEqual(bannerFor({ phase: 'generating', received: 2, total: 5 }), { key: 'deck.review.generating', vars: { n: 3, total: 5 } })
+  assert.deepEqual(bannerFor({ phase: 'generating', received: 5, total: 5 }), { key: 'deck.review.generating', vars: { n: 5, total: 5 } }, 'n never exceeds the total')
+  assert.deepEqual(bannerFor({ phase: 'generating' }), { key: 'versions.lock.generating', vars: {} })
+  assert.deepEqual(bannerFor({ phase: 'reviewing' }), { key: 'deck.review.reviewing', vars: {} })
+  assert.equal(bannerFor({ phase: null }), null)
+  assert.deepEqual(bannerFor({ phase: 'busy' }), { key: 'versions.lock.busy', vars: {} })
+})
