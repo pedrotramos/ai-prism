@@ -63,6 +63,7 @@ test('both routes refuse a non-admin before reading anything', async () => {
       const r = await t.get(p, false)
       assert.equal(r.status, 403, p)
       assert.equal(r.body.code, 'admin_required')
+      assert.equal(r.headers.get('cache-control'), 'private, no-store', p)
     }
     assert.deepEqual(t.calls, [], 'nothing was read or audited')
   } finally {
