@@ -28,7 +28,13 @@ const axeClean = async (page) => {
 }
 const EMIT = `window.emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }))`
 
-const REVIEW_INCOMPLETE = { checked: 3, fixed: 1, issues: 1, skipped: 0, remaining: { text_overflow: 2, contrast: 1 }, mode: 'full' }
+const FINDINGS = [
+  { index: 1, rule: 'text_overflow', text: 'Receita cresceu 12% no trimestre' },
+  { index: 1, rule: 'contrast', text: 'Rodapé' },
+  { index: 2, rule: 'text_overflow', text: '' },
+]
+const REVIEW_INCOMPLETE = { checked: 3, fixed: 1, issues: 2, skipped: 0, remaining: { text_overflow: 2, contrast: 1 }, mode: 'full', findings: FINDINGS }
+const REVIEW_OLD = { checked: 3, fixed: 1, issues: 2, skipped: 0, remaining: { text_overflow: 2, contrast: 1 }, mode: 'full' } // a deck reviewed before the findings were persisted
 const REVIEW_PASSED = { checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full' }
 const REVIEW_SKIPPED = { checked: 0, fixed: 0, issues: 0, skipped: 3, remaining: {}, mode: 'full' }
 
@@ -183,11 +189,14 @@ for (const theme of ['light', 'dark']) {
     const cardSummary = card.locator('[data-deck-review="incomplete"]')
     await expect(cardSummary).toContainText('3 visual alerts left')
     await expect(cardSummary).toContainText('Text overflow')
+    await expect(cardSummary.locator('[data-review-finding]')).toHaveCount(3)
+    await expect(cardSummary.locator('[data-review-finding]').first()).toHaveText('Slide 2 · Text overflow · “Receita cresceu 12% no trimestre”')
     await expect(card.locator('[data-deck-review="passed"], [data-deck-review="fixed"]')).toHaveCount(0)
     await card.scrollIntoViewIfNeeded()
     await shot(page, `chat-block-summary-${theme}`)
     const root = await openDeckStudio(page, baseURL)
     await expect(root.locator('[data-deck-review="incomplete"]')).toContainText('Visual review: 3 slides checked, 1 adjusted')
+    await expect(root.locator('[data-review-finding]')).toHaveCount(3)
     await shot(page, `studio-after-review-${theme}`)
     expect(errors).toEqual([])
     await ctx.close()
@@ -240,3 +249,31 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 }
+
+test('a deck reviewed before the findings were persisted falls back to the rule counts', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, { review: REVIEW_OLD })
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const summary = page.locator('[data-artifact-card="deck"] [data-deck-review="incomplete"]').first()
+  await expect(summary).toContainText('Alerts left: Text overflow ×2 · Low contrast ×1')
+  await expect(summary.locator('[data-review-finding]')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('a snippet with markup renders as text in the chat card and the studio: nothing is injected, nothing runs', async ({ browser, baseURL }) => {
+  const evil = '<img src=x onerror="window.__pwned=1"> <b>bold</b>'
+  const review = { ...REVIEW_INCOMPLETE, findings: [{ index: 0, rule: 'text_overflow', text: evil }] }
+  const { ctx, page } = await open(browser, { review })
+  const dialogs = []
+  page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss() })
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const row = page.locator('[data-artifact-card="deck"] [data-review-finding]').first()
+  await expect(row).toContainText(evil) // the literal characters, as text
+  await expect(row.locator('img, b')).toHaveCount(0)
+  const root = await openDeckStudio(page, baseURL)
+  await expect(root.locator('[data-review-finding]').first()).toContainText(evil)
+  await expect(root.locator('[data-review-finding] img, [data-review-finding] b')).toHaveCount(0)
+  await page.waitForTimeout(500)
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+  expect(dialogs).toEqual([])
+  await ctx.close()
+})

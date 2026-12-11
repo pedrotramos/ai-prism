@@ -165,6 +165,8 @@ const catalog: Record<keyof typeof en, string> = {
   'deck.review.notChecked': '{n} slides não foram verificados',
   'deck.review.notCheckedOne': '1 slide não foi verificado',
   'deck.review.alertsLeft': 'Alertas restantes',
+  'deck.review.slideN': 'Slide {n}',
+  'deck.review.moreFindings': 'mais {n}',
   'deck.review.chip.building': 'montando',
   'deck.review.chip.checking': 'verificando',
   'deck.review.chip.fixing': 'ajustando',

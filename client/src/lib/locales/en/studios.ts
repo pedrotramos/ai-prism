@@ -263,6 +263,8 @@ export default {
   'deck.review.notChecked': '{n} slides were not checked',
   'deck.review.notCheckedOne': '1 slide was not checked',
   'deck.review.alertsLeft': 'Alerts left',
+  'deck.review.slideN': 'Slide {n}',
+  'deck.review.moreFindings': '{n} more',
   'deck.review.chip.building': 'building',
   'deck.review.chip.checking': 'checking',
   'deck.review.chip.fixing': 'fixing',

@@ -3,13 +3,26 @@
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
-import { alertLines, summaryView } from './deckReview.ts'
-import type { ReviewSummaryLike, SlideChip } from './deckReview.ts'
+import { alertLines, findingLines, summaryView } from './deckReview.ts'
+import type { FindingLine, ReviewSummaryLike, SlideChip } from './deckReview.ts'
 
 const ruleLabel = (t: TFn, rule: string): string => {
   const key = `deck.review.rule.${rule}`
   const text = t(key)
   return text === key ? rule.replace(/_/g, ' ') : text // a rule this build has no label for still reads as words
+}
+
+const SHOWN = 5 // the rest sits behind a disclosure: the chat card stays short
+
+/** One leftover: "Slide 2 · Text overflow · "snippet"". The snippet is the user's text and is only ever rendered as a React text node. */
+function FindingRow({ f }: { f: FindingLine }) {
+  const t: TFn = useT()
+  return (
+    <p data-review-finding>
+      {`${t('deck.review.slideN', { n: f.n })} · ${ruleLabel(t, f.rule)}`}
+      {f.text && <span className="text-muted">{` · “${f.text}”`}</span>}
+    </p>
+  )
 }
 
 export function ReviewSummary({ review, className = '' }: { review: ReviewSummaryLike | null | undefined; className?: string }) {
@@ -18,6 +31,7 @@ export function ReviewSummary({ review, className = '' }: { review: ReviewSummar
   if (!v) return null
   const bad = v.kind === 'incomplete' || v.kind === 'skipped'
   const lines = alertLines(review)
+  const found = findingLines(review)
   return (
     <div data-deck-review={v.kind} className={`text-label ${bad ? 'text-warning' : 'text-muted'} ${className}`}>
       <p className="flex items-start gap-1.5">
@@ -28,7 +42,25 @@ export function ReviewSummary({ review, className = '' }: { review: ReviewSummar
           {v.kind === 'incomplete' && v.skipped > 0 && <span>{` · ${v.skipped === 1 ? t('deck.review.notCheckedOne') : t('deck.review.notChecked', { n: v.skipped })}`}</span>}
         </span>
       </p>
-      {v.kind === 'incomplete' && lines.length > 0 && (
+      {v.kind === 'incomplete' && found.length > 0 && (
+        <div data-review-findings className="mt-0.5 ml-5 space-y-0.5 text-caption">
+          <p>{t('deck.review.alertsLeft')}</p>
+          {found.slice(0, SHOWN).map((f, i) => (
+            <FindingRow key={i} f={f} />
+          ))}
+          {found.length > SHOWN && (
+            <details>
+              <summary className="cursor-pointer select-none">{t('deck.review.moreFindings', { n: found.length - SHOWN })}</summary>
+              <div className="space-y-0.5 pt-0.5">
+                {found.slice(SHOWN).map((f, i) => (
+                  <FindingRow key={i} f={f} />
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+      {v.kind === 'incomplete' && found.length === 0 && lines.length > 0 && (
         <p className="mt-0.5 ml-5 text-caption">{`${t('deck.review.alertsLeft')}: ${lines.map((l) => `${ruleLabel(t, l.rule)} ×${l.n}`).join(' · ')}`}</p>
       )}
     </div>

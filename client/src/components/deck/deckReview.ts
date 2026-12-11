@@ -101,6 +101,27 @@ export function alertLines(s: ReviewSummaryLike | null | undefined): Array<{ rul
     .sort((a, b) => b.n - a.n || a.rule.localeCompare(b.rule))
 }
 
+export interface FindingLine {
+  /** slide number, 1-based */
+  n: number
+  rule: string
+  /** the element's text, plain: the renderer must only ever set it as text */
+  text: string
+}
+export const MAX_FINDING_LINES = 20
+
+/** The leftover findings of a review as lines to show (slide N, rule, snippet). A deck reviewed before they were persisted has none: the caller falls back to the rule counts. */
+export function findingLines(s: ReviewSummaryLike | null | undefined): FindingLine[] {
+  const list = s && typeof s === 'object' && Array.isArray(s.findings) ? s.findings : []
+  const out: FindingLine[] = []
+  for (const f of list) {
+    if (out.length >= MAX_FINDING_LINES) break
+    if (!f || typeof f !== 'object' || !Number.isInteger(f.index) || f.index < 0 || typeof f.rule !== 'string' || !f.rule) continue
+    out.push({ n: f.index + 1, rule: f.rule, text: typeof f.text === 'string' ? [...f.text].slice(0, 80).join('') : '' })
+  }
+  return out
+}
+
 /** The banner of the lock: its copy key and variables, or null when unlocked. "Generating" counts the slides only while the stream knows how many there are. */
 export function bannerFor({ phase, received, total }: { phase: 'generating' | 'reviewing' | 'busy' | null; received?: number; total?: number | null }): { key: string; vars: Record<string, number> } | null {
   if (!phase) return null
