@@ -170,7 +170,7 @@ into this file, as one dated version section, at release time by
 - O rótulo da ferramenta Web Fetch referenciava uma função fora de escopo (`truncate`) e
   encerraria o turno com erro assim que a ferramenta fosse reativada (`server/turn.js`).
 
-### Notas de deploy
+### Deploy notes
 - As tabelas `app_budget_settings`, `app_budget_rules` e `user_budget_snapshot` deixam de ser
   usadas e **não** são apagadas no boot. Quem quiser limpar pode rodar, como dono do schema:
   `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`
