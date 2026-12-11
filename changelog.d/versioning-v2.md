@@ -20,7 +20,7 @@
   lease was actually lost; a transient database error is retried on the next cycle. The turn's final write releases
   the lease (the studio unlocks as soon as the version is announced).
 - **The client waits as long as the server said.** The automatic retry after a `409 <tipo>_busy` respects
-  `retryAfterMs` between 0,5 s and 120 s (the lease deadline), instead of cutting it off at 30 s.
+  `retryAfterMs` between 0.5 s and 120 s (the lease deadline), instead of cutting it off at 30 s.
 
 ### Added
 

@@ -8,7 +8,7 @@
   reference to a Unity Catalog secret (`catalogo.esquema.segredo`), which the app's service principal reads at call time
   (short in-memory cache, `A2A_SECRET_TTL_MS`, default 5 minutes; never stored or displayed). Access is controlled in Unity
   Catalog: the card shows the `GRANT` to run when the app cannot read the secret. The agent shows the "Runs as the
-  app" badge. The administration card is in Settings → Tools, independent of the scheduled agents feature. The returned text is limited to 20.000 characters and marked as
+  app" badge. The administration card is in Settings → Tools, independent of the scheduled agents feature. The returned text is limited to 20,000 characters and marked as
   external and untrusted; the logs carry only a code. Text in Portuguese, English and Spanish.
 
 ### Security

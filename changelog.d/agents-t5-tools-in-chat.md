@@ -9,7 +9,7 @@
   scoped in the app by owner and shares; `server/agents/sources.ts` is the source socket
   (Studio now; Unity and A2A plug into the same adapter).
 - The call runs the agent with the caller's identity, the monotonic clock and the time left in the
-  turn (`wallBudgetMs`); the result comes back marked as untrusted data, limited to 60.000 characters,
+  turn (`wallBudgetMs`); the result comes back marked as untrusted data, limited to 60,000 characters,
   and usage is recorded as `studio_agent` only during the call. Inside an agent run the
   `agents` group is never offered (depth 1). An approval request inside the call is refused.
 - Organization policy: the `agents` group (and `agents.studio`, `agents.a2a`, `agents.unity`) turns

@@ -7,7 +7,7 @@
 
 ### Changed
 
-- **Charts in on-demand chunks**: the ECharts core (232,5 KB gzip) loads with the first chart; heatmap, treemap, sankey, boxplot, funnel and dumbbell load only when they appear, behind the skeleton. If a chunk fails, the block shows the table, a note and **Try again**. Recharts left the initial bundle (from 690,0 to 579,7 KB gzip).
+- **Charts in on-demand chunks**: the ECharts core (232.5 KB gzip) loads with the first chart; heatmap, treemap, sankey, boxplot, funnel and dumbbell load only when they appear, behind the skeleton. If a chunk fails, the block shows the table, a note and **Try again**. Recharts left the initial bundle (from 690.0 to 579.7 KB gzip).
 - **The chart block offers only Chart and Table**: the type alternatives (bars/lines/area/pie) are gone, because a format written for one type does not apply to another; changing the type is a request to the model. A matrix (heat map or pivot) reads the table as a pivot table.
 - A chart that cannot be drawn (invalid spec, map type before the map renderer, malformed series) shows the data in a table with a discreet note, instead of breaking the block.
 

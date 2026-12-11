@@ -5,7 +5,7 @@
   (new, released, changed at source), releases a skill, reviews the diff when the source changes and removes the release.
   Releasing copies the `SKILL.md` to Lakebase with its sha256: the model is never guided by the live source, and a
   change at the source only takes effect after the administrator reviews and releases again. Only Markdown is read (the `scripts/`
-  folder is ignored, body up to 20.000 characters). Reading uses the Files API with the administrator's own
+  folder is ignored, body up to 20,000 characters). Reading uses the Files API with the administrator's own
   token (the user's token does not reach the skills metadata API); etag and description come from the service
   principal when the API answers, otherwise from the frontmatter. When the API returns 404, the tab says the preview
   is off or the schema does not exist, without choosing one of the two. Migration `0025_uc_skills`; audit

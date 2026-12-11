@@ -1,7 +1,7 @@
 ### Added
 
 - **Map geometry, offline and inside the app itself.** Countries (Natural Earth 1:110m, public domain), the 27 states and the
-  5.570 municipalities (IBGE, CC BY 4.0) are simplified and projected at generation time (`node scripts/geo/build-geo.mjs`) and
+  5,570 municipalities (IBGE, CC BY 4.0) are simplified and projected at generation time (`node scripts/geo/build-geo.mjs`) and
   are versioned in `shared/geo/data` (files with a hash in the name, `manifest.json` and `NOTICE` with license and attribution
   «Fonte: IBGE»). The world uses Equal Earth and Brazil uses an equal-area conic, so the colored area of a
   choropleth map stays honest. Rerunning the script with the same sources produces the same bytes.

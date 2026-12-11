@@ -1,13 +1,13 @@
 ### Added
 
 - **Project instructions and files reach the turn** (`server/projectContext.js`, ADR 0013). Until now a project's
-  instructions (up to 20.000 characters) and files were stored, but no turn read them. Now every turn of a project
+  instructions (up to 20,000 characters) and files were stored, but no turn read them. Now every turn of a project
   conversation, in `/api/chat`, `/continue` and `/regenerate`, carries the instructions in full and the files in upload
-  order, up to `PROJECT_CONTEXT_FILES_MAX_TOKENS` tokens (default 32.000; `0` turns files off). The first file that does
-  not fit is included in part if at least 1.000 tokens remain; the ones that were not read are named to the model. It
+  order, up to `PROJECT_CONTEXT_FILES_MAX_TOKENS` tokens (default 32,000; `0` turns files off). The first file that does
+  not fit is included in part if at least 1,000 tokens remain; the ones that were not read are named to the model. It
   enters through the context provider registry (without touching `server/turn.js` or `server/llm.js`), with the read done
   as the asker (RLS): members, directly or through a group, get the same context; non-members and the app admin get
-  nothing. The output is byte-for-byte identical for an unchanged project (prompt cache) and the read has a 1,5 s limit:
+  nothing. The output is byte-for-byte identical for an unchanged project (prompt cache) and the read has a 1.5 s limit:
   if slow or failing, the turn proceeds without the project.
 - **`GET /api/projects`** returns `{ projects, limits }` with the real limits (name, description, instructions, size and
   number of files, extracted characters, context budget, accepted extensions).
@@ -18,6 +18,6 @@
   `project_files.context_tokens` column stores the count made at upload (old files are counted in the database, on read,
   without bringing the text to the app and without writing anything: `project_files` has no UPDATE policy on purpose).
 - **Context read also limited in the database**: the transaction runs with `SET LOCAL statement_timeout` just below the
-  provider's 1,5 s limit, so Postgres cancels the slow query and the connection returns to the pool (before, it only
+  provider's 1.5 s limit, so Postgres cancels the slow query and the connection returns to the pool (before, it only
   stopped waiting and the connection stayed busy for up to 60 s). Only the text of the files that the selection reads is
   fetched; with budget 0 no text is transferred.
