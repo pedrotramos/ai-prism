@@ -415,6 +415,7 @@ test('a tweak whose review leaves findings is still written once, and meta.revie
       assert.equal(m.issues, 1)
       assert.equal(m.fixed, 0)
       assert.equal(m.remaining.text_overflow >= 1, true)
+      assert.equal((await versions(id)).at(-1)?.review, 'incomplete')
     } finally {
       reviewDeps.getHost = prev
     }

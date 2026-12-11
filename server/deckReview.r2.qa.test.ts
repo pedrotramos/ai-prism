@@ -1,0 +1,48 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createBudget, DEFAULT_LIMITS, reviewSlide } from './deckReview.ts'
+
+const cleanReport = {
+  v: 1,
+  stage: { w: 1280, h: 720 },
+  findings: [],
+  metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 },
+  contrastIncomplete: 0,
+  ms: 1,
+  work: 1,
+}
+
+test('vision can keep a visually improved candidate when its lint score stays equal', async () => {
+  const original = '<section><h2>Revenue 7</h2><p>Margin 9 remains stable</p></section>'
+  const candidate = '<section><h2 style="color:#fff;background:#111">Revenue 7</h2><p>Margin 9 remains stable</p></section>'
+  const output = await reviewSlide(
+    { html: original, brief: {}, index: 0 },
+    {
+      host: { render: async () => ({ lint: cleanReport, png: Buffer.from('PNG'), metrics: { renderMs: 1 } }) } as never,
+      budget: createBudget(DEFAULT_LIMITS),
+      signal: new AbortController().signal,
+      mode: 'full',
+      vision: async () => ({ issues: [{ rule: 'contrast', severity: 'high', where: 'heading' }] }),
+      fix: async () => ({ html: candidate, usage: null }),
+      emit: () => {},
+    },
+  )
+  assert.equal(output.html, candidate)
+  assert.equal(output.review.vision, 'ok')
+})
+
+test('actual usage cannot push settled token spending past the deck ceiling', () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+  const reservation = budget.reserve({ kind: 'fix', inputTokens: 80, minOutput: 10, maxOutput: 20 })
+  assert.ok(reservation)
+  budget.settle(reservation, { prompt_tokens: 101, completion_tokens: 0 })
+  assert.ok(budget.tokens <= budget.limits.deckTokens, `spent ${budget.tokens} tokens against a ${budget.limits.deckTokens} cap`)
+})
+
+test('partial token usage fails closed and charges the whole reservation', () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+  const reservation = budget.reserve({ kind: 'fix', inputTokens: 10, minOutput: 5, maxOutput: 20 })
+  assert.ok(reservation)
+  budget.settle(reservation, { prompt_tokens: 10 })
+  assert.equal(budget.tokens, reservation.reserved)
+})
