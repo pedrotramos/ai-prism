@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=023f5f05c4e56a2e009707c38a6a75613d71cc40 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=1743ecd0de54c1bdd3f3983826e4ce389304a359 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -25,7 +25,7 @@ profile de la CLI del workspace de destino; nada de esto depende de un host fijo
 
 | Respuesta | Cuerpo | Cuándo |
 |---|---|---|
-| `200` | `{"status":"ok","db":"ok","version":"1.4.0","commit":null,"uptime_s":123}` | El `SELECT 1` en Lakebase respondió en 2 s o menos |
+| `200` | `{"status":"ok","db":"ok","version":"2.0.0","commit":null,"uptime_s":123}` | El `SELECT 1` en Lakebase respondió en 2 s o menos |
 | `503` | `{"status":"degraded"}` | La consulta falló o no respondió en 2 s; el motivo está en el log (`health: database check failed: …`) |
 
 ```bash
