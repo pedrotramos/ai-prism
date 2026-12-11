@@ -24,7 +24,7 @@ async function reviewDeck(findingsOf: (html: string) => Loose[], slides = 3) {
   const saved = reviewDeps.getHost
   reviewDeps.getHost = async () => hostWith(findingsOf) as Loose
   try {
-    const r = await createDeckReviewer({ token: 't', model: 'm', env: { DECK_VISUAL_REVIEW: 'lint', DECK_REVIEW_LINT_FIXES: '1' } })
+    const r = await createDeckReviewer({ token: 't', model: 'm', env: { DECK_VISUAL_REVIEW: 'check', DECK_REVIEW_LINT_FIXES: '1' } })
     assert.ok(r)
     for (let i = 0; i < slides; i++) await r.reviewSlide(slide(i), { kind: 'content', headline: `Slide ${i}` } as Loose, i, () => {})
     return r.summary() as Loose
