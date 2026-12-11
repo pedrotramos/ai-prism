@@ -303,6 +303,9 @@ test('app middleware: installed in order (CSRF guard before rate limit and body 
     'csrfGuardMiddleware',
     'rateLimitMiddleware',
     'jsonBodyParserMiddleware',
+    // the two admin families that are never cached (adminShares, adminObservability): mounted before auth and requireAdmin
+    'noStore',
+    'noStore',
   ]
   if (fs.existsSync(DIST)) expected.push('serveStatic')
   expected.push('finalErrorHandlerMiddleware')

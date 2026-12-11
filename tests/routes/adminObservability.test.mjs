@@ -63,6 +63,7 @@ test('both routes refuse a non-admin before reading anything', async () => {
       const r = await t.get(p, false)
       assert.equal(r.status, 403, p)
       assert.equal(r.body.code, 'admin_required')
+      assert.equal(r.headers.get('cache-control'), 'private, no-store', p)
     }
     assert.deepEqual(t.calls, [], 'nothing was read or audited')
   } finally {
@@ -151,5 +152,26 @@ test('drill-down: observability.user_view is written BEFORE the data is read, wi
     assert.deepEqual(failing.calls, [], 'the data was never read')
   } finally {
     await failing.close()
+  }
+})
+
+test('every answer of the activity route, errors included, is private, no-store', async () => {
+  const timeout = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })
+  const cases = [
+    ['/api/admin/observability/activity?from=bad&to=bad', {}, 400],
+    ['/api/admin/observability/activity?user=not-an-email', {}, 400],
+    ['/api/admin/observability/activity', { activityReport: async () => { throw timeout } }, 503],
+    ['/api/admin/observability/activity', { activityReport: async () => { throw new Error('boom') } }, 500],
+    ['/api/admin/observability/meta', { meta: async () => { throw new Error('boom') } }, 500],
+  ]
+  for (const [path, over, status] of cases) {
+    const t = await boot(over)
+    try {
+      const r = await t.get(path)
+      assert.equal(r.status, status, path)
+      assert.equal(r.headers.get('cache-control'), 'private, no-store', `${status} ${path}`)
+    } finally {
+      await t.close()
+    }
   }
 })

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=32736dc9f6ef72561b9288f41fc4bfdf0a2c08e1 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=023f5f05c4e56a2e009707c38a6a75613d71cc40 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1201,6 +1201,78 @@ Qué hace el host y los límites que importan:
 En Databricks Apps (x86_64, sin navegador en el sistema) el host usa `@sparticuz/chromium` (unos 60 MB instalados desde npm, unos 190 MB descomprimidos en `/tmp` en el primer uso). El spike S0 midió el sandbox real funcionando (hay namespaces de usuario), unos 110 ms por diapositiva y 230 MB (PSS) para 2 páginas. El host define `AWS_EXECUTION_ENV` por sí mismo antes de cargar el paquete, lo que le hace descomprimir las bibliotecas de sistema que Apps no tiene, y borra un `/tmp/{chromium,al2023,fonts}` viejo dejado por un inicio anterior sin ellas. `/tmp` es pequeño, así que el host corre con `--disable-dev-shm-usage` y nunca escribe capturas en disco. En cualquier otro lugar usa el Chromium de Playwright o, si falta, el Google Chrome instalado. `SLIDE_RENDER_BROWSER` (`sparticuz`, `playwright` o `chrome`) fuerza uno.
 
 Si el primer render en un deploy nuevo responde `renderer_unavailable`, lea la línea de log `slide_render_unavailable` (la causa, nunca el texto de la diapositiva). Las causas habituales son una biblioteca ausente (la descompresión no corrió) o una plataforma sin namespaces de usuario; no hay ningún interruptor que apague el sandbox en producción.
+
+### 6.22 Centro de Observabilidad (2.0.0): qué ven y qué hacen los admins
+
+El Centro de Observabilidad es una página de admin que muestra qué ocurre en la plataforma sin mostrar lo que escribieron las personas.
+Tiene cuatro pestañas: **Actividad**, **Recursos compartidos**, **Aprobaciones de agentes** y **Auditoría**.
+
+**Quién puede abrirlo y cómo.** Solo los administradores. La barra lateral tiene una entrada **Observabilidad** para admins (en la barra
+contraída es un ícono con el mismo nombre); quien no es admin no tiene la entrada. La página está en `#/observability` y cada pestaña en
+`#/observability/<pestaña>` (`activity`, `shares`, `agentApprovals`, `audit`). Quien no es admin y abre el enlace a mano ve el panel
+**Solo administradores** y nada más: el servidor responde `403` a `GET /api/admin/observability/meta` y la página no hace otra
+solicitud. Una pestaña desconocida u oculta en la URL cae en la primera pestaña visible.
+
+**Solo metadatos.** Los admins ven conteos, tipos, correos y fechas, nunca el título ni el contenido de un chat o de un artefacto. La
+página lo dice bajo el título. En Actividad, Recursos compartidos y Auditoría la base de datos lo garantiza: esas lecturas pasan por
+funciones `SECURITY DEFINER` de columnas fijas que no devuelven ninguna columna de contenido. Una excepción deliberada: para decidir
+sobre una solicitud de compartir un agente, el admin ve la **definición** de la versión exacta del agente que aprueba (grafo y
+ajustes), para aprobar lo que leyó. Es solo la definición del agente: nunca una ejecución, un chat, una salida ni un artefacto.
+
+| Pestaña | Qué muestra | Origen |
+|---|---|---|
+| **Actividad** | Totales del período (usuarios activos, chats, turnos, artefactos creados y editados, imágenes, llamadas y errores de herramientas, llamadas al modelo, tokens, costo estimado, llamadas sin precio), turnos por día, una tabla de los 100 primeros usuarios (por costo y luego turnos) y desgloses por tipo, modelo, herramienta y tipo de artefacto. El período es de 7, 30 (el predeterminado) o 90 días, o un rango libre de máximo 90 días que termina hoy o antes. | `GET /api/admin/observability/activity?from=&to=` |
+| **Recursos compartidos** | Todo recurso compartido de la plataforma: propietario, destinatarios, tipo del elemento, versiones, acceso, vencimiento, creación, estado y última visualización. Filtre por estado (`active` por defecto, `expired`, `revoked`, `all`) y por el correo completo del propietario. No se devuelve título, token ni snapshot. | `GET /api/admin/shares?status=&owner=&limit=&cursor=` |
+| **Aprobaciones de agentes** | La cola de agentes del Studio cuyo propietario pidió compartirlos con todo el workspace o toda la cuenta: aprobar, rechazar o revocar. | `GET /api/admin/agent-share-requests` y las rutas para decidir |
+| **Auditoría** | El registro de auditoría de admin, del más nuevo al más antiguo, filtrado por prefijo de acción (por ejemplo `share.`) y por hash del actor. | `GET /api/admin/audit` (§6.8) |
+
+- **La consulta por usuario se audita.** En Actividad, abrir un usuario de la tabla lee `activity?user=<correo exacto>`. El servidor
+  escribe una fila `observability.user_view` (el usuario como hash con clave, nunca el correo, más el período) **antes** de leer los
+  datos. Si la escritura de la auditoría falla, la solicitud falla y no devuelve datos. La página dice "Esta consulta queda registrada
+  en la auditoría."
+- **Revocar un recurso compartido.** En Recursos compartidos, el admin revoca un recurso activo con
+  `POST /api/admin/shares/:id/revoke`. Es obligatorio un **motivo de 1 a 500 caracteres** (tras recortar los espacios): un motivo vacío
+  responde `400 reason_required` y uno más largo `400 reason_too_long`. La revocación, la notificación al propietario y la fila de
+  auditoría `share.revoke` (`{ by: 'admin', reason }`) se confirman en una sola transacción, así que ninguna existe sin las otras. Un
+  recurso desconocido, vencido o ya revocado responde `404 share_not_found`. El propietario ve "Un administrador revocó un recurso
+  compartido tuyo." en la campana de notificaciones (no se envía nada cuando el admin revoca un recurso propio).
+- **Rechazar o revocar el recurso compartido de un agente.** En Aprobaciones de agentes, rechazar una solicitud y revocar un recurso
+  aprobado también exigen un motivo de 1 a 500 caracteres. Cada decisión escribe la fila de auditoría `agent.share.*` y la notificación
+  al propietario en la campana, juntas. Aprobar exige el hash que el admin revisó (`409 hash_mismatch` si el agente cambió), y un admin
+  no decide su propia solicitud (`403 own_request`).
+- **Insignia de pendientes.** El número de solicitudes a la espera de decisión aparece en la pestaña **Aprobaciones de agentes** y en la
+  entrada de la barra lateral (aparece desde 1 y muestra `99+` por encima de 99). Viene de `pendingAgentRequests` en
+  `GET /api/admin/observability/meta` y se actualiza en cada cambio de ruta y tras cada decisión.
+- **Con los agentes apagados.** La pestaña Aprobaciones de agentes queda oculta, y no se muestra insignia, si `agent_studio_enabled` o
+  `agent_broad_share_enabled` está explícitamente en `false` en los ajustes de la app, o si las tablas de agentes no existen. Las demás
+  pestañas no cambian, y `meta` informa `agentApprovals: false` con `pendingAgentRequests: null`.
+- **Errores.** Un período inválido o de más de 90 días responde `400 bad_period`, un correo mal formado `400 invalid_user`, y una
+  consulta que supera el límite de 10 s de la base `503 activity_timeout` (la página pide un período menor). Toda respuesta de las rutas
+  `observability` y `shares` lleva `Cache-Control: private, no-store`: éxitos, errores de las rutas y los rechazos de admin (401, 403,
+  404). El rechazo global de CSRF (403) y el de JSON mal formado (400) de la app ocurren antes de estas rutas y no llevan datos, así que
+  no hay nada que guardar en caché.
+
+**El endurecimiento de las lecturas de admin (migración 0046, "O1").** Antes de la 2.0.0 dos políticas de seguridad por fila dejaban
+que solo la bandera de admin leyera todo `admin_audit` (0007) y todo `usage_ledger` (0010). Esa bandera es un ajuste por transacción que
+escribe la propia app, así que una bandera falsificada leía todas las filas. Ambas políticas se eliminaron. Las lecturas de admin usan
+ahora cuatro funciones `SECURITY DEFINER` (`aip_admin_list_audit`, `aip_admin_audit_count`, `aip_admin_bootstrap_seen`,
+`aip_admin_ledger_rollup`) sobre una política, `aipo_definer_read`, que solo rige dentro de esas funciones. Cada función exige la
+bandera, y todas salvo la comprobación del arranque exigen además una identidad de usuario; si no, no devuelven nada. Ninguna devuelve
+una columna de contenido. La migración es idempotente y tiene `down`; vuelva el código atrás antes de ejecutar el `down`, porque la
+versión anterior lee las tablas crudas (§6.4).
+
+**Las programaciones no están en el centro.** No hay pestaña Programaciones en la 2.0.0. El espacio existe en el código, pero queda
+oculto por una bandera de build, y un enlace a `#/observability/schedules` cae en la primera pestaña visible. Una vista de todas las
+programaciones con costo medio por ejecución, frecuencia, fecha del último acceso y **pausa** por el admin **no se entregó**: llega en la 2.x.
+Hoy las programaciones se gestionan en otros lugares:
+
+- Cada propietario gestiona sus agentes programados en `#/schedules` (**Agentes programados** en la barra lateral y en la pestaña
+  Agentes), donde activa o desactiva una programación y lee el historial de ejecuciones (vea [agents.md](../agents.md#scheduled-agents)).
+- Los admins aprueban, rechazan o revocan un agente programado, y fijan el tope de costo, con `GET /api/admin/agents`, sus rutas
+  `approve`, `reject` y `revoke` y `PUT /api/admin/agents/settings` (§6.15).
+
+De lo que pedía la solicitud, los recursos compartidos son la parte que el centro lista y en la que además se puede actuar hoy: el admin
+puede cancelar un recurso compartido allí.
 
 ---
 
