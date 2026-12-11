@@ -31,12 +31,6 @@ test('a map the server cannot draw offline stays unrendered (never counted as dr
   assert.equal(r.unrendered, 1)
 })
 
-test('a spec that cannot be drawn at all is removed by the resolver: nothing is left to review, nothing is counted', async () => {
-  const r = await resolveSlideCharts(slide(`<figure data-prism-chart='{"v":2,"type":"nope"}'></figure>`), null)
-  assert.equal(r.figures, 0)
-  assert.equal(r.unrendered, 0)
-})
-
 test('a chart with no drawing or table fallback remains unrendered so review cannot pass it', async () => {
   const r = await resolveSlideCharts(slide(`<figure data-prism-chart='{"v":2,"type":"nope"}'></figure>`), null)
   assert.equal(r.unrendered, 1)
@@ -45,5 +39,32 @@ test('a chart with no drawing or table fallback remains unrendered so review can
 test('the server check render formats a Portuguese chart using the client locale', async () => {
   const spec = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'A', value: 1234.5 }, { label: 'B', value: 2345.6 }] }] }, format: { numbers: { decimals: 1 } } }
   const r = await resolveSlideCharts(slide(figure(spec)), null)
+  assert.match(r.html, />1\.000,0<\/text>/)
+})
+
+test('locale parity: the server output equals the client context (same catalogs, same chartStringsFrom, same renderer) in pt, en and es', async () => {
+  const { default: cat } = await import('../../client/src/lib/locales/index.ts')
+  const { chartStringsFrom } = await import('../../shared/chart/stringsFrom.ts')
+  const { resolveDeckCharts } = await import('../../shared/deckChartPlaceholders.ts')
+  const { renderChartSvg } = await import('../../shared/chart/svg.ts')
+  const { chartThemeFromTemplate } = await import('../../shared/chart/theme.ts')
+  const spec = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'A', value: 1234.5 }, { label: 'B', value: 2345.6 }] }] }, format: { title: 'T', numbers: { decimals: 1 } } }
+  const outs: Record<string, string> = {}
+  for (const lang of ['pt', 'en', 'es'] as const) {
+    const c = (cat as Record<string, Record<string, string>>)[lang]!
+    const t = (k: string, v?: Record<string, unknown>) => (c[k] ?? k).replace(/\{(\w+)\}/g, (m: string, n: string) => (v && n in v ? String(v[n]) : m))
+    const client = resolveDeckCharts(slide(figure(spec)), chartThemeFromTemplate(null), { render: (s, x) => renderChartSvg(s, x), strings: chartStringsFrom(t), locale: lang, pending: () => false })
+    const server = await resolveSlideCharts(slide(figure(spec)), null, { locale: lang })
+    assert.equal(server.html, client, lang)
+    outs[lang] = server.html
+  }
+  assert.match(outs.pt!, />1\.000,0<\/text>/)
+  assert.match(outs.en!, />1,000\.0<\/text>/)
+  assert.notEqual(outs.pt, outs.en)
+})
+
+test('an unknown locale falls back to the authored default (pt), like the server messages', async () => {
+  const spec = { v: 2, type: 'bar', data: { series: [{ name: 'R', data: [{ label: 'A', value: 1234.5 }, { label: 'B', value: 2345.6 }] }] }, format: { numbers: { decimals: 1 } } }
+  const r = await resolveSlideCharts(slide(figure(spec)), null, { locale: 'xx' })
   assert.match(r.html, />1\.000,0<\/text>/)
 })

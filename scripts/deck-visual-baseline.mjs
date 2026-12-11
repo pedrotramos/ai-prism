@@ -6,7 +6,7 @@
 //        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 100] [--concurrency 3]
 //   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]
 //   node scripts/deck-visual-baseline.mjs sample   --in <dir> [--n 30] [--seed 7]     # writes labels.json to fill in
-//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>]        # report.md from report.json (+ labels.json)
+//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>]   # report.md from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
 //
 // `generate` needs a running server (LOCAL_DEV_MODE, a throwaway Postgres) whose DATABRICKS_HOST is the gateway; the
 // bearer for every request comes from `databricks auth token -p <profile>` (never printed, never written). The cost
@@ -359,9 +359,11 @@ const REPORT_ROWS = [
 const TIME_ROWS = [['firstVisibleMs', 'Time to first visible element (s)'], ['totalMs', 'Total generation time (s)']]
 const TOKEN_ROWS = [['promptTokens', 'Prompt tokens'], ['completionTokens', 'Completion tokens']]
 
-export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes }) {
+export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison }) {
   const L = []
-  L.push('# Deck visual baseline (BEFORE)', '')
+  // `--doc legacy` is the T3 BEFORE baseline; `--doc v2` is the AFTER measurement of the final engine
+  L.push(`# Deck visual baseline (${doc === 'v2' ? 'AFTER' : 'BEFORE'})`, '')
+  if (comparison) L.push(comparison, '')
   L.push(`- Generated: ${generatedAt}  ·  model: \`${model}\` (default effort)  ·  measured with \`--doc ${doc}\` + \`shared/slideLint\``)
   L.push(`- Decks: ${Object.entries(sets).map(([k, s]) => `${k} ${s.decks.length}`).join(', ')}`)
   for (const [k, s] of Object.entries(sets)) L.push(`- DS \`${k}\` snapshot hash: \`${s.dsHash}\``)
@@ -717,10 +719,10 @@ async function measure(argv) {
   }
   mkdirSync(outDir, { recursive: true })
   writeJson(join(outDir, 'report.json'), result)
-  writeReport(outDir, inDir, arg(argv, 'notes'))
+  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'))
 }
 
-function writeReport(outDir, inDir, notesFile) {
+function writeReport(outDir, inDir, notesFile, beforeDir) {
   const res = readJson(join(outDir, 'report.json'))
   const costs = existsSync(join(inDir, 'cost.json')) ? readJson(join(inDir, 'cost.json')) : null
   let cost = null
@@ -738,7 +740,10 @@ function writeReport(outDir, inDir, notesFile) {
   const labels = existsSync(join(outDir, 'labels.json')) ? readJson(join(outDir, 'labels.json')) : null
   const precision = labels ? precisionOf(labels.slides) : null
   const notes = notesFile && existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : ''
-  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes })
+  // AFTER report: the §7.2 targets table against the BEFORE measurement is part of the report itself
+  const beforeFile = beforeDir ? join(resolve(beforeDir), 'report.json') : null
+  const comparison = beforeFile && existsSync(beforeFile) ? renderComparison(readJson(beforeFile).sets, res.sets).replace(/^## /gm, '### ').replace(/^# /m, '## ') : ''
+  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison })
   writeFileSync(join(outDir, 'report.md'), md)
   console.error(`wrote ${join(outDir, 'report.md')}`)
 }
@@ -801,7 +806,7 @@ function sample(argv) {
 
 const [cmd, ...rest] = process.argv.slice(2)
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes')) }[cmd]
+  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before')) }[cmd]
   if (!run) {
     console.error('usage: deck-visual-baseline.mjs generate|measure|sample|report (see the header of this file)')
     process.exit(2)

@@ -37,6 +37,8 @@ export interface RenderOptions {
   template?: SlideDocTemplate | null
   /** Slide document version; the deck's own (default 1). */
   version?: SlideDocVersion
+  /** The deck's language for the chart strings and number formats (default: the server's, pt). */
+  locale?: string
   /** Return the PNG too (default true). Check-only callers pass false. */
   png?: boolean
   /** Checker options; `dsFontFamilies` empty switches the font rule off. */

@@ -643,14 +643,14 @@ export function applyImageFallbackNotice(fallback: ImageFallback | null | undefi
 // the (possibly rewritten) answer; folds the per-slide token spend into `usage`.
 // A truncated outline is salvaged upstream (extractDeckOutline), so a
 // reasoning-heavy model that ran out of budget still yields a shorter real deck.
-async function materializeDeckOutline({ req, res, send, model, answer, caps, template, usage, signal, reviews }: Loose) {
+async function materializeDeckOutline({ req, res, send, model, answer, caps, template, usage, signal, reviews, locale }: Loose) {
   if (!caps?.deck || res.writableEnded || signal?.aborted) return answer
   const found = extractDeckOutline(answer)
   if (!found) return answer
   // the turn's signal stops the slide queue (no new slide call, in-flight ones
   // aborted); the caller sees the cancel and persists nothing
   // the visual review (DECK_VISUAL_REVIEW: `full` in app.yaml, off when the variable is unset): null leaves the expansion exactly as it was
-  const review = await createDeckReviewer({ token: req.token, model, template, docVersion: 2, signal })
+  const review = await createDeckReviewer({ token: req.token, model, template, docVersion: 2, locale, signal })
   // a deck being created has no row yet: its phase rides the stream with a null id (the lock the client derives from it)
   const phase = (p: string) => review && send({ type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: p })
   phase('generating')
@@ -1571,7 +1571,7 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   // Deck generation, Phase 2 (opção 1 — por slide): materialize the `deck-outline`
   // plan into per-slide HTML — the same path on chat/continue/regenerate.
   const deckAnswer = await materializeDeckOutline({
-    req, res, send, model, answer, caps, template: selectedTemplate, usage, signal: cancel.signal, reviews: reviewOwner,
+    req, res, send, model, answer, caps, template: selectedTemplate, usage, signal: cancel.signal, reviews: reviewOwner, locale: lang,
   })
   // the client left during slide generation: the slide queue stopped, drop the turn
   if (cancel.gone) return dropImageFiles(), nothing

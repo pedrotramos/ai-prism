@@ -237,12 +237,14 @@ test('renderReport: headline numbers per DS, tokens and cost, precision and the 
   assert.match(md, /50\.0%/, 'share of decks with zero errors for ref')
 })
 
-test('renderReport labels the v2 measurement as AFTER', () => {
+test('renderReport labels the v2 measurement as AFTER and carries the comparison it is given', () => {
   const md = renderReport({
     doc: 'v2', model: 'databricks-claude-sonnet-5-5', generatedAt: '2026-12-11',
     sets: { ctl: { dsHash: 'abc', decks: [{ id: 'p-1', run: 1, slides: 1, overflow: 0, misalignment: 0, overlap: 0, contrast: 0, contrastIncomplete: 0, fontFallback: 0, brokenAssets: 0, fallbackSlides: 0, missingSlides: 0, errors: 0, zeroErrors: true, adherence: 1, firstVisibleMs: 1000, totalMs: 1000, promptTokens: 1, completionTokens: 1 }] } },
   })
   assert.match(md, /^# Deck visual baseline \(AFTER\)$/m)
+  assert.match(renderReport({ doc: 'legacy', model: 'm', generatedAt: 'x', sets: {} }), /^# Deck visual baseline \(BEFORE\)$/m)
+  assert.match(renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: {}, comparison: '## BEFORE vs AFTER targets' }), /## BEFORE vs AFTER targets/)
 })
 
 test('the committed fixtures: 10 prompts (6 pt, 2 en, 2 es), unique ids, every brief says not to ask questions', () => {

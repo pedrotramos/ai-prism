@@ -372,7 +372,7 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
       })
       const page = await ctx.newPage()
       // the chart figures are drawn on the server first (no page script, offline); `charted` says how many stay empty
-      charted.v = await resolveSlideCharts(html, opts.template as never)
+      charted.v = await resolveSlideCharts(html, opts.template as never, { locale: opts.locale })
       await page.setContent(buildSlideDocument(charted.v.html, opts.template ?? null, { version: opts.version ?? 1, mode: 'check' }), { waitUntil: 'load' })
       const cdp = await ctx.newCDPSession(page)
       const evaluator = {
