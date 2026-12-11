@@ -3,7 +3,7 @@
 //   node --test server/deckReview.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews } from './deckReview.ts'
+import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN } from './deckReview.ts'
 import { RenderError } from './slideRender/host.ts'
 import type { LintRule } from '../shared/slideLint/types.ts'
 
@@ -287,6 +287,14 @@ test('budget: a fix is asked for at most the tokens that are left (the gateway r
   assert.deepEqual(asked, [500], '1,500 - 1,000 reserved for the input = 500 for the output, not the 1,024 the slide would like')
 })
 
+test('the input estimate carries a margin: the default estimate is 25% over chars/3', () => {
+  assert.equal(INPUT_ESTIMATE_MARGIN, 1.25)
+  const html = 'x'.repeat(900)
+  const findings = [{ rule: 'text_overflow' }]
+  const raw = Math.ceil((3_000 + 900 + JSON.stringify(findings).length) / 3)
+  assert.equal(defaultFixEstimate(html, findings), Math.ceil(raw * 1.25))
+})
+
 test('budget: a model call whose reply carries no usage is charged its whole reservation (fail closed)', async () => {
   const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 10_000 })
   const { host } = hostOf(() => report(finding('text_overflow')))
@@ -459,23 +467,50 @@ test('a high vision issue triggers exactly one vision fix; a low one triggers no
   assert.equal(fixes, 1, 'one vision fix')
 })
 
-test('vision acceptance is as strict as lint: an equal score is NOT kept; a strictly lower one is', async () => {
-  const EQUAL = BASE.replace('<h2>', '<h2 data-v="equal">')
-  const BETTER = BASE.replace('<h2>', '<h2 data-v="better">')
+test('acceptVisionCandidate (design §4.4): not worse — a lower OR equal score, and no new error rule', () => {
+  const cur = report(finding('text_overflow'), finding('misalignment', 'warn')) // 11
+  assert.equal(acceptVisionCandidate(cur, report(finding('text_overflow'), finding('misalignment', 'warn'))), true, 'equal score, nothing new: kept')
+  assert.equal(acceptVisionCandidate(cur, report(finding('text_overflow'))), true, 'lower')
+  assert.equal(acceptVisionCandidate(cur, report(finding('text_overflow'), finding('misalignment', 'warn'), finding('spacing', 'warn'))), false, 'worse')
+  assert.equal(acceptVisionCandidate(cur, report(finding('contrast'), finding('misalignment', 'warn'))), false, 'equal score but a NEW error rule')
+  assert.equal(acceptVisionCandidate(report(), report()), true, 'a clean slide stays clean')
+  assert.equal(acceptVisionCandidate(report(), report(finding('misalignment', 'warn'))), false, 'clean to a warning is worse')
+  // lint rounds are unchanged: equal is not better
+  assert.equal(acceptCandidate(cur, report(finding('text_overflow'), finding('misalignment', 'warn'))), false)
+})
+
+test('a vision fix is kept when it is not worse (equal lint score passes; a lint round with the same score does not)', async () => {
+  const VFIX = BASE.replace('<h2>', '<h2 data-v="fix">')
   const vision = async () => ({ issues: [{ rule: 'contrast', severity: 'high' as const, where: 'logo' }], usage: null })
-  // lint-clean slide, a vision fix that is lint-clean too: 0 is not < 0, so the original stays
+  // lint-clean slide, the vision fix is lint-clean too: kept (the pixels, not the lint, said it was wrong)
   const clean = hostOf(() => report())
-  const equal = await reviewSlide(input(), depsOf({ host: clean.host, mode: 'full', vision, fix: async () => ({ html: EQUAL, usage: null }) }).d)
-  assert.equal(equal.html, BASE, 'an equal score never replaces the slide')
-  assert.equal(equal.review.outcome, 'issues', 'and the unresolved high issue is reported')
-  assert.equal(equal.review.vision, 'issues')
-  // a slide with one warning that the lint round could not improve; the vision fix removes it: 1 > 0, kept
-  const warn = hostOf((h) => (h === BETTER ? report() : report(finding('misalignment', 'warn'))))
-  let call = 0
-  const fix = async () => ({ html: ++call === 1 ? EQUAL : BETTER, usage: null })
-  const better = await reviewSlide(input(), depsOf({ host: warn.host, mode: 'full', vision, fix }).d)
-  assert.equal(better.html, BETTER)
-  assert.equal(better.review.outcome, 'fixed')
+  const kept = await reviewSlide(input(), depsOf({ host: clean.host, mode: 'full', vision, fix: async () => ({ html: VFIX, usage: null }) }).d)
+  assert.equal(kept.html, VFIX)
+  assert.equal(kept.review.vision, 'ok')
+  assert.equal(kept.review.outcome, 'fixed')
+  // a content guard still decides first: the same fix with a number dropped is refused
+  const dropped = VFIX.replace('12%', '')
+  const refused = await reviewSlide(input(), depsOf({ host: clean.host, mode: 'full', vision, fix: async () => ({ html: dropped, usage: null }) }).d)
+  assert.equal(refused.html, BASE)
+  assert.equal(refused.review.outcome, 'issues')
+})
+
+test('a vision fix with an equal score but a NEW error rule is rejected; with the same error rule it is kept', async () => {
+  const NEWRULE = BASE.replace('<h2>', '<h2 data-v="newrule">')
+  const SAME = BASE.replace('<h2>', '<h2 data-v="same">')
+  const vision = async () => ({ issues: [{ rule: 'contrast', severity: 'high' as const }], usage: null })
+  const run = async (vhtml: string, vreport: Loose) => {
+    // the lint rounds (two fix calls, candidates that do not lower the score) come first; the third call is the vision fix
+    const { host } = hostOf((h) => (h === vhtml ? vreport : report(finding('text_overflow'))))
+    let call = 0
+    const fix = async () => ({ html: ++call <= 2 ? BASE.replace('<h2>', `<h2 data-r="${call}">`) : vhtml, usage: null })
+    return reviewSlide(input(), depsOf({ host, mode: 'full', vision, fix }).d)
+  }
+  const rejected = await run(NEWRULE, report(finding('contrast')))
+  assert.equal(rejected.html, BASE, 'text_overflow -> contrast is the same score and a new error rule')
+  assert.equal(rejected.review.outcome, 'issues')
+  const kept = await run(SAME, report(finding('text_overflow')))
+  assert.equal(kept.html, SAME, 'the same error rule at the same score is not worse')
 })
 
 test('a vision fix that makes the lint worse is dropped, and the slide is flagged', async () => {
