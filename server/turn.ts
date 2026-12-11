@@ -74,7 +74,7 @@ import { routeSkills, renderSkillsInstruction } from './skills.ts'
 import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
 import { parseSkillModes } from './ucSkills/modes.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
-import { createDeckReviewer, sealReview } from './deckReview.ts'
+import { createDeckReviewer, reviewLedgerOf, attachReviews } from './deckReview.ts'
 import { applyStagedArtifacts } from './artifactPersist.ts'
 import { runModelToolLoop } from './modelToolLoop.ts'
 import { toolCallLabel } from './toolLabels.ts'
@@ -643,7 +643,7 @@ export function applyImageFallbackNotice(fallback: ImageFallback | null | undefi
 // the (possibly rewritten) answer; folds the per-slide token spend into `usage`.
 // A truncated outline is salvaged upstream (extractDeckOutline), so a
 // reasoning-heavy model that ran out of budget still yields a shorter real deck.
-async function materializeDeckOutline({ req, res, send, model, answer, caps, template, usage, signal }: Loose) {
+async function materializeDeckOutline({ req, res, send, model, answer, caps, template, usage, signal, reviews }: Loose) {
   if (!caps?.deck || res.writableEnded || signal?.aborted) return answer
   const found = extractDeckOutline(answer)
   if (!found) return answer
@@ -675,6 +675,8 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
     phase('idle')
   }
   if (built.review) send({ type: 'deck_review_summary', summary: built.review })
+  // the summary stays in the server's memory, bound to the slides it reviewed; the commit attaches it (attachReviews), the fence never carries it
+  if (built.review) reviewLedgerOf(reviews).record(built.slides, built.review)
   if (built.cancelled || !built.slides.length) return answer
   const fence =
     '```prism-block\n' +
@@ -684,7 +686,6 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
       audience: found.outline.audience,
       author: found.outline.author,
       slides: built.slides,
-      ...(built.review ? sealReview(built.review) : {}),
     }) +
     '\n```'
   if (built.usage && usage) {
@@ -1564,11 +1565,13 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   // call), so the commit below persists them with it; a model-written duplicate
   // of a staged family is dropped before the deck expansion (artifactPersist.js)
   const answer = applyStagedArtifacts(result.answer, result.artifacts)
+  // the owner of this turn's review ledger: the artifact stage the tools record into (a turn without tools has none: the result itself)
+  const reviewOwner: object = result.artifacts ?? result
 
   // Deck generation, Phase 2 (opção 1 — por slide): materialize the `deck-outline`
   // plan into per-slide HTML — the same path on chat/continue/regenerate.
   const deckAnswer = await materializeDeckOutline({
-    req, res, send, model, answer, caps, template: selectedTemplate, usage, signal: cancel.signal,
+    req, res, send, model, answer, caps, template: selectedTemplate, usage, signal: cancel.signal, reviews: reviewOwner,
   })
   // the client left during slide generation: the slide queue stopped, drop the turn
   if (cancel.gone) return dropImageFiles(), nothing
@@ -1592,7 +1595,8 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   // same-kind fence the model wrote inline after its update_* was refused, is dropped here (never converted into a new artifact), and the refusal is announced.
   const edits = await applyEditRefusals(finalContent, blocks, result.leases ?? null)
   finalContent = edits.content
-  blocks = edits.blocks
+  // the visual review of this turn's decks (server-computed, kept in memory) goes onto the deck blocks whose slides it reviewed; a `review` the model wrote is dropped
+  blocks = attachReviews(edits.blocks, reviewLedgerOf(reviewOwner))
   // item 34: a table block that shows (part of) a Genie result of this turn links to the full export of it; deterministic, never asked of the model.
   // After the edit refusals above, so only blocks that survive are annotated.
   blocks = linkFullResults(blocks, (toolTrace ?? []).filter((t: Loose) => t?.resultRefs?.items?.length).map((t: Loose) => ({ callId: String(t.id), items: t.resultRefs.items })))

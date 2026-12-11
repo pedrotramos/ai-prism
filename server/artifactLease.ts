@@ -87,7 +87,7 @@ export async function claimArtifact(
  * Moves the lease between `generating` and `reviewing` and renews it. false = the lease is lost (another holder has the artifact, or it was released):
  * the caller stops writing. `review` records the visual-review outcome on the open version, when one exists (it amends, never creates, a version).
  */
-export async function setArtifactPhase(lease: ArtifactLease, phase: 'generating' | 'reviewing', review?: 'passed' | 'fixed', seconds = ARTIFACT_LEASE_SECONDS): Promise<boolean> {
+export async function setArtifactPhase(lease: ArtifactLease, phase: 'generating' | 'reviewing', review?: 'passed' | 'fixed' | 'incomplete', seconds = ARTIFACT_LEASE_SECONDS): Promise<boolean> {
   const table = tableOf(lease.kind)
   return withTx(lease.email, lease.token, async (c: DbClient) => {
     if (review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [review])

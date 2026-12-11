@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=fea8b635552bbe33722d7ce6160b140abdbe82b9 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=92b9914923ab6df94eb7ae14866774efdd588850 status=current -->
 <<<<<<< ours
 <!-- i18n: source=docs/operations.md source-hash=a0c31ac2a3df364c97e948847189944aa0c92d7a status=current -->
 =======
@@ -1195,7 +1195,7 @@ La revisión de decks (2.0.0) mide cada diapositiva en un navegador real en el s
 
 `DECK_VISUAL_REVIEW` acepta `off` (por defecto; cualquier otro valor también significa off), `check` (solo verificaciones de geometría y contraste) o `full` (verificaciones más una pasada de visión por diapositiva). Cámbielo en `app.yaml` y vuelva a desplegar. Encendida, cada diapositiva generada se renderiza y verifica en cuanto queda completa, la corrige el modelo del propio deck cuando el verificador encuentra algo (la corrección solo se conserva si la nota mejora de verdad, nunca quita ni inventa un número y nunca toca una imagen del sistema de diseño) y la mira una vez el modelo rápido de visión (`full`). El deck nunca se bloquea: lo que no se puede corregir se entrega y se informa. Las llamadas de modelo de la revisión van al libro con el tipo `deck_review` y cuentan en los presupuestos.
 
-Cada límite tiene valor por defecto y techo, y se define en `env` como el modo: `DECK_REVIEW_LINT_FIXES` (2 por diapositiva, máx. 4), `DECK_REVIEW_VISION_FIXES` (1 por diapositiva, máx. 2), `DECK_REVIEW_FIX_CALLS` (24 llamadas de corrección por deck, máx. 100), `DECK_REVIEW_TAIL_MS` (90000: cuánto puede durar la revisión tras generarse la última diapositiva, máx. 600000) y `DECK_REVIEW_MAX_TOKENS` (400000 tokens de llamadas de la revisión por deck, máx. 5000000). Un valor que no sea un entero positivo se ignora.
+Cada límite tiene valor por defecto y techo, y se define en `env` como el modo: `DECK_REVIEW_LINT_FIXES` (2 por diapositiva, máx. 4), `DECK_REVIEW_VISION_FIXES` (1 por diapositiva, máx. 2), `DECK_REVIEW_FIX_CALLS` (24 llamadas de corrección por deck, máx. 100), `DECK_REVIEW_TAIL_MS` (90000: cuánto puede durar la revisión tras generarse la última diapositiva, máx. 600000) y `DECK_REVIEW_MAX_TOKENS` (400000 tokens de llamadas de la revisión por deck, máx. 5000000). Un valor que no sea un entero positivo se ignora. Los límites son estrictos: una llamada de modelo reserva sus tokens (una estimación de la entrada más una salida acotada) antes de empezar, la petición lleva ese tope de salida como `max_tokens`, las diapositivas concurrentes nunca admiten más de lo que queda, una llamada que no devuelve uso se cobra completa y el plazo de la cola aborta las llamadas aún en curso. Una revisión con cualquier hallazgo restante, o con alguna diapositiva sin verificar, se registra como `incomplete` en la versión.
 
 Qué hace el host y los límites que importan:
 

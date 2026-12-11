@@ -1,5 +1,4 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
-import { openReview } from './deckReviewSeal.ts'
 import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
@@ -1881,9 +1880,8 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
   if (raw.type === 'deck-html') {
     const deck = sanitizeHtmlDeck(raw)
     if (!deck) return null
-    // the visual review's summary, only when the server sealed it (a fence the model wrote cannot claim one): counts, no content
-    const review = openReview(raw)
-    return { type: 'deck-html', ...deck, ...(review ? { review } : {}) }
+    // never a `review` from the fence: the visual review's summary is the server's own result, attached at commit time (server/deckReview.ts attachReviews)
+    return { type: 'deck-html', ...deck }
   }
   if (raw.type === 'deck-questions') {
     const dq = sanitizeDeckQuestions(raw)

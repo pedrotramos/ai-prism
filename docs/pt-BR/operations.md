@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=fea8b635552bbe33722d7ce6160b140abdbe82b9 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=92b9914923ab6df94eb7ae14866774efdd588850 status=current -->
 <<<<<<< ours
 <!-- i18n: source=docs/operations.md source-hash=a0c31ac2a3df364c97e948847189944aa0c92d7a status=current -->
 =======
@@ -1183,7 +1183,7 @@ A revisão de decks (2.0.0) mede cada slide num navegador de verdade no servidor
 
 `DECK_VISUAL_REVIEW` aceita `off` (padrão; qualquer outro valor também significa off), `check` (só verificações de geometria e contraste) ou `full` (verificações mais uma passada de visão por slide). Mude no `app.yaml` e faça o deploy de novo. Ligada, cada slide gerado é renderizado e verificado assim que fica completo, corrigido pelo modelo do próprio deck quando o verificador acha algo (a correção só é mantida se a nota melhora de verdade, nunca tira nem inventa um número e nunca mexe numa imagem do design system) e olhado uma vez pelo modelo rápido de visão (`full`). O deck nunca é bloqueado: o que não dá para corrigir é entregue e informado. As chamadas de modelo da revisão entram no razão com o tipo `deck_review` e contam nos orçamentos.
 
-Cada limite tem padrão e teto, e se define no `env` como o modo: `DECK_REVIEW_LINT_FIXES` (2 por slide, máx. 4), `DECK_REVIEW_VISION_FIXES` (1 por slide, máx. 2), `DECK_REVIEW_FIX_CALLS` (24 chamadas de correção por deck, máx. 100), `DECK_REVIEW_TAIL_MS` (90000: quanto a revisão pode durar depois que o último slide é gerado, máx. 600000) e `DECK_REVIEW_MAX_TOKENS` (400000 tokens de chamadas da revisão por deck, máx. 5000000). Um valor que não seja inteiro positivo é ignorado.
+Cada limite tem padrão e teto, e se define no `env` como o modo: `DECK_REVIEW_LINT_FIXES` (2 por slide, máx. 4), `DECK_REVIEW_VISION_FIXES` (1 por slide, máx. 2), `DECK_REVIEW_FIX_CALLS` (24 chamadas de correção por deck, máx. 100), `DECK_REVIEW_TAIL_MS` (90000: quanto a revisão pode durar depois que o último slide é gerado, máx. 600000) e `DECK_REVIEW_MAX_TOKENS` (400000 tokens de chamadas da revisão por deck, máx. 5000000). Um valor que não seja inteiro positivo é ignorado. Os limites são rígidos: uma chamada de modelo reserva seus tokens (uma estimativa da entrada mais uma saída limitada) antes de começar, a requisição leva esse limite de saída como `max_tokens`, slides concorrentes nunca admitem mais do que resta, uma chamada que não devolve uso é cobrada por inteiro e o prazo da cauda aborta as chamadas ainda em andamento. Uma revisão com qualquer achado restante, ou com algum slide não verificado, é registrada como `incomplete` na versão.
 
 O que o host faz, e os limites que importam:
 

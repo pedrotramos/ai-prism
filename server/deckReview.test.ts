@@ -610,6 +610,6 @@ test('the review ledger binds a summary to the exact slides it reviewed; attachR
   assert.equal(out[2].review, undefined, 'a forged claim is stripped')
   assert.equal(out[2].reviewSeal, undefined)
   assert.equal(out[3].review, undefined, 'the same slides in another order are another deck')
-  assert.equal(out[4].review, undefined, 'only deck blocks carry one')
-  assert.equal(attachReviews([same] as Loose, createReviewLedger())[0]!.review, undefined, 'another turn\'s ledger knows nothing of it')
+  assert.equal(out[4], other, 'a block that is not a deck is not touched (no deck review is ever attached to it)')
+  assert.equal((attachReviews([same] as Loose, createReviewLedger())[0] as Loose).review, undefined, 'another turn\'s ledger knows nothing of it')
 })

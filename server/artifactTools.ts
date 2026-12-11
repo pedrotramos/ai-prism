@@ -26,7 +26,7 @@ import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDoc
 import { materializeWorkbook } from '../shared/sheetModel.js'
 import { renderDocx } from './docx-export.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
-import { createDeckReviewer, sealReview } from './deckReview.ts'
+import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf } from './deckReview.ts'
 import type { DeckReviewSummary } from './deckReview.ts'
 import { setArtifactPhase } from './artifactLease.ts'
 import type { ArtifactLease } from './artifactLease.ts'
@@ -413,14 +413,16 @@ async function buildSlides(
   if (built?.review) {
     ctx.send?.({ type: 'deck_review_summary', summary: built.review })
     // the outcome is marked on the lease before the write (an amend of the open version, never a version of its own)
-    if (lease && !leaseLost && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing', built.review.fixed > 0 ? 'fixed' : 'passed').catch(() => false))) leaseLost = true
+    if (lease && !leaseLost && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing', leaseOutcomeOf(built.review)).catch(() => false))) leaseLost = true
     if (leaseLost) throw new Error('the deck lease was lost during the visual review; the edit was not staged')
   }
   return built
 }
 
-/** The block fields of a review summary: sealed, so the commit can tell the server's own result from a fence the model wrote. */
-const reviewFields = (summary: DeckReviewSummary | null | undefined) => (summary ? sealReview(summary) : {})
+/** The review of the deck this tool staged goes to the turn's ledger (never into the block: the commit attaches it to the slides it reviewed). */
+const recordReview = (ctx: ToolCtx, slides: unknown[], summary: DeckReviewSummary | null | undefined) => {
+  if (summary && ctx.artifacts) reviewLedgerOf(ctx.artifacts).record(slides, summary)
+}
 
 async function createDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const outline = sanitizeDeckOutline(args)
@@ -435,7 +437,8 @@ async function createDeck(token: string | null | undefined, args: ToolArgs, ctx:
   }
   const deck = sanitizeHtmlDeck({ title: outline.title, audience: outline.audience, author: outline.author, slides: built.slides || [] })
   if (!deck) throw new Error('the deck generation produced no slide')
-  return { block: { type: 'deck-html', ...deck, ...reviewFields(built.review) }, usage: addUsage(null, built.usage), summary: `Deck "${deck.title}" (${deck.slides.length} slides)` }
+  recordReview(ctx, deck.slides, built.review)
+  return { block: { type: 'deck-html', ...deck }, usage: addUsage(null, built.usage), summary: `Deck "${deck.title}" (${deck.slides.length} slides)` }
 }
 
 /**
@@ -503,7 +506,8 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
   }
   const deck = sanitizeHtmlDeck({ title, audience: source.audience, author: source.author, slides: slides.filter(Boolean) })
   if (!deck) throw new Error('the revised deck has no slide')
-  return { block: { type: 'deck-html', ...deck, ...reviewFields(review), of: id }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
+  recordReview(ctx, deck.slides, review)
+  return { block: { type: 'deck-html', ...deck, of: id }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
 }
 
 /**

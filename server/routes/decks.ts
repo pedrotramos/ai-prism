@@ -3,7 +3,7 @@ import { deckDocVersion } from '../../shared/slideDocument.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
 import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak, artifactBusy } from '../db.ts'
 import { keepLease, setArtifactPhase } from '../artifactLease.ts'
-import { createDeckReviewer } from '../deckReview.ts'
+import { createDeckReviewer, leaseOutcomeOf } from '../deckReview.ts'
 import type { DeckReviewSummary } from '../deckReview.ts'
 import { isLeaseBusy } from '../lib/artifactBusy.ts'
 import { readStudioWrite } from '../lib/studioWrite.ts'
@@ -347,7 +347,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
           }
           await Promise.all(Array.from({ length: Math.min(4, htmls.length) }, worker))
           review = reviewer.summary()
-          if (lease && !(await setArtifactPhase(lease, 'reviewing', review.fixed > 0 ? 'fixed' : 'passed'))) throw lost()
+          if (lease && !(await setArtifactPhase(lease, 'reviewing', leaseOutcomeOf(review)))) throw lost()
           return out
         }
         const chatDigest = await buildTweakChatContext(authed(req), deck.sessionId).catch(() => '')
