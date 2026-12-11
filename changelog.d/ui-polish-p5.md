@@ -14,8 +14,8 @@
   resolving the model; and, if the administrator removes all curated defaults, the picker falls back to the remaining curated ones (previous
   generation), never to a removed id. Removing the last chat model from the catalog is refused (409 `last_model`).
 
-- **Removing the last chat model is safe even with two administrators at the same time.** The check "the catalog still
-  offers a chat model" now runs inside the removal's own transaction, under a transactional advisory lock that
+- **Removing the last chat model is safe even with two administrators at the same time.** The check "o catálogo ainda
+  oferece um modelo de chat" now runs inside the removal's own transaction, under a transactional advisory lock that
   serializes removals: of two simultaneous removals of the last two models, one completes and the other gets 409 `last_model`.
 
 - **Disabling a model also respects the "último modelo de chat" rule.** Turning a model off (PUT `enabled:false`) now uses the same transactional lock

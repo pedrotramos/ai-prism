@@ -5,8 +5,8 @@
   the model budget at the same time. Now saving and AI editing state which revision they were based on; a stale base
   answers 409 `spreadsheet_conflict` / `document_conflict` with the current version, and a second simultaneous AI edit
   answers 409 `spreadsheet_busy` / `document_busy` before any model call (the reservation lasts 120 s, as with
-  decks). The studios show the "foi alterado em outro lugar" dialog (reload the saved version; "keep mine and
-  overwrite" only appears for a saved manual edit, never for an AI preview made on the old version)
+  decks). The studios show the "foi alterado em outro lugar" dialog (reload the saved version; "manter a minha e
+  sobrescrever" only appears for a saved manual edit, never for an AI preview made on the old version)
   and the edit-in-progress notice, in pt-BR, en and es. Tabs opened before the deploy
   keep saving (no base revision, only a warning in the log).
 - **Who edited last is recorded.** Decks, spreadsheets and documents store `updated_by` (the email of

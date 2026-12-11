@@ -18,5 +18,5 @@
 
 ### Deploy notes
 
-- New migration `0026_artifact_audit` (DDL only). Rollback now includes it ("undo all migrations above N, from newest to
-  oldest"); see `docs/operations.md` §6.
+- New migration `0026_artifact_audit` (DDL only). Rollback now includes it ("desfaz todas as migrações acima de N, da mais
+  nova para a mais antiga"); see `docs/operations.md` §6.

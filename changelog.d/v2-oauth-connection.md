@@ -1,7 +1,7 @@
 ### Added
 
-- **Optional app OAuth connection, with explicit state.** AI Prism gains an optional "OAuth
-  connection" capability (an OAuth integration created by an account admin) that, in the future, will support scheduled runs at the set time and
+- **Optional app OAuth connection, with explicit state.** AI Prism gains an optional "conexão
+  OAuth" capability (an OAuth integration created by an account admin) that, in the future, will support scheduled runs at the set time and
   budget consumption. In this version both features are not yet available (build flags off), and the
   app works entirely in no-connection mode. In Settings → Administrators there is an "Conexão OAuth" card that
   says the feature requires the integration, shows the redirect and scopes, has the switch to enable it, a checkbox

@@ -6,8 +6,8 @@
   color dots, the theme and the rail; the home screen with the three cards and recent conversations; the model,
   tools and response style pickers inside the composer and the `/deck`, `/memo`, `/planilha`, `/imagem`, `/genie` and
   `/python` shortcuts; the steps card of responses; the chart view selector with the Table tab (replacing "Ver
-  dados"); os cartões de artefato; o painel dos estúdios, as ações rápidas na seleção do deck, as ações de IA e "Explain
-  formula" in the spreadsheet, and Share in the three studios; the defaults for new conversations and the read-aloud
+  dados"); os cartões de artefato; o painel dos estúdios, as ações rápidas na seleção do deck, as ações de IA e "Explicar
+  fórmula" in the spreadsheet, and Share in the three studios; the defaults for new conversations and the read-aloud
   speed; the models table with the provider marks, the Brand, Assets and Charts tabs of the design system and the Access
   and policies page; and the project color. The header pickers, which no longer exist, were removed from the text.
 - **Screenshots in the README.** The three READMEs (`README.md`, `README.pt-BR.md`, `README.es.md`) gain the
