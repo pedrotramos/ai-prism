@@ -144,7 +144,9 @@ export const HOLDER_SQL = `SELECT set_config('app.artifact_claim', $1, true)`
  * with the transaction.
  */
 export async function withLeaseWrite(c: DbClient, lease: Pick<ArtifactLease, 'claim'> | null, source: VersionSource): Promise<void> {
-  await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', $2, true)`, [lease?.claim ?? '', source])
+  // `app.version_review` is cleared with them: the review outcome belongs to ONE write (the one that sets it right after this call, and resets it when it is done), so a
+  // later write of another artifact in the same transaction never inherits it
+  await c.query(`SELECT set_config('app.artifact_claim', $1, true), set_config('app.version_source', $2, true), set_config('app.version_review', '', true)`, [lease?.claim ?? '', source])
 }
 
 /**
