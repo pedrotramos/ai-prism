@@ -11,6 +11,8 @@ import { loadFixtures, newVariantContext, sendPrompt, contextOptions, FETCH_SHIM
 
 const VIEWPORT = { width: 1280, height: 800 } // the review screenshots are taken at 1280 px
 
+test.describe.configure({ mode: 'parallel' }) // every test opens its own context: the spec is safe to run on 4 workers
+
 const fx = loadFixtures()
 const { ids } = fx
 const STUDIO = '[data-studio="deck"]'
@@ -178,6 +180,23 @@ for (const theme of ['light', 'dark']) test(`a deck being created: the rail chip
   await expect(summary).toContainText('3 visual alerts left')
   await expect(root.locator('[data-deck-review="fixed"], [data-deck-review="passed"]')).toHaveCount(0)
   await shot(page, `studio-stream-after-review-${theme}`)
+  await ctx.close()
+})
+
+test('a phase announced for another artifact never locks the streaming deck', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  const root = await openDeckStudio(page, baseURL)
+  await page.getByPlaceholder('Ask something, or attach a document…').fill('Revise the existing deck')
+  await page.locator('button[title="Send"]').click()
+  await page.waitForFunction(() => !!window.__sse)
+  await page.evaluate((sessionId) => window.__sse.push({ type: 'meta', sessionId, isNew: false }), ids.s1)
+  await push(page, { type: 'artifact_phase', artifactKind: 'deck', artifactId: ids.deck, phase: 'generating' })
+  await push(page, { type: 'deck_stream_start', title: 'Q3 FY26 Exec Review', total: 3 })
+  await push(page, { type: 'artifact_phase', artifactKind: 'deck', artifactId: 987654, phase: 'reviewing' })
+  await push(page, { type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: 'reviewing' })
+  await push(page, { type: 'deck_slide', index: 0, html: SECTION + '<h2>Revised</h2></section>' })
+  await expect(root.locator('[data-version-lock="generating"]')).toBeVisible()
+  await expect(root.locator('[data-version-lock="reviewing"]')).toHaveCount(0)
   await ctx.close()
 })
 

@@ -122,6 +122,45 @@ export function findingLines(s: ReviewSummaryLike | null | undefined): FindingLi
   return out
 }
 
+export type DeckPhase = 'generating' | 'reviewing' | null
+type PhaseId = string | number | null | undefined
+
+/**
+ * The lock phase of the deck a turn streams. The server announces it against the deck's own id: null while a deck is being created (it has no row), the persisted id
+ * for an update_deck. The announcement comes BEFORE `deck_stream_start`, which is what makes the streaming deck exist, so it is held here and handed over by `start()`.
+ * Once the deck streams, only a phase for the same id applies: a phase for another artifact never locks this deck.
+ */
+export function createDeckPhaseTracker() {
+  let key: string | null | undefined // undefined = no phase announced yet
+  let phase: DeckPhase = null
+  let started = false
+  const keyOf = (id: PhaseId): string | null => (id == null ? null : String(id))
+  const norm = (p: unknown): DeckPhase => (p === 'generating' || p === 'reviewing' ? p : null)
+  return {
+    /** A deck `artifact_phase`. Returns true when it applies to the streaming deck (the caller then sets `phase`). */
+    onPhase(id: PhaseId, p: unknown): boolean {
+      const k = keyOf(id)
+      if (!started) {
+        key = k // before the stream starts the latest announcement is this turn's deck
+        phase = norm(p)
+        return false
+      }
+      if (key === undefined) key = k
+      if (k !== key) return false
+      phase = norm(p)
+      return true
+    },
+    /** The streaming deck exists now: the phase it starts with. */
+    start(): DeckPhase {
+      started = true
+      return phase
+    },
+    get phase(): DeckPhase {
+      return phase
+    },
+  }
+}
+
 /** The banner of the lock: its copy key and variables, or null when unlocked. "Generating" counts the slides only while the stream knows how many there are. */
 export function bannerFor({ phase, received, total }: { phase: 'generating' | 'reviewing' | 'busy' | null; received?: number; total?: number | null }): { key: string; vars: Record<string, number> } | null {
   if (!phase) return null

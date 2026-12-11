@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applySlideDelta } from '../../components/deck/liveSlide.ts'
-import { applySlideReview } from '../../components/deck/deckReview.ts'
+import { applySlideReview, createDeckPhaseTracker } from '../../components/deck/deckReview.ts'
 import type { ReviewSummaryLike } from '../../components/deck/deckReview.ts'
 import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
@@ -136,8 +136,8 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // finalize (run in every stream `finally`), tear the streaming deck down and
   // surface an honest error instead of leaving a dead spinner.
   let deckStreamStarted = false
-  // the lock's phase of a deck being created arrives BEFORE its deck_stream_start (the lease is announced first): kept here until the streaming deck exists
-  let newDeckPhase: 'generating' | 'reviewing' | null = null
+  // the lock's phase of the deck this turn streams (null id for a create, the persisted id for an update_deck) arrives BEFORE its deck_stream_start: kept here until the streaming deck exists
+  const deckPhase = createDeckPhaseTracker()
   let deckDelivered = false
   // Coalesce high-frequency content updates into ONE paint per animation frame
   // instead of one setState (→ full App re-render + markdown reparse) per token.
@@ -180,7 +180,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         // the blind spinner). The persisted deck (blocks event) supersedes it.
         // `total` (slides planned) drives "Building slide N of M"; absent when the
         // model writes the deck inline and the count is unknown until it ends
-        setStreamingDeck?.({ title: ev.title || '', total: Number.isInteger(ev.total) ? ev.total : null, slides: [], meta: { format: 'html' }, streaming: true, phase: newDeckPhase })
+        setStreamingDeck?.({ title: ev.title || '', total: Number.isInteger(ev.total) ? ev.total : null, slides: [], meta: { format: 'html' }, streaming: true, phase: deckPhase.start() })
         setDeckStudioId?.('streaming')
         deckStreamStarted = true
         break
@@ -287,10 +287,10 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
       // versioning-v4: an AI edit holds an artifact (the studio of that artifact locks), its sealed version landed (it unlocks and reloads), or the edit was refused
       // (no row, no version: a notice under the answer, once per artifact). The three turn routes share this handler, so they stay in parity.
       case 'artifact_phase':
-        // a deck being created has no row yet (artifactId null): its phase rides the streaming deck, which is what the studio's banner reads
-        if (ev.artifactKind === 'deck' && ev.artifactId == null) {
-          newDeckPhase = ev.phase === 'generating' || ev.phase === 'reviewing' ? ev.phase : null
-          setStreamingDeck?.((d) => (d ? { ...d, phase: newDeckPhase } : d))
+        // the phase of the deck the turn streams (a create: null id; an update_deck: its own id) rides the streaming deck, which is what the studio's banner reads
+        if (ev.artifactKind === 'deck' && deckPhase.onPhase(ev.artifactId, ev.phase)) {
+          const phase = deckPhase.phase
+          setStreamingDeck?.((d) => (d ? { ...d, phase } : d))
         }
         emitArtifactPhase({ artifactKind: ev.artifactKind, artifactId: ev.artifactId, phase: ev.phase, versionNo: ev.versionNo })
         break

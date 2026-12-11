@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alertLines, applySlideReview, bannerFor, chipFor, findingLines, summaryView } from './deckReview.ts'
+import { createDeckPhaseTracker, alertLines, applySlideReview, bannerFor, chipFor, findingLines, summaryView } from './deckReview.ts'
 import type { ReviewSummaryLike } from './deckReview.ts'
 
 const sum = (over: Partial<ReviewSummaryLike> = {}): ReviewSummaryLike => ({ checked: 4, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', ...over })
@@ -99,4 +99,40 @@ test('findingLines: slide number (1-based), rule and the snippet, from the persi
   assert.equal(findingLines(sum({ findings: [{ index: 0, rule: 'contrast', text: 'y'.repeat(500) }] }))[0]!.text.length, 80)
   // markup stays text: it is returned untouched for the renderer, which only ever sets text
   assert.equal(findingLines(sum({ findings: [{ index: 0, rule: 'contrast', text: '<img src=x onerror=alert(1)>' }] }))[0]!.text, '<img src=x onerror=alert(1)>')
+})
+
+test('createDeckPhaseTracker: a create (null id) and an update (persisted id) both reach the streaming deck, across deck_stream_start', () => {
+  for (const id of [null, 42, '42']) {
+    const t = createDeckPhaseTracker()
+    assert.equal(t.onPhase(id, 'generating'), false, 'before the stream starts it is held')
+    assert.equal(t.start(), 'generating', 'handed to the streaming deck at its start')
+    assert.equal(t.onPhase(id, 'reviewing'), true)
+    assert.equal(t.phase, 'reviewing')
+    assert.equal(t.onPhase(id, 'idle'), true)
+    assert.equal(t.phase, null)
+  }
+})
+
+test('createDeckPhaseTracker: a phase for a different artifact never applies to the streaming deck', () => {
+  const t = createDeckPhaseTracker()
+  t.onPhase(42, 'generating')
+  assert.equal(t.start(), 'generating')
+  assert.equal(t.onPhase(7, 'reviewing'), false)
+  assert.equal(t.onPhase(null, 'reviewing'), false)
+  assert.equal(t.phase, 'generating', 'untouched')
+  assert.equal(t.onPhase('42', 'reviewing'), true, 'the same id, whatever its type')
+  // a create is not an update, and the other way round
+  const c = createDeckPhaseTracker()
+  c.onPhase(null, 'generating')
+  c.start()
+  assert.equal(c.onPhase(42, 'reviewing'), false)
+})
+
+test('createDeckPhaseTracker: no phase before the stream: the first one after it names the deck; an unknown phase unlocks', () => {
+  const t = createDeckPhaseTracker()
+  assert.equal(t.start(), null)
+  assert.equal(t.onPhase(5, 'reviewing'), true)
+  assert.equal(t.onPhase(6, 'reviewing'), false)
+  assert.equal(t.onPhase(5, 'bogus'), true)
+  assert.equal(t.phase, null)
 })
