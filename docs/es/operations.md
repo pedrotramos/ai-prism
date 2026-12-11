@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=fe9f11b00912019430ada2060a317da621428b18 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=023f5f05c4e56a2e009707c38a6a75613d71cc40 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1248,7 +1248,9 @@ ajustes), para aprobar lo que leyó. Es solo la definición del agente: nunca un
   pestañas no cambian, y `meta` informa `agentApprovals: false` con `pendingAgentRequests: null`.
 - **Errores.** Un período inválido o de más de 90 días responde `400 bad_period`, un correo mal formado `400 invalid_user`, y una
   consulta que supera el límite de 10 s de la base `503 activity_timeout` (la página pide un período menor). Toda respuesta de las rutas
-  `observability` y `shares`, errores incluidos, lleva `Cache-Control: private, no-store`.
+  `observability` y `shares` lleva `Cache-Control: private, no-store`: éxitos, errores de las rutas y los rechazos de admin (401, 403,
+  404). El rechazo global de CSRF (403) y el de JSON mal formado (400) de la app ocurren antes de estas rutas y no llevan datos, así que
+  no hay nada que guardar en caché.
 
 **El endurecimiento de las lecturas de admin (migración 0046, "O1").** Antes de la 2.0.0 dos políticas de seguridad por fila dejaban
 que solo la bandera de admin leyera todo `admin_audit` (0007) y todo `usage_ledger` (0010). Esa bandera es un ajuste por transacción que

@@ -1219,7 +1219,9 @@ That is the agent's definition only: never a run, a chat, an output or an artifa
   unaffected, and `meta` reports `agentApprovals: false` with `pendingAgentRequests: null`.
 - **Errors.** A period that is invalid or longer than 90 days answers `400 bad_period`, a malformed e-mail `400 invalid_user`, and a
   query that exceeds the database's 10 s limit `503 activity_timeout` (the page asks for a shorter period). Every answer of the
-  `observability` and `shares` routes, errors included, is `Cache-Control: private, no-store`.
+  `observability` and `shares` routes is `Cache-Control: private, no-store`: successes, route errors and the admin refusals (401, 403,
+  404). The app's global CSRF refusal (403) and malformed-JSON refusal (400) happen before these routes and carry no data, so they have
+  nothing to cache.
 
 **The hardening of the admin reads (migration 0046, "O1").** Before 2.0.0 two row-level security policies let the admin flag alone read
 all of `admin_audit` (0007) and `usage_ledger` (0010). That flag is a per-transaction setting the app writes itself, so a forged flag
