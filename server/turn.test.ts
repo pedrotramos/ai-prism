@@ -967,6 +967,55 @@ describe('turn routes', { skip: SKIP }, () => {
     }
   })
 
+  test('visual review parity (T7): chat, continue and regenerate each review the deck (outline and create_deck tool), announce `reviewing`, persist meta.review; off is the T6 turn', async () => {
+    const { reviewDeps } = await import('./deckReview.ts')
+    const prevHost = reviewDeps.getHost
+    const prevMode = env.DECK_VISUAL_REVIEW
+    const lintOf = (bad: boolean) => ({ v: 1, stage: { w: 1280, h: 720 }, findings: bad ? [{ rule: 'text_overflow', severity: 'error', path: 'section>h2', text: 't', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} }] : [], metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 }, contrastIncomplete: 0, ms: 1, work: 1 })
+    let renders = 0
+    reviewDeps.getHost = async () => ({ available: async () => true, close: async () => {}, render: async (html: string) => (renders++, { lint: lintOf(!html.includes('data-fake="fixed"') && /Fake slide 1/.test(html)), png: Buffer.from('PNG'), metrics: { queuedMs: 0, renderMs: 1, requestsBlocked: 0 } }) }) as never
+    try {
+      for (const [label, prompt] of [
+        ['outline', `Crie uma apresentação curta sobre vendas [fake:deck] (${RUN})`],
+        ['tool', `Crie uma apresentação curta sobre vendas [fake:tool:create_deck] (${RUN})`],
+      ] as const) {
+        env.DECK_VISUAL_REVIEW = 'check'
+        const sessionId = await newSession()
+        const viaChat = await chat(USER, { prompt, sessionId })
+        const viaRegen = await regen(USER, sessionId, await lastAssistantId(sessionId))
+        await appendUserMessage(sessionId, prompt)
+        const viaCont = await cont(USER, sessionId)
+        for (const [name, r] of [['chat', viaChat], ['regenerate', viaRegen], ['continue', viaCont]] as const) {
+          assert.equal(r.status, 200, `${label}/${name}`)
+          const states = r.events.filter((e: Loose) => e.type === 'deck_slide_review')
+          assert.ok(states.some((e: Loose) => e.state === 'checking'), `${label}/${name}: slides are checked`)
+          for (const e of states) assert.ok(!('html' in e) && !('text' in e), `${label}/${name}: review events carry no content`)
+          const sum = r.events.filter((e: Loose) => e.type === 'deck_review_summary')
+          assert.equal(sum.length, 1, `${label}/${name}: one summary`)
+          assert.equal(sum[0].summary.checked, 3)
+          const phases = r.events.filter((e: Loose) => e.type === 'artifact_phase' && e.artifactKind === 'deck').map((e: Loose) => e.phase)
+          assert.ok(phases.includes('reviewing'), `${label}/${name}: the lock shows reviewing`)
+          const d = r.events.filter((e: Loose) => e.type === 'blocks').flatMap((e: Loose) => e.blocks).find((b: Loose) => b.type === 'deck-html')
+          const row = (await query(`SELECT meta FROM chat_decks WHERE id = $1`, [d.deckId]))[0]
+          assert.equal(row.meta.review.checked, 3, `${label}/${name}: meta.review persisted`)
+          assert.equal(row.meta.review.mode, 'lint')
+        }
+        // off: the T6 turn — no review event, no host call, no review key
+        env.DECK_VISUAL_REVIEW = 'off'
+        const before = renders
+        const off = await chat(USER, { prompt: prompt + ' again', sessionId: await newSession() })
+        assert.equal(renders, before, `${label}: off never renders`)
+        assert.ok(!off.events.some((e: Loose) => e.type === 'deck_slide_review' || e.type === 'deck_review_summary'), `${label}: off emits no review event`)
+        const offDeck = off.events.filter((e: Loose) => e.type === 'blocks').flatMap((e: Loose) => e.blocks).find((b: Loose) => b.type === 'deck-html')
+        assert.equal((await query(`SELECT meta FROM chat_decks WHERE id = $1`, [offDeck.deckId]))[0].meta.review, undefined)
+      }
+    } finally {
+      reviewDeps.getHost = prevHost
+      if (prevMode === undefined) delete env.DECK_VISUAL_REVIEW
+      else env.DECK_VISUAL_REVIEW = prevMode
+    }
+  })
+
   test('CH3 3-route parity: a v2 chart fence yields the same chart block (type, format, data, chartId of its own message) on /chat, /continue and /regenerate', async () => {
     const fence = { type: 'chart', v: 2, spec: { type: 'line', data: { series: [{ name: 'receita', data: [{ label: 'Jan', value: 10 }, { label: 'Fev', value: 14 }, { label: 'Mar', value: 9 }] }] }, format: { title: 'Fevereiro foi o pico', highlight: { points: [{ label: 'Fev' }] }, annotations: [{ kind: 'line', axis: 'y', value: 'mean' }] } } }
     const fenceTag = `[fake:fence:${Buffer.from(JSON.stringify(fence)).toString('base64url')}]`
