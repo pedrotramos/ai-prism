@@ -56,3 +56,8 @@ export function turnAdmissionLockName(ownerEmail: string): string {
 export function agentsLockName(ownerEmail: string): string {
   return `agents:${ownerEmail}`
 }
+
+/** Per-owner lock of creating or duplicating a Studio agent: the 25-agent cap is counted and the row inserted as one step per owner (server/db/studioAgentsApi.ts). */
+export function studioAgentsLockName(ownerEmail: string): string {
+  return `studio_agents:${ownerEmail}`
+}

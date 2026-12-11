@@ -1,7 +1,196 @@
-<!-- i18n: source=docs/agents.md source-hash=f4cdf97f11603fca39bdbf2e79af96c22cbf66bb status=current -->
-# Agentes agendados
+<!-- i18n: source=docs/agents.md source-hash=5d67eaafaaf7fc11750dc45ff97eb59aaeee6c01 status=current -->
+# Agentes
 
 [English](../agents.md) · **Português (Brasil)** · [Español](../es/agents.md)
+
+O AI Prism tem um só lugar para agentes: a aba **Agentes** (`#/agents`). Ela lista todos os agentes que uma pessoa pode
+usar, venham de onde vierem, e qualquer um deles pode ser chamado em um chat. Esta página explica as três origens, como
+os agentes do Agent Studio são construídos, versionados e compartilhados, como os agentes A2A são registrados e qual
+credencial cada um usa, e como funcionam os [agentes agendados](#agentes-agendados).
+
+Duas regras valem para toda origem, e são as que se deve ler antes de qualquer outra coisa:
+
+- **Uma execução age como a pessoa que a iniciou, com as credenciais dela.** Isso vale para agentes do Studio, agentes
+  Unity Gateway e agentes A2A em `databricks-obo` ou `oauth2-user`. Compartilhar um agente nunca compartilha acesso a
+  dados: quem o executa usa o próprio token, então vê só os dados que já podia ver. Há duas exceções, ambas visíveis: um
+  agente A2A em `app-credential` executa como o app (mostra **Executa como o app**), e os
+  [agentes agendados](#agentes-agendados) executam sem supervisão como o service principal do app.
+- **Um agente que chama outro agente não é permitido.** A execução tem um nível só: dentro dela, nenhum agente do
+  Studio, A2A ou Unity é oferecido como ferramenta.
+
+## O catálogo unificado
+
+O catálogo tem três origens. Cada cartão traz um **selo de origem**, a única diferença entre elas na interface.
+
+| Selo | O que é | Quem vê |
+|---|---|---|
+| **Studio** | Um agente construído no Agent Studio. | O dono, as pessoas e os grupos com quem foi compartilhado e todos de um compartilhamento de workspace ou de conta aprovado por um administrador. |
+| **A2A** | Um agente externo que fala o protocolo A2A, registrado e ativado por um administrador. | Todos, enquanto estiver ativo. |
+| **Unity Gateway** | Um endpoint de agente do Model Serving do workspace. | Quem tem `CAN_QUERY` no endpoint. |
+
+A aba tem busca e os filtros **Todos**, **Meus**, **Compartilhados comigo**, **Unity Gateway** e **A2A**. O cartão mostra o
+estado (**Pronto**, **Requer login**, **Sem acesso**, **Indisponível**, **Cartão inválido**) e, para um agente A2A que usa a
+credencial do próprio app, o selo **Executa como o app**. **Usar no chat** (ou `@` no campo de mensagem) coloca o agente na
+conversa, e o modelo também pode chamá-lo como ferramenta. Se uma origem estiver lenta ou fora do ar, as outras continuam
+listando e a aba diz qual falhou.
+
+A lista vem de `GET /api/agent-catalog`. Só um `false` explícito na configuração `agents_catalog_enabled` desliga o
+catálogo inteiro; as rotas passam a responder `404 agents_disabled`.
+
+## Agent Studio
+
+O Agent Studio (`#/agents/studio/:id`, aberto por **Criar agente**) é um editor de grafos. A paleta tem nós em cinco
+categorias: gatilho, IA, lógica, **Aprovação** e saída. Você os liga no canvas, ajusta cada nó no inspetor e vê os
+problemas marcados nos nós. Uma pessoa pode ter 25 agentes do Studio.
+
+**Todo salvamento é uma versão.** Salvar grava a próxima versão imutável do grafo; nada é sobrescrito. Salvar o que a
+última versão já é não cria outra. Duas pessoas salvando ao mesmo tempo recebem `409 version_conflict`, e o editor
+oferece recarregar. **Publicar** fixa uma versão existente: a que as pessoas com quem você compartilhou o agente
+executam. Publicar nunca cria versão, e um rascunho com problemas abertos pode ser salvo, mas não publicado. **Carregar
+como rascunho** copia uma versão antiga de volta para o editor.
+
+O painel lateral tem três abas:
+
+- **Nó**: as configurações do nó selecionado.
+- **Executar**: digite uma entrada e clique em **Executar**. Os passos aparecem ao vivo com os tempos de trabalho e de
+  espera, e **Parar** cancela. Se o editor tem alterações não salvas, **Salvar e executar** as salva antes como uma nova
+  versão, de modo que o que roda é o que você vê. O dono e os editores executam qualquer versão salva; as demais pessoas
+  executam a publicada.
+- **Versões**: a lista, com **Publicar**, **Executar esta versão** e **Carregar como rascunho**.
+
+**Nós de aprovação.** Um nó **Pedir aprovação** pausa a execução até a pessoa que a iniciou clicar em **Aprovar** ou
+**Rejeitar**. Um nó que pode enviar dados para fora do workspace (um conector) também pergunta antes de enviar, e o
+diálogo mostra o que está para ser enviado. A execução é limitada pelo tempo ativo (270 s por padrão), pelo tempo que
+passa esperando pessoas (300 s e 20 aprovações por padrão) e por um teto total (`agent_studio_wall_budget_ms`, 570 s por
+padrão), então quem se ausenta não deixa uma execução aberta. Cada pessoa pode ter três execuções ao mesmo tempo em uma instância do app (cada processo conta as suas, então o limite não é compartilhado entre instâncias).
+
+Só um `false` explícito em `agent_studio_enabled` desliga o Studio (`404 agents_disabled`).
+
+## Compartilhar um agente do Studio
+
+**Compartilhar** no Studio abre o diálogo de compartilhamento. Há dois tipos.
+
+**Pessoas e grupos.** O dono adiciona pessoas (por e-mail) e grupos, cada um como **Usuário** (executa a versão
+publicada) ou **Editor** (também edita, salva e publica). Os nomes são conferidos no workspace com o token do dono antes
+de qualquer gravação; se o workspace não consegue confirmá-los, nada é salvo. Vale na hora, e cabem até 200 pessoas e
+grupos por agente. Só o dono altera a lista. O nome é guardado sem espaços nas pontas e em minúsculas, para pessoas e
+grupos, então "Data Team" e "data team" são o mesmo membro; depois de **Salvar acessos** a lista mostra a grafia que foi
+guardada.
+
+**Todo o workspace ou toda a conta.** O dono escolhe uma versão e pede a um administrador um compartilhamento de
+**workspace** ou de **conta**. É um pedido, não uma concessão:
+
+1. Um administrador o analisa em **Configurações → Agentes → Compartilhamentos amplos de agentes**. A tela mostra a
+   definição daquela versão exata (somente leitura) e os conectores para os quais ela pode enviar dados. O agente nunca
+   é executado ali.
+2. **Aprovar esta versão** envia o hash da versão que o administrador leu. Se o dono mudou qualquer coisa, a resposta é
+   `409 hash_mismatch` e nada é aprovado.
+3. **Rejeitar** e **Revogar** exigem um motivo de até 500 caracteres.
+4. **Não há autoaprovação.** O dono do agente não decide o próprio pedido (`403 own_request`), então uma implantação
+   precisa de um segundo administrador.
+5. O dono é avisado no sino (**Notificações**). Ele pode retirar um pedido pendente ou **Parar de compartilhar** um
+   aprovado a qualquer momento.
+
+Quem recebe o agente por um compartilhamento executa a versão aprovada, com o próprio token. Só um `false` explícito em
+`agent_broad_share_enabled` desliga essa fila.
+
+## Agentes A2A
+
+[A2A](https://a2a-protocol.org) é um protocolo aberto para conversar com agentes que rodam em outro lugar. Um
+administrador os registra em **Configurações → Ferramentas → Agentes A2A**; depois as pessoas os usam como qualquer outro
+agente.
+
+- **O registro** pede a **URL do cartão do agente** (https), como a chamada é executada e um nome de exibição opcional. O
+  app lê o cartão sem credencial e só do próprio host. Uma entrada nova fica desligada até o cartão e, se for o caso, o
+  segredo serem verificados (**Verificar o cartão e o segredo**); só então um administrador liga **Disponível no chat**.
+  Remover um agente tira o acesso na hora.
+- **Streaming e polling.** Se o cartão diz que o agente faz streaming, o app usa uma chamada em streaming; senão envia a
+  mensagem e consulta a tarefa. **Parar** no chat envia um cancelamento à tarefa remota (`CancelTask`).
+- **Segurança.** Toda requisição passa pela proteção de saída do app. O cartão não consegue desviar uma credencial para
+  outro host, e o que o agente remoto diz é tratado como texto não confiável: é limitado e nunca vai para um erro ou um
+  log.
+
+### As três estratégias de credencial
+
+| Estratégia | Envia | Para quais hosts | A chamada executa como |
+|---|---|---|---|
+| `databricks-obo` | O token Databricks da própria pessoa. | Só este workspace, seus Apps e hosts listados como `databricks:` em `A2A_ALLOWED_HOSTS`. Nunca um host externo. | A pessoa. |
+| `oauth2-user` | O token da própria pessoa no provedor, obtido por uma autorização (PKCE). | Só os padrões de host do provedor. | A pessoa. |
+| `app-credential` | Um segredo que o app lê do Unity Catalog. | Só o host do próprio agente. | **O app.** O agente remoto perde a autorização por pessoa, por isso um administrador ativa agente a agente e o cartão mostra **Executa como o app**. |
+
+Um token Databricks nunca é a credencial de um agente externo e nunca é o plano B quando outra estratégia não tem o que
+enviar: a chamada falha com um pedido de login.
+
+### Configurar `databricks-obo`
+
+Registre o cartão com **A pessoa que usa (login Databricks)**. O host do cartão deve ser este workspace ou um dos seus
+Apps. Para permitir outros hosts Databricks, o operador os lista em `A2A_ALLOWED_HOSTS`, separados por vírgula, cada um
+como `databricks:<padrão de host>`. Entradas sem o prefixo `databricks:` são ignoradas.
+
+### Configurar `oauth2-user`
+
+1. O operador define `A2A_TOKEN_ENC_KEY` (32 bytes aleatórios em base64, vindos de um recurso de segredo, nunca um
+   literal no `app.yaml`). Ela sela os tokens de cada pessoa em repouso (AES-256-GCM). Defina `A2A_OAUTH_REDIRECT_BASE`
+   só para trocar o endereço para o qual o provedor devolve as pessoas; por padrão o app usa `DATABRICKS_APP_URL`.
+2. O administrador adiciona o provedor em **Provedores de login (OAuth)**, junto dos agentes A2A (identificador, URLs de
+   autorização e de token, client id, escopos, os padrões de host para os quais o token pode ser enviado e, se for o
+   caso, o segredo do cliente como referência do Unity Catalog). A tela mostra o endereço de retorno a registrar no
+   provedor.
+3. O administrador registra o agente com **A pessoa, pelo login de um provedor** e o nome do provedor. Os padrões de host
+   do provedor precisam incluir o host do próprio agente.
+
+Para a pessoa: quando o agente precisa de acesso, o chat mostra um cartão com **Autorizar** (**Autorizar de novo** se
+expirou). Depois que o provedor a devolve ao app, **Tentar novamente** repete a chamada. **Configurações → Conexões MCP →
+Minhas conexões** lista cada provedor com **Conectar**, **Reconectar** e **Desconectar**; Desconectar apaga os tokens
+guardados.
+
+Como os tokens ficam seguros: o `state` do fluxo é selado, amarrado à pessoa e ao navegador, vale dez minutos e só pode
+ser usado uma vez, registrado em um livro-razão no Postgres para valer em todas as réplicas. Um token é renovado pouco
+antes de expirar, e um token expirado nunca é enviado. Se o provedor recusa a renovação (`invalid_grant`), o app apaga
+exatamente a credencial que tentou renovar, de modo que uma mais nova salva nesse meio-tempo não se perde, e a pessoa
+autoriza de novo. Um provedor que só está fora do ar não desconecta ninguém.
+
+### Configurar `app-credential`
+
+1. No Unity Catalog, crie um segredo (`catalog.schema.secret`) com a credencial do agente.
+2. Registre o agente com **O próprio app (um segredo do Unity Catalog)** e a referência. Só a referência é guardada.
+3. Se o app ainda não consegue ler o segredo, a entrada mostra o que falta e o comando a executar (**Copiar o GRANT**).
+   Execute-o em um editor SQL como alguém que pode conceder no esquema, com o service principal do app no lugar de
+   `<sp>`:
+
+   ```sql
+   GRANT USE CATALOG ON CATALOG `catalog` TO `<sp>`;
+   GRANT USE SCHEMA, READ SECRET ON SCHEMA `catalog`.`schema` TO `<sp>`;
+   ```
+
+4. **Verifique o cartão e o segredo** de novo e ligue o agente. Ele não pode ser ligado enquanto o segredo não for
+   legível.
+
+Quem lê o segredo na hora da chamada é o service principal do app, nunca o token de uma pessoa. O valor fica só na
+memória, por `A2A_SECRET_TTL_MS` (padrão cinco minutos, entre 10 segundos e 15 minutos), e nunca é gravado no banco, em
+um log ou em uma resposta. Se o Unity Catalog falha depois de a entrada expirar, o valor antigo não é usado. Se o agente
+remoto o recusa, o app o lê mais uma vez, então um segredo rotacionado funciona sem reiniciar.
+
+Outras configurações opcionais: `A2A_REQUEST_TIMEOUT_MS` e `A2A_STREAM_TIMEOUT_MS` (limites de tempo de requisição e de
+streaming).
+
+## Agentes Unity Gateway
+
+Os endpoints do Model Serving que são agentes aparecem como cartões **Unity Gateway**. Eles são listados e chamados com
+o token da própria pessoa, então é a plataforma que decide quem os vê e consulta (`CAN_QUERY`); o service principal do
+app nunca é usado. Se a plataforma responde 403 para um endpoint, o cartão fica oculto para aquela pessoa por dez
+minutos.
+
+Os **serviços de agente** do Unity Catalog ainda não são oferecidos. A documentação deles diz que a invocação em
+tempo de execução não está disponível (Beta), então o app não os lista nem os chama. É uma verificação fixa no código,
+que muda no dia em que existir uma rota de invocação.
+
+## Agentes agendados
+
+Os agentes agendados mudaram de lugar: ficam em `#/schedules` (**Agentes agendados** na aba Agentes e na barra lateral),
+sem se misturar ao catálogo. É uma funcionalidade à parte, com aprovação própria, descrita a seguir.
+
+
 
 Um agente agendado é um prompt salvo que o AI Prism executa sozinho, num horário definido, sem ninguém no teclado.
 Cada execução cria um novo chat no histórico do dono, com a resposta e qualquer deck, planilha ou documento que ela
@@ -10,12 +199,14 @@ tenha produzido.
 A funcionalidade vem **desligada**. Esta página explica como quem uma execução sem supervisão age e a que dados ela
 chega, porque essa é a decisão que o administrador toma ao aprovar um agente.
 
-## Como ligar
+### Como ligar
 
 Duas chaves, as duas são necessárias:
 
 1. O operador define `AGENTS_ENABLED=1` no ambiente do app (`app.yaml`) e faz o redeploy. Sem isso as rotas
-   respondem `404 agents_disabled`, nenhum agendador inicia e a interface fica oculta.
+   respondem `404 agents_disabled`, nenhum agendador inicia e a interface fica oculta. A única exceção é
+   `GET /api/agents/status`, que responde `200` com `{"enabled": false, "reason": "env_off"}` para a interface saber
+   que a funcionalidade está desligada e ocultá-la.
 2. Um administrador liga os agentes em Configurações (a configuração `agents_enabled`). Enquanto ela estiver
    desligada, um agente ainda pode ser escrito e enviado para aprovação, mas não pode ser ativado e "executar agora"
    é recusado.
@@ -32,7 +223,7 @@ Os administradores também definem, no mesmo lugar:
 
 Toda mudança de configuração e toda decisão grava uma linha na auditoria de administração.
 
-## Ciclo de vida de um agente
+### Ciclo de vida de um agente
 
 1. O dono escreve o agente (instruções, prompt, modelo, ferramentas, agenda opcional) e o salva como **rascunho**.
    Cada dono pode ter 10 agentes.
@@ -50,7 +241,7 @@ rascunho e o desliga no mesmo comando, então nenhuma rota pode esquecer. Só o 
 aprovação. Uma execução sempre roda o snapshot aprovado, nunca a linha em edição, e confere no início que a aprovação
 ainda é válida.
 
-## Como quem uma execução sem supervisão age
+### Como quem uma execução sem supervisão age
 
 | Parte da execução | Identidade |
 |---|---|
@@ -61,14 +252,14 @@ ainda é válida.
 A execução usa o service principal porque não há ninguém para entrar: o token do usuário só existe enquanto ele está
 no app.
 
-### O que ela pode fazer
+#### O que ela pode fazer
 
 - Criar um novo chat do dono, com o nome do agente e o horário da execução no título.
 - Gravar as mensagens, as chamadas de ferramenta e os artefatos desse chat.
 - Ler o template de deck e o modelo de imagem selecionados pelo dono.
 - Chamar o modelo e as ferramentas que o administrador aprovou.
 
-### O que ela não pode fazer
+#### O que ela não pode fazer
 
 - Ler os outros chats do dono: a execução começa num chat novo e vazio, e a busca no histórico entre chats não é usada.
 - Ler ou gravar as memórias do dono, nem usar o contexto de projetos.
@@ -79,7 +270,7 @@ no app.
 - Chamar `web_search` enquanto a política de ferramentas da organização a mantiver desligada.
 - Rodar uma definição diferente da aprovada, nem sobreviver à sua aprovação.
 
-## A que dados uma execução sem supervisão chega
+### A que dados uma execução sem supervisão chega
 
 Este é o ponto a ler antes de aprovar.
 
@@ -103,7 +294,7 @@ O que decorre disso para os administradores:
 O AI Prism não altera nenhuma permissão no workspace. Dar acesso ao service principal é uma decisão do operador, tomada
 no Unity Catalog.
 
-## Referência: API HTTP
+### Referência: API HTTP
 
 Donos (`/api/agents`): `GET status`, listar, criar, obter, `PATCH` (exige `revision`; uma desatualizada responde
 `409 conflict`), excluir, `submit`, `enable`, `disable`, `run`, `runs`, `tool-options` (somente leitura: os tipos de ferramenta e os serviços do catálogo gerenciados pelo Databricks que um

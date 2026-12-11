@@ -154,7 +154,7 @@ test('the card is there whether or not scheduled agents are on (it lives under T
   await page.goto('/#/chat')
   await clickSettings(page)
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(1) // the Studio share queue lives there (agents-t8)
   await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
   await expect(dialog.getByRole('heading', { name: 'A2A agents' })).toBeVisible()
   await expect(dialog.getByRole('article', { name: 'Support agent' })).toBeVisible()

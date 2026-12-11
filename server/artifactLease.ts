@@ -174,6 +174,8 @@ export const LEASE_RENEW_MS = 30_000
  * THROWS (a pool reset, a token rotation) is not a loss: it is reported and tried again on the next tick, because a long generation (40 slides can outlast
  * the 120 s lease) that let its lease lapse on one transient error would see its expensive edit refused at the commit (design-versioning.md §12 delta i).
  * Returns the `stop` function: the holder calls it before it gives the lease back (idempotent). The timer never keeps the process alive.
+ * `stop()` cannot recall a renewal whose transaction is already running: it only prevents the NEXT one. `stop.drained()` resolves once that one (if any)
+ * has finished, so a caller that must observe "nothing writes any more" waits for it instead of sleeping.
  */
 export function keepLease(
   lease: ArtifactLease,
@@ -183,24 +185,29 @@ export function keepLease(
     renew = (l: ArtifactLease) => renewArtifactLease(l, seconds),
     onError = (e: unknown) => logger.warn('artifact lease renewal failed; retrying on the next tick', { err: e }),
   }: { everyMs?: number; seconds?: number; renew?: (lease: ArtifactLease) => Promise<boolean>; onError?: (e: unknown) => void } = {}
-): () => void {
+): (() => void) & { drained: () => Promise<void> } {
   let stopped = false
   let busy = false
+  let inFlight: Promise<void> = Promise.resolve()
   const timer = setInterval(async () => {
     if (stopped || busy) return
     busy = true
-    try {
-      if (!(await renew(lease))) stop() // a definitive false: the lease is lost
-    } catch (e) {
-      onError(e) // not a loss: the lease may still be ours; the next tick tries again
-    } finally {
-      busy = false
-    }
+    const run = (async () => {
+      try {
+        if (!(await renew(lease))) stop() // a definitive false: the lease is lost
+      } catch (e) {
+        onError(e) // not a loss: the lease may still be ours; the next tick tries again
+      } finally {
+        busy = false
+      }
+    })()
+    inFlight = run
+    await run
   }, everyMs)
   timer.unref?.()
   function stop() {
     stopped = true
     clearInterval(timer)
   }
-  return stop
+  return Object.assign(stop, { drained: () => inFlight })
 }

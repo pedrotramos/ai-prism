@@ -128,3 +128,9 @@ export function shareErrorKey(status: number, code?: string | null): string {
   if (status === 400 && code === 'reason_too_long') return 'obs.shares.err.reasonTooLong'
   return 'obs.shares.err.generic'
 }
+
+/** The badge text of the pending agent requests: null (or 0) shows nothing, 99+ caps. */
+export function pendingBadge(n: number | null | undefined): string | null {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 1) return null
+  return n > 99 ? '99+' : String(Math.floor(n))
+}

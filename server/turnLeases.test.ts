@@ -237,7 +237,7 @@ test('release gives ONE lease back at once (an artifact this chat cannot edit), 
   assert.ok(events.some((e) => e.phase === 'idle' && e.artifactId === d))
   // settle: the commit cleared the lease; the keeper stops, the entry stays so releaseAll announces idle
   await q(`UPDATE chat_documents SET tweak_claim_until = now() + interval '5 seconds' WHERE id = $1`, [x])
-  leases.settle('document', x)
+  await leases.settle('document', x) // resolves once a renewal already in flight has committed: nothing writes after this line
   const t0 = (await claimRow('chat_documents', x)).tweak_claim_until
   await new Promise((r) => setTimeout(r, 300))
   assert.equal(String((await claimRow('chat_documents', x)).tweak_claim_until), String(t0), 'no renewal after settle')

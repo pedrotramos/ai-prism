@@ -4,7 +4,7 @@
 //   node --test --test-timeout=60000 server/db/observability.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { rollupActivity, rollupBreakdown, createActivityCache } from './observability.ts'
+import { rollupActivity, rollupBreakdown, createActivityCache, agentQueueState } from './observability.ts'
 import { cleanAdminReason, resolveObservabilityTabs, ADMIN_REASON_MAX, ACTIVITY_MAX_DAYS, OBSERVABILITY_TAB_SUPPORTED } from '../../shared/observability.ts'
 
 const row = (day: string, user: string, o: Record<string, unknown> = {}) => ({
@@ -91,4 +91,37 @@ test('resolveObservabilityTabs: the server truth ANDed with the build flag; sche
   assert.deepEqual(resolveObservabilityTabs(all, { force: ['schedules'] }), ['activity', 'shares', 'agentApprovals', 'audit', 'schedules'])
   assert.deepEqual(resolveObservabilityTabs(all, { force: ['bogus', 'schedules'] }), ['activity', 'shares', 'agentApprovals', 'audit', 'schedules'], 'an unknown name is ignored')
   assert.deepEqual(resolveObservabilityTabs(null), [], 'no meta, no tab')
+})
+
+// O5: the approval queue tab and its badge follow the agents settings (design-observability §5.5, "The agents feature is off")
+const fakeQueue = (settings: Record<string, unknown>, pending: number, seen: string[] = []) => ({
+  async query(sql: string) {
+    seen.push(sql)
+    if (/FROM app_settings/.test(sql)) return { rows: Object.entries(settings).map(([key, value]) => ({ key, value })) }
+    if (/FROM agent_share_requests/.test(sql)) return { rows: [{ n: String(pending) }] }
+    throw new Error(`unexpected query: ${sql}`)
+  },
+})
+
+test('agentQueueState: on by default (only an explicit false turns it off) and counts the pending requests', async () => {
+  assert.deepEqual(await agentQueueState(fakeQueue({}, 3)), { enabled: true, pending: 3 })
+  assert.deepEqual(await agentQueueState(fakeQueue({ agent_studio_enabled: true, agent_broad_share_enabled: true }, 0)), { enabled: true, pending: 0 })
+})
+
+test('agentQueueState: agent_studio_enabled=false or agent_broad_share_enabled=false hides the tab, the badge is null and no count is read', async () => {
+  for (const s of [{ agent_studio_enabled: false }, { agent_broad_share_enabled: false }]) {
+    const seen: string[] = []
+    assert.deepEqual(await agentQueueState(fakeQueue(s, 9, seen)), { enabled: false, pending: null })
+    assert.equal(seen.some((q) => /agent_share_requests/.test(q)), false)
+  }
+})
+
+test('agentQueueState: a missing agents table (the feature is not deployed) is "off", not a 500', async () => {
+  const c = {
+    async query(sql: string) {
+      if (/FROM app_settings/.test(sql)) return { rows: [] }
+      throw Object.assign(new Error('relation "agent_share_requests" does not exist'), { code: '42P01' })
+    },
+  }
+  assert.deepEqual(await agentQueueState(c), { enabled: false, pending: null })
 })

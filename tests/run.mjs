@@ -19,7 +19,7 @@
 // Files run one at a time (--test-concurrency=1): the isolation and route
 // suites both create the schema on a fresh database, and two concurrent
 // CREATE TABLE IF NOT EXISTS can race on pg_type.
-import { readdirSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { requirePgPort } from './helpers/requirePgPort.mjs'
 import { tmpdir } from 'node:os'
@@ -130,6 +130,16 @@ export function summarizeEvents(text, root) {
  * Returns { open: string[], candidates: string[] }; both empty when nothing reported and `files` is empty.
  */
 export function hangCandidates(text, root, files = []) {
+  // the same directory can be spelled two ways (macOS: /tmp and /private/tmp): compare resolved paths, or a spelling mismatch
+  // escapes the relative path, misses `files` and turns an ambiguous state into a false certainty
+  const real = (p) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return p
+    }
+  }
+  const realRoot = real(root)
   let last = null
   const pending = new Map()
   for (const line of String(text).split('\n')) {
@@ -141,7 +151,7 @@ export function hangCandidates(text, root, files = []) {
       continue
     }
     if (!e.file) continue
-    const rel = path.relative(root, e.file).split(path.sep).join('/')
+    const rel = path.relative(realRoot, real(e.file)).split(path.sep).join('/')
     last = rel
     pending.set(rel, (pending.get(rel) || 0) + (e.event === 'start' ? 1 : -1))
   }

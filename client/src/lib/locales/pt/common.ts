@@ -1,5 +1,5 @@
 // Portuguese (pt-BR) UI catalog — common: shared buttons, app chrome, compaction, tools picker, cost meter, relative time.
-// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*.
+// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*, notifications.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/common.ts'
 
@@ -208,6 +208,24 @@ const catalog: Record<keyof typeof en, string> = {
   'shell.panelHide': 'Ocultar painel de artefatos',
   'meter.thisChat': 'nesta conversa',
   'meter.triggerLabelChat': 'Taxímetro: {amount} gastos nesta conversa',
+  'notifications.bell': 'Notificações',
+  'notifications.bell.unread': 'Notificações: {n} não lidas',
+  'notifications.title': 'Notificações',
+  'notifications.empty': 'Nada novo.',
+  'notifications.failed': 'Não foi possível carregar as notificações.',
+  'notifications.reason': 'Motivo: {reason}',
+  'notifications.open': 'Abrir agente',
+  'notifications.markRead': 'Marcar como lida',
+  'notifications.generic': 'Você tem uma notificação.',
+  'notifications.scope.workspace': 'todo o workspace',
+  'notifications.scope.account': 'toda a conta',
+  'notifications.agentShare.approved': 'Seu agente nº {id} (versão {version}) foi aprovado para {scope}.',
+  'notifications.agentShare.rejected': 'O compartilhamento do seu agente nº {id} (versão {version}) com {scope} foi rejeitado.',
+  'notifications.agentShare.revoked': 'O compartilhamento do seu agente nº {id} (versão {version}) com {scope} foi revogado.',
+  'notifications.agentShare.approvedNamed': 'Seu agente “{name}” (versão {version}) foi aprovado para {scope}.',
+  'notifications.agentShare.rejectedNamed': 'O compartilhamento do seu agente “{name}” (versão {version}) com {scope} foi rejeitado.',
+  'notifications.agentShare.revokedNamed': 'O compartilhamento do seu agente “{name}” (versão {version}) com {scope} foi revogado.',
+  'notifications.share.revoked': 'Um administrador revogou um compartilhamento seu.',
 }
 
 export default catalog

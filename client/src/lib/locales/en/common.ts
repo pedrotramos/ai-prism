@@ -1,5 +1,5 @@
 // English UI catalog — common: shared buttons, app chrome, compaction, tools picker, cost meter, relative time.
-// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*.
+// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*, notifications.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // common / shared
@@ -204,4 +204,22 @@ export default {
   'shell.panelHide': 'Hide artifact panel',
   'meter.thisChat': 'this chat',
   'meter.triggerLabelChat': 'Cost meter: {amount} spent in this chat',
+  'notifications.bell': 'Notifications',
+  'notifications.bell.unread': 'Notifications: {n} unread',
+  'notifications.title': 'Notifications',
+  'notifications.empty': 'Nothing new.',
+  'notifications.failed': 'Could not load notifications.',
+  'notifications.reason': 'Reason: {reason}',
+  'notifications.open': 'Open agent',
+  'notifications.markRead': 'Mark as read',
+  'notifications.generic': 'You have a notification.',
+  'notifications.scope.workspace': 'the whole workspace',
+  'notifications.scope.account': 'the whole account',
+  'notifications.agentShare.approved': 'Your agent #{id} (version {version}) was approved for {scope}.',
+  'notifications.agentShare.rejected': 'Sharing your agent #{id} (version {version}) with {scope} was rejected.',
+  'notifications.agentShare.revoked': 'Sharing your agent #{id} (version {version}) with {scope} was revoked.',
+  'notifications.agentShare.approvedNamed': 'Your agent “{name}” (version {version}) was approved for {scope}.',
+  'notifications.agentShare.rejectedNamed': 'Sharing your agent “{name}” (version {version}) with {scope} was rejected.',
+  'notifications.agentShare.revokedNamed': 'Sharing your agent “{name}” (version {version}) with {scope} was revoked.',
+  'notifications.share.revoked': 'An administrator revoked a share of yours.',
 }

@@ -21,6 +21,7 @@ import MoveToProjectDialog from '../components/projects/MoveToProjectDialog.tsx'
 import ShareDialog from '../components/share/ShareDialog.tsx'
 import SharedView from '../components/share/SharedView.tsx'
 import type { Source as ShareSource } from '../components/share/shareLogic.ts'
+import usePendingAgentRequests from '../components/observability/usePendingAgentRequests.ts'
 import { useReceivedShares } from '../components/share/useReceivedShares.ts'
 import { useIsOverlay } from '../components/studio/StudioChrome.tsx'
 import { useProjectsList } from '../components/projects/useProjectsList.ts'
@@ -169,6 +170,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   // SH8: bumped when the sharing dialog changed something: the open chat reads its live-share state again, the sidebar its received list
   const [shareVersion, setShareVersion] = useState(0)
   const received = useReceivedShares(shareVersion)
+  // admins only: the pending agent requests, for the Observability entry's badge (refreshed on every route change)
+  const pendingAgentRequests = usePendingAgentRequests(Boolean(cfg.isAdmin), `${s.view}:${s.navKey}`)
   const [membersFor, setMembersFor] = useState<string | null>(null)
   useFocusMembers(s.view === 'projects' && s.projectId != null && String(s.projectId) === membersFor ? membersFor : null, () => setMembersFor(null))
   const currentRow = sidebarSessions.find((x) => String(x.id) === String(s.currentId)) as (ShareSession & { title?: string | null }) | undefined
@@ -290,6 +293,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         costsActive={s.view === 'costs'}
         onOpenObservability={cfg.isAdmin ? () => (closeDrawer(), s.openObservability()) : undefined}
         observabilityActive={s.view === 'observability'}
+        observabilityPending={pendingAgentRequests}
         // the Agents tab is always there (the catalog says by itself when the admin turned agents off); the scheduled-agents page only while its feature is on
         onOpenAgents={() => (closeDrawer(), s.openAgents())}
         agentsActive={s.view === 'agents' || s.view === 'agentNew' || s.view === 'agentStudio'}
@@ -371,6 +375,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
             const id = /^studio:(\d+)$/.exec(agent.key)?.[1]
             if (id) s.openAgentStudio(id)
           }}
+          onOpenStudio={(id) => s.openAgentStudio(String(id))}
           onUseInChat={(agent) =>
             void s.newChat().then((went) => {
               if (went) setSeedAgent(agent) // the studios kept their work otherwise: nothing is seeded

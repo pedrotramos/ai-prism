@@ -166,7 +166,8 @@ test('AC1: with the status off there is no nav entry, no route content and no ad
     expect(server.calls.filter((c) => /\/api\/agents/.test(c))).toEqual([])
     await clickSettings(page)
     await expect(page.getByRole('dialog')).toBeVisible()
-    await expect(page.getByRole('dialog').getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0)
+    // the Agents tab is the admin's door to the Studio share queue (agents-t8), so it stays; the scheduled-agents panel inside it does not
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Agents', exact: true })).toHaveCount(1)
     await ctx.close()
   }
 })

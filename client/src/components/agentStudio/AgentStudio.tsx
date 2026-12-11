@@ -9,6 +9,7 @@ import Inspector from './Inspector.tsx'
 import Palette from './Palette.tsx'
 import RunPanel from './RunPanel.tsx'
 import Versions from './Versions.tsx'
+import ShareDialog from './ShareDialog.tsx'
 import { useStudioTour } from './StudioTour.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
 import { StudioApiError, studioApi } from './studioApi.ts'
@@ -28,7 +29,7 @@ interface Props {
   id: string
   onBack: () => void
   onOpenMenu: () => void
-  /** T8 plugs the sharing dialog in here; without it no Share button is drawn */
+  /** called when the owner opens the sharing dialog (the dialog itself belongs to the Studio: only an owner may share) */
   onShare?: (id: string) => void
   /** The Shell's registry of "the screen that holds unsaved work" (useSessions viewLeaveRef): every way out of the Studio asks through it. */
   leaveRef?: MutableRefObject<ViewLeaveHandle | null>
@@ -78,6 +79,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef 
   const [revision, setRevision] = useState(1) // the metadata revision (PATCH)
   const [latestVersion, setLatestVersion] = useState(0) // the newest saved version: the base of the next save
   const [kept, setKept] = useState<string[]>([]) // fields both sides changed in the last reapply: mine was kept
+  const [shareOpen, setShareOpen] = useState(false)
   const [leave, setLeave] = useState<{ resolve: (discard: boolean) => void } | null>(null)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -470,8 +472,16 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef 
             <button type="button" className={ghostBtn} onClick={tour.start} data-studio-tour>
               <Icon.Info size={16} /> {t('agentStudio.tour.button')}
             </button>
-            {onShare && (
-              <button type="button" className={ghostBtn} onClick={() => onShare(id)} data-share-hook>
+            {detail?.access === 'owner' && (
+              <button
+                type="button"
+                className={ghostBtn}
+                onClick={() => {
+                  onShare?.(id)
+                  setShareOpen(true)
+                }}
+                data-share-hook
+              >
                 <Icon.Users size={16} /> {t('agentStudio.share')}
               </button>
             )}
@@ -684,6 +694,7 @@ export default function AgentStudio({ id, onBack, onOpenMenu, onShare, leaveRef 
       </div>
       {tour.overlay}
       {leave && <LeaveDialog onAnswer={answerLeave} />}
+      {shareOpen && detail && <ShareDialog agentId={id} agentName={name.trim() || detail.agent.name} initialMembers={detail.members ?? []} publishedVersion={published} onMembersSaved={(members) => setDetail((d) => (d ? { ...d, members } : d))} onClose={() => setShareOpen(false)} />}
     </main>
   )
 }

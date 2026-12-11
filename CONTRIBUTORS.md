@@ -20,10 +20,21 @@
 - en: Choropleth and coordinate (point) maps: idea by jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181))
 - es: Mapas coroplético y por coordenadas: idea de jcsn13 ([#181](https://github.com/pedrotramos/ai-prism/issues/181))
 
+- pt: Metodologia do Agent Studio (editor de grafos de agentes), a partir do app de referência de jcsn13: ideia de jcsn13
+- en: Agent Studio methodology (agent graph editor), from jcsn13's reference app: idea by jcsn13
+- es: Metodología de Agent Studio (editor de grafos de agentes), a partir de la app de referencia de jcsn13: idea de jcsn13
+
+- pt: Versões de agente: ideia de jcsn13 ([PR #180](https://github.com/pedrotramos/ai-prism/pull/180))
+- en: Agent versions: idea by jcsn13 ([PR #180](https://github.com/pedrotramos/ai-prism/pull/180))
+- es: Versiones de agente: idea de jcsn13 ([PR #180](https://github.com/pedrotramos/ai-prism/pull/180))
+
+- pt: Agentes A2A (cliente e credenciais): ideia de jcsn13 ([PR #182](https://github.com/pedrotramos/ai-prism/pull/182))
+- en: A2A agents (client and credentials): idea by jcsn13 ([PR #182](https://github.com/pedrotramos/ai-prism/pull/182))
+- es: Agentes A2A (cliente y credenciales): idea de jcsn13 ([PR #182](https://github.com/pedrotramos/ai-prism/pull/182))
+
 <!--
 Placeholders: add one pt/en/es line each (with the original PR link) when these land.
 - item 4
 - item 12
-- item 13
 - item 20
 -->

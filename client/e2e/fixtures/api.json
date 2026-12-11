@@ -139,6 +139,16 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"sources\":[],\"releases\":[],\"probes\":{}}"
   },
+  "GET /api/admin/observability/meta": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"tabs\":{\"activity\":true,\"shares\":true,\"agentApprovals\":false,\"audit\":true,\"schedules\":false},\"maxPeriodDays\":90,\"pendingAgentRequests\":null}"
+  },
+  "GET /api/notifications?unread=1": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"notifications\":[]}"
+  },
   "GET /api/agents/status": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
