@@ -649,7 +649,7 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
   if (!found) return answer
   // the turn's signal stops the slide queue (no new slide call, in-flight ones
   // aborted); the caller sees the cancel and persists nothing
-  // the visual review (DECK_VISUAL_REVIEW, off by default): null leaves the expansion exactly as it was
+  // the visual review (DECK_VISUAL_REVIEW: `full` in app.yaml, off when the variable is unset): null leaves the expansion exactly as it was
   const review = await createDeckReviewer({ token: req.token, model, template, docVersion: 2, signal })
   // a deck being created has no row yet: its phase rides the stream with a null id (the lock the client derives from it)
   const phase = (p: string) => review && send({ type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: p })

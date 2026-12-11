@@ -72,7 +72,7 @@ export interface SlideRenderHost {
 
 export type VisualReviewMode = 'off' | 'check' | 'full'
 
-/** DECK_VISUAL_REVIEW: `off` (default) | `check` (lint only) | `full` (lint + vision). Anything else is off. */
+/** DECK_VISUAL_REVIEW: `off` | `check` (lint only) | `full` (lint + vision). Unset or anything else is off in the code; the deployed default `full` comes from app.yaml. */
 export function visualReviewMode(env: Record<string, string | undefined> = process.env): VisualReviewMode {
   const v = String(env.DECK_VISUAL_REVIEW || '').trim().toLowerCase()
   return v === 'check' || v === 'full' ? v : 'off'
