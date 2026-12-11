@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addMember, broadErrorKey, parseRowErrors, reconcileSaved, sameMembers, canRequestBroad, historyActions, memberErrorKey, parsePrincipal, rowIssues, setRole, statusTone, MAX_MEMBERS } from './shareLogic.ts'
 import type { MemberRow } from './shareLogic.ts'
+import { canonicalPrincipal } from '../../../../shared/memberPrincipal.ts'
 
 const OWNER = 'owner@example.com'
 const u = (principal: string, role: 'editor' | 'user' = 'user'): MemberRow => ({ kind: 'user', principal, role })
@@ -17,6 +18,13 @@ test('a group name keeps its spaces and case, is trimmed and capped at 256', () 
   assert.deepEqual(parsePrincipal('group', '  Data Team '), { ok: true, principal: 'Data Team' })
   assert.deepEqual(parsePrincipal('group', 'x'.repeat(257)), { ok: false, error: 'too_long' })
   assert.deepEqual(parsePrincipal('group', ''), { ok: false, error: 'empty' })
+})
+
+test('parsePrincipal applies the shared canonical length cap to groups whose lowercase form expands', () => {
+  const raw = '\u0130'.repeat(129)
+  assert.equal(raw.length, 129)
+  assert.equal(canonicalPrincipal(raw).length, 258)
+  assert.deepEqual(parsePrincipal('group', raw), { ok: false, error: 'too_long' })
 })
 
 test('adding a member: duplicates, the owner and the 200 cap are refused with a reason; the default role is user', () => {

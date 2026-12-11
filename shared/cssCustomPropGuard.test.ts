@@ -465,3 +465,10 @@ test('the token style is guarded whole: a control character in its @font-face pr
     return { family, dataUrl }
   }
 })
+
+// QA r1 on #327: a backslash-CRLF continuation keeps a CSS string open, so comment-like text inside it must not hide an escaped NUL (fail closed, as always)
+test('hasControlChars: CRLF continuations keep comment-like text inside a string, an escaped NUL there still fails closed', () => {
+  const css = '.k{content:"x\\\r\n/*\\0*/"}'
+  assert.equal(hasControlChars(css), true)
+  assert.equal(stripRemoteCustomPropsCss(css), '')
+})

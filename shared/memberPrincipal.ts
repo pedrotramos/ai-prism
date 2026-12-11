@@ -3,6 +3,9 @@
 // with the same function, so a person's "Data Team" and the stored "data team" are one member. Pure: imported by the server and by the browser.
 // shared/memberPrincipal.test.ts holds the two together; change the rule here and nowhere else.
 
+/** The longest canonical principal the server stores (and the share dialog accepts). Measured AFTER canonicalPrincipal: lower-casing can expand a string (`İ` becomes two UTF-16 units). */
+export const MAX_PRINCIPAL_LENGTH = 256
+
 /** A principal as the server stores it: trimmed, lower-cased (users and groups alike; inner spaces are kept). */
 export function canonicalPrincipal(raw: string): string {
   return raw.trim().toLowerCase()
