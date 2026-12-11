@@ -545,6 +545,25 @@ test('slides T7: the visual-review outcome the lease carries is recorded on the 
   }
 })
 
+test('slides T7: a review outcome does not leak to another artifact in the same answer transaction', { skip: SKIP }, async () => {
+  const lease = await import('../artifactLease.ts')
+  const { sessionId, deckId: reviewedId } = await seedDeck('review-isolation')
+  const unreviewedId = String(await db.createDeck(A, TOKEN, sessionId, 'deck unreviewed', ['<section>v1</section>'], { format: 'html' }))
+  const reviewed = await lease.claimArtifact(A, TOKEN, 'deck', reviewedId, { phase: 'generating' })
+  const unreviewed = await lease.claimArtifact(A, TOKEN, 'deck', unreviewedId, { phase: 'generating' })
+  assert.ok(reviewed && 'lease' in reviewed)
+  assert.ok(unreviewed && 'lease' in unreviewed)
+  reviewed.lease.review = 'incomplete'
+  const leases = { get: (_kind: string, id: string) => id === reviewedId ? reviewed.lease : id === unreviewedId ? unreviewed.lease : null }
+  await commitTurnAnswer(A, TOKEN, {
+    sessionId,
+    blocks: [editBlock('deck-html', reviewedId, 'reviewed'), editBlock('deck-html', unreviewedId, 'unreviewed')],
+    message: { content: 'y', model: 'm1' },
+    leases,
+  })
+  assert.deepEqual((await versionsOf('deck', unreviewedId)).map((row: unknown[]) => row[3]), ['none', 'none'])
+})
+
 test('round 2: two blocks revising the same artifact in one answer are two versions with the holder\'s lease (only the LAST write clears it)', { skip: SKIP }, async () => {
   const lease = await import('../artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('twice')
