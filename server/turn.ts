@@ -74,7 +74,7 @@ import { routeSkills, renderSkillsInstruction } from './skills.ts'
 import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
 import { parseSkillModes } from './ucSkills/modes.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
-import { createDeckReviewer, reviewLedgerOf, attachReviews } from './deckReview.ts'
+import { createDeckReviewer, reviewLedgerOf, attachReviews, reviewEventOf } from './deckReview.ts'
 import { applyStagedArtifacts } from './artifactPersist.ts'
 import { runModelToolLoop } from './modelToolLoop.ts'
 import { toolCallLabel } from './toolLabels.ts'
@@ -666,7 +666,7 @@ async function materializeDeckOutline({ req, res, send, model, answer, caps, tem
         ? {
             review,
             onSlideReview: (index: number, state: string, extra?: Record<string, unknown>) =>
-              send({ type: 'deck_slide_review', index, state, attempt: Number(extra?.attempt) || 0, ...(extra?.counts ? { counts: extra.counts } : {}) }),
+              send(reviewEventOf(index, state, extra)),
             onReviewing: () => phase('reviewing'),
           }
         : {}),

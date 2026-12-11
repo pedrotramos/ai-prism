@@ -675,6 +675,18 @@ export function reviewLedgerOf(owner: object): ReviewLedger {
   return l
 }
 
+/** The one SSE shape of a per-slide review state (chat, continue, regenerate and the tool path share it). Counts and a skip reason only: never slide content. */
+export function reviewEventOf(index: number, state: string, extra?: Record<string, unknown>): Record<string, unknown> {
+  return {
+    type: 'deck_slide_review',
+    index,
+    state,
+    attempt: Number(extra?.attempt) || 0,
+    ...(extra?.counts ? { counts: extra.counts } : {}),
+    ...(typeof extra?.reason === 'string' ? { reason: extra.reason } : {}),
+  }
+}
+
 /** The blocks with the review of this turn attached to the deck blocks whose slides were reviewed; whatever `review` the blocks came with is dropped first. */
 export function attachReviews<B extends { type?: unknown; slides?: unknown }>(blocks: B[], ledger: ReviewLedger): B[] {
   return blocks.map((b) => {

@@ -26,7 +26,7 @@ import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDoc
 import { materializeWorkbook } from '../shared/sheetModel.js'
 import { renderDocx } from './docx-export.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
-import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf } from './deckReview.ts'
+import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from './deckReview.ts'
 import type { DeckReviewSummary } from './deckReview.ts'
 import { setArtifactPhase } from './artifactLease.ts'
 import type { ArtifactLease } from './artifactLease.ts'
@@ -401,7 +401,7 @@ async function buildSlides(
       ? {
           review,
           onSlideReview: (j: number, state: string, extra?: Record<string, unknown>) =>
-            ctx.send?.({ type: 'deck_slide_review', index: at(j), state, attempt: Number(extra?.attempt) || 0, ...(extra?.counts ? { counts: extra.counts } : {}) }),
+            ctx.send?.(reviewEventOf(at(j) as number, state, extra)),
           onReviewing: async () => {
             if (lease && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing').catch(() => false))) leaseLost = true
             ctx.leases?.announce('deck', deckId ?? null, 'reviewing')

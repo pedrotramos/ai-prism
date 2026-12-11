@@ -390,7 +390,7 @@ test('compareSets: the §7.2 targets per DS, met or missed, with the "not measur
   assert.equal(row('ref', 'tokens').met, true, '+20%')
   assert.equal(row('ref', 'misalignment').measurable, false, 'a baseline of 0 cannot show -50%')
   assert.equal(row('ctl', 'noRegression').met, true)
-  const bad = { ref: { decks: [deck({ overflow: 5, contrast: 2, reviewTailMs: 100000, firstVisibleMs: 4000, reviewTokens: 100, adherence: 0.5 }), deck({}), deck({})] }, ctl: { decks: [deck({ overflow: 1 }), deck({})] } }
+  const bad = { ref: { decks: [deck({ overflow: 5, contrast: 2, reviewTailMs: 100000, firstVisibleMs: 4000, reviewTokens: 100, adherence: 0.5 }), deck({ reviewTokens: 100 }), deck({ reviewTokens: 100 })] }, ctl: { decks: [deck({ overflow: 1 }), deck({})] } }
   const rb = compareSets(before, bad)
   const rowb = (ds, id) => rb.find((r) => r.ds === ds && r.id === id)
   assert.equal(rowb('ref', 'overflow').met, false)
