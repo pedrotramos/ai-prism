@@ -22,3 +22,9 @@
 - Deploys that take `app.yaml` as is now run the headless browser and make the review's model calls
   (ledgered as `deck_review`) for every generated deck. To keep the previous behaviour, set
   `DECK_VISUAL_REVIEW` to `off` in the `env` of `app.yaml`.
+
+### Fixed
+
+- The visual review of `create_deck`, `update_deck` and the studio AI edit (`/tweak`) now draws charts
+  in the language of the turn (the tool paths) or of the request (`Accept-Language` on `/tweak`), like
+  the chat routes. Without a language it falls back to pt.

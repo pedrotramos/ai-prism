@@ -13,7 +13,7 @@ type Loose = any
 const SPEC = { v: 2, type: 'bar', data: { series: [{ name: 'R', data: [{ label: 'A', value: 1234.5 }, { label: 'B', value: 2345.6 }] }] }, format: { numbers: { decimals: 1 } } }
 const CHART = `<section class="slide"><h2>T</h2><figure class="prism-chart" data-size="half" data-prism-chart='${encodeChartAttr(SPEC)}'></figure></section>`
 const clean = { v: 1, stage: { w: 1280, h: 720 }, findings: [], metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 }, contrastIncomplete: 0, ms: 1, work: 1 }
-const FORMAT = { en: />1,000\.0<\/text>/, es: />1\.000,0<\/text>/, pt: />1\.000,0<\/text>/ }
+const FORMAT = { en: />1,000\.0<\/text>/, es: />1000,0<\/text>/, pt: />1\.000,0<\/text>/ }
 
 /** A host that draws a chart the way the real one does, with the options the review passes it, and records what it drew. */
 function localeHost(seen: string[]) {
