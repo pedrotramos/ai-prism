@@ -6,7 +6,7 @@
 //        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 100] [--concurrency 3]
 //   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]
 //   node scripts/deck-visual-baseline.mjs sample   --in <dir> [--n 30] [--seed 7]     # writes labels.json to fill in
-//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>]        # report.md from report.json (+ labels.json)
+//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>]   # report.md from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
 //
 // `generate` needs a running server (LOCAL_DEV_MODE, a throwaway Postgres) whose DATABRICKS_HOST is the gateway; the
 // bearer for every request comes from `databricks auth token -p <profile>` (never printed, never written). The cost
@@ -76,10 +76,76 @@ export function deckMetrics(slides, meta = {}) {
     totalMs: meta.timings?.totalMs ?? null,
     promptTokens: meta.usage?.prompt_tokens ?? 0,
     completionTokens: meta.usage?.completion_tokens ?? 0,
+    ...reviewMetrics(meta),
+  }
+}
+
+/** Mirrors server/deckReview.ts leaseOutcomeOf: `incomplete` unless the review is fully clean; `fixed` when it changed a slide, else `passed`. null = no review ran. */
+export function reviewOutcomeOf(summary) {
+  if (!summary) return null
+  if (summary.issues > 0 || summary.skipped > 0 || summary.checked === 0 || Object.values(summary.remaining || {}).some((n) => n > 0)) return 'incomplete'
+  return summary.fixed > 0 ? 'fixed' : 'passed'
+}
+
+function reviewMetrics(meta) {
+  const r = meta.review
+  const ru = meta.reviewUsage
+  const reasons = {}
+  for (const sl of Object.values(r?.slides || {})) if (sl.state === 'skipped') reasons[sl.reason || 'unknown'] = (reasons[sl.reason || 'unknown'] || 0) + 1
+  return {
+    reviewOutcome: reviewOutcomeOf(r?.summary),
+    reviewTailMs: r?.tailMs ?? null,
+    reviewSkipReasons: reasons,
+    reviewFixed: r?.summary?.fixed ?? 0,
+    reviewSkipped: r?.summary?.skipped ?? 0,
+    reviewIssues: r?.summary?.issues ?? 0,
+    reviewTokens: ru ? (ru.prompt_tokens || 0) + (ru.completion_tokens || 0) : 0,
+    reviewUsd: ru?.usd ?? 0,
   }
 }
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v)
+
+const TARGET_LABELS = {
+  overflow: 'Overflow: mean -80% and >= 90% of decks at 0',
+  misalignment: 'Misalignment: mean -50%',
+  contrast: 'Contrast: 0 in >= 95% of decks',
+  noRegression: 'Control DS: no regression (overflow, misalignment, contrast, errors: mean not above BEFORE)',
+  adherence: 'Adherence does not drop (mean, 0.02 tolerance)',
+  firstVisible: 'Live first element <= 3 s (median)',
+  reviewTail: 'Review tail p50 <= 30 s and p95 <= 90 s',
+  tokens: 'Tokens per deck <= +35% (whole turn, review included)',
+}
+
+/**
+ * The §7.2 targets, per DS, BEFORE vs AFTER (each argument is `{ [ds]: { decks } }` with the deck metrics of `deckMetrics`). A row says what it measured, the two
+ * values, whether the target was met and whether it is `measurable` at all (a baseline of ~0 cannot show a -50%).
+ */
+export function compareSets(before, after) {
+  const rows = []
+  // the turn's `usage` event already sums every ledger kind of the turn, `deck_review` included (checked against usage_ledger): the review share is a part of it, never added on top
+  const tok = (d) => (d.promptTokens || 0) + (d.completionTokens || 0)
+  for (const ds of Object.keys(after)) {
+    const b = setStats((before[ds]?.decks) || [], ['overflow', 'misalignment', 'contrast', 'errors', 'adherence', 'firstVisibleMs', 'reviewTailMs'])
+    const a = setStats(after[ds].decks, ['overflow', 'misalignment', 'contrast', 'errors', 'adherence', 'firstVisibleMs', 'reviewTailMs'])
+    const bt = setStats((before[ds]?.decks || []).map((d) => ({ t: tok(d) })), ['t']).t
+    const at = setStats(after[ds].decks.map((d) => ({ t: tok(d) })), ['t']).t
+    const row = (id, o) => rows.push({ ds, id, label: TARGET_LABELS[id], measurable: true, ...o })
+    const cut = (k, frac) => (b[k].mean === 0 ? a[k].mean === 0 : a[k].mean <= b[k].mean * (1 - frac))
+    row('overflow', { before: { mean: b.overflow.mean, pctZero: b.overflow.pctZero }, after: { mean: a.overflow.mean, pctZero: a.overflow.pctZero }, met: cut('overflow', 0.8) && a.overflow.pctZero >= 90, measurable: b.overflow.mean >= 0.5 })
+    row('misalignment', { before: { mean: b.misalignment.mean }, after: { mean: a.misalignment.mean }, met: cut('misalignment', 0.5), measurable: b.misalignment.mean >= 0.5 })
+    row('contrast', { before: { mean: b.contrast.mean, pctZero: b.contrast.pctZero }, after: { mean: a.contrast.mean, pctZero: a.contrast.pctZero }, met: a.contrast.pctZero >= 95 })
+    if (ds === 'ctl') {
+      const keys = ['overflow', 'misalignment', 'contrast', 'errors']
+      row('noRegression', { before: Object.fromEntries(keys.map((k) => [k, b[k].mean])), after: Object.fromEntries(keys.map((k) => [k, a[k].mean])), met: keys.every((k) => a[k].mean <= b[k].mean + 1e-9) })
+    }
+    row('adherence', { before: { mean: b.adherence.mean }, after: { mean: a.adherence.mean }, met: a.adherence.mean >= b.adherence.mean - 0.02 })
+    row('firstVisible', { before: { median: b.firstVisibleMs.median }, after: { median: a.firstVisibleMs.median, p95: a.firstVisibleMs.p95 }, met: a.firstVisibleMs.median !== null && a.firstVisibleMs.median <= 3000 })
+    row('reviewTail', { before: {}, after: { median: a.reviewTailMs.median, p95: a.reviewTailMs.p95, n: a.reviewTailMs.n }, met: a.reviewTailMs.n > 0 && a.reviewTailMs.median <= 30000 && a.reviewTailMs.p95 <= 90000 })
+    row('tokens', { before: { mean: bt.mean }, after: { mean: at.mean }, met: at.mean <= bt.mean * 1.35 })
+  }
+  return rows
+}
 
 /** mean / median / p95 (nearest rank) / share at zero over the decks that have the metric; `pctZeroErrors` over all decks. */
 export function setStats(decks, keys) {
@@ -109,7 +175,8 @@ const slideHtml = (s) => (typeof s === 'string' ? s : typeof s?.html === 'string
 
 /** events: [{ t (ms since the request), event }] → what the turn produced. */
 export function collectTurn(events) {
-  const r = { sessionId: null, kind: 'none', title: null, slides: [], usage: null, firstVisibleMs: null, totalMs: null, error: null }
+  const r = { sessionId: null, kind: 'none', title: null, slides: [], usage: null, firstVisibleMs: null, totalMs: null, error: null, review: null }
+  let lastDeltaAt = null
   const live = new Map()
   let deckBlock = null
   let questions = false
@@ -117,7 +184,18 @@ export function collectTurn(events) {
     r.totalMs = t
     if (e.type === 'meta' && e.sessionId != null) r.sessionId = e.sessionId
     else if (e.type === 'deck_stream_start') r.title = e.title ?? r.title
-    else if (e.type === 'deck_slide_delta') {
+    else if (e.type === 'deck_slide_review') {
+      r.review ||= { summary: null, slides: {}, tailMs: null }
+      const cur = (r.review.slides[e.index] ||= { state: e.state, fixes: 0 })
+      cur.state = e.state
+      if (e.state === 'fixed' || e.attempt > 0) cur.fixes = Math.max(cur.fixes, e.attempt || 1)
+      if (e.state === 'skipped' && e.reason) cur.reason = e.reason
+    } else if (e.type === 'deck_review_summary') {
+      r.review ||= { summary: null, slides: {}, tailMs: null }
+      r.review.summary = e.summary
+      r.review.tailMs = lastDeltaAt === null ? null : t - lastDeltaAt
+    } else if (e.type === 'deck_slide_delta') {
+      lastDeltaAt = t
       if (r.firstVisibleMs === null) r.firstVisibleMs = t
     } else if (e.type === 'deck_slide') {
       if (r.firstVisibleMs === null) r.firstVisibleMs = t
@@ -281,9 +359,11 @@ const REPORT_ROWS = [
 const TIME_ROWS = [['firstVisibleMs', 'Time to first visible element (s)'], ['totalMs', 'Total generation time (s)']]
 const TOKEN_ROWS = [['promptTokens', 'Prompt tokens'], ['completionTokens', 'Completion tokens']]
 
-export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes }) {
+export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison }) {
   const L = []
-  L.push('# Deck visual baseline (BEFORE)', '')
+  // `--doc legacy` is the T3 BEFORE baseline; `--doc v2` is the AFTER measurement of the final engine
+  L.push(`# Deck visual baseline (${doc === 'v2' ? 'AFTER' : 'BEFORE'})`, '')
+  if (comparison) L.push(comparison, '')
   L.push(`- Generated: ${generatedAt}  ·  model: \`${model}\` (default effort)  ·  measured with \`--doc ${doc}\` + \`shared/slideLint\``)
   L.push(`- Decks: ${Object.entries(sets).map(([k, s]) => `${k} ${s.decks.length}`).join(', ')}`)
   for (const [k, s] of Object.entries(sets)) L.push(`- DS \`${k}\` snapshot hash: \`${s.dsHash}\``)
@@ -428,7 +508,9 @@ async function turn(server, profile, email, payload, signalMs = 15 * 60_000) {
 async function ledgerSum(pool, sessionId, email) {
   if (!pool || sessionId == null) return null
   const r = await pool.query('SELECT COALESCE(SUM(cost_usd),0)::float AS usd, COUNT(*) FILTER (WHERE cost_usd IS NULL)::int AS unpriced FROM usage_ledger WHERE session_id = $1 AND user_email = $2', [sessionId, email])
-  return r.rows[0]
+  // the share the visual review spent (kind `deck_review`), apart from the turn's own calls
+  const k = await pool.query("SELECT COALESCE(SUM(cost_usd),0)::float AS usd, COALESCE(SUM(prompt_tokens),0)::int AS prompt_tokens, COALESCE(SUM(completion_tokens),0)::int AS completion_tokens FROM usage_ledger WHERE session_id = $1 AND user_email = $2 AND kind = 'deck_review'", [sessionId, email])
+  return { ...r.rows[0], review: k.rows[0] }
 }
 
 async function generate(argv) {
@@ -534,12 +616,12 @@ async function generate(argv) {
       const unknown = !usageSeen && !(led && led.usd > 0)
       if (unknown) usd = Math.max(usd, reserve)
       guard.add(usd, reserve)
-      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est, chargedReservation: unknown, ledger: !!pool }
+      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, reviewUsd: led?.review?.usd ?? null, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est, chargedReservation: unknown, ledger: !!pool }
       writeJson(costFile, costs)
       const deck = {
         id: p.id, run, ds, dsHash, model: MODEL, lang: p.lang, prompt: p.prompt, expectedSlides: p.slides, sessionId,
         kind: t.kind, title: t.title, slides: t.slides, followups, error: t.error,
-        timings: { firstVisibleMs: t.firstVisibleMs, totalMs: t.totalMs }, usage, generatedAt: new Date().toISOString(),
+        timings: { firstVisibleMs: t.firstVisibleMs, totalMs: t.totalMs }, usage, review: t.review ?? null, reviewUsage: led?.review ?? null, generatedAt: new Date().toISOString(),
       }
       // a failed or empty turn is frozen as an attempt, never silently retried: the report counts it
       writeJson(job.file, deck)
@@ -624,7 +706,7 @@ async function measure(argv) {
         }
         decksOut.push({
           id: deck.id, run: deck.run, ds, kind: deck.kind, error: deck.error, followups: deck.followups,
-          ...deckMetrics(per, { expectedSlides: deck.expectedSlides, timings: deck.timings, usage: deck.usage }),
+          ...deckMetrics(per, { expectedSlides: deck.expectedSlides, timings: deck.timings, usage: deck.usage, review: deck.review, reviewUsage: deck.reviewUsage }),
           contactSheet: relative(outDir, sheet),
           perSlide: per.map((s, i) => ({ index: i + 1, png: s.png, metrics: s.m, findings: s.findings })),
         })
@@ -637,10 +719,10 @@ async function measure(argv) {
   }
   mkdirSync(outDir, { recursive: true })
   writeJson(join(outDir, 'report.json'), result)
-  writeReport(outDir, inDir, arg(argv, 'notes'))
+  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'))
 }
 
-function writeReport(outDir, inDir, notesFile) {
+function writeReport(outDir, inDir, notesFile, beforeDir) {
   const res = readJson(join(outDir, 'report.json'))
   const costs = existsSync(join(inDir, 'cost.json')) ? readJson(join(inDir, 'cost.json')) : null
   let cost = null
@@ -658,9 +740,46 @@ function writeReport(outDir, inDir, notesFile) {
   const labels = existsSync(join(outDir, 'labels.json')) ? readJson(join(outDir, 'labels.json')) : null
   const precision = labels ? precisionOf(labels.slides) : null
   const notes = notesFile && existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : ''
-  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes })
+  // AFTER report: the §7.2 targets table against the BEFORE measurement is part of the report itself
+  const beforeFile = beforeDir ? join(resolve(beforeDir), 'report.json') : null
+  const comparison = beforeFile && existsSync(beforeFile) ? renderComparison(readJson(beforeFile).sets, res.sets).replace(/^## /gm, '### ').replace(/^# /m, '## ') : ''
+  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison })
   writeFileSync(join(outDir, 'report.md'), md)
   console.error(`wrote ${join(outDir, 'report.md')}`)
+}
+
+const fv = (v, d = 2) => (v === null || v === undefined ? '–' : Number(v).toFixed(d))
+const cell = (o) => Object.entries(o || {}).map(([k, v]) => `${k} ${k === 'median' || k === 'p95' ? sec(v) + ' s' : typeof v === 'number' ? fv(v) : v}`).join(', ') || '–'
+
+/** BEFORE/AFTER markdown: the targets table per DS, then the review outcome counts and skip reasons per DS (AFTER). */
+export function renderComparison(before, after) {
+  const L = ['# Deck visual review: BEFORE vs AFTER (§7.2)', '']
+  const rows = compareSets(before, after)
+  for (const ds of Object.keys(after)) {
+    const mine = rows.filter((r) => r.ds === ds)
+    L.push(`## DS \`${ds}\``, '', '| Target | BEFORE | AFTER | met | note |', '|---|---|---|:-:|---|')
+    for (const r of mine) {
+      const b = r.id === 'noRegression' ? cell(r.before) : cell(r.before)
+      L.push(`| ${r.label} | ${b} | ${cell(r.after)} | ${r.met ? 'MET' : 'MISSED'} | ${r.measurable ? '' : 'baseline too low to measure this target'} |`)
+    }
+    const decks = after[ds].decks
+    const out = {}
+    const reasons = {}
+    for (const d of decks) {
+      out[d.reviewOutcome || 'no review'] = (out[d.reviewOutcome || 'no review'] || 0) + 1
+      for (const [k, n] of Object.entries(d.reviewSkipReasons || {})) reasons[k] = (reasons[k] || 0) + n
+    }
+    L.push('', `Review outcomes (decks): ${Object.entries(out).map(([k, n]) => `${k} ${n}`).join(', ')}. Skipped slides by reason: ${Object.entries(reasons).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}.`, '')
+  }
+  return L.join('\n')
+}
+
+function compare(argv) {
+  const b = readJson(join(resolve(arg(argv, 'before')), 'report.json')).sets
+  const a = readJson(join(resolve(arg(argv, 'after')), 'report.json')).sets
+  const md = renderComparison(b, a)
+  writeFileSync(join(resolve(arg(argv, 'after')), 'compare.md'), md)
+  console.error(md)
 }
 
 function sample(argv) {
@@ -687,7 +806,7 @@ function sample(argv) {
 
 const [cmd, ...rest] = process.argv.slice(2)
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const run = { generate, measure, sample, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes')) }[cmd]
+  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before')) }[cmd]
   if (!run) {
     console.error('usage: deck-visual-baseline.mjs generate|measure|sample|report (see the header of this file)')
     process.exit(2)

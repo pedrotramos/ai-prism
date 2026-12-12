@@ -5,4 +5,4 @@
 ### Deploy notes
 
 - New runtime dependencies: `playwright-core` 1.65.0 and `@sparticuz/chromium` (x86_64; about 190 MB unpacked into `/tmp` on first use, only when review is on). The host sets `AWS_EXECUTION_ENV` itself to unpack the libraries that Apps does not have.
-- New variable `DECK_VISUAL_REVIEW` in the `env` of `app.yaml` (`off` by default; `check` or `full` to turn on). With `off` nothing is started. See `docs/operations.md` §6.21 (en, pt-BR, es).
+- New variable `DECK_VISUAL_REVIEW` in the `env` of `app.yaml` (`full` by default in `app.yaml`, from slides-t9; `check` or `off` to change it; unset in the server code means `off`). With `off` nothing is started. See `docs/operations.md` §6.21 (en, pt-BR, es).

@@ -94,11 +94,12 @@ env:
   # GET /api/image-models vazio. Ver docs/operations.md §6.17.
   # - name: IMAGE_GENERATION
   #   value: 'off'
-  # Revisão visual dos slides (docs/operations.md §6.21): off (padrão) | check (geometria e contraste) | full
-  # (mais a passada de visão). Liga o navegador headless do servidor (server/slideRender/); com `off` nada
-  # é iniciado. O env do app vem só deste arquivo, então é aqui que se muda; depois, redeploy.
+  # Revisão visual dos slides (docs/operations.md §6.21): full (padrão do app) | check (geometria e contraste)
+  # | off. `full` inclui a passada de visão e liga o navegador headless do servidor (server/slideRender/); com
+  # `off` nada é iniciado. O env do app vem só deste arquivo, então é aqui que se muda; depois, redeploy.
+  # (O código do servidor trata a variável ausente como `off`: o padrão do app deployado é este valor.)
   - name: DECK_VISUAL_REVIEW
-    value: 'off'
+    value: 'full'
   # Limites da revisão (valores padrão abaixo; teto de cada um em docs/operations.md §6.21). Descomente para mudar.
   # - name: DECK_REVIEW_LINT_FIXES      # correções por slide guiadas pelo verificador
   #   value: '2'

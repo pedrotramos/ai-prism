@@ -89,7 +89,7 @@ export interface DeckReviewSummary {
 type Usage = Record<string, number>
 export type VisionRule = (typeof VISION_RULES)[number]
 export type SlideReviewState = 'checking' | 'fixing' | 'passed' | 'fixed' | 'issues' | 'skipped'
-export type SkipReason = 'renderer_unavailable' | 'render_failed' | 'budget' | 'cancelled' | 'mode_off'
+export type SkipReason = 'renderer_unavailable' | 'render_failed' | 'budget' | 'cancelled' | 'mode_off' | 'chart_unrendered'
 export interface SlideReview {
   index: number
   outcome: 'passed' | 'fixed' | 'issues' | 'skipped'
@@ -472,6 +472,7 @@ export interface ReviewDeps {
   emit: (state: SlideReviewState, extra?: Record<string, unknown>) => void
   template?: SlideDocTemplate | null
   docVersion?: SlideDocVersion
+  locale?: string
   /** input tokens of a fix request for this slide and these findings (the real messages' size); a default estimate when absent */
   estimateFixTokens?: (html: string, findings: Array<LintFinding | VisionFinding>) => number
 }
@@ -553,13 +554,15 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   const briefText = briefTextOf(brief)
   const wantPng = deps.mode === 'full'
   const render = async (html: string) => {
-    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, signal }), signal)
+    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal }), signal)
     review.renderMs += r.metrics?.renderMs ?? 0
     return r
   }
   let best: { html: string; report: LintReport; png?: Buffer }
   try {
     const r = await render(original)
+    // a chart region the check could not draw is not reviewed: the slide is skipped (so the deck is incomplete), never passed
+    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered')
     best = { html: original, report: r.lint, png: r.png }
   } catch (e) {
     return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))
@@ -724,6 +727,18 @@ export function reviewLedgerOf(owner: object): ReviewLedger {
   return l
 }
 
+/** The one SSE shape of a per-slide review state (chat, continue, regenerate and the tool path share it). Counts and a skip reason only: never slide content. */
+export function reviewEventOf(index: number, state: string, extra?: Record<string, unknown>): Record<string, unknown> {
+  return {
+    type: 'deck_slide_review',
+    index,
+    state,
+    attempt: Number(extra?.attempt) || 0,
+    ...(extra?.counts ? { counts: extra.counts } : {}),
+    ...(typeof extra?.reason === 'string' ? { reason: extra.reason } : {}),
+  }
+}
+
 /** The blocks with the review of this turn attached to the deck blocks whose slides were reviewed; whatever `review` the blocks came with is dropped first. */
 export function attachReviews<B extends { type?: unknown; slides?: unknown }>(blocks: B[], ledger: ReviewLedger): B[] {
   return blocks.map((b) => {
@@ -760,6 +775,8 @@ export interface DeckReviewerOptions {
   model: string | undefined
   template?: (DsTemplate & Record<string, unknown>) | null
   docVersion?: SlideDocVersion
+  /** the deck's language (chart strings and number formats in the check render) */
+  locale?: string
   signal?: AbortSignal
   env?: Record<string, string | undefined>
   now?: () => number
@@ -828,7 +845,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
         out = { html, review }
       } else {
         try {
-          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, estimateFixTokens })
+          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens })
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
           logger.warn('deck review: the slide review failed', { err: e })

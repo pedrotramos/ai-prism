@@ -4,6 +4,7 @@ import type { Express, Request, RequestHandler, Response } from 'express'
 import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak, artifactBusy } from '../db.ts'
 import { keepLease, setArtifactPhase } from '../artifactLease.ts'
 import { createDeckReviewer, leaseOutcomeOf } from '../deckReview.ts'
+import { langOfRequest } from '../lib/versionErrors.ts'
 import type { DeckReviewSummary } from '../deckReview.ts'
 import { isLeaseBusy } from '../lib/artifactBusy.ts'
 import { readStudioWrite } from '../lib/studioWrite.ts'
@@ -327,7 +328,7 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         res.on('close', () => {
           if (!res.writableEnded) gone.abort()
         })
-        const reviewer = await createDeckReviewer({ token: authed(req).token, model, template, docVersion: deckDocVersion(deck), signal: gone.signal })
+        const reviewer = await createDeckReviewer({ token: authed(req).token, model, template, docVersion: deckDocVersion(deck), locale: langOfRequest(req), signal: gone.signal })
         let review: DeckReviewSummary | null = null
         let reviewOutcome: 'passed' | 'fixed' | 'incomplete' | undefined // the version the commit makes records it
         const reviewHtmls = async (htmls: string[]): Promise<string[]> => {

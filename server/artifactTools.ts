@@ -26,7 +26,7 @@ import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDoc
 import { materializeWorkbook } from '../shared/sheetModel.js'
 import { renderDocx } from './docx-export.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
-import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf } from './deckReview.ts'
+import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from './deckReview.ts'
 import type { DeckReviewSummary } from './deckReview.ts'
 import { setArtifactPhase } from './artifactLease.ts'
 import type { ArtifactLease } from './artifactLease.ts'
@@ -77,6 +77,8 @@ interface ToolCtx {
   leases?: TurnLeases
   /** the chat this turn belongs to: an artifact of another chat is refused (other_chat) */
   sessionId?: string
+  /** the turn's language (`pt` | `en` | `es`, the same `lang` the 3 turn routes resolve): the visual review draws charts in it. Absent = the review's pt fallback */
+  lang?: string
 }
 interface Made {
   block: Record<string, unknown>
@@ -386,7 +388,7 @@ async function buildSlides(
   { targets, onTitle, deckId, docVersion }: { targets?: number[]; onTitle: (title: string, total: number) => void; deckId?: string; docVersion?: 1 | 2 }
 ) {
   const template = await deps.getSelectedDeckTemplate(ctx.email, token).catch(() => null)
-  const review = await (deps.createDeckReviewer ?? createDeckReviewer)({ token, model: ctx.model, template, docVersion: docVersion ?? 2, signal: ctx.signal })
+  const review = await (deps.createDeckReviewer ?? createDeckReviewer)({ token, model: ctx.model, template, docVersion: docVersion ?? 2, locale: ctx.lang, signal: ctx.signal })
   const lease: ArtifactLease | null = review && deckId ? (ctx.leases?.get('deck', deckId) ?? null) : null
   let leaseLost = false
   const at = (j: number) => (targets ? targets[j] : j)
@@ -401,7 +403,7 @@ async function buildSlides(
       ? {
           review,
           onSlideReview: (j: number, state: string, extra?: Record<string, unknown>) =>
-            ctx.send?.({ type: 'deck_slide_review', index: at(j), state, attempt: Number(extra?.attempt) || 0, ...(extra?.counts ? { counts: extra.counts } : {}) }),
+            ctx.send?.(reviewEventOf(at(j) as number, state, extra)),
           onReviewing: async () => {
             if (lease && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing').catch(() => false))) leaseLost = true
             ctx.leases?.announce('deck', deckId ?? null, 'reviewing')

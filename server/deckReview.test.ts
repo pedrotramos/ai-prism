@@ -3,7 +3,7 @@
 //   node --test server/deckReview.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN } from './deckReview.ts'
+import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN, reviewEventOf } from './deckReview.ts'
 import { RenderError } from './slideRender/host.ts'
 import type { LintRule } from '../shared/slideLint/types.ts'
 
@@ -647,4 +647,29 @@ test('the review ledger binds a summary to the exact slides it reviewed; attachR
   assert.equal(out[3].review, undefined, 'the same slides in another order are another deck')
   assert.equal(out[4], other, 'a block that is not a deck is not touched (no deck review is ever attached to it)')
   assert.equal((attachReviews([same] as Loose, createReviewLedger())[0] as Loose).review, undefined, 'another turn\'s ledger knows nothing of it')
+})
+
+// ---- T9 chart gate: a slide whose chart region did not render is skipped, never passed -------------------------------------------------------------------
+
+test('a chart region that did not render skips the slide (chart_unrendered) and the deck is incomplete, never passed', async () => {
+  const host: Loose = { available: async () => true, close: async () => {}, render: async () => ({ lint: report(), png: Buffer.from('PNG'), charts: { figures: 1, unrendered: 1 }, metrics: { queuedMs: 0, renderMs: 3, requestsBlocked: 0 } }) }
+  const { d } = depsOf({ host })
+  const r = await reviewSlide(input(), d)
+  assert.equal(r.review.outcome, 'skipped')
+  assert.equal(r.review.reason, 'chart_unrendered')
+  assert.equal(leaseOutcomeOf(summarizeReviews([r.review], 'full')), 'incomplete')
+})
+
+test('a chart that rendered is reviewed like any other slide', async () => {
+  const host: Loose = { available: async () => true, close: async () => {}, render: async () => ({ lint: report(), png: Buffer.from('PNG'), charts: { figures: 2, unrendered: 0 }, metrics: { queuedMs: 0, renderMs: 3, requestsBlocked: 0 } }) }
+  const { d } = depsOf({ host })
+  const r = await reviewSlide(input(), d)
+  assert.equal(r.review.outcome, 'passed')
+})
+
+test('reviewEventOf: the one SSE shape of a per-slide review state; a skip carries its reason, nothing else leaks', () => {
+  assert.deepEqual(reviewEventOf(2, 'checking'), { type: 'deck_slide_review', index: 2, state: 'checking', attempt: 0 })
+  assert.deepEqual(reviewEventOf(0, 'fixed', { attempt: 1, counts: { text_overflow: 0 } }), { type: 'deck_slide_review', index: 0, state: 'fixed', attempt: 1, counts: { text_overflow: 0 } })
+  assert.deepEqual(reviewEventOf(1, 'skipped', { reason: 'chart_unrendered', html: '<p>secret</p>' }), { type: 'deck_slide_review', index: 1, state: 'skipped', attempt: 0, reason: 'chart_unrendered' })
+  assert.equal('reason' in reviewEventOf(1, 'skipped', { reason: 42 }), false, 'a non-string reason is dropped')
 })
