@@ -4,6 +4,8 @@ import HtmlSlideFrame from '../deck/HtmlSlideFrame.tsx'
 import type { FrameTemplate } from '../deck/HtmlSlideFrame.tsx'
 import ArtifactCard from './ArtifactCard.tsx'
 import VersionBadge from './VersionBadge.tsx'
+import { ReviewSummary } from '../deck/DeckReviewParts.tsx'
+import type { ReviewSummaryLike } from '../deck/deckReview.ts'
 import { getJSON } from '../../api.ts'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
@@ -12,14 +14,14 @@ import { deckDocVersion } from '../../../../shared/slideDocument.ts'
 type SlideLike = string | { html?: string } | null
 
 interface DeckBlockProps {
-  block: { type?: string; deckId?: string | number | null; versionNo?: number; title?: string; slides?: SlideLike[] }
+  block: { type?: string; review?: ReviewSummaryLike; deckId?: string | number | null; versionNo?: number; title?: string; slides?: SlideLike[] }
   onOpenDeck?: (id: string | number | null | undefined) => void
 }
 
 interface LiveDeck {
   title?: string
   slides?: SlideLike[]
-  meta?: { format?: string }
+  meta?: { format?: string; review?: ReviewSummaryLike }
 }
 
 export default function DeckBlock({ block, onOpenDeck }: DeckBlockProps) {
@@ -98,6 +100,8 @@ export default function DeckBlock({ block, onOpenDeck }: DeckBlockProps) {
       }
     >
       {!isHtml && <p className="text-label text-muted">{t('deckBlock.legacy')}</p>}
+      {/* the live deck's own review (the head), else the one stamped on the block when it was written */}
+      <ReviewSummary review={liveDeck ? liveDeck.meta?.review : block.review} />
       <VersionBadge kind="deck" id={block.deckId} versionNo={block.versionNo} onOpen={onOpenDeck} />
     </ArtifactCard>
   )

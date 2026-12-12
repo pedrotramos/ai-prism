@@ -1880,6 +1880,7 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
   if (raw.type === 'deck-html') {
     const deck = sanitizeHtmlDeck(raw)
     if (!deck) return null
+    // never a `review` from the fence: the visual review's summary is the server's own result, attached at commit time (server/deckReview.ts attachReviews)
     return { type: 'deck-html', ...deck }
   }
   if (raw.type === 'deck-questions') {

@@ -1,5 +1,5 @@
 // Spanish UI catalog — studios: deck, spreadsheet and document studios.
-// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
+// Namespaces owned by this file: studio.*, docStudio.*, richText.*, deckStudio.*, deck.*, deckPreview.*, layerTree.*, inspector.*, sheetStudio.*, versions.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/studios.ts'
 
@@ -256,6 +256,39 @@ const catalog: Record<keyof typeof en, string> = {
   'deckStudio.building': 'Montando las diapositivas…',
   'deckStudio.live.title': 'Diapositiva {n}, en construcción',
   'deckStudio.live.chip': 'armando',
+  // the visual review of a deck (T8): the banner, the rail chips, the summary
+  'deck.review.generating': 'Generando slides ({n} de {total})',
+  'deck.review.reviewing': 'Revisando el deck visualmente: puedes navegar; la edición vuelve al terminar',
+  'deck.review.summary': 'Revisión visual: {checked} slides verificados, {fixed} con ajustes',
+  'deck.review.remaining': '{n} alertas visuales restantes',
+  'deck.review.remainingOne': '1 alerta visual restante',
+  'deck.review.skipped': 'Revisión visual no disponible: el deck se entregó sin verificación',
+  'deck.review.notChecked': '{n} slides no se verificaron',
+  'deck.review.notCheckedOne': '1 slide no se verificó',
+  'deck.review.alertsLeft': 'Alertas restantes',
+  'deck.review.slideN': 'Slide {n}',
+  'deck.review.moreFindings': '{n} más',
+  'deck.review.chip.building': 'armando',
+  'deck.review.chip.checking': 'verificando',
+  'deck.review.chip.fixing': 'ajustando',
+  'deck.review.chip.ok': 'ok',
+  'deck.review.chip.fixed': 'ajustado',
+  'deck.review.chip.alerts': '{n} alertas',
+  'deck.review.chip.alertsOne': '1 alerta',
+  'deck.review.chip.skipped': 'sin verificar',
+  'deck.review.rule.text_overflow': 'Texto desbordado',
+  'deck.review.rule.out_of_bounds': 'Fuera de los límites',
+  'deck.review.rule.text_overlap': 'Texto superpuesto',
+  'deck.review.rule.misalignment': 'Desalineación',
+  'deck.review.rule.spacing': 'Espaciado',
+  'deck.review.rule.contrast': 'Contraste bajo',
+  'deck.review.rule.font_fallback': 'Fuente sustituida',
+  'deck.review.rule.broken_asset': 'Imagen rota',
+  'deck.review.rule.unknown_token': 'Token desconocido',
+  'deck.review.rule.empty_slide': 'Slide vacío',
+  'deck.review.rule.cropped_image': 'Imagen recortada',
+  'deck.review.rule.crowded': 'Slide sobrecargado',
+  'deck.review.rule.inconsistent_style': 'Estilo inconsistente',
   'deckStudio.revertSemanticTitle': 'Descarta los elementos y vuelve al diseño estructurado original',
   'deckStudio.revertSemantic': 'Revertir al diseño semántico',
   'deckStudio.field.background': 'Fondo',

@@ -94,11 +94,23 @@ env:
   # GET /api/image-models vazio. Ver docs/operations.md §6.17.
   # - name: IMAGE_GENERATION
   #   value: 'off'
-  # Revisão visual dos slides (docs/operations.md §6.21): off (padrão) | check (geometria e contraste) | full
-  # (mais a passada de visão). Liga o navegador headless do servidor (server/slideRender/); com `off` nada
-  # é iniciado. O env do app vem só deste arquivo, então é aqui que se muda; depois, redeploy.
+  # Revisão visual dos slides (docs/operations.md §6.21): full (padrão do app) | check (geometria e contraste)
+  # | off. `full` inclui a passada de visão e liga o navegador headless do servidor (server/slideRender/); com
+  # `off` nada é iniciado. O env do app vem só deste arquivo, então é aqui que se muda; depois, redeploy.
+  # (O código do servidor trata a variável ausente como `off`: o padrão do app deployado é este valor.)
   - name: DECK_VISUAL_REVIEW
-    value: 'off'
+    value: 'full'
+  # Limites da revisão (valores padrão abaixo; teto de cada um em docs/operations.md §6.21). Descomente para mudar.
+  # - name: DECK_REVIEW_LINT_FIXES      # correções por slide guiadas pelo verificador
+  #   value: '2'
+  # - name: DECK_REVIEW_VISION_FIXES    # correções por slide guiadas pela visão
+  #   value: '1'
+  # - name: DECK_REVIEW_FIX_CALLS       # chamadas de correção por deck
+  #   value: '24'
+  # - name: DECK_REVIEW_TAIL_MS         # tempo da revisão após o último slide gerado (ms)
+  #   value: '90000'
+  # - name: DECK_REVIEW_MAX_TOKENS      # tokens das chamadas da revisão por deck
+  #   value: '400000'
   # Tags de recurso (JSON), gravado pelo deploy (deploy.sh / deploy.ps1 / o
   # notebook instalador) a partir de --tag/TAGS, sempre com a tag embutida
   # ai_prism_app. Lido em runtime por server/resourceTags.js (usage_context do AI

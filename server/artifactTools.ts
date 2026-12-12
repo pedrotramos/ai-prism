@@ -26,6 +26,11 @@ import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDoc
 import { materializeWorkbook } from '../shared/sheetModel.js'
 import { renderDocx } from './docx-export.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
+import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from './deckReview.ts'
+import type { DeckReviewSummary } from './deckReview.ts'
+import { setArtifactPhase } from './artifactLease.ts'
+import type { ArtifactLease } from './artifactLease.ts'
+import { deckDocVersion } from '../shared/slideDocument.ts'
 import { MAX_STAGED_ARTIFACTS } from './artifactPersist.ts'
 import type { createArtifactStage } from './artifactPersist.ts'
 import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from './db.ts'
@@ -72,6 +77,8 @@ interface ToolCtx {
   leases?: TurnLeases
   /** the chat this turn belongs to: an artifact of another chat is refused (other_chat) */
   sessionId?: string
+  /** the turn's language (`pt` | `en` | `es`, the same `lang` the 3 turn routes resolve): the visual review draws charts in it. Absent = the review's pt fallback */
+  lang?: string
 }
 interface Made {
   block: Record<string, unknown>
@@ -84,7 +91,7 @@ interface Resolver {
   artifact?: string
 }
 
-const defaultDeps = { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate, generateDeckFromOutline, readChart: readChatChart }
+const defaultDeps = { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate, generateDeckFromOutline, readChart: readChatChart, createDeckReviewer, setArtifactPhase }
 
 // ---------------------------------------------------------------- definitions
 
@@ -371,24 +378,55 @@ function addUsage(acc: Usage | null | undefined, u?: Usage | null): Usage | null
 
 // Materializes `outline` through the Prism deck engine; slide j streams as index
 // targets[j] (identity for a new deck). Rejects with the abort reason on cancel.
+// With the visual review on, the deck's own lease (`lease`, an update_deck) moves to `reviewing` when the last slide is generated and reviews are still running, and
+// the outcome is marked on it before the caller stages the write; a deck being created has no row yet, so its phase rides the stream with a null id.
 async function buildSlides(
   token: string | null | undefined,
   ctx: ToolCtx,
   deps: ArtifactDeps,
   outline: unknown,
-  { targets, onTitle }: { targets?: number[]; onTitle: (title: string, total: number) => void }
+  { targets, onTitle, deckId, docVersion }: { targets?: number[]; onTitle: (title: string, total: number) => void; deckId?: string; docVersion?: 1 | 2 }
 ) {
   const template = await deps.getSelectedDeckTemplate(ctx.email, token).catch(() => null)
+  const review = await (deps.createDeckReviewer ?? createDeckReviewer)({ token, model: ctx.model, template, docVersion: docVersion ?? 2, locale: ctx.lang, signal: ctx.signal })
+  const lease: ArtifactLease | null = review && deckId ? (ctx.leases?.get('deck', deckId) ?? null) : null
+  let leaseLost = false
+  const at = (j: number) => (targets ? targets[j] : j)
   const built = await deps.generateDeckFromOutline(token, ctx.model, outline, {
     template,
     signal: ctx.signal,
     usageKind: ARTIFACT_USAGE_KIND,
     onTitle,
-    onSlide: (html: string, j: number) => ctx.send?.({ type: 'deck_slide', html, index: targets ? targets[j] : j }),
-    onSlideDelta: (j: number, chunk: string, reset?: boolean) => ctx.send?.({ type: 'deck_slide_delta', index: targets ? targets[j] : j, attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
+    onSlide: (html: string, j: number) => ctx.send?.({ type: 'deck_slide', html, index: at(j) }),
+    onSlideDelta: (j: number, chunk: string, reset?: boolean) => ctx.send?.({ type: 'deck_slide_delta', index: at(j), attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
+    ...(review
+      ? {
+          review,
+          onSlideReview: (j: number, state: string, extra?: Record<string, unknown>) =>
+            ctx.send?.(reviewEventOf(at(j) as number, state, extra)),
+          onReviewing: async () => {
+            if (lease && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing').catch(() => false))) leaseLost = true
+            ctx.leases?.announce('deck', deckId ?? null, 'reviewing')
+          },
+        }
+      : {}),
   })
   if (built?.cancelled || ctx.signal?.aborted) throw abortError(ctx.signal)
+  if (built?.review) {
+    ctx.send?.({ type: 'deck_review_summary', summary: built.review })
+    // the outcome is marked on the lease before the write (an amend of the open version, never a version of its own)
+    const outcome = leaseOutcomeOf(built.review)
+    if (lease && !leaseLost && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing', outcome).catch(() => false))) leaseLost = true
+    // the final write of the answer records it on the version it makes (the phase call alone has no open version to mark when the version is made by that write)
+    if (lease && !leaseLost) lease.review = outcome
+    if (leaseLost) throw new Error('the deck lease was lost during the visual review; the edit was not staged')
+  }
   return built
+}
+
+/** The review of the deck this tool staged goes to the turn's ledger (never into the block: the commit attaches it to the slides it reviewed). */
+const recordReview = (ctx: ToolCtx, slides: unknown[], summary: DeckReviewSummary | null | undefined) => {
+  if (summary && ctx.artifacts) reviewLedgerOf(ctx.artifacts).record(slides, summary)
 }
 
 async function createDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
@@ -404,6 +442,7 @@ async function createDeck(token: string | null | undefined, args: ToolArgs, ctx:
   }
   const deck = sanitizeHtmlDeck({ title: outline.title, audience: outline.audience, author: outline.author, slides: built.slides || [] })
   if (!deck) throw new Error('the deck generation produced no slide')
+  recordReview(ctx, deck.slides, built.review)
   return { block: { type: 'deck-html', ...deck }, usage: addUsage(null, built.usage), summary: `Deck "${deck.title}" (${deck.slides.length} slides)` }
 }
 
@@ -456,20 +495,23 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
   if (!briefs.length && title === keptTitle) throw new Error('update_deck needs slides to rewrite or a new title')
   const slides = [...base]
   let usage: ReturnType<typeof addUsage> = null
+  let review: DeckReviewSummary | null = null
   // the live build shows the whole revised deck: the kept slides first, then each rewritten one
   ctx.send?.({ type: 'deck_stream_start', title, total: appendAt })
   base.forEach((html, i) => {
     if (!targets.includes(i)) ctx.send?.({ type: 'deck_slide', html, index: i })
   })
   if (briefs.length) {
-    const built = await buildSlides(token, ctx, deps, { title, audience: source.audience, author: source.author, slides: briefs }, { targets, onTitle: () => {} })
+    const built = await buildSlides(token, ctx, deps, { title, audience: source.audience, author: source.author, slides: briefs }, { targets, onTitle: () => {}, deckId: id, docVersion: deckDocVersion(source) })
     targets.forEach((t, j) => {
       if (built.slides?.[j]) slides[t] = built.slides[j]
     })
     usage = addUsage(null, built.usage)
+    review = built.review ?? null
   }
   const deck = sanitizeHtmlDeck({ title, audience: source.audience, author: source.author, slides: slides.filter(Boolean) })
   if (!deck) throw new Error('the revised deck has no slide')
+  recordReview(ctx, deck.slides, review)
   return { block: { type: 'deck-html', ...deck, of: id }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
 }
 
