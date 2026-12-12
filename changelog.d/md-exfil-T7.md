@@ -1,3 +1,0 @@
-### Security
-
-- Security: new end-to-end proof, in a real browser, that the image/URL exfiltration attack sends nothing out with the default configuration. The test covers chat markdown (final and streaming), document, presentation slide (`<img>`, `style=url()`, `@import`, `srcset`, `<a ping>` and `onerror=fetch()`, in preview, editor, present and export) and design system card, against a local capture server that counts every request. A canary test with `CSP_EGRESS=report` shows that the same slide reaches the server when the protection is off, and another ensures that loading the home screen, the slide studio and the design system settings makes no request to any origin other than the app's.

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=daf75bfe6b5f3ad9ae514de6c92c977e79d39455 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=bc940bd00e185807b308baf1964b0c336cfd5f77 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -24,7 +24,7 @@ host fixo.
 
 | Resposta | Corpo | Quando |
 |---|---|---|
-| `200` | `{"status":"ok","db":"ok","version":"1.4.0","commit":null,"uptime_s":123}` | O `SELECT 1` no Lakebase respondeu em até 2 s |
+| `200` | `{"status":"ok","db":"ok","version":"2.0.0","commit":null,"uptime_s":123}` | O `SELECT 1` no Lakebase respondeu em até 2 s |
 | `503` | `{"status":"degraded"}` | A consulta falhou ou não respondeu em 2 s; o motivo está no log (`health: database check failed: …`) |
 
 ```bash

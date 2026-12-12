@@ -14,6 +14,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 |---|---|---|---|---|
 | `CONTRIBUTING.md` | `0b19196` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
 | `README.md` | `b92f547` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
+| `RELEASE.md` | `c4147e7` | [current](pt-BR/RELEASE.md) | [current](es/RELEASE.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `48663cb` | [current](pt-BR/README.md) | [current](es/README.md) |  |
@@ -27,7 +28,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `a3994e7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `aca7d9a` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `daf75bf` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/operations.md` | `bc940bd` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
 | `docs/security-threat-model.md` | `ea4efc5` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |

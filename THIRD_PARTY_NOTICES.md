@@ -49,3 +49,21 @@ The map layers in `shared/geo/data` come from **Natural Earth** (1:110m Admin 0 
 ## Slide checker (axe-core)
 
 - **`axe-core`** 4.14.0 (https://github.com/dequelabs/axe-core). Licence: MPL-2.0. It is a runtime dependency, used unmodified: `shared/slideLint/runner.ts` evaluates its `axe.source` in a rendered slide to run the `color-contrast` rule. The MPL file-level copyleft covers axe-core's own files only; no file of ours is derived from them. Source: the package on npm and the repository above.
+
+## Charts (Apache ECharts)
+
+- **`echarts`** 6.1.0 (https://github.com/apache/echarts). Licence: Apache-2.0. It is a runtime dependency, used unmodified: the chat charts and the slide charts are drawn with it, loaded on demand in per-family chunks. Its `NOTICE` ("Apache ECharts, Copyright 2017-2026 The Apache Software Foundation") ships in the package and is reproduced by reference here.
+- **`zrender`** 6.1.0 (https://github.com/ecomfe/zrender), the rendering layer of ECharts. Licence: BSD-3-Clause. Runtime dependency, unmodified.
+
+## Interface fonts (IBM Plex, `@fontsource`)
+
+- **`@fontsource/ibm-plex-sans`**, **`@fontsource/ibm-plex-serif`** and **`@fontsource/ibm-plex-mono`** 5.3.0 (https://github.com/fontsource/font-files). Licence: SIL Open Font License 1.1, Copyright IBM Corp. The Latin woff and woff2 files are bundled into the client build so the interface loads no font from another host. Each package ships its own `LICENSE` with the licence text and the copyright line.
+
+## Slide renderer (Chromium)
+
+- **`@sparticuz/chromium`** 138.0.2 (https://github.com/Sparticuz/chromium). Licence of the package: MIT. It ships a Chromium build for serverless platforms, used unmodified by the slide render host (`server/slideRender/`) only when `DECK_VISUAL_REVIEW` is `check` or `full`. Chromium itself is made of the Chromium Authors' code (BSD-style licence) and many third-party components under their own licences; the browser lists them in full at `chrome://credits`.
+- **`playwright-core`** 1.65.0 (https://github.com/microsoft/playwright). Licence: Apache-2.0. Runtime dependency, used unmodified to drive that browser. `@playwright/test` 1.65.0 (Apache-2.0, development only) runs the end-to-end suite.
+
+## Accessibility tests (`@axe-core/playwright`)
+
+- **`@axe-core/playwright`** 4.14.0 (https://github.com/dequelabs/axe-core-npm). Licence: MPL-2.0. Development dependency, used unmodified by the end-to-end accessibility specs; it ships nothing in the application build. It runs `axe-core` (see the section above).

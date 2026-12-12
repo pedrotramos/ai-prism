@@ -22,7 +22,7 @@ profile of the target workspace; nothing here depends on a fixed host.
 
 | Response | Body | When |
 |---|---|---|
-| `200` | `{"status":"ok","db":"ok","version":"1.4.0","commit":null,"uptime_s":123}` | `SELECT 1` on Lakebase answered within 2 s |
+| `200` | `{"status":"ok","db":"ok","version":"2.0.0","commit":null,"uptime_s":123}` | `SELECT 1` on Lakebase answered within 2 s |
 | `503` | `{"status":"degraded"}` | The query failed or did not answer within 2 s; the reason is in the log (`health: database check failed: …`) |
 
 ```bash
