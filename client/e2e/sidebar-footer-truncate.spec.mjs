@@ -67,13 +67,15 @@ for (const theme of ['light', 'dark']) {
       await expect(trigger.locator('[title="' + LONG_EMAIL + '"]').first()).toHaveCount(1)
 
       const credit = page.locator('#app-sidebar a[href*="databricks.com/product"]')
-      await expectOneLine(credit)
-      await expect(credit).toContainText('Powered by Databricks Unity Gateway')
-      expect(await credit.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      const text = credit.getByTestId('sidebar-powered-by-text')
+      await expectOneLine(text)
+      await expect(text).toHaveText('Powered by Databricks Unity Gateway')
+      // the stock credit fits whole at w-64: no ellipsis needed
+      expect(await text.evaluate((el) => el.scrollWidth - el.clientWidth), 'default credit is clipped').toBeLessThanOrEqual(0)
 
       if (SHOTS) {
         mkdirSync(SHOTS, { recursive: true })
-        const footer = page.locator('#app-sidebar [data-testid="sidebar-account"]').locator('xpath=ancestor::div[1]')
+        const footer = credit.locator('xpath=ancestor::div[1]')
         await footer.screenshot({ path: `${SHOTS}/footer-${lang}-${theme}.png` })
       }
       await ctx.close()

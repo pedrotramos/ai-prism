@@ -234,6 +234,7 @@ export default function Sidebar({
   // empty label (the default): the localized AI word next to a brand logo, else the app name
   const brandLabel = brandSidebarLabel(branding, hasSidebarLogo, t('branding.aiWord'))
   const showCustomBrandText = branding.enabled && (!branding.hideSidebarTitle || !hasSidebarLogo) && Boolean(brandLabel)
+  const creditText = branding.enabled && branding.poweredByText ? branding.poweredByText : t('sidebar.poweredBy')
   const showDefaultPrismText = !branding.enabled || (!brandLabel && !hasSidebarLogo)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
@@ -943,11 +944,11 @@ export default function Sidebar({
             >
               <Avatar email={email} name={displayName} />
               <div className="min-w-0 flex-1 leading-tight">
-                <div data-testid="sidebar-account-name" className="text-label font-medium break-words">
+                <div data-testid="sidebar-account-name" title={displayName || email} className="text-label font-medium truncate">
                   {displayName || email}
                 </div>
                 {displayName && (
-                  <div data-testid="sidebar-account-email" className="text-caption text-[var(--muted)] break-all">
+                  <div data-testid="sidebar-account-email" title={email} className="text-caption text-[var(--muted)] truncate">
                     {email}
                   </div>
                 )}
@@ -959,10 +960,13 @@ export default function Sidebar({
               href="https://www.databricks.com/product/machine-learning/foundation-models"
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 px-3 py-1 text-caption text-[var(--faint)] hover:text-[var(--muted)] transition-colors duration-fast"
+              title={creditText}
+              className="flex min-w-0 items-center gap-1 px-2 py-1 text-caption text-[var(--faint)] hover:text-[var(--muted)] transition-colors duration-fast"
             >
               <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
-              {branding.enabled && branding.poweredByText ? branding.poweredByText : t('sidebar.poweredBy')}
+              <span data-testid="sidebar-powered-by-text" className="min-w-0 truncate">
+                {creditText}
+              </span>
             </a>
           )}
         </div>
