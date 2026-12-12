@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const APP_URL = 'https://ai-prism-1234.aws.databricksapps.com'
@@ -38,10 +39,37 @@ const PWSH = process.env.PWSH || which('pwsh')
 const FAKE_DATABRICKS = `#!/bin/bash
 echo "databricks $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_DB_FAIL" ] && [[ " $* " == *" $FAKE_DB_FAIL "* ]]; then echo "fake failure: $*" >&2; exit 1; fi
+# FAKE_APP_GET_FAIL_AT=<n>: fail the nth \`apps get\`, used to exercise a missing
+# deployment-status response during the poll (the second \`apps get\` in this flow).
+# FAKE_APP_GET_MALFORMED_AT=<n>: return invalid JSON on the nth \`apps get\`.
+if [ "$1 $2" = "apps get" ] && { [ -n "$FAKE_APP_GET_FAIL_AT" ] || [ -n "$FAKE_APP_GET_MALFORMED_AT" ]; }; then
+  gets=$(cat "$FAKE_LOG.gets" 2>/dev/null || echo 0)
+  gets=$((gets + 1)); echo "$gets" > "$FAKE_LOG.gets"
+  if [ "$gets" = "$FAKE_APP_GET_FAIL_AT" ]; then echo "fake apps get unavailable" >&2; exit 1; fi
+  if [ "$gets" = "$FAKE_APP_GET_MALFORMED_AT" ]; then echo '{invalid json'; exit 0; fi
+fi
+# FAKE_SUMMARY_MISMATCH=1: the CLI 1.28 workspace_id mismatch error on \`bundle summary\`.
+# FAKE_DEPLOY_BUSY=<n>: the first <n> \`apps get\` calls report a deployment IN_PROGRESS, and
+# \`apps deploy\` fails the way the platform does until it has cleared.
+busy=0
+if [ -n "$FAKE_DEPLOY_BUSY" ]; then
+  n=$(cat "$FAKE_LOG.busy" 2>/dev/null || echo 0)
+  if [ "$1 $2" = "apps get" ]; then n=$((n + 1)); echo "$n" > "$FAKE_LOG.busy"; fi
+  if [ "$n" -le "$FAKE_DEPLOY_BUSY" ]; then busy=1; fi
+fi
+if [ "$1 $2" = "apps deploy" ] && [ "$busy" = 1 ]; then
+  echo "Error: Cannot deploy app ai-prism as there is an active deployment in progress." >&2; exit 1
+fi
+if [ "$1 $2" = "bundle summary" ] && [ -n "$FAKE_SUMMARY_MISMATCH" ]; then
+  echo "Error: workspace_id 111 in your configuration does not match the connected workspace (ID: 222); remove or correct workspace_id in your profile or bundle config to disambiguate" >&2; exit 1
+fi
+dep='"active_deployment":{"status":{"state":"SUCCEEDED"}}'
+if [ "$busy" = 1 ]; then dep='"pending_deployment":{"status":{"state":"IN_PROGRESS"}}'; fi
 case "$1 $2" in
+  "--version ") echo "Databricks CLI v\${FAKE_DB_VERSION:-1.20.0}" ;;
   "postgres get-project") exit 1 ;;
   "bundle summary") echo '{"workspace":{"file_path":"/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files"},"resources":{"jobs":{"ai_prism_auto_config":{"id":"42"}}}}' ;;
-  "apps get") echo '{"name":"ai-prism","url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
+  "apps get") echo '{"name":"ai-prism",'"$dep"',"url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
   "auth token") echo '{"access_token":"${FAKE_TOKEN}","token_type":"Bearer","expires_in":3599,"expiry":"2099-01-01T00:00:00Z"}' ;;
   "postgres get-endpoint") echo '{"status":{"hosts":{"host":"fake-pg-host.example"}}}' ;;
   "postgres generate-database-credential") echo '{"token":"${FAKE_PG_TOKEN}","expire_time":"2099-01-01T00:00:00Z"}' ;;
@@ -82,13 +110,18 @@ if [ -n "$FAKE_NODE_FAIL_AFTER" ] && [ "$2" = "$FAKE_NODE_FAIL_AFTER" ]; then ec
 exit $rc
 `
 
-const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head']
+const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head', 'sleep']
 
-function sandbox(script, { npm = true, node = true } = {}) {
+function sandbox(script, { npm = true, node = true, fakeSleep = false } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-deploy-'))
   const bin = path.join(dir, 'bin')
   mkdirSync(bin)
   for (const tool of SYSTEM_TOOLS) {
+    if (tool === 'sleep' && fakeSleep) {
+      writeFileSync(path.join(bin, tool), '#!/bin/bash\necho "sleep $*" >> "$FAKE_LOG"\n')
+      chmodSync(path.join(bin, tool), 0o755)
+      continue
+    }
     const p = which(tool)
     if (p) symlinkSync(realpathSync(p), path.join(bin, tool))
   }
@@ -116,24 +149,24 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function runSh(args = [], { env = {}, npm = true, node = true } = {}) {
-  const box = sandbox('deploy.sh', { npm, node })
+function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false } = {}) {
+  const box = sandbox('deploy.sh', { npm, node, fakeSleep })
   const r = spawnSync(path.join(box.bin, 'bash'), [path.join(box.dir, 'deploy.sh'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
     env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
-    timeout: 60_000,
+    timeout: timeoutMs,
   })
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true } = {}) {
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000 } = {}) {
   const box = sandbox('deploy.ps1', { npm, node })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
     env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
-    timeout: 120_000,
+    timeout: timeoutMs,
   })
   return finish(box, r)
 }
@@ -141,7 +174,7 @@ function runPs1(args = [], { env = {}, npm = true, node = true } = {}) {
 function finish(box, r) {
   const calls = readFileSync(box.log, 'utf8').split('\n').filter(Boolean)
   rmSync(box.dir, { recursive: true, force: true })
-  return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`, calls }
+  return { code: r.status, error: r.error?.code, out: `${r.stdout || ''}${r.stderr || ''}`, calls }
 }
 
 /** Index of the first logged call that starts with `prefix` (-1 when absent). */
@@ -184,6 +217,95 @@ for (const sh of SHELLS) {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
   })
 
+  // Setup gap 1: CLI 1.28 rejects \`bundle summary\` when the profile's workspace_id
+  // is stale; the raw error does not say how to fix it.
+  t('a workspace_id mismatch from bundle summary prints the ~/.databrickscfg fix (with the right id) and stops before apps deploy', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_SUMMARY_MISMATCH: '1' } })
+    assert.notEqual(res.code, 0, res.out)
+    // `auth login` does not rewrite a stale workspace_id: the fix is in ~/.databrickscfg
+    assert.match(res.out, /~\/\.databrickscfg/)
+    assert.match(res.out, /correct or remove the workspace_id line/)
+    assert.match(res.out, /connected workspace is 222/)
+    assert.doesNotMatch(res.out, /auth login/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy ran after the summary failed')
+  })
+
+  // Setup gap 2: \`apps start\` triggers a deployment; \`apps deploy\` fails while it runs.
+  t('waits for the in-progress deployment to clear before apps deploy', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '4', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '30' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks apps deploy') >= 0, res.calls.join('\n'))
+    assert.match(res.out, /deployment in progress|waiting/i)
+  })
+
+  t('fails closed when deployment status cannot be read during the poll', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_APP_GET_FAIL_AT: '2', AI_PRISM_DEPLOY_POLL_SECS: '0' } })
+    assert.equal(
+      at(res.calls, 'databricks apps deploy'),
+      -1,
+      `apps deploy ran without confirming the deployment was idle:\n${res.calls.join('\n')}`
+    )
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
+  t('fails closed when deployment status JSON is malformed during the poll', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_APP_GET_MALFORMED_AT: '2', AI_PRISM_DEPLOY_POLL_SECS: '0' } })
+    assert.equal(
+      at(res.calls, 'databricks apps deploy'),
+      -1,
+      `apps deploy ran without parsing deployment status:\n${res.calls.join('\n')}`
+    )
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
+  t('uses the default 5-second poll interval for non-numeric input', () => {
+    const started = Date.now()
+    const res = sh.run(['DEV'], {
+      env: {
+        FAKE_DEPLOY_BUSY: '100000',
+        AI_PRISM_DEPLOY_POLL_SECS: 'not-a-number',
+        AI_PRISM_DEPLOY_WAIT_SECS: '1',
+      },
+      timeoutMs: 15_000,
+    })
+    const elapsedMs = Date.now() - started
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 1s/)
+    assert.ok(elapsedMs >= 4_500, `expected the default 5-second poll, elapsed ${elapsedMs}ms`)
+    assert.ok(elapsedMs < 12_000, `poll fallback took unexpectedly long: ${elapsedMs}ms`)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+  })
+
+  t('gives up with a clear message when the deployment never clears', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after \d+s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
+  })
+
+  t('the timeout remains bounded when the poll interval is zero', () => {
+    const res = sh.run(['DEV'], {
+      env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '2' },
+      timeoutMs: 6_000,
+    })
+    assert.notEqual(res.error, 'ETIMEDOUT', 'the wrapper hung instead of enforcing its deployment wait limit')
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 2s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
+  })
+
+  t('a negative wait limit means no waiting: it stops at once, with the same message', () => {
+    const res = sh.run(['DEV'], {
+      env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '-5' },
+      timeoutMs: 20_000,
+    })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 0s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+  })
+
   t('a failed build stops the run before anything is deployed', () => {
     const res = sh.run(['DEV'], { env: { FAKE_NPM_FAIL: 'bundle' } })
     assert.notEqual(res.code, 0, res.out)
@@ -210,6 +332,21 @@ for (const sh of SHELLS) {
     const res = sh.run(['DEV'], { env: { AI_PRISM_SKIP_BUILD: '1', AI_PRISM_SKIP_SMOKE: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.equal(at(res.calls, 'npm '), -1, `npm ran:\n${res.calls.join('\n')}`)
+  })
+
+  t('a Databricks CLI older than 1.20 fails before deploying and names the minimum', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DB_VERSION: '1.19.0' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(at(res.calls, 'databricks bundle deploy'), -1, `deployed:\n${res.calls.join('\n')}`)
+    assert.match(res.out, /1\.20/)
+  })
+
+  t('Databricks CLI 1.20.0 and 1.28.0 are accepted (the minor is compared as a number, not as text)', () => {
+    for (const v of ['1.20.0', '1.28.0']) {
+      const res = sh.run(['DEV'], { env: { FAKE_DB_VERSION: v } })
+      assert.equal(res.code, 0, `CLI ${v}: ${res.out}`)
+      assert.notEqual(at(res.calls, 'databricks bundle deploy'), -1, `CLI ${v} did not deploy:\n${res.calls.join('\n')}`)
+    }
   })
 
   t('without npm on PATH it fails before deploying and names the escape flags', () => {
@@ -354,6 +491,28 @@ for (const sh of SHELLS) {
   })
 }
 
+test('deploy.sh: clamps a negative numeric poll interval to one second', () => {
+  const res = runSh(['DEV'], {
+    env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '-1', AI_PRISM_DEPLOY_WAIT_SECS: '1' },
+    fakeSleep: true,
+  })
+  assert.notEqual(res.code, 0, res.out)
+  assert.match(res.out, /still in progress after 1s/)
+  assert.ok(res.calls.includes('sleep 1'), `expected a one-second clamp:\n${res.calls.join('\n')}`)
+  assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+})
+
+test('deploy.sh: parses a leading-zero poll interval as base 10', () => {
+  const res = runSh(['DEV'], {
+    env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '08', AI_PRISM_DEPLOY_WAIT_SECS: '1' },
+    fakeSleep: true,
+  })
+  assert.notEqual(res.code, 0, res.out)
+  assert.match(res.out, /still in progress after 1s/)
+  assert.ok(res.calls.includes('sleep 8'), `expected decimal interval 8:\n${res.calls.join('\n')}`)
+  assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+})
+
 test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
   const res = runSh(['--help'])
   assert.equal(res.code, 0, res.out)
@@ -370,7 +529,7 @@ test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
 // local Postgres as server/schemaAiPrism.test.js (skipped without one).
 const PG = {
   host: process.env.PGHOST || '127.0.0.1',
-  port: Number(process.env.PGPORT || 55432),
+  port: Number(requirePgPort()),
   user: process.env.PGUSER || 'ai_prism',
   password: process.env.PGPASSWORD || 'ai_prism',
   database: process.env.PGDATABASE || 'ai_prism',

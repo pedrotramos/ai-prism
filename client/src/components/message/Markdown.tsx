@@ -1,16 +1,21 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { ReactNode, ReactElement, ComponentPropsWithoutRef } from 'react'
-import type { Options } from 'react-markdown'
-import ReactMarkdown from 'react-markdown'
+import type { Components, Options } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
+import TableExport from '../blocks/TableExport.tsx'
+import { tableFromElement } from '../../lib/tableExport.ts'
 import { safeMessageMarkdown } from './safeMessageMarkdown.ts'
+import { holdBackPartialMark, remarkCitationMarks } from './citationMarks.ts'
+import { CiteMark, UncMark } from './SourcePopover.tsx'
+import { imageVerdict, isInlineDataImage, useEgressPolicy } from '../../lib/egressPolicy.ts'
 
 // Plugin lists are module constants so a memoised segment re-renders only when
 // its own text changes (a fresh array per render would defeat memo).
-const REMARK = [remarkGfm]
+const REMARK = [remarkGfm, remarkCitationMarks]
 const REHYPE_FINAL = [rehypeHighlight]
 const REHYPE_NONE: Options['rehypePlugins'] = []
 
@@ -93,14 +98,82 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 // users can scroll it too.
 function MarkdownTable({ node, children, ...rest }: ComponentPropsWithoutRef<'table'> & { node?: unknown }) {
   const t = useT()
+  const ref = useRef<HTMLTableElement>(null)
   return (
-    <div className="table-scroll" tabIndex={0} role="region" aria-label={t('message.tableRegion')}>
-      <table {...rest}>{children}</table>
-    </div>
+    <>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label={t('message.tableRegion')}>
+        <table ref={ref} {...rest}>{children}</table>
+      </div>
+      <TableExport read={() => (ref.current ? tableFromElement(ref.current) : null)} />
+    </>
   )
 }
 
-const COMPONENTS = { pre: CodeBlock, table: MarkdownTable }
+// The image policy (md-exfil T4). A markdown image is a request the browser sends
+// with no click, so the model's `![](https://host/?q=<data>)` would leak on
+// render. A source the policy does not allow is NEVER an <img>: it is a named,
+// non-interactive placeholder with the host (no "load anyway", by design). An
+// allowed source renders an <img> that swaps to the same placeholder when the
+// load fails (a dead link, or the CSP refusing it).
+function BlockedImage({ alt, host }: { alt: string; host: string | null }) {
+  const t = useT()
+  const shown = alt || t('message.imageAltFallback')
+  const label = host ? t('message.imageBlocked', { alt: shown, host }) : t('message.imageBlockedNoHost', { alt: shown })
+  return (
+    <span className="md-image-blocked" role="img" aria-label={label} title={label}>
+      <span aria-hidden>⌧ {shown}{host ? ` · ${host}` : ''}</span>
+    </span>
+  )
+}
+
+function MarkdownImage({ src, alt }: { src?: string; alt?: string; title?: string }) {
+  const policy = useEgressPolicy()
+  const [failed, setFailed] = useState<string | null>(null)
+  const v = imageVerdict(src, policy)
+  const text = alt || ''
+  if (v.blocked) return <BlockedImage alt={text} host={v.host} />
+  if (failed === src) {
+    let host: string | null = null
+    try {
+      host = new URL(src as string, location.href).host || null
+    } catch {
+      host = null
+    }
+    return <BlockedImage alt={text} host={host && host !== location.host ? host : null} />
+  }
+  return <img src={src} alt={text} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src ?? '')} />
+}
+
+// react-markdown's default transform empties a data: URL, which would turn an
+// inline data:image into a placeholder; a safe raster data: image is
+// inert (no request), so it passes. Everything else keeps the default rule.
+export const markdownUrlTransform: NonNullable<Options['urlTransform']> = (url, key, node) =>
+  key === 'src' && node.tagName === 'img' && isInlineDataImage(url) ? url : defaultUrlTransform(url)
+
+// A link whose content is a blocked image would make the placeholder a hidden
+// click target: the reader sees an image-sized thing named after one host and
+// navigates to another. Such a link is rendered UNLINKED (just its content, the
+// placeholder naming the image host): the destination is attacker-chosen text
+// with nothing visible to judge it by, and dropping the anchor loses nothing a
+// reader could verify. Plain text links, and links around allowed images, are
+// untouched.
+type HastNode = { type?: string; tagName?: string; properties?: { src?: unknown }; children?: HastNode[] }
+function holdsBlockedImage(n: HastNode | undefined, policy: ReturnType<typeof useEgressPolicy>): boolean {
+  if (!n) return false
+  if (n.tagName === 'img') return imageVerdict(typeof n.properties?.src === 'string' ? n.properties.src : '', policy).blocked
+  return (n.children || []).some((c) => holdsBlockedImage(c, policy))
+}
+
+function MarkdownLink({ node, children, ...rest }: ComponentPropsWithoutRef<'a'> & { node?: unknown }) {
+  const policy = useEgressPolicy()
+  if (holdsBlockedImage(node as HastNode | undefined, policy)) return <>{children}</>
+  return <a {...rest}>{children}</a>
+}
+
+// one object so every markdown renderer (chat, document page, DS README) applies the same policy
+export const MARKDOWN_COMPONENTS: Components = { pre: CodeBlock, table: MarkdownTable, img: MarkdownImage, a: MarkdownLink }
+// the chat also renders citation chips and uncertainty marks (the remark plugin emits these two elements)
+const COMPONENTS = { ...MARKDOWN_COMPONENTS, 'cite-mark': CiteMark, 'unc-mark': UncMark } as Components
 
 /**
  * Chat markdown — the one renderer for answer prose, tool questions and tool
@@ -110,12 +183,13 @@ const COMPONENTS = { pre: CodeBlock, table: MarkdownTable }
  * every render, so it is skipped while streaming (O(n²) for nobody's benefit)
  * and applied once the answer is final. Memoised: while one answer streams,
  * only its last segment's text changes, so earlier segments are not re-parsed
- * on every frame.
+ * on every frame. While streaming, an unclosed citation marker at the end is held
+ * back so raw `[[S1` syntax never shows.
  */
 const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={streaming ? REHYPE_NONE : REHYPE_FINAL} components={COMPONENTS}>
-      {safeMessageMarkdown(text)}
+    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={streaming ? REHYPE_NONE : REHYPE_FINAL} components={COMPONENTS} urlTransform={markdownUrlTransform}>
+      {safeMessageMarkdown(streaming ? holdBackPartialMark(text) : text)}
     </ReactMarkdown>
   )
 })

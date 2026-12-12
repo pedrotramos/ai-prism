@@ -14,12 +14,13 @@ import type { AddressInfo } from 'node:net'
 import pg from 'pg'
 
 import { createHealthHandler, dbPing } from './health.ts'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
 
 const env = process.env
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 const opts = {
   host: env.PGHOST || '127.0.0.1',
-  port: Number(env.PGPORT || 55432),
+  port: Number(requirePgPort(env)),
   user: env.PGUSER || 'ai_prism',
   password: env.PGPASSWORD || 'ai_prism',
   database: env.PGDATABASE || 'ai_prism',

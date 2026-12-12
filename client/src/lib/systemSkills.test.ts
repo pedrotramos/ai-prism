@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import catalogs from './locales/index.ts'
 import { localizedSkill, SYSTEM_SKILL_NAMES } from './systemSkills.ts'
+import { SYSTEM_SKILLS } from '../../../server/blocks.ts'
 
 // the catalogs as the app's t() reads them: a missing key comes back as the key (lib/i18n.tsx)
 const tFor = (locale: 'pt' | 'en' | 'es') => (k: string) => catalogs[locale][k] ?? k
@@ -39,4 +40,17 @@ test('N7-19: an unknown name keeps the server text (fallback), and an authored s
 test('N7-19: the live-turn badge payload (system: true) is localized like the tab entry', () => {
   const badge = { name: 'spreadsheet-generation', system: true, title: 'Geração de planilhas', description: 'Monta planilhas…' }
   assert.equal(localizedSkill(tFor('en'), badge).title, 'Spreadsheet generation')
+})
+
+// charts C5: the chart skill's copy names the maps (pt, en, es), and the server's own pt-BR text too
+const KEY = 'skills.system.chart-generation.description'
+
+test('the chart skill description mentions maps in pt, en and es', () => {
+  const re = { pt: /mapas?/i, en: /maps?/i, es: /mapas?/i }
+  for (const l of ['pt', 'en', 'es'] as const) assert.match(catalogs[l][KEY]!, re[l], l)
+})
+
+test('the server skill description (pt-BR) mentions maps too', () => {
+  const s = (SYSTEM_SKILLS as Array<{ name: string; description: string }>).find((x) => x.name === 'chart-generation')!
+  assert.match(s.description, /mapas?/i)
 })

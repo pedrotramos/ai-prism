@@ -18,9 +18,11 @@
 // SYSTEM_ACTOR, the deploy's first-admin seed as BOOTSTRAP_ADDED_BY.
 //
 // The table is append-only for the app role: no UPDATE/DELETE policy, and the
-// grants revoke those privileges too. Only admins read it (GET /api/admin/audit).
+// grants revoke those privileges too. Only admins read it (GET /api/admin/audit), and only through the SECURITY DEFINER
+// aip_admin_* functions of 0046: the admin flag alone reads no raw row.
 import { createHmac } from 'node:crypto'
 import { logger, redact, userHash } from './log.ts'
+import { BOOTSTRAP_AUDIT_LOCK_KEY } from './lockKeys.ts'
 
 export const SYSTEM_ACTOR = 'system'
 // app_admins.added_by of the deployer seeded by bundle/auto_config.py, and the
@@ -134,7 +136,6 @@ export async function recordAdminAction(
 // later deploy is a new grant, so a new row. Before 0007 exists: nothing (the
 // next boot writes it). The advisory lock keeps two booting instances from
 // writing the same row twice. Returns the number of rows written.
-const BOOTSTRAP_AUDIT_LOCK = 0x41495052_0817 // 'AIPR' + W2-17
 
 function workspaceHost(env: Record<string, string | undefined> = process.env): string | null {
   const raw = String(env.DATABRICKS_HOST || '').trim()
@@ -152,7 +153,7 @@ export async function recordBootstrapAdminSeeds(
 ): Promise<number> {
   const t = await c.query(`SELECT to_regclass('admin_audit') AS t`)
   if (!t.rows[0]?.t) return 0
-  await c.query('SELECT pg_advisory_xact_lock($1)', [BOOTSTRAP_AUDIT_LOCK])
+  await c.query('SELECT pg_advisory_xact_lock($1)', [BOOTSTRAP_AUDIT_LOCK_KEY])
   const seeds = await c.query(
     `SELECT principal, kind, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS granted_at
        FROM app_admins WHERE added_by = $1 ORDER BY created_at, principal`,
@@ -162,12 +163,10 @@ export async function recordBootstrapAdminSeeds(
   for (const s of seeds.rows) {
     const kind = s.kind === 'group' ? 'group' : 'user'
     const targets = principalTargetCandidates(s.principal, kind, { key })
-    const seen = await c.query(
-      `SELECT 1 FROM admin_audit WHERE action = 'admins.add' AND actor_hash = $1 AND target = ANY($2::text[])
-          AND (details->>'granted_at') IS NOT DISTINCT FROM $3 LIMIT 1`,
-      [BOOTSTRAP_ADDED_BY, targets, s.granted_at]
-    )
-    if (seen.rows.length) continue
+    // the raw admin_audit read is closed to the admin flag (0046): the boot path has no identity, so it asks the
+    // identity-less definer function (fixed action 'admins.add', actor BOOTSTRAP_ADDED_BY)
+    const seen = await c.query(`SELECT aip_admin_bootstrap_seen($1::text[], $2) AS seen`, [targets, s.granted_at])
+    if (seen.rows[0]?.seen === true) continue
     await c.query(`INSERT INTO admin_audit (actor_hash, action, target, details) VALUES ($1, 'admins.add', $2, $3::jsonb)`, [
       BOOTSTRAP_ADDED_BY,
       targets[0]!.slice(0, TARGET_MAX_CHARS), // principalTargetCandidates always returns at least one
@@ -213,13 +212,24 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/mcp-catalog/:name': 'mcp_catalog.upsert',
   'DELETE /api/admin/mcp-catalog/:name': 'mcp_catalog.delete',
   'POST /api/admin/mcp-catalog/inspect': null, // read-only probe of a service
+  'PUT /api/admin/oauth-connection': 'oauth_connection.update',
+  'POST /api/admin/oauth-connection/verify': null, // probe: one token-endpoint call with an invalid code; records only the endpoint's health, no setting
   'POST /api/admin/web-search/verify': null, // probe: one search against the named chain entry; writes a usage row only, no setting
+  // Unity Catalog skills (SK1): each db function writes its row in the mutation's own transaction
+  'PUT /api/admin/uc-skills/sources': 'uc_skills.sources',
+  'POST /api/admin/uc-skills/release': ['uc_skill.release', 'uc_skill.rerelease'],
+  'DELETE /api/admin/uc-skills/:id': 'uc_skill.unrelease',
+  'POST /api/admin/uc-skills/resync': 'uc_skill.changed',
   'PUT /api/admin/tool-policy/:key': 'tool_policy.set',
   'POST /api/deck-templates/:id/scope': 'template.scope',
+  'PUT /api/deck-templates/default': 'template.default',
   'PATCH /api/deck-templates/:id': ['template.update'], // only when the row is global
+  'PATCH /api/deck-templates/:id/logos': ['template.update'], // only when the row is global
   'DELETE /api/deck-templates/:id': ['template.delete'], // only when the row is global
   'PUT /api/admin/model-endpoints/:endpointId': 'model_endpoints.upsert',
   'PUT /api/admin/model-endpoints-order': 'model_endpoints.reorder',
+  'DELETE /api/admin/model-endpoints/:endpointId': 'model_endpoints.remove',
+  'POST /api/admin/model-endpoints/:endpointId/restore': 'model_endpoints.restore',
   // a GET that writes: the first-open seed and the one-time stale-price cleanup
   'GET /api/admin/model-endpoints': ['model_endpoints.seed', 'model_endpoints.clear_prices'],
   'POST /api/skills': ['skill.upsert'], // only for scope 'global'
@@ -233,6 +243,34 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'POST /api/admin/agents/:id/reject': 'agent.reject',
   'POST /api/admin/agents/:id/revoke': 'agent.revoke',
   'PUT /api/admin/agents/settings': 'agents.settings',
+  // agents-t4 (D3): aip_admin_decide_agent_share writes the decision, this audit row and the owner's notification in one transaction
+  'POST /api/admin/agent-share-requests/:id/approve': 'agent.share.approve',
+  'POST /api/admin/agent-share-requests/:id/reject': 'agent.share.reject',
+  'POST /api/admin/agent-share-requests/:id/revoke': 'agent.share.revoke',
+  // agents-t10 (A2A catalog): adminAgentCatalog.ts writes each row in the mutation's own transaction
+  'POST /api/admin/agent-catalog': 'agent_catalog.register',
+  'POST /api/admin/agent-catalog/:id/verify': 'agent_catalog.verify',
+  'PUT /api/admin/agent-catalog/:id/enabled': ['agent_catalog.enable', 'agent_catalog.disable'],
+  'DELETE /api/admin/agent-catalog/:id': 'agent_catalog.delete',
+  // agents-t11 (A2A oauth2-user): the provider store writes each row in the mutation's own transaction
+  'PUT /api/admin/a2a-oauth-providers/:id': 'a2a_oauth_provider.upsert',
+  'DELETE /api/admin/a2a-oauth-providers/:id': 'a2a_oauth_provider.delete',
   // MCP Apps (W4-5): writeMcpAppsSetting writes the value and its audit row in one transaction
   'PUT /api/admin/mcp-apps/settings': 'mcp_apps.settings',
+  // md-exfil T2: writeExternalAssetOrigins writes the allowlist and its audit row in one transaction
+  'PUT /api/admin/egress/settings': 'egress.settings',
+  // v2-scope routing T2: writeRoutingPolicyTx writes the policy and its audit row in one transaction
+  'PUT /api/admin/model-routing': 'model_routing.update',
+  // P6: writeWebSearchEngine writes the engine and its audit row in one transaction
+  'PUT /api/admin/web-search/engine': 'web_search.engine',
+  // item 28 (O2): the revoke, the owner's notification and this row in one transaction (server/db/adminShares.ts)
+  'POST /api/admin/shares/:id/revoke': 'share.revoke',
+  // a GET that writes: only a drill-down into one user (?user=) writes it, before the data is read (server/db/observability.ts recordUserView)
+  'GET /api/admin/observability/activity': 'observability.user_view',
+  'GET /api/admin/observability/meta': null,
+  // White-label UI branding: saveUiBranding / resetUiBranding write the row and audit in one transaction
+  'PUT /api/admin/branding': 'branding.update',
+  'DELETE /api/admin/branding': 'branding.reset',
+  'POST /api/admin/branding/extract-url': null, // AI Branding Agent extraction preview (no persisted mutation)
+  'POST /api/admin/branding/extract-folder': null, // AI Branding Agent extraction preview (no persisted mutation)
 })

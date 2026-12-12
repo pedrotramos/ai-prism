@@ -59,7 +59,24 @@ test('a tool call inserts its inline marker and a running chip, then the result 
   x.h({ type: 'tool_call', id: 't1', name: 'genie', label: 'Genie', args: {} })
   x.h({ type: 'tool_result', id: 't1', status: 'ok', result: '3 rows', durationMs: 40 })
   assert.equal(x.msg.content, 'Looking.\n\n{{toolcall:t1}}\n\n')
-  assert.deepEqual(x.msg.toolCalls, [{ id: 't1', name: 'genie', label: 'Genie', args: {}, status: 'ok', result: '3 rows', durationMs: 40 }])
+  assert.deepEqual(x.msg.toolCalls, [{ id: 't1', name: 'genie', label: 'Genie', args: {}, status: 'ok', result: '3 rows', durationMs: 40, startedAt: x.msg.toolCalls![0]!.startedAt }])
+  assert.equal(typeof x.msg.toolCalls![0]!.startedAt, 'number')
+})
+
+test('a running tool call is stamped with the client clock; a server ping does not move it', () => {
+  const realNow = Date.now
+  try {
+    Date.now = () => 50_000
+    const x = harness()
+    x.h({ type: 'tool_call', id: 't1', name: 'genie', label: 'Genie', args: {} })
+    assert.equal(x.msg.toolCalls![0]!.startedAt, 50_000)
+    Date.now = () => 57_000
+    x.h({ type: 'tool_progress', id: 't1', elapsedMs: 7000 })
+    assert.equal(x.msg.toolCalls![0]!.startedAt, 50_000)
+    assert.equal(x.msg.toolCalls![0]!.elapsedMs, 7000)
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('an error event is reported, appended inline and remembered for the failure check', () => {
@@ -179,4 +196,99 @@ test('stripNotices removes the inline ⚠️ notices and keeps the answer', () =
   assert.equal(stripNotices('Half an answer\n\n⚠️ truncated'), 'Half an answer')
   assert.equal(stripNotices('⚠️ boom'), '')
   assert.equal(stripNotices('plain'), 'plain')
+})
+
+test('a notice event shows inline (ℹ️) in the live answer and is not a failure', () => {
+  const x = harness()
+  x.h({ type: 'token', value: 'Aqui está.' })
+  x.h({ type: 'notice', code: 'image_model_fallback', message: 'ℹ️ The image model A is no longer available; I used B.' })
+  x.h.finalize()
+  assert.equal(x.msg.content, 'Aqui está.\n\nℹ️ The image model A is no longer available; I used B.')
+  assert.deepEqual(x.h.streamErrors, [])
+  assert.deepEqual(x.calls.errors, [])
+  assert.equal(detectTurnFailure({ streamErrors: x.h.streamErrors, text: x.msg.content }), null)
+})
+
+// versioning-v4: the artifact frames of the turn reach the studios as window events, and a refused edit shows once under the answer until the stored content replaces it.
+test('artifact_phase and artifact_version are handed to the studios as window events; blocks clears the live refusals', async () => {
+  const seen: Array<{ name: string; detail: unknown }> = []
+  const w = new EventTarget()
+  ;(globalThis as { window?: unknown }).window = w
+  for (const name of ['prism:artifact-phase', 'prism:artifact-version']) w.addEventListener(name, (e) => seen.push({ name, detail: (e as CustomEvent).detail }))
+  try {
+    const x = harness()
+    x.h({ type: 'artifact_phase', artifactKind: 'deck', artifactId: 42, phase: 'generating' })
+    x.h({ type: 'artifact_version', artifactKind: 'deck', artifactId: 42, versionNo: 5, source: 'chat_edit' })
+    assert.deepEqual(seen.map((s) => s.name), ['prism:artifact-phase', 'prism:artifact-version'])
+    assert.deepEqual(seen[0]!.detail, { artifactKind: 'deck', artifactId: 42, phase: 'generating', versionNo: undefined })
+    assert.deepEqual(seen[1]!.detail, { artifactKind: 'deck', artifactId: 42, versionNo: 5, source: 'chat_edit' })
+    // a refusal: once per artifact (the stream may repeat it), then the stored content replaces the live element
+    x.h({ type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: 42, reason: 'busy', phase: 'reviewing', retryAfterMs: 5000 })
+    x.h({ type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: 42, reason: 'busy', phase: 'reviewing', retryAfterMs: 5000 })
+    x.h({ type: 'artifact_edit_refused', artifactKind: 'document', artifactId: 7, reason: 'read_only' })
+    assert.deepEqual(x.msg.refusals?.map((r) => `${r.artifactKind}:${r.artifactId}:${r.reason}`), ['deck:42:busy', 'document:7:read_only'])
+    assert.equal(x.msg.refusals?.[0]?.phase, 'reviewing')
+    x.h({ type: 'blocks', content: 'stored answer with the notice', blocks: [] })
+    assert.equal(x.msg.refusals, undefined)
+    assert.equal(x.msg.content, 'stored answer with the notice')
+  } finally {
+    delete (globalThis as { window?: unknown }).window
+  }
+})
+
+test('the artifact frames are inert without a window (the stream handler also runs in tests and workers)', () => {
+  const x = harness()
+  assert.doesNotThrow(() => x.h({ type: 'artifact_phase', artifactKind: 'deck', artifactId: 1, phase: 'idle' }))
+})
+
+// B31-4: an archive refusal arrives as an SSE error whose text is a code; the bubble shows copy, the failure detector still sees the code
+test('a zip refusal code is shown as its copy, and streamErrors keeps the code', () => {
+  let msg: ChatMessage = { role: 'assistant', content: '' }
+  const seen: string[] = []
+  const h = makeSSEHandler({
+    setTarget: (p) => {
+      msg = typeof p === 'function' ? p(msg) : { ...msg, ...p }
+    },
+    accRef: { value: '' },
+    onError: (e) => seen.push(e),
+    setDeckStudioId: () => {},
+    setStreamingDeck: () => {},
+    errorText: (e) => (e === 'zip_bomb' ? 'This ZIP expands far beyond its size' : e),
+  })
+  h({ type: 'error', error: 'zip_bomb', code: 'zip_bomb' })
+  assert.match(msg.content, /This ZIP expands far beyond its size/)
+  assert.doesNotMatch(msg.content, /zip_bomb/)
+  assert.deepEqual(h.streamErrors, ['zip_bomb'])
+  assert.deepEqual(seen, ['zip_bomb'])
+})
+
+test('deck_slide_delta builds the live view per slide; the finished slide replaces it; a replay from zero rebuilds it', () => {
+  const run = () => {
+    let deck: any = null
+    const h = makeSSEHandler({
+      setTarget: () => {},
+      accRef: { value: '' },
+      setDeckStudioId: () => {},
+      setStreamingDeck: (v: any) => {
+        deck = typeof v === 'function' ? v(deck) : v
+      },
+    })
+    return { h, get deck() { return deck } }
+  }
+  const events = [
+    { type: 'deck_stream_start', title: 'T', total: 2 },
+    { type: 'deck_slide_delta', index: 0, attempt: 0, chunk: '<section><h2>Olá' },
+    { type: 'deck_slide_delta', index: 0, attempt: 0, chunk: '</h2>' },
+    { type: 'deck_slide_delta', index: 1, attempt: 0, chunk: '<section>B' },
+  ]
+  const a = run()
+  for (const e of events) a.h(e as any)
+  assert.deepEqual(a.deck.live, { 0: '<section><h2>Olá</h2>', 1: '<section>B' })
+  assert.equal(a.deck.streaming, true)
+  const b = run() // a re-attach replays the persisted frames from the start
+  for (const e of events) b.h(e as any)
+  assert.deepEqual(b.deck.live, a.deck.live)
+  a.h({ type: 'deck_slide', index: 0, html: '<section><h2>Olá</h2></section>' } as any)
+  assert.deepEqual(a.deck.live, { 1: '<section>B' }, 'the finished slide drops its live copy')
+  assert.equal(a.deck.slides[0], '<section><h2>Olá</h2></section>')
 })

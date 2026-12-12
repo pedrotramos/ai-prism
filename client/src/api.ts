@@ -1,3 +1,6 @@
+import { sseData, sseId } from '../../shared/sse.ts'
+import type { OnFrame } from './lib/turnFollow.ts'
+
 /** One `data: {...}` frame of an SSE stream (the server always sets `type`). */
 interface SseEvent {
   type?: string
@@ -62,13 +65,18 @@ export async function postForm<T = unknown>(url: string, formData: FormData): Pr
 
 // Shared by every SSE-streaming endpoint: reads the response body, splits it
 // into `data: {...}\n\n` frames, and calls onEvent(obj) for each one.
-async function consumeSSE(res: Response, onEvent: (event: SseEvent) => void): Promise<void> {
+// `onEvent(event, id)`: `id` is the block's `id:` (the run's seq), null when the block has none.
+async function consumeSSE(res: Response, onEvent: (event: SseEvent, id: number | null) => void): Promise<void> {
   if (!res.ok || !res.body) {
     let msg = `HTTP ${res.status}`
+    let code: unknown
     try {
-      msg = (await res.json()).error || msg
+      const payload = await res.json()
+      msg = payload.error || msg
+      code = payload.code
     } catch {}
-    throw new Error(msg)
+    // `status`/`code` let the caller tell a busy chat (409 turn_busy) or a gone run (404) from a plain failure
+    throw Object.assign(new Error(msg), { status: res.status, code })
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -81,11 +89,11 @@ async function consumeSSE(res: Response, onEvent: (event: SseEvent) => void): Pr
     while ((idx = buffer.indexOf('\n\n')) >= 0) {
       const raw = buffer.slice(0, idx)
       buffer = buffer.slice(idx + 2)
-      const line = raw.trim()
-      if (!line.startsWith('data:')) continue
-      const data = line.slice(5).trim()
+      const data = sseData(raw)
+      if (data === null) continue
+      const id = sseId(raw)
       try {
-        onEvent(JSON.parse(data))
+        onEvent(JSON.parse(data), id !== null && /^\d+$/.test(id) ? Number(id) : null)
       } catch {}
     }
   }
@@ -95,7 +103,7 @@ async function consumeSSE(res: Response, onEvent: (event: SseEvent) => void): Pr
  * POST a chat turn as multipart and consume the SSE stream.
  * Calls onEvent(obj) for each {type,...} event. Returns when the stream ends.
  */
-export async function streamChat(formData: FormData, onEvent: (event: SseEvent) => void, signal?: AbortSignal): Promise<void> {
+export async function streamChat(formData: FormData, onEvent: (event: SseEvent, id: number | null) => void, signal?: AbortSignal): Promise<void> {
   const res = await fetch('/api/chat', { method: 'POST', body: formData, signal })
   await consumeSSE(res, onEvent)
 }
@@ -105,7 +113,7 @@ export async function streamChat(formData: FormData, onEvent: (event: SseEvent) 
  * unanswered user message (server crashed / token expired mid-turn). Same SSE
  * event shape as streamChat.
  */
-export async function streamContinue(sessionId: string | number, body: unknown, onEvent: (event: SseEvent) => void, signal?: AbortSignal): Promise<void> {
+export async function streamContinue(sessionId: string | number, body: unknown, onEvent: (event: SseEvent, id: number | null) => void, signal?: AbortSignal): Promise<void> {
   const res = await fetch(`/api/sessions/${sessionId}/continue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -123,7 +131,7 @@ export async function streamRegenerate(
   sessionId: string | number,
   messageId: string | number,
   body: unknown,
-  onEvent: (event: SseEvent) => void,
+  onEvent: (event: SseEvent, id: number | null) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const res = await fetch(`/api/sessions/${sessionId}/messages/${messageId}/regenerate`, {
@@ -133,4 +141,43 @@ export async function streamRegenerate(
     signal,
   })
   await consumeSSE(res, onEvent)
+}
+
+/** The run a chat has (GET /api/sessions/:id/turn): running, or one that ended in the last minute other than succeeded. null = nothing to attach to. */
+export interface ActiveTurn {
+  runId: string
+  status: string
+  lastSeq: number
+  route: string | null
+  startedAt: string | null
+}
+export async function getActiveTurn(sessionId: string | number, signal?: AbortSignal): Promise<ActiveTurn | null> {
+  const r = await fetch(`/api/sessions/${sessionId}/turn`, { signal })
+  if (r.status === 204 || r.status === 404) return null
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return r.json()
+}
+
+/** Like getActiveTurn, but keeps 404 (chat missing or not accessible to the caller) apart from 204 (accessible chat, no run): only 204 proves there is no run. */
+export async function lookupActiveTurn(sessionId: string | number, signal?: AbortSignal): Promise<ActiveTurn | 'none' | 'no_access'> {
+  const r = await fetch(`/api/sessions/${sessionId}/turn`, { signal })
+  if (r.status === 204) return 'none'
+  if (r.status === 404) return 'no_access'
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return r.json()
+}
+
+/**
+ * Re-attaches to a run's event stream: replays `seq > after`, then goes live, ending with run_end (the follower sees it). Resolves when the
+ * connection closes; throws (with `status`) when it cannot open.
+ */
+export async function streamTurnEvents(runId: string, after: number, onFrame: OnFrame, signal?: AbortSignal): Promise<void> {
+  const res = await fetch(`/api/turns/${encodeURIComponent(runId)}/events?after=${after}`, { signal, headers: { Accept: 'text/event-stream' } })
+  await consumeSSE(res, onFrame)
+}
+
+/** Stop: the run ends with the partial answer kept (202); a run that already ended answers not_running. */
+export async function cancelTurn(runId: string): Promise<void> {
+  const r = await fetch(`/api/turns/${encodeURIComponent(runId)}/cancel`, { method: 'POST' })
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
 }

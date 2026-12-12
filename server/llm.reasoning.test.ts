@@ -135,7 +135,7 @@ test('AC2: a flagged model gets the field in the streamed body; its neighbours d
   }
 })
 
-test('AC2: the other gateway calls never carry reasoning params (complete / classifyIntent)', async () => {
+test('AC2: the other gateway calls never carry the USER turn effort (classifyIntent pins its own low effort)', async () => {
   const real = globalThis.fetch
   const bodies: Record<string, unknown>[] = []
   globalThis.fetch = async (_u, init) => {
@@ -151,6 +151,65 @@ test('AC2: the other gateway calls never carry reasoning params (complete / clas
     globalThis.fetch = real
     MODELS.pop()
   }
-  assert.ok(bodies.length >= 2)
-  for (const b of bodies) assert.equal(JSON.stringify(b).includes('reasoning_effort') || 'thinking' in b || 'output_config' in b, false)
+  assert.ok(bodies.length >= 3)
+  // complete/completeWithUsage honor an effort their CALLER passes (the aux calls pass 'low'; no studio
+  // route forwards the user's), on flagged models only; classifyIntent ignores opts and pins 'low'.
+  const [c1, c2, intent] = bodies
+  assert.equal(c1!.reasoning_effort, 'high')
+  assert.equal(c2!.reasoning_effort, 'high')
+  assert.deepEqual(intent!.output_config, { effort: 'low' })
+  assert.equal(JSON.stringify(intent).includes('high'), false)
+})
+
+// routing-t1: the router's abstract level `none` (answer directly) is mapped per wire param, and only
+// sent to a model whose probed `levels` include it. The user-facing parser stays low|medium|high.
+test('none: parseReasoningEffort and REASONING_LEVELS stay low|medium|high (user-facing, unchanged)', () => {
+  assert.deepEqual(REASONING_LEVELS, ['low', 'medium', 'high'])
+  assert.equal(parseReasoningEffort('none').ok, false)
+  assert.equal(parseReasoningEffort('minimal').ok, false)
+})
+
+test('none: reasoningFields maps none per param (openai raw, anthropic no thinking field)', () => {
+  assert.deepEqual(llm.reasoningFields('openai', 'none', 32768), { reasoning_effort: 'none' })
+  assert.deepEqual(llm.reasoningFields('anthropic', 'none', 32768), {})
+  assert.deepEqual(llm.reasoningFields('anthropic-budget', 'none', 32768), {})
+  assert.deepEqual(llm.reasoningFields('gemini', 'none', 32768), {})
+  assert.deepEqual(llm.reasoningFields('openai', 'low', 32768), { reasoning_effort: 'low' })
+})
+
+test('none: reasoningParams sends none only when the flag levels were probed with none', () => {
+  const withLevels = (id: string, param: string, levels: string[]) => MODELS.push(asModel({ id, reasoning: { param, levels }, maxOut: 32768 }))
+  withLevels('fx-none', 'openai', ['none', 'low', 'medium', 'high'])
+  withLevels('fx-nonone', 'openai', ['low', 'medium', 'high'])
+  try {
+    assert.deepEqual(reasoningParams('fx-none', 'none'), { reasoning_effort: 'none' })
+    assert.deepEqual(reasoningParams('fx-nonone', 'none'), {}) // never sent raw without evidence
+    assert.deepEqual(reasoningParams('fx-none', 'low'), { reasoning_effort: 'low' })
+    assert.deepEqual(reasoningParams('fx-none', 'bogus'), {})
+  } finally {
+    MODELS.splice(MODELS.findIndex((m) => m.id === 'fx-none'), 1)
+    MODELS.splice(MODELS.findIndex((m) => m.id === 'fx-nonone'), 1)
+  }
+})
+
+// Regression guard: the EXACT streamed body for low|medium|high on every real catalog chat model.
+// The fixture was generated from the base (7c96d8ec) llm.ts and is byte-identical to what the head sends,
+// so adding `none` changes nothing for the levels users can pick. Families: openai (GPT, Kimi, GLM, Gemini
+// via the gateway), anthropic (adaptive thinking + output_config.effort); the rest get no reasoning field.
+const exactBodies = JSON.parse(readFileSync(new URL('./__fixtures__/llm-reasoning-bodies.json', import.meta.url), 'utf8'))
+
+test('exact streamed body for low|medium|high on every catalog chat model equals the frozen base body', async () => {
+  assert.deepEqual(Object.keys(exactBodies).sort(), chatModels.map((m) => m.id).sort())
+  const families = new Set<string>()
+  for (const m of chatModels) {
+    for (const effort of ['low', 'medium', 'high']) {
+      assert.deepEqual(await sentBody(m.id, { reasoningEffort: effort }), exactBodies[m.id][effort], `${m.id} ${effort}`)
+    }
+    families.add(m.reasoning?.param ?? 'none')
+  }
+  assert.deepEqual([...families].sort(), ['anthropic', 'none', 'openai'])
+  // spot-pin two literals so the fixture itself cannot drift unnoticed
+  assert.equal(exactBodies['databricks-gpt-6-luna'].medium.reasoning_effort, 'medium')
+  assert.deepEqual(exactBodies['databricks-claude-opus-5-5'].high.output_config, { effort: 'high' })
+  assert.deepEqual(exactBodies['databricks-claude-opus-5-5'].high.thinking, { type: 'adaptive' })
 })

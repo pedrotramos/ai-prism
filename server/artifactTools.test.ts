@@ -105,7 +105,7 @@ test('knownArtifacts reads the stored block ids from the history, newest first, 
   assert.deepEqual(k.spreadsheet, [])
   const many = Array.from({ length: 20 }, (_, i) => ({ blocks: [{ type: 'document', documentId: i, title: `d${i}` }] }))
   assert.equal(knownArtifacts(many).document.length, 8)
-  assert.deepEqual(knownArtifacts(undefined), { deck: [], spreadsheet: [], document: [] })
+  assert.deepEqual(knownArtifacts(undefined), { deck: [], spreadsheet: [], document: [], chart: [] })
 })
 
 test('buildToolDefs registers the artifact tools AFTER the other tools, only when asked', async () => {
@@ -225,7 +225,7 @@ test('update_* on an artifact the caller does not own (or that does not exist) i
 })
 
 test('update_deck: rebuilds only the listed slides, copies the rest, stages a new deck (the source row is untouched)', async () => {
-  const source = { id: '9', title: 'Old', slides: ['<section>A</section>', '<section>B</section>', '<section>C</section>'], format: 'html', audience: 'Board' }
+  const source = { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>', '<section>B</section>', '<section>C</section>'], format: 'html', audience: 'Board' }
   const { deps, calls } = fakeDeps({ getDeck: async () => source })
   const { ctx, events } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', title: 'New', slides: [{ index: 1, headline: 'B2' }, { index: 7, headline: 'D' }] }, ctx, deps)
@@ -237,6 +237,7 @@ test('update_deck: rebuilds only the listed slides, copies the rest, stages a ne
   assert.equal(b.audience, 'Board')
   assert.deepEqual(b.slides.map((s: Loose) => s.replace(/<[^>]+>/g, '')), ['A', 'B2', 'C', 'D'])
   assert.deepEqual(source.slides, ['<section>A</section>', '<section>B</section>', '<section>C</section>'], 'source not mutated')
+  assert.deepEqual(b.of, { kind: 'deck', id: '9' }, 'versioning-v2: the staged revision names the artifact it revises (the commit writes vN+1 on that id)')
   // live build: the whole deck streams, indexes in final order
   const slideEvents = events.filter((e) => e.type === 'deck_slide')
   assert.deepEqual([...new Set(slideEvents.map((e) => e.index))].sort(), [0, 1, 2, 3])
@@ -244,24 +245,197 @@ test('update_deck: rebuilds only the listed slides, copies the rest, stages a ne
   assert.equal(events[0].total, 4, 'total = the revised deck length (kept + rewritten + appended)')
 })
 
+test('update_deck: live-build deltas stream under the final index of each rewritten or appended slide', async () => {
+  const source = { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>', '<section>B</section>', '<section>C</section>'], format: 'html' }
+  const generated: Loose = {
+    generateDeckFromOutline: async (_t: unknown, _m: unknown, outline: Loose, opts: Loose) => {
+      opts.onTitle?.(outline.title, outline.slides.length)
+      const slides = outline.slides.map((s: Loose) => `<section class="slide"><h2>${s.headline}</h2></section>`)
+      slides.forEach((h: string, j: number) => {
+        opts.onSlideDelta?.(j, '<section class="slide">')
+        opts.onSlideDelta?.(j, `<h2>${outline.slides[j].headline}</h2>`)
+        opts.onSlide?.(h, j)
+      })
+      return { slides, usage: null, ok: slides.length, cancelled: false }
+    },
+  }
+  const { deps } = fakeDeps({ getDeck: async () => source, ...generated })
+  const { ctx, events } = ctxFor()
+  await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', title: 'New', slides: [{ index: 1, headline: 'B2' }, { index: 7, headline: 'D' }] }, ctx, deps)
+  const deltas = events.filter((e) => e.type === 'deck_slide_delta')
+  assert.deepEqual([...new Set(deltas.map((e) => e.index))].sort(), [1, 3], 'rewritten slide 1 and the appended slide (final index 3)')
+  assert.ok(deltas.every((e) => e.attempt === 0 && typeof e.chunk === 'string'))
+  for (const i of [1, 3]) {
+    const first = events.findIndex((e) => e.type === 'deck_slide_delta' && e.index === i)
+    const done = events.findIndex((e) => e.type === 'deck_slide' && e.index === i)
+    assert.ok(first >= 0 && first < done, `slide ${i}: deltas before its finished slide`)
+  }
+})
+
 test('update_spreadsheet: replaces sheets by name and appends new ones', async () => {
   const table = (v: unknown) => ({ kind: 'table', columns: [{ header: 'V' }], rows: [[v]] })
-  const source = { id: '5', title: 'Book', sheets: [{ name: 'A', blocks: [table('a')] }, { name: 'B', blocks: [table('b')] }] }
+  const source = { id: '5', sessionId: '1', title: 'Book', sheets: [{ name: 'A', blocks: [table('a')] }, { name: 'B', blocks: [table('b')] }] }
   const { deps } = fakeDeps({ getSpreadsheet: async () => source })
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_spreadsheet'), { spreadsheet_id: '5', sheets: [{ name: 'b', blocks: [table('b2')] }, { name: 'C', blocks: [table('c')] }] }, ctx, deps)
   const [b] = staged(ctx)
   assert.equal(b.title, 'Book')
   assert.deepEqual(b.sheets.map((s: Loose) => `${s.name}:${s.blocks[0].rows[0][0]}`), ['A:a', 'b:b2', 'C:c'])
+  assert.deepEqual(b.of, { kind: 'spreadsheet', id: '5' })
 })
 
 test('update_document: replaces the markdown, keeps the title unless given', async () => {
-  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', title: 'Memo', markdown: '# Memo\n\nold' }) })
+  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', sessionId: '1', title: 'Memo', markdown: '# Memo\n\nold' }) })
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# Memo\n\nnew' }, ctx, deps)
   const [b] = staged(ctx)
   assert.equal(b.title, 'Memo')
   assert.match(b.markdown, /new/)
+  assert.deepEqual(b.of, { kind: 'document', id: '3' })
+})
+
+// ---------------------------------------------------------------- versioning-v2: the lease and `of`
+
+const leaseOf = (kind: string, id: string) => ({ email: 'a@test.invalid', token: 'tok', kind, id, claim: 'c-' + id, revision: 1 })
+function fakeLeases(result: Loose) {
+  const calls: unknown[][] = []
+  const noop = { get: () => null, releaseAll: async () => {}, announce: () => {}, refuse: () => {}, release: async () => {}, isRefused: () => false, classify: async (kind: string, id: string) => ({ kind, id, reason: 'gone' }) }
+  return { calls, leases: { ...noop, acquire: async (...a: unknown[]) => (calls.push(a), typeof result === 'function' ? result(...a) : result) } }
+}
+
+test('versioning-v2: update_* takes the turn\'s lease BEFORE reading the source or spending on generation; a busy artifact is a tool error with no spend', async () => {
+  const order: string[] = []
+  const { deps, calls } = fakeDeps({
+    getDeck: async () => (order.push('read'), { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>'], format: 'html' }),
+  })
+  const l = fakeLeases(async () => (order.push('acquire'), { lease: leaseOf('deck', '9') }))
+  const { ctx } = ctxFor({ leases: l.leases })
+  await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, ctx, deps)
+  assert.deepEqual(order, ['acquire', 'read'], 'lease first: nobody can write between the read and the commit')
+  assert.deepEqual(l.calls, [['deck', '9']])
+  assert.equal(calls.generate.length, 1)
+
+  const busy = fakeLeases({ busy: true, phase: 'reviewing', retryAfterMs: 4000 })
+  const b = fakeDeps({ getDeck: async () => ({ id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>'], format: 'html' }) })
+  const { ctx: ctx2 } = ctxFor({ leases: busy.leases })
+  await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, ctx2, b.deps), /being edited|busy/i)
+  assert.equal(b.calls.generate.length, 0, 'busy before any spend')
+  assert.equal(ctx2.artifacts.size, 0)
+  for (const [name, args, over] of [
+    ['update_spreadsheet', { spreadsheet_id: '5', title: 'x' }, { getSpreadsheet: async () => ({ id: '5', sessionId: '1', title: 'B', sheets: [{ name: 'A', blocks: [] }] }) }],
+    ['update_document', { document_id: '3', markdown: '# n' }, { getDocument: async () => ({ id: '3', sessionId: '1', title: 'M', markdown: '# o' }) }],
+  ] as const) {
+    const d = fakeDeps(over)
+    await assert.rejects(invokeArtifactTool('tok', resolverFor(name), args, ctxFor({ leases: busy.leases }).ctx, d.deps), /being edited|busy/i, name)
+  }
+})
+
+// ---- round 2 (ruling on PR #248, R1): an update_* that cannot land is REFUSED before any spend, never staged for a copy ----------------------------
+
+type RefusedLike = { kind: string; id: string; reason: string; phase?: string; retryAfterMs?: number; title?: string }
+function refusingLeases(acquire: unknown, classify?: (kind: string, id: string) => RefusedLike) {
+  const refused: RefusedLike[] = []
+  const released: string[][] = []
+  const leases = {
+    acquire: async () => acquire,
+    classify: async (kind: string, id: string) => (classify ? classify(kind, id) : ({ kind, id, reason: 'gone' } as RefusedLike)),
+    refuse: (r: RefusedLike) => void refused.push(r),
+    release: async (kind: string, id: string) => void released.push([kind, id]),
+    isRefused: () => false,
+    get: () => null,
+    announce: () => {},
+    releaseAll: async () => {},
+  }
+  return { leases, refused, released }
+}
+const UPDATES = [
+  ['deck', 'update_deck', { deck_id: '9', slides: [{ index: 0, headline: 'A2' }] }, 'getDeck', { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>'], format: 'html' }],
+  ['spreadsheet', 'update_spreadsheet', { spreadsheet_id: '5', title: 'New' }, 'getSpreadsheet', { id: '5', sessionId: '1', title: 'B', sheets: [{ name: 'A', blocks: [{ kind: 'table', columns: [{ header: 'V' }], rows: [['a']] }] }] }],
+  ['document', 'update_document', { document_id: '3', markdown: '# n' }, 'getDocument', { id: '3', sessionId: '1', title: 'M', markdown: '# o' }],
+] as const
+
+for (const [kind, tool, args, getter, source] of UPDATES) {
+  const id = String(Object.values(args)[0])
+  for (const [reason, acquire, classify, sentence] of [
+    ['busy', { busy: true, phase: 'reviewing', retryAfterMs: 4000 }, undefined, /being edited.*reviewing/i],
+    ['read_only', null, (k: string, i: string) => ({ kind: k, id: i, reason: 'read_only', title: 'T' }), /can read it but not edit it/i],
+    ['gone', null, (k: string, i: string) => ({ kind: k, id: i, reason: 'gone' }), /not found/i],
+    ['other_chat', null, (k: string, i: string) => ({ kind: k, id: i, reason: 'other_chat', title: 'T' }), /another chat/i],
+  ] as const) {
+    test(`round 2 R1: ${tool} on a ${reason} ${kind} is refused BEFORE any read or spend: a tool error that says what happened, the refusal recorded with its reason, nothing staged`, async () => {
+      const l = refusingLeases(acquire, classify as never)
+      const d = fakeDeps({ [getter]: async () => source })
+      const { ctx } = ctxFor({ leases: l.leases })
+      await assert.rejects(invokeArtifactTool('tok', resolverFor(tool), args, ctx, d.deps), (e: Loose) => {
+        assert.match(e.message, new RegExp(`^${kind} ${id} was not changed: `))
+        assert.match(e.message, sentence)
+        assert.match(e.message, new RegExp(`Do not write this ${kind} in your answer and do not create a new one unless the user asks for a copy\\.$`))
+        return true
+      })
+      assert.equal(l.refused.length, 1)
+      assert.deepEqual([l.refused[0]!.kind, l.refused[0]!.id, l.refused[0]!.reason], [kind, id, reason])
+      if (reason === 'busy') assert.deepEqual([l.refused[0]!.phase, l.refused[0]!.retryAfterMs], ['reviewing', 4000])
+      assert.equal(d.calls.generate.length, 0, 'no generation spend')
+      assert.equal(ctx.artifacts.size, 0, 'nothing staged: there is no block to copy')
+    })
+  }
+
+  test(`round 2 R1: ${tool} on a ${kind} of ANOTHER chat (the lease was granted, the source says so): the lease is given back at once, the refusal is other_chat, nothing is generated`, async () => {
+    const l = refusingLeases({ lease: leaseOf(kind, id) })
+    const d = fakeDeps({ [getter]: async () => ({ ...source, sessionId: '77' }) })
+    const { ctx } = ctxFor({ leases: l.leases })
+    await assert.rejects(invokeArtifactTool('tok', resolverFor(tool), args, ctx, d.deps), /another chat/i)
+    assert.deepEqual(l.released, [[kind, id]], 'an artifact this chat cannot edit is not held for the turn')
+    assert.deepEqual([l.refused[0]!.reason, l.refused[0]!.title], ['other_chat', source.title])
+    assert.equal(d.calls.generate.length, 0)
+    assert.equal(ctx.artifacts.size, 0)
+  })
+
+  test(`round 2 R1: ${tool} on a ${kind} the caller can only reach without a chat (sessionId null: an artifact-only recipient) is other_chat too`, async () => {
+    const l = refusingLeases({ lease: leaseOf(kind, id) })
+    const d = fakeDeps({ [getter]: async () => ({ ...source, sessionId: null }) })
+    await assert.rejects(invokeArtifactTool('tok', resolverFor(tool), args, ctxFor({ leases: l.leases }).ctx, d.deps), /another chat/i)
+    assert.equal(l.refused[0]!.reason, 'other_chat')
+  })
+}
+
+test('round 2 R1: create_* takes no lease and is never refused', async () => {
+  const l = refusingLeases(null)
+  await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, ctxFor({ leases: l.leases }).ctx, fakeDeps().deps)
+  assert.deepEqual(l.refused, [])
+})
+
+test('round 3: a block a tool staged is recognised by the stage\'s record of the injected fence (never by a key in its JSON); an update names `of`, a create does not', async () => {
+  const { deps } = fakeDeps({ getDocument: async () => ({ id: '3', sessionId: '1', title: 'Memo', markdown: '# Memo' }) })
+  const a = ctxFor({ leases: refusingLeases({ lease: leaseOf('document', '3') }).leases })
+  await invokeArtifactTool('tok', resolverFor('update_document'), { document_id: '3', markdown: '# new' }, a.ctx, deps)
+  const b = ctxFor()
+  await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Fresh', markdown: '# f' }, b.ctx, fakeDeps().deps)
+  const parse = (ctx: Ctx & { artifacts: NonNullable<Ctx['artifacts']> }) => {
+    const answer = applyStagedArtifacts(`{{toolcall:${ctx.toolCallId}}}`, ctx.artifacts)
+    assert.ok(!/staged/i.test(answer), 'no marker in the fence text')
+    return extractPrismBlocks(answer, [], undefined, [], {}, ctx.artifacts.stagedFences()).blocks as Loose[]
+  }
+  assert.equal(parse(a.ctx)[0].staged, true)
+  assert.equal(parse(b.ctx)[0].staged, true)
+  assert.deepEqual(parse(a.ctx)[0].of, { kind: 'document', id: '3' })
+  assert.equal(parse(b.ctx)[0].of, undefined)
+  // and without the record (a model-written copy of the same text) the same block is NOT staged
+  assert.equal((staged(a.ctx)[0] as Loose).staged, undefined)
+})
+
+test('versioning-v2: a text fence naming `of` (a canonical id of the block\'s own kind) keeps it; anything else is dropped', () => {
+  const fence = (b: object) => '```prism-block\n' + JSON.stringify(b) + '\n```'
+  const doc = { type: 'document', title: 'T', markdown: '# t' }
+  const of = (b: object) => (extractPrismBlocks(fence(b)).blocks[0] as Loose)?.of
+  assert.deepEqual(of({ ...doc, of: '44' }), { kind: 'document', id: '44' })
+  assert.deepEqual(of({ ...doc, of: 44 }), { kind: 'document', id: '44' })
+  assert.deepEqual(of({ ...doc, of: ' 007 ' }), { kind: 'document', id: '7' }, 'the canonical id, as the tools read it')
+  for (const bad of ['1; drop table', '', -1, 1.5, { id: 4 }, ['4'], null, '9'.repeat(30)]) assert.equal(of({ ...doc, of: bad }), undefined, JSON.stringify(bad))
+  assert.equal(extractPrismBlocks(fence({ ...doc })).blocks[0]!.of, undefined, 'no `of`, no update: a fence without it is a new artifact')
+  assert.deepEqual(of({ type: 'deck-html', title: 'D', slides: ['<section>a</section>'], of: '9' }), { kind: 'deck', id: '9' })
+  assert.deepEqual(of({ type: 'spreadsheet', title: 'S', sheets: [{ name: 'A', blocks: [{ kind: 'note', text: 'x' }] }], of: '5' }), { kind: 'spreadsheet', id: '5' })
+  assert.equal(of({ type: 'chart', spec: { kind: 'bar' }, of: '9' } as object), undefined, 'only the three versioned kinds')
 })
 
 test('review fix: a create_deck past the per-turn limit is refused before any slide is generated', async () => {
@@ -286,7 +460,7 @@ test('review fix: create_deck again with the same title and changed slides repla
 })
 
 test('review fix: update_deck with the same index twice generates that slide once (the later brief)', async () => {
-  const source = { id: '9', title: 'Old', slides: ['<section>A</section>', '<section>B</section>'], format: 'html' }
+  const source = { id: '9', sessionId: '1', title: 'Old', slides: ['<section>A</section>', '<section>B</section>'], format: 'html' }
   const { deps, calls } = fakeDeps({ getDeck: async () => source })
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9', slides: [{ index: 0, headline: 'X' }, { index: 0, headline: 'Y' }] }, ctx, deps)
@@ -302,7 +476,7 @@ test('QA r1: numeric aliases of one update source ("7", "007", 7) stage ONE arti
   const { deps } = fakeDeps({
     getDocument: async (email: unknown, token: unknown, id: unknown) => {
       seen.push(id)
-      return { id: '7', title: 'Doc', markdown: '# Original' }
+      return { id: '7', sessionId: '1', title: 'Doc', markdown: '# Original' }
     },
   })
   const { ctx } = ctxFor()
@@ -323,7 +497,7 @@ test('QA r1: canonical ids also for decks and spreadsheets; out-of-range ids nev
     getSpreadsheet: async (e: unknown, t: unknown, id: unknown) => (seen.sheet.push(id), null),
   })
   const { ctx } = ctxFor()
-  await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '00042', title: 'x' }, ctx, deps), /deck 42 not found/)
+  await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '00042', title: 'x' }, ctx, deps), /deck 42 was not changed: it was not found/)
   await assert.rejects(invokeArtifactTool('tok', resolverFor('update_spreadsheet'), { spreadsheet_id: ' 0043 ', title: 'x' }, ctx, deps), /not found/)
   // past BIGINT (2^63-1): not a row id, refused before any read
   await assert.rejects(invokeArtifactTool('tok', resolverFor('update_deck'), { deck_id: '9223372036854775808', title: 'x' }, ctx, deps), /not found/)

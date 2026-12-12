@@ -10,30 +10,25 @@
 // deck (só as headlines) para saber seu lugar no arco. Os slides 1..N são gerados
 // com concorrência limitada e cada um faz streaming (onSlide) assim que fica pronto
 // — o cliente posiciona por índice, então a ordem de chegada não importa.
-import { completeWithUsage, modelById } from './llm.ts'
-import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract } from './deckHtmlPolicy.ts'
-import type { DsTemplate } from './deckHtmlPolicy.ts'
+import { streamChat, modelById } from './llm.ts'
+import { createSlideStreamer } from './deckSlideStream.ts'
+import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract, pickSpecimens, buildSpecimenSection, applySpecimenSurface, anchorIndex } from './deckHtmlPolicy.ts'
+import type { DsTemplate, SlideBrief, DeckOutline, Specimen } from './deckHtmlPolicy.ts'
+import { deckTokenNames } from '../shared/deckTokenStyle.ts'
+import { stripRemoteCustomProps } from '../shared/cssCustomPropGuard.ts'
+import type { DeckReviewer, DeckReviewSummary, SlideReviewState } from './deckReview.ts'
 
-interface SlideBrief {
-  kind?: string
-  kicker?: string
-  headline?: string
-  support?: string
-  content?: string
-  footnote?: string
-}
-interface DeckOutline {
-  title?: string
-  audience?: string
-  author?: string
-  slides: SlideBrief[]
-}
 // token counters of a model call, summed per key (numbers only)
 type Usage = Record<string, number>
 interface SlideContext {
   dsContract: string
   plan: string
   anchorHtml?: string | undefined
+  // the DS specimens of THIS slide's kind (pickSpecimens), chosen per slide
+  specimens?: Specimen[] | undefined
+  dsCssLoaded?: boolean | undefined
+  // the custom property names the DS's token style defines: all a specimen surface may reach through var()
+  tokens?: ReadonlySet<string> | undefined
 }
 interface SlideResult {
   html: string
@@ -44,8 +39,16 @@ interface GenerateOptions {
   template?: DsTemplate | null | undefined
   onTitle?: ((title: string, total: number) => void) | undefined
   onSlide?: ((html: string, index: number) => void) | undefined
+  // live build: the partial slide `index` as sanitized, append-only chunks (a `reset` chunk replaces what was sent), at most 10 a second per slide
+  onSlideDelta?: ((index: number, chunk: string, reset?: boolean) => void) | undefined
   signal?: AbortSignal | undefined
   usageKind?: string | undefined
+  // the visual review (server/deckReview.ts): absent or null = the pipeline as it was, byte for byte. With one, each cleanly generated slide is reviewed as soon as it
+  // is complete (pipelined: generation never waits for a review) and its finished onSlide carries the reviewed html.
+  review?: DeckReviewer | null | undefined
+  onSlideReview?: ((index: number, state: SlideReviewState, extra?: Record<string, unknown>) => void) | undefined
+  // every slide is generated and some reviews are still running (the lease goes to `reviewing`); awaited before the reviews are
+  onReviewing?: (() => void | Promise<void>) | undefined
 }
 
 // Um slide isolado cabe MUITO abaixo disto (o cap de caracteres por slide é 60k ≈
@@ -120,9 +123,11 @@ function briefText(brief: SlideBrief, index: number): string {
   ).trim()
 }
 
-function buildSlideMessages(outline: DeckOutline, brief: SlideBrief, index: number, { dsContract, plan, anchorHtml }: SlideContext) {
+function buildSlideMessages(outline: DeckOutline, brief: SlideBrief, index: number, { dsContract, plan, anchorHtml, specimens, dsCssLoaded }: SlideContext) {
+  const examples = buildSpecimenSection(specimens, { dsCssLoaded })
   const system =
     (dsContract ? dsContract + '\n\n' : '') +
+    (examples ? examples + '\n\n' : '') +
     SLIDE_MATERIALIZE_POLICY +
     (anchorHtml
       ? '\n\nSLIDE JÁ MATERIALIZADO deste MESMO deck (use como âncora de consistência — mesmas classes, ' +
@@ -157,12 +162,29 @@ async function genOneSlide(
   maxTokens: number,
   signal: AbortSignal | undefined,
   usageKind: string | undefined,
+  onDelta?: ((chunk: string, reset?: boolean) => void) | undefined,
 ): Promise<SlideResult | null> {
   const brief = outline.slides[index]!
   try {
     const messages = buildSlideMessages(outline, brief, index, ctx)
-    const { text, usage } = await completeWithUsage(token as string, model as string, messages, { maxTokens, temperature: 0.4, signal, usageKind })
-    const html = cleanSlideHtml(text)
+    // the call streams so the partial slide can be shown as it is written (live build); the text and usage end up as a plain completion's
+    const streamer = onDelta ? createSlideStreamer({ onDelta: (d) => !signal?.aborted && onDelta(d.chunk, d.reset) }) : null
+    let text = ''
+    let usage: Usage | null | undefined = null
+    for await (const c of streamChat(token as string, model as string, messages, { maxTokens, temperature: 0.4, signal, usageKind })) {
+      if (c.delta) {
+        text += c.delta
+        streamer?.push(text)
+      }
+      if (c.usage) usage = c.usage
+    }
+    if (signal?.aborted) return null
+    await streamer?.flush() // one merged delta, at most 10 events/s; the finished slide follows
+    if (signal?.aborted) return null
+    const clean = cleanSlideHtml(text)
+    // the specimen's own surface (a template that is only a body/section variant of the shared sheet) rides on the section, where the model left it unsaid
+    // and no custom property of the slide carries a foreign URL: the slide is shown live before it is persisted (the deck sanitizer strips them there)
+    const html = clean ? stripRemoteCustomProps(applySpecimenSurface(clean, ctx.specimens?.[0]?.surface || '', ctx.tokens)) : ''
     return { html: html || fallbackSlide(brief), usage, ok: !!html }
   } catch {
     if (signal?.aborted) return null
@@ -173,7 +195,7 @@ async function genOneSlide(
 /**
  * Materialize a deck-outline into HTML slides, one model call per slide.
  * Streams each finished slide via onSlide(html, index) and the title via
- * onTitle(title, total) — total = slides planned, so the Studio can show "slide N of M". Returns { slides: string[], usage, ok, cancelled } where `ok`
+ * onTitle(title, total) and each slide's partial HTML via onSlideDelta(index, chunk) (live build; the finished onSlide is the source of truth) — total = slides planned, so the Studio can show "slide N of M". Returns { slides: string[], usage, ok, cancelled } where `ok`
  * counts how many slides materialized cleanly (vs. fell back). Never throws.
  * `signal` (the turn's AbortSignal) stops the slide queue: in-flight slide calls
  * are aborted, no new one starts, no further slide is emitted, and the result
@@ -185,20 +207,31 @@ export async function generateDeckFromOutline(
   token: string | null | undefined, // the caller's token; absent in local mode
   model: string | undefined,
   outlineIn: unknown,
-  { template, onTitle, onSlide, signal, usageKind }: GenerateOptions = {},
-): Promise<{ slides: string[]; usage: Usage | null; ok: number; cancelled: boolean }> {
+  { template, onTitle, onSlide, onSlideDelta, signal, usageKind, review, onSlideReview, onReviewing }: GenerateOptions = {},
+): Promise<{ slides: string[]; usage: Usage | null; ok: number; cancelled: boolean; review: DeckReviewSummary | null }> {
   const outline = outlineIn as DeckOutline // already sanitized by sanitizeDeckOutline (blocks.js) at every call site
   const n = outline.slides.length
   const maxTokens = slideBudget(model as string) // llm.js (JS) types the model as required; modelById tolerates undefined
-  const dsContract = buildDsStyleContract(template)
+  // the examples are per slide (pickSpecimens), so the shared contract carries none
+  const dsContract = buildDsStyleContract(template, { specimens: false })
   const plan = planSummary(outline)
-  const ctxBase = { dsContract, plan }
+  const dsCssLoaded = !!template?.dsCss
+  const tokens = deckTokenNames(template)
+  const ctxFor = (i: number, anchorHtml?: string): SlideContext => ({
+    dsContract,
+    plan,
+    anchorHtml,
+    dsCssLoaded,
+    tokens,
+    specimens: pickSpecimens(outline.slides[i]?.kind, outline.slides[i], template?.dsCards, { dsCssLoaded, tokens }),
+  })
   onTitle?.(outline.title as string, n) // sanitizeDeckOutline rejects an outline without a title
 
   const slides: string[] = new Array(n)
   let usage: Usage | null = null
   let cleanCount = 0
   const stopped = () => !!signal?.aborted
+  const deltaOf = (i: number) => (onSlideDelta ? (chunk: string, reset?: boolean) => onSlideDelta(i, chunk, reset) : undefined)
   const record = (i: number, r: SlideResult | null) => {
     if (!r || stopped()) return
     slides[i] = r.html
@@ -207,31 +240,54 @@ export async function generateDeckFromOutline(
     onSlide?.(r.html, i)
   }
 
-  if (!n) return { slides: [], usage: null, ok: 0, cancelled: false }
-  const cancelledResult = () => ({ slides: [], usage, ok: cleanCount, cancelled: true })
+  if (!n) return { slides: [], usage: null, ok: 0, cancelled: false, review: null }
+  const cancelledResult = () => ({ slides: [], usage, ok: cleanCount, cancelled: true, review: null })
+  // a cleanly generated slide goes to its review at once and is recorded when the review settles; a fallback slide, or no reviewer, records right away
+  const reviews: Promise<void>[] = []
+  let reviewsOpen = 0
+  const settle = (i: number, r: SlideResult | null) => {
+    if (!r || stopped()) return
+    if (!review || !r.ok) return record(i, r)
+    reviewsOpen++
+    reviews.push(
+      review
+        .reviewSlide(r.html, outline.slides[i]!, i, (state, extra) => onSlideReview?.(i, state, extra))
+        .then((out) => record(i, { ...r, html: out.html }), () => record(i, r))
+        .finally(() => void reviewsOpen--),
+    )
+  }
   if (stopped()) return cancelledResult()
 
-  // Slide 0 first (sequential): it anchors the visual style for the rest.
-  const first = await genOneSlide(token, model, outline, 0, ctxBase, maxTokens, signal, usageKind)
+  // The first content slide first (sequential): it anchors headers, footers and type scale for the rest (a cover or divider sets none of them).
+  const anchor = anchorIndex(outline)
+  const first = await genOneSlide(token, model, outline, anchor, ctxFor(anchor), maxTokens, signal, usageKind, deltaOf(anchor))
   if (!first || stopped()) return cancelledResult()
-  record(0, first)
+  settle(anchor, first)
   const anchorHtml = first.ok ? first.html : undefined
-  const ctx = { ...ctxBase, anchorHtml }
 
-  // Slides 1..N with bounded concurrency, each anchored to slide 0.
-  let next = 1
+  // The rest with bounded concurrency in deck order (the cover first), each anchored to the first content slide and shown its own kind's specimens.
+  const rest = Array.from({ length: n }, (_, i) => i).filter((i) => i !== anchor)
+  let next = 0
   async function worker() {
     for (;;) {
       if (stopped()) return
-      const i = next++
-      if (i >= n) return
-      record(i, await genOneSlide(token, model, outline, i, ctx, maxTokens, signal, usageKind))
+      const i = rest[next++]
+      if (i === undefined) return
+      settle(i, await genOneSlide(token, model, outline, i, ctxFor(i, anchorHtml), maxTokens, signal, usageKind, deltaOf(i)))
     }
   }
   const workers = []
-  for (let w = 0; w < Math.min(SLIDE_CONCURRENCY, n - 1); w++) workers.push(worker())
+  for (let w = 0; w < Math.min(SLIDE_CONCURRENCY, rest.length); w++) workers.push(worker())
   await Promise.all(workers)
   if (stopped()) return cancelledResult()
 
-  return { slides, usage, ok: cleanCount, cancelled: false }
+  if (review) {
+    // every slide is generated: the tail clock starts, and while reviews are still running the deck is `reviewing`
+    review.startTail()
+    if (reviewsOpen > 0) await onReviewing?.()
+    await Promise.all(reviews)
+    if (stopped()) return cancelledResult()
+    usage = addUsage(usage, review.usage())
+  }
+  return { slides, usage, ok: cleanCount, cancelled: false, review: review ? review.summary() : null }
 }

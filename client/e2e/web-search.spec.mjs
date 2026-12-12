@@ -5,7 +5,7 @@
 // recorded fixtures; the web-search routes are answered with page.route.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, newVariantContext, SCREENS, loadFixtures } from './lib.mjs'
+import { AXE_TAGS, newVariantContext, SCREENS, loadFixtures, clickSettings } from './lib.mjs'
 
 const DESKTOP = { theme: 'dark', mobile: false }
 // a key value that must never reach the DOM, whatever the backend sends
@@ -62,7 +62,7 @@ async function openCard(browser, baseURL, { status = STATUS, policy = null, veri
     return verify ? verify(r) : r.fulfill({ json: VERIFIED })
   })
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
   const card = dialog.getByRole('region', { name: 'Web Search' })
@@ -207,7 +207,7 @@ test('status route failing shows an explicit error inside the card, the rest of 
   await stubAdmin(page)
   await page.route('**/api/admin/web-search/status', (r) => r.fulfill({ status: 500, json: { error: 'status_failed' } }))
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
   const card = dialog.getByRole('region', { name: 'Web Search' })

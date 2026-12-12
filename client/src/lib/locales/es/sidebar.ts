@@ -11,15 +11,15 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.history': 'Historial',
   'sidebar.today': 'HOY',
   'sidebar.yesterday': 'AYER',
-  'sidebar.poweredBy': 'Powered by Databricks AI Gateway',
+  'sidebar.poweredBy': 'Powered by Databricks Unity Gateway',
   'sidebar.expand': 'Expandir barra lateral',
-  'sidebar.collapse': 'Contraer barra lateral',
+  'sidebar.pin': 'Fijar barra lateral',
   'sidebar.empty': 'Aún no hay conversaciones.',
   'sidebar.deleting': 'Eliminando…',
   'sidebar.rename': 'Renombrar',
   'sidebar.search': 'Buscar conversaciones',
   'sidebar.costs': 'Costos',
-  'sidebar.openSettings': 'Abrir configuración',
+  'sidebar.observability': 'Observabilidad',
   'sidebar.close': 'Cerrar barra lateral',
   'sidebar.navLabel': 'Conversaciones',
   'sidebar.drawerLabel': 'Navegación',
@@ -28,6 +28,7 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.renameChat': 'Renombrar “{title}”',
   'sidebar.deleteChat': 'Eliminar “{title}”',
   'sidebar.account': 'Sesión iniciada como {email}',
+  'sidebar.accountMenu': 'Menú de la cuenta',
   'sidebar.loading': 'Cargando conversaciones',
   'sidebar.temporary': 'Temporal',
   'sidebar.temporaryHint': 'Chat temporal: no se guarda y se elimina al salir',
@@ -50,6 +51,15 @@ const catalog: Record<keyof typeof en, string> = {
   'history.emptyTitle': 'Aún no hay conversaciones',
   'history.emptyHint': 'Empieza una conversación y aparecerá aquí, lista para buscar.',
   'history.noResultsHint': 'Prueba con otras palabras o borra la búsqueda para ver todas las conversaciones.',
+
+  // shell revamp
+  'sidebar.spendMonth': 'Gasto en {month}',
+  'sidebar.spendNote': 'Estimación a precio de lista: respuestas más overhead, en este mes calendario',
+  'sidebar.spendError': 'No se pudo cargar el gasto.',
+  'sidebar.spendStale': 'Desactualizado.',
+  'sidebar.spendRetry': 'Reintentar',
+  'sidebar.sharedWithMe': 'Compartidos conmigo',
+  'sidebar.sharedFrom': 'de {name}',
 }
 
 export default catalog

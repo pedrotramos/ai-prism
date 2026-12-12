@@ -60,8 +60,12 @@ async function compileCss() {
     const out = await build({ configFile: join(REPO, 'vite.config.js'), logLevel: 'silent', build: { write: false } })
     const assets = [out].flat().flatMap((o) => o.output)
     const css = assets.filter((a) => a.type === 'asset' && a.fileName.endsWith('.css'))
-    assert.equal(css.length, 1, `expected one stylesheet, got ${css.map((a) => a.fileName)}`)
-    return String(css[0].source)
+    // the app's stylesheet (the entry's, which carries Tailwind and the tokens) plus the CSS of any lazy chunk (the Agent Studio's canvas): the contract
+    // is about everything the app ships, and a lazy chunk's CSS must not be able to break the tokens either
+    assert.ok(css.length >= 1, 'expected at least one stylesheet')
+    const main = css.filter((a) => /(^|\/)index-[^/]*\.css$/.test(a.fileName))
+    assert.equal(main.length, 1, `expected one entry stylesheet, got ${css.map((a) => a.fileName)}`)
+    return [...main, ...css.filter((a) => !main.includes(a))].map((a) => String(a.source)).join('\n')
   } finally {
     process.chdir(cwd)
   }

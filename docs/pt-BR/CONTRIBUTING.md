@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=c01bc0559d8528c12aefadc2b5b8221c24263310 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=0b1919654bb65131cbe8052ce5379b0ba8b433f0 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -39,7 +39,7 @@ você concorda em manter as interações respeitosas e acolhedoras.
   e o npm só avisa (`EBADENGINE`) se o runtime do Databricks Apps for mais antigo, sem barrar o
   install. `shared/typescript.test.js` falha se `.nvmrc` ou `engines` caírem abaixo da 22.18.
 - **PostgreSQL 17 + pgvector** (`brew install postgresql@17 pgvector`); não requer Docker.
-- **Databricks CLI ≥ 1.8** para deploy e para rodar o app contra um workspace real.
+- **Databricks CLI ≥ 1.20** para deploy e para rodar o app contra um workspace real.
 - Acesso a um workspace Databricks com AI Gateway, Serverless SQL e Lakebase habilitados,
   caso queira exercitar o fluxo completo (o QA offline não precisa de workspace).
 
@@ -251,6 +251,7 @@ Tudo abaixo roda **offline, sem workspace**. A CI roda as mesmas checagens
 
 ```bash
 npm run local:up        # Postgres 17 + pgvector em 127.0.0.1:55432 (uma vez)
+export PGPORT=55432     # obrigatório: os testes de banco não assumem porta padrão, então não acessam seu banco de dev por engano
 npm test                # descobre e roda tudo; mostra arquivos, totais e pulados
 node tests/run.mjs --list                                          # só lista os arquivos
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # igual à CI: falha em qualquer skip, exceto os '[infra-skip:' (avisos)

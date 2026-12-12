@@ -1,9 +1,14 @@
-import { randomUUID } from 'node:crypto'
+import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
 import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
+import { attachDsStylesheet } from './dsStylesheet.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
+  claimGenieSeed as claimOwnedGenieSeed,
+  renewGenieSeedClaim as renewOwnedGenieSeedClaim,
+  releaseGenieSeedClaim as releaseOwnedGenieSeedClaim,
+  hasPriorGenieUse as hasOwnedPriorGenieUse,
   insertOwnedDeck,
   insertOwnedDocument,
   insertOwnedImage,
@@ -11,25 +16,39 @@ import {
   insertOwnedSpreadsheet,
   insertOwnedToolCalls,
   setOwnedGenieConversation,
+  setOwnedMessageModelRoute,
   setOwnedSkillEmbedding,
   updateOwnedChartCandidates,
   upsertOwnedMessageEmbedding,
   historyWriteSql,
+  liveSessionIdsSql,
   ownSessionSql,
   sessionAccessSql,
+  sessionPostSql,
+  sessionSettingsSql,
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
+import { persistableAgentMeta } from './agents/agentMeta.ts'
+import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
+import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './artifactLease.ts'
+import type { VersionedKind } from '../shared/artifactVersions.ts'
+import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
 import type { DeckTemplate } from '../shared/deckTheme.js'
+import { legacyLogosFromMarks } from '../shared/logoMarks.ts'
+import type { LogoMark, LogoMarkInput } from '../shared/logoMarks.ts'
 
 type Id = unknown // ids reach here as strings, numbers or untyped route params
 // any: a row of an ad-hoc query; each shaper reads its named columns
 type Row = Record<string, any>
 import { migrateUp } from './db/migrate.ts'
-import { principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
+import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
+import { MODEL_CATALOG_REMOVE_LOCK_NAME } from './lockKeys.ts'
+import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
+import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
 // live in server/db/pool.js; re-exported here so every importer keeps its names.
@@ -111,9 +130,56 @@ export async function getGenieConversationId(userEmail: Ident, userToken: Ident,
   return withTx(userEmail, userToken, async (c: DbClient) => getOwnedGenieConversationId(c, userEmail, sessionId, spaceId))
 }
 
-export async function setGenieConversationId(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, conversationId: string) {
+export async function setGenieConversationId(
+  userEmail: Ident,
+  userToken: Ident,
+  sessionId: Id,
+  spaceId: string,
+  conversationId: string,
+  seed?: { source: string; chars: number } | null,
+  opts?: { claimToken?: string | null; replaces?: string | null }
+) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
-    await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId)
+    await setOwnedGenieConversation(c, userEmail, sessionId, spaceId, conversationId, seed, opts)
+  })
+}
+
+export async function claimGenieSeed(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, opts: { claimToken: string }): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => claimOwnedGenieSeed(c, userEmail, sessionId, spaceId, { claimToken: opts.claimToken, leaseSeconds: GENIE_CLAIM_LEASE_SECONDS }))
+}
+export async function renewGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, claimToken: string): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => renewOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId, claimToken))
+}
+export async function releaseGenieSeedClaim(userEmail: Ident, userToken: Ident, sessionId: Id, spaceId: string, claimToken: string): Promise<void> {
+  await withTx(userEmail, userToken, (c: DbClient) => releaseOwnedGenieSeedClaim(c, userEmail, sessionId, spaceId, claimToken))
+}
+
+// SH2 (the Genie context seed): did the chat already use Genie, and the thread the seed may be built from.
+export async function hasPriorGenieUse(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<boolean> {
+  return withTx(userEmail, userToken, (c: DbClient) => hasOwnedPriorGenieUse(c, userEmail, sessionId))
+}
+
+/**
+ * The thread as the Genie seed may see it: role, content, blocks (for the labels) and the author, nothing else. No tool call, no
+ * chart candidates, no sources, no reasoning, no attachments are selected or returned. A message with no author (before 0009) is
+ * the chat creator's. A chat the caller may not use reads empty.
+ */
+export async function listSeedThread(userEmail: Ident, userToken: Ident, sessionId: Id) {
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(
+      `SELECT m.id, m.role, m.content, m.blocks, m.variant_group, m.active, m.sent_by, s.user_email AS session_owner
+         FROM chat_messages m
+         JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
+        WHERE m.session_id = $1 AND m.active ORDER BY COALESCE(m.variant_group, m.id) ASC, m.id ASC`,
+      [sessionId, userEmail]
+    )
+    return r.rows.map((x: Row) => ({
+      id: String(x.id),
+      role: x.role,
+      content: x.content,
+      blocks: x.blocks || null,
+      sent_by: String(x.sent_by ?? x.session_owner).trim().toLowerCase(),
+    }))
   })
 }
 
@@ -169,10 +235,11 @@ export async function listSessions(userEmail: Ident, userToken: Ident, limit = 1
               COALESCE(att.names, ARRAY[]::text[]) AS attachment_names
        FROM chat_sessions s
        LEFT JOIN LATERAL (
-         SELECT array_agg(DISTINCT elem) AS names
+         SELECT array_agg(DISTINCT n.name) AS names
          FROM chat_messages m
-         CROSS JOIN LATERAL jsonb_array_elements_text(m.attachments::jsonb) AS elem
-         WHERE m.session_id = s.id AND m.attachments IS NOT NULL
+         CROSS JOIN LATERAL jsonb_array_elements(m.attachments::jsonb) AS elem
+         CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(elem) WHEN 'string' THEN elem #>> '{}' WHEN 'object' THEN elem ->> 'name' END AS name) n
+         WHERE m.session_id = s.id AND m.attachments IS NOT NULL AND n.name IS NOT NULL
        ) att ON true
        WHERE ${ownSessionSql('s', '$1')}
        ORDER BY s.updated_at DESC LIMIT $2`,
@@ -196,11 +263,25 @@ export async function listSessions(userEmail: Ident, userToken: Ident, limit = 1
 // One chat the caller can use: her own personal chat, or a project chat of a
 // project she is a member of (W2-3). `project_id` / `owner_email` (the creator)
 // / `role` (the caller's project role) are null for a personal chat.
+// SH7: a chat shared LIVE with her is usable too. `share` is null for a chat nobody shares; for a live
+// recipient { mode: 'live', myRole: 'view'|'edit'|'manage', owner }; for the creator { mode: 'live',
+// myRole: 'owner', recipients: N } while a valid live share of the chat has people on it. `rank` is
+// what the turn routes admit by: 1 view, 2 edit, 3 manage (live recipient), 4 the creator of a
+// personal chat; null in a project chat (membership decides there).
+const LIVE_ROLES = ['view', 'edit', 'manage'] as const
 export async function getSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
-      `SELECT s.id, s.title, s.model, s.system_prompt, s.enabled_tools, s.project_id, s.user_email, s.ephemeral,
-              CASE WHEN s.project_id IS NOT NULL THEN ai_prism.aip_project_rank(s.project_id) END AS rank
+      `SELECT s.id, s.title, s.model, s.system_prompt, s.enabled_tools, s.skill_modes, s.project_id, s.user_email, s.ephemeral,
+              CASE WHEN s.project_id IS NOT NULL THEN ai_prism.aip_project_rank(s.project_id) END AS rank,
+              CASE WHEN s.project_id IS NULL AND lower(s.user_email) <> lower($2::text) THEN
+                CASE WHEN s.id = ANY (${liveSessionIdsSql(3)}) THEN 3 WHEN s.id = ANY (${liveSessionIdsSql(2)}) THEN 2 WHEN s.id = ANY (${liveSessionIdsSql(1)}) THEN 1 END
+              END AS live_rank,
+              CASE WHEN s.project_id IS NULL AND lower(s.user_email) = lower($2::text) AND ai_prism.aip_sharing_on('live', 'chat') THEN
+                (SELECT count(DISTINCT r.kind || ':' || r.principal)::int FROM shares sh JOIN share_recipients r ON r.share_id = sh.id
+                  WHERE sh.session_id = s.id AND sh.kind = 'chat' AND sh.mode = 'live' AND sh.revoked_at IS NULL AND (sh.expires_at IS NULL OR sh.expires_at > now())
+                    AND sh.created_by = lower($2::text))
+              END AS live_people
          FROM chat_sessions s
         WHERE s.id = $1 AND ${sessionAccessSql('s', '$2')}`,
       [sessionId, userEmail]
@@ -208,12 +289,22 @@ export async function getSession(userEmail: Ident, userToken: Ident, sessionId: 
     if (!r.rows.length) return null
     const x = r.rows[0]
     const inProject = x.project_id != null
+    const liveRank = x.live_rank != null ? Number(x.live_rank) : null
+    const people = x.live_people != null ? Number(x.live_people) : 0
+    const share = liveRank
+      ? { mode: 'live' as const, myRole: LIVE_ROLES[liveRank - 1] as (typeof LIVE_ROLES)[number], owner: x.user_email as string }
+      : people > 0
+        ? { mode: 'live' as const, myRole: 'owner' as const, recipients: people }
+        : null
     return {
+      share,
+      rank: inProject ? null : (liveRank ?? 4),
       id: String(x.id),
       title: x.title,
       model: x.model,
       system_prompt: x.system_prompt,
       enabled_tools: x.enabled_tools || [],
+      skill_modes: x.skill_modes || {},
       project_id: inProject ? String(x.project_id) : null,
       ephemeral: x.ephemeral === true,
       owner_email: inProject ? x.user_email : null,
@@ -228,34 +319,38 @@ export async function updateSession(userEmail: Ident, userToken: Ident, sessionI
   let i = 1
   for (const [k, v] of Object.entries(fields)) {
     sets.push(`${k} = $${i++}`)
-    vals.push(k === 'enabled_tools' ? JSON.stringify(v || []) : v)
+    vals.push(k === 'enabled_tools' ? JSON.stringify(v || []) : k === 'skill_modes' ? JSON.stringify(v || {}) : v)
   }
-  if (!sets.length) return
+  if (!sets.length) return 0
   sets.push(`updated_at = NOW()`)
   vals.push(sessionId, userEmail)
-  await withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(
-      `UPDATE chat_sessions SET ${sets.join(', ')} WHERE id = $${i++} AND ${ownSessionSql('chat_sessions', `$${i}`)}`,
+  // the creator, or (SH7) a live recipient with manage: the settings are rank 3. Returns the rows changed (0 when the caller may not)
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(
+      `UPDATE chat_sessions SET ${sets.join(', ')} WHERE id = $${i++} AND ${sessionSettingsSql('chat_sessions', `$${i}`)}`,
       vals
     )
+    return r.rowCount || 0
   })
 }
 
 export async function touchSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionAccessSql('chat_sessions', '$2')}`, [
+    await c.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1 AND ${sessionPostSql('chat_sessions', '$2')}`, [
       sessionId,
       userEmail,
     ])
   })
 }
 
+/** Deletes the chat when the caller is its creator (D83: only the owner deletes). Returns the rows deleted: 0 for anybody else, a live manager included. */
 export async function deleteSession(userEmail: Ident, userToken: Ident, sessionId: Id) {
-  await withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(`DELETE FROM chat_sessions WHERE id = $1 AND ${ownSessionSql('chat_sessions', '$2')}`, [
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const r = await c.query(`DELETE FROM chat_sessions WHERE id = $1 AND ${ownSessionSql('chat_sessions', '$2')}`, [
       sessionId,
       userEmail,
     ])
+    return r.rowCount || 0
   })
 }
 
@@ -543,6 +638,11 @@ export async function addMessage(userEmail: Ident, userToken: Ident, msg: Parame
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedMessage(c, userEmail, msg))
 }
 
+/** The routing record of a message the caller owns, written after its commit (a shadow router that answered late). */
+export async function setMessageModelRoute(userEmail: Ident, userToken: Ident, messageId: Id, route: unknown): Promise<number> {
+  return withTx(userEmail, userToken, (c: DbClient) => setOwnedMessageModelRoute(c, userEmail, messageId, route))
+}
+
 // Raw row lookup for a single message — used by the edit endpoint to verify
 // role/ownership and to carry over the variant_group + attachment tail.
 export async function getMessageRaw(userEmail: Ident, userToken: Ident, messageId: Id) {
@@ -637,14 +737,15 @@ export async function activateVariant(userEmail: Ident, userToken: Ident, messag
 // for a regeneration): fetches every row, attaches tool-call traces, then
 // keeps only the active variant per slot — optionally cut off before a given
 // slot — ordered by slot position rather than row id (see note below).
-async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident, { beforeVariantGroup }: { beforeVariantGroup?: unknown } = {}) {
+export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident, { beforeVariantGroup }: { beforeVariantGroup?: unknown } = {}) {
   // ownership is enforced by joining chat_messages back to its parent session:
   // rows surface only when the session belongs to userEmail. Without this an
   // authenticated user could read another user's thread (messages + tool
   // traces) by passing a guessed session id — chat_messages carries no
   // user_email column of its own, and every user shares one PG identity.
   const r = await c.query(
-    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sent_by
+    `SELECT m.id, m.role, m.content, m.attachments, m.model, m.prompt_tokens, m.completion_tokens, m.blocks, m.variant_group, m.active, m.created_at, m.media_processing, m.intent_classify, m.reasoning, m.sources, m.uc_skills, m.sent_by, m.cost_usd, m.model_route,
+            s.user_email AS session_owner, s.project_id AS session_project
      FROM chat_messages m
      JOIN chat_sessions s ON s.id = m.session_id AND ${sessionAccessSql('s', '$2')}
      WHERE m.session_id = $1 ORDER BY m.id ASC`,
@@ -652,22 +753,36 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
   )
   const ids = r.rows.map((x: Row) => x.id)
   const toolsByMessage = new Map<unknown, unknown[]>()
+  // D84 (author-only, server/toolPayloads.ts): the raw payload (arguments and result) of a tool call is returned only for the
+  // turns the CALLER sent; the call itself (name, label, status) is still listed.
+  const authorOf = new Map<unknown, string>(r.rows.map((x: Row) => [x.id, authorOfMessage(x)]))
   if (ids.length) {
     const tr = await c.query(
       // MCP Apps: the HTML is never selected here, only whether there is an App, its service and the domains it declared
-      `SELECT id, message_id, call_id, tool_name, tool_label, arguments, result, status, duration_ms,
+      `SELECT id, message_id, call_id, tool_name, tool_label, arguments, result, status, duration_ms, result_refs, agent_meta,
               (ui_resource IS NOT NULL) AS has_ui, ui_resource->>'serviceName' AS ui_service, ui_resource->'csp' AS ui_csp
        FROM chat_tool_calls WHERE message_id = ANY($1) ORDER BY message_id, seq ASC`,
       [ids]
     )
+    const hiddenFor = await payloadHiddenFor(c, userEmail, new Set(tr.rows.map((t: Row) => t.message_id)), authorOf)
+    // item 34: who may export a result (server/db/genieExport.ts): the creator of a personal chat, any member of a project chat. A live-share
+    // recipient is shown no button. Only a summary goes out (columns, rows, deep link), NEVER the stored SQL.
+    // With the feature off (D31) no tool call carries exportRefs, so the client has nothing to show: the route answers 404 anyway.
+    const exportable = new Set(genieFullExportEnabled() ? r.rows.filter((x: Row) => x.session_project != null || x.session_owner === userEmail).map((x: Row) => x.id) : [])
     for (const t of tr.rows) {
       const list = toolsByMessage.get(t.message_id) || []
+      const hidden = hiddenFor(t.message_id)
+      const exportRefs = exportable.has(t.message_id) ? summarizeRefs(t.result_refs) : null
       list.push({
         id: t.call_id,
         name: t.tool_name,
         label: t.tool_label,
-        args: t.arguments,
-        result: t.result,
+        args: hidden ? null : t.arguments,
+        result: hidden ? null : t.result,
+        ...(hidden ? { payloadHidden: true } : {}),
+        ...(exportRefs ? { exportRefs } : {}),
+        // agents-t11 (0050): the "Autorizar" card of an A2A agent that needs the user's sign-in; re-validated on read, a hand-edited row is never trusted
+        ...(persistableAgentMeta(t.agent_meta) ? { meta: persistableAgentMeta(t.agent_meta) } : {}),
         status: t.status,
         durationMs: t.duration_ms,
         hasUi: t.has_ui === true,
@@ -677,7 +792,11 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
     }
   }
 
+  // a chat other people read: in a project, or with more than one author. A summary of it is replayed to everyone, so compaction
+  // never carries a payload (server/compaction.ts); `shared` tells it so
+  const sharedChat = r.rows.some((x: Row) => x.session_project != null) || new Set(authorOf.values()).size > 1
   const toShape = (x: Row) => ({
+    ...(sharedChat ? { shared: true } : {}),
     id: String(x.id),
     role: x.role,
     content: x.content,
@@ -691,7 +810,14 @@ async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail: Ident,
     media_processing: x.media_processing || null,
     intent_classify: x.intent_classify || null,
     reasoning: x.reasoning || null,
+    sources: x.sources || null,
+    uc_skills: x.uc_skills || null,
+    // the smart-routing record of the answer (0037); null for a message without one
+    // owner-only: the routing record is the owner's disclosure; a live-share viewer or a project member reads the answer, not how it was routed
+    model_route: x.session_owner === userEmail ? x.model_route || null : null,
     sent_by: x.sent_by ?? null,
+    // what the ledger priced this answer at (NUMERIC arrives as a string); null = no stored figure (older message, unpriced model)
+    cost_usd: x.cost_usd != null ? Number(x.cost_usd) : null,
   })
 
   // group every row (active or not) by slot, so each active row can carry
@@ -730,10 +856,14 @@ export async function listCompactions(userEmail: Ident, userToken: Ident, sessio
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `SELECT k.id, k.upto_message_id, k.content, k.model, k.auto, k.messages, k.tokens_before,
-              k.tokens_after, k.instructions, k.prompt_tokens, k.completion_tokens, k.created_at
+              k.tokens_after, k.instructions, k.prompt_tokens, k.completion_tokens, k.created_at, k.payload_free
        FROM chat_compactions k
        JOIN chat_sessions s ON s.id = k.session_id AND ${sessionAccessSql('s', '$2')}
        WHERE k.session_id = $1
+         -- D84: a summary made while the chat was personal carries its owner's raw tool results (payload_free = false, and every
+         -- row from before 0020). Once the chat is in a project it is read by nobody: not as a divider (the messages API), not in a
+         -- replay, and not folded into the next summary. It stays stored; the next compaction is payload-free.
+         AND (k.payload_free OR s.project_id IS NULL)
        ORDER BY k.id ASC`,
       [sessionId, userEmail]
     )
@@ -750,6 +880,7 @@ export async function listCompactions(userEmail: Ident, userToken: Ident, sessio
       promptTokens: x.prompt_tokens,
       completionTokens: x.completion_tokens,
       created_at: x.created_at,
+      payloadFree: x.payload_free === true,
     }))
   })
 }
@@ -766,9 +897,11 @@ export async function insertCompaction(
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
       `INSERT INTO chat_compactions
-         (session_id, upto_message_id, content, model, auto, messages, tokens_before, tokens_after, instructions, prompt_tokens, completion_tokens)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
-       WHERE EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${sessionAccessSql('s', '$12')})
+         (session_id, upto_message_id, content, model, auto, messages, tokens_before, tokens_after, instructions, prompt_tokens, completion_tokens, payload_free)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+              -- built from a shared thread (compaction.ts sets it), or the chat is in a project now: either way no payload went in
+              ($13::boolean OR EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = $1 AND ps.project_id IS NOT NULL))
+       WHERE EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = $1 AND ${sessionPostSql('s', '$12')})
          AND EXISTS (SELECT 1 FROM chat_messages WHERE id = $2 AND session_id = $1)
        RETURNING id, created_at`,
       [
@@ -784,6 +917,7 @@ export async function insertCompaction(
         row.promptTokens ?? null,
         row.completionTokens ?? null,
         userEmail,
+        row.payloadFree === true,
       ]
     )
     if (!r.rows[0]) throw new Error('compaction: sessão ou mensagem não encontrada')
@@ -918,16 +1052,27 @@ type Template = {
   coverPlateDataUrl: string
   minedStyle: DeckTemplate['minedStyle']
   logoLightDataUrl: string
+  /** Logos the admin marked among the uploaded assets; null = never curated (readers fall back to the guessed fields above). */
+  logoMarks: LogoMark[] | null
   readme: string
   brandRules: string
   palette: { varName?: string | null; value?: string | null }[]
   fontAssets: { family?: string; [k: string]: unknown }[]
   dsCards: { html?: string; title?: string; group?: string }[]
   dsCardsMeta?: unknown[]
+  /** render-cut rows only: the <style> blocks of the Slides/Templates specimens (the input of deriveDsStylesheet), never the whole cards */
+  dsStyleCards?: { group?: string; html?: string }[]
+  /** the DS's own slide CSS, derived from the specimens (server/dsStylesheet.ts); null when the design system has none */
+  dsCss?: string | null
+  dsCssHash?: string | null
   hasDsCards?: boolean
   hasReadme?: boolean
   previewCardHtml?: string
   isSelected: boolean
+  /** the admin-chosen default among the global design systems (users with no selection start on it) */
+  isDefault?: boolean
+  /** the caller owns the row (the owner keeps editing a global design system); never carries the owner's address */
+  isOwner?: boolean
 }
 
 /** The fields a route hands over to create or update a design system. */
@@ -971,6 +1116,7 @@ function rowToTemplate(x: Row): Template {
     coverPlateDataUrl: x.cover_plate_data_url || '',
     minedStyle: x.mined_style || null,
     logoLightDataUrl: x.logo_light_data_url || '',
+    logoMarks: Array.isArray(x.logo_marks) ? x.logo_marks : null,
     readme: x.readme || '',
     brandRules: x.brand_rules || '',
     palette: x.palette || [],
@@ -980,6 +1126,7 @@ function rowToTemplate(x: Row): Template {
     // generation composition brief — present on list/render-cut rows that
     // don't ship the full ds_cards HTML
     ...(x.ds_cards_meta !== undefined ? { dsCardsMeta: x.ds_cards_meta || [] } : {}),
+    ...(x.ds_style_cards !== undefined ? { dsStyleCards: x.ds_style_cards || [] } : {}),
     // list rows carry has-flags instead of the payloads (TEMPLATE_LIST_SELECT)
     ...(x.has_ds_cards !== undefined ? { hasDsCards: !!x.has_ds_cards, hasReadme: !!x.has_readme } : {}),
     // first Templates deck's first slide (extracted + lean) for the grid thumbnail (list rows only)
@@ -1008,13 +1155,21 @@ const RENDER_ASSET_KINDS_SQL = `
   (SELECT COALESCE(jsonb_agg(e.a ORDER BY e.ord), '[]'::jsonb)
      FROM jsonb_array_elements(t.icon_assets) WITH ORDINALITY AS e(a, ord)
     WHERE (e.a->>'kind') IS NULL OR (e.a->>'kind') IN ('icon', 'image', 'illustration'))`
+// Every list row (render cut or not) also carries, per Slides/Templates specimen, ONLY its <style> blocks (tag included, so data-ds-href survives): deriveDsStylesheet turns them
+// into the DS stylesheet the slide document loads (v2). The heavy specimen HTML never leaves the database.
+const DS_STYLE_CARDS_SQL = `
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object('group', c->>'group', 'html', sty.h) ORDER BY e.ord), '[]'::jsonb)
+     FROM jsonb_array_elements(t.ds_cards) WITH ORDINALITY AS e(c, ord)
+    CROSS JOIN LATERAL (SELECT COALESCE(string_agg(m[1], ''), '') AS h
+                          FROM regexp_matches(e.c->>'html', '(<style[^>]*?>.*?</style>)', 'gi') AS m) sty
+    WHERE lower(e.c->>'group') IN ('slides', 'templates') AND sty.h <> '')`
 const templateListSelect = (renderAssets: boolean): string => `
   SELECT t.id, t.user_email, t.scope, t.name, t.primary_color, t.secondary_color,
          t.accent_color, t.background_color, t.heading_font, t.body_font,
          t.logo_data_url, t.style_notes,
          ${renderAssets ? RENDER_ASSET_KINDS_SQL : 't.icon_assets'} AS icon_assets,
          t.preview_slides,
-         t.cover_plate_data_url, t.mined_style, t.logo_light_data_url,
+         t.cover_plate_data_url, t.mined_style, t.logo_light_data_url, t.logo_marks,
          t.brand_rules, t.palette, t.font_assets, t.is_selected, t.created_at,
          (COALESCE(jsonb_array_length(t.ds_cards), 0) > 0) AS has_ds_cards,
          -- lightweight metadata of the bundle's component/slide specimens
@@ -1038,6 +1193,7 @@ const templateListSelect = (renderAssets: boolean): string => `
            ORDER BY ord
            LIMIT 1) AS preview_card_html,
          (COALESCE(length(t.readme), 0) > 0) AS has_readme,
+         ${DS_STYLE_CARDS_SQL} AS ds_style_cards,
          (s.template_id IS NOT NULL) AS selected_by_user
   FROM deck_templates t
   LEFT JOIN user_template_selection s ON s.user_email = $1 AND s.template_id = t.id`
@@ -1054,6 +1210,32 @@ export function templateSummary<T extends { dsCards?: unknown[]; fontAssets?: un
     hasReadme: rest.hasReadme ?? !!readme,
     fontAssets, // fonts stay: DeckSlidePreview loads them for brand-true previews
   }
+}
+
+// app_settings key (jsonb string): which global design system users with no selection of their own start on
+const DEFAULT_DECK_TEMPLATE_KEY = 'default_deck_template_id'
+
+// A design system that stops being global (made personal, or deleted) stops being the default too, so promoting it again
+// later never silently revives an old choice. Needs the admin flag on the transaction (app_settings and admin_audit are
+// admin-written): deleteDeckTemplate raises it around this call for an owner.
+//
+// ONE LOCK ORDER for every operation on the default (assign, demote, delete): the app_settings row FIRST, the design-system
+// row SECOND. Never the other way round, or an assignment and a deletion of the same design system deadlock (HTTP 500).
+// `lockDefaultSetting` takes the first lock; `dropDefaultIfIs` is the conditional clear (and its audit row).
+async function dropDefaultIfIs(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
+  const r = await c.query(`DELETE FROM app_settings WHERE key = $1 AND value = to_jsonb($2::text) RETURNING key`, [DEFAULT_DECK_TEMPLATE_KEY, String(id)])
+  if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null, because: `deck_template:${id}` } })
+}
+// Row lock on the setting when it exists (an absent row has nothing to lock, and a concurrent assignment's uncommitted insert is
+// invisible to the later clear, so that case cannot wait on anyone either).
+async function lockDefaultSetting(c: DbClient): Promise<void> {
+  await c.query(`SELECT 1 FROM app_settings WHERE key = $1 FOR UPDATE`, [DEFAULT_DECK_TEMPLATE_KEY])
+}
+// The default clear for a design system that leaves the global set: setting lock first, the clear before the row change (waits
+// for an in-flight assignment) and again after it (catches one that committed in between), both under the same lock order.
+async function clearDefaultFor(c: DbClient, userEmail: Ident, id: Id): Promise<void> {
+  await dropDefaultIfIs(c, userEmail, id)
+  await lockDefaultSetting(c)
 }
 
 export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { renderAssets = false }: { renderAssets?: boolean } = {}): Promise<Template[]> {
@@ -1089,10 +1271,18 @@ export async function listDeckTemplates(userEmail: Ident, userToken: Ident, { re
       )
       r = await c.query(list, [userEmail])
     }
-    const rows = r.rows.map(rowToTemplate)
-    // no selection row (fresh user with globals only, or their selection
-    // cascaded away with a deleted template) → first visible acts as selected
-    if (rows.length && !rows.some((t) => t.isSelected)) rows[0] = { ...(rows[0] as Template), isSelected: true }
+    const rows = r.rows.map(rowToTemplate) as Template[]
+    rows.forEach((t, i) => { t.isOwner = r.rows[i].user_email === userEmail })
+    // the admin default only counts while it still points at a visible GLOBAL row: deleted or made personal, it is ignored
+    const stored = (await c.query(`SELECT value FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])).rows[0]?.value
+    const defaultId = typeof stored === 'string' || typeof stored === 'number' ? String(stored) : ''
+    for (const t of rows) t.isDefault = !!defaultId && t.scope === 'global' && String(t.id) === defaultId
+    // no selection row (fresh user with globals only, or their selection cascaded away with a deleted template) → the
+    // admin default; with none, the first visible acts as selected. An explicit selection always wins (it is a row above).
+    if (rows.length && !rows.some((t) => t.isSelected)) {
+      const at = Math.max(0, rows.findIndex((t) => t.isDefault))
+      rows[at] = { ...(rows[at] as Template), isSelected: true }
+    }
     return rows
   })
 }
@@ -1117,11 +1307,19 @@ export function invalidateSelectedTemplate(userEmail?: Ident): void {
   else selectedTemplateCache.clear()
 }
 
+function withDsStylesheet(t: Template): Template {
+  const { dsStyleCards, ...rest } = t
+  const out = attachDsStylesheet({ ...rest, dsCards: dsStyleCards || rest.dsCards })
+  return { ...rest, dsCss: out.dsCss, dsCssHash: out.dsCssHash }
+}
+
 export async function getSelectedDeckTemplate(userEmail: Ident, userToken: Ident) {
   const hit = selectedTemplateCache.get(userEmail)
   if (hit && Date.now() - hit.ts < SELECTED_TEMPLATE_TTL_MS) return hit.template
   const templates = await listDeckTemplates(userEmail, userToken, { renderAssets: true })
-  const template = templates.find((t) => t.isSelected) || templates[0] || null
+  const picked = templates.find((t) => t.isSelected) || templates[0] || null
+  // the DS's own slide CSS rides on the render bundle (memoized per design system); the style blocks it came from do not
+  const template = picked ? withDsStylesheet(picked) : null
   selectedTemplateCache.set(userEmail, { ts: Date.now(), template })
   return template
 }
@@ -1184,6 +1382,8 @@ export async function updateDeckTemplate(userEmail: Ident, userToken: Ident, id:
       `UPDATE deck_templates SET
          name = $1, primary_color = $2, secondary_color = $3, accent_color = $4, background_color = $5,
          heading_font = $6, body_font = $7, logo_data_url = $8, style_notes = $9,
+         -- replacing the main logo in the form drops the curated marks: the file the user just chose is the new truth
+         logo_marks = CASE WHEN logo_data_url IS DISTINCT FROM $8::text THEN NULL ELSE logo_marks END,
          icon_assets = $10, preview_slides = $11, cover_plate_data_url = $12, mined_style = $13,
          logo_light_data_url = COALESCE($14, logo_light_data_url),
          readme = COALESCE($15, readme),
@@ -1226,6 +1426,47 @@ export async function updateDeckTemplate(userEmail: Ident, userToken: Ident, id:
   }, { admin: isAdmin === true })
 }
 
+// Marks which of a design system's uploaded assets are brand logos (and which variant). Only the owner, or a global admin
+// on a global row, may change them (the same WHERE as updateDeckTemplate; RLS backs it). The data URL is copied from the
+// stored asset on the server, so a client can never inject art that was not uploaded. The older logo columns are kept in
+// step so every legacy reader keeps working. Returns false when the caller may not edit the row; throws on an unknown asset.
+export async function setDeckTemplateLogoMarks(userEmail: Ident, userToken: Ident, id: Id, marks: LogoMarkInput[], isAdmin = false) {
+  invalidateSelectedTemplate()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    const cur = await c.query(
+      `SELECT scope, icon_assets, logo_data_url, logo_light_data_url FROM deck_templates
+        WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3)) FOR UPDATE`,
+      [id, userEmail, isAdmin]
+    )
+    if (!cur.rows.length) return false
+    const row = cur.rows[0]
+    // the importer's guesses stay selectable as the initial suggestion, under their legacy ids
+    const urlById = new Map<string, string>()
+    if (row.logo_data_url) urlById.set('logo', row.logo_data_url)
+    if (row.logo_light_data_url) urlById.set('logo-light', row.logo_light_data_url)
+    for (const a of row.icon_assets || []) if (a?.id != null && typeof a.dataUrl === 'string') urlById.set(String(a.id), a.dataUrl)
+    // a guessed logo (`logo` / `logo-light`) is the same bytes as an uploaded asset: keep that asset's id so the logo list
+    // and the asset tiles share one identity
+    const uploadedByBytes = new Map<string, string>()
+    for (const a of row.icon_assets || []) if (a?.id != null && typeof a.dataUrl === 'string' && !uploadedByBytes.has(a.dataUrl)) uploadedByBytes.set(a.dataUrl, String(a.id))
+    const resolved: LogoMark[] = marks.map((m) => {
+      const dataUrl = urlById.get(m.assetId)
+      if (!dataUrl) throw Object.assign(new Error(`ativo desconhecido: ${m.assetId}`), { status: 400 })
+      const assetId = (m.assetId === 'logo' || m.assetId === 'logo-light') && uploadedByBytes.get(dataUrl) || m.assetId
+      return { id: `logo:${assetId}`, assetId, variant: m.variant, label: m.label, dataUrl }
+    })
+    const legacy = legacyLogosFromMarks(resolved)
+    await c.query(
+      `UPDATE deck_templates SET logo_marks = $1, logo_data_url = $2, logo_light_data_url = $3, updated_at = NOW() WHERE id = $4`,
+      [JSON.stringify(resolved), legacy.logoDataUrl || null, legacy.logoLightDataUrl || null, id]
+    )
+    if (row.scope === 'global' && isAdmin === true) {
+      await recordAdminAction(c, userEmail, { action: 'template.update', target: `deck_template:${id}`, details: { logoMarks: resolved.length } })
+    }
+    return true
+  }, { admin: isAdmin === true })
+}
+
 export async function getDeckTemplate(userEmail: Ident, userToken: Ident, id: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
@@ -1259,13 +1500,28 @@ export async function selectDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id: Id, isAdmin = false) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    // who may delete: the owner, or an admin on a global row (the same WHERE as the DELETE; looked at without a lock)
+    const vis = await c.query(`SELECT scope FROM deck_templates WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3))`, [id, userEmail, isAdmin])
+    if (!vis.rows.length) return false
+    const global = vis.rows[0].scope === 'global'
+    // the default setting and its audit rows are admin-written: raise the flag for the setting work only, for an owner too
+    // (every successful deletion of the default design system clears and audits it, whoever deletes), then put it back
+    const flag = (on: boolean) => c.query(`SELECT set_config('app.is_admin', $1, true)`, [on ? 'on' : 'off'])
+    if (global) {
+      await flag(true)
+      await clearDefaultFor(c, userEmail, id) // setting first, then the row: the one lock order
+      await flag(isAdmin === true)
+    }
     const r = await c.query(
       `DELETE FROM deck_templates
        WHERE id = $1 AND (user_email = $2 OR (scope = 'global' AND $3)) RETURNING id, scope, name`,
       [id, userEmail, isAdmin]
     )
-    if (r.rows[0]?.scope === 'global' && isAdmin === true) {
+    if (r.rows[0]?.scope === 'global') {
+      await flag(true)
       await recordAdminAction(c, userEmail, { action: 'template.delete', target: `deck_template:${id}`, details: { name: r.rows[0].name || null } })
+      await dropDefaultIfIs(c, userEmail, id) // an assignment that committed between the two statements
+      await flag(isAdmin === true)
     }
     return r.rows.length > 0
   }, { admin: isAdmin === true })
@@ -1274,6 +1530,10 @@ export async function deleteDeckTemplate(userEmail: Ident, userToken: Ident, id:
 export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, id: Id, scope: string, { admin = false }: { admin?: boolean } = {}) {
   invalidateSelectedTemplate()
   return withTx(userEmail, userToken, async (c: DbClient) => {
+    // The default is cleared before AND after the update, setting lock first (the one lock order, see dropDefaultIfIs): before,
+    // so this transaction waits for an in-flight assignment; after, because one that committed while the row update waited for
+    // its share lock is only visible to a later statement. Never leaves a stale default behind.
+    if (scope !== 'global') await clearDefaultFor(c, userEmail, id)
     // demoting a global row hands ownership to the acting admin so it doesn't
     // become an orphan visible to nobody
     const r = await c.query(
@@ -1283,8 +1543,43 @@ export async function setDeckTemplateScope(userEmail: Ident, userToken: Ident, i
       [scope, userEmail, id]
     )
     if (r.rows.length) await recordAdminAction(c, userEmail, { action: 'template.scope', target: `deck_template:${id}`, details: { scope } })
+    if (r.rows.length && scope !== 'global') await dropDefaultIfIs(c, userEmail, id)
     return r.rows.length > 0
   }, { admin })
+}
+
+// Admin: the global design system users with no selection of their own start on. `null` clears it. Only a global row can be the
+// default (false otherwise). Written with its audit row in one transaction.
+class DefaultNoLongerGlobal extends Error {}
+
+export async function setDefaultDeckTemplate(userEmail: Ident, userToken: Ident, id: Id | null): Promise<boolean> {
+  invalidateSelectedTemplate()
+  return withTx(userEmail, userToken, async (c: DbClient) => {
+    if (id === null) {
+      await c.query(`DELETE FROM app_settings WHERE key = $1`, [DEFAULT_DECK_TEMPLATE_KEY])
+      await recordAdminAction(c, userEmail, { action: 'template.default', target: 'app_settings', details: { id: null } })
+      return true
+    }
+    if (!/^\d{1,18}$/.test(String(id))) return false
+    const ok = await c.query(`SELECT 1 FROM deck_templates WHERE id = $1 AND scope = 'global'`, [String(id)])
+    if (!ok.rows.length) return false
+    await c.query(
+      `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, to_jsonb($2::text), $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by_hash = EXCLUDED.updated_by_hash, updated_at = NOW()`,
+      [DEFAULT_DECK_TEMPLATE_KEY, String(id), actorHash(userEmail)]
+    )
+    // Serialize with a concurrent demotion / deletion of the same row: take a share lock on it AFTER the write (same lock order
+    // as the demotion: the setting first, then the row). If the row stopped being global meanwhile, the write rolls back; if a
+    // demotion has not committed yet it waits for this transaction and then clears what it finds. Either way a demoted design
+    // system never keeps (or regains) the default.
+    const still = await c.query(`SELECT 1 FROM deck_templates WHERE id = $1 AND scope = 'global' FOR SHARE`, [String(id)])
+    if (!still.rows.length) throw new DefaultNoLongerGlobal()
+    await recordAdminAction(c, userEmail, { action: 'template.default', target: `deck_template:${id}`, details: {} })
+    return true
+  }, { admin: true }).catch((e: unknown) => {
+    if (e instanceof DefaultNoLongerGlobal) return false
+    throw e
+  })
 }
 
 // ---- app admins (authz.js resolves owner/groups on top of these rows) -------
@@ -1324,12 +1619,16 @@ export async function removeAppAdmin(userEmail: Ident, userToken: Ident, princip
 
 // ---- admin-curated model catalog overrides ------------------------------
 export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
-  return withTx(userEmail, userToken, async (c: DbClient) => {
+  return withTx(userEmail, userToken, (c: DbClient) => readModelOverrides(c))
+}
+
+async function readModelOverrides(c: DbClient) {
+  {
     const r = await c.query(
-      `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, updated_by, updated_at
+      `SELECT endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, removed, updated_by, updated_at
          FROM model_catalog_overrides`
     )
-    const map: Record<string, unknown> = {}
+    const map: Record<string, any> = {}
     for (const x of r.rows) {
       map[x.endpoint_id] = {
         endpointId: x.endpoint_id,
@@ -1339,14 +1638,34 @@ export async function listModelOverrides(userEmail: Ident, userToken: Ident) {
         sortOrder: x.sort_order,
         priceIn: x.price_in,
         priceOut: x.price_out,
+        removed: !!x.removed,
         updatedBy: x.updated_by || '',
         updatedAt: x.updated_at,
       }
     }
     return map
-  })
+  }
 }
 
+// The "the org keeps a chat model" guard shared by EVERY catalog mutation that can reduce the offered chat models (remove, hide, and
+// a PUT that switches a model off). It takes a transaction-scoped advisory lock that serializes those mutations, re-reads the
+// catalog under the lock (so it sees whatever a concurrent one just committed), applies the proposed change and refuses with code
+// 'last_model' when that would take the offered chat models from some to none. A catalog that already offers none is not made
+// worse, so it is not blocked (an admin can still tidy it).
+async function guardLastModel(
+  c: DbClient,
+  endpointId: string,
+  change: (after: Record<string, any>) => void,
+  remainsOffered: (catalog: Record<string, any>) => boolean
+) {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [MODEL_CATALOG_REMOVE_LOCK_NAME])
+  const before = await readModelOverrides(c)
+  const after = { ...before }
+  change(after)
+  if (remainsOffered(before) && !remainsOffered(after)) throw Object.assign(new Error('last_model'), { code: 'last_model' })
+}
+
+// `remainsOffered` (optional) is the guard above; the route passes it only for a PUT with enabled:false on a chat model.
 export async function upsertModelOverride(
   userEmail: Ident,
   userToken: Ident,
@@ -1358,10 +1677,14 @@ export async function upsertModelOverride(
     sortOrder,
     priceIn,
     priceOut,
-  }: { enabled?: unknown; displayName?: string | null; blurb?: string | null; sortOrder?: number | null; priceIn?: number | null; priceOut?: number | null },
+    remainsOffered,
+  }: { enabled?: unknown; displayName?: string | null; blurb?: string | null; sortOrder?: number | null; priceIn?: number | null; priceOut?: number | null; remainsOffered?: (catalog: Record<string, any>) => boolean },
   { admin = false }: { admin?: boolean } = {}
 ) {
   await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (remainsOffered) {
+      await guardLastModel(c, endpointId, (after) => { after[endpointId] = { ...after[endpointId], endpointId, enabled: !!enabled, removed: false } }, remainsOffered)
+    }
     await c.query(
       `INSERT INTO model_catalog_overrides (endpoint_id, enabled, display_name, blurb, sort_order, price_in, price_out, updated_by, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
@@ -1372,6 +1695,7 @@ export async function upsertModelOverride(
          sort_order = EXCLUDED.sort_order,
          price_in = EXCLUDED.price_in,
          price_out = EXCLUDED.price_out,
+         removed = false,
          updated_by = EXCLUDED.updated_by,
          updated_at = NOW()`,
       [endpointId, !!enabled, displayName || null, blurb || null, sortOrder ?? null, priceIn ?? null, priceOut ?? null, userEmail]
@@ -1381,6 +1705,54 @@ export async function upsertModelOverride(
       target: endpointId,
       details: { enabled: !!enabled, sortOrder: sortOrder ?? null, priceIn: priceIn ?? null, priceOut: priceOut ?? null },
     })
+  }, { admin })
+}
+
+// Removes a model from the catalog (admin only). A custom model (`hide: false`) loses its override row; a curated one
+// (`hide: true`) cannot be deleted, so it is kept as a hidden row (removed = true, enabled = false) that the catalog skips until
+// restoreModelOverride. Hiding is an upsert, so the table's admin-only policy refuses a non-admin with 42501 either way.
+//
+// `remainsOffered` is the "the org keeps a chat model" guard. It runs INSIDE the transaction, after a transaction-scoped advisory
+// lock (shared with a PUT that disables a model, see guardLastModel) that serializes them, on the catalog as it is under that lock (with this removal applied): two admins removing the
+// last two models at once cannot both pass it, the second one sees the first one's commit and is refused with code 'last_model'.
+export async function removeModelOverride(
+  userEmail: Ident,
+  userToken: Ident,
+  endpointId: string,
+  { hide, remainsOffered }: { hide: boolean; remainsOffered?: (after: Record<string, any>) => boolean },
+  { admin = false }: { admin?: boolean } = {}
+) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    if (remainsOffered) {
+      await guardLastModel(c, endpointId, (after) => {
+        if (hide) after[endpointId] = { ...after[endpointId], endpointId, enabled: false, removed: true }
+        else delete after[endpointId]
+      }, remainsOffered)
+    }
+    if (hide) {
+      await c.query(
+        `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+           VALUES ($1, FALSE, TRUE, $2, NOW())
+         ON CONFLICT (endpoint_id) DO UPDATE SET enabled = FALSE, removed = TRUE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [endpointId, userEmail]
+      )
+    } else {
+      await c.query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [endpointId])
+    }
+    await recordAdminAction(c, userEmail, { action: 'model_endpoints.remove', target: endpointId, details: { hide } })
+  }, { admin })
+}
+
+// Brings a hidden curated model back to the catalog (not enabled: adding it again is the admin's call).
+export async function restoreModelOverride(userEmail: Ident, userToken: Ident, endpointId: string, { admin = false }: { admin?: boolean } = {}) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    await c.query(
+      `INSERT INTO model_catalog_overrides (endpoint_id, enabled, removed, updated_by, updated_at)
+         VALUES ($1, FALSE, FALSE, $2, NOW())
+       ON CONFLICT (endpoint_id) DO UPDATE SET removed = FALSE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [endpointId, userEmail]
+    )
+    await recordAdminAction(c, userEmail, { action: 'model_endpoints.restore', target: endpointId, details: {} })
   }, { admin })
 }
 
@@ -1484,33 +1856,54 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
     const month = await c.query(
       `SELECT COALESCE(SUM(cost_usd), 0)::float8 AS usd,
               COALESCE(BOOL_OR(estimated), false) AS estimated,
-              COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced
+              COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced,
+              COALESCE(SUM(cost_usd) FILTER (WHERE kind = 'chat'), 0)::float8 AS answers_usd,
+              COALESCE(SUM(cost_usd) FILTER (WHERE session_id IS NULL), 0)::float8 AS unattributed_usd
          FROM usage_ledger WHERE user_email = $1 AND created_at >= $2`,
       [userEmail, since]
     )
-    let session: { usd: number; byKind: Record<string, { usd: number; calls: number }>; estimated: boolean; unpriced: boolean } | null = null
+    let session: { usd: number; monthUsd: number; answersUsd: number; overheadUsd: number; byKind: Record<string, { usd: number; calls: number }>; estimated: boolean; unpriced: boolean } | null = null
     if (sessionId) {
       const r = await c.query(
         `SELECT kind, COALESCE(SUM(cost_usd), 0)::float8 AS usd, COUNT(*)::int AS calls,
+                COALESCE(SUM(cost_usd) FILTER (WHERE created_at >= $3), 0)::float8 AS month_usd,
                 COALESCE(BOOL_OR(estimated), false) AS estimated,
                 COALESCE(BOOL_OR(cost_usd IS NULL), false) AS unpriced
            FROM usage_ledger WHERE user_email = $1 AND session_id = $2 GROUP BY kind`,
-        [userEmail, sessionId]
+        [userEmail, sessionId, since]
       )
       const byKind: Record<string, { usd: number; calls: number }> = {}
       let usd = 0
+      let monthUsd = 0
       let estimated = false
       let unpriced = false
       for (const x of r.rows) {
         byKind[x.kind] = { usd: x.usd, calls: x.calls }
         usd += x.usd
+        monthUsd += x.month_usd
         estimated ||= x.estimated
         unpriced ||= x.unpriced
       }
-      session = { usd, byKind, estimated, unpriced }
+      const answersUsd = byKind.chat?.usd ?? 0
+      // usd = the chat's whole life (every row of the chat); monthUsd = the part of it inside the sidebar's month window
+      // (same `since`, same time zone), so Σ chats' monthUsd + the month's unattributedUsd = the sidebar total
+      session = { usd, monthUsd, answersUsd, overheadUsd: usd - answersUsd, byKind, estimated, unpriced }
     }
     const m = month.rows[0]
-    return { month: { usd: m.usd, estimated: m.estimated, unpriced: m.unpriced }, session }
+    // answers = the model calls that wrote the chats' answers (kind 'chat'); overhead = everything else the ledger holds
+    // (intent, titles, embeddings, media, images, studio tweaks, web search); unattributed = rows with no chat (a failed
+    // first turn, a deleted chat: SET NULL keeps the spend), already inside usd
+    return {
+      month: {
+        usd: m.usd,
+        estimated: m.estimated,
+        unpriced: m.unpriced,
+        answersUsd: m.answers_usd,
+        overheadUsd: m.usd - m.answers_usd,
+        unattributedUsd: m.unattributed_usd,
+      },
+      session,
+    }
   })
 }
 
@@ -1524,7 +1917,8 @@ export async function artifactSessionId(userEmail: Ident, userToken: Ident, kind
   const table = (({ deck: 'chat_decks', spreadsheet: 'chat_spreadsheets', document: 'chat_documents' }) as Record<string, string>)[kind]
   if (!table) return null
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT session_id FROM ${table} WHERE id = $1 AND user_email = $2`, [id, userEmail])
+    // the chat the artifact belongs to, for any artifact the caller may read (her own, a project member's, a live-shared one)
+    const r = await c.query(`SELECT a.session_id FROM ${table} a WHERE a.id = $1 AND ${artifactReadSql('a', '$2', kind as ArtifactKind)}`, [id, userEmail])
     return r.rows[0]?.session_id != null ? String(r.rows[0].session_id) : null
   })
 }
@@ -1727,30 +2121,30 @@ export async function createDeck(userEmail: Ident, userToken: Ident, sessionId: 
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedDeck(c, userEmail, sessionId, title, slides, meta))
 }
 
-// Read access to an artifact (N1b): in a PERSONAL chat, the owner's; in a PROJECT
-// chat, any CURRENT member's, its creator included (leaving the project removes
-// access to what you created there too, like the conversation itself). Writes are
-// never widened: every UPDATE below keeps `user_email = me`, and the routes
-// answer a non-creator with 403 artifact_read_only before reaching them.
-// `read_only` is true for a member reading another member's artifact.
-function artifactReadSql(alias: string, emailParam: string): string {
-  return `EXISTS (SELECT 1 FROM chat_sessions rs WHERE rs.id = ${alias}.session_id AND ` +
-    `((rs.project_id IS NULL AND ${alias}.user_email = ${emailParam}) OR ` +
-    `(rs.project_id IS NOT NULL AND ${memberOfProjectSql('rs.project_id')})))`
-}
+// Read access to an artifact (N1b, SH7): the two-branch SQL of server/artifactAccess.ts. The session
+// branch: her own personal chat (whoever created the artifact in it), a project chat she belongs to, a
+// chat shared with her LIVE. The artifact branch: the artifact itself is shared with her LIVE, with no
+// join to chat_sessions (an artifact-only recipient cannot read the chat row).
+// `read_only` is true when she may read but not write it: another member's artifact in a project chat,
+// or a live share at view. The routes answer a read-only caller with 403 artifact_read_only before any write.
+const readOnlyOf = (alias: string, kind: ArtifactKind) => `NOT ${artifactWriteSql(alias, '$2', kind)}`
+/** 1 when the artifact is shared LIVE with somebody (any valid live share of its chat or of itself): a save then needs its base revision. */
+const liveSharedOf = (alias: string, kind: ArtifactKind) => liveSharedArtifactSql(alias, kind)
 
 export async function getDeck(userEmail: Ident, userToken: Ident, deckId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.slides, d.meta, d.revision, d.user_email, d.user_email <> $2 AS read_only
-         FROM chat_decks d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.slides, d.meta, d.revision, d.user_email, ${readOnlyOf('d', 'deck')} AS read_only,
+           ${liveSharedOf('d', 'deck')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
+         FROM chat_decks d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'deck')}`, [
       deckId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    // sessionId lets an editor pull the originating conversation for grounding;
-    // kept off the enumerable spread so it never leaks into the persisted meta.
-    return { id: String(x.id), sessionId: x.session_id != null ? String(x.session_id) : null, title: x.title, slides: x.slides || [], ...(x.meta || {}), revision: Number(x.revision), read_only: x.read_only === true }
+    // sessionId lets an editor pull the originating conversation for grounding (only when she can read that chat: an artifact-only
+    // recipient gets none); kept off the enumerable spread so it never leaks into the persisted meta.
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, slides: x.slides || [], ...(x.meta || {}), revision: Number(x.revision), read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
@@ -1762,9 +2156,32 @@ export async function getDeck(userEmail: Ident, userToken: Ident, deckId: Id) {
 // sweep that got the session first deletes it before the edit writes anything
 // (the edit then matches no row). Without it, the sweep could wait on the
 // artifact row in its cascade and delete the just-committed edit (QA W2-5 r2).
+const KIND_OF_TABLE: Record<string, ArtifactKind> = { chat_decks: 'deck', chat_spreadsheets: 'spreadsheet', chat_documents: 'document', chat_images: 'image' }
 function touchSessionOfArtifact(table: string): string {
+  // the chat of an artifact the caller may WRITE, touched when she may also post to the chat (an artifact-only editor has no chat: nothing to touch)
   return `UPDATE chat_sessions SET updated_at = NOW()
-           WHERE id = (SELECT session_id FROM ${table} WHERE id = $1 AND user_email = $2) AND ${sessionAccessSql('chat_sessions', '$2')}`
+           WHERE id = (SELECT a.session_id FROM ${table} a WHERE a.id = $1 AND ${artifactWriteSql('a', '$2', KIND_OF_TABLE[table] as ArtifactKind)}) AND ${sessionPostSql('chat_sessions', '$2')}`
+}
+
+/** A version-making write: vN+1, and a legacy row (version_no 0) goes 0 -> 2 (v1 `legacy` is sealed from what the row was, v2 is this write). */
+const VERSION_BUMP_SQL = 'version_no = CASE WHEN version_no = 0 THEN 2 ELSE version_no + 1 END'
+/** A manual write only matches an artifact no live lease holds: it never overwrites an AI edit in flight and never clears its lease. */
+const NO_LIVE_LEASE_SQL = '(tweak_claim_until IS NULL OR tweak_claim_until <= now())'
+/** What a client may name as the source of a committing save (the server never takes any other from a request). */
+export type StudioSource = 'studio_save' | 'studio_ai'
+export interface StudioWriteOpts {
+  /** a save that makes a version (Save, Accept); absent = an autosave: the head changes, no version is written */
+  commit?: boolean
+  source?: StudioSource
+  /** the visual-review outcome the holder's committing write records on the version it makes (only a claim-fenced write may carry it) */
+  review?: 'passed' | 'fixed' | 'incomplete'
+}
+/** Who is writing, for the head trigger: the holder (its claim) or a manual save (none); and the source a committing write records. */
+async function declareWrite(c: DbClient, claim: string | null, opts: StudioWriteOpts) {
+  // an AI edit that writes IS the AI's version; a client may name only studio_save or studio_ai (anything else is studio_save)
+  const source: StudioSource = claim != null || opts.source === 'studio_ai' ? 'studio_ai' : 'studio_save'
+  await withLeaseWrite(c, claim != null ? { claim } : null, source)
+  if (claim != null && opts.review) await c.query(`SELECT set_config('app.version_review', $1, true)`, [opts.review])
 }
 
 /**
@@ -1772,6 +2189,11 @@ function touchSessionOfArtifact(table: string): string {
  * The write bumps `revision` in the same UPDATE; with a `baseRevision` it only matches
  * that revision (N6), so a save from a stale copy matches no row. Without one (an old
  * client) it writes unconditionally and still bumps.
+ *
+ * The lease (versioning-v2): a write with a `claim` is the HOLDER's (an AI edit that wrote: fenced by its own token, it clears the lease and is a version,
+ * `bump`); a write without one is a manual save and only matches a deck NO live lease holds (it never steals or clears someone's lease; the head trigger
+ * refuses it too, 55006, as the backstop). `bump` makes the write a version (vN+1, a legacy row 0 -> 2); without it the save is an autosave: the head
+ * changes and the trigger marks it a draft.
  */
 export function deckEditStatements(
   deckId: Id,
@@ -1780,7 +2202,8 @@ export function deckEditStatements(
   slides: unknown,
   meta: unknown,
   baseRevision: number | null = null,
-  claim: string | null = null
+  claim: string | null = null,
+  bump = false
 ): [string, unknown[]][] {
   const params: unknown[] = [title, JSON.stringify(slides), JSON.stringify(meta || {}), deckId, userEmail]
   if (baseRevision != null) params.push(baseRevision)
@@ -1791,9 +2214,9 @@ export function deckEditStatements(
   return [
     [touchSessionOfArtifact('chat_decks'), [deckId, userEmail]],
     [
-      `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(),
-              tweak_claim = NULL, tweak_claim_until = NULL
-        WHERE id = $4 AND user_email = $5${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ''}
+      `UPDATE chat_decks SET title = $1, slides = $2, meta = $3, revision = revision + 1, updated_at = NOW(), updated_by = $5,
+              tweak_claim = NULL, tweak_claim_until = NULL${bump ? ', ' + VERSION_BUMP_SQL : ''}
+        WHERE id = $4 AND ${artifactWriteSql('chat_decks', '$5', 'deck')}${baseRevision != null ? ' AND revision = $6' : ''}${claimParam ? ' AND tweak_claim = ' + claimParam + '::uuid' : ' AND ' + NO_LIVE_LEASE_SQL}
         RETURNING revision`,
       params,
     ],
@@ -1813,11 +2236,14 @@ export async function updateDeckSlides(
   slides: unknown,
   meta: unknown,
   baseRevision: number | null = null,
-  claim: string | null = null
+  claim: string | null = null,
+  opts: StudioWriteOpts = {}
 ) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     let last: { rows: Row[] } | undefined
-    for (const [sql, params] of deckEditStatements(deckId, userEmail, title, slides, meta, baseRevision, claim)) last = await c.query(sql, params)
+    // who is writing, for the head trigger's lease lock: the claim-fenced AI edit is the holder; a manual save holds nothing and is refused under a lease
+    await declareWrite(c, claim, opts)
+    for (const [sql, params] of deckEditStatements(deckId, userEmail, title, slides, meta, baseRevision, claim, claim != null || opts.commit === true)) last = await c.query(sql, params)
     const done = (last as { rows: Row[] }).rows
     return done.length ? { revision: Number((done[0] as Row).revision) } : null
   })
@@ -1835,24 +2261,16 @@ export const DECK_TWEAK_LEASE_SECONDS = 120
  * The lease is not an edit: revision and updated_at stay as they were.
  */
 export async function claimDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, baseRevision: number | null = null) {
-  const claim = randomUUID()
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(
-      `UPDATE chat_decks SET tweak_claim = $3, tweak_claim_until = now() + ($4 || ' seconds')::interval
-        WHERE id = $1 AND user_email = $2 AND ($5::int IS NULL OR revision = $5::int)
-          AND (tweak_claim_until IS NULL OR tweak_claim_until < now())
-        RETURNING revision`,
-      [deckId, userEmail, claim, String(DECK_TWEAK_LEASE_SECONDS), baseRevision]
-    )
-    return r.rows.length ? { claim, revision: Number(r.rows[0].revision) } : null
-  })
+  const got = await claimArtifact(String(userEmail), userToken, 'deck', deckId, { baseRevision, phase: 'generating', seconds: DECK_TWEAK_LEASE_SECONDS })
+  return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null // busy reads as null here: the route reads the deck again to tell which
 }
+
+/** Whether another edit holds the artifact right now: { phase, retryAfterMs } for the 409 <kind>_busy, or null (not held, or not readable by the caller). */
+export const artifactBusy = (userEmail: Ident, userToken: Ident, kind: VersionedKind, id: Id) => readArtifactBusy(String(userEmail), userToken, kind, id)
 
 /** Gives the lease back (an edit that ended without writing). Only the holder's own claim is cleared. */
 export async function releaseDeckTweak(userEmail: Ident, userToken: Ident, deckId: Id, claim: unknown) {
-  await withTx(userEmail, userToken, (c: DbClient) =>
-    c.query(`UPDATE chat_decks SET tweak_claim = NULL, tweak_claim_until = NULL WHERE id = $1 AND user_email = $2 AND tweak_claim = $3`, [deckId, userEmail, claim])
-  )
+  await releaseArtifact({ email: String(userEmail), token: userToken, kind: 'deck', id: String(deckId), claim: String(claim), revision: 0 })
 }
 
 // ---- spreadsheets (see sanitizeSpreadsheet in blocks.js) — mirrors the deck
@@ -1864,29 +2282,81 @@ export async function createSpreadsheet(userEmail: Ident, userToken: Ident, sess
 
 export async function getSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.spec, d.user_email <> $2 AS read_only
-         FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.spec, d.revision, d.updated_by, ${readOnlyOf('d', 'spreadsheet')} AS read_only, ${liveSharedOf('d', 'spreadsheet')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
+         FROM chat_spreadsheets d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'spreadsheet')}`, [
       sheetId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, ...(x.spec || {}), read_only: x.read_only === true }
+    // sessionId (the chat of the artifact) only when the caller can read that chat, as for decks: the update_* tools refuse an artifact of another chat
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, ...(x.spec || {}), revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
-// Resolves true when a row was written, false when none matched (the chat was swept by
-// the retention job, or the row is not the caller's): the route answers 404 for false.
-export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown) {
+/**
+ * The write behind updateSpreadsheet / updateDocument (SH4): one conditional UPDATE that bumps `revision`,
+ * records `updated_by = caller`, clears the AI-edit lease, and (with `baseRevision`) only matches that
+ * revision, so a save from a stale copy matches no row. `claim` fences an AI edit's own write by its lease
+ * token (same as decks, N6 QA r2).
+ */
+function artifactEditSql(table: string, sets: string, setParams: unknown[], id: Id, userEmail: Ident, baseRevision: number | null, claim: string | null, bump = false): [string, unknown[]] {
+  const params: unknown[] = [...setParams, id, userEmail]
+  const idParam = '$' + (setParams.length + 1)
+  const mailParam = '$' + (setParams.length + 2)
+  let where = `id = ${idParam} AND ${artifactWriteSql(table, mailParam, KIND_OF_TABLE[table] as ArtifactKind)}`
+  if (baseRevision != null) {
+    params.push(baseRevision)
+    where += ` AND revision = $${params.length}`
+  }
+  if (claim != null) {
+    params.push(claim)
+    where += ` AND tweak_claim = $${params.length}::uuid`
+  } else {
+    where += ` AND ${NO_LIVE_LEASE_SQL}` // a manual save never overwrites an edit in flight, nor clears its lease (versioning-v2)
+  }
+  return [
+    `UPDATE ${table} SET ${sets}, revision = revision + 1, updated_at = NOW(), updated_by = ${mailParam}, tweak_claim = NULL, tweak_claim_until = NULL${bump ? ', ' + VERSION_BUMP_SQL : ''} WHERE ${where} RETURNING revision`,
+    params,
+  ]
+}
+
+async function editArtifact(userEmail: Ident, userToken: Ident, table: string, sets: string, setParams: unknown[], id: Id, baseRevision: number | null, claim: string | null, opts: StudioWriteOpts = {}) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(touchSessionOfArtifact('chat_spreadsheets'), [sheetId, userEmail]) // see updateDeckSlides
-    const r = await c.query(
-      `UPDATE chat_spreadsheets SET title = $1, spec = $2, updated_at = NOW() WHERE id = $3 AND user_email = $4`,
-      [title, JSON.stringify(spec || {}), sheetId, userEmail]
-    )
-    return (r.rowCount as number) > 0
+    await declareWrite(c, claim, opts) // the claim-fenced AI edit is the lease holder; a manual save holds nothing and is refused under a lease
+    await c.query(touchSessionOfArtifact(table), [id, userEmail]) // see updateDeckSlides
+    const [sql, params] = artifactEditSql(table, sets, setParams, id, userEmail, baseRevision, claim, claim != null || opts.commit === true)
+    const r = await c.query(sql, params)
+    return r.rows.length ? { revision: Number((r.rows[0] as Row).revision) } : null
   })
 }
+
+/** How long an AI edit may hold a spreadsheet or a document before the lease lapses on its own (same as decks, 0014). */
+export const SPREADSHEET_TWEAK_LEASE_SECONDS = 120
+export const DOCUMENT_TWEAK_LEASE_SECONDS = 120
+
+async function claimArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, baseRevision: number | null, seconds: number) {
+  const got = await claimArtifact(String(userEmail), userToken, KIND_OF_TABLE[table] as VersionedKind, id, { baseRevision, phase: 'generating', seconds })
+  return got && 'lease' in got ? { claim: got.lease.claim, revision: got.lease.revision } : null
+}
+
+async function releaseArtifactTweak(userEmail: Ident, userToken: Ident, table: string, id: Id, claim: unknown) {
+  await releaseArtifact({ email: String(userEmail), token: userToken, kind: KIND_OF_TABLE[table] as VersionedKind, id: String(id), claim: String(claim), revision: 0 })
+}
+
+/**
+ * Saves a spreadsheet. Returns { revision } (the new one) on success, or null when no row matched: the row
+ * is gone / not the caller's, or (with `baseRevision`) it moved on since the caller read it, or (with
+ * `claim`) the AI-edit lease was no longer the caller's. The route tells them apart by reading it again.
+ */
+export async function updateSpreadsheet(userEmail: Ident, userToken: Ident, sheetId: Id, title: unknown, spec?: unknown, baseRevision: number | null = null, claim: string | null = null, opts: StudioWriteOpts = {}) {
+  return editArtifact(userEmail, userToken, 'chat_spreadsheets', 'title = $1, spec = $2', [title, JSON.stringify(spec || {})], sheetId, baseRevision, claim, opts)
+}
+/** Takes the AI-edit lease (see claimDeckTweak): one conditional UPDATE before the model call. */
+export const claimSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
+  claimArtifactTweak(userEmail, userToken, 'chat_spreadsheets', id, baseRevision, SPREADSHEET_TWEAK_LEASE_SECONDS)
+export const releaseSpreadsheetTweak = (userEmail: Ident, userToken: Ident, id: Id, claim: unknown) => releaseArtifactTweak(userEmail, userToken, 'chat_spreadsheets', id, claim)
 
 // ---- documents (the model writes a `document` prism-block as markdown) —
 // mirrors the deck/spreadsheet helpers: persisted so the Document Studio can
@@ -1897,28 +2367,25 @@ export async function createDocument(userEmail: Ident, userToken: Ident, session
 
 export async function getDocument(userEmail: Ident, userToken: Ident, docId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
-    const r = await c.query(`SELECT d.id, d.title, d.markdown, d.user_email <> $2 AS read_only
-         FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`, [
+    const r = await c.query(`SELECT d.id, d.session_id, d.title, d.markdown, d.revision, d.updated_by, ${readOnlyOf('d', 'document')} AS read_only, ${liveSharedOf('d', 'document')} AS live_shared,
+           EXISTS (SELECT 1 FROM chat_sessions vs WHERE vs.id = d.session_id) AS chat_visible
+         FROM chat_documents d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'document')}`, [
       docId,
       userEmail,
     ])
     if (!r.rows.length) return null
     const x = r.rows[0]
-    return { id: String(x.id), title: x.title, markdown: x.markdown || '', read_only: x.read_only === true }
+    return { id: String(x.id), sessionId: x.session_id != null && x.chat_visible === true ? String(x.session_id) : null, title: x.title, markdown: x.markdown || '', revision: Number(x.revision), updated_by: x.updated_by ?? null, read_only: x.read_only === true, live_shared: x.live_shared === true }
   })
 }
 
-// Resolves true when a row was written, false when none matched (see updateSpreadsheet).
-export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null) {
-  return withTx(userEmail, userToken, async (c: DbClient) => {
-    await c.query(touchSessionOfArtifact('chat_documents'), [docId, userEmail]) // see updateDeckSlides
-    const r = await c.query(
-      `UPDATE chat_documents SET title = $1, markdown = $2, updated_at = NOW() WHERE id = $3 AND user_email = $4`,
-      [title, markdown || '', docId, userEmail]
-    )
-    return (r.rowCount as number) > 0
-  })
+/** Saves a document; same contract as updateSpreadsheet. */
+export async function updateDocument(userEmail: Ident, userToken: Ident, docId: Id, title: unknown, markdown?: string | null, baseRevision: number | null = null, claim: string | null = null, opts: StudioWriteOpts = {}) {
+  return editArtifact(userEmail, userToken, 'chat_documents', 'title = $1, markdown = $2', [title, markdown || ''], docId, baseRevision, claim, opts)
 }
+export const claimDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, baseRevision: number | null = null) =>
+  claimArtifactTweak(userEmail, userToken, 'chat_documents', id, baseRevision, DOCUMENT_TWEAK_LEASE_SECONDS)
+export const releaseDocumentTweak = (userEmail: Ident, userToken: Ident, id: Id, claim: unknown) => releaseArtifactTweak(userEmail, userToken, 'chat_documents', id, claim)
 
 // ---- generated images (bytes on a UC Volume; row keeps the path) — the binary
 // sibling of decks/spreadsheets. createImage stores the volume_path that the
@@ -1932,9 +2399,9 @@ export async function createImage(userEmail: Ident, userToken: Ident, sessionId:
 export async function getImage(userEmail: Ident, userToken: Ident, imageId: Id) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
-      `SELECT d.id, d.prompt, d.model, d.volume_path, d.content_type, d.user_email <> $2 AS read_only,
-              EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = d.session_id AND ps.project_id IS NOT NULL) AS shared
-         FROM chat_images d WHERE d.id = $1 AND ${artifactReadSql('d', '$2')}`,
+      `SELECT d.id, d.prompt, d.model, d.volume_path, d.content_type, ${readOnlyOf('d', 'image')} AS read_only,
+              (EXISTS (SELECT 1 FROM chat_sessions ps WHERE ps.id = d.session_id AND ps.project_id IS NOT NULL) OR ${liveSharedOf('d', 'image')}) AS shared
+         FROM chat_images d WHERE d.id = $1 AND ${artifactReadSql('d', '$2', 'image')}`,
       [imageId, userEmail]
     )
     if (!r.rows.length) return null

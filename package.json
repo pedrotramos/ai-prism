@@ -1,6 +1,6 @@
 {
   "name": "ai-prism",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "private": true,
   "description": "AI Prism — multi-model LLM workspace on Databricks AI Gateway",
   "type": "module",
@@ -27,6 +27,7 @@
     "local:reset": "bash scripts/local-postgres.sh reset",
     "local:seed": "node --env-file=.env.local scripts/seed-local.mjs",
     "build:client": "vite build",
+    "check:chart-chunks": "node scripts/check-chart-chunks.mjs",
     "typecheck": "tsc --noEmit",
     "build:server": "node scripts/build-appkit.mjs",
     "bundle": "npm run build:client && npm run build:server",
@@ -44,6 +45,9 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@databricks/appkit": "0.76.1",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@fontsource/ibm-plex-serif": "^5.3.0",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@opentelemetry/api": "1.9.0",
@@ -53,16 +57,19 @@
     "@types/node": "22.20.5",
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
+    "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.1.0",
     "esbuild": "^0.24.2",
+    "eventsource": "3.0.7",
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "jszip": "^3.10.1",
     "lighthouse": "13.6.0",
     "lucide-static": "^1.22.0",
     "mammoth": "^1.8.0",
+    "mapshaper": "0.8.15",
     "marked": "^18.0.7",
     "multer": "^2.0.1",
     "pdf-parse": "^1.1.1",
@@ -83,6 +90,19 @@
     "xlsx": "^0.18.5"
   },
   "dependencies": {
-    "sanitize-html": "2.18.2"
+    "@resvg/resvg-wasm": "2.6.2",
+    "@sparticuz/chromium": "^138.0.2",
+    "@xyflow/react": "^13.0.3",
+    "axe-core": "4.14.0",
+    "d3-geo": "3.1.2",
+    "dom-serializer": "3.1.1",
+    "domhandler": "6.0.1",
+    "echarts": "6.1.0",
+    "entities": "8.1.0",
+    "htmlparser2": "12.0.0",
+    "playwright-core": "1.65.0",
+    "sanitize-html": "2.18.2",
+    "yauzl": "^3.4.0",
+    "zod": "4.4.3"
   }
 }

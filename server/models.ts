@@ -68,9 +68,15 @@ export async function getUserModels(req: ModelsReq) {
 // default). Uses the cache populated by getUserModels — call after it, or it
 // simply allows only what was last cached (safe: worst case the default).
 export function resolveModelId(requested?: unknown) {
-  const def = userModelsCache.list[0]?.id || MODELS[0]!.id
+  return pickModelId(userModelsCache.list, requested, MODELS[0]!.id)
+}
+
+// The requested id when it is still offered, else the app default (the first offered model, or `last`). A chat, an agent or a
+// user default that points at a model an admin removed lands here and quietly runs on the default instead of failing.
+export function pickModelId(list: { id: string }[], requested: unknown, last: string): string {
+  const def = list[0]?.id || last
   if (typeof requested !== 'string' || !requested) return def
-  return userModelsCache.ids.has(requested) ? requested : def
+  return list.some((m) => m.id === requested) ? requested : def
 }
 
 // Forces the next getUserModels() to reload the catalog (after an admin edit).

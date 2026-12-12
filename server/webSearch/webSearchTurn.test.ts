@@ -5,6 +5,7 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/webSearch/webSearchTurn.test.ts
+import { sseData } from '../../shared/sse.ts'
 import test, { before, after, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -18,7 +19,8 @@ import { startFakeGateway } from '../../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -77,7 +79,7 @@ let server: Server | undefined
 let base: string
 
 const as = (email: string, init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': email } })
-const parseSse = (text: string): Loose[] => text.split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5).trim()))
+const parseSse = (text: string): Loose[] => text.split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string))
 async function readTurn(res: Response): Promise<Loose> {
   const type = res.headers.get('content-type') || ''
   if (res.status === 200 && type.includes('text/event-stream')) return { status: 200, events: parseSse(await res.text()) }
@@ -126,11 +128,16 @@ const searchPrompt = (tag: string) => `Pesquise na web [fake:tool:web_search] ${
 const ledger = (sessionId: string) => query(`SELECT kind, model, cost_usd, prompt_tokens, completion_tokens FROM usage_ledger WHERE session_id = $1 AND kind = 'web_search' ORDER BY id`, [sessionId])
 const sessionOf = (r: Loose) => String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
 const toolResult = (r: Loose) => r.events.find((e: Loose) => e.type === 'tool_result')
-/** Chat-completion requests whose last user message contains `tag`. */
-function requestsFor(tag: string): Loose[] {
+/** Every chat-completion request whose messages contain `tag`: the turn's own rounds AND background calls such as the sidebar title. */
+function gatewayRequestsFor(tag: string): Loose[] {
   // only called inside the (non-skipped) suite, where the gateway exists
   return gw!.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && JSON.stringify(r.body?.messages || []).includes(tag))
 }
+/**
+ * The turn's own rounds (streamed), in order. The title call is non-streamed, carries the prompt too and is fired
+ * concurrently with the turn, so its position in the log depends on scheduling: never index into it as "the turn".
+ */
+const requestsFor = (tag: string): Loose[] => gatewayRequestsFor(tag).filter((r: Loose) => r.body?.stream)
 
 const mcpError = (message: string, code: unknown) => Object.assign(new Error(message), { code })
 function installMcp(servers: Record<string, Loose>) {
@@ -214,8 +221,8 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.equal(candidateState(USER, { kind: 'managed-mcp', service: MANAGED }).code, 'forbidden')
     assert.equal(candidateState(OTHER, { kind: 'managed-mcp', service: MANAGED }).state, 'unknown')
     // AC9: the designated service's tool descriptions and instructions appear in no gateway request
-    const bodies = requestsFor(tag).map((q: Loose) => JSON.stringify(q.body))
-    assert.ok(bodies.length >= 2, 'the tool round and the answer round')
+    const bodies = gatewayRequestsFor(tag).map((q: Loose) => JSON.stringify(q.body))
+    assert.ok(requestsFor(tag).length >= 2, 'the tool round and the answer round')
     for (const b of bodies) {
       assert.ok(!b.includes(FIRECRAWL_INSTRUCTIONS))
       for (const t of FIRECRAWL_TOOLS) assert.ok(!b.includes(t.description), `description of ${t.name} leaked`)
@@ -224,6 +231,22 @@ describe('web search turns', { skip: SKIP }, () => {
     // the tool offered to the model is the native one
     const offered = requestsFor(tag)[0].body.tools.map((t: Loose) => t.function.name)
     assert.ok(offered.includes('web_search') && offered.includes('web_fetch'))
+  })
+
+  test('regression: a background title request that reaches the gateway first is not taken for the turn\'s own request', async () => {
+    // The sidebar title is a separate non-streamed Haiku call (no tools) that carries the user's prompt and
+    // is fired concurrently with the turn, so on a loaded runner it can be recorded BEFORE the turn's first
+    // request. CI hit that (TypeError reading `.map` of undefined tools). Force that arrival order here.
+    installMcp({ [MANAGED]: managedServer() })
+    await ws.warmWebSearch({ token: 'x', email: USER })
+    const tag = `order-${randomUUID().slice(0, 6)}`
+    assert.equal((await chat(USER, { prompt: `Qual a taxa Selic hoje? (${tag})` })).status, 200)
+    await waitFor(() => gatewayRequestsFor(tag).some((q: Loose) => !q.body?.stream))
+    const log = gw!.requests
+    const titleFirst = [...log.filter((r: Loose) => !r.body?.stream), ...log.filter((r: Loose) => r.body?.stream)]
+    log.splice(0, log.length, ...titleFirst)
+    const offered = requestsFor(tag)[0].body.tools.map((t: Loose) => t.function.name)
+    assert.ok(offered.includes('web_search') && offered.includes('web_fetch'), offered.join(','))
   })
 
   test('AC3: both MCP candidates fail → brave answers, cost 0.005', async () => {
@@ -252,7 +275,7 @@ describe('web search turns', { skip: SKIP }, () => {
     const r = await chat(USER, { prompt: `Escreva um documento sobre a Selic (${tag})` })
     assert.equal(r.status, 200)
     assert.ok(r.events.some((e: Loose) => e.type === 'done'))
-    const reqs = requestsFor(tag).filter((q: Loose) => q.body?.stream)
+    const reqs = requestsFor(tag)
     assert.ok(reqs.length >= 1)
     for (const q of reqs) {
       const offered = (q.body.tools || []).map((t: Loose) => t.function.name)
@@ -274,7 +297,7 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.equal(tr.status, 'error')
     assert.match(tr.result, /estimativa/)
     assert.ok(!tr.result.includes(QUERY) && !tr.result.includes(`upstream-detail-${RUN}`))
-    const answerRound = requestsFor(tag).filter((q: Loose) => q.body?.stream).at(-1).body.messages
+    const answerRound = requestsFor(tag).at(-1).body.messages
     const toolMsg = answerRound.find((m: Loose) => m.role === 'tool')
     // a prompt-cached message arrives as text blocks
     const content = typeof toolMsg.content === 'string' ? toolMsg.content : toolMsg.content.map((b: Loose) => b?.text || '').join('')
@@ -292,12 +315,15 @@ describe('web search turns', { skip: SKIP }, () => {
       enabledTools: [{ kind: 'mcp-external', connectionName: MANAGED }, { kind: 'mcp-external', connectionName: EXT }],
     })
     assert.equal(r.status, 200)
-    const offered = (requestsFor(tag).find((q: Loose) => q.body?.stream).body.tools || []).map((t: Loose) => t.function.name)
+    const offered = (requestsFor(tag)[0].body.tools || []).map((t: Loose) => t.function.name)
     assert.ok(offered.includes('web_search'))
     assert.ok(!offered.some((n: Loose) => n.startsWith('mcp_')), offered.join(','))
   })
 
-  test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async () => {
+  test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async (t: Loose) => {
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    process.env.TURN_RUNNER = '0'
+    t.after(() => delete process.env.TURN_RUNNER)
     env.WEB_SEARCH_MCP_SERVICE = EXT
     let open!: () => void
     const gate = new Promise<void>((r) => (open = r))
@@ -346,5 +372,46 @@ describe('web search turns', { skip: SKIP }, () => {
     assert.deepEqual(shape(viaCont), shape(viaChat))
     const rows = await waitFor(async () => ((await ledger(sessionId)).length === 3 ? ledger(sessionId) : null))
     assert.equal(rows?.length, 3, 'one row per answered search on each route')
+  })
+
+  test('conversation opt-out: with { kind: "web-search", off: true } neither web_search nor web_fetch is offered on chat, continue and regenerate', async () => {
+    installMcp({ [MANAGED]: managedServer() })
+    await ws.warmWebSearch({ token: 'x', email: USER })
+    const sessionId = await newSession()
+    const toolNames = (since: number): string[][] =>
+      gw!.requests
+        .slice(since)
+        .filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream) // the turn's rounds, not the background title call
+        .map((r: Loose) => (r.body?.tools || []).map((x: Loose) => x.function?.name))
+    const prompt = `Qual a taxa Selic hoje? (optout ${RUN})`
+    const OFF = [{ kind: 'web-search', off: true }]
+    const run = async (enabledTools: Loose[]) => {
+      const out: Record<string, string[][]> = {}
+      let n = gw!.requests.length
+      assert.equal((await chat(USER, { prompt, sessionId, enabledTools })).status, 200)
+      out.chat = toolNames(n)
+      n = gw!.requests.length
+      assert.equal((await postTurn(USER, `/api/sessions/${sessionId}/messages/${await lastAssistantId(sessionId)}/regenerate`, { enabledTools })).status, 200)
+      out.regenerate = toolNames(n)
+      await query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'user', $2)`, [sessionId, prompt])
+      n = gw!.requests.length
+      assert.equal((await postTurn(USER, `/api/sessions/${sessionId}/continue`, { enabledTools })).status, 200)
+      out.continue = toolNames(n)
+      return out
+    }
+    // control: without the opt-out the model is offered both tools on every route (so the assertion below can fail)
+    const on = await run([])
+    for (const [route, reqs] of Object.entries(on)) {
+      assert.ok(reqs.length > 0, `${route}: the model was called`)
+      assert.ok(reqs[0]!.includes('web_search') && reqs[0]!.includes('web_fetch'), `${route}: offered by default`)
+    }
+    const off = await run(OFF)
+    for (const [route, reqs] of Object.entries(off)) {
+      assert.ok(reqs.length > 0, `${route}: the model was called`)
+      for (const names of reqs) {
+        assert.ok(!names.includes('web_search'), `${route}: web_search offered despite the opt-out`)
+        assert.ok(!names.includes('web_fetch'), `${route}: web_fetch offered despite the opt-out`)
+      }
+    }
   })
 })

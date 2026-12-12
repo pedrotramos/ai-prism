@@ -28,7 +28,7 @@ export interface BudgetViolation {
 }
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 type Attachment = string | { dataUrl?: string; visionUrl?: string | null } | null | undefined
-type BudgetError = Error & { budget?: BudgetViolation | null; status?: number; conflict?: unknown; busy?: boolean }
+type BudgetError = Error & { budget?: BudgetViolation | null; status?: number; conflict?: unknown; busy?: boolean; retryAfterMs?: number; phase?: 'generating' | 'reviewing' }
 
 let encoder: TextEncoder | null = null
 function utf8Bytes(s: string) {
@@ -149,6 +149,11 @@ export async function deckRequest(method: string, url: string, body: unknown) {
   // N6: a save/AI edit based on a stale revision. `conflict` is the server's current deck.
   if (r.status === 409 && payload?.code === 'deck_conflict' && payload.deck) err.conflict = payload.deck
   // another AI edit holds the deck right now: nothing was spent, try again in a moment
-  if (r.status === 409 && payload?.code === 'deck_busy') err.busy = true
+  if (r.status === 409 && payload?.code === 'deck_busy') {
+    err.busy = true
+    // versioning-v2: what the server says about the wait (the lease phase and how long until it lapses); the save queue retries once after it
+    if (typeof payload.retryAfterMs === 'number') err.retryAfterMs = payload.retryAfterMs
+    if (payload.phase === 'generating' || payload.phase === 'reviewing') err.phase = payload.phase
+  }
   throw err
 }

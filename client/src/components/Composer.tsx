@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { Dispatch, SetStateAction } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import * as Icon from './Icons.tsx'
 import { createRecognizer, dictationSupported } from '../lib/speech.ts'
 import { useI18n } from '../lib/i18n.tsx'
@@ -9,12 +9,21 @@ import {
   nextIndex,
   parseSkillPrefix,
   parseSlashCommand,
+  prefillText,
   slashMenuItems,
+  SLASH_COMMANDS,
 } from '../lib/slashCommands.ts'
 import SlashMenu, { SlashHelp, slashItemId } from './composer/SlashMenu.tsx'
 import PlusMenu from './composer/PlusMenu.tsx'
 import AttachmentChips from './composer/AttachmentChips.tsx'
 import ToolChips from './composer/ToolChips.tsx'
+import BundleConfirm from './composer/BundleConfirm.tsx'
+import type { PendingFolder } from './composer/BundleConfirm.tsx'
+import { BundleTooLargeError, bundleOriginOf, collectFromDrop, entriesFromFileList, markBundle, MAX_WALK, packFolder, prefilter, refusalText, setBundleMeta } from '../lib/folderBundle.ts'
+import type { ArchiveSupport, BundleEntry } from '../lib/folderBundle.ts'
+import { AgentChips, AgentMentionMenu, agentOptionId } from './composer/AgentMention.tsx'
+import { applyMention, filterAgents, mentionQuery } from '../lib/agentMention.ts'
+import type { CatalogAgent } from '../lib/agentCatalog.ts'
 
 // The message composer: text box, "/" command menu, "+" menu (files, images,
 // audio/video, commands), attachment and pinned-skill chips, dictation, voice
@@ -39,6 +48,12 @@ import ToolChips from './composer/ToolChips.tsx'
 // parses it) and /ajuda (answered here). `models` feeds the second step of
 // /modelo; `skills` lets "/<skill>" pin an authored skill for the next message,
 // sent as `opts.skills` (skill ids) to onSend(text, files, opts).
+//
+// Folders and ZIPs (B31-4): when the server publishes `archive` (GET /api/models), the "+" menu gains "Attach folder", a
+// dropped folder is walked, and a .zip is accepted. A folder is prefiltered with the server's policy, one confirm line shows
+// the counts, and only then is it packed into ONE .zip File (lib/folderBundle.ts); the server stays the authority.
+// "@" lists the agents the caller can run (`agents`, from /api/agent-catalog) and picking one adds a chip; the chips' keys are sent as `opts.agents`
+// (the turn's `mentionedAgents`). The chip is state, not text in the message.
 
 const DICTATION_LANG: Record<string, string> = { pt: 'pt-BR', en: 'en-US', es: 'es-ES' }
 
@@ -75,19 +90,38 @@ type MenuItems = NonNullable<ReturnType<typeof slashMenuItems<ComposerSkill, Com
 interface ComposerProps {
   value: string
   onChange: (value: string) => void
-  onSend: (text: string, files: File[], opts?: { skills: (string | number)[] }) => void
+  onSend: (text: string, files: File[], opts?: { skills?: (string | number)[]; agents?: string[] }) => void
   onStop: () => void
   streaming: boolean
   files: File[]
   setFiles: Dispatch<SetStateAction<File[]>>
   supportedExt?: string[]
   mediaExt?: string[]
+  /** ZIP / folder attachments: null or absent hides every entry point (ARCHIVE_UPLOADS=off) */
+  archive?: ArchiveSupport | null
   onOpenVoice: () => void
   onCommand?: (id: string, arg: string) => void
   commands?: Iterable<string>
   models?: ComposerModel[]
   skills?: ComposerSkill[]
+  /** the agents the caller can run: the `@` list; none (or absent) turns the mention off */
+  agents?: CatalogAgent[]
+  /** an agent to start with as a chip (the Agents tab's "Use in chat"): added once, then `onSeedAgentTaken` clears it */
+  /** changes whenever the conversation on screen changes: the mentions belong to one chat and do not cross into the next */
+  chatKey?: string | number
+  seedAgent?: CatalogAgent | null
+  onSeedAgentTaken?: () => void
   onStartTemporary?: () => void
+  /** Selected sources, shown as removable chips above the message box. */
+  sourceChips?: ReactNode
+  /** Tools button (icon stack and count). */
+  toolsButton?: ReactNode
+  /** Response-style picker. */
+  styleButton?: ReactNode
+  /** the per-chat picker of the released Unity Catalog skills (SK2); renders nothing when none is readable */
+  skillsButton?: ReactNode
+  /** Model picker trigger. */
+  modelButton?: ReactNode
 }
 
 export default function Composer({
@@ -100,16 +134,27 @@ export default function Composer({
   setFiles,
   supportedExt,
   mediaExt,
+  archive,
   onOpenVoice,
   onCommand,
   commands,
   models,
   skills,
+  agents,
+  seedAgent,
+  onSeedAgentTaken,
+  chatKey,
   onStartTemporary,
+  sourceChips,
+  toolsButton,
+  styleButton,
+  skillsButton,
+  modelButton,
 }: ComposerProps) {
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const { t, locale } = useI18n() as { t: Translate; locale: string }
   const fileInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const recRef = useRef<RecognizerControls | null>(null)
   const baseRef = useRef('')
@@ -122,6 +167,32 @@ export default function Composer({
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const [pinned, setPinned] = useState<ComposerSkill[]>([])
+  // folders waiting for their confirm line (a drop can bring several), and why one was refused outright
+  const [pendingFolders, setPendingFolders] = useState<PendingFolder[]>([])
+  const [packing, setPacking] = useState(false)
+  const [folderNotice, setFolderNotice] = useState('')
+  // agents mentioned with `@` for the next message, and the "@" menu state
+  const [mentioned, setMentioned] = useState<CatalogAgent[]>([])
+  // mentions are per chat: a new conversation starts with none (declared before the seed so a seed for the new chat is added after the reset)
+  useEffect(() => setMentioned([]), [chatKey])
+  // the agent the Agents tab opened this chat with: a chip, taken once
+  useEffect(() => {
+    if (!seedAgent) return
+    setMentioned((prev) => (prev.some((m) => m.key === seedAgent.key) ? prev : [...prev, seedAgent]))
+    onSeedAgentTaken?.()
+  }, [seedAgent]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [caret, setCaret] = useState(0)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
+  // where the caret goes once the text without the picked `@query` is rendered (set in the same commit, so fast typing cannot race it)
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const ta = taRef.current
+    if (pendingCaret.current === null || !ta) return
+    ta.focus()
+    ta.setSelectionRange(pendingCaret.current, pendingCaret.current)
+    pendingCaret.current = null
+  }, [value])
 
   const media = mediaExt || []
   const available = useMemo(() => availableCommandIds({ hasHandler: !!onCommand, commands }), [onCommand, commands])
@@ -131,10 +202,20 @@ export default function Composer({
   )
   const items = dismissedFor === value ? null : allItems
   const menuOpen = !!items
+  // the "@" suggestions: only while the "/" menu is closed and there is a mention under the caret
+  const mentionAt = !menuOpen && agents?.length ? mentionQuery(value, caret) : null
+  const suggestions = useMemo(
+    () => (mentionAt ? filterAgents((agents || []).filter((a) => !mentioned.some((m) => m.key === a.key)), mentionAt.query) : []),
+    [mentionAt?.start, mentionAt?.query, agents, mentioned] // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const mentionOpen = !!mentionAt && suggestions.length > 0 && mentionDismissed !== value
+  const mentionActive = mentionOpen ? Math.min(mentionIndex, suggestions.length - 1) : -1
+  const popupOpen = menuOpen || mentionOpen
   const activeIndex = menuOpen ? Math.min(menuIndex, items.length - 1) : -1
 
   // a new filter result starts at the top
   useEffect(() => setMenuIndex(0), [allItems])
+  useEffect(() => setMentionIndex(0), [mentionAt?.query])
 
   // auto-grow the textarea with its content (up to max-h-48) — a fixed
   // one-line box feels cramped, especially in the narrow focus-mode column
@@ -150,6 +231,8 @@ export default function Composer({
   const addFiles = (list: ArrayLike<File> | null | undefined) => {
     const incoming = Array.from(list || [])
     if (!incoming.length) return
+    // a .zip the user picked or dropped is an archive (the folder packer marks its own)
+    if (archive) for (const f of incoming) if (archive.extensions.some((x) => f.name.toLowerCase().endsWith('.' + x)) && !bundleOriginOf(f)) markBundle(f, 'zip')
     setFiles((prev) => {
       const names = new Set(prev.map((f) => f.name + f.size))
       return [...prev, ...incoming.filter((f) => !names.has(f.name + f.size))].slice(0, 10)
@@ -159,13 +242,46 @@ export default function Composer({
   // One hidden input serves every "+" entry; each sets its own accept list.
   // Images are always acceptable (vision input); audio/video only when the
   // workspace advertises media_extensions (transcribed server-side).
-  const docAccept = (supportedExt || []).map((e) => '.' + e)
+  const docAccept = [...(supportedExt || []), ...(archive?.extensions || [])].map((e) => '.' + e)
   const mediaAccept = [...media.map((e) => '.' + e), 'audio/*', 'video/*']
   const pickFiles = (accept: string[]) => {
     const input = fileInput.current
     if (!input) return
     input.accept = accept.join(',')
     input.click()
+  }
+
+  // A folder (picked or dropped) arrives as relative paths + files: decide what is sent, then ask once.
+  const offerFolder = (name: string, entries: BundleEntry[], truncated = false) => {
+    if (!archive) return
+    setFolderNotice('')
+    const result = prefilter(entries, archive.policy)
+    if (truncated || result.refusal === 'too_many_entries') return setFolderNotice(t('attach.refuse.too_many_entries', { max: MAX_WALK }))
+    if (result.refusal) return setFolderNotice(t(`attach.refuse.${result.refusal}`))
+    setPendingFolders((prev) => [...prev, { name: name || t('attach.folder'), result }])
+  }
+
+  const confirmFolder = async () => {
+    const head = pendingFolders[0]
+    if (!head || packing) return
+    setPacking(true)
+    try {
+      const zip = await packFolder(head.result.keep, head.name, archive?.policy.maxBytes)
+      setBundleMeta(zip, { read: head.result.keep.length, skipped: head.result.skipped.length, skippedList: head.result.skipped })
+      addFiles([zip])
+    } catch (err) {
+      // the packed ZIP is over the cap the server publishes: the same copy as a refused ZIP, and nothing is attached
+      setFolderNotice(err instanceof BundleTooLargeError ? refusalText(t, err.code) : t('attach.packFailed'))
+    } finally {
+      setPacking(false)
+      setPendingFolders((prev) => prev.slice(1))
+      focusBox()
+    }
+  }
+
+  const cancelFolder = () => {
+    setPendingFolders((prev) => prev.slice(1))
+    focusBox()
   }
 
   // Paste-to-attach: files on the clipboard (a screenshot, "copy image", a file
@@ -217,7 +333,13 @@ export default function Composer({
       e.preventDefault()
       dragDepth.current = 0
       setDragOver(false)
-      addFiles(e.dataTransfer.files)
+      // the entries must be read inside the event: the DataTransfer is empty afterwards
+      const items = archive ? Array.from(e.dataTransfer.items || []) : []
+      const entries = items.map((it) => (it.kind === 'file' ? it.webkitGetAsEntry?.() ?? null : null))
+      const dirs = entries.filter((x): x is FileSystemEntry => !!x?.isDirectory)
+      if (!dirs.length) return addFiles(e.dataTransfer.files)
+      addFiles(items.filter((it, i) => it.kind === 'file' && !entries[i]?.isDirectory).map((it) => it.getAsFile()).filter((f): f is File => !!f))
+      for (const dir of dirs) void collectFromDrop(dir as never).then((r) => offerFolder(r.folderName, r.entries, r.truncated))
     },
   }
 
@@ -228,6 +350,13 @@ export default function Composer({
     if (id === 'compact') {
       // the app parses compaction from the text it receives (lib/compaction.js)
       onSend(arg ? `/compactar ${arg}` : '/compactar', [])
+      return
+    }
+    if (SLASH_COMMANDS.some((c) => c.id === id && c.prefill)) {
+      // an artifact shortcut: the lead-in lands in the box and the caret goes there to finish it
+      onChange(prefillText(id, arg, t))
+      setHelpOpen(false)
+      focusBox()
       return
     }
     onChange('')
@@ -257,6 +386,15 @@ export default function Composer({
     focusBox()
   }
 
+  const pickMention = (agent: CatalogAgent) => {
+    if (!mentionAt) return
+    const next = applyMention(value, mentionAt)
+    setMentioned((prev) => (prev.some((m) => m.key === agent.key) ? prev : [...prev, agent]))
+    pendingCaret.current = next.caret
+    onChange(next.text)
+    setCaret(next.caret)
+  }
+
   const doSend = () => {
     if (streaming) return
     const command = parseSlashCommand(value)
@@ -277,13 +415,32 @@ export default function Composer({
       }
     }
     if (!text.trim() && files.length === 0) return
-    onSend(text, files, pins.length ? { skills: pins.map((s) => s.id) } : undefined)
+    const opts = { ...(pins.length ? { skills: pins.map((s) => s.id) } : {}), ...(mentioned.length ? { agents: mentioned.map((a) => a.key) } : {}) }
+    onSend(text, files, Object.keys(opts).length ? opts : undefined)
     setPinned([])
+    setMentioned([])
     setHelpOpen(false)
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return // IME candidate selection, not a send
+    if (mentionOpen) {
+      if (['ArrowDown', 'ArrowUp'].includes(e.key) || (e.key === 'Home' && e.ctrlKey) || (e.key === 'End' && e.ctrlKey)) {
+        e.preventDefault()
+        setMentionIndex(nextIndex(mentionActive, suggestions.length, e.key))
+        return
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault()
+        pickMention(suggestions[mentionActive]!)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setMentionDismissed(value)
+        return
+      }
+    }
     if (menuOpen) {
       if (['ArrowDown', 'ArrowUp'].includes(e.key) || (e.key === 'Home' && e.ctrlKey) || (e.key === 'End' && e.ctrlKey)) {
         e.preventDefault()
@@ -343,6 +500,9 @@ export default function Composer({
           hint: t('composer.plus.filesHint'),
           onSelect: () => pickFiles([...docAccept, 'image/*', ...(media.length ? mediaAccept : [])]),
         },
+        ...(archive
+          ? [{ id: 'folder', icon: 'Folder', label: t('attach.folder'), hint: t('attach.folderHint'), onSelect: () => folderInput.current?.click() }]
+          : []),
         { id: 'images', icon: 'Image', label: t('composer.plus.images'), hint: t('composer.plus.imagesHint'), onSelect: () => pickFiles(['image/*']) },
         ...(media.length
           ? [{ id: 'media', icon: 'Waveform', label: t('composer.plus.media'), hint: t('composer.plus.mediaHint'), onSelect: () => pickFiles(mediaAccept) }]
@@ -378,13 +538,16 @@ export default function Composer({
     <div className="px-3 md:px-0" data-composer="">
       <div
         {...dropHandlers}
-        className={`relative rounded-3xl border bg-surface transition-colors duration-fast shadow-lg shadow-black/10 ${
+        data-tour="composer"
+        // container-type: the picker labels collapse by the composer's own width, not the viewport's
+        className={`relative [container-type:inline-size] rounded-composer border bg-raised transition-colors duration-fast shadow-raised has-[textarea:focus-visible]:outline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-[color:var(--focus-ring)] ${
           dragOver ? 'border-accent ring-2 ring-accent-soft' : 'border-border'
         }`}
       >
         {menuOpen && <SlashMenu id={listId} items={items} activeIndex={activeIndex} onPick={pick} onHover={setMenuIndex} />}
+        {mentionOpen && <AgentMentionMenu id={listId} items={suggestions} activeIndex={mentionActive} onPick={pickMention} onHover={setMentionIndex} />}
         <div role="status" aria-live="polite" className="sr-only">
-          {menuOpen ? t(items.length === 1 ? 'composer.slash.countOne' : 'composer.slash.count', { n: items.length }) : ''}
+          {menuOpen ? t(items.length === 1 ? 'composer.slash.countOne' : 'composer.slash.count', { n: items.length }) : mentionOpen ? t(suggestions.length === 1 ? 'composer.agents.countOne' : 'composer.agents.count', { n: suggestions.length }) : ''}
         </div>
         {!menuOpen && helpOpen && (
           <SlashHelp
@@ -398,14 +561,26 @@ export default function Composer({
         {dragOver && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-raised flex items-center justify-center rounded-3xl bg-surface-2 border-2 border-dashed border-accent text-body text-fg pointer-events-none"
+            className="absolute inset-0 z-raised flex items-center justify-center rounded-composer bg-sunk border-2 border-dashed border-accent text-body text-fg pointer-events-none"
           >
             <Icon.Upload size={18} className="mr-2 text-accent" />
-            {t('composer.dropHint')}
+            {archive ? t('attach.dropHint') : t('composer.dropHint')}
           </div>
         )}
 
+        {sourceChips}
+        <AgentChips agents={mentioned} onRemove={(key: string) => setMentioned((prev) => prev.filter((a) => a.key !== key))} />
         <ToolChips skills={pinned} onRemove={(id: string | number) => setPinned((prev) => prev.filter((s) => s.id !== id))} />
+        {folderNotice && (
+          <div role="alert" className="mx-3 mt-3 flex items-start gap-2 rounded-control border border-border bg-danger-soft px-3 py-2 text-label text-fg">
+            <Icon.AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
+            <span className="flex-1">{folderNotice}</span>
+            <button type="button" onClick={() => setFolderNotice('')} aria-label={t('attach.dismiss')} title={t('attach.dismiss')} className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded-control text-muted hover:text-fg">
+              <Icon.Close size={12} />
+            </button>
+          </div>
+        )}
+        {pendingFolders[0] && <BundleConfirm pending={pendingFolders[0]} busy={packing} onConfirm={confirmFolder} onCancel={cancelFolder} />}
         <AttachmentChips files={files} mediaExt={media} onRemove={(i: number) => setFiles((prev) => prev.filter((_, j) => j !== i))} />
 
         {/* two rows (textarea on top, controls below): the placeholder never
@@ -415,23 +590,26 @@ export default function Composer({
           role="combobox"
           aria-label={t('composer.inputLabel')}
           aria-haspopup="listbox"
-          aria-expanded={menuOpen}
-          aria-owns={menuOpen ? listId : undefined}
-          aria-controls={menuOpen ? listId : undefined}
+          aria-expanded={popupOpen}
+          aria-owns={popupOpen ? listId : undefined}
+          aria-controls={popupOpen ? listId : undefined}
           className="px-3 pt-2 pb-1"
         >
           <textarea
             ref={taRef}
             rows={1}
             aria-label={t('composer.inputLabel')}
-            aria-controls={menuOpen ? listId : undefined}
-            aria-activedescendant={menuOpen ? slashItemId(listId, activeIndex) : undefined}
+            aria-controls={popupOpen ? listId : undefined}
+            aria-activedescendant={menuOpen ? slashItemId(listId, activeIndex) : mentionOpen ? agentOptionId(listId, mentionActive) : undefined}
             aria-autocomplete="list"
             value={value}
             onChange={(e) => {
               setDismissedFor(null)
+              setMentionDismissed(null)
+              setCaret(e.target.selectionStart ?? e.target.value.length)
               onChange(e.target.value)
             }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={listening ? t('composer.listening') : t('composer.placeholder')}
@@ -452,7 +630,28 @@ export default function Composer({
               e.target.value = ''
             }}
           />
+          {archive && (
+            <input
+              ref={folderInput}
+              type="file"
+              multiple
+              tabIndex={-1}
+              aria-hidden="true"
+              className="hidden"
+              data-testid="composer-folder-input"
+              {...({ webkitdirectory: '' } as object)}
+              onChange={(e) => {
+                const { folderName, entries } = entriesFromFileList(e.target.files || [])
+                e.target.value = ''
+                if (entries.length) offerFolder(folderName, entries)
+              }}
+            />
+          )}
+          {toolsButton}
           <span className="flex-1" />
+          {skillsButton}
+          {styleButton}
+          {modelButton}
           {dictationSupported && (
             <button
               type="button"
@@ -460,7 +659,7 @@ export default function Composer({
               aria-pressed={listening}
               aria-label={t('composer.dictate')}
               title={t('composer.dictate')}
-              className={`${ICON_BTN} relative ${listening ? 'text-on-accent bg-accent-strong' : 'text-muted hover:text-fg hover:bg-surface-3'}`}
+              className={`${ICON_BTN} relative ${listening ? 'text-accent-text bg-accent-soft' : 'text-muted hover:text-fg hover:bg-surface-3'}`}
             >
               {listening && <span className="absolute inset-0 rounded-control bg-accent animate-pulse-ring" />}
               <Icon.Mic size={19} />
@@ -494,14 +693,14 @@ export default function Composer({
               disabled={!canSend}
               aria-label={t('composer.send')}
               title={t('composer.send')}
-              className={`${ICON_BTN} bg-accent-strong text-on-accent hover:brightness-110 disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed disabled:hover:brightness-100`}
+              className={`${ICON_BTN} bg-action text-on-action hover:brightness-110 disabled:bg-disabled disabled:text-disabled-text disabled:cursor-not-allowed disabled:hover:brightness-100`}
             >
               <Icon.Send size={18} />
             </button>
           )}
         </div>
       </div>
-      <p className="text-center text-balance text-caption text-faint mt-2 mb-1.5 px-2">{t('composer.disclaimer')}</p>
+      <p className="text-center text-balance text-caption text-muted mt-2 mb-1.5 px-2">{t('composer.disclaimer')}</p>
     </div>
   )
 }

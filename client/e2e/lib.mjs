@@ -2,6 +2,8 @@
 // 2026-11-17): the fetch shim for the three turn routes, the 4 screens × 2
 // themes × 2 widths matrix, and the touch-target / accessible-name scan.
 import { readFileSync } from 'node:fs'
+import { expect } from '@playwright/test'
+import { routeToolUsage } from './web-search-cost-fixtures.mjs'
 
 export const FIXTURES_URL = new URL('./fixtures/api.json', import.meta.url)
 export const loadFixtures = () => JSON.parse(readFileSync(FIXTURES_URL, 'utf8'))
@@ -35,7 +37,7 @@ export const VARIANTS = [
 ]
 export const variantName = (v) => `${v.theme}-${v.mobile ? 'mobile' : 'desktop'}`
 
-export function contextOptions({ theme = 'dark', mobile = false } = {}) {
+export function contextOptions({ theme = 'dark', mobile = false, locale = 'en-US' } = {}) {
   return {
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: mobile ? 2 : 1,
@@ -44,7 +46,7 @@ export function contextOptions({ theme = 'dark', mobile = false } = {}) {
     colorScheme: theme,
     // the selectors and the counts assume the English UI (i18n follows
     // navigator.language) and a fixed clock zone for "x hours ago" groupings
-    locale: 'en-US',
+    locale,
     timezoneId: 'UTC',
   }
 }
@@ -61,6 +63,20 @@ export async function newVariantContext(browser, variant) {
   }, variant.theme)
   await c.addInitScript(FETCH_SHIM)
   return c
+}
+
+/**
+ * Types into the composer and sends. Fill, enabled check and click are ONE retried unit: a draft the composer
+ * resets while it settles (a full run, a loaded runner) can disable Send between the check and the click, and a
+ * click outside the retry then waits on a disabled button until the test timeout. A click that lands ends the loop.
+ */
+export async function sendPrompt(page, text) {
+  const send = page.locator('button[title="Send"]')
+  await expect(async () => {
+    await page.locator('textarea').first().fill(text)
+    await expect(send).toBeEnabled({ timeout: 1000 })
+    await send.click({ timeout: 1000 })
+  }).toPass({ timeout: 30_000 })
 }
 
 const settle = (p, ms = 600) => p.waitForTimeout(ms)
@@ -104,6 +120,14 @@ export async function stableLayout(p, { pinBottom = false, timeoutMs = 10_000 } 
   )
 }
 
+// Settings lives only in the account menu of the sidebar footer (v2-scope w1-shell):
+// on a phone the sidebar is a drawer, so open it first.
+export async function clickSettings(p) {
+  if ((p.viewportSize()?.width ?? 1440) <= 760) await p.getByRole('button', { name: 'Open menu' }).first().click()
+  await p.locator('#app-sidebar [data-user-menu-trigger]').click()
+  await p.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+}
+
 // The four screens of the regression bar. `ids` come from the fixtures (the
 // seeded sessions). Each step waits for a concrete element, then lets the
 // 250 ms fade-in finish so axe sees the final paint.
@@ -123,7 +147,7 @@ export const SCREENS = {
   'settings-preferences': async (p, base) => {
     await p.goto(`${base}/#/chat`)
     await p.locator('textarea').first().waitFor()
-    await p.locator('button[title="Settings"]').first().click()
+    await clickSettings(p)
     await p.getByRole('button', { name: 'Preferences', exact: true }).first().waitFor()
     await settle(p, 800)
     await stableLayout(p)
@@ -139,6 +163,68 @@ export const SCREENS = {
     await settle(p, 1500)
     await stableLayout(p)
   },
+}
+
+// Admin Costs: every /api/costs* request is answered here (no warehouse), by breakdown, so the page and its
+// people KPIs render the same numbers on any day. The dates are not asserted anywhere.
+const COSTS_ROWS = {
+  resource: [
+    { product: 'MODEL_SERVING', resource_id: 'databricks-claude-sonnet-5-5', dbus: 180.5, usd: 12.6 },
+    { product: 'SQL', resource_id: 'warehouse-demo', dbus: 6, usd: 4.2 },
+    { product: 'APPS', resource_id: 'ai-prism', dbus: 10, usd: 0.7 },
+  ],
+  model: [{ endpoint_name: 'databricks-claude-sonnet-5-5', requests: 420, prompt_tokens: 900000, completion_tokens: 100000, total_tokens: 1000000, dbus: 180.5, usd: 12.6 }],
+  person: [
+    { user_email: 'ana@example.com', requests: 300, total_tokens: 700000, dbus: 120, usd: 8.4 },
+    { user_email: 'bruno@example.com', requests: 150, total_tokens: 303000, dbus: 61.5, usd: 4.27 },
+  ],
+  tag: [{ tag_value: '1234', infra_usd: 4.9, ai_usd: 12.67, dbus: 197.5, usd: 17.57 }],
+}
+
+export async function routeCosts(p) {
+  await routeToolUsage(p)
+  await p.route('**/api/costs**', (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/costs/meta') return route.fulfill({ json: { breakdowns: ['resource', 'model', 'person', 'tag'], tagKeys: ['cost_center'], maxDays: 366 } })
+    const by = url.searchParams.get('by') || 'resource'
+    const rows = COSTS_ROWS[by] || []
+    const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0)
+    return route.fulfill({
+      json: { by, period: { from: url.searchParams.get('from'), to: url.searchParams.get('to') }, currency: 'USD', tagKey: by === 'tag' ? 'cost_center' : undefined, rows, totals: { usd: sum('usd'), dbus: sum('dbus') } },
+    })
+  })
+}
+
+// ui-revamp W2-4: the screens the revamp added. Projects and Agents read the recorded fixtures (api.json); Costs is
+// answered by routeCosts above.
+SCREENS.projects = async (p, base) => {
+  await p.goto(`${base}/#/projects`)
+  await p.getByRole('heading', { name: 'Projects', level: 1 }).waitFor()
+  await p.getByRole('button', { name: /Revenue analytics/ }).first().waitFor()
+  await settle(p, 800)
+  await stableLayout(p)
+}
+SCREENS['project-detail'] = async (p, base) => {
+  await p.goto(`${base}/#/projects/3`)
+  await p.getByRole('heading', { name: 'Revenue analytics', level: 1 }).waitFor()
+  await p.getByRole('heading', { name: 'Members' }).waitFor()
+  await settle(p, 800)
+  await stableLayout(p)
+}
+SCREENS.agents = async (p, base) => {
+  await p.goto(`${base}/#/schedules`)
+  await p.getByRole('heading', { name: 'Agents', level: 1 }).waitFor()
+  await p.getByText('Weekly sales summary').first().waitFor()
+  await settle(p, 800)
+  await stableLayout(p)
+}
+SCREENS.costs = async (p, base) => {
+  await routeCosts(p)
+  await p.goto(`${base}/#/costs`)
+  await p.getByRole('heading', { name: 'Costs', level: 1 }).waitFor()
+  await p.getByText('databricks-claude-sonnet-5-5').first().waitFor()
+  await settle(p, 800)
+  await stableLayout(p)
 }
 
 /** Lighthouse pages (dark desktop, fresh profile), as in the baseline. */
@@ -161,7 +247,13 @@ export async function touchTargets(p) {
     })
     const all = vis.map((e) => {
       const r = e.getBoundingClientRect()
-      return { name: (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim().slice(0, 40), tag: e.tagName.toLowerCase(), w: Math.round(r.width), h: Math.round(r.height) }
+      // the name a screen reader gets, in the order of the accessible-name computation: aria-labelledby, aria-label,
+      // an associated <label> (for= or wrapping), title, text, placeholder. A date input named by its <label for>
+      // is named; counting it as "unnamed" measured the markup, not the user's experience (axe `label` agrees).
+      const byIds = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ')
+      const labelText = e.labels ? [...e.labels].map((l) => l.textContent || '').join(' ') : ''
+      const name = [byIds, e.getAttribute('aria-label'), labelText, e.getAttribute('title'), e.innerText, e.getAttribute('placeholder')].map((x) => (x || '').trim()).find(Boolean) || ''
+      return { name: name.slice(0, 40), tag: e.tagName.toLowerCase(), w: Math.round(r.width), h: Math.round(r.height) }
     })
     const under24 = all.filter((s) => s.w < 24 || s.h < 24)
     return { total: all.length, under24: under24.length, noName: all.filter((s) => !s.name).length, under24List: under24 }

@@ -1,5 +1,5 @@
 // Spanish UI catalog — common: shared buttons, app chrome, compaction, tools picker, cost meter, relative time.
-// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*.
+// Namespaces owned by this file: common.*, notify.*, chat.*, compaction.*, skillCreator.*, tools.*, meter.*, time.*, shell.*, appError.*, modelPicker.*, notifications.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/common.ts'
 
@@ -54,6 +54,8 @@ const catalog: Record<keyof typeof en, string> = {
   'meter.month': 'Mes',
   'meter.monthLabel': 'Gasto del mes',
   'meter.sessionLabel': 'Esta conversación',
+  'meter.session.thisMonth': 'Este mes',
+  'meter.session.total': 'Total del chat',
   'meter.resets': 'Se renueva el {date}',
   'meter.kind.chat': 'Respuestas',
   'meter.kind.tweak': 'Ediciones con IA',
@@ -63,9 +65,16 @@ const catalog: Record<keyof typeof en, string> = {
   'meter.kind.title': 'Título',
   'meter.kind.embedding': 'Búsqueda y memoria',
   'meter.kind.asset_label': 'Etiquetas del design system',
-  'meter.disclaimer': 'Estimación a precio de lista, registrada en cada llamada a los modelos. El monto facturado está en el dashboard de costos de tu organización.',
+  'meter.kind.other': 'Otros',
+  'meter.kind.web_search': 'Búsqueda web',
+  'meter.kind.deck_review': 'Revisión visual del deck',
+  'meter.kind.artifact': 'Generación de artefactos',
+  'meter.disclaimer': 'Estimación a precio de lista, registrada en cada llamada a los modelos. Los descuentos negociados no están incluidos; el monto facturado está en el dashboard de costos de tu organización.',
   'meter.estimatedNote': '≈ Parte del consumo se estimó por el largo del texto, porque el modelo no informó los tokens.',
   'meter.unpricedNote': 'Algún modelo usado no tiene precio configurado y no entra en el total.',
+  'meter.split.overheadHint': 'Llamadas que no son una respuesta: enrutador de intención, títulos, búsqueda y memoria, audio y video, imágenes, ediciones por IA y búsqueda web. Están en el total.',
+  'meter.split.overhead': 'Overhead',
+  'meter.split.answers': 'Respuestas',
 
   // tools picker
   'tools.comingSoon': 'Próximamente',
@@ -84,9 +93,16 @@ const catalog: Record<keyof typeof en, string> = {
   'tools.imageGenDesc': 'Genera imágenes a partir de una descripción, mostradas en la conversación',
   'tools.imageGenDisable': 'Deshabilitar Generador de imágenes',
   'tools.imageGenEnable': 'Habilitar Generador de imágenes',
+  'tools.webSearch': 'Búsqueda web',
+  'tools.webSearchDesc': 'Consulta información actual en la web pública y cita las páginas',
+  'tools.webSearchDisable': 'Deshabilitar Búsqueda web',
+  'tools.webSearchEnable': 'Habilitar Búsqueda web',
+  'tools.webSearchUnavailable': "La Búsqueda web no está disponible por ahora",
+  'tools.webSearchUnavailableDesc': "El motor de búsqueda seleccionado no responde. Se vuelve a comprobar automáticamente; consulte a un admin si persiste.",
   'tools.noToolCalling': 'Este modelo no admite tool calling.',
   'tools.addHeading': 'Añadir tools',
   'tools.catGenieSpaces': 'Genie Agents',
+  'tools.catAgents': 'Agentes',
   'tools.catUcFunctions': 'Unity Catalog Functions',
   'tools.catVectorSearch': 'Vector Search Indexes',
   'tools.catExternalMcp': 'MCPs externos',
@@ -127,6 +143,10 @@ const catalog: Record<keyof typeof en, string> = {
   'appError.notFound': 'No encontramos lo que buscabas. Puede que se haya eliminado.',
   'appError.server': 'Algo salió mal en el servidor. Inténtalo de nuevo; si sigue pasando, envía los detalles a tu admin.',
   'appError.aborted': 'Detenido.',
+  'appError.shareReadOnly': 'Solo puedes leer este chat en vivo. Pide permiso de edición a quien lo creó.',
+  'appError.liveShared': 'Este chat está compartido en vivo. Revoca antes sus usos compartidos en vivo.',
+  'appError.revisionRequired': 'Este elemento está compartido en vivo y cambió mientras tanto. Recárgalo e inténtalo de nuevo.',
+  'appError.turnInFlight': 'Alguien está respondiendo en este chat ahora. Inténtalo de nuevo en un momento.',
   'appError.unknown': 'Algo salió mal. Inténtalo de nuevo.',
 
   // header pickers
@@ -149,6 +169,9 @@ const catalog: Record<keyof typeof en, string> = {
   'modelPicker.effort.low': 'Bajo',
   'modelPicker.effort.medium': 'Medio',
   'modelPicker.effort.high': 'Alto',
+  'modelPicker.auto': 'Automático',
+  'modelPicker.auto.blurb': 'OpenJev elige el modelo y el nivel de razonamiento de cada mensaje',
+  'modelPicker.auto.effortHint': 'OpenJev elige el nivel de razonamiento de cada mensaje, así que no hay nada que ajustar aquí.',
   'modelPicker.blurb.databricks-claude-sonnet-5-5': 'Equilibrado y rápido: un gran valor por defecto para agentes',
   'modelPicker.blurb.databricks-claude-opus-5-5': 'Máxima capacidad para agentes, código y análisis largos',
   'modelPicker.blurb.databricks-claude-fable-5-1': 'Lo más alto de la familia Claude: razonamiento profundo y escritura creativa',
@@ -173,6 +196,36 @@ const catalog: Record<keyof typeof en, string> = {
   'modelPicker.blurb.databricks-gpt-5-6-sol': 'Lo más alto de la familia 5.6',
   'modelPicker.blurb.databricks-gemini-3-6-flash': 'Generación anterior de Gemini Flash',
   'modelPicker.blurb.databricks-glm-5-2': 'Generación anterior de GLM',
+
+  // shell revamp
+  'shell.breadcrumb': 'Ruta de navegación',
+  'shell.chatHeading': 'Conversación',
+  'shell.chatMessages': 'Mensajes',
+  'shell.share': 'Compartir',
+  'shell.shareTitle': 'Compartir este chat con personas o moverlo a un proyecto',
+  'shell.shareProjectsFailed': 'No se pudieron cargar tus proyectos, así que el chat no se compartió. Inténtalo de nuevo.',
+  'shell.panelShow': 'Mostrar panel de artefactos',
+  'shell.panelHide': 'Ocultar panel de artefactos',
+  'meter.thisChat': 'en este chat',
+  'meter.triggerLabelChat': 'Taxímetro: {amount} gastados en este chat',
+  'notifications.bell': 'Notificaciones',
+  'notifications.bell.unread': 'Notificaciones: {n} sin leer',
+  'notifications.title': 'Notificaciones',
+  'notifications.empty': 'Nada nuevo.',
+  'notifications.failed': 'No se pudieron cargar las notificaciones.',
+  'notifications.reason': 'Motivo: {reason}',
+  'notifications.open': 'Abrir agente',
+  'notifications.markRead': 'Marcar como leída',
+  'notifications.generic': 'Tienes una notificación.',
+  'notifications.scope.workspace': 'todo el workspace',
+  'notifications.scope.account': 'toda la cuenta',
+  'notifications.agentShare.approved': 'Tu agente n.º {id} (versión {version}) fue aprobado para {scope}.',
+  'notifications.agentShare.rejected': 'Compartir tu agente n.º {id} (versión {version}) con {scope} fue rechazado.',
+  'notifications.agentShare.revoked': 'El uso compartido de tu agente n.º {id} (versión {version}) con {scope} fue revocado.',
+  'notifications.agentShare.approvedNamed': 'Tu agente «{name}» (versión {version}) fue aprobado para {scope}.',
+  'notifications.agentShare.rejectedNamed': 'Compartir tu agente «{name}» (versión {version}) con {scope} fue rechazado.',
+  'notifications.agentShare.revokedNamed': 'El uso compartido de tu agente «{name}» (versión {version}) con {scope} fue revocado.',
+  'notifications.share.revoked': 'Un administrador revocó un recurso compartido tuyo.',
 }
 
 export default catalog

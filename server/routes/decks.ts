@@ -1,18 +1,27 @@
 import { authed } from './authed.ts'
-import type { Express, Request, Response } from 'express'
-import { getSelectedDeckTemplate, getDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak } from '../db.ts'
+import { deckDocVersion } from '../../shared/slideDocument.ts'
+import type { Express, Request, RequestHandler, Response } from 'express'
+import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak, artifactBusy } from '../db.ts'
+import { keepLease, setArtifactPhase } from '../artifactLease.ts'
+import { createDeckReviewer, leaseOutcomeOf } from '../deckReview.ts'
+import { langOfRequest } from '../lib/versionErrors.ts'
+import type { DeckReviewSummary } from '../deckReview.ts'
+import { isLeaseBusy } from '../lib/artifactBusy.ts'
+import { readStudioWrite } from '../lib/studioWrite.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
+import { cleanStoredSlides } from '../sanitizeDsHtml.ts'
 import { sanitizeHtmlDeck, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../blocks.ts'
 import { buildDsStyleContract } from '../deckHtmlPolicy.ts'
-import { renderPptxFromOps } from '../decks.ts'
-import { resolveModelId } from '../models.ts'
-import { auth } from '../middleware/auth.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
+import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
+import { getUserModels, resolveModelId } from '../models.ts'
+import { auth as realAuth } from '../middleware/auth.ts'
+import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
 import { attachImagesToLastUserTurn } from '../turn.ts'
+import { setArtifactHeaders } from '../artifactHeaders.ts'
 import { logger } from '../log.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
-import { readBaseRevision, refuseBadRevision, sendDeckBusy, sendDeckConflict, warnMissingBase } from '../lib/deckRevision.ts'
+import { readBaseRevision, refuseBadRevision, refuseMissingBase, sendDeckBusy, sendDeckConflict, warnMissingBase } from '../lib/deckRevision.ts'
 import { TWEAK_MAX_TOKENS, imageAttachInstruction, buildTweakChatContext } from '../lib/tweak.ts'
 
 // a slide as the studio sends it: its HTML, or { html, notes }
@@ -93,12 +102,12 @@ const rejectOverBudget = (res: Response, body: { slides?: unknown; images?: unkn
 // The write matched no row: someone saved while the model was working (the only way past the
 // check at the top of the route), or the deck vanished. Same 409 as a stale save.
 async function conflictAfterTweak(res: Response, req: Request, base: number | null | undefined, fenced = false) {
-  const now = await getDeck(authed(req).email, authed(req).token, (req.params.id as string))
+  const now = await realGetDeck(authed(req).email, authed(req).token, (req.params.id as string))
   if (!now) return res.status(404).json({ error: 'deck não encontrado' })
   if (base != null && now.revision !== base) return sendDeckConflict(res, now)
   // same revision, yet the write matched nothing: the lease was no longer ours (it lapsed during a
   // slow model call and a successor holds the deck). Nothing of the deck is sent.
-  if (fenced) return sendDeckBusy(res)
+  if (fenced) return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
   return res.status(404).json({ error: 'deck não encontrado' })
 }
 
@@ -121,7 +130,26 @@ async function releaseLease(req: Request, claim: unknown) {
   }
 }
 
-export default function registerDeckRoutes(app: Express) {
+// A slide stored before the sanitizer was hardened may still carry a handler or a remote reference: neutralize on READ so
+// it is clean without a re-save (md-exfil T5). Stored rows are not rewritten here; the next save persists the clean form.
+function cleanSlidesOnRead<D extends { slides?: unknown }>(deck: D): D {
+  return Array.isArray(deck.slides) ? { ...deck, slides: cleanStoredSlides(deck.slides) } : deck
+}
+
+interface DeckRouteDeps {
+  auth?: RequestHandler
+  ensureReady?: typeof realEnsureReady
+  getDeck?: typeof realGetDeck
+  getSelectedDeckTemplate?: typeof realGetSelectedDeckTemplate
+  renderPptxFromOps?: typeof realRenderPptxFromOps
+}
+
+// `deps` overrides the collaborators in tests; production passes nothing.
+// A save rewrites meta from fixed fields: the slide document version the deck was created with must ride along (a v2 deck saved as v1 would change look).
+const keepDocVersion = (d: Parameters<typeof deckDocVersion>[0]): { docVersion?: 2 } => (deckDocVersion(d) === 2 ? { docVersion: 2 } : {})
+
+export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {}) {
+  const { auth = realAuth, ensureReady = realEnsureReady, getDeck = realGetDeck, getSelectedDeckTemplate = realGetSelectedDeckTemplate, renderPptxFromOps = realRenderPptxFromOps } = deps
   // decks the model designs as a `deck` prism-block (server/blocks.js) — edited
   // and exported from the Deck Studio independent of the chat message itself
   app.get('/api/decks/:id', auth, async (req, res) => {
@@ -129,7 +157,7 @@ export default function registerDeckRoutes(app: Express) {
       await ensureReady(authed(req))
       const deck = await getDeck(authed(req).email, authed(req).token, (req.params.id as string))
       if (!deck) return res.status(404).json({ error: 'deck não encontrado' })
-      res.json({ deck })
+      res.json({ deck: cleanSlidesOnRead(deck) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
@@ -146,6 +174,7 @@ export default function registerDeckRoutes(app: Express) {
       // optimistic concurrency (N6): the save names the revision it was based on
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, rev)) return
+      if (refuseMissingBase(res, rev, current)) return // live-shared: a save names its base (SH7)
       if (rev.base == null) warnMissingBase('PATCH /api/decks/:id')
       // a stranger's (or unknown) deck is a plain 404: a conflict never describes a deck the caller cannot read
       if (rev.base != null && !current) return res.status(404).json({ error: 'deck não encontrado' })
@@ -167,11 +196,17 @@ export default function registerDeckRoutes(app: Express) {
         const finalSlides = sanitized.slides.map((html: string, i: number) =>
           notesBySlide[i] ? { html, notes: notesBySlide[i] } : html
         )
-        const meta = { format: 'html', audience: sanitized.audience, author: sanitized.author }
-        const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, finalSlides, meta, rev.base as null)
+        const meta = { format: 'html', audience: sanitized.audience, author: sanitized.author, ...keepDocVersion(current) }
+        // autosave (no `commit`) changes the head and writes no version; Save / Accept (`commit: true`) writes vN+1 (versioning-v2)
+        const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), sanitized.title, finalSlides, meta, rev.base as null, null as null, readStudioWrite(body))
         if (!saved) {
-          // no row matched: the deck moved on since the client read it (or vanished)
-          const now = await getDeck(authed(req).email, authed(req).token, (req.params.id as string))
+          // no row matched: the deck moved on since the client read it, an AI edit holds it (409 deck_busy), or it vanished
+          const now = await realGetDeck(authed(req).email, authed(req).token, (req.params.id as string))
+          if (now && rev.base != null && now.revision !== rev.base) return sendDeckConflict(res, now)
+          if (now) {
+            const busy = await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null)
+            if (busy) return sendDeckBusy(res, busy)
+          }
           if (now && rev.base != null) return sendDeckConflict(res, now)
           // the deck is gone (retention sweep, deleted chat) or never was the caller's: a save
           // that matched no row is a 404 with or without a base revision (N7-15)
@@ -188,13 +223,15 @@ export default function registerDeckRoutes(app: Express) {
       return res.status(410).json({ error: 'este deck está num formato antigo que não é mais editável — gere um novo deck' })
     } catch (e) {
       if (isAccessLost(e)) return sendAccessLost(res, 'PATCH /api/decks/:id')
+      // the database's own lock (55006): a lease was taken between the check and the write; the same 409 deck_busy, never a 500
+      if (isLeaseBusy(e)) return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     }
   })
 
   app.post('/api/decks/:id/tweak', auth, async (req, res) => {
     // the AI-edit lease this request holds (N6), until its write clears it or the finally gives it back
-    let held: { claim: unknown; revision?: number | null } | null = null
+    let held: { claim: unknown; revision?: number | null; stop?: () => void } | null = null
     // ...and it is given back BEFORE any answer that did not write goes out, so a client that retries
     // the moment it sees an error never meets its own stale lease
     const sendJson = res.json.bind(res)
@@ -202,6 +239,7 @@ export default function registerDeckRoutes(app: Express) {
       if (!held) return sendJson(body)
       const lease = held
       held = null
+      lease.stop?.() // the renewal ends before the lease is given back
       releaseLease(req, lease.claim).finally(() => sendJson(body))
       return res
     }
@@ -214,6 +252,7 @@ export default function registerDeckRoutes(app: Express) {
       // a tweak based on a deck that has moved on conflicts before the model is called (N6)
       const rev = readBaseRevision(req)
       if (refuseBadRevision(res, rev)) return
+      if (refuseMissingBase(res, rev, deck)) return
       if (rev.base == null) warnMissingBase('POST /api/decks/:id/tweak')
       else if (rev.base !== deck.revision) return sendDeckConflict(res, deck)
       setUsageKind('tweak') // cost ledger: an AI edit, charged to the deck's chat
@@ -234,18 +273,18 @@ export default function registerDeckRoutes(app: Express) {
           ? { path: sel.path.slice(0, 80), label: String(sel.label || '').slice(0, 120), text: String(sel.text || '').slice(0, 400) }
           : null
 
-      // A write that will happen takes the deck's lease BEFORE the model is called, so a second
-      // simultaneous edit from the same base is refused here, spending nothing. (A preview writes
-      // nothing and needs no lease; it only had to agree with the base above.)
-      if (!preview) {
+      // The edit takes the deck's lease BEFORE the model is called, preview or not (versioning-v2): a second simultaneous edit from the same base,
+      // a manual save from another tab and the chat's own update_deck are refused here, spending nothing, while the model (and the visual review)
+      // work. The holder renews it every 30 s; it is given back on every way out (res.json below, or the finally).
+      {
         const got = await claimDeckTweak(authed(req).email, authed(req).token, (req.params.id as string), rev.base as null)
         if (!got) {
-          const now = await getDeck(authed(req).email, authed(req).token, (req.params.id as string))
+          const now = await realGetDeck(authed(req).email, authed(req).token, (req.params.id as string))
           if (!now) return res.status(404).json({ error: 'deck não encontrado' })
           if (rev.base != null && now.revision !== rev.base) return sendDeckConflict(res, now)
-          return sendDeckBusy(res)
+          return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
         }
-        held = got
+        held = { ...got, stop: keepLease({ email: String(authed(req).email), token: authed(req).token, kind: 'deck', id: String(req.params.id), claim: got.claim, revision: got.revision }) }
       }
       // the final write must still find the revision the lease was taken at (a save in between wins)
       const writeBase = held ? held.revision : rev.base
@@ -261,6 +300,7 @@ export default function registerDeckRoutes(app: Express) {
       const deckIsHtml =
         deck.meta?.format === 'html' || (workSlides.length && workSlides.every((s: ClientSlide) => typeof s === 'string' || (s && typeof s === 'object' && typeof s.html === 'string')))
       if (deckIsHtml) {
+        await getUserModels(authed(req)) // refresh the catalog first: a model removed since the last turn must not be sent on
         const model = resolveModelId(req.body?.model)
         const readHtml = (s: ClientSlide) => (typeof s === 'string' ? s : s?.html || '')
         const htmlOuter = typeof sel?.htmlOuter === 'string' ? sel.htmlOuter : null
@@ -282,6 +322,37 @@ export default function registerDeckRoutes(app: Express) {
         // is about (the numbers, the audience, the intent). The user can override
         // the DS grounding explicitly in the instruction ("ignore o design system").
         const dsContract = buildDsStyleContract(template)
+        // The visual review of what the model just wrote (DECK_VISUAL_REVIEW; off = none of this runs). It works under the deck's lease: the phase is `reviewing`
+        // while it runs (a manual save meanwhile is 409 deck_busy), its fixes live in memory and the one write below is the one version.
+        const gone = new AbortController()
+        res.on('close', () => {
+          if (!res.writableEnded) gone.abort()
+        })
+        const reviewer = await createDeckReviewer({ token: authed(req).token, model, template, docVersion: deckDocVersion(deck), locale: langOfRequest(req), signal: gone.signal })
+        let review: DeckReviewSummary | null = null
+        let reviewOutcome: 'passed' | 'fixed' | 'incomplete' | undefined // the version the commit makes records it
+        const reviewHtmls = async (htmls: string[]): Promise<string[]> => {
+          if (!reviewer) return htmls
+          const lease = held ? { email: String(authed(req).email), token: authed(req).token, kind: 'deck' as const, id: String(req.params.id), claim: held.claim as string, revision: held.revision as number } : null
+          // a lease that is gone is the database's own busy answer: the edit is refused, nothing is written
+          const lost = () => Object.assign(new Error('deck lease lost during the visual review'), { code: '55006' })
+          if (lease && !(await setArtifactPhase(lease, 'reviewing'))) throw lost()
+          reviewer.startTail()
+          const out = [...htmls]
+          let next = 0
+          const worker = async () => {
+            for (;;) {
+              const i = next++
+              if (i >= htmls.length) return
+              out[i] = (await reviewer.reviewSlide(htmls[i]!, {}, i, () => {})).html
+            }
+          }
+          await Promise.all(Array.from({ length: Math.min(4, htmls.length) }, worker))
+          review = reviewer.summary()
+          reviewOutcome = leaseOutcomeOf(review)
+          if (lease && !(await setArtifactPhase(lease, 'reviewing', reviewOutcome))) throw lost()
+          return out
+        }
         const chatDigest = await buildTweakChatContext(authed(req), deck.sessionId).catch(() => '')
         const groundSystem =
           (dsContract ? dsContract + '\n\n' : '') +
@@ -327,7 +398,7 @@ export default function registerDeckRoutes(app: Express) {
               }
             }
           }
-          const san = sanitizeHtmlDeck({ title: deck.title, slides: outSlides })
+          const san = sanitizeHtmlDeck({ title: deck.title, slides: await reviewHtmls(outSlides) })
           if (!san?.slides?.length) return res.status(422).json({ error: 'a edição resultou em um deck inválido' })
           // preserve per-slide notes (from the working copy being edited)
           const merged = san.slides.map((h: string, i: number) => {
@@ -336,30 +407,32 @@ export default function registerDeckRoutes(app: Express) {
           })
           const updated = { ...deck, slides: merged }
           if (!preview) {
-            const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author }, writeBase as null, (held?.claim ?? null) as null)
+            const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, merged, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck), ...(review ? { review } : {}) }, writeBase as null, (held?.claim ?? null) as null, reviewOutcome ? { review: reviewOutcome } : {})
             if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
+            held.stop?.()
             held = null // the write cleared the lease
             updated.revision = saved.revision
           }
-          return res.json({ deck: updated, preview, usage: totalUsage, model })
+          return res.json({ deck: updated, preview, usage: totalUsage, model, ...(review ? { review } : {}) })
         }
         attachImagesToLastUserTurn(messages, visionInput)
         const { text: raw, usage } = await completeWithUsage(authed(req).token, model, messages, { maxTokens: TWEAK_MAX_TOKENS, temperature: 0.3 })
         const cleaned = spliceAttachedImages(String(raw || '').replace(/```[a-z]*\n?/gi, '').trim(), tweakImages)
         if (!/<section/i.test(cleaned)) return res.status(422).json({ error: 'a edição não retornou um slide válido' })
-        const san = sanitizeHtmlDeck({ title: deck.title, slides: [cleaned] })
+        const san = sanitizeHtmlDeck({ title: deck.title, slides: await reviewHtmls([cleaned]) })
         if (!san?.slides?.length) return res.status(422).json({ error: 'a edição resultou em um slide inválido' })
         const slides = [...workSlides]
         const prev = slides[slideIndex]
         slides[slideIndex] = prev && typeof prev === 'object' && prev.notes ? { html: san.slides[0], notes: prev.notes } : san.slides[0]
         const updated = { ...deck, slides }
         if (!preview) {
-          const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author }, writeBase as null, (held?.claim ?? null) as null)
+          const saved = await updateDeckSlides(authed(req).email, authed(req).token, (req.params.id as string), deck.title, slides, { format: 'html', audience: deck.audience, author: deck.author, ...keepDocVersion(deck), ...(review ? { review } : {}) }, writeBase as null, (held?.claim ?? null) as null, reviewOutcome ? { review: reviewOutcome } : {})
           if (!saved) return conflictAfterTweak(res, req, writeBase, held != null)
+          held.stop?.()
           held = null // the write cleared the lease
           updated.revision = saved.revision
         }
-        return res.json({ deck: updated, preview, usage, model })
+        return res.json({ deck: updated, preview, usage, model, ...(review ? { review } : {}) })
       }
 
       // Every deck is pure-HTML now (handled above); a non-HTML deck is a legacy
@@ -367,10 +440,14 @@ export default function registerDeckRoutes(app: Express) {
       return res.status(410).json({ error: 'este deck está num formato antigo que não é mais editável — gere um novo deck' })
     } catch (e) {
       if (isAccessLost(e)) return sendAccessLost(res, 'POST /api/decks/:id/tweak')
+      if (isLeaseBusy(e)) return sendDeckBusy(res, await artifactBusy(authed(req).email, authed(req).token, 'deck', (req.params.id as string)).catch(() => null))
       res.status(500).json({ error: (e as Error).message })
     } finally {
       // a way out that sent no answer through res.json (the response already ended): still give the lease back
-      if (held) await releaseLease(req, held.claim)
+      if (held) {
+        held.stop?.()
+        await releaseLease(req, held.claim)
+      }
     }
   })
 
@@ -391,8 +468,7 @@ export default function registerDeckRoutes(app: Express) {
       const template = embedFonts ? await getSelectedDeckTemplate(authed(req).email, authed(req).token) : null
       const buf = await renderPptxFromOps(deck, slides, { embedFonts, fontAssets: template?.fontAssets || [] })
       const safeName = (deck.title || 'apresentacao').replace(/[^\w-]+/g, '_').slice(0, 60) || 'apresentacao'
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
-      res.setHeader('Content-Disposition', `attachment; filename="${safeName}.pptx"`)
+      setArtifactHeaders(res, { contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', filename: `${safeName}.pptx` })
       res.send(buf)
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })

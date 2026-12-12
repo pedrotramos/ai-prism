@@ -1,6 +1,18 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
 import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
-import { isChartKind, sanitizeChartSeries as sanitizeKindSeries } from '../shared/chartValue.js'
+import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { effectiveLogoMarks } from '../shared/logoMarks.ts'
+import { stripMarks } from '../shared/citations.ts'
+import { stripXmlInvalid, stripXmlInvalidDeep } from '../shared/xmlText.ts'
+import { canonicalRowId } from './lib/rowId.ts'
+import { matchSheetCategory } from './sheetGeo.ts'
+import { describeCandidates } from './analysis.ts'
+import { resolveChartBlock, type ChartReport } from './chartBlock.ts'
+import { isChatChartId } from './chartTools.ts'
+import { canonicalizeDeckCharts, capDeckSlide, MAX_MAP_EXTRA_DECK_CHARS } from './deckCharts.ts'
+import type { CapStats } from '../shared/deckChartPlaceholders.ts'
+import { logger } from './log.ts'
+import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -38,6 +50,7 @@ function scanJsonObject(text: Json, start: Json) {
   let depth = 0
   let inStr = false
   let escaped = false
+  const open: string[] = [] // the closers still owed, innermost last (for the end-of-fence recovery below)
   for (; i < text.length; i++) {
     const ch = text[i]
     if (inStr) {
@@ -47,35 +60,55 @@ function scanJsonObject(text: Json, start: Json) {
       continue
     }
     if (ch === '"') inStr = true
-    else if (ch === '{') depth++
+    else if (ch === '{') {
+      depth++
+      open.push('}')
+    } else if (ch === '[') open.push(']')
+    else if (ch === ']') open.pop()
     else if (ch === '}') {
       depth--
+      open.pop()
       if (depth === 0) return { json: text.slice(objStart, i + 1), end: i + 1 }
+    } else if (ch === '`' && text.startsWith('```', i)) {
+      // the fence closes while the object is still open (a model slip: the last closers are missing). Only that is repaired: the closers owed are added
+      // and the result must parse; a truncated value, an open string or a stray closer fails the parse and drops the block as ever. The block ends at the fence.
+      const body = text.slice(objStart, i).trimEnd() + open.slice().reverse().join('')
+      try {
+        JSON.parse(body)
+        return { json: body, end: i }
+      } catch {
+        return null
+      }
     }
   }
   return null // never balanced — truncated mid-generation
 }
 
-const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document'])
+const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document', 'uncertainty'])
 
 // Pure-HTML deck engine (feat/deck-html-engine): a deck whose slides are
 // self-contained flowing <section> HTML strings, not a semantic tree. Caps keep
 // one block bounded; the light sanitizer only enforces shape + strips scripts
-// (the iframe renders sandboxed, but defense-in-depth: no <script> persists).
+// (the iframe renders sandboxed; sanitizeDeckSlideHtml also strips every no-click egress path).
 const MAX_HTML_DECK_SLIDES = 40
 const MAX_HTML_SLIDE_CHARS = 60_000
-export function sanitizeHtmlDeck(raw: Json) {
+export function sanitizeHtmlDeck(raw: Json, stats?: CapStats) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
       let html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : ''
       if (!html.trim()) return null
-      // strip <script> — sandboxed iframe already blocks execution, but we
-      // never persist executable markup regardless.
-      html = html.replace(/<script[\s\S]*?<\/script>/gi, '')
-      if (html.length > MAX_HTML_SLIDE_CHARS) html = html.slice(0, MAX_HTML_SLIDE_CHARS)
-      return html
+      // ONE pass (design-c6-slide-cap.md): every chart figure is canonicalized (design-charts CH5) and the slide is held to the 60,000 chars of its own content plus the deck's
+      // room for maps, in document order; a map past the room is its table, the cut never lands inside a figure and nothing after it is parsed.
+      // Then neutralize: handlers, script URLs, meta/base/link/frames/forms, ping and every remote src/srcset/poster/url()/@import (md-exfil T5). A cut tag is closed by the parser.
+      const capped = capDeckSlide(html, MAX_HTML_SLIDE_CHARS, mapRoom, stats)
+      mapRoom -= capped.extra
+      html = sanitizeDeckSlideHtml(capped.html)
+      // the sanitizer re-serializes every attribute (double quotes, &quot;): the figure goes back to its canonical form, and a cap that cut a figure is a table or nothing
+      html = canonicalizeDeckCharts(html, stats)
+      return html.trim() ? html : null
     })
     .filter(Boolean)
   if (!slides.length) return null
@@ -100,6 +133,7 @@ const OUTLINE_SLIDE_KINDS = new Set([
 export function sanitizeDeckOutline(raw: Json) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
   const str = (v: Json, cap: Json) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, cap) : undefined)
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
@@ -236,13 +270,16 @@ export function extractDeckOutline(fullText: Json) {
 // title and meta still come from the DB deck — the body only supplies content.
 // Returns null (→ caller falls back to the persisted slides) when the payload
 // is absent or unusable, so a malformed body can never wipe the deck.
-export function clientWorkingSlides(rawSlides: Json) {
+export function clientWorkingSlides(rawSlides: Json, stats?: CapStats) {
   if (!Array.isArray(rawSlides) || !rawSlides.length) return null
   const out = []
+  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS
   for (const s of rawSlides.slice(0, MAX_HTML_DECK_SLIDES)) {
     const html = typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : null
     if (typeof html !== 'string' || !html.trim() || !/<section/i.test(html)) return null
-    const capped = html.length > MAX_HTML_SLIDE_CHARS ? html.slice(0, MAX_HTML_SLIDE_CHARS) : html
+    const cap = capDeckSlide(html, MAX_HTML_SLIDE_CHARS, mapRoom, stats)
+    mapRoom -= cap.extra
+    const capped = cap.html
     const notes = s && typeof s === 'object' && typeof s.notes === 'string' ? s.notes : undefined
     out.push(notes ? { html: capped, notes } : capped)
   }
@@ -525,7 +562,7 @@ const SPREADSHEET_POLICY =
 // questions ("monte um gráfico sobre X") never carry chart candidates either,
 // but that's not a signal the user wants source code — only an explicit ask
 // for code/script/implementation is.
-const CHART_POLICY =
+const CHART_POLICY_V1 =
   '\n\nPolítica de gráficos e visualizações: esta interface de chat NÃO executa código. Quando ' +
   'o usuário pedir uma análise, um gráfico ou uma visualização de dados — venha o pedido de um ' +
   'anexo (planilha, PDF, DOCX, PPTX) ou de uma pergunta genérica sem anexo — NUNCA responda com ' +
@@ -563,6 +600,86 @@ const CHART_POLICY =
   '(resultado de tool, anexo, números citados). NUNCA fabrique uma série. Se você não tem os ' +
   'números de verdade, não desenhe o gráfico — explique em uma frase e peça a fonte (planilha/CSV) ' +
   'ou rode a tool que traz os dados.\n'
+
+
+const CHART_POLICY =
+  '\n\nPolítica de gráficos e visualizações: esta interface de chat NÃO executa código. Quando o usuário pedir uma análise, um gráfico ou uma ' +
+  'visualização de dados — venha o pedido de um anexo (planilha, PDF, DOCX, PPTX) ou de uma pergunta sem anexo — NUNCA responda com blocos de ' +
+  'código HTML, JavaScript, React, Plotly, matplotlib, Chart.js ou similares: não são renderizados, aparecem como texto bruto e confundem o ' +
+  'usuário. A única forma de exibir um gráfico de verdade aqui é o bloco ```prism-block abaixo.\n' +
+  'Exceção: se o usuário pedir explicitamente ajuda de programação ("me dá o código Python/React", "como eu implemento", "quero o script"), ' +
+  'responda com o bloco de código normalmente.\n\n' +
+  'VOCÊ escolhe o gráfico: leia os dados e o pedido e escolha o tipo que melhor responde à pergunta (o guia de gráficos, quando presente, ' +
+  'ensina como). O servidor nunca troca o tipo, não reordena os dados e não acrescenta marcas: só remove o que não consegue desenhar, e um ' +
+  'gráfico que não pode ser desenhado vira uma tabela. O "type" é sempre seu: sem ele (ou inválido) o bloco vira tabela.\n' +
+  'Formato (sempre dentro de ```prism-block```): {"type":"chart","v":2,"spec":{"type":"<tipo>","data":{...},"format":{...}}}\n' +
+  'MODO 1 — REFERÊNCIA a um candidato pré-calculado (PREFERIDO sempre que existir um candidate_N): "data":{"ref":"candidate_1"}. Os números ' +
+  'já vêm validados; os candidatos são só dados, o tipo é sua escolha.\n' +
+  'MODO 2 — DADOS EM LINHA: quando você JÁ TEM os números nesta conversa (tool, anexo, valores citados) mas não existe candidate_N:\n' +
+  '```prism-block\n{"type":"chart","v":2,"spec":{"type":"line","data":{"series":[{"name":"Receita (R$)","data":[{"label":"2016-09","value":252.24},' +
+  '{"label":"2016-10","value":59090.48}]}]},"format":{"title":"A receita disparou em outubro"}}}\n```\n' +
+  'Tipos e o "data" de cada um:\n' +
+  '- "bar" "line" "area" "combo" "waterfall" "funnel" "pie" "donut" "heatmap" "slope" "dumbbell": {"series":[{"name","data":[{"label","value"}]}]}. ' +
+  'pie/donut/waterfall/funnel: 1 série; heatmap: 1 série por coluna, value null = célula vazia; slope: 2 rótulos; dumbbell: 2 séries; combo: ' +
+  'a marca de cada série em format.series.\n' +
+  '- "scatter" "bubble": {"points":[{"x","y","size"?,"label"?,"group"?}]}\n' +
+  '- "histogram" "box": {"distributions":[{"name","values":[números brutos]}]} (o app calcula faixas e quartis)\n' +
+  '- "treemap": {"items":[{"label","value","parent"?}]}; "sankey": {"nodes":[{"id"}],"links":[{"from","to","value"}]}; ' +
+  '"kpi": {"kpi":{"value","label","previous"?,"target"?}}; "bullet": {"bullets":[{"label","value","target"?}]}\n' +
+  '- "choropleth": {"geo":[["SP",120],["RJ",80]]} (região, valor: UF como "SP", país por nome ou ISO); "pointmap": {"geo":[[lat,lng,value,"label"?]]}. ' +
+  'Você escolhe o mapa; se menos de 80% das regiões forem reconhecidas, vira tabela.\n' +
+  '"format" é opcional e seu: título com a conclusão, eixos, rótulos de dados, destaque, anotações, legenda, ordem e formatos numéricos. ' +
+  'NUNCA invente um formato próprio ("chartRef", "data":{"labels":[...]}) nem aponte "ref" para um candidato que não ' +
+  'existe: o bloco é descartado e o JSON vaza como texto cru.\n' +
+  'HONESTIDADE: os pontos só podem ser dados REAIS já presentes nesta conversa (resultado de tool, anexo, números citados). NUNCA fabrique uma ' +
+  'série nem uma fonte. Sem os números de verdade, não desenhe: explique em uma frase e peça a fonte ou rode a tool que traz os dados.\n'
+
+// The full reference, loaded only on chart or data turns (detectCapabilities `chart`, or when the turn has candidates): when each type fits, every
+// format control, the storytelling method and worked examples. Advice, never enforced at runtime.
+const CHART_SKILL =
+  '\n\nGuia de gráficos (referência completa; a política acima é o contrato, aqui está o ofício).\n' +
+  'Storytelling com dados — o método:\n' +
+  '- Uma pergunta, um gráfico. O título é a conclusão ("O Sul respondeu por 40% da receita"), não o assunto ("Receita por região"). Subtítulo para ' +
+  'o recorte; "source" só quando você conhece a fonte, nunca inventada.\n' +
+  '- Comece simples e só acrescente uma marca quando ela serve à resposta: destaque o que o texto discute (uma série ou até 3 pontos), no máximo ' +
+  'umas 3 anotações, e linha de referência só para meta ou média reais ("mean"/"median" o app calcula).\n' +
+  '- Escolha da forma: comparar categorias = "bar" (horizontal com rótulos longos, ordenada por valor, a menos que tenham ordem natural); tendência = ' +
+  '"line" ("area" para acumulado); composição de poucas partes = "pie"/"donut" (até ~5 fatias; senão "bar" ordenada ou "treemap"); composição ao ' +
+  'longo do tempo = "bar"/"area" com stack; relação entre duas medidas = "scatter" ("bubble" com uma terceira); distribuição = "histogram" (um candidato descrito como "faixas … distribuição de uma medida" já vem agrupado: use "histogram" com o ref dele, não "bar"), ' +
+  'comparar distribuições = "box"; matriz = "heatmap"; ponte entre dois totais = "waterfall"; etapas = "funnel"; antes/depois em muitas ' +
+  'categorias = "slope"; diferença entre dois valores por categoria = "dumbbell"; fluxo = "sankey"; um número que importa = "kpi"; realizado vs ' +
+  'meta = "bullet"; duas unidades = "combo" com y2; valor por estado/país onde o lugar é a pergunta = "choropleth" (regiões como no dado, nunca ' +
+  'somadas nem inventadas; para um ranking exato prefira "bar"); lugares com latitude/longitude = "pointmap". Mapa precisa de ≥ 80% das ' +
+  'regiões reconhecidas, senão vira tabela.\n' +
+  '- Barras começam no zero; escala "log" só para faixas multiplicativas. Legenda direta (legend.position "direct") em vez de caixa de legenda ' +
+  'até 4 séries. Segundo eixo só para duas unidades que importam, com os dois eixos titulados.\n' +
+  'Controles do "format" (todos opcionais):\n' +
+  '- title, subtitle, source, caption; orientation "vertical"|"horizontal"; stack "none"|"stacked"|"percent"; curve "linear"|"step"; markers.\n' +
+  '- axes.{x,y,y2}: title, scale "linear"|"log", min, max, zero, ticks, format, reverse, hidden, grid. format de número: {style:"number"|"percent"|' +
+  '"currency"|"compact", currency:"BRL", decimals, unit}; percent usa frações (0.12 → 12%).\n' +
+  '- labels: {show:"none"|"all"|"last"|"ends"|"max"|"min"|"extremes"|"highlighted", format, position}. legend: {position:"auto"|"none"|"top"|"bottom"|' +
+  '"right"|"direct"}. sort: {by:"value"|"label"|"given", order:"asc"|"desc", series?}.\n' +
+  '- highlight: {series?:[nomes], points?:[{series?,label}], others:"muted"|"normal"}. series: [{name, mark:"bar"|"line"|"area", axis:"y"|"y2", ' +
+  'role:"actual"|"forecast"|"target"|"benchmark", dashed}]. annotations (≤ 8): {kind:"line",axis,value|"mean"|"median",label?,tone?}, ' +
+  '{kind:"band",axis,from,to,label?}, {kind:"note",at:{series?,label},text}. totals (waterfall: rótulos que são totais), bins (histogram, 5..40), ' +
+  'interaction.zoom "auto"|"on"|"off", color {scheme, bySign}. Nomes e rótulos em highlight/annotations/totals são EXATAMENTE os dos dados.\n' +
+  'Exemplos (só o "spec"):\n' +
+  '1. barras básicas ordenadas: {"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"Sudeste lidera a receita","orientation":"horizontal",' +
+  '"sort":{"by":"value","order":"desc"},"labels":{"show":"all"}}}\n' +
+  '2. linha com uma nota: {"type":"line","data":{"ref":"candidate_2"},"format":{"title":"Queda após a mudança de preço","annotations":[{"kind":"note",' +
+  '"at":{"label":"2024-03"},"text":"novo preço"}]}}\n' +
+  '3. um destaque: {"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"Só o Norte cresceu","highlight":{"points":[{"label":"Norte"}],' +
+  '"others":"muted"},"labels":{"show":"highlighted"}}}\n' +
+  '4. combo com y2: {"type":"combo","data":{"series":[{"name":"Receita","data":[…]},{"name":"Margem %","data":[…]}]},"format":{"series":[{"name":"Receita",' +
+  '"mark":"bar"},{"name":"Margem %","mark":"line","axis":"y2"}],"axes":{"y":{"title":"R$"},"y2":{"title":"%"}}}}\n' +
+  '5. cascata: {"type":"waterfall","data":{"series":[{"name":"Δ","data":[{"label":"Início","value":100},{"label":"Vendas","value":30},{"label":"Custos",' +
+  '"value":-20},{"label":"Fim","value":110}]}]},"format":{"totals":["Início","Fim"]}}\n' +
+  '6. KPI: {"type":"kpi","data":{"kpi":{"value":1250000,"label":"Receita","previous":1100000}},"format":{"numbers":{"style":"compact"}}}\n'
+
+/** CHART_SPEC=v1 restores the old policy text and stores v1 blocks (the client renders them forever); anything else is v2. Read per call. */
+export function chartSpecMode(): 'v1' | 'v2' {
+  return String(process.env.CHART_SPEC ?? '').trim().toLowerCase() === 'v1' ? 'v1' : 'v2'
+}
 
 const NO_CANDIDATES_INSTRUCTION =
   '\nNo momento não há dados tabulares pré-calculados disponíveis nesta mensagem (nenhuma ' +
@@ -781,7 +898,9 @@ function templateHint(template: Json) {
   const icons = usableIconAssets(template)
   const illustrations = (template.iconAssets || []).filter((a: Json) => a.kind === 'illustration')
   const images = usableImageAssets(template)
-  const hasAnyAsset = icons.length || illustrations.length || images.length || template.logoDataUrl
+  // logos the admin MARKED among the uploaded assets; the importer's guess only stands in when nothing was curated
+  const logos = effectiveLogoMarks(template)
+  const hasAnyAsset = icons.length || illustrations.length || images.length || logos.length
 
   if (hasAnyAsset) {
     hint +=
@@ -792,8 +911,14 @@ function templateHint(template: Json) {
       'qualquer <img>. NUNCA escreva `src="..."` você mesmo nem invente um id fora desta lista ' +
       '(um id inexistente some do slide). Ícones/ilustrações do DS NÃO são emoji — a marca nunca ' +
       'usa emoji.'
-    if (template.logoDataUrl) {
-      hint += '\n• LOGO da marca: `<img data-ds-logo>` — use na capa e no encerramento (nunca em todo slide).'
+    if (logos.length) {
+      hint += '\n• LOGO da marca: `<img data-ds-logo>` — use na capa e no encerramento (nunca em todo slide). O renderizador escolhe sozinho a variante que contrasta com o fundo do slide.'
+      if (logos.some((l) => l.id.startsWith('logo:'))) {
+        const VARIANT_PT: Record<string, string> = { color: 'colorida', light: 'clara/branca, para fundo escuro', dark: 'escura/preta, para fundo claro' }
+        hint +=
+          ' Variantes cadastradas (só use um id explícito se precisar forçar uma variante):\n' +
+          logos.map((l) => `  - ${l.id}: ${VARIANT_PT[l.variant] || l.variant}${l.label ? ` — "${l.label}"` : ''}`).join('\n')
+      }
     }
     if (icons.length) {
       hint +=
@@ -872,13 +997,13 @@ function templateHint(template: Json) {
 // always sent regardless: it's small and it's what stops the model from emitting
 // unrenderable Plotly/HTML code for the very common "faça um gráfico" ask.
 const DECK_INTENT_RE =
-  /\b(apresenta[çc][ãa]o|apresenta[çc][õo]es|apresentar|slides?|slide\s*deck|deck|decks|pitch|pptx|powerpoint|power\s*point|keynote|present(ation|e)|capa\s+do\s+deck)\b/i
+  /\b(apresenta[çc][ãa]o|apresenta[çc][õo]es|apresentar|slides?|slide\s*deck|deck|decks|pitch|pptx|powerpoint|power\s*point|keynote|present(ation|e)|capa\s+do\s+deck|presentaci[oó]n|presentaciones|diapositivas?)\b/i
 // Standalone spreadsheet tokens — specific enough that their bare presence is a
 // real request (they don't show up as institutional-deck narrative the way
 // "planilha"/"clientes" do).
 const SPREADSHEET_STRONG_RE =
   /\b(xlsx|excel|workbook|valuation|dcf|fluxo\s+de\s+caixa|proje[çc][ãa]o\s+financeira|modelo\s+(de\s+)?(c[áa]lculo|financeiro|valuation))\b/i
-const SPREADSHEET_NOUN_SRC = 'planilhas?|google\\s*sheets?|sheets?|spreadsheet|or[çc]amento|planejamento\\s+financeiro'
+const SPREADSHEET_NOUN_SRC = 'planilhas?|google\\s*sheets?|sheets?|spreadsheet|or[çc]amento|planejamento\\s+financeiro|hojas?\\s+de\\s+c[aá]lculo|hojas?\\s+de\\s+calculo|planillas?'
 const SPREADSHEET_NOUN = new RegExp(`\\b(?:${SPREADSHEET_NOUN_SRC})\\b`, 'i')
 // "adjust this presentation to the template/design system" — captures the
 // re-theming intent even when the word "deck/apresentação" isn't repeated
@@ -901,16 +1026,16 @@ function verbNearNoun(verbSrc: Json, nounSrc: Json) {
 }
 // "generate/create/draw an image/illustration/logo/…" — the image-generation
 // tool + policy. Verb must sit next to the image noun (see verbNearNoun).
-const IMAGE_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|desenh\\w+|ilustr\\w+|fa[çc]a|fazer|produz\\w+|render\\w+|generate|create|draw|make|render|design|paint|imagine'
-const IMAGE_NOUN_SRC = 'imagem|imagens|ilustra[çc][õo]es|ilustra[çc][ãa]o|figuras?|fotos?|fotografias?|desenhos?|artwork|logotipos?|logos?|[íi]cones?|banner|p[ôo]ster|wallpaper|thumbnail|images?|illustrations?|pictures?|photos?|drawings?|logo|icons?|posters?'
+const IMAGE_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|desenh\\w+|ilustr\\w+|fa[çc]a|fazer|produz\\w+|render\\w+|generate|create|draw|make|render|design|paint|imagine|genera\\w*|crea|dibuja\\w*|dise[ñn]a\\w*|haz\\w*|hacer|produce|imagina\\w*'
+const IMAGE_NOUN_SRC = 'imagem|imagens|ilustra[çc][õo]es|ilustra[çc][ãa]o|figuras?|fotos?|fotografias?|desenhos?|artwork|logotipos?|logos?|[íi]cones?|banner|p[ôo]ster|wallpaper|thumbnail|images?|illustrations?|pictures?|photos?|drawings?|logo|icons?|posters?|im[aá]genes|imagen|ilustraci[oó]n|ilustraciones|fotograf[ií]as?|dibujos?|p[oó]sters?'
 const IMAGE_INTENT_RE = verbNearNoun(IMAGE_CREATE_VERB_SRC, IMAGE_NOUN_SRC)
 // "write/draft a document/report/article/letter/…" — the document-writing
 // capability (rich-text Studio + DOCX/MD/PDF export). Verb next to the doc noun.
-const DOC_CREATE_VERB_SRC = 'escrev\\w+|redij\\w+|redig\\w+|elabor\\w+|crie|criar|gere?|gerar|produz\\w+|prepar\\w+|monte|montar|rascunh\\w+|write|draft|compose|create|generate|prepare|author'
-const DOC_NOUN_SRC = 'documento|documentos|relat[óo]rios?|artigos?|ensaios?|carta|cartas|of[íi]cio|memorando|memorandos|proposta|propostas|contrato|contratos|pol[íi]tica|pol[íi]ticas|manuais?|especifica[çc][ãa]o|readme|whitepaper|white\\s*paper|briefing|document|documents|reports?|articles?|essays?|letters?|memo|memos|proposals?|contracts?|policy|policies|specs?|specifications?'
+const DOC_CREATE_VERB_SRC = 'escrev\\w+|redij\\w+|redig\\w+|elabor\\w+|crie|criar|gere?|gerar|produz\\w+|prepar\\w+|monte|montar|rascunh\\w+|write|draft|compose|create|generate|prepare|author|redact\\w+|escrib\\w+|genera\\w*|crea|haz\\w*|hacer|produce|arma\\w*'
+const DOC_NOUN_SRC = 'documento|documentos|relat[óo]rios?|artigos?|ensaios?|carta|cartas|of[íi]cio|memorando|memorandos|proposta|propostas|contrato|contratos|pol[íi]tica|pol[íi]ticas|manuais?|especifica[çc][ãa]o|readme|whitepaper|white\\s*paper|briefing|document|documents|reports?|articles?|essays?|letters?|memo|memos|proposals?|contracts?|policy|policies|specs?|specifications?|informes?|art[ií]culos?|ensayos?|propuestas?|especificaci[oó]n|pol[ií]ticas?'
 const DOC_INTENT_RE = verbNearNoun(DOC_CREATE_VERB_SRC, DOC_NOUN_SRC)
 // Spreadsheet: a strong standalone token OR a create-verb next to a sheet noun.
-const SPREADSHEET_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|monte|montar|fa[çc]a|fazer|produz\\w+|prepar\\w+|elabor\\w+|build|create|generate|make|prepare'
+const SPREADSHEET_CREATE_VERB_SRC = 'gere?|gerar|cri[ae]r?|monte|montar|fa[çc]a|fazer|produz\\w+|prepar\\w+|elabor\\w+|build|create|generate|make|prepare|genera\\w*|crea|haz\\w*|hacer|produce|arma\\w*'
 const SPREADSHEET_VERB_NEAR_NOUN = verbNearNoun(SPREADSHEET_CREATE_VERB_SRC, SPREADSHEET_NOUN_SRC)
 const SPREADSHEET_INTENT_RE = {
   test: (t: Json) => SPREADSHEET_STRONG_RE.test(t) || SPREADSHEET_VERB_NEAR_NOUN.test(t),
@@ -932,13 +1057,18 @@ const SPREADSHEET_INTENT_RE = {
 //      "puxe o churn", "calcule o consumo").
 // An unmistakable data-SOURCE reference — a company data store. These mean
 // "query my data", period, wherever they appear.
-const DATA_SOURCE = /\b(unity\s*catalog|genie|data\s*warehouse|datamart|lakehouse|tabelas?\s+(do|da|de)\s+\w+|nossa\s+base\s+de\s+dados|nosso\s+banco\s+de\s+dados|our\s+(data\s*)?(warehouse|tables?|database))\b/i
+const DATA_SOURCE = /\b(unity\s*catalog|genie|data\s*warehouse|datamart|lakehouse|tabelas?\s+(do|da|de)\s+\w+|nossa\s+base\s+de\s+dados|nosso\s+banco\s+de\s+dados|our\s+(data\s*)?(warehouse|tables?|database)|nuestra\s+base\s+de\s+datos|base\s+de\s+datos\s+de\s+la\s+empresa)\b/i
 // Fragments reused in the proximity patterns below.
-const POSSESSIVE = 'nossos?|nossas?|minhas?|meus?|da\\s+empresa|do\\s+neg[óo]cio|our|my|company\'?s'
+const POSSESSIVE = 'nossos?|nossas?|minhas?|meus?|da\\s+empresa|do\\s+neg[óo]cio|our|my|company\'?s|nuestr[oa]s?|mis|de\\s+la\\s+empresa|del\\s+negocio'
 const DATA_NOUN_SRC =
   'receitas?|faturamento|vendas?|revenue|sales|pipeline|churn|arr|mrr|ltv|cac|estoques?|invent[áa]rios?|inventory|m[ée]tricas?|metrics?|kpis?|indicadores?|consumo|usage|transa[çc][õo]es|transactions?|pedidos?|orders?|leads?|oportunidades?|opportunities|assinaturas?|subscriptions?|dashboards?|dados|data'
+// Spanish data nouns: ONLY for the proximity patterns (possessive/verb next to the noun). They stay out of
+// DATA_NOUN_SRC because the gate (shouldClassifyIntent) opens on a bare DATA_NOUN_SRC match, and "datos" /
+// "ventas" alone are everyday Spanish chat ("explícame cómo se almacenan los datos").
+const DATA_NOUN_ES_SRC = 'ventas?|ingresos|facturaci[oó]n|datos|inventarios?|m[eé]tricas'
+const DATA_NOUN_PROX_SRC = `${DATA_NOUN_SRC}|${DATA_NOUN_ES_SRC}`
 const DATA_QUERY_VERB_SRC =
-  'consult\\w+|puxe?|puxar|busque?|buscar|analis\\w+|calcul\\w+|extrai\\w+|extra[íi]\\w+|traga|trazer|liste?|listar|agrupe?|agrupar|filtre?|filtrar|query|pull|fetch|analy[sz]e|compute|aggregate'
+  'consult\\w+|puxe?|puxar|busque?|buscar|analis\\w+|calcul\\w+|extrai\\w+|extra[íi]\\w+|traga|trazer|liste?|listar|agrupe?|agrupar|filtre?|filtrar|query|pull|fetch|analy[sz]e|compute|aggregate|consulta\\w*|extrae\\w*|analiza\\w*|calcula\\w*|trae\\w*|saca\\w*'
 // PROXIMITY is what separates a real data request from a data noun merely
 // MENTIONED in narrative. "nossa receita", "vendas da empresa", "our sales",
 // "analise o churn", "puxe os pedidos" — possessive/verb sitting NEXT TO the
@@ -946,9 +1076,9 @@ const DATA_QUERY_VERB_SRC =
 // "da empresa" (from "design system da empresa") 500 chars away from "clientes"
 // no longer counts — which is exactly the reported false positive.
 const GAP = '(?:\\s+\\S+){0,3}\\s+'
-const POSSESSIVE_NOUN = new RegExp(`\\b(?:${POSSESSIVE})${GAP}(?:${DATA_NOUN_SRC})\\b`, 'i')
-const NOUN_POSSESSIVE = new RegExp(`\\b(?:${DATA_NOUN_SRC})\\s+(?:de\\s+|do\\s+|da\\s+|of\\s+)?(?:${POSSESSIVE})\\b`, 'i')
-const VERB_NOUN = new RegExp(`\\b(?:${DATA_QUERY_VERB_SRC})${GAP}(?:${DATA_NOUN_SRC})\\b`, 'i')
+const POSSESSIVE_NOUN = new RegExp(`\\b(?:${POSSESSIVE})${GAP}(?:${DATA_NOUN_PROX_SRC})\\b`, 'i')
+const NOUN_POSSESSIVE = new RegExp(`\\b(?:${DATA_NOUN_PROX_SRC})\\s+(?:de\\s+|do\\s+|da\\s+|of\\s+)?(?:${POSSESSIVE})\\b`, 'i')
+const VERB_NOUN = new RegExp(`\\b(?:${DATA_QUERY_VERB_SRC})${GAP}(?:${DATA_NOUN_PROX_SRC})\\b`, 'i')
 export function hasDataIntent(userText: Json) {
   const t = String(userText || '')
   if (DATA_SOURCE.test(t)) return true
@@ -1009,6 +1139,9 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
 // fallback when the classifier wasn't run or failed. Deterministic signals that
 // aren't narrative-ambiguous (deck-questions answer, .pptx attachment, image
 // attachment) are always honored on top of whichever source we use.
+// A chart word in pt, en or es: the guide is worth its tokens even when the data sits in an attachment the sentence does not name.
+const CHART_INTENT_RE =
+  /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {
   const text = String(userText || '')
   const cls = opts.classifier?.intents || null
@@ -1063,7 +1196,10 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
   const dataIntent = cls ? cls.data : hasDataIntent(text)
   const artifactOnly = (deck || spreadsheet || image || document) && !dataIntent
   const suppressDataTools = artifactOnly
-  return { deck, spreadsheet, pptxAdjust, image, document, suppressDataTools }
+  // The chart guide (CHART_SKILL) is for turns that are about a chart or about data: a chart word (always honored, whoever read the sentence), a
+  // data request, or a thread that already has a chart (a follow-up like "destaque o Sul" carries no chart word). A plain chat turn never loads it.
+  const chart = CHART_INTENT_RE.test(text) || !!dataIntent || historyHasBlock(history, ['chart'])
+  return { deck, spreadsheet, pptxAdjust, image, document, chart, suppressDataTools }
 }
 
 // The product's built-in capabilities, surfaced as read-only "system skills":
@@ -1072,8 +1208,8 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
 // router turns a capability on. These are NOT stored in the DB — their bodies
 // live in code (DECK_POLICY/SPREADSHEET_POLICY/CHART_POLICY above); this is
 // just their catalog metadata. The text here is pt-BR and is the FALLBACK: the
-// client localizes it from its catalogs by `name` (skills.system.<name>.*). `chart` is always-on (CHART_POLICY is always
-// injected), so it isn't badged per-turn — only deck/spreadsheet are gated.
+// client localizes it from its catalogs by `name` (skills.system.<name>.*). `chart` is not badged per-turn (CHART_POLICY, the
+// core, is always injected; the guide loads on the `chart` capability): it is not an artifact, only deck/spreadsheet and the like are badged.
 export const SYSTEM_SKILLS = [
   {
     name: 'deck-generation',
@@ -1093,9 +1229,9 @@ export const SYSTEM_SKILLS = [
     name: 'chart-generation',
     title: 'Gráficos e destaques',
     description:
-      'Insere gráficos e cartões de destaque na resposta a partir de dados reais da conversa.',
+      'Escolhe o gráfico que melhor responde à pergunta e o ajusta (eixos, rótulos, destaque, anotações, mapas) para contar a história dos dados reais da conversa.',
     cap: 'chart',
-    alwaysOn: true,
+    alwaysOn: true, // never badged: the capability gates the guide, not an artifact
   },
   {
     name: 'pptx-adjust',
@@ -1138,22 +1274,26 @@ export function activeSystemSkills(caps: Json) {
 export function buildBlocksInstruction(candidates: Json, template: Json, caps: Json, { hasWebSearch = false } = {}) {
   // default to all-on so any caller that doesn't pass caps keeps the original
   // (always-include-everything) behavior — the gating is strictly opt-in.
-  const c = caps || { deck: true, spreadsheet: true }
+  const c = caps || { deck: true, spreadsheet: true, chart: true }
+  const v1 = chartSpecMode() === 'v1'
 
   let out
   if (!candidates?.length) {
-    out = CHART_POLICY + NO_CANDIDATES_INSTRUCTION
+    out = (v1 ? CHART_POLICY_V1 : CHART_POLICY) + NO_CANDIDATES_INSTRUCTION
   } else {
     out =
-      CHART_POLICY +
+      (v1 ? CHART_POLICY_V1 : CHART_POLICY) +
       '\nVocê tem acesso a dados reais pré-calculados para visualização. Quando algum deles ' +
       'ilustrar bem um trecho da sua resposta, insira o bloco logo APÓS o parágrafo relacionado ' +
       '(não junte todos no final da mensagem — cada um deve ficar próximo do trecho que comenta), ' +
       'em sua própria linha, neste formato:\n' +
-      '```prism-block\n{"type":"chart","ref":"candidate_1","caption":"legenda curta"}\n```\n' +
+      (v1
+        ? '```prism-block\n{"type":"chart","ref":"candidate_1","caption":"legenda curta"}\n```\n'
+        : '```prism-block\n{"type":"chart","v":2,"spec":{"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"a conclusão em uma frase"}}}\n```\n') +
       'Se você tiver dados reais desta conversa que NÃO estão na lista de candidatos abaixo (ex.: ' +
-      'resultado de uma tool), use o modo de dados em linha descrito acima (chartType + series→data→' +
-      '{label,value}) — nunca invente um "ref" para um candidato inexistente.\n' +
+      'resultado de uma tool), use o modo de dados em linha descrito acima' +
+      (v1 ? ' (chartType + series→data→{label,value})' : '') +
+      ' — nunca invente um "ref" para um candidato inexistente.\n' +
       'Para destacar um achado importante (sem gráfico), use:\n' +
       '```prism-block\n{"type":"insight","title":"...","body":"..."}\n```\n' +
       'Regras: "ref" apenas com os IDs abaixo (nunca invente dados de gráfico); no máximo 12 blocos ' +
@@ -1163,6 +1303,9 @@ export function buildBlocksInstruction(candidates: Json, template: Json, caps: J
       '\n\nCandidatos disponíveis:\n' +
       candidatesText(candidates)
   }
+
+  // the full chart reference: only on a chart or data turn (the capability), or when the turn has chartable candidates; never under CHART_SPEC=v1
+  if (!v1 && (c.chart || candidates?.length)) out += CHART_SKILL
 
   // heavy, capability-specific policies — included only when the turn is
   // plausibly about that capability. Order preserved from the original
@@ -1228,8 +1371,9 @@ export function groundingDirective(hasWebSearch = false) {
   )
 }
 
+// Descriptors, not chart forms: what the data is (server/analysis.ts describeCandidates). The model reads them and picks the type.
 function candidatesText(candidates: Json) {
-  return candidates.map((c: Json) => `- ${c.id} (${c.chartType}): "${c.title}"`).join('\n')
+  return describeCandidates(candidates)
 }
 
 // Appended to a tool result's model-facing content (never the chip shown to
@@ -1279,28 +1423,6 @@ function normalizeChartSeries(raw: Json, container: Json) {
     return { name: typeof s?.name === 'string' ? s.name : `Série ${si + 1}`, data }
   })
 }
-
-// Validates an already-resolved chart series (either freshly baked from a
-// trusted candidate, or round-tripped through a Studio edit) for its kind —
-// same shapes as the candidates in server/analysis.js (shared/chartValue.ts).
-// Label/value kinds first get the drift normalization above; a scatter (x/y
-// points) and a histogram given raw `values` (binned server-side) skip it.
-function sanitizeChartSeries(kind: Json, raw: Json, container: Json) {
-  const rawValuesHistogram = kind === 'histogram' && Array.isArray(raw) && raw.some((s) => Array.isArray(s?.values) && !Array.isArray(s?.data))
-  const input = kind === 'scatter' || rawValuesHistogram ? raw : normalizeChartSeries(raw, container)
-  return sanitizeKindSeries(kind, input)
-}
-
-// Axis/dimension names a scatter or pivot/heatmap carries for its labels.
-const CHART_META_KEYS = ['xLabel', 'yLabel', 'rowLabel', 'colLabel', 'valueLabel']
-function chartMeta(src: Json) {
-  const out: Json = {}
-  for (const k of CHART_META_KEYS) if (typeof src?.[k] === 'string' && src[k].trim()) out[k] = src[k].trim().slice(0, 60)
-  return out
-}
-
-
-
 
 // --- element-canvas validation (freeform slides) -----------------------------
 
@@ -1390,7 +1512,11 @@ const SS_BLOCK_KINDS = new Set(['title', 'note', 'section', 'table', 'spacer'])
 // scatter: the category column is the numeric x; histogram: a bar chart with
 // no gap over a table of bins; heatmap: a colour scale over the value cells
 // (server/xlsx-export.js). Pivot needs no chart — the table IS the pivot.
-const SS_CHART_KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap'])
+// choropleth (charts C4): a colour scale over the value cells, a geographic key column and an attribution note (server/sheetGeo.ts); kept only
+// when the category column reads as regions (pruneSheetCharts), otherwise the table stays on its own.
+// v2 (charts CH7): the kind is any chart type the model chooses (shared/chartSpec.ts); it is never replaced. The workbook draws the ones Excel has natively and keeps the
+// table for the rest (server/chartOoxml.ts exportPlan); an unknown kind is kept as the model wrote it and exported as the table plus a note.
+const SS_CHART_KINDS = new Set<string>(CHART_TYPES)
 // Excel sheet-name rules: ≤31 chars, no []:*?/\ — and unique per workbook.
 function sanitizeSheetName(raw: Json, used: Json, idx: Json) {
   let name = typeof raw === 'string' ? raw.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) : ''
@@ -1471,7 +1597,10 @@ function sanitizeSsBlock(raw: Json) {
 
 function sanitizeSsChart(raw: Json) {
   if (!raw || typeof raw !== 'object') return null
-  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : 'bar'
+  // CH3's rule for sheets too: the model's type is never substituted. A known type is kept; anything else is kept as a short plain string (or absent) and
+  // reported as `unknown_type`: the exporter writes the table plus a note and no chart (the code only: the kind is model text and is not logged).
+  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : typeof raw.kind === 'string' ? stripXmlInvalid(raw.kind).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 40) || undefined : undefined
+  if (kind === undefined || !SS_CHART_KINDS.has(kind)) logger.info('chart_spec sheet issues=unknown_type')
   const tableBlock = Number(raw.tableBlock)
   const categoryColumn = Number(raw.categoryColumn)
   if (!Number.isInteger(tableBlock) || tableBlock < 0) return null
@@ -1481,12 +1610,22 @@ function sanitizeSsChart(raw: Json) {
     .filter((n: Json) => Number.isInteger(n) && n >= 0)
     .slice(0, 6)
   if (!valueColumns.length) return null
-  const chart: Json = { kind, tableBlock, categoryColumn, valueColumns }
+  const chart: Json = { ...(kind !== undefined ? { kind } : {}), tableBlock, categoryColumn, valueColumns }
   if (typeof raw.title === 'string' && raw.title.trim()) chart.title = raw.title.slice(0, 120)
   if (raw.anchor && typeof raw.anchor === 'object') {
     const col = Number(raw.anchor.col)
     const row = Number(raw.anchor.row)
     if (Number.isInteger(col) && col >= 0 && Number.isInteger(row) && row >= 0) chart.anchor = { col, row }
+  }
+  // v2: the model's format (a ChartFormat). Kept as written, as a plain JSON copy no larger than a chart spec; it is validated against the table's data where the
+  // chart is drawn (server/xlsx-export.ts) and where it is edited (update_chart), never here: this function sees no table.
+  if (raw.format && typeof raw.format === 'object' && !Array.isArray(raw.format)) {
+    try {
+      const text = JSON.stringify(raw.format)
+      if (text !== '{}' && new TextEncoder().encode(text).length <= MAX_SPEC_BYTES) chart.format = JSON.parse(text)
+    } catch {
+      // a format that cannot be serialized is not a format
+    }
   }
   return chart
 }
@@ -1503,6 +1642,7 @@ function pruneSheetCharts(sheet: Json) {
     const cols = table.columns.length
     if (ch.categoryColumn >= cols) return false
     ch.valueColumns = ch.valueColumns.filter((c: Json) => c < cols && c !== ch.categoryColumn)
+    if (ch.kind === 'choropleth' && !matchSheetCategory(table, ch.categoryColumn)) return false // geo_unmatched: a table, not a map
     return ch.valueColumns.length > 0
   })
   if (!sheet.charts.length) delete sheet.charts
@@ -1534,12 +1674,13 @@ export function sanitizeSpreadsheet(raw: Json) {
     })
     .filter(Boolean)
   if (!sheets.length) return null
+  // every string the workbook will carry (titles, labels, cells, notes, series names, chart formats) is stripped of what XML 1.0 forbids, once, below
   const out: Json = { title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.slice(0, 160) : 'Planilha', sheets }
   if (Array.isArray(raw.instructions)) {
     const lines = raw.instructions.filter((l: Json) => typeof l === 'string' && l.trim()).slice(0, 12).map((l: Json) => l.trim().slice(0, 300))
     if (lines.length) out.instructions = lines
   }
-  return out
+  return stripXmlInvalidDeep(out)
 }
 
 // A `document` block: a markdown document the model authors directly (no
@@ -1565,12 +1706,153 @@ export function sanitizeDocument(raw: Json) {
   return { title, markdown: md }
 }
 
-function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
+// ---- uncertainty block (citations C3, design-citations §4 Q3) ----
+// The model flags a provisional value with an inline [[?u1|value]] mark plus one `uncertainty` block that explains it. The
+// server never invents anything here: it only keeps what is well formed, never decorates a confident value, and shows a
+// review date only when the turn's own evidence contains that date.
+
+export const MAX_UNCERTAINTY_ITEMS = 3
+const UNC_LABEL_MAX = 80
+const UNC_REASON_MAX = 300
+const UNC_REVIEW_WINDOW_DAYS = 400
+const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+// month names and abbreviations (en, pt, es), lowercase and without accents
+const MONTHS: Array<[number, string[]]> = [
+  [1, ['january', 'jan', 'janeiro', 'enero', 'ene']],
+  [2, ['february', 'feb', 'fevereiro', 'fev', 'febrero']],
+  [3, ['march', 'mar', 'marco', 'marzo']],
+  [4, ['april', 'apr', 'abril', 'abr']],
+  [5, ['may', 'maio', 'mai', 'mayo']],
+  [6, ['june', 'jun', 'junho', 'junio']],
+  [7, ['july', 'jul', 'julho', 'julio']],
+  [8, ['august', 'aug', 'agosto', 'ago']],
+  [9, ['september', 'sept', 'sep', 'setembro', 'set', 'septiembre', 'setiembre']],
+  [10, ['october', 'oct', 'outubro', 'out', 'octubre']],
+  [11, ['november', 'nov', 'novembro', 'noviembre']],
+  [12, ['december', 'dec', 'dezembro', 'dez', 'diciembre', 'dic']],
+]
+const MONTH_OF = new Map<string, number>(MONTHS.flatMap(([n, names]) => names.map((w) => [w, n] as [string, number])))
+const MONTH_ALT = [...MONTH_OF.keys()].sort((a, b) => b.length - a.length).join('|')
+const DAY_FIRST_RE = new RegExp(`(?<![\\d./-])(\\d{1,2})(?:st|nd|rd|th|º)?\\s*(?:de\\s+|of\\s+)?(${MONTH_ALT})\\b\\.?(?:\\s*(?:de\\s+|of\\s+|,\\s*)?(\\d{4})(?!\\d))?`, 'g')
+const MONTH_FIRST_RE = new RegExp(`\\b(${MONTH_ALT})\\b\\.?\\s*(\\d{1,2})(?:st|nd|rd|th|º)?(?!\\d)(?:\\s*,?\\s*(\\d{4})(?!\\d))?`, 'g')
+const NUMERIC_RE = /(?<![\d./-])(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{4}|\d{2}))?(?![\d/])/g
+const ISO_IN_TEXT_RE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const validMd = (m: number, d: number) => m >= 1 && m <= 12 && d >= 1 && d <= 31
+
+/** The calendar days a text mentions: with a year ("2026-11-30") or without ("11-30", any year). */
+export function evidenceDates(text: unknown): { full: Set<string>; md: Set<string> } {
+  const full = new Set<string>()
+  const md = new Set<string>()
+  const t = fold(typeof text === 'string' ? text : '')
+  const add = (y: string | undefined, m: number, d: number) => {
+    if (!validMd(m, d)) return
+    if (y) full.add(`${y.length === 2 ? `20${y}` : y}-${pad2(m)}-${pad2(d)}`)
+    else md.add(`${pad2(m)}-${pad2(d)}`)
+  }
+  for (const m of t.matchAll(ISO_IN_TEXT_RE)) add(m[1], Number(m[2]), Number(m[3]))
+  // dd/mm, dd/mm/yyyy, dd/mm/yy (also - and .): day first, as in pt and es; mm/dd is not guessed
+  for (const m of t.matchAll(NUMERIC_RE)) add(m[3], Number(m[2]), Number(m[1]))
+  for (const m of t.matchAll(DAY_FIRST_RE)) add(m[3], MONTH_OF.get(m[2]!)!, Number(m[1]))
+  for (const m of t.matchAll(MONTH_FIRST_RE)) add(m[3], MONTH_OF.get(m[1]!)!, Number(m[2]))
+  return { full, md }
+}
+
+const dayNumber = (iso: string): number => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000
+
+/** `reviewBy` survives only as a real ISO day in [today, today + 400 days] that the evidence itself mentions. */
+function evidencedReviewBy(raw: unknown, evidence: { full: Set<string>; md: Set<string> }, today: Date): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const m = ISO_DAY_RE.exec(raw)
+  if (!m) return undefined
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const real = new Date(Date.UTC(y, mo - 1, d))
+  if (real.getUTCFullYear() !== y || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) return undefined
+  const base = Math.floor(today.getTime() / 86_400_000)
+  const day = dayNumber(raw)
+  if (day < base || day > base + UNC_REVIEW_WINDOW_DAYS) return undefined
+  return evidence.full.has(raw) || evidence.md.has(`${m[2]}-${m[3]}`) ? raw : undefined
+}
+
+export interface UncertaintyOptions {
+  /** registry ids (S1…) the answer may cite; without it an item keeps no sources */
+  sourceIds?: Iterable<string>
+  /** ids already accepted for this answer; the 3-item cap is across blocks, and it is updated here */
+  used?: Set<string>
+}
+
+/**
+ * Validates one `uncertainty` block. Returns null when no item survives (the block is dropped and its marks become text).
+ * Per item: id `^u\d{1,2}$` and unique; label (≤80) and reason (≤300) required; confidence low|medium (high is dropped,
+ * a confident value is never flagged); sources ⊆ registry ids; reviewBy only when evidenced. At most 3 items per answer.
+ */
+export function sanitizeUncertainty(raw: Json, evidenceText: string, today: Date, opts: UncertaintyOptions = {}) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null
+  const known = new Set(opts.sourceIds ?? [])
+  const used = opts.used ?? new Set<string>()
+  const evidence = evidenceDates(evidenceText)
+  const items: Json[] = []
+  for (const it of raw.items) {
+    if (used.size >= MAX_UNCERTAINTY_ITEMS) break
+    if (!it || typeof it !== 'object') continue
+    if (typeof it.id !== 'string' || !/^u\d{1,2}$/.test(it.id) || used.has(it.id)) continue
+    const label = typeof it.label === 'string' ? it.label.trim() : ''
+    const reason = typeof it.reason === 'string' ? it.reason.trim() : ''
+    if (!label || label.length > UNC_LABEL_MAX || !reason || reason.length > UNC_REASON_MAX) continue
+    if (it.confidence !== 'low' && it.confidence !== 'medium') continue
+    const sources = Array.isArray(it.sources) ? [...new Set(it.sources.filter((s: unknown): s is string => typeof s === 'string' && known.has(s)))] : []
+    const reviewBy = evidencedReviewBy(it.reviewBy, evidence, today)
+    used.add(it.id)
+    items.push({ id: it.id, label, reason, confidence: it.confidence, ...(reviewBy ? { reviewBy } : {}), ...(sources.length ? { sources } : {}) })
+  }
+  return items.length ? { type: 'uncertainty', items } : null
+}
+
+/**
+ * After resolveCitations has numbered the sources: rewrites every uncertainty item's registry ids (S1) to the display
+ * numbers the client shows, dropping ids with no number. Mutates the blocks (they are the turn's own resolved copies).
+ */
+export function numberUncertaintySources(blocks: Json, sources: Array<{ id: string; n: number | null }>): void {
+  const numberOf = new Map(sources.map((s) => [s.id, s.n]))
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (b?.type !== 'uncertainty' || !Array.isArray(b.items)) continue
+    for (const it of b.items) {
+      if (!Array.isArray(it.sources)) continue
+      const nums = [...new Set(it.sources.map((id: string) => numberOf.get(id)).filter((n: unknown): n is number => typeof n === 'number'))].sort((a, b) => (a as number) - (b as number))
+      if (nums.length) it.sources = nums
+      else delete it.sources
+    }
+  }
+}
+
+/** What the turn knows when blocks are resolved; resolveOne only reads it for `uncertainty`. */
+export interface UncertaintyContext {
+  sourceIds?: Iterable<string>
+  evidenceText?: string
+  today?: Date
+}
+
+const OF_KIND: Record<string, 'deck' | 'spreadsheet' | 'document'> = { 'deck-html': 'deck', spreadsheet: 'spreadsheet', document: 'document' }
+/** The artifact a resolved block revises, from the `of` of its fence: { kind, id } for a canonical id of the block's own kind, else undefined. */
+function ofOf(resolved: Json, raw: Json): { kind: 'deck' | 'spreadsheet' | 'document'; id: string } | undefined {
+  const kind = OF_KIND[resolved?.type as string]
+  const id = kind ? canonicalRowId(raw?.of) : null
+  return kind && id ? { kind, id } : undefined
+}
+
+function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?: { ctx: UncertaintyContext; used: Set<string> }) {
   if (!raw || !ALLOWED_TYPES.has(raw.type)) return null
   if (raw.type === 'document') {
     const doc = sanitizeDocument(raw)
     if (!doc) return null
     return { type: 'document', title: doc.title, markdown: doc.markdown }
+  }
+  if (raw.type === 'uncertainty') {
+    const u = unc
+    return sanitizeUncertainty(raw, u?.ctx.evidenceText ?? '', u?.ctx.today ?? new Date(), { sourceIds: u?.ctx.sourceIds, used: u?.used })
   }
   if (raw.type === 'image') {
     // The image itself was generated by the image tool and persisted to the
@@ -1598,6 +1880,7 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
   if (raw.type === 'deck-html') {
     const deck = sanitizeHtmlDeck(raw)
     if (!deck) return null
+    // never a `review` from the fence: the visual review's summary is the server's own result, attached at commit time (server/deckReview.ts attachReviews)
     return { type: 'deck-html', ...deck }
   }
   if (raw.type === 'deck-questions') {
@@ -1610,42 +1893,8 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
     if (!ss) return null
     return { type: 'spreadsheet', ...ss }
   }
-  if (raw.type === 'chart') {
-    // Mode 1: a reference to a deterministic, pre-computed candidate (numbers
-    // already validated upstream in analysis.js). Preferred whenever one exists.
-    // `chartRef` is accepted as an alias — models drift to it and it should
-    // resolve, not silently drop.
-    const ref = typeof raw.ref === 'string' ? raw.ref : typeof raw.chartRef === 'string' ? raw.chartRef : undefined
-    const cand = ref ? byId.get(ref) : undefined
-    if (cand) {
-      return {
-        type: 'chart',
-        chartType: cand.chartType,
-        title: cand.title,
-        series: cand.series,
-        ...chartMeta(cand),
-        caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
-      }
-    }
-    // Mode 2: inline series the model supplies itself — the only path when the
-    // data came from a tool (Genie One, Python) or figures already in the
-    // conversation, for which no candidate_N exists. Without this, a model
-    // asked to plot real tool data had no valid block to emit and would leak an
-    // invented JSON shape as a raw code block (the exact bug this fixes). Data
-    // honesty is a prompt rule (CHART_POLICY); here we only validate the shape.
-    const series = isChartKind(raw.chartType) ? sanitizeChartSeries(raw.chartType, raw.series, raw) : null
-    if (series) {
-      return {
-        type: 'chart',
-        chartType: raw.chartType,
-        title: typeof raw.title === 'string' ? raw.title.slice(0, 120) : undefined,
-        series,
-        ...chartMeta(raw),
-        caption: typeof raw.caption === 'string' ? raw.caption.slice(0, 200) : undefined,
-      }
-    }
-    return null
-  }
+  // a chart fence is resolved by resolveChartBlock (server/chartBlock.ts), in extractPrismBlocks: it needs the whole answer (the dedupe)
+  if (raw.type === 'chart') return null
   if (raw.type === 'insight') {
     if (!raw.title || !raw.body) return null
     return {
@@ -1673,7 +1922,22 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json) {
  * returning the placeholder-bearing text plus the ordered, resolved blocks.
  * This is the exact shape persisted to the DB and sent to the frontend.
  */
-export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [], template?: Json, imageRefs: Json[] = []) {
+/**
+ * `stagedFences`: the exact JSON text of each fence the SERVER injected for a tool-made artifact (ArtifactStage.stagedFences). It is the only way a block is
+ * marked `staged`: a block whose own text is one of these (each record spent once, in order) is the server's. A `staged` key INSIDE any parsed block, however
+ * the model spelled it (escaped, repeated, any case), is never read and never survives: provenance is not something a block can claim for itself.
+ */
+export function extractPrismBlocks(
+  fullText: Json,
+  chartCandidates: Json[] = [],
+  template?: Json,
+  imageRefs: Json[] = [],
+  uncertainty: UncertaintyContext = {},
+  stagedFences: Iterable<string> = []
+) {
+  const unspent = new Map<string, number>()
+  for (const f of stagedFences) unspent.set(f, (unspent.get(f) ?? 0) + 1)
+  const uncState = { ctx: uncertainty, used: new Set<string>() }
   const byId = new Map(chartCandidates.map((c) => [c.id, c]))
   // image refs the image tool produced this session, keyed by the `img_<id>`
   // ref the model was told to use (and its bare id, as a lenient alias).
@@ -1684,6 +1948,13 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
   }
   const blocks = []
   let droppedBlocks = 0
+  // charts: the same chart again (type + data; the format does not count) is dropped; the same data in another type is kept and counted
+  const chartReport: ChartReport[] = []
+  const seenCharts = new Set<string>()
+  const seenChartData = new Set<string>()
+  let droppedDuplicateCharts = 0
+  let chartSameDataForms = 0
+  const v1 = chartSpecMode() === 'v1'
 
   // Walk the text, replacing each prism-block fence with a {{block:N}} marker.
   // For each opener we scan the JSON by brace balance (``` -agnostic), then skip
@@ -1723,13 +1994,43 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
     } catch {
       continue // malformed JSON — degrade to plain text, no block
     }
-    const resolved = resolveOne(parsed, byId, template, imageById)
+    const chart = parsed?.type === 'chart' ? resolveChartBlock(parsed, byId, normalizeChartSeries, { v1 }) : null
+    const resolved = parsed?.type === 'chart' ? (chart?.block ?? null) : resolveOne(parsed, byId, template, imageById, uncState)
+    if (chart) chartReport.push(chart.report)
     if (!resolved) continue
+    // a chart the SERVER staged (update_chart) is spent from the same record as a staged artifact; it is a restyle of a chart that may sit in this very answer,
+    // so it is never the "same chart again". Only it keeps `derivedFrom`: the id of the chart it was made from (a model-written one never survives).
+    let chartStaged = false
+    if (chart && (unspent.get(scanned.json) ?? 0) > 0) {
+      unspent.set(scanned.json, (unspent.get(scanned.json) as number) - 1)
+      chartStaged = true
+    }
+    if (chart && !chartStaged && seenCharts.has(chart.sig)) {
+      droppedDuplicateCharts++
+      continue
+    }
+    if (chartStaged && isChatChartId(parsed.derivedFrom)) resolved.derivedFrom = parsed.derivedFrom
+    // a deck / spreadsheet / document that names `of` revises THAT artifact (same id, vN+1: design-versioning.md §4.1); anything else is a new artifact.
+    // Server-only: commitTurnAnswer strips it and the write re-checks ownership, chat and the lease.
+    const of = ofOf(resolved, parsed)
+    if (of) resolved.of = of
+    // `staged` is the SERVER's mark and comes from its record only (see above): whatever the model wrote under that name is gone, then the record decides.
+    // The fence pass leaves a staged block alone. Server-only like `of`: commitTurnAnswer strips it.
+    delete resolved.staged
+    if (OF_KIND[resolved?.type as string] && (unspent.get(scanned.json) ?? 0) > 0) {
+      unspent.set(scanned.json, (unspent.get(scanned.json) as number) - 1)
+      resolved.staged = true
+    }
     // past the cap a VALID block is left out and counted, so the turn can say so
     // (a malformed one above never counts: it was never going to render)
     if (blocks.length >= MAX_BLOCKS) {
       droppedBlocks++
       continue
+    }
+    if (chart) {
+      if (chart.dataSig && seenChartData.has(chart.dataSig)) chartSameDataForms++
+      seenCharts.add(chart.sig)
+      if (chart.dataSig) seenChartData.add(chart.dataSig)
     }
     blocks.push(resolved)
     out += `\n\n{{block:${blocks.length - 1}}}\n\n`
@@ -1738,7 +2039,21 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
 
   const content = out.replace(/\n{3,}/g, '\n\n').trim()
 
-  return { content, blocks, droppedBlocks }
+  logChartReport(chartReport, droppedDuplicateCharts, chartSameDataForms)
+  return { content, blocks, droppedBlocks, droppedDuplicateCharts, chartSameDataForms, chartReport }
+}
+
+// Observability (design-charts §R.5): one line per chart, and the dedupe counters. Codes, names from closed lists and numbers only: no label, no value.
+function logChartReport(reports: ChartReport[], duplicates: number, sameData: number) {
+  try {
+    for (const r of reports) {
+      logger.info(`chart_spec type=${r.type} mode=${r.mode} fatal=${r.fatal} issues=${r.issues.map((i) => i.code).join(',') || 'none'} features=${r.features.join(',') || 'none'}`)
+    }
+    if (duplicates) logger.info(`chart_duplicate_dropped count=${duplicates}`)
+    if (sameData) logger.info(`chart_same_data_forms count=${sameData}`)
+  } catch {
+    // never let telemetry fail the turn
+  }
 }
 
 // Strips placeholders from a stored assistant message before it's replayed
@@ -1746,7 +2061,8 @@ export function extractPrismBlocks(fullText: Json, chartCandidates: Json[] = [],
 // could get confused trying to reproduce) its own past visualization/tool-call
 // position markers.
 export function stripBlockPlaceholders(text: Json) {
-  return text
+  // citations (C2): {{cite:n}} goes, {{unc:id|value}} keeps its value text; the model never sees an old marker
+  return stripMarks(text)
     .replace(/\{\{block:\d+\}\}/g, '')
     .replace(/\{\{toolcall:[^}]+\}\}/g, '')
     .replace(/\n{3,}/g, '\n\n')

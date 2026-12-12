@@ -157,6 +157,8 @@ test('isTurnRequest: the routes that start a model call', () => {
     '/api/spreadsheets/5/tweak',
     '/api/documents/5/tweak',
     '/api/chat/',
+    '/api/admin/branding/extract-url',
+    '/api/admin/branding/extract-folder',
   ]) {
     assert.equal(isTurnRequest({ method: 'POST', path: p }), true, p)
   }
@@ -171,9 +173,110 @@ test('isTurnRequest: the routes that start a model call', () => {
   }
 })
 
+test('runner-t2 rate classes: GET /api/turns/:id/events is 60/min (turnAttach) and POST /api/turns/:id/cancel is 30/min (turnCancel), each its own bucket on top of the API one', () => {
+  const clock = fakeClock()
+  const mw = rateLimit({ env: { RATE_LIMIT_API_PER_MIN: '1000' }, now: clock.now })
+  for (let i = 0; i < 60; i++) assert.equal(run(mw, req('GET', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/events')), 'next', `attach ${i + 1}`)
+  const a = run(mw, req('GET', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/events'))
+  assert.notEqual(a, 'next')
+  assert.equal(a.statusCode, 429)
+  assert.equal(a.body!.code, 'rate_limited')
+  for (let i = 0; i < 30; i++) assert.equal(run(mw, req('POST', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/cancel')), 'next', `cancel ${i + 1}`)
+  assert.equal(run(mw, req('POST', '/api/turns/8d0c0f0a-0000-4000-8000-000000000001/cancel')).statusCode, 429)
+  // the buckets are independent: an exhausted attach bucket does not stop other routes or the cancel of another user
+  assert.equal(run(mw, req('GET', '/api/sessions')), 'next')
+})
+
+test('runner-t2 rate classes: RATE_LIMIT_TURN_ATTACH_PER_MIN / RATE_LIMIT_TURN_CANCEL_PER_MIN override, 0 turns them off', () => {
+  const mw = rateLimit({ env: { RATE_LIMIT_API_PER_MIN: '0', RATE_LIMIT_TURN_ATTACH_PER_MIN: '2', RATE_LIMIT_TURN_CANCEL_PER_MIN: '0' }, now: fakeClock().now })
+  const p = '/api/turns/8d0c0f0a-0000-4000-8000-000000000001'
+  assert.equal(run(mw, req('GET', `${p}/events`)), 'next')
+  assert.equal(run(mw, req('GET', `${p}/events`)), 'next')
+  assert.equal(run(mw, req('GET', `${p}/events`)).statusCode, 429)
+  for (let i = 0; i < 100; i++) assert.equal(run(mw, req('POST', `${p}/cancel`)), 'next')
+})
+
 test('tokenBucket: memory stays bounded under many distinct keys', () => {
   const clock = fakeClock()
   const b = tokenBucket({ perMinute: 10, now: clock.now, maxKeys: 100 })
   for (let i = 0; i < 1000; i++) b.take(`k${i}`)
   assert.ok(b.size() <= 100, `size ${b.size()}`)
+})
+
+// ---- archive quota (B31-2): count per 10 min + inflated bytes per hour + one in flight per user
+import { createArchiveQuota } from './rateLimit.ts'
+
+test('archive quota: the 11th archive within 10 minutes is refused with a Retry-After', () => {
+  const clock = fakeClock()
+  const q = createArchiveQuota({ env: {}, now: clock.now })
+  for (let i = 0; i < 10; i++) {
+    const r = q.begin('user:a')
+    assert.equal(r.ok, true, `archive ${i + 1}`)
+    if (r.ok) r.finish(1)
+    clock.advance(1000)
+  }
+  const over = q.begin('user:a')
+  assert.equal(over.ok, false)
+  if (!over.ok) {
+    assert.equal(over.reason, 'count')
+    assert.ok(over.retryAfterSec >= 1)
+  }
+  clock.advance(10 * 60_000)
+  assert.equal(q.begin('user:a').ok, true, 'the window slides')
+})
+
+test('archive quota: one extraction in flight per user; another user is not affected', () => {
+  const q = createArchiveQuota({ env: {}, now: fakeClock().now })
+  const first = q.begin('user:a')
+  assert.equal(first.ok, true)
+  const second = q.begin('user:a')
+  assert.equal(second.ok, false)
+  if (!second.ok) assert.equal(second.reason, 'in_flight')
+  assert.equal(q.begin('user:b').ok, true)
+  if (first.ok) first.finish(0)
+  assert.equal(q.begin('user:a').ok, true, 'finish frees the slot')
+})
+
+test('archive quota: inflated bytes per hour (refused archives count too), released by the window', () => {
+  const clock = fakeClock()
+  const q = createArchiveQuota({ env: { RATE_LIMIT_ARCHIVE_INFLATED_PER_HOUR: '1000' }, now: clock.now })
+  const a = q.begin('user:a')
+  assert.equal(a.ok, true)
+  if (a.ok) a.finish(1000)
+  const b = q.begin('user:a')
+  assert.equal(b.ok, false)
+  if (!b.ok) assert.equal(b.reason, 'bytes')
+  clock.advance(61 * 60_000)
+  assert.equal(q.begin('user:a').ok, true)
+})
+
+test('archive quota: 0 turns a limit off; junk keeps the default', () => {
+  const q = createArchiveQuota({ env: { RATE_LIMIT_ARCHIVES_PER_10MIN: '0', RATE_LIMIT_ARCHIVE_INFLATED_PER_HOUR: '0' }, now: fakeClock().now })
+  for (let i = 0; i < 30; i++) {
+    const r = q.begin('user:a')
+    assert.equal(r.ok, true)
+    if (r.ok) r.finish(10 ** 12)
+  }
+})
+
+test('archive quota: refusals are bounded per user in the same bucket (RATE_LIMIT_ARCHIVE_REFUSALS_PER_HOUR)', () => {
+  const clock = fakeClock()
+  const q = createArchiveQuota({ env: { RATE_LIMIT_ARCHIVES_PER_10MIN: '0', RATE_LIMIT_ARCHIVE_REFUSALS_PER_HOUR: '3' }, now: clock.now })
+  for (let i = 0; i < 3; i++) {
+    const r = q.begin('user:a')
+    assert.equal(r.ok, true, `refusal ${i + 1}`)
+    if (r.ok) r.finish(1, { refused: true })
+  }
+  const over = q.begin('user:a')
+  assert.equal(over.ok, false)
+  if (!over.ok) {
+    assert.equal(over.reason, 'refusals')
+    assert.ok(over.retryAfterSec >= 1)
+  }
+  const ok = q.begin('user:b')
+  assert.equal(ok.ok, true, 'another user is not affected')
+  if (ok.ok) ok.finish(1) // an accepted archive is not a refusal
+  assert.equal(q.begin('user:b').ok, true)
+  clock.advance(61 * 60_000)
+  assert.equal(q.begin('user:a').ok, true, 'the window slides')
 })

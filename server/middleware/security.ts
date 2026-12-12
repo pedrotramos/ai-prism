@@ -16,7 +16,7 @@
 // 3. POST /api/csp-report: handled here, BEFORE the CSRF guard: reports from a
 //    sandboxed srcdoc frame arrive with `Origin: null` and would be refused.
 //    Each violation becomes ONE JSON log line with only the directive, the
-//    blocked origin (or a keyword such as inline/eval/data), the document path
+//    blocked origin (or a keyword such as inline/eval/data), the about:srcdoc/blank sentinel (never a page path)
 //    and the disposition: no query strings, no samples, no identity. A per-user
 //    cap (CSP_REPORT_PER_MIN, default 60) keeps a noisy page from flooding logs.
 //
@@ -67,15 +67,10 @@ function blockedOf(value: unknown): string {
   }
 }
 
-/** The document reduced to its path (no query, no fragment); about:srcdoc/blank kept. */
-function documentOf(value: unknown): string {
+/** The document: only the about:srcdoc / about:blank sentinels are kept. A page URL never is (its path can carry ids), and neither is its query. */
+function documentOf(value: unknown): string | undefined {
   const v = typeof value === 'string' ? value.trim() : ''
-  if (v === 'about:srcdoc' || v === 'about:blank') return v
-  try {
-    const u = new URL(v)
-    if (u.protocol === 'http:' || u.protocol === 'https:') return clip(u.pathname)
-  } catch {}
-  return v ? 'other' : 'unknown'
+  return v === 'about:srcdoc' || v === 'about:blank' ? v : undefined
 }
 
 function directiveOf(...candidates: unknown[]): string {
@@ -91,7 +86,7 @@ function summarize({ directive, blocked, document, disposition }: { directive: s
     event: 'csp_violation',
     directive,
     blocked: blockedOf(blocked),
-    document: documentOf(document),
+    ...(documentOf(document) ? { document: documentOf(document) } : {}),
     disposition: disposition === 'enforce' ? 'enforce' : 'report',
   }
 }
@@ -165,6 +160,8 @@ export function security({ env = process.env, log = (line: string) => logger.war
 //     base64 + one 9 MiB note + 2.4M chars of slides + a 2,000-char
 //     instruction = 45,393,959 bytes. studioMedia is that plus ~6% headroom
 //     (JSON escaping of attribute quotes, a selection's outerHTML): 46 MiB.
+//     Map figures may add up to MAX_MAP_EXTRA_DECK_CHARS (1.5M, server/deckCharts.ts) to the slides of a deck (a whole-Brazil municipality map is ~137 KB
+//     of spec); the worst body with that on top is pinned by security.test.ts and is still inside this class.
 //     A body with two maxed notes is over the class and gets the generic 413.
 //   - workbook save at the sanitizer caps (8 sheets x 500 rows x 20 cols):
 //     0.94 MB with plain cells, about twice that with styled cells.
@@ -194,22 +191,39 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/tool-policy/:key', 'default'),
   route('PUT', '/api/admin/model-endpoints/:endpointId', 'default'),
   route('PUT', '/api/admin/model-endpoints-order', 'default'),
+  route('DELETE', '/api/admin/model-endpoints/:endpointId', 'default'),
+  route('POST', '/api/admin/model-endpoints/:endpointId/restore', 'default'),
   route('PUT', '/api/admin/tool-prices/:key', 'default'),
   route('POST', '/api/admin/mcp-catalog/inspect', 'default'),
   route('PUT', '/api/admin/mcp-apps/settings', 'default'),
+  route('PUT', '/api/admin/egress/settings', 'default'),
+  route('PUT', '/api/admin/oauth-connection', 'default'),
+  route('POST', '/api/admin/oauth-connection/verify', 'default'),
+  route('PUT', '/api/admin/model-routing', 'default'),
+  route('PUT', '/api/admin/uc-skills/sources', 'default'),
+  route('POST', '/api/admin/uc-skills/release', 'default'),
+  route('POST', '/api/admin/uc-skills/resync', 'default'),
+  route('DELETE', '/api/admin/uc-skills/:id', 'default'),
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
   route('PUT', '/api/admin/settings', 'default'),
+  route('POST', '/api/admin/shares/:id/revoke', 'default'),
   route('POST', '/api/admin/web-search/verify', 'default'),
+  route('PUT', '/api/admin/web-search/engine', 'default'),
   // models, sessions, messages
   route('PUT', '/api/image-models/selected', 'default'),
+  route('PUT', '/api/preferences', 'default'),
   route('POST', '/api/sessions/:id/compact', 'default'),
   route('PATCH', '/api/sessions/:id', 'default'),
   route('DELETE', '/api/sessions/:id', 'default'),
   route('POST', '/api/sessions/:id/continue', 'default'),
+  route('POST', '/api/turns/:runId/cancel', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/regenerate', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/edit', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/question-answers', 'default'),
+  // item 34: the body is { item: n }; the export itself is fetched by anchor navigation
+  route('POST', '/api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export', 'default'),
+  route('DELETE', '/api/full-exports/:exportId', 'default'),
   route('PATCH', '/api/messages/:id/activate', 'default'),
   // multipart routes: the files go through multer and its per-route limits
   // (server/middleware/index.ts); a JSON body there stays small
@@ -222,6 +236,9 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/mcp/connections/:name', 'default'),
   route('DELETE', '/api/mcp/connections/:name', 'default'),
   route('POST', '/api/skills', 'default'),
+  route('PUT', '/api/skills/uc/:id/mode', 'default'),
+  // first-visit tour state (w1-tour): a status word and a step number
+  route('PUT', '/api/tour', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters
@@ -234,9 +251,17 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/deck-templates', 'deckTemplates'),
   route('POST', '/api/deck-templates/label-assets', 'deckTemplates'),
   route('PATCH', '/api/deck-templates/:id', 'deckTemplates'),
+  route('PATCH', '/api/deck-templates/:id/logos', 'default'),
   route('POST', '/api/deck-templates/:id/select', 'default'),
   route('DELETE', '/api/deck-templates/:id', 'default'),
   route('POST', '/api/deck-templates/:id/scope', 'default'),
+  route('PUT', '/api/deck-templates/default', 'default'),
+  // the Artifacts tab (SH3): the owner's delete carries only the ids in the path
+  route('DELETE', '/api/artifacts/:kind/:id', 'default'),
+  // versions (versioning-v3): save version and restore carry only ids and If-Match; a deck version's native export carries the client's paint-ops, as export-html does
+  route('POST', '/api/artifacts/:kind/:id/versions', 'default'),
+  route('POST', '/api/artifacts/:kind/:id/versions/:n/restore', 'default'),
+  route('POST', '/api/artifacts/:kind/:id/versions/:n/export', 'studioMedia'),
   // studios
   route('PATCH', '/api/decks/:id', 'studioMedia'),
   route('POST', '/api/decks/:id/tweak', 'studioMedia'),
@@ -257,6 +282,16 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/projects/:id/files/:fileId', 'default'),
   route('POST', '/api/projects/:id/sessions', 'default'),
   route('DELETE', '/api/projects/:id/sessions/:sessionId', 'default'),
+  // shares (ui-polish-r3 SH5): small JSON (a recipient list of up to 50, a role, an expiry, the acknowledged data-source keys)
+  route('POST', '/api/shares', 'default'),
+  route('PATCH', '/api/shares/:token', 'default'),
+  route('DELETE', '/api/shares/:token', 'default'),
+  route('POST', '/api/shares/:token/recipients', 'default'),
+  route('PATCH', '/api/shares/:token/recipients/:kind/:principal', 'default'),
+  route('DELETE', '/api/shares/:token/recipients/:kind/:principal', 'default'),
+  route('POST', '/api/shares/:token/fork', 'default'),
+  // versions of a `versions` share (versioning-v5): the deck export carries the client's paint-ops, as the artifact route does
+  route('POST', '/api/shares/:token/versions/:n/export', 'studioMedia'),
   // scheduled agents (W4-4d): a definition is ≤ 8000 + 4000 characters of text plus a few fields, well inside 1 MB
   route('POST', '/api/agents', 'default'),
   route('POST', '/api/agents/schedule-preview', 'default'),
@@ -270,6 +305,39 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/admin/agents/:id/reject', 'default'),
   route('POST', '/api/admin/agents/:id/revoke', 'default'),
   route('PUT', '/api/admin/agents/settings', 'default'),
+  // Studio agents (agents-t4): a graph is at most 60 nodes and 200 edges of small configs, a member list at most 200 principals: well inside 1 MB
+  route('POST', '/api/studio-agents', 'default'),
+  route('POST', '/api/studio-agents/validate', 'default'),
+  route('PATCH', '/api/studio-agents/:id', 'default'),
+  route('DELETE', '/api/studio-agents/:id', 'default'),
+  route('PUT', '/api/studio-agents/:id/graph', 'default'),
+  route('POST', '/api/studio-agents/:id/publish', 'default'),
+  route('POST', '/api/studio-agents/:id/duplicate', 'default'),
+  route('POST', '/api/studio-agents/:id/run', 'default'),
+  route('POST', '/api/studio-agent-runs/:runId/approval', 'default'),
+  route('POST', '/api/studio-agent-runs/:runId/cancel', 'default'),
+  route('PUT', '/api/studio-agents/:id/members', 'default'),
+  route('POST', '/api/studio-agents/:id/broad-share-requests', 'default'),
+  route('DELETE', '/api/studio-agents/:id/broad-share-requests/:rid', 'default'),
+  route('POST', '/api/admin/agent-share-requests/:id/approve', 'default'),
+  route('POST', '/api/admin/agent-share-requests/:id/reject', 'default'),
+  route('POST', '/api/admin/agent-share-requests/:id/revoke', 'default'),
+  route('POST', '/api/notifications/:id/read', 'default'),
+  // A2A catalog (agents-t10): a card URL, a strategy and a provider id: a few hundred bytes
+  route('POST', '/api/admin/agent-catalog', 'default'),
+  route('POST', '/api/admin/agent-catalog/:id/verify', 'default'),
+  route('PUT', '/api/admin/agent-catalog/:id/enabled', 'default'),
+  route('DELETE', '/api/admin/agent-catalog/:id', 'default'),
+  // A2A oauth2-user (agents-t11): a provider config is a few urls and a short list of scopes and hosts; Disconnect has no body
+  route('PUT', '/api/admin/a2a-oauth-providers/:id', 'default'),
+  route('DELETE', '/api/admin/a2a-oauth-providers/:id', 'default'),
+  route('DELETE', '/api/a2a/oauth/:provider', 'default'),
+  // white-label UI branding: save carries sanitized data-URL logos (<= 2.6 MB);
+  // folder extraction may carry brand kit files and visual references
+  route('PUT', '/api/admin/branding', 'workbook'),
+  route('DELETE', '/api/admin/branding', 'default'),
+  route('POST', '/api/admin/branding/extract-url', 'default'),
+  route('POST', '/api/admin/branding/extract-folder', 'deckTemplates'),
 ]
 
 // Express path → regex with Express's matching rules here: case-insensitive,

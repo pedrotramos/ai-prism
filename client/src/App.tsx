@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { speak, plainForSpeech } from './lib/speech.ts'
+import { READ_ALOUD_LANG, readVoiceRate } from './lib/voicePrefs.ts'
 import { pushHash } from './lib/hashRouter.ts'
 import { useT } from './lib/i18n.tsx'
 import Shell from './app/Shell.tsx'
+import { TourProvider } from './components/tour/TourProvider.tsx'
 import type { ShellPersonal } from './app/Shell.tsx'
 import { useToasts } from './app/Toasts.tsx'
 import { useSettingsState } from './app/hooks/useSettingsState.ts'
@@ -11,6 +13,7 @@ import { useSessions } from './app/hooks/useSessions.ts'
 import { useStudios } from './app/hooks/useStudios.ts'
 import { useDeckFocus } from './app/hooks/useDeckFocus.ts'
 import { useTurnStream } from './app/hooks/useTurnStream.ts'
+import { useOauthReturn } from './app/hooks/useOauthReturn.ts'
 
 // The app's state, wired together. Each concern lives in its own hook:
 //   useToasts          notifications (friendly error copy, Details)
@@ -35,6 +38,14 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const layout = useDeckFocus({ deckStudioId: studios.deckStudioId, navKey: s.navKey })
   const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang })
   const [voiceOpen, setVoiceOpen] = useState(false)
+  useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
+
+  // Smart routing (D10): a NEW chat starts on Auto while the org has routing on; an explicit pick then sticks for that chat, and
+  // an opened chat keeps the model it stored (useSessions → onSessionModel).
+  useEffect(() => {
+    if (cfg.routing.available && s.currentId == null && !s.loadingSession && s.missingId == null) cfg.setModel('auto')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg.routing.available, s.currentId, s.loadingSession])
 
   useEffect(() => {
     s.boot(cfg.loadCatalog)
@@ -47,13 +58,15 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const startSkillCreator = () => {
     if (s.streaming) return
     cfg.closeSettings()
-    s.resetToNewChat()
-    pushHash('#/chat')
-    s.setInput(t('skillCreator.prompt'))
+    void s.guardedLeave(() => {
+      s.resetToNewChat()
+      pushHash('#/chat')
+      s.setInput(t('skillCreator.prompt'))
+    })
   }
 
   // stable across renders so memo(Message) can skip finished bubbles
-  const speakText = useCallback((text: string) => speak(plainForSpeech(text), { lang: 'pt-BR' }), [])
+  const speakText = useCallback((text: string) => speak(plainForSpeech(text), { lang: READ_ALOUD_LANG, rate: readVoiceRate() }), [])
 
   const personal: ShellPersonal = {
     theme: cfg.theme,
@@ -71,17 +84,19 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   }
 
   return (
-    <Shell
-      s={s}
-      cfg={cfg}
-      turn={turn}
-      studios={studios}
-      layout={layout}
-      toasts={toasts}
-      voice={{ open: voiceOpen, setOpen: setVoiceOpen }}
-      personal={personal}
-      onCreateSkill={startSkillCreator}
-      speakText={speakText}
-    />
+    <TourProvider beforeStart={cfg.closeSettings} notifyError={(message) => pushToast({ message, tone: 'error' })}>
+      <Shell
+        s={s}
+        cfg={cfg}
+        turn={turn}
+        studios={studios}
+        layout={layout}
+        toasts={toasts}
+        voice={{ open: voiceOpen, setOpen: setVoiceOpen }}
+        personal={personal}
+        onCreateSkill={startSkillCreator}
+        speakText={speakText}
+      />
+    </TourProvider>
   )
 }

@@ -15,7 +15,7 @@
 // app em cada tabela por usuário: 0 linhas alheias.
 //
 // Requisitos: Postgres com pgvector e um host local. Padrão: o banco do
-// `npm run local:up` (127.0.0.1:55432, ai_prism), cujo usuário é superusuário
+// `npm run local:up` (the local dev database, ai_prism), cujo usuário é superusuário
 // (aplica as migrações, as grants e, se faltar, o papel do app). Sem banco, ou
 // sem a extensão vector, a suíte inteira é pulada (skip), não falha. Para apontar
 // outro host defina ISOLATION_TEST_ANY_HOST=1: o teste grava e apaga linhas de
@@ -32,7 +32,8 @@ import pg from 'pg'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -178,6 +179,11 @@ async function cleanup() {
   await raw.query(`DELETE FROM user_template_selection WHERE user_email = ANY($1)`, [[A, B]])
   await raw.query(`DELETE FROM deck_templates WHERE user_email = ANY($1)`, [[A, B]])
   await raw.query(`DELETE FROM user_image_model_selection WHERE user_email = ANY($1)`, [[A, B]])
+  await raw.query(`DELETE FROM studio_agent_runs WHERE runner_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM studio_agents WHERE owner_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_notifications WHERE recipient_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_agent_state WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
+  await raw.query(`DELETE FROM user_oauth_tokens WHERE user_email = ANY($1)`, [[A, B]]).catch(() => {})
   await raw.query(`DELETE FROM app_admins WHERE principal = ANY($1)`, [[ADMIN_ROW, B]])
   await raw.query(`DELETE FROM app_tool_policy WHERE tool_key = $1`, [TOOL_KEY])
   await raw.query(`DELETE FROM app_mcp_catalog WHERE service_name = $1`, [MCP_SVC])
@@ -228,6 +234,42 @@ test('tool calls: não entram numa mensagem alheia', { skip }, async () => {
   await db.addToolCalls(B, 'token-b', fx.aA, [{ id: 'evil', name: 'x', args: {}, status: 'ok' }])
   const [{ n }] = await q(`SELECT COUNT(*)::int AS n FROM chat_tool_calls WHERE message_id = $1`, [fx.aA])
   assert.equal(n, 1)
+})
+
+test('full export (result_refs): the owner and the members of a project chat read the refs with their OWN identity; a stranger never does', { skip }, async () => {
+  const { getExportableToolCall } = await import('./db/genieExport.ts')
+  const refs = { deepLink: null, items: [{ kind: 'genie-one', conversationId: 'c', responseId: 'r', itemId: 'i1', sql: 'SELECT 1 AS x', columns: [{ name: 'x', type: 'INT' }], inlineRows: 1, truncated: true, genieState: 'SUCCEEDED' }] }
+  const msg = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'com refs', model: 'm1' })
+  await db.addToolCalls(A, 'token-a', msg.id, [{ id: 'gx1', name: 'genie-one', args: {}, status: 'ok', result: 'r', resultRefs: refs }])
+
+  // the owner reads her own refs, SQL included (the server needs it; the client never gets it)
+  const own = await getExportableToolCall(A, 'token-a', fx.sA, msg.id, 'gx1')
+  assert.equal(own?.refs.items[0].sql, 'SELECT 1 AS x')
+  // B, with A's real ids: nothing, and no way to tell a missing call from a forbidden one
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'nope'), null)
+  // a message id of A with the session id of B's own chat does not cross over either
+  const bS = await db.createSession(B, 'token-b', 'Sessão do Bruno (export)', 'm1', null, [])
+  assert.equal(await getExportableToolCall(B, 'token-b', bS, msg.id, 'gx1'), null)
+  // nothing of A's row changed
+  const [{ n }] = await q(`SELECT COUNT(*)::int AS n FROM chat_tool_calls WHERE message_id = $1 AND result_refs IS NOT NULL`, [msg.id])
+  assert.equal(n, 1)
+
+  // D24: in a project chat every member may export, each with her own identity; a non-member still gets nothing
+  const projects = await import('./db/projects.ts')
+  const proj = await projects.createProject(A, 'token-a', { name: `export-${stamp}` })
+  const added = await projects.addMember(A, 'token-a', proj.id, { kind: 'user', principal: B, role: 'view' })
+  assert.ok(!added?.error, JSON.stringify(added))
+  const attached = await projects.attachSession(A, 'token-a', proj.id, fx.sA, { acknowledge: true })
+  assert.ok(!attached?.error, JSON.stringify(attached))
+  const asMember = await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1')
+  assert.equal(asMember?.refs.items[0].itemId, 'i1', 'a project member can export')
+  const C = `isolation-c-${stamp}@test.invalid`
+  assert.equal(await getExportableToolCall(C, 'token-c', fx.sA, msg.id, 'gx1'), null, 'a non-member never can')
+  // leaving the project takes the access with it (the role is the CURRENT one)
+  await projects.removeMember(A, 'token-a', proj.id, { kind: 'user', principal: B })
+  assert.equal(await getExportableToolCall(B, 'token-b', fx.sA, msg.id, 'gx1'), null)
+  await projects.detachSession(A, 'token-a', proj.id, fx.sA)
 })
 
 test('memória: embeddings alheios não são sobrescritos nem retornados pela busca', { skip }, async () => {
@@ -326,6 +368,55 @@ test('modelos de deck: o modelo próprio da outra usuária não aparece, nem com
   assert.deepEqual(row, { name: 'Modelo da Ana', scope: 'user', user_email: A })
 })
 
+test('logos do DS: marcar e desmarcar persiste, aceita várias variantes e só quem pode editar o DS muda as marcas', { skip }, async () => {
+  const D = (n) => `data:image/png;base64,${n}`
+  const own = await db.createDeckTemplate(A, 'token-a', {
+    name: `Logos ${stamp}`,
+    logoDataUrl: D('GUESS'),
+    iconAssets: [
+      { id: 'a1', kind: 'icon', label: 'cor', dataUrl: D('COLOR') },
+      { id: 'a2', kind: 'image', label: 'branco', dataUrl: D('WHITE') },
+      { id: 'a3', kind: 'lockup', label: 'preto', dataUrl: D('BLACK') },
+    ],
+  })
+  // never curated: the column is NULL and the template reads as "no marks" (legacy fallback on the client)
+  assert.equal((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks, null)
+  // several variants at once; the data URL is resolved on the server from the stored asset, never taken from the client
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [
+    { assetId: 'a1', variant: 'color', label: 'Principal' },
+    { assetId: 'a2', variant: 'light', label: '' },
+    { assetId: 'a3', variant: 'dark', label: '' },
+  ]), true)
+  let got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.assetId, m.variant, m.dataUrl]), [['a1', 'color', D('COLOR')], ['a2', 'light', D('WHITE')], ['a3', 'dark', D('BLACK')]])
+  // the old columns follow, so every legacy reader keeps working
+  assert.equal(got.logoDataUrl, D('WHITE'))
+  assert.equal(got.logoLightDataUrl, D('COLOR'))
+  // a guessed logo (legacy id) saved as a mark keeps the id of the uploaded asset with the same bytes
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'logo', variant: 'light', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => [m.id, m.assetId]), [['logo:a2', 'a2']]) // the stored white logo is the bytes of a2
+  // unmark one; an unknown asset id is refused (false) and changes nothing
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'a1', variant: 'color', label: '' }]), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks.map((m) => m.assetId), ['a1'])
+  await assert.rejects(db.setDeckTemplateLogoMarks(A, 'token-a', own.id, [{ assetId: 'nope', variant: 'color', label: '' }]))
+  assert.deepEqual((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks.map((m) => m.assetId), ['a1'])
+  // unmark all: an explicit empty list (no logo), not NULL
+  assert.equal(await db.setDeckTemplateLogoMarks(A, 'token-a', own.id, []), true)
+  got = await db.getDeckTemplate(A, 'token-a', own.id)
+  assert.deepEqual(got.logoMarks, [])
+  assert.equal(got.logoDataUrl, '')
+  // authz: another user, even flagged admin, cannot touch a personal DS
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], true), false)
+  assert.deepEqual((await db.getDeckTemplate(A, 'token-a', own.id)).logoMarks, [])
+  // a global DS: a non-admin owner-less caller cannot, an admin can
+  await q(`UPDATE deck_templates SET scope = 'global' WHERE id = $1`, [own.id])
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], false), false)
+  assert.equal(await db.setDeckTemplateLogoMarks(B, 'token-b', own.id, [{ assetId: 'a2', variant: 'light', label: '' }], true), true)
+  await q(`UPDATE deck_templates SET scope = 'user' WHERE id = $1`, [own.id])
+})
+
 test('seleção de modelo: não seleciona o modelo próprio alheio nem mexe na seleção da outra', { skip }, async () => {
   assert.equal(await db.selectDeckTemplate(B, 'token-b', fx.tplA), false)
   const rows = await q(`SELECT user_email, template_id FROM user_template_selection WHERE user_email = ANY($1) ORDER BY user_email`, [[A, B]])
@@ -418,10 +509,9 @@ test('SQL cru como o papel do app: 0 linhas alheias em toda tabela por usuário;
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [B])
       const asB = await app.query(`SELECT count(*)::int AS n FROM ${t} WHERE ${where}`, [A])
       await app.query('COMMIT')
-      // the one table an admin may READ across users is the usage ledger (0010,
-      // aipa_admin_read: aggregates for the admin cost tile); every other
-      // per-user table stays closed to the admin flag
-      assert.equal(asB.rows[0].n, t === 'usage_ledger' ? total : 0, `${t}: como a outra usuária (admin inclusive), ${t === 'usage_ledger' ? 'o admin só LÊ o razão' : '0 linhas'}`)
+      // 0046 (O1): the admin flag alone reads no foreign row of ANY per-user table, the usage
+      // ledger included; the admin aggregates go through the aip_admin_* definer functions
+      assert.equal(asB.rows[0].n, 0, `${t}: como a outra usuária (admin inclusive), 0 linhas`)
       // the same identity without the flag sees none of A's rows, ledger included
       await app.query('BEGIN')
       await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [B])
@@ -431,5 +521,228 @@ test('SQL cru como o papel do app: 0 linhas alheias em toda tabela por usuário;
     }
   } finally {
     await app.end().catch(() => {})
+  }
+})
+
+test('model_route: o registro de roteamento da Ana volta só para ela; a outra usuária não o lê por lista nem por SQL como o papel do app', { skip }, async () => {
+  const rec = { v: 1, mode: 'on', questions: 'r1', route: 'chat', applied: true, decision: { tier: 'complex', model: 'm1', segredo: `roteado-${stamp}` }, router: { endpoint: 'ep', status: 'ok', ms: 120 }, usage: { prompt_tokens: 900, completion_tokens: 0 } }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'resposta roteada da Ana', model: 'm1', modelRoute: rec })
+  // the owner reads it back through listMessages (otherwise the negative checks below prove nothing)
+  const mine = (await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id))
+  assert.deepEqual(mine.model_route, rec)
+  // the other user: not through her list of A's chat, and not on the row itself
+  assert.deepEqual(await db.listMessages(B, 'token-b', fx.sA), [])
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [B])
+    const rawRows = await app.query(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id])
+    await app.query('COMMIT')
+    assert.equal(rawRows.rows.length, 0, 'B nao enxerga a linha de A, com a coluna model_route')
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // B's own chat never carries A's record
+  const bS = await db.createSession(B, 'token-b', 'Sessao do B', 'm1', null, [])
+  await db.addMessage(B, 'token-b', { sessionId: bS, role: 'assistant', content: 'resposta do B', model: 'm1' })
+  assert.ok(!JSON.stringify(await db.listMessages(B, 'token-b', bS)).includes(`roteado-${stamp}`))
+})
+
+test('model_route (gravacao tardia): so a dona grava o registro de uma mensagem dela, uma vez; a outra usuaria nao grava nem sobrescreve', { skip }, async () => {
+  const rec = { v: 1, mode: 'shadow', applied: false, tag: `tardio-${stamp}` }
+  const m = await db.addMessage(A, 'token-a', { sessionId: fx.sA, role: 'assistant', content: 'sem registro', model: 'm1' })
+  assert.equal(await db.setMessageModelRoute(B, 'token-b', m.id, rec), 0, 'B nao grava na mensagem de A')
+  assert.equal((await q(`SELECT model_route FROM chat_messages WHERE id = $1`, [m.id]))[0].model_route, null)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, rec), 1, 'A grava na propria')
+  assert.deepEqual((await db.listMessages(A, 'token-a', fx.sA)).find((x) => String(x.id) === String(m.id)).model_route, rec)
+  assert.equal(await db.setMessageModelRoute(A, 'token-a', m.id, { ...rec, tag: 'outro' }), 0, 'uma vez so: nao sobrescreve')
+  assert.equal((await q(`SELECT model_route->>'tag' AS t FROM chat_messages WHERE id = $1`, [m.id]))[0].t, rec.tag)
+})
+
+test('turnos destacados (turn_runs): a outra usuária não lê, cancela, encerra nem anexa eventos ao turno da Ana, nem abre um na sessão dela; por SQL cru, 0 linhas', { skip }, async () => {
+  const tr = await import('./db/turnRuns.ts')
+  const mine = await tr.createTurnRun(A, 'token-a', { sessionId: fx.sA, route: 'chat', runAs: 'user', instanceId: `iso-${stamp}`, leaseMs: 60_000 })
+  assert.ok(typeof mine === 'object' && mine.runId, 'a Ana abre o turno')
+  const { runId } = mine
+  assert.deepEqual(await tr.appendTurnEvents(A, 'token-a', runId, `iso-${stamp}`, { seqFrom: 1, seqTo: 2, events: [{ type: 'token', text: `segredo-${stamp}` }, { type: 'token', text: 'b' }] }, 60_000), { cancelRequested: false, leaseHeld: true })
+  // the owner reads it back (otherwise the negative checks below prove nothing)
+  assert.equal((await tr.readTurnEvents(A, 'token-a', runId, 0))?.events.length, 2)
+  assert.equal((await tr.activeTurnForSession(A, 'token-a', fx.sA))?.runId, runId)
+  // B: nothing by any door
+  assert.equal(await tr.readTurnEvents(B, 'token-b', runId, 0), null)
+  assert.equal(await tr.activeTurnForSession(B, 'token-b', fx.sA), null)
+  assert.equal(await tr.requestCancel(B, 'token-b', runId), 'not_found')
+  assert.equal(await tr.finishTurnRun(B, 'token-b', runId, `iso-${stamp}`, { status: 'cancelled', errorCode: null, messageId: null }), false)
+  assert.deepEqual(await tr.appendTurnEvents(B, 'token-b', runId, `iso-${stamp}`, { seqFrom: 3, seqTo: 3, events: [{ type: 'token', text: 'x' }] }, 60_000), { cancelRequested: false, leaseHeld: false })
+  assert.equal(await tr.recoverExpired(B, 'token-b', { runId, now: new Date(Date.now() + 3_600_000) }), 0)
+  await assert.rejects(tr.createTurnRun(B, 'token-b', { sessionId: fx.sA, route: 'chat', runAs: 'user', instanceId: 'b', leaseMs: 60_000 }), /row-level security/i, 'B não abre um turno na sessão da Ana')
+  // as the app role, raw: B sees no row of A's, even with the admin flag on
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      const r = await app.query(`SELECT (SELECT count(*)::int FROM turn_runs WHERE id = $1) AS runs, (SELECT count(*)::int FROM turn_events WHERE run_id = $1) AS events`, [runId])
+      await app.query('COMMIT')
+      assert.deepEqual(r.rows[0], { runs: 0, events: 0 }, `B (admin ${flag}): 0 linhas`)
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  // nothing of A's changed
+  const row = (await q(`SELECT status, cancel_requested_at, last_seq FROM turn_runs WHERE id = $1`, [runId]))[0]
+  assert.deepEqual(row, { status: 'running', cancel_requested_at: null, last_seq: 2 })
+  // and A can still cancel her own
+  assert.equal(await tr.requestCancel(A, 'token-a', runId), 'cancelling')
+})
+
+test('conexão OAuth opcional (D60): o estado de saúde é da organização e não carrega ninguém; a usuária reporta saúde só pela função; por SQL cru ninguém grava nem lê dado de outra pessoa', { skip }, async () => {
+  const oc = await import('./db/oauthConnection.ts')
+  const { withTx } = await import('./db/pool.ts')
+  // the health row has no per-person column at all (a user's view of it cannot carry another user's data)
+  const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'oauth_connection_health' ORDER BY column_name`)).map((r) => r.column_name)
+  assert.deepEqual(cols, ['id', 'last_error_at', 'last_error_code', 'last_ok_at'])
+  // A reports a failure through the function; B reads exactly that organization-wide fact, and B's own SQL cannot change it
+  await withTx(A, 'token-a', (c) => oc.reportOauthHealth(c, false, 'timeout'))
+  const seenByB = await withTx(B, 'token-b', (c) => oc.readOauthHealth(c))
+  assert.equal(seenByB.lastErrorCode, 'timeout')
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      const upd = await app.query(`UPDATE oauth_connection_health SET last_error_code = 'forjado'`)
+      const del = await app.query(`DELETE FROM oauth_connection_health`)
+      await app.query('COMMIT')
+      assert.equal(upd.rowCount + del.rowCount, 0, `B (admin ${flag}): nenhuma linha de saúde muda por SQL cru`)
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  assert.equal((await q(`SELECT last_error_code FROM oauth_connection_health WHERE id = 1`))[0].last_error_code, 'timeout')
+})
+
+test("agents: B never reaches A's private agent, versions, members, runs, requests, notifications or tokens", { skip }, async () => {
+  const sa = await import('./db/studioAgents.ts')
+  const sh = await import('./db/agentSharing.ts')
+  const { withTx } = await import('./db/pool.ts')
+  // A builds a private agent, publishes it, runs it, asks to share it, and a decision notifies her
+  const ag = await withTx(A, 'token-a', async (c) => {
+    const a = await sa.createStudioAgent(c, A, { name: `Agente da Ana ${stamp}`, description: 'privado' })
+    await sa.saveDraft(c, a.id, { nodes: [{ id: 'n1' }], edges: [] }, a.revision)
+    await sa.setMember(c, a.id, { kind: 'user', principal: `iso-c-${stamp}@test.invalid`, role: 'user' }, A)
+    const v = await sa.publishVersion(c, a.id, A)
+    await sa.startRun(c, { agentId: a.id, version: v.version, runnerEmail: A, trigger: 'manual' })
+    await sh.requestShare(c, { agentId: a.id, version: v.version, scope: 'workspace', requestedBy: A, requestedByHash: 'h-a' })
+    return { id: a.id, hash: v.graphHash }
+  })
+  // the owner reads her own: otherwise the negative checks prove nothing
+  assert.ok(await withTx(A, 'token-a', (c) => sa.getStudioAgent(c, ag.id)))
+  assert.equal((await withTx(A, 'token-a', (c) => sa.listVersions(c, ag.id))).length, 1)
+  assert.equal((await withTx(A, 'token-a', (c) => sh.listShareRequests(c))).length, 1)
+  // B through the real functions
+  assert.equal(await withTx(B, 'token-b', (c) => sa.getStudioAgent(c, ag.id)), null)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => sa.listStudioAgents(c)), [])
+  assert.deepEqual(await withTx(B, 'token-b', (c) => sa.listVersions(c, ag.id)), [])
+  assert.deepEqual(await withTx(B, 'token-b', (c) => sh.listShareRequests(c)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => sh.withdrawShare(c, 1)), false)
+  assert.equal(await withTx(B, 'token-b', (c) => sa.saveDraft(c, ag.id, { nodes: [], edges: [] }, 2)), null)
+  assert.equal(await withTx(B, 'token-b', (c) => sa.removeMember(c, ag.id, 'user', `iso-c-${stamp}@test.invalid`)), 0)
+  await assert.rejects(withTx(B, 'token-b', (c) => sa.publishVersion(c, ag.id, B)))
+  // raw SQL as the app role, as B, with and without the admin flag: 0 rows of A's anywhere, no write
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app.query('BEGIN')
+      await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      // the admin's curation read is the one exception: the version under a pending request
+      assert.equal((await app.query(`SELECT 1 FROM studio_agent_versions`)).rowCount, flag === 'on' ? 1 : 0, `studio_agent_versions: B (admin ${flag})`)
+      for (const t of ['studio_agent_members', 'studio_agent_runs', 'user_notifications']) {
+        assert.equal((await app.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
+      }
+      const seen = (await app.query(`SELECT id FROM studio_agents WHERE id = $1`, [ag.id])).rowCount
+      const req = (await app.query(`SELECT id FROM agent_share_requests WHERE agent_id = $1`, [ag.id])).rowCount
+      // an admin may read the agent under review and its request: that is the curation read, and only while the request is pending
+      assert.equal(seen, flag === 'on' ? 1 : 0, `studio_agents: B (admin ${flag})`)
+      assert.equal(req, flag === 'on' ? 1 : 0, `agent_share_requests: B (admin ${flag})`)
+      assert.equal((await app.query(`UPDATE studio_agents SET name = 'invadido' WHERE id = $1`, [ag.id])).rowCount, 0)
+      assert.equal((await app.query(`DELETE FROM studio_agents WHERE id = $1`, [ag.id])).rowCount, 0)
+      assert.equal((await app.query(`UPDATE agent_share_requests SET status = 'approved' WHERE agent_id = $1`, [ag.id]).catch(() => ({ rowCount: 0 }))).rowCount, 0)
+      await app.query('ROLLBACK')
+    }
+  } finally {
+    await app.end().catch(() => {})
+  }
+  assert.equal((await q(`SELECT name FROM studio_agents WHERE id = $1`, [ag.id]))[0].name, `Agente da Ana ${stamp}`)
+
+  // agents-t2 (0045): A's per-agent state, A2A context ids of her chat and OAuth token (ciphertext only); B reaches none of them
+  const cat = await import('./db/agentCatalog.ts')
+  const key = Buffer.alloc(32, 5)
+  const secret = ['at', 'iso', stamp, 'zq'].join('_')
+  await withTx(A, 'token-a', async (c) => {
+    await cat.setAgentState(c, A, 'unity:iso-svc', { status: 'no_access', reasonCode: 'http_403' })
+    await cat.saveAgentContext(c, A, fx.sA, 'a2a:iso', { contextId: 'ctx-iso', taskId: null })
+    await cat.saveOAuthToken(c, A, 'iso-idp', { accessToken: secret, subject: 'sub-a' }, key)
+  })
+  assert.equal((await withTx(A, 'token-a', (c) => cat.listAgentStates(c, A))).length, 1, 'the owner reads her own state')
+  assert.ok(await withTx(A, 'token-a', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')))
+  assert.equal((await withTx(A, 'token-a', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)))?.accessToken, secret)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listAgentStates(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getAgentContext(c, A, fx.sA, 'a2a:iso')), null)
+  assert.equal(await withTx(B, 'token-b', (c) => cat.getOAuthToken(c, A, 'iso-idp', key)), null)
+  assert.deepEqual(await withTx(B, 'token-b', (c) => cat.listOAuthConnections(c, A)), [])
+  assert.equal(await withTx(B, 'token-b', (c) => cat.deleteOAuthToken(c, A, 'iso-idp')), false)
+  const app2 = new pg.Client(connectionOptions(APP_ROLE))
+  await app2.connect()
+  try {
+    await app2.query(`SET search_path TO ai_prism, public`)
+    for (const flag of ['on', 'off']) {
+      await app2.query('BEGIN')
+      await app2.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true)`, [B, flag])
+      for (const t of ['user_agent_state', 'agent_contexts', 'user_oauth_tokens']) {
+        assert.equal((await app2.query(`SELECT 1 FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) reads nothing of A's`)
+        assert.equal((await app2.query(`DELETE FROM ${t}`)).rowCount, 0, `${t}: B (admin ${flag}) deletes nothing`)
+      }
+      assert.equal((await app2.query(`UPDATE user_oauth_tokens SET expires_at = now()`)).rowCount, 0)
+      await app2.query('ROLLBACK')
+    }
+  } finally {
+    await app2.end().catch(() => {})
+  }
+  // at rest it is ciphertext: the raw bytes hold no plaintext
+  assert.equal((await q(`SELECT position(convert_to($1, 'UTF8') IN enc_access) AS p FROM user_oauth_tokens WHERE user_email = $2`, [secret, A]))[0].p, 0)
+})
+
+test("O1 (0046): an admin flag with user A's identity reads no admin_audit row directly and only A's ledger rows", { skip }, async () => {
+  const ACTION = `iso.o1.${stamp}`
+  await q(`INSERT INTO admin_audit (actor_hash, action, target) VALUES ('iso', $1, 'x')`, [ACTION])
+  const app = new pg.Client(connectionOptions(APP_ROLE))
+  await app.connect()
+  try {
+    await app.query(`SET search_path TO ai_prism, public`)
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [A])
+    assert.equal((await app.query(`SELECT count(*)::int AS n FROM admin_audit WHERE action = $1`, [ACTION])).rows[0].n, 0, 'no raw admin_audit row, flag on')
+    const ledger = (await app.query(`SELECT DISTINCT user_email FROM usage_ledger`)).rows.map((r) => r.user_email)
+    assert.deepEqual(ledger, [A], 'only the identity\'s own ledger rows')
+    // the audited path still works: the definer function lists the row for an admin, and only for one
+    const listed = (await app.query(`SELECT action FROM aip_admin_list_audit(200, NULL, $1, NULL)`, [`iso.o1.${stamp}`])).rows
+    assert.deepEqual(listed.map((r) => r.action), [ACTION])
+    await app.query('ROLLBACK')
+    await app.query('BEGIN')
+    await app.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [A])
+    assert.equal((await app.query(`SELECT count(*)::int AS n FROM aip_admin_list_audit(200, NULL, $1, NULL)`, [ACTION])).rows[0].n, 0, 'no flag, no rows from the function')
+    await app.query('ROLLBACK')
+  } finally {
+    await app.end().catch(() => {})
+    await q(`DELETE FROM admin_audit WHERE action = $1`, [ACTION]).catch(() => {})
   }
 })

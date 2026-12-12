@@ -12,12 +12,16 @@
 //     --expect server/isolation.test.js=19     # CI: no skips, isolation 19/19 (+ rls 16)
 //                                            # (an '[infra-skip:' skip reason is a ::warning::, not an error)
 //   node tests/run.mjs --list                  # print the discovered files
+//   node tests/run.mjs --shard 2/4 ...         # CI: run only shard 2 of 4 (deterministic partition,
+//                                              # see partitionFiles); --expect entries for files that
+//                                              # live in another shard are not checked here
 //
 // Files run one at a time (--test-concurrency=1): the isolation and route
 // suites both create the schema on a fresh database, and two concurrent
 // CREATE TABLE IF NOT EXISTS can race on pg_type.
-import { readdirSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,6 +53,36 @@ export function discoverTestFiles(root, dirs = TEST_DIRS) {
 }
 
 /**
+ * Deterministic partition of the sorted file list into `count` shards, balanced by
+ * file size (a cheap proxy for test count/duration): largest-first greedy into the
+ * lightest shard, ties broken by index, so the same checkout always yields the same
+ * partition on every CI shard. Returns the files of shard `index` (1-based), sorted.
+ * Every file lands in exactly one shard.
+ */
+export function partitionFiles(files, index, count, root) {
+  if (!Number.isInteger(count) || count < 1 || !Number.isInteger(index) || index < 1 || index > count) {
+    throw new Error(`--shard needs <i>/<n> with 1 <= i <= n, got ${index}/${count}`)
+  }
+  const sized = files.map((f) => {
+    let size = 0
+    try {
+      size = statSync(path.join(root, f)).size
+    } catch {}
+    return { f, size }
+  })
+  sized.sort((a, b) => b.size - a.size || (a.f < b.f ? -1 : 1))
+  const load = Array(count).fill(0)
+  const buckets = Array.from({ length: count }, () => [])
+  for (const { f, size } of sized) {
+    let k = 0
+    for (let i = 1; i < count; i++) if (load[i] < load[k]) k = i
+    buckets[k].push(f)
+    load[k] += size + 1
+  }
+  return buckets[index - 1].sort()
+}
+
+/**
  * A skip whose reason starts with this marks a known infrastructure flake that
  * the test itself detected narrowly (e.g. client/src/styles/tokens.browser.test.js
  * when Chrome cannot start in the CI container). --fail-on-skip lets these
@@ -72,7 +106,7 @@ export function summarizeEvents(text, root) {
     } catch {
       continue
     }
-    if (e.type === 'suite') continue
+    if (e.event === 'start' || e.type === 'suite') continue
     const file = e.file ? path.relative(root, e.file).split(path.sep).join('/') : '(unknown)'
     const f = (byFile[file] ||= { pass: 0, fail: 0, skipped: 0, todo: 0 })
     totals.tests++
@@ -84,6 +118,61 @@ export function summarizeEvents(text, root) {
     }
   }
   return { totals, byFile, infraSkips }
+}
+
+/**
+ * Which file(s) a shard that hit its time limit was running. node's reporter has no file-level completion event, so the
+ * events alone cannot tell "finished its tests but the process never exited" from "stuck before its first test". Files run one
+ * at a time (--test-concurrency=1), hence:
+ *   - `open`: files with a test that started and never finished (certain: that test was running);
+ *   - otherwise `candidates`: the last file that reported (every test done: an open handle keeps its process alive) and the
+ *     file after it in `files` (no test reported yet: stuck while loading or in a before hook).
+ * Returns { open: string[], candidates: string[] }; both empty when nothing reported and `files` is empty.
+ */
+export function hangCandidates(text, root, files = []) {
+  // the same directory can be spelled two ways (macOS: /tmp and /private/tmp): compare resolved paths, or a spelling mismatch
+  // escapes the relative path, misses `files` and turns an ambiguous state into a false certainty
+  const real = (p) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return p
+    }
+  }
+  const realRoot = real(root)
+  let last = null
+  const pending = new Map()
+  for (const line of String(text).split('\n')) {
+    if (!line.trim()) continue
+    let e
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!e.file) continue
+    const rel = path.relative(realRoot, real(e.file)).split(path.sep).join('/')
+    last = rel
+    pending.set(rel, (pending.get(rel) || 0) + (e.event === 'start' ? 1 : -1))
+  }
+  const open = [...pending].filter(([, n]) => n > 0).map(([f]) => f)
+  if (open.length) return { open, candidates: [] }
+  if (last === null) return { open: [], candidates: files.slice(0, 1) }
+  const i = files.indexOf(last)
+  const next = i >= 0 ? files[i + 1] : undefined
+  return { open: [], candidates: next ? [last, next] : [last] }
+}
+
+/** The `::error::` lines that name the culprit of a timed-out shard (see hangCandidates). */
+export function hangReport({ open, candidates }) {
+  if (open.length) return [`::error::the file still running (a test started and never finished): ${open.join(', ')}`]
+  if (candidates.length === 1) return [`::error::the file still running: ${candidates[0]}`]
+  if (candidates.length) {
+    return [
+      `::error::the run cannot tell which of these was still running: ${candidates[0]} (every test finished: an open handle keeps its process alive) or ${candidates[1]} (nothing reported yet: stuck while loading or in a before hook)`,
+    ]
+  }
+  return []
 }
 
 /** Gate rules; returns { ok, errors, warnings }. */
@@ -104,11 +193,16 @@ export function evaluateRun(summary, { exitCode, failOnSkip = false, expect = {}
 }
 
 function parseArgs(argv) {
-  const out = { failOnSkip: false, expect: {}, list: false }
+  const out = { failOnSkip: false, expect: {}, list: false, shard: null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--fail-on-skip') out.failOnSkip = true
     else if (a === '--list') out.list = true
+    else if (a === '--shard') {
+      const m = /^(\d+)\/(\d+)$/.exec(String(argv[++i] || ''))
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > Number(m[2])) throw new Error(`--shard needs <i>/<n> with 1 <= i <= n, got "${argv[i]}"`)
+      out.shard = { index: Number(m[1]), count: Number(m[2]) }
+    }
     else if (a === '--expect') {
       const [file, n] = String(argv[++i] || '').split('=')
       if (!file || !/^\d+$/.test(n || '')) throw new Error(`--expect needs <file>=<count>, got "${argv[i]}"`)
@@ -116,6 +210,11 @@ function parseArgs(argv) {
     } else throw new Error(`unknown option ${a}`)
   }
   return out
+}
+
+/** The environment the test processes run in: CI's per-job database is disposable (see tests/helpers/disposableDb.mjs). */
+export function testChildEnv(env) {
+  return String(env.CI ?? '').trim().toLowerCase() === 'true' ? { ...env, AI_PRISM_TEST_DISPOSABLE_DB: '1' } : env
 }
 
 function main() {
@@ -127,7 +226,17 @@ function main() {
     process.stderr.write(`${e.message}\n`)
     return 2
   }
-  const files = discoverTestFiles(root)
+  // the DB suites need an explicit PGPORT; fail before any file starts rather than let each one throw
+  if (!args.list) {
+    try {
+      requirePgPort(process.env)
+    } catch (e) {
+      process.stderr.write(`${e.message}\n`)
+      return 2
+    }
+  }
+  const allFiles = discoverTestFiles(root)
+  const files = args.shard ? partitionFiles(allFiles, args.shard.index, args.shard.count, root) : allFiles
   if (args.list) {
     process.stdout.write(files.join('\n') + '\n')
     return 0
@@ -136,12 +245,15 @@ function main() {
     process.stderr.write('::error::no *.test.js / *.test.mjs files found\n')
     return 1
   }
-  for (const [file] of Object.entries(args.expect)) {
-    if (!files.includes(file)) {
+  for (const file of Object.keys(args.expect)) {
+    if (!allFiles.includes(file)) {
       process.stderr.write(`::error::--expect names ${file}, which was not discovered\n`)
       return 1
     }
+    // sharded: the expectation is enforced by the shard that runs the file
+    if (args.shard && !files.includes(file)) delete args.expect[file]
   }
+  if (args.shard) process.stdout.write(`Shard ${args.shard.index}/${args.shard.count}: ${files.length} of ${allFiles.length} files\n`)
   process.stdout.write(`Running ${files.length} test file(s):\n${files.map((f) => `  ${f}`).join('\n')}\n\n`)
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-tests-'))
   const eventsFile = path.join(dir, 'events.jsonl')
@@ -158,10 +270,22 @@ function main() {
         ...files,
       ],
       // a hung DB connection must not eat the whole CI job budget
-      { cwd: root, stdio: 'inherit', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' }
+      // CI's database is a per-job service container, so tests that write org-wide rows (tests/helpers/disposableDb.mjs)
+      // may run there; locally the guard skips them on the persistent dev database (ai_prism)
+      {
+        cwd: root,
+        stdio: 'inherit',
+        timeout: RUN_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        env: testChildEnv(process.env),
+      }
     )
-    if (run.error?.code === 'ETIMEDOUT') process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
-    const summary = summarizeEvents(readFileSync(eventsFile, 'utf8'), root)
+    const eventsText = readFileSync(eventsFile, 'utf8')
+    if (run.error?.code === 'ETIMEDOUT') {
+      process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
+      for (const l of hangReport(hangCandidates(eventsText, root, files))) process.stderr.write(`${l}\n`)
+    }
+    const summary = summarizeEvents(eventsText, root)
     const { ok, errors, warnings } = evaluateRun(summary, { exitCode: run.status ?? 1, failOnSkip: args.failOnSkip, expect: args.expect })
     const t = summary.totals
     process.stdout.write(`\n${files.length} files · ${t.tests} tests · ${t.pass} pass · ${t.fail} fail · ${t.skipped} skipped · ${t.todo} todo\n`)

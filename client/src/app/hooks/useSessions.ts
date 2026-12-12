@@ -21,11 +21,18 @@ interface ToolCall {
   args?: unknown
   status?: string
   elapsedMs?: number
+  startedAt?: number
   result?: unknown
   durationMs?: number
 }
 
 /** Why a turn failed and what Retry should do about it (see retryPlan in useTurnStream). */
+/** Whether applying `route` leaves the chat on screen (and so closes its studios): a new chat, or another conversation. */
+export function routeLeavesChat(route: Route, currentId: Id | null): boolean {
+  if (route.view !== 'chat') return false
+  return route.sessionId == null || String(route.sessionId) !== String(currentId)
+}
+
 export type RetryRoute =
   | { route: 'regenerate'; messageId: Id }
   | { route: 'continue' }
@@ -47,11 +54,16 @@ export interface ChatMessage {
   variants?: ChatMessage[]
   prompt_tokens?: number
   completion_tokens?: number
+  cost_usd?: number | null
   error?: { message: string; retry?: RetryRoute }
   compaction?: { auto?: boolean } | null
   tool_calls?: unknown
   created_at?: string | null
   sent_by?: string | null
+  // smart routing: the router's record for this answer (the owner only; null for everyone else), see lib/modelRouting.ts
+  model_route?: unknown
+  // versioning-v4: chat edits the server refused this turn (artifact_edit_refused), shown live until the stored answer replaces them
+  refusals?: import('../../components/studio/versionsLogic.ts').EditRefusal[]
 }
 
 /** A tool toggled on for a chat, e.g. `{ kind: 'genie-one' }`. */
@@ -94,6 +106,29 @@ export function isMissingConversation({ id, sessions = [], messages = [], error 
   return messages.length === 0
 }
 
+/**
+ * The list with a just-created chat in front (item 25: the entry shows up before the first token, under its
+ * provisional title). A chat already listed is left untouched, so a repeat never duplicates or reorders.
+ */
+export function withNewSession<T extends { id: Id }>(list: T[], row: T): T[] {
+  return list.some((x) => String(x.id) === String(row.id)) ? list : [row, ...list]
+}
+
+/**
+ * The sessions snapshot with a confirmed response style written into the row of that chat. loadSession() reads
+ * the prompt from this snapshot, so without it, leaving a chat and opening it again shows what the list held at
+ * boot (Default) instead of the style the server accepted. Rows keep their identity; an unknown id changes nothing.
+ */
+export function withSessionPrompt<T extends { id: Id; system_prompt?: string | null }>(list: T[], id: Id | null | undefined, prompt: string): T[] {
+  if (id == null || !list.some((x) => String(x.id) === String(id))) return list
+  return list.map((x) => (String(x.id) === String(id) ? { ...x, system_prompt: prompt } : x))
+}
+
+/** Saves of one chat can land out of order: only a request newer than the last one recorded may write the snapshot. */
+export function shouldRecordConfirmedStyle(lastRecordedSeq: number, seq: number): boolean {
+  return seq > lastRecordedSeq
+}
+
 interface UseSessionsArgs {
   notifyError: (err: unknown) => void
   onSessionModel?: (model: string | undefined) => void
@@ -111,11 +146,18 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const [loadError, setLoadError] = useState<unknown>(null)
   const [deletingId, setDeletingId] = useState<Id | null>(null)
   const [view, setView] = useState<Route['view']>('chat')
+  const [agentStudioId, setAgentStudioId] = useState<string | null>(null) // the agent of #/agents/studio/:id
+  // the token of the received share on screen (view 'share')
+  const [shareToken, setShareToken] = useState<string | null>(null)
+  // the tab of #/observability[/:tab], as typed (the page decides what it means)
+  const [obsTab, setObsTab] = useState<string | null>(null)
   // Projects (W3-2): the project open on #/projects/:id, and the project the next new chat is created in
   const [projectId, setProjectId] = useState<string | null>(null)
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
   const [navKey, setNavKey] = useState(0)
   const [streaming, setStreaming] = useState(false)
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
   const [systemPrompt, setSystemPrompt] = useState('')
   const [enabledTools, setEnabledTools] = useState<EnabledTool[]>(DEFAULT_TOOLS)
   const [input, setInput] = useState('')
@@ -183,6 +225,70 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     return () => window.removeEventListener('pagehide', onHide)
   }, [])
 
+  // Leaving the chat closes every open studio (useStudios, on navKey). The Shell registers the guard that first runs the
+  // studios' own Save / Discard / Cancel prompts; it answers true only when nothing unsaved is left. Until it registers
+  // (boot) there is nothing to guard. One ask at a time: a second navigation while a prompt is up is ignored, and any
+  // answer other than `true` (false, a throw, a missing guard result) counts as Cancel.
+  const leaveGuardRef = useRef<(() => Promise<boolean>) | null>(null)
+  const leavingRef = useRef(false)
+  const passesLeaveGuard = async (): Promise<boolean> => {
+    const guard = leaveGuardRef.current
+    if (!guard) return true
+    if (leavingRef.current) return false
+    leavingRef.current = true
+    try {
+      return (await guard()) === true
+    } catch {
+      return false
+    } finally {
+      leavingRef.current = false
+    }
+  }
+  // A screen that holds unsaved work of its own (the Agent Studio) registers itself here while it is open. Every way out of it goes through
+  // passesViewGuard: the sidebar, the openers below, the chat entry points and the browser's Back/forward (hash change). The screen owns the prompt;
+  // `confirm` resolves true only when the person chose to discard. One ask at a time: a second navigation meanwhile is refused.
+  const viewLeaveRef = useRef<{ dirty: () => boolean; confirm: () => Promise<boolean> } | null>(null)
+  const viewAskingRef = useRef(false)
+  const passesViewGuard = async (): Promise<boolean> => {
+    const h = viewLeaveRef.current
+    if (!h || !h.dirty()) return true
+    if (viewAskingRef.current) return false
+    viewAskingRef.current = true
+    try {
+      return (await h.confirm()) === true
+    } catch {
+      return false
+    } finally {
+      viewAskingRef.current = false
+    }
+  }
+  /** An opener that first asks the screen being left (a no-op wrapper while nothing is registered or dirty). */
+  const viewGuarded =
+    <A extends unknown[]>(go: (...a: A) => void) =>
+    (...a: A): void => {
+      const h = viewLeaveRef.current
+      if (!h || !h.dirty()) return go(...a)
+      void passesViewGuard().then((ok) => ok && go(...a))
+    }
+  // the hash of what is on screen now (what the URL must say once a Back/forward was refused)
+  const hashOfScreen = () => {
+    if (view === 'projects') return routeHash({ view: 'projects', projectId })
+    if (view === 'chat') return routeHash({ view: 'chat', sessionId: currentId })
+    if (view === 'share' && shareToken) return routeHash({ view: 'share', token: shareToken })
+    if (view === 'observability') return routeHash({ view: 'observability', tab: obsTab })
+    if (view === 'agentStudio' && agentStudioId) return routeHash({ view: 'agentStudio', id: agentStudioId })
+    return routeHash({ view } as Route)
+  }
+  // a navigation that closes studios, behind the guard. `go` runs from the latest render's closures (the state may have
+  // moved while a prompt was up), so it is read from a ref rather than captured.
+  const goRef = useRef({ openSession: (_id: Id) => Promise.resolve(), newChat: () => {}, startTemporaryChat: () => {}, newChatInProject: (_id: Id) => {} })
+  const guardedLeave = async (go: () => void | Promise<void>, ask = true): Promise<boolean> => {
+    if (!(await passesViewGuard())) return false
+    if (ask && !(await passesLeaveGuard())) return false
+    await go()
+    return true
+  }
+
   const leaveConversation = (nextId: Id | null = null) => {
     discardTemporary(nextId)
     setMissingId(null)
@@ -192,7 +298,9 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   // pure state transitions — no URL side effects, safe to call from the
   // popstate handler (which must never push a *new* history entry back)
-  const resetToNewChat = () => {
+  // `keepDraft` is for the boot: the composer is on screen while the first loads are in flight, and what was typed meanwhile is not
+  // from a chat being left, so it is not cleared (an event passed by a click handler has no such flag, so it still clears).
+  const resetToNewChat = (opts?: { keepDraft?: boolean }) => {
     if (streaming) return
     leaveConversation(null)
     setPendingEphemeral(false)
@@ -201,9 +309,27 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     setMessages([])
     setSystemPrompt('')
     setEnabledTools(DEFAULT_TOOLS())
-    setInput('')
-    setFiles([])
+    if (opts?.keepDraft !== true) {
+      setInput('')
+      setFiles([])
+    }
     setView('chat')
+  }
+
+  // SH8: another participant's turn in a live chat finished: read the thread again, in place (no skeleton, no scroll jump). It never
+  // runs over my own streaming turn, and an answer for a chat I have left is dropped.
+  const openIdRef = useRef(currentId)
+  openIdRef.current = currentId
+  const refreshMessages = async () => {
+    const id = currentId
+    if (id == null || streaming || loadingSession) return
+    try {
+      const r = await getJSON<{ messages: ChatMessage[] }>(`/api/sessions/${id}/messages`)
+      if (String(openIdRef.current) !== String(id) || r.messages.length === 0) return
+      setMessages(r.messages)
+    } catch {
+      // the next poll or turn reads it again
+    }
   }
 
   const loadSession = async (id: Id, sessionsOverride?: Session[] | null, force: boolean = false) => {
@@ -244,27 +370,47 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   // #/projects[/:id] is the Projects screen. #/costs is
   // the admin Costs page; for a non-admin the page itself says "admins only"
   // (the server answers 403), so a shared link never lands on a blank screen.
-  const applyRoute = (route: Route, list?: Session[]) => {
+  const applyRoute = (route: Route, list?: Session[], opts?: { keepDraft?: boolean }) => {
     if (route.view === 'projects') {
       setMissingId(null)
       setProjectId(route.projectId)
       setView('projects')
     } else if (route.view === 'history') setView('history')
     else if (route.view === 'costs') setView('costs')
-    // #/agents: the Shell shows the page only while the server says agents are on, otherwise it stays on the chat
-    else if (route.view === 'agents') setView('agents')
+    else if (route.view === 'observability') {
+      setObsTab(route.tab)
+      setView('observability')
+    }
+    // #/agents (the Agents tab) and #/agents/new (the Studio entry) are always there; #/schedules is the W4-4 panel, which the Shell
+    // shows only while the server says scheduled agents are on (otherwise it stays on the chat)
+    else if (route.view === 'agents' || route.view === 'agentNew' || route.view === 'schedules') setView(route.view)
+    else if (route.view === 'agentStudio') {
+      setAgentStudioId(route.id)
+      setView('agentStudio')
+    }
+    else if (route.view === 'artifacts') setView('artifacts')
+    else if (route.view === 'share') {
+      setMissingId(null)
+      setShareToken(route.token)
+      setView('share')
+    }
     else if (route.view === 'chat' && route.sessionId) return loadSession(route.sessionId, list)
-    else resetToNewChat()
+    else resetToNewChat(opts)
   }
 
   // first load: `before` fetches the catalog (useSettingsState), then the list,
   // then the deep link. `list` is passed explicitly: `sessions` state is not
   // updated yet inside this closure.
+  //
+  // The boot runs from the mount effect, so its closure is the first render's: `streaming` in it is always false. The composer is
+  // usable before the loads settle, so a turn can already be streaming when the route is applied; then the URL is the user's now
+  // (replaceHash on the meta event) and applying the first one would reset the chat under the stream. `streamingRef` is the live value.
   const boot = async (before?: () => Promise<void> | void) => {
     try {
       await before?.()
       const list = await loadSessions()
-      await applyRoute(parseRoute(location.hash), list)
+      if (streamingRef.current) return
+      await applyRoute(parseRoute(location.hash), list, { keepDraft: true })
     } catch (e) {
       notifyError(e)
     } finally {
@@ -274,8 +420,34 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   // handles browser back/forward — always re-registered with fresh closures
   // via a ref so it never acts on stale `sessions`/`currentId`/`streaming`
-  const popHandlerRef = useRef(() => {})
-  popHandlerRef.current = () => applyRoute(parseRoute(location.hash))
+  const popHandlerRef = useRef<() => unknown>(() => {})
+  // A second Back/forward while a prompt is already up: the first one's answer decides where we end up, so this one only
+  // puts the URL of the chat on screen back (the prompt stays) and flags that the URL must be re-aligned afterwards.
+  const popConflictRef = useRef(false)
+  popHandlerRef.current = async () => {
+    if (leavingRef.current) {
+      popConflictRef.current = true
+      pushHash(hashOfScreen())
+      return
+    }
+    const route = parseRoute(location.hash)
+    // Back/forward cannot be cancelled either: a screen with unsaved work asks first, and a "keep editing" puts its own URL back
+    if (viewLeaveRef.current?.dirty() && (route.view !== 'agentStudio' || route.id !== agentStudioId)) {
+      if (!(await passesViewGuard())) return void pushHash(hashOfScreen())
+    }
+    if (!routeLeavesChat(route, currentId)) return applyRoute(route)
+    // Back/forward cannot be cancelled: the browser has already moved the URL. So the prompt comes first and, when the
+    // user keeps the work (Cancel, a failed Save, anything unknown), the URL of what is still on screen is put back.
+    const ok = await passesLeaveGuard()
+    const conflicted = popConflictRef.current
+    popConflictRef.current = false
+    if (ok) {
+      const done = applyRoute(route)
+      if (conflicted) pushHash(routeHash(route)) // the URL was parked on the old chat meanwhile: it follows the screen
+      return done
+    }
+    pushHash(hashOfScreen())
+  }
   useEffect(() => {
     const handler = () => popHandlerRef.current()
     window.addEventListener('popstate', handler)
@@ -284,7 +456,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   // navigating wrappers — used by explicit user actions (sidebar, history
   // page); these push a URL so the browser's back/forward buttons work
-  const newChat = () => {
+  const newChatNow = () => {
     if (streaming) return
     resetToNewChat()
     pushHash('#/chat')
@@ -292,7 +464,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   // "Temporary chat" in the + menu: a fresh chat whose first message creates a
   // temporary one (nothing exists on the server until then)
-  const startTemporaryChat = () => {
+  const startTemporaryChatNow = () => {
     if (streaming) return
     resetToNewChat()
     setPendingEphemeral(true)
@@ -303,7 +475,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     setTempIds((prev) => new Set(prev).add(String(id)))
   }
 
-  const openSession = async (id: Id) => {
+  const openSessionNow = async (id: Id) => {
     if (streaming || loadingSession) return
     await loadSession(id)
     pushHash(routeHash({ view: 'chat', sessionId: id }))
@@ -329,11 +501,33 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   }
 
   // a fresh chat whose first message creates the chat INSIDE the project
-  const newChatInProject = (id: Id) => {
+  const newChatInProjectNow = (id: Id) => {
     if (streaming) return
     resetToNewChat()
     setPendingProjectId(String(id))
     pushHash('#/chat')
+  }
+
+  // The entry points a user reaches (sidebar, Home, projects, agents, NotFound): each asks the studios first. They resolve
+  // to whether the navigation happened, so a caller that does more afterwards ("Try in chat") only does it when it did.
+  goRef.current = { openSession: openSessionNow, newChat: newChatNow, startTemporaryChat: startTemporaryChatNow, newChatInProject: newChatInProjectNow }
+  const openSession = async (id: Id) => {
+    if (streaming || loadingSession) return false
+    // the chat already on screen: nothing is left, so nothing is asked (loadSession only brings the chat view back)
+    if (String(id) === String(currentId)) return guardedLeave(() => goRef.current.openSession(id), false)
+    return guardedLeave(() => goRef.current.openSession(id))
+  }
+  const newChat = async () => {
+    if (streaming) return false
+    return guardedLeave(() => goRef.current.newChat())
+  }
+  const startTemporaryChat = async () => {
+    if (streaming) return false
+    return guardedLeave(() => goRef.current.startTemporaryChat())
+  }
+  const newChatInProject = async (id: Id) => {
+    if (streaming) return false
+    return guardedLeave(() => goRef.current.newChatInProject(id))
   }
 
   const openCosts = () => {
@@ -342,19 +536,61 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     pushHash('#/costs')
   }
 
+  const openObservability = (tab: string | null = null) => {
+    setMissingId(null)
+    setObsTab(tab)
+    setView('observability')
+    pushHash(routeHash({ view: 'observability', tab }))
+  }
+
   const openAgents = () => {
     setMissingId(null)
     setView('agents')
     pushHash(routeHash({ view: 'agents' }))
   }
 
+  const openAgentNew = () => {
+    setMissingId(null)
+    setView('agentNew')
+    pushHash(routeHash({ view: 'agentNew' }))
+  }
+
+  const openAgentStudio = (id: string | number) => {
+    setMissingId(null)
+    setAgentStudioId(String(id))
+    setView('agentStudio')
+    pushHash(routeHash({ view: 'agentStudio', id: String(id) }))
+  }
+
+  const openSchedules = () => {
+    setMissingId(null)
+    setView('schedules')
+    pushHash(routeHash({ view: 'schedules' }))
+  }
+
+  const openArtifacts = () => {
+    setMissingId(null)
+    setView('artifacts')
+    pushHash(routeHash({ view: 'artifacts' }))
+  }
+
+  const openShare = (token: string) => {
+    setMissingId(null)
+    setShareToken(token)
+    setView('share')
+    pushHash(routeHash({ view: 'share', token }))
+  }
+
   const retryLoad = () => currentId && loadSession(currentId, null, true)
 
   const removeSession = async (id: Id) => {
+    // Deleting the chat on screen's slot ends in a new chat (a view change), so a screen with unsaved work of its own (the Agent Studio) is asked BEFORE
+    // anything is deleted: "Keep editing" leaves the chat and the Studio exactly as they were. Deleting some other chat moves nothing, so asks nothing.
+    if (id === currentId && !(await passesViewGuard())) return
     setDeletingId(id)
     try {
       await del(`/api/sessions/${id}`)
-      if (id === currentId) newChat()
+      if (id === currentId) newChatNow() // the chat is being deleted: its studios have nothing left to save into
       setSessions((prev) => prev.filter((s) => s.id !== id))
     } catch (e) {
       notifyError(e)
@@ -400,6 +636,21 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
       await patchJSON(`/api/sessions/${currentId}`, body)
     } catch {}
   }
+  // the chat's response style: unlike patchCurrent, a failure reaches the caller (it reverts and tells the user)
+  // Once the server accepted it, the snapshot row follows (item 8: reopening the chat must show it). Requests of one
+  // chat are numbered as they are issued; a late older success never overwrites a newer accepted one.
+  const styleIssued = useRef(new Map<string, number>())
+  const styleRecorded = useRef(new Map<string, number>())
+  const saveSystemPrompt = async (prompt: string) => {
+    if (!currentId) return
+    const chat = String(currentId)
+    const seq = (styleIssued.current.get(chat) ?? 0) + 1
+    styleIssued.current.set(chat, seq)
+    await patchJSON(`/api/sessions/${chat}`, { system_prompt: prompt })
+    if (!shouldRecordConfirmedStyle(styleRecorded.current.get(chat) ?? 0, seq)) return
+    styleRecorded.current.set(chat, seq)
+    setSessions((prev) => withSessionPrompt(prev, chat, prompt))
+  }
   const changeTools = (tools: EnabledTool[]) => {
     setEnabledTools(tools)
     patchCurrent({ enabled_tools: tools })
@@ -407,11 +658,11 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   return {
     sessions, setSessions, sessionsLoading, currentId, setCurrentId, messages, setMessages, messagesRef, stickToBottomRef,
-    loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects, newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
+    loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects: viewGuarded(openProjects), newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
-    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory, closeHistory, openCosts, openAgents,
-    retryLoad, removeSession, renameSession, patchCurrent,
+    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory: viewGuarded(openHistory), closeHistory: viewGuarded(closeHistory), openCosts: viewGuarded(openCosts), openObservability: viewGuarded(openObservability), obsTab, openAgents: viewGuarded(openAgents), openAgentNew: viewGuarded(openAgentNew), openAgentStudio: viewGuarded(openAgentStudio), agentStudioId, openSchedules: viewGuarded(openSchedules), openArtifacts: viewGuarded(openArtifacts), openShare: viewGuarded(openShare), shareToken, viewLeaveRef,
+    retryLoad, refreshMessages, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }
 }

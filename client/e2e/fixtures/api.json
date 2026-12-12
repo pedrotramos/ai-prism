@@ -14,6 +14,21 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"email\":\"e2e-user@example.com\",\"isAdmin\":true,\"isOwner\":true}"
   },
+  "GET /api/branding": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"branding\":{\"version\":1,\"enabled\":false,\"appName\":\"\",\"sidebarTitle\":\"\",\"hideSidebarTitle\":false,\"browserTitle\":\"\",\"welcomeTitle\":\"\",\"welcomeTitleItalic\":false,\"welcomeSubtitle\":\"\",\"poweredByText\":\"\",\"hidePoweredBy\":false,\"logoLight\":null,\"logoDark\":null,\"heroLogoLight\":null,\"heroLogoDark\":null,\"iconMark\":null,\"favicon\":null,\"accentColor\":\"#FF3621\",\"accentColorDark\":\"\",\"linkColor\":\"\",\"defaultTheme\":\"dark\",\"buttonRadius\":\"rounded\",\"headingFont\":\"IBM Plex Sans\",\"bodyFont\":\"IBM Plex Sans\",\"lightSurfaces\":{},\"darkSurfaces\":{}}}"
+  },
+  "GET /api/tour": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"status\":\"completed\",\"step\":6}"
+  },
+  "GET /api/agent-catalog": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"agents\":[],\"sources\":[{\"source\":\"studio\",\"ok\":true}]}"
+  },
   "GET /api/usage/summary": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
@@ -29,6 +44,21 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"models\":[{\"id\":\"databricks-gemini-3-1-flash-image\",\"label\":\"Nano Banana 2\",\"provider\":\"Google\",\"blurb\":\"Gemini 3.1 Flash — geração de imagem rápida\",\"in\":0.5,\"out\":60,\"modality\":\"image\",\"vision\":true,\"noTemperature\":true,\"tools\":false,\"maxOut\":8192}],\"selected\":null,\"defaultId\":\"databricks-gemini-3-1-flash-image\"}"
   },
+  "GET /api/oauth-connection": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"org\":\"disabled\",\"user\":\"not_consented\",\"features\":{\"offline_schedules\":{\"available\":false,\"reason\":\"unsupported\"},\"budget_usage\":{\"available\":false,\"reason\":\"unsupported\"}}}"
+  },
+  "GET /api/admin/oauth-connection": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"org\":\"disabled\",\"user\":\"not_consented\",\"features\":{\"offline_schedules\":{\"available\":false,\"reason\":\"unsupported\"},\"budget_usage\":{\"available\":false,\"reason\":\"unsupported\"}},\"config\":{\"clientId\":false,\"clientSecret\":false,\"tokenKeys\":false},\"settings\":{\"enabled\":false,\"features\":{\"offlineSchedules\":false,\"budgetUsage\":false}},\"supported\":{\"offlineSchedules\":false,\"budgetUsage\":false},\"redirectUrl\":\"https://app.example.com/api/oauth-connection/callback\",\"requestedScopes\":[\"openid\",\"email\",\"offline_access\"],\"health\":{\"lastOkAt\":null,\"lastErrorAt\":null,\"lastErrorCode\":null},\"counts\":{\"consented\":0,\"refused\":0}}"
+  },
+  "GET /api/preferences": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"showConfidence\":true}"
+  },
   "GET /api/tool-policy": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
@@ -37,7 +67,7 @@
   "GET /api/sessions": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
-   "body": "{\"sessions\":[{\"id\":\"24\",\"title\":\"Ambiente local de demonstração\",\"model\":\"databricks-claude-opus-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-17T07:08:08.815Z\",\"updated_at\":\"2026-11-17T07:08:08.815Z\",\"attachment_names\":[]},{\"id\":\"25\",\"title\":\"Q3 revenue by region — analysis\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-17T06:56:08.920Z\",\"updated_at\":\"2026-11-17T06:56:08.920Z\",\"attachment_names\":[\"q3_targets.pdf\",\"regional_pipeline.xlsx\"]},{\"id\":\"26\",\"title\":\"Fix flaky pytest in ingestion job\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-17T04:08:08.920Z\",\"updated_at\":\"2026-11-17T04:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"27\",\"title\":\"Draft customer onboarding email\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-16T05:08:08.920Z\",\"updated_at\":\"2026-11-16T05:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"28\",\"title\":\"Summarize Lakebase migration notes\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-16T01:08:08.920Z\",\"updated_at\":\"2026-11-16T01:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"29\",\"title\":\"Vector search index sizing\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-15T05:08:08.920Z\",\"updated_at\":\"2026-11-15T05:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"30\",\"title\":\"SLA dashboard requirements\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-14T04:08:08.920Z\",\"updated_at\":\"2026-11-14T04:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"31\",\"title\":\"Translate release notes to Spanish\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-13T03:08:08.920Z\",\"updated_at\":\"2026-11-13T03:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"32\",\"title\":\"Unity Catalog permissions model\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-10T15:08:08.920Z\",\"updated_at\":\"2026-11-10T15:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"33\",\"title\":\"Churn model feature ideas\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-08T23:08:08.920Z\",\"updated_at\":\"2026-11-08T23:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"34\",\"title\":\"Board meeting prep\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-10-31T15:08:08.920Z\",\"updated_at\":\"2026-10-31T15:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"35\",\"title\":\"Forecast accuracy review\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-10-14T23:08:08.920Z\",\"updated_at\":\"2026-10-14T23:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"36\",\"title\":\"Hiring plan Q1\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-09-28T07:08:08.920Z\",\"updated_at\":\"2026-09-28T07:08:08.920Z\",\"attachment_names\":[]}]}"
+   "body": "{\"sessions\":[{\"id\":\"24\",\"title\":\"Ambiente local de demonstra\\u00e7\\u00e3o\",\"model\":\"databricks-claude-opus-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-17T07:08:08.815Z\",\"updated_at\":\"2026-11-17T07:08:08.815Z\",\"attachment_names\":[]},{\"id\":\"25\",\"title\":\"Q3 revenue by region \\u2014 analysis\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-17T06:56:08.920Z\",\"updated_at\":\"2026-11-17T06:56:08.920Z\",\"attachment_names\":[\"q3_targets.pdf\",\"regional_pipeline.xlsx\"]},{\"id\":\"26\",\"title\":\"Fix flaky pytest in ingestion job\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-17T04:08:08.920Z\",\"updated_at\":\"2026-11-17T04:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"27\",\"title\":\"Draft customer onboarding email\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-16T05:08:08.920Z\",\"updated_at\":\"2026-11-16T05:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"28\",\"title\":\"Summarize Lakebase migration notes\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-16T01:08:08.920Z\",\"updated_at\":\"2026-11-16T01:08:08.920Z\",\"attachment_names\":[],\"project_id\":\"3\"},{\"id\":\"29\",\"title\":\"Vector search index sizing\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-15T05:08:08.920Z\",\"updated_at\":\"2026-11-15T05:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"30\",\"title\":\"SLA dashboard requirements\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-14T04:08:08.920Z\",\"updated_at\":\"2026-11-14T04:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"31\",\"title\":\"Translate release notes to Spanish\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-13T03:08:08.920Z\",\"updated_at\":\"2026-11-13T03:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"32\",\"title\":\"Unity Catalog permissions model\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-10T15:08:08.920Z\",\"updated_at\":\"2026-11-10T15:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"33\",\"title\":\"Churn model feature ideas\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-08T23:08:08.920Z\",\"updated_at\":\"2026-11-08T23:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"34\",\"title\":\"Board meeting prep\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-10-31T15:08:08.920Z\",\"updated_at\":\"2026-10-31T15:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"35\",\"title\":\"Forecast accuracy review\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-10-14T23:08:08.920Z\",\"updated_at\":\"2026-10-14T23:08:08.920Z\",\"attachment_names\":[]},{\"id\":\"36\",\"title\":\"Hiring plan Q1\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-09-28T07:08:08.920Z\",\"updated_at\":\"2026-09-28T07:08:08.920Z\",\"attachment_names\":[]}]}"
   },
   "GET /api/sessions/25/messages": {
    "status": 200,
@@ -87,12 +117,112 @@
   "GET /api/projects": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
-   "body": "{\"projects\":[],\"limits\":{\"nameMaxChars\":200,\"descriptionMaxChars\":2000,\"instructionsMaxChars\":20000,\"fileMaxBytes\":5242880,\"filesPerUpload\":10,\"filesPerProject\":50,\"extractedCharsPerFile\":50000,\"contextFilesMaxTokens\":32000,\"supportedExtensions\":[\"pdf\",\"txt\",\"md\"]}}"
+   "body": "{\"projects\":[{\"id\":\"3\",\"name\":\"Revenue analytics\",\"description\":\"Quarterly revenue reviews\",\"instructions\":\"\",\"role\":\"owner\"},{\"id\":\"12\",\"name\":\"Onboarding kit\",\"description\":\"\",\"instructions\":\"\",\"role\":\"manage\"}],\"limits\":{\"nameMaxChars\":200,\"descriptionMaxChars\":2000,\"instructionsMaxChars\":20000,\"fileMaxBytes\":5242880,\"filesPerUpload\":10,\"filesPerProject\":50,\"extractedCharsPerFile\":50000,\"contextFilesMaxTokens\":32000,\"supportedExtensions\":[\"pdf\",\"txt\",\"md\"]}}"
+  },
+  "GET /api/admin/agent-catalog": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"entries\":[]}"
+  },
+  "GET /api/admin/a2a-oauth-providers": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"providers\":[],\"redirectConfigured\":true}"
+  },
+  "GET /api/a2a/oauth": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"providers\":[]}"
+  },
+  "GET /api/admin/uc-skills": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"sources\":[],\"releases\":[],\"probes\":{}}"
+  },
+  "GET /api/admin/observability/meta": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"tabs\":{\"activity\":true,\"shares\":true,\"agentApprovals\":false,\"audit\":true,\"schedules\":false},\"maxPeriodDays\":90,\"pendingAgentRequests\":null}"
+  },
+  "GET /api/notifications?unread=1": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"notifications\":[]}"
   },
   "GET /api/agents/status": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
-   "body": "{\"enabled\":false,\"reason\":\"env_off\"}"
+   "body": "{\"enabled\":true}"
+  },
+  "GET /api/projects/3": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"project\":{\"id\":\"3\",\"name\":\"Revenue analytics\",\"description\":\"Quarterly revenue reviews\",\"instructions\":\"\",\"role\":\"owner\"}}"
+  },
+  "GET /api/projects/3/members": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"members\":[{\"kind\":\"user\",\"principal\":\"e2e-user@example.com\",\"role\":\"owner\",\"added_by\":\"e2e-user@example.com\",\"added_at\":\"2026-11-17T06:00:00.000Z\"}]}"
+  },
+  "GET /api/projects/3/files": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"files\":[],\"context\":null}"
+  },
+  "GET /api/projects/12": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"project\":{\"id\":\"12\",\"name\":\"Onboarding kit\",\"description\":\"\",\"instructions\":\"\",\"role\":\"manage\"}}"
+  },
+  "GET /api/projects/12/members": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"members\":[{\"kind\":\"user\",\"principal\":\"e2e-user@example.com\",\"role\":\"manage\",\"added_by\":\"e2e-user@example.com\",\"added_at\":\"2026-11-17T06:00:00.000Z\"}]}"
+  },
+  "GET /api/projects/12/files": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"files\":[],\"context\":null}"
+  },
+  "GET /api/projects/3/sessions": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"sessions\":[{\"id\":\"28\",\"title\":\"Summarize Lakebase migration notes\",\"model\":\"databricks-claude-sonnet-5-5\",\"system_prompt\":null,\"enabled_tools\":[],\"created_at\":\"2026-11-16T01:08:08.920Z\",\"updated_at\":\"2026-11-16T01:08:08.920Z\",\"attachment_names\":[],\"project_id\":\"3\"}]}"
+  },
+  "GET /api/projects/12/sessions": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"sessions\":[]}"
+  },
+  "GET /api/agents": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"agents\":[{\"id\":\"1\",\"ownerEmail\":\"e2e-user@example.com\",\"name\":\"Weekly sales summary\",\"description\":\"Summarises last week\",\"revision\":1,\"status\":\"draft\",\"approvalExpiresAt\":null,\"decisionReason\":null,\"enabled\":false,\"nextRunAt\":null,\"lastRunAt\":null,\"consecutiveFailures\":0,\"disabledReason\":null,\"createdAt\":\"2026-11-17T06:00:00.000Z\",\"updatedAt\":\"2026-11-17T06:00:00.000Z\",\"definition\":{\"instructions\":\"\",\"prompt\":\"Summarise last week.\",\"model\":\"databricks-claude-sonnet-5-5\",\"reasoningEffort\":null,\"tools\":[\"web_search\"],\"schedule\":{\"freq\":\"weekly\",\"minute\":0,\"hour\":8,\"weekday\":1,\"tz\":\"America/Sao_Paulo\"},\"lang\":\"en\"}}],\"limits\":{\"nameMax\":80,\"descriptionMax\":500,\"instructionsMax\":8000,\"promptMax\":4000,\"toolsMax\":12,\"agentsPerOwner\":10}}"
+  },
+  "GET /api/agents/tool-options": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"kinds\":[\"web_search\",\"generate_image\",\"artifact:deck\",\"artifact:spreadsheet\",\"artifact:document\",\"genie_one\"],\"mcp\":[]}"
+  },
+  "GET /api/skills": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"skills\":[],\"uc\":[],\"isAdmin\":true}"
+  },
+  "GET /api/artifacts/deck/9/state": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"phase\": \"idle\", \"phaseUntil\": null, \"versionNo\": 1, \"revision\": 1, \"draft\": false}"
+  },
+  "GET /api/artifacts/spreadsheet/8/state": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"phase\": \"idle\", \"phaseUntil\": null, \"versionNo\": 1, \"revision\": 1, \"draft\": false}"
+  },
+  "GET /api/artifacts/document/18/state": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"phase\": \"idle\", \"phaseUntil\": null, \"versionNo\": 1, \"revision\": 1, \"draft\": false}"
   }
  }
 }

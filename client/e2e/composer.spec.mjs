@@ -5,7 +5,8 @@
 // harness context is en-US), so the selectors use the English copy.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { loadFixtures, newVariantContext, SCREENS, VARIANTS, variantName, AXE_TAGS } from './lib.mjs'
+import { loadFixtures, newVariantContext, SCREENS, VARIANTS, variantName, AXE_TAGS, contextOptions, FETCH_SHIM } from './lib.mjs'
+import { ARCHIVE_POLICY, MIXED, makeFolder } from './archive-fixtures.mjs'
 
 const { ids } = loadFixtures()
 
@@ -358,11 +359,11 @@ async function runCommand(page, box, text) {
   await box.press('Enter')
 }
 
-test('with the app wired, "/" lists all nine commands', async ({ browser, baseURL }) => {
+test('with the app wired, "/" lists all fifteen commands (nine app commands and six artifact shortcuts)', async ({ browser, baseURL }) => {
   const { ctx, page, box, errors } = await open(browser, baseURL)
   await box.fill('/')
   const labels = await slashMenu(page).getByRole('option').evaluateAll((els) => els.map((e) => e.textContent))
-  for (const name of ['/compact', '/context', '/new', '/model', '/skills', '/cost', '/history', '/settings', '/help']) {
+  for (const name of ['/compact', '/context', '/new', '/model', '/skills', '/cost', '/history', '/settings', '/help', '/deck', '/memo', '/spreadsheet', '/image', '/genie', '/python']) {
     expect(labels.some((l) => l.startsWith(name)), name).toBe(true)
   }
   expect(errors).toEqual([])
@@ -415,7 +416,7 @@ test('/model lists the models and picking one switches the chat model', async ({
   await expect(list.getByRole('option')).toHaveCount(1)
   await box.press('Enter')
   await expect(box).toHaveValue('')
-  await expect(page.locator('header').getByText('Kimi K3').first()).toBeVisible()
+  await expect(page.locator('[data-composer]').getByText('Kimi K3').first()).toBeVisible()
   // a typed query that matches nothing says so instead of failing silently
   await runCommand(page, box, '/model no-such-model')
   await expect(page.getByText('No model matches "no-such-model"')).toBeVisible()
@@ -423,17 +424,691 @@ test('/model lists the models and picking one switches the chat model', async ({
   await ctx.close()
 })
 
-test('/cost opens the cost meter and /context reports the last request size', async ({ browser, baseURL }) => {
+test('/cost opens the spend dialog (month and chat) and /context reports the last request size', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser, baseURL)
   await page.goto(`${baseURL}/#/chat/${ids.s1}`)
   await page.getByText('Open in Slides Studio').first().waitFor()
   const box = page.getByRole('textbox', { name: 'Message' })
   await runCommand(page, box, '/costo')
-  await expect(page.getByRole('dialog', { name: 'Spent this month' })).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: 'Spent this month' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('This conversation')
   await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   await box.focus()
   await runCommand(page, box, '/context')
   await expect(page.getByText('The latest request in this chat sent 18,234 tokens to the model')).toBeVisible()
   expect(errors).toEqual([])
   await ctx.close()
+})
+
+// ---- W1-3: artifact shortcuts, the ink Send button, tools, style and model pickers ----
+
+const picker = (page, name) => page.locator('[data-composer]').getByRole('button', { name })
+
+test('/deck, /memo and /spreadsheet only prefill the message box: nothing is sent', async ({ browser, baseURL }) => {
+  const { ctx, page, box, errors } = await open(browser, baseURL)
+  await page.route('**/api/chat', (r) => r.abort()) // a send would hit this; none must
+  await box.fill('/deck')
+  await box.press('Enter')
+  await expect(box).toHaveValue('Create a presentation about ')
+  await box.fill('/memo quarterly risks')
+  await box.press('Enter')
+  await expect(box).toHaveValue('Write a memo about quarterly risks')
+  await box.fill('/')
+  await slashMenu(page).getByRole('option', { name: /^\/spreadsheet/ }).click()
+  await expect(box).toHaveValue('Build a spreadsheet with ')
+  await expect(box).toBeFocused()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`the Send button is an ink primary: computed colours equal --action / --on-action (${theme})`, async ({ browser, baseURL }) => {
+    const { ctx, page, box } = await open(browser, baseURL, { theme, mobile: false })
+    await box.fill('hello')
+    const send = page.locator('[data-composer]').getByRole('button', { name: 'Send' })
+    await expect(send).toBeEnabled()
+    await page.waitForTimeout(400) // the colour transition (150 ms) must have finished
+    const c = await send.evaluate((btn) => {
+      const probe = document.createElement('button')
+      probe.style.backgroundColor = 'var(--action)'
+      probe.style.color = 'var(--on-action)'
+      document.body.append(probe)
+      const want = getComputedStyle(probe)
+      const got = getComputedStyle(btn)
+      const out = { bg: got.backgroundColor, wantBg: want.backgroundColor, fg: got.color, wantFg: want.color }
+      probe.remove()
+      return out
+    })
+    expect(c.bg, JSON.stringify(c)).toBe(c.wantBg)
+    expect(c.fg, JSON.stringify(c)).toBe(c.wantFg)
+    await ctx.close()
+  })
+}
+
+test('the tools button shows the icon stack and a count, and the popover is a keyboard dialog', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser, baseURL)
+  await page.route('**/api/mcp/connections', (r) => r.fulfill({ json: { connections: [] } }))
+  const tools = page.locator('[data-composer] button[title="Tools"]')
+  await expect(tools).toBeVisible()
+  await expect(tools.locator('svg').first()).toBeVisible()
+  await tools.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Tools' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('switch', { name: 'Genie One' })).toBeVisible()
+  await expect(dialog.getByText('Everything runs with your own login. Your admin decides what shows up here.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(tools).toBeFocused()
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('selected sources show as chips above the box and the x removes one and saves the chat', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  const sessions = JSON.parse(loadFixtures().routes['GET /api/sessions'].body)
+  const withSources = {
+    ...sessions,
+    sessions: sessions.sessions.map((x) =>
+      String(x.id) === String(ids.s1)
+        ? { ...x, enabled_tools: [{ kind: 'genie', spaceId: 'sp1', title: 'Sales space' }, { kind: 'vector-search', indexName: 'docs_idx' }] }
+        : x
+    ),
+  }
+  await page.route('**/api/sessions', (r) => r.fulfill({ json: withSources }))
+  const patches = []
+  await page.route(`**/api/sessions/${ids.s1}`, (r) => {
+    if (r.request().method() === 'PATCH') {
+      patches.push(JSON.parse(r.request().postData() || '{}'))
+      return r.fulfill({ json: { ok: true } })
+    }
+    return r.fallback()
+  })
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const chips = page.getByRole('list', { name: 'Selected sources' })
+  await expect(chips.getByText('Sales space')).toBeVisible()
+  await expect(chips.getByText('docs_idx')).toBeVisible()
+  await chips.getByRole('button', { name: 'Remove source Sales space' }).click()
+  await expect(chips.getByText('Sales space')).toHaveCount(0)
+  await expect.poll(() => patches.at(-1)?.enabled_tools?.map((t) => t.kind)).toEqual(['vector-search'])
+  await ctx.close()
+})
+
+test('the style picker writes the chat system_prompt and Escape closes it', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  const patches = []
+  await page.route(`**/api/sessions/${ids.s1}`, (r) => {
+    if (r.request().method() === 'PATCH') {
+      patches.push(JSON.parse(r.request().postData() || '{}'))
+      return r.fulfill({ json: { ok: true } })
+    }
+    return r.fallback()
+  })
+  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+  const trigger = picker(page, /^Response style:/)
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  const menu = page.getByRole('menu', { name: 'Response style' })
+  await expect(menu.getByRole('menuitemradio', { name: /Default/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await menu.getByRole('menuitemradio', { name: /Executive/ }).click()
+  await expect.poll(() => patches.at(-1)?.system_prompt).toMatch(/senior consultant/)
+  await expect(picker(page, 'Response style: Executive')).toBeVisible()
+  await ctx.close()
+})
+
+// ---- W1-3 QA r1: keyboard handoff between picker copies, and a failed style save ----
+
+const firstModel = JSON.parse(loadFixtures().routes['GET /api/models'].body).models[0]
+
+test('composer model picker by keyboard: Enter opens one dialog with focus inside; Escape closes it and returns focus to the trigger', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  await SCREENS['chat-rich'](page, baseURL, ids)
+  // the header copy is gone (W1-1): the composer holds the only model picker
+  const triggers = page.getByRole('button', { name: `Model: ${firstModel.label}` })
+  const dialogs = page.getByRole('dialog', { name: 'Models via AI Gateway' })
+  await expect(triggers).toHaveCount(1)
+  await triggers.focus()
+  await page.keyboard.press('Enter')
+  await expect(dialogs).toHaveCount(1)
+  await expect(dialogs.locator(':focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(dialogs).toHaveCount(0)
+  await expect(triggers).toBeFocused()
+  await ctx.close()
+})
+
+test('composer Tools picker by keyboard: Enter opens one dialog with focus inside; Escape closes it and returns focus to the trigger', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  await page.route('**/api/mcp/connections', (r) => r.fulfill({ json: { connections: [] } }))
+  await SCREENS['chat-rich'](page, baseURL, ids)
+  const triggers = page.locator('button[title="Tools"]')
+  const dialogs = page.getByRole('dialog', { name: 'Tools' })
+  await expect(triggers).toHaveCount(1)
+  await triggers.focus()
+  await page.keyboard.press('Enter')
+  await expect(dialogs).toHaveCount(1)
+  await expect(dialogs.locator(':focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(dialogs).toHaveCount(0)
+  await expect(triggers).toBeFocused()
+  await ctx.close()
+})
+
+test('a failed style save reverts the picker and says so', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  await page.route(`**/api/sessions/${ids.s1}`, (route) => {
+    if (route.request().method() === 'PATCH') return route.fulfill({ status: 500, json: { error: 'save failed' } })
+    return route.fallback()
+  })
+  await SCREENS['chat-rich'](page, baseURL, ids)
+  const trigger = page.locator('[data-composer]').getByRole('button', { name: /^Response style:/ })
+  await trigger.click()
+  await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Executive/ }).click()
+  await expect(page.getByRole('alert').filter({ hasText: /style/i })).toBeVisible()
+  await expect(trigger).toHaveAccessibleName('Response style: Default')
+  await ctx.close()
+})
+
+test('a late older style-save failure does not revert a newer saved style', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  let patchCount = 0
+  let completedPatchCount = 0
+  let releaseFirstPatch
+  await page.route(`**/api/sessions/${ids.s1}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    patchCount += 1
+    if (patchCount === 1) {
+      await new Promise((resolve) => {
+        let released = false
+        releaseFirstPatch = async () => {
+          if (released) return
+          released = true
+          await route.fulfill({ status: 500, json: { error: 'first save failed late' } })
+          resolve()
+        }
+      })
+      return
+    }
+    await route.fulfill({ status: 200, json: { ok: true } })
+    completedPatchCount += 1
+  })
+  try {
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    const trigger = page.locator('[data-composer]').getByRole('button', { name: /^Response style:/ })
+    await trigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Executive/ }).click()
+    await expect.poll(() => patchCount).toBe(1)
+    await expect(trigger).toHaveAccessibleName('Response style: Executive')
+    await trigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Concise/ }).click()
+    await expect.poll(() => completedPatchCount).toBe(1)
+    await expect(trigger).toHaveAccessibleName('Response style: Concise')
+    await releaseFirstPatch()
+    await expect(trigger).toHaveAccessibleName('Response style: Concise')
+    // the stale failure is not reported either: only the latest request for the chat toasts
+    await expect(page.getByRole('alert').filter({ hasText: /style/i })).toHaveCount(0)
+  } finally {
+    if (releaseFirstPatch) await releaseFirstPatch().catch(() => {})
+    await ctx.close()
+  }
+})
+
+// QA-only r3 probes for a confirmed older save and for chat-switch toasts.
+test('a latest failure rolls back to a successful older save that completed while it was pending', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  const patches = []
+  let patchCount = 0
+  let firstCompleted = 0
+  let secondCompleted = 0
+  let firstReleased = false
+  let secondReleased = false
+  let releaseFirst
+  let releaseSecond
+  await page.route(`**/api/sessions/${ids.s1}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    patches.push(JSON.parse(route.request().postData() || '{}'))
+    patchCount += 1
+    const complete = async (response, mark) => {
+      await route.fulfill(response)
+      mark()
+    }
+    if (patchCount === 1) {
+      await new Promise((resolve) => {
+        releaseFirst = async () => {
+          if (firstReleased) return
+          firstReleased = true
+          await complete({ status: 200, json: { ok: true } }, () => { firstCompleted += 1 })
+          resolve()
+        }
+      })
+      return
+    }
+    if (patchCount === 2) {
+      await new Promise((resolve) => {
+        releaseSecond = async () => {
+          if (secondReleased) return
+          secondReleased = true
+          await complete({ status: 500, json: { error: 'newer save failed' } }, () => { secondCompleted += 1 })
+          resolve()
+        }
+      })
+      return
+    }
+    return route.fulfill({ status: 200, json: { ok: true } })
+  })
+  try {
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    const trigger = page.locator('[data-composer]').getByRole('button', { name: /^Response style:/ })
+    await trigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Executive/ }).click()
+    await expect.poll(() => patchCount).toBe(1)
+    await trigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Concise/ }).click()
+    await expect.poll(() => patchCount).toBe(2)
+    await releaseFirst()
+    await expect.poll(() => firstCompleted).toBe(1)
+    await releaseSecond()
+    await expect.poll(() => secondCompleted).toBe(1)
+    expect(patches.map(Object.keys)).toEqual([['system_prompt'], ['system_prompt']])
+    await expect(page.getByRole('alert').filter({ hasText: /style/i })).toBeVisible()
+    await expect(trigger).toHaveAccessibleName('Response style: Executive')
+  } finally {
+    if (releaseFirst) await releaseFirst().catch(() => {})
+    if (releaseSecond) await releaseSecond().catch(() => {})
+    await ctx.close()
+  }
+})
+
+test('a failed style save after switching chats shows no stale toast or rollback', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  let patchCount = 0
+  let failureReleased = false
+  let releaseFailure
+  await page.route(`**/api/sessions/${ids.s1}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    patchCount += 1
+    await new Promise((resolve) => {
+      releaseFailure = async () => {
+        if (failureReleased) return
+        failureReleased = true
+        await route.fulfill({ status: 500, json: { error: 'old chat save failed' } })
+        resolve()
+      }
+    })
+  })
+  try {
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    const oldTrigger = page.locator('[data-composer]').getByRole('button', { name: /^Response style:/ })
+    await oldTrigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Executive/ }).click()
+    await expect.poll(() => patchCount).toBe(1)
+    const otherChat = page.getByRole('button', { name: 'Fix flaky pytest in ingestion job', exact: true })
+    await otherChat.click()
+    await expect(otherChat).toHaveAttribute('aria-current', 'page')
+    const currentTrigger = page.locator('[data-composer]').getByRole('button', { name: /^Response style:/ })
+    // the opened chat shows its own saved style (none: Default) once it has loaded, not the previous chat's for a moment
+    await expect(currentTrigger).toHaveAttribute('aria-label', 'Response style: Default')
+    const currentStyle = await currentTrigger.getAttribute('aria-label')
+    await releaseFailure()
+    await expect(currentTrigger).toHaveAttribute('aria-label', currentStyle)
+    await expect(page.getByRole('alert').filter({ hasText: /style/i })).toHaveCount(0)
+  } finally {
+    if (releaseFailure) await releaseFailure().catch(() => {})
+    await ctx.close()
+  }
+})
+
+test('a failed latest style save is reported when an older save never resolves', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  let patchCount = 0
+  let releaseFirst
+  let firstSettled = false
+  await page.route(`**/api/sessions/${ids.s1}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    patchCount += 1
+    if (patchCount === 1) {
+      await new Promise((resolve) => {
+        releaseFirst = async () => {
+          await route.fulfill({ status: 200, json: { ok: true } })
+          firstSettled = true
+          resolve()
+        }
+      })
+      return
+    }
+    if (patchCount === 2) return route.fulfill({ status: 500, json: { error: 'newer save failed' } })
+    return route.fulfill({ status: 200, json: { ok: true } })
+  })
+  try {
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    const trigger = page.locator('[data-composer]').getByRole('button', { name: /^Response style:/ })
+    await trigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Executive/ }).click()
+    await expect.poll(() => patchCount).toBe(1)
+    await trigger.click()
+    await page.getByRole('menu', { name: 'Response style' }).getByRole('menuitemradio', { name: /Concise/ }).click()
+    await expect.poll(() => patchCount).toBe(2)
+    await expect(page.getByRole('alert').filter({ hasText: /style/i })).toBeVisible({ timeout: 1500 })
+  } finally {
+    if (releaseFirst) await releaseFirst().catch(() => {})
+    await expect.poll(() => firstSettled).toBe(true)
+    await ctx.close()
+  }
+})
+
+// Boot race (the versions.spec "refused chat edit" CI flake): the composer is on screen while the first loads are still in flight. When the
+// boot lands on a plain #/chat it opened a "new chat", which cleared the box: a draft typed meanwhile vanished and Enter sent nothing.
+test('a draft typed before the first load settles survives it', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+  const page = await ctx.newPage()
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let listed = false
+  await ctx.route(/\/api\/sessions(\?.*)?$/, async (route) => {
+    await gate
+    listed = true
+    await route.fallback()
+  })
+  try {
+    await page.goto(`${baseURL}/#/chat`)
+    const box = page.getByRole('textbox', { name: 'Message' })
+    await box.fill('troque o slide 3')
+    release()
+    await expect.poll(() => listed).toBe(true)
+    // the list is in the sidebar once the boot has gone on to applyRoute (the next microtask after the list), so the draft is judged after it
+    await expect(page.getByText('Ambiente local de demonstração').first()).toBeVisible()
+    await expect(box).toHaveValue('troque o slide 3')
+  } finally {
+    release()
+    await ctx.close()
+  }
+})
+
+
+// ---- B31-4: folder picker, folder drop and ZIP accept -----------------------------------------------------------------
+// /api/models is answered with page.route (archive_extensions + archive_policy, or without them = ARCHIVE_UPLOADS off).
+// Every /api/chat is answered in the page by the harness shim; the wrapper below records the payload and the files sent.
+
+async function openArchive(browser, baseURL, { variant = { theme: 'dark', mobile: false }, locale = 'en-US', archive = true } = {}) {
+  const ctx = await browser.newContext(contextOptions({ ...variant, locale }))
+  await ctx.addInitScript((th) => {
+    try {
+      localStorage.setItem('prism-theme', th)
+    } catch {
+      // no storage in sandboxed frames
+    }
+  }, variant.theme)
+  await ctx.addInitScript(FETCH_SHIM)
+  await ctx.addInitScript(() => {
+    window.__sent = []
+    const prev = window.fetch
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (/\/api\/chat$/.test(url) && init?.body instanceof FormData) {
+        const files = []
+        for (const f of init.body.getAll('files')) {
+          const bytes = new Uint8Array(await f.arrayBuffer())
+          let latin1 = ''
+          for (const b of bytes) latin1 += String.fromCharCode(b)
+          files.push({ name: f.name, size: f.size, latin1 })
+        }
+        window.__sent.push({ payload: JSON.parse(init.body.get('payload')), files })
+      }
+      return prev(input, init)
+    }
+  })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  if (archive) {
+    await page.route('**/api/models', (r) => r.fulfill({ json: { ...JSON.parse(loadFixtures().routes['GET /api/models'].body), archive_extensions: ['zip'], archive_policy: ARCHIVE_POLICY } }))
+  }
+  await SCREENS.welcome(page, baseURL, ids)
+  return { ctx, page, errors, box: page.getByRole('textbox', { name: 'Message' }) }
+}
+
+const folderItem = (page, name = 'Attach folder') => plusMenu(page).getByRole('menuitem', { name })
+const confirmBox = (page) => page.getByTestId('bundle-confirm')
+
+// the "+" menu's folder entry opens the directory picker; the chooser takes the folder on disk
+async function pickFolder(page, dir, name = 'Attach folder') {
+  await plusButton(page).click()
+  const chooser = page.waitForEvent('filechooser')
+  await folderItem(page, name).click()
+  await (await chooser).setFiles(dir)
+}
+
+test('B31-4: with archives off there is no folder entry and the picker takes no .zip', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await openArchive(browser, baseURL, { archive: false })
+  await plusButton(page).click()
+  await expect(plusMenu(page).getByRole('menuitem', { name: 'Attach folder' })).toHaveCount(0)
+  const chooser = page.waitForEvent('filechooser')
+  await plusMenu(page).getByRole('menuitem', { name: 'Attach documents' }).click()
+  expect(await (await chooser).element().getAttribute('accept')).not.toContain('.zip')
+  await expect(page.getByTestId('composer-folder-input')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('B31-4: attach a folder: one confirm line with counts, the skipped list with reasons, one ZIP of relative paths is sent', async ({ browser, baseURL }) => {
+  const folder = makeFolder('proj', MIXED)
+  try {
+    const { ctx, page, box, errors } = await openArchive(browser, baseURL)
+    await pickFolder(page, folder.dir)
+    // 3 files are read (21 bytes in all); logo.png, .env, node_modules, .git and data.bin are not
+    await expect(confirmBox(page).getByTestId('bundle-confirm-line')).toHaveText('3 files will be sent, 5 skipped · 21 B')
+    await expect(page.getByRole('button', { name: 'Remove proj.zip' })).toHaveCount(0) // nothing is attached before the answer
+    await confirmBox(page).getByRole('button', { name: 'See list' }).click()
+    const list = confirmBox(page).getByRole('list')
+    await expect(list).toContainText('logo.png')
+    await expect(list).toContainText('Image: not read inside folders and ZIPs (attach it directly)')
+    await expect(list).toContainText('Looks like a secret (keys, .env): never read')
+    await expect(list).toContainText('Ignored folder (node_modules, .git, build…)')
+    await expect(list).toContainText('File type not supported')
+    await confirmBox(page).getByRole('button', { name: 'Attach', exact: true }).click()
+    await expect(confirmBox(page)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Remove proj.zip' })).toBeVisible()
+    await box.fill('what is in here?')
+    await page.locator('button[title="Send"]').click()
+    await expect.poll(() => page.evaluate(() => window.__sent.length)).toBe(1)
+    const sent = await page.evaluate(() => window.__sent[0])
+    expect(sent.files.map((f) => f.name)).toEqual(['proj.zip'])
+    expect(sent.payload.bundleOrigin).toEqual(['folder'])
+    // the zip holds the relative paths of the three files and nothing else: no skipped name, no path of the disk
+    for (const kept of ['a.md', 'src/b.ts', 'docs/readme.txt']) expect(sent.files[0].latin1).toContain(kept)
+    for (const gone of ['logo.png', '.env', 'node_modules', '.git', 'data.bin', 'prism-b31-', folder.dir]) expect(sent.files[0].latin1).not.toContain(gone)
+    // the sent message carries the chip with its counts; the popover names every skipped file with its reason
+    const chip = page.getByRole('button', { name: /proj\.zip.*3 read.*5 skipped/ })
+    await expect(chip).toContainText('3 read')
+    await expect(chip).toContainText('5 skipped')
+    await chip.click()
+    const panel = page.getByRole('region', { name: 'Not read in proj.zip (5)' })
+    await expect(panel).toContainText('logo.png')
+    await expect(panel).toContainText('Image: not read inside folders and ZIPs (attach it directly)')
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await page.evaluate(() => {
+      window.__sse.push({ type: 'done' })
+      window.__sse.end()
+    })
+    expect(errors).toEqual([])
+    await ctx.close()
+  } finally {
+    folder.cleanup()
+  }
+})
+
+test('B31-4: keyboard only: the menu entry, the confirm buttons and Esc', async ({ browser, baseURL }) => {
+  const folder = makeFolder('kb', { 'a.md': 'x\n', 'b.png': 'p' })
+  try {
+    const { ctx, page, errors } = await openArchive(browser, baseURL)
+    await plusButton(page).focus()
+    await page.keyboard.press('Enter')
+    const items = plusMenu(page).getByRole('menuitem')
+    await expect(items.first()).toBeFocused()
+    while (!(await folderItem(page).evaluate((el) => el === document.activeElement))) await page.keyboard.press('ArrowDown')
+    const chooser = page.waitForEvent('filechooser')
+    await page.keyboard.press('Enter')
+    await (await chooser).setFiles(folder.dir)
+    // the Attach button takes the focus: Enter attaches
+    await expect(confirmBox(page).getByRole('button', { name: 'Attach', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Remove kb.zip' })).toBeVisible()
+    // a second folder, cancelled with Esc: nothing is attached for it
+    const again = makeFolder('kb2', { 'c.md': 'y\n' })
+    try {
+      await pickFolder(page, again.dir)
+      await expect(confirmBox(page)).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(confirmBox(page)).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Remove kb2.zip' })).toHaveCount(0)
+    } finally {
+      again.cleanup()
+    }
+    expect(errors).toEqual([])
+    await ctx.close()
+  } finally {
+    folder.cleanup()
+  }
+})
+
+test('B31-4: a folder with nothing readable is refused with the reason, and sends nothing', async ({ browser, baseURL }) => {
+  const folder = makeFolder('empty', { 'logo.png': 'p', '.env': 'K=v\n' })
+  try {
+    const { ctx, page, errors } = await openArchive(browser, baseURL)
+    await pickFolder(page, folder.dir)
+    await expect(page.getByRole('alert').filter({ hasText: 'No readable files in this folder' })).toBeVisible()
+    await expect(confirmBox(page)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Dismiss' }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await ctx.close()
+  } finally {
+    folder.cleanup()
+  }
+})
+
+test('B31-4: a picked .zip is accepted and travels as a zip origin', async ({ browser, baseURL }) => {
+  const { ctx, page, box, errors } = await openArchive(browser, baseURL)
+  await plusButton(page).click()
+  const chooser = page.waitForEvent('filechooser')
+  await plusMenu(page).getByRole('menuitem', { name: 'Attach documents' }).click()
+  const fc = await chooser
+  expect(await fc.element().getAttribute('accept')).toContain('.zip')
+  await fc.setFiles({ name: 'bundle.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'latin1') })
+  await expect(page.getByRole('button', { name: 'Remove bundle.zip' })).toBeVisible()
+  await box.fill('open it')
+  await page.locator('button[title="Send"]').click()
+  await expect.poll(() => page.evaluate(() => window.__sent.length)).toBe(1)
+  expect(await page.evaluate(() => window.__sent[0].payload.bundleOrigin)).toEqual(['zip'])
+  await page.evaluate(() => {
+    window.__sse.push({ type: 'done' })
+    window.__sse.end()
+  })
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('B31-4: dropping a folder walks it (readEntries until empty) and asks once; dropping files still attaches them', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await openArchive(browser, baseURL)
+  await page.evaluate(() => {
+    const file = (name, text) => ({ isFile: true, isDirectory: false, name, file: (ok) => ok(new File([text], name)) })
+    const dir = (name, pages) => ({ isFile: false, isDirectory: true, name, createReader() { let i = 0; return { readEntries: (ok) => ok(pages[i++] || []) } } })
+    // 120 files come in two batches, then an empty one; plus a nested folder and an image
+    const first = Array.from({ length: 100 }, (_, i) => file(`n${String(i).padStart(3, '0')}.md`, 'x'))
+    const second = [...Array.from({ length: 20 }, (_, i) => file(`m${String(i).padStart(3, '0')}.md`, 'x')), dir('sub', [[file('deep.ts', 'y')]]), file('pic.png', 'p')]
+    const root = dir('dropped', [first, second])
+    const ev = new Event('drop', { bubbles: true, cancelable: true })
+    const items = [{ kind: 'file', webkitGetAsEntry: () => root, getAsFile: () => null }]
+    Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files: [{ name: 'dropped' }], items } })
+    document.querySelector('[data-tour="composer"]').dispatchEvent(ev)
+  })
+  // 121 readable files, capped at the server's 50: 71 are listed as over the limit, the image as not read
+  await expect(confirmBox(page).getByTestId('bundle-confirm-line')).toContainText('50 files will be sent, 72 skipped')
+  await confirmBox(page).getByRole('button', { name: 'Attach', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Remove dropped.zip' })).toBeVisible()
+  // plain files dropped together with nothing else still attach as before
+  await page.evaluate(() => {
+    const ev = new Event('drop', { bubbles: true, cancelable: true })
+    const f = new File(['a,b\n1,2\n'], 'plain.csv', { type: 'text/csv' })
+    Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files: [f], items: [{ kind: 'file', webkitGetAsEntry: () => ({ isFile: true, isDirectory: false, name: 'plain.csv' }), getAsFile: () => f }] } })
+    document.querySelector('[data-tour="composer"]').dispatchEvent(ev)
+  })
+  await expect(page.getByRole('button', { name: 'Remove plain.csv' })).toBeVisible()
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+// the server's refusal arrives as an SSE error whose text is a code: the bubble shows the copy in the user's language
+for (const [locale, plusName, attach, copy] of [
+  ['en-US', 'Add files and more', 'Attach documents', 'This ZIP expands far beyond its size, so it was refused.'],
+  ['pt-BR', 'Adicionar arquivos e mais', 'Anexar documentos', 'Este ZIP se expande muito além do seu tamanho e foi recusado.'],
+  ['es-ES', 'Añadir archivos y más', 'Adjuntar documentos', 'Este ZIP se expande mucho más allá de su tamaño y fue rechazado.'],
+]) {
+  test(`B31-4: a refused archive (zip_bomb) is explained in words (${locale})`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await openArchive(browser, baseURL, { locale })
+    const box = page.locator('[data-composer] textarea')
+    await page.getByRole('button', { name: plusName }).click()
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('menuitem', { name: attach }).click()
+    await (await chooser).setFiles({ name: 'bomb.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'latin1') })
+    await box.fill('x')
+    await page.locator('button[title="Send"], button[title="Enviar"]').first().click()
+    await expect.poll(() => page.evaluate(() => !!window.__sse)).toBe(true)
+    await page.evaluate(() => {
+      window.__sse.push({ type: 'error', error: 'zip_bomb', code: 'zip_bomb' })
+      window.__sse.push({ type: 'done' })
+      window.__sse.end()
+    })
+    await expect(page.getByText(copy)).toBeVisible()
+    await expect(page.getByText('zip_bomb')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+}
+
+test('B31-4: the folder surfaces pass axe in both themes (confirm line, skipped list, chip popover)', async ({ browser, baseURL }) => {
+  const folder = makeFolder('proj', MIXED)
+  try {
+    for (const theme of ['light', 'dark']) {
+      const { ctx, page, box } = await openArchive(browser, baseURL, { variant: { theme, mobile: false } })
+      await pickFolder(page, folder.dir)
+      await confirmBox(page).getByRole('button', { name: 'See list' }).click()
+      await expect(confirmBox(page).getByRole('list')).toBeVisible()
+      await page.evaluate(() => document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).forEach((a) => a.finish()))
+      const shots = process.env.B31_SHOTS
+      if (shots) await page.screenshot({ path: `${shots}/composer-confirm-${theme}.png`, clip: await page.locator('[data-composer]').boundingBox() })
+      let r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+      expect(r.violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => v.id), `confirm ${theme}`).toEqual([])
+      await confirmBox(page).getByRole('button', { name: 'Attach', exact: true }).click()
+      await box.fill('read it')
+      await page.locator('button[title="Send"]').click()
+      const chip = page.getByRole('button', { name: /proj\.zip.*3 read.*5 skipped/ })
+      await chip.click()
+      await expect(page.getByRole('region', { name: 'Not read in proj.zip (5)' })).toBeVisible()
+      await page.evaluate(() => document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).forEach((a) => a.finish()))
+      if (shots) await page.screenshot({ path: `${shots}/message-chip-popover-${theme}.png`, clip: { x: 0, y: 0, width: 1440, height: 520 } })
+      r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+      expect(r.violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => v.id), `chip ${theme}`).toEqual([])
+      await ctx.close()
+    }
+  } finally {
+    folder.cleanup()
+  }
 })

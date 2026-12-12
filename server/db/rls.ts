@@ -37,6 +37,9 @@
 //            agents and writes run bookkeeping; a BEFORE trigger (aip_agents_guard) enforces
 //            the approval rules for every writer. Also aiau_sched_insert on admin_audit.
 //
+//   ucprefs (0028, SK2) user_skill_prefs: direct (own rows only); chat_sessions.skill_modes rides on the chat's own policies.
+//   ucskills (0025, SK1) uc_skill_releases: global read, write with the admin flag; the pinned text of each released UC skill.
+//
 // schema_migrations has no RLS (no user data; the app role can only SELECT it).
 // Kept equal to the lists in 0003_rls.{up,down}.sql (and 0007 for the tables it
 // creates) and to APP_TABLES (server/db/grants.js) by server/rls.test.js.
@@ -77,12 +80,67 @@ export const RLS_0007_TABLES = Object.freeze([...RLS_SETTINGS_TABLES, ...RLS_AUD
 export const RLS_PROJECT_TABLES = Object.freeze(['projects', 'project_members', 'project_files'])
 export const RLS_0005_TABLES = RLS_PROJECT_TABLES
 // RLS on (ENABLE) but not FORCE: see 'project' above
-export const RLS_NOT_FORCED_TABLES = Object.freeze(['project_members'])
+export const RLS_NOT_FORCED_TABLES = Object.freeze([
+  'project_members',
+  'shares',
+  'share_recipients',
+  'oauth_connection_health',
+  'studio_agents',
+  'studio_agent_versions',
+  'studio_agent_members',
+  'agent_share_requests',
+  'user_notifications',
+])
 // created with their policies by 0006_user_memories (direct family: own rows only)
 export const RLS_0006_TABLES = Object.freeze(['user_memories', 'user_memory_state'])
 
 // created with their policies and trigger by 0015_agents (W4-4a)
 export const RLS_0015_TABLES = Object.freeze(['agents', 'agent_runs'])
+
+// created with their policies by 0025_uc_skills (SK1): the admin's pinned releases of UC skills. Global family: every user
+// reads, a write needs the admin flag (the 0007 app_settings shape).
+export const RLS_0025_TABLES = Object.freeze(['uc_skill_releases'])
+
+// created with their policies, functions and triggers by 0027_shares (ui-polish-r3 SH5). ENABLE without FORCE, like project_members: the
+// definer functions of the share set read them as their owner (see RLS_NOT_FORCED_TABLES)
+export const RLS_0027_TABLES = Object.freeze(['shares', 'share_recipients'])
+
+// created with its policy by 0028_uc_skill_prefs (SK2): each user's mode per released UC skill. Direct family: own rows only.
+export const RLS_0028_TABLES = Object.freeze(['user_skill_prefs'])
+
+// created with its policy by 0033_user_preferences (v2-scope w1-confidence): each user's display preferences. Direct family: own rows only.
+export const RLS_0033_TABLES = Object.freeze(['user_preferences'])
+// created with its policy by 0034_user_tour (w1-tour): where each user is in the first-visit tour. Direct family: own rows only.
+export const RLS_0034_TABLES = Object.freeze(['user_tour'])
+
+// created with their policies, functions and triggers by 0036_artifact_versions (v2-scope versioning-v1): the immutable version history of the three
+// editable artifact kinds, written only by triggers on the head tables, and the versions a `versions` share lists. Both ENABLE + FORCE.
+export const RLS_0036_TABLES = Object.freeze(['artifact_versions', 'share_versions'])
+
+// created with their policies by 0039_turn_runs (v2-scope runner-t1): a detached turn (one running run per chat) and its replayable event batches.
+// Owner-only (aitr_* policies, InitPlan form, no admin read: events are transient content), ENABLE + FORCE.
+export const RLS_0039_TABLES = Object.freeze(['turn_runs', 'turn_events'])
+
+// created with its policy and its SECURITY DEFINER writer by 0042_oauth_connection (v2-scope runner-t7, D60): the one health row of the optional OAuth
+// connection. ENABLE without FORCE: the definer function oauth_connection_report() writes it as the table owner; the app role only reads it (one
+// SELECT policy, no write policy), see RLS_NOT_FORCED_TABLES.
+export const RLS_0042_TABLES = Object.freeze(['oauth_connection_health'])
+
+// created with their policies by 0043_studio_agents (v2-scope agents-t1): Studio agents, their immutable versions, members and runs. The first three
+// are read by the SECURITY DEFINER rank functions as their owner (see RLS_NOT_FORCED_TABLES); the runner's runs are FORCE.
+export const RLS_0043_TABLES = Object.freeze(['studio_agents', 'studio_agent_versions', 'studio_agent_members', 'studio_agent_runs'])
+
+// created with their policies by 0044_agent_sharing (v2-scope agents-t1): the admin-curated share requests and the notification inbox
+// (both written by definer functions as their owner, so not FORCE).
+export const RLS_0044_TABLES = Object.freeze(['agent_share_requests', 'user_notifications'])
+
+// created with their policies by 0045_agent_catalog (v2-scope agents-t2): the admin-curated agent catalog (everyone reads, an admin writes), each user's
+// per-agent state, the A2A context ids of a chat session and the encrypted per-user OAuth tokens. All ENABLE + FORCE (no definer reads them).
+export const RLS_0045_TABLES = Object.freeze(['agent_catalog', 'user_agent_state', 'agent_contexts', 'user_oauth_tokens'])
+
+// created with its policies by 0052_a2a_oauth_state_ledger (v2-scope agents-t11): the shared single-use ledger of the OAuth `state` of A2A agents (sha256 of a
+// nonce and an expiry: nothing per-user). ENABLE + FORCE (no definer reads it).
+export const RLS_0052_TABLES = Object.freeze(['a2a_oauth_states'])
 
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
@@ -92,4 +150,16 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0005_TABLES,
   ...RLS_0006_TABLES,
   ...RLS_0015_TABLES,
+  ...RLS_0025_TABLES,
+  ...RLS_0027_TABLES,
+  ...RLS_0028_TABLES,
+  ...RLS_0033_TABLES,
+  ...RLS_0036_TABLES,
+  ...RLS_0034_TABLES,
+  ...RLS_0039_TABLES,
+  ...RLS_0042_TABLES,
+  ...RLS_0043_TABLES,
+  ...RLS_0044_TABLES,
+  ...RLS_0045_TABLES,
+  ...RLS_0052_TABLES,
 ])

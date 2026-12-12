@@ -1,0 +1,818 @@
+#!/usr/bin/env node
+// Deck visual baseline (design-slides §7.2, task T3): generate real decks through the local server, freeze
+// them, measure every slide with the slide checker, and write the report that BEFORE/AFTER compares.
+//
+//   node scripts/deck-visual-baseline.mjs generate --server http://127.0.0.1:8731 --ds-dir <bundle> --ds ref \
+//        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 100] [--concurrency 3]
+//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]
+//   node scripts/deck-visual-baseline.mjs sample   --in <dir> [--n 30] [--seed 7]     # writes labels.json to fill in
+//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>]   # report.md from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
+//
+// `generate` needs a running server (LOCAL_DEV_MODE, a throwaway Postgres) whose DATABRICKS_HOST is the gateway; the
+// bearer for every request comes from `databricks auth token -p <profile>` (never printed, never written). The cost
+// of each deck is read back from the server's own usage_ledger (PG* env), so the cap is enforced on what was billed.
+// Frozen decks are evidence (`.kilobrain/.../deck-baseline/`), never committed except the 10-deck golden subset.
+//
+// The pure half (metrics, stats, budget, precision, report) is exported and unit-tested in
+// scripts/deck-visual-baseline.test.mjs; the CLI half only runs when this file is the entry point.
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// ---------------------------------------------------------------------------------------------------------------
+// pure: per-slide and per-deck metrics
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The numeric metrics every slide and deck carries (summed into the deck, averaged into the set). */
+export const METRIC_KEYS = ['overflow', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'errors', 'warns']
+
+/** A LintReport → the buckets §7.2 names. `contrast` counts axe violations; `contrastIncomplete` is undecidable-by-code and counted apart. */
+export function slideMetrics(report) {
+  const m = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
+  for (const f of report.findings || []) {
+    // out_of_bounds is an error for TEXT and a warning for image/SVG/canvas bleed (lintSlide): only text is overflow
+    if (f.rule === 'text_overflow' || (f.rule === 'out_of_bounds' && f.severity === 'error')) m.overflow++
+    else if (f.rule === 'misalignment' || f.rule === 'spacing') m.misalignment++
+    else if (f.rule === 'text_overlap') m.overlap++
+    else if (f.rule === 'contrast') m.contrast++
+    else if (f.rule === 'font_fallback') m.fontFallback++
+    else if (f.rule === 'broken_asset') m.brokenAssets++
+    if (f.severity === 'error') m.errors++
+    else m.warns++
+  }
+  m.contrastIncomplete = report.contrastIncomplete || 0
+  m.colorDecls = report.metrics?.colorDecls ?? 0
+  m.tokenColorDecls = report.metrics?.tokenColorDecls ?? 0
+  return m
+}
+
+/** The engine's last-resort slide (server/deckHtmlGenerate.ts fallbackSlide): its fixed section style is the signature. */
+export function isFallbackSlide(html) {
+  return /<section\b[^>]*style="[^"]*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*\.6em;\s*padding:\s*56px 72px;\s*font-family:\s*var\(--font-body\)/i.test(String(html || ''))
+}
+
+/** slides: [{ html, m }] (m from slideMetrics) + what the generate step recorded about the deck. */
+export function deckMetrics(slides, meta = {}) {
+  const d = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
+  let color = 0
+  let token = 0
+  let fallbackSlides = 0
+  for (const s of slides) {
+    for (const k of METRIC_KEYS) d[k] += s.m[k] || 0
+    color += s.m.colorDecls || 0
+    token += s.m.tokenColorDecls || 0
+    if (isFallbackSlide(s.html)) fallbackSlides++
+  }
+  return {
+    slides: slides.length,
+    ...d,
+    fallbackSlides,
+    missingSlides: Math.max(0, (meta.expectedSlides || 0) - slides.length),
+    adherence: color ? token / color : 1,
+    zeroErrors: d.errors === 0,
+    firstVisibleMs: meta.timings?.firstVisibleMs ?? null,
+    totalMs: meta.timings?.totalMs ?? null,
+    promptTokens: meta.usage?.prompt_tokens ?? 0,
+    completionTokens: meta.usage?.completion_tokens ?? 0,
+    ...reviewMetrics(meta),
+  }
+}
+
+/** Mirrors server/deckReview.ts leaseOutcomeOf: `incomplete` unless the review is fully clean; `fixed` when it changed a slide, else `passed`. null = no review ran. */
+export function reviewOutcomeOf(summary) {
+  if (!summary) return null
+  if (summary.issues > 0 || summary.skipped > 0 || summary.checked === 0 || Object.values(summary.remaining || {}).some((n) => n > 0)) return 'incomplete'
+  return summary.fixed > 0 ? 'fixed' : 'passed'
+}
+
+function reviewMetrics(meta) {
+  const r = meta.review
+  const ru = meta.reviewUsage
+  const reasons = {}
+  for (const sl of Object.values(r?.slides || {})) if (sl.state === 'skipped') reasons[sl.reason || 'unknown'] = (reasons[sl.reason || 'unknown'] || 0) + 1
+  return {
+    reviewOutcome: reviewOutcomeOf(r?.summary),
+    reviewTailMs: r?.tailMs ?? null,
+    reviewSkipReasons: reasons,
+    reviewFixed: r?.summary?.fixed ?? 0,
+    reviewSkipped: r?.summary?.skipped ?? 0,
+    reviewIssues: r?.summary?.issues ?? 0,
+    reviewTokens: ru ? (ru.prompt_tokens || 0) + (ru.completion_tokens || 0) : 0,
+    reviewUsd: ru?.usd ?? 0,
+  }
+}
+
+const num = (v) => typeof v === 'number' && Number.isFinite(v)
+
+const TARGET_LABELS = {
+  overflow: 'Overflow: mean -80% and >= 90% of decks at 0',
+  misalignment: 'Misalignment: mean -50%',
+  contrast: 'Contrast: 0 in >= 95% of decks',
+  noRegression: 'Control DS: no regression (overflow, misalignment, contrast, errors: mean not above BEFORE)',
+  adherence: 'Adherence does not drop (mean, 0.02 tolerance)',
+  firstVisible: 'Live first element <= 3 s (median)',
+  reviewTail: 'Review tail p50 <= 30 s and p95 <= 90 s',
+  tokens: 'Tokens per deck <= +35% (whole turn, review included)',
+}
+
+/**
+ * The §7.2 targets, per DS, BEFORE vs AFTER (each argument is `{ [ds]: { decks } }` with the deck metrics of `deckMetrics`). A row says what it measured, the two
+ * values, whether the target was met and whether it is `measurable` at all (a baseline of ~0 cannot show a -50%).
+ */
+export function compareSets(before, after) {
+  const rows = []
+  // the turn's `usage` event already sums every ledger kind of the turn, `deck_review` included (checked against usage_ledger): the review share is a part of it, never added on top
+  const tok = (d) => (d.promptTokens || 0) + (d.completionTokens || 0)
+  for (const ds of Object.keys(after)) {
+    const b = setStats((before[ds]?.decks) || [], ['overflow', 'misalignment', 'contrast', 'errors', 'adherence', 'firstVisibleMs', 'reviewTailMs'])
+    const a = setStats(after[ds].decks, ['overflow', 'misalignment', 'contrast', 'errors', 'adherence', 'firstVisibleMs', 'reviewTailMs'])
+    const bt = setStats((before[ds]?.decks || []).map((d) => ({ t: tok(d) })), ['t']).t
+    const at = setStats(after[ds].decks.map((d) => ({ t: tok(d) })), ['t']).t
+    const row = (id, o) => rows.push({ ds, id, label: TARGET_LABELS[id], measurable: true, ...o })
+    const cut = (k, frac) => (b[k].mean === 0 ? a[k].mean === 0 : a[k].mean <= b[k].mean * (1 - frac))
+    row('overflow', { before: { mean: b.overflow.mean, pctZero: b.overflow.pctZero }, after: { mean: a.overflow.mean, pctZero: a.overflow.pctZero }, met: cut('overflow', 0.8) && a.overflow.pctZero >= 90, measurable: b.overflow.mean >= 0.5 })
+    row('misalignment', { before: { mean: b.misalignment.mean }, after: { mean: a.misalignment.mean }, met: cut('misalignment', 0.5), measurable: b.misalignment.mean >= 0.5 })
+    row('contrast', { before: { mean: b.contrast.mean, pctZero: b.contrast.pctZero }, after: { mean: a.contrast.mean, pctZero: a.contrast.pctZero }, met: a.contrast.pctZero >= 95 })
+    if (ds === 'ctl') {
+      const keys = ['overflow', 'misalignment', 'contrast', 'errors']
+      row('noRegression', { before: Object.fromEntries(keys.map((k) => [k, b[k].mean])), after: Object.fromEntries(keys.map((k) => [k, a[k].mean])), met: keys.every((k) => a[k].mean <= b[k].mean + 1e-9) })
+    }
+    row('adherence', { before: { mean: b.adherence.mean }, after: { mean: a.adherence.mean }, met: a.adherence.mean >= b.adherence.mean - 0.02 })
+    row('firstVisible', { before: { median: b.firstVisibleMs.median }, after: { median: a.firstVisibleMs.median, p95: a.firstVisibleMs.p95 }, met: a.firstVisibleMs.median !== null && a.firstVisibleMs.median <= 3000 })
+    row('reviewTail', { before: {}, after: { median: a.reviewTailMs.median, p95: a.reviewTailMs.p95, n: a.reviewTailMs.n }, met: a.reviewTailMs.n > 0 && a.reviewTailMs.median <= 30000 && a.reviewTailMs.p95 <= 90000 })
+    row('tokens', { before: { mean: bt.mean }, after: { mean: at.mean }, met: at.mean <= bt.mean * 1.35 })
+  }
+  return rows
+}
+
+/** mean / median / p95 (nearest rank) / share at zero over the decks that have the metric; `pctZeroErrors` over all decks. */
+export function setStats(decks, keys) {
+  const out = { decks: decks.length }
+  for (const k of keys) {
+    const v = decks.map((d) => d[k]).filter(num).sort((a, b) => a - b)
+    const n = v.length
+    out[k] = n
+      ? {
+          n,
+          mean: v.reduce((a, b) => a + b, 0) / n,
+          median: n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2,
+          p95: v[Math.max(0, Math.ceil(0.95 * n) - 1)],
+          pctZero: (100 * v.filter((x) => x === 0).length) / n,
+        }
+      : { n: 0, mean: null, median: null, p95: null, pctZero: null }
+  }
+  out.pctZeroErrors = decks.length ? (100 * decks.filter((d) => d.zeroErrors).length) / decks.length : null
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pure: one turn's SSE events
+// ---------------------------------------------------------------------------------------------------------------
+
+const slideHtml = (s) => (typeof s === 'string' ? s : typeof s?.html === 'string' ? s.html : '')
+
+/** events: [{ t (ms since the request), event }] → what the turn produced. */
+export function collectTurn(events) {
+  const r = { sessionId: null, kind: 'none', title: null, slides: [], usage: null, firstVisibleMs: null, totalMs: null, error: null, review: null }
+  let lastDeltaAt = null
+  const live = new Map()
+  let deckBlock = null
+  let questions = false
+  for (const { t, event: e } of events) {
+    r.totalMs = t
+    if (e.type === 'meta' && e.sessionId != null) r.sessionId = e.sessionId
+    else if (e.type === 'deck_stream_start') r.title = e.title ?? r.title
+    else if (e.type === 'deck_slide_review') {
+      r.review ||= { summary: null, slides: {}, tailMs: null }
+      const cur = (r.review.slides[e.index] ||= { state: e.state, fixes: 0 })
+      cur.state = e.state
+      if (e.state === 'fixed' || e.attempt > 0) cur.fixes = Math.max(cur.fixes, e.attempt || 1)
+      if (e.state === 'skipped' && e.reason) cur.reason = e.reason
+    } else if (e.type === 'deck_review_summary') {
+      r.review ||= { summary: null, slides: {}, tailMs: null }
+      r.review.summary = e.summary
+      r.review.tailMs = lastDeltaAt === null ? null : t - lastDeltaAt
+    } else if (e.type === 'deck_slide_delta') {
+      lastDeltaAt = t
+      if (r.firstVisibleMs === null) r.firstVisibleMs = t
+    } else if (e.type === 'deck_slide') {
+      if (r.firstVisibleMs === null) r.firstVisibleMs = t
+      live.set(e.index, e.html)
+    } else if (e.type === 'blocks') {
+      for (const b of e.blocks || []) {
+        if (b?.type === 'deck-html' && Array.isArray(b.slides)) deckBlock = b
+        else if (b?.type === 'deck-questions') questions = true
+      }
+    } else if (e.type === 'usage') r.usage = e.usage
+    else if (e.type === 'error') r.error = String(e.error || 'error')
+  }
+  if (deckBlock) {
+    r.kind = 'deck'
+    r.slides = deckBlock.slides.map(slideHtml)
+    r.title = deckBlock.title ?? r.title
+  } else if (live.size) {
+    r.kind = 'deck'
+    r.slides = [...live.entries()].sort((a, b) => a[0] - b[0]).map(([, h]) => h)
+  } else if (questions) r.kind = 'questions'
+  return r
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pure: money
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The model's list price (server/llm.ts MODELS: sonnet 5.5 is $2 in / $10 out per million tokens). */
+export const SONNET_5_5_PRICE = { inPerM: 2, outPerM: 10 }
+
+export function estimateCostUsd(usage, price = SONNET_5_5_PRICE) {
+  if (!usage) return 0
+  return ((usage.prompt_tokens || 0) * price.inPerM + (usage.completion_tokens || 0) * price.outPerM) / 1e6
+}
+
+/**
+ * Spend tracker with a hard cap, safe under concurrency: `canStart(est)` RESERVES `est` when it says yes (spent + reserved + est
+ * never crosses the cap), and `add(actual, reserved)` settles the reservation to what the deck really cost. A caller that
+ * cannot know the actual cost settles with the reservation itself (fail closed).
+ */
+export class BudgetGuard {
+  constructor({ capUsd, safety = 1.5, firstDeckUsd = 2 }) {
+    this.capUsd = capUsd
+    this.safety = safety
+    this.firstDeckUsd = firstDeckUsd
+    this.spent = 0
+    this.reserved = 0
+    this.worst = 0
+  }
+  add(usd, reservedUsd = 0) {
+    this.reserved = Math.max(0, this.reserved - reservedUsd)
+    this.spent += usd
+    if (usd > this.worst) this.worst = usd
+  }
+  /** The worst deck so far (the first-deck default before any), times the margin. */
+  expected() {
+    return (this.worst || this.firstDeckUsd) * this.safety
+  }
+  canStart(est = this.expected()) {
+    if (this.spent + this.reserved + est > this.capUsd) return false
+    this.reserved += est
+    return true
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pure: the DS snapshot hash and the hand-labelled precision
+// ---------------------------------------------------------------------------------------------------------------
+
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v)
+
+/** 16 hex chars of sha256 over the key-sorted JSON of the template the engine used. */
+export function hashDs(template) {
+  return createHash('sha256').update(JSON.stringify(canon(template))).digest('hex').slice(0, 16)
+}
+
+/** labels: [{ slide, findings: [{ rule, verdict: 'tp'|'fp', note? }] }] */
+export function precisionOf(labels) {
+  let tp = 0
+  let fp = 0
+  const byRule = {}
+  const wrong = []
+  for (const l of labels) {
+    for (const f of l.findings || []) {
+      if (f.verdict !== 'tp' && f.verdict !== 'fp') throw new Error(`unlabelled finding ${f.rule} on ${l.slide}`)
+      const b = (byRule[f.rule] ||= { tp: 0, fp: 0 })
+      b[f.verdict]++
+      if (f.verdict === 'tp') tp++
+      else {
+        fp++
+        wrong.push({ slide: l.slide, rule: f.rule, note: f.note || '' })
+      }
+    }
+  }
+  const findings = tp + fp
+  return { slides: labels.length, findings, tp, fp, precision: findings ? tp / findings : null, byRule, wrong }
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** n slides that HAVE findings (precision needs findings to judge), half per DS, round-robin over decks, seeded. */
+export function pickLabelSample(slides, n, seed) {
+  const rnd = mulberry32(seed)
+  const shuffle = (a) => {
+    const x = [...a]
+    for (let i = x.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1))
+      ;[x[i], x[j]] = [x[j], x[i]]
+    }
+    return x
+  }
+  const cand = slides.filter((s) => s.findings > 0)
+  const dss = [...new Set(cand.map((s) => s.ds))].sort()
+  const queues = dss.map((ds) => {
+    const byDeck = new Map()
+    for (const s of shuffle(cand.filter((c) => c.ds === ds))) {
+      if (!byDeck.has(s.deck)) byDeck.set(s.deck, [])
+      byDeck.get(s.deck).push(s)
+    }
+    return shuffle([...byDeck.values()])
+  })
+  const take = (decks, k) => {
+    const out = []
+    while (out.length < k && decks.some((d) => d.length)) for (const d of decks) if (d.length && out.length < k) out.push(d.shift())
+    return out
+  }
+  const picked = []
+  dss.forEach((_, i) => picked.push(...take(queues[i], Math.floor(n / dss.length) + (i < n % dss.length ? 1 : 0))))
+  // a DS short of candidates hands its quota to the others
+  for (let i = 0; picked.length < n && i < queues.length; i++) picked.push(...take(queues[i], n - picked.length))
+  return picked.slice(0, n)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pure: the report
+// ---------------------------------------------------------------------------------------------------------------
+
+const f1 = (v) => (v === null || v === undefined ? '–' : v.toFixed(1))
+const f2 = (v) => (v === null || v === undefined ? '–' : v.toFixed(2))
+const sec = (ms) => (ms === null || ms === undefined ? '–' : (ms / 1000).toFixed(1))
+const REPORT_ROWS = [
+  ['overflow', 'Overflow (text_overflow + text out_of_bounds; image/SVG bleed is not counted)'],
+  ['misalignment', 'Misalignment (misalignment + spacing)'],
+  ['overlap', 'Text overlap'],
+  ['contrast', 'Contrast violations (axe)'],
+  ['contrastIncomplete', 'Contrast incomplete (axe, goes to vision)'],
+  ['fontFallback', 'Font fallback'],
+  ['brokenAssets', 'Broken assets'],
+  ['fallbackSlides', 'Fallback slides (engine last resort)'],
+  ['missingSlides', 'Missing slides vs. the brief'],
+  ['errors', 'Errors (all rules)'],
+]
+const TIME_ROWS = [['firstVisibleMs', 'Time to first visible element (s)'], ['totalMs', 'Total generation time (s)']]
+const TOKEN_ROWS = [['promptTokens', 'Prompt tokens'], ['completionTokens', 'Completion tokens']]
+
+export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison }) {
+  const L = []
+  // `--doc legacy` is the T3 BEFORE baseline; `--doc v2` is the AFTER measurement of the final engine
+  L.push(`# Deck visual baseline (${doc === 'v2' ? 'AFTER' : 'BEFORE'})`, '')
+  if (comparison) L.push(comparison, '')
+  L.push(`- Generated: ${generatedAt}  ·  model: \`${model}\` (default effort)  ·  measured with \`--doc ${doc}\` + \`shared/slideLint\``)
+  L.push(`- Decks: ${Object.entries(sets).map(([k, s]) => `${k} ${s.decks.length}`).join(', ')}`)
+  for (const [k, s] of Object.entries(sets)) L.push(`- DS \`${k}\` snapshot hash: \`${s.dsHash}\``)
+  L.push('- Timing caveats: decks were generated up to 3 at a time (`--concurrency`), so the durations are per-request wall time under that load, not serial throughput. "Time to first visible element" is the first `deck_slide_delta` event reaching the client (paintable sanitized HTML), a proxy: no browser frame was measured.')
+  L.push('')
+  const keys = [...REPORT_ROWS, ...TIME_ROWS, ...TOKEN_ROWS].map((r) => r[0]).concat('adherence', 'slides')
+  const stats = Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, setStats(s.decks, keys)]))
+  for (const [k, s] of Object.entries(stats)) {
+    L.push(`## DS \`${k}\` (${s.decks} decks)`, '')
+    L.push(`**Decks with 0 errors: ${f1(s.pctZeroErrors)}%**`, '')
+    L.push('| Metric (per deck) | mean | median | p95 | % decks at 0 |', '|---|---:|---:|---:|---:|')
+    for (const [key, label] of REPORT_ROWS) L.push(`| ${label} | ${f2(s[key].mean)} | ${f1(s[key].median)} | ${f1(s[key].p95)} | ${f1(s[key].pctZero)}% |`)
+    L.push(`| Adherence (token / colour declarations) | ${f2(s.adherence.mean)} | ${f2(s.adherence.median)} | ${f2(s.adherence.p95)} | – |`)
+    for (const [key, label] of TIME_ROWS) L.push(`| ${label} | ${sec(s[key].mean)} | ${sec(s[key].median)} | ${sec(s[key].p95)} | – |`)
+    for (const [key, label] of TOKEN_ROWS) L.push(`| ${label} | ${Math.round(s[key].mean ?? 0)} | ${Math.round(s[key].median ?? 0)} | ${Math.round(s[key].p95 ?? 0)} | – |`)
+    L.push('')
+  }
+  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | misalign | overlap | contrast | font | assets | fallback | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  for (const [k, s] of Object.entries(sets)) {
+    for (const d of s.decks) {
+      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
+    }
+  }
+  L.push('')
+  if (cost) {
+    L.push('## Tokens and cost', '')
+    L.push(`- Prompt tokens: ${cost.promptTokens}  ·  completion tokens: ${cost.completionTokens}`)
+    L.push(`- Billed (local usage_ledger, every call of the turn incl. intent classifier): **US$ ${Number(cost.usd).toFixed(2)}**`)
+    L.push(`- Estimate from the deck usage events at list price: US$ ${Number(cost.estimatedUsd).toFixed(2)}  ·  cap US$ ${cost.capUsd}`, '')
+  }
+  if (precision) {
+    L.push('## Checker precision (hand-labelled)', '')
+    L.push(`Checker precision: ${precision.precision === null ? '–' : (precision.precision * 100).toFixed(1) + '%'} (${precision.tp} correct of ${precision.findings} findings on ${precision.slides} slides; target ≥ 90%)`, '')
+    L.push('| Rule | correct | wrong |', '|---|---:|---:|')
+    for (const [r, b] of Object.entries(precision.byRule).sort()) L.push(`| ${r} | ${b.tp} | ${b.fp} |`)
+    L.push('')
+    if (precision.wrong.length) {
+      L.push('Wrong findings:', '')
+      for (const w of precision.wrong) L.push(`- \`${w.slide}\` ${w.rule}: ${w.note || '(no note)'}`)
+      L.push('')
+    }
+  }
+  if (contactSheetNotes) L.push('## Contact sheets (looked at)', '', contactSheetNotes, '')
+  return L.join('\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CLI half: only when this file is the entry point
+// ---------------------------------------------------------------------------------------------------------------
+
+const HERE = fileURLToPath(new URL('.', import.meta.url))
+export const MODEL = 'databricks-claude-sonnet-5-5'
+const FOLLOW_UP = 'Decida por mim em todas as perguntas e gere agora o deck completo, sem mais perguntas. / Decide for me on every question and generate the complete deck now, no more questions.'
+
+function arg(argv, name, def) {
+  const i = argv.indexOf(`--${name}`)
+  return i >= 0 ? argv[i + 1] : def
+}
+const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'))
+const writeJson = (p, v) => writeFileSync(p, JSON.stringify(v, null, 2))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+let tokenCache = { at: 0, value: '' }
+/** The user's bearer from the CLI profile, cached for 10 min. Never printed or written. */
+function bearer(profile) {
+  if (Date.now() - tokenCache.at < 10 * 60_000 && tokenCache.value) return tokenCache.value
+  const r = spawnSync('databricks', ['auth', 'token', '-p', profile, '-o', 'json'], { encoding: 'utf8' })
+  const tok = r.status === 0 ? JSON.parse(r.stdout).access_token : ''
+  if (!tok) throw new Error(`no token from profile ${profile}`)
+  tokenCache = { at: Date.now(), value: tok }
+  return tok
+}
+
+async function api(server, profile, email, method, path, body) {
+  const res = await fetch(`${server}${path}`, {
+    method,
+    headers: { 'x-forwarded-email': email, 'x-forwarded-access-token': bearer(profile), ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${text.slice(0, 200)}`)
+  return text ? JSON.parse(text) : {}
+}
+
+function walk(root) {
+  const out = []
+  for (const name of readdirSync(root)) {
+    if (name === '.DS_Store' || name === 'uploads') continue
+    const full = join(root, name)
+    if (statSync(full).isDirectory()) out.push(...walk(full))
+    else out.push(full)
+  }
+  return out
+}
+
+async function importDs(dir) {
+  const { importDesignSystemBundle } = await import('../client/src/lib/dsImport.ts')
+  const entries = walk(dir).map((full) => ({
+    path: relative(dir, full).split('\\').join('/'),
+    text: async () => readFileSync(full, 'utf8'),
+    bytes: async () => new Uint8Array(readFileSync(full)),
+  }))
+  return importDesignSystemBundle(entries, { onProgress: () => {} })
+}
+
+/** One /api/chat turn as SSE → { events (timed), error }. A stream that breaks keeps what it already delivered (session id, usage). */
+async function turn(server, profile, email, payload, signalMs = 15 * 60_000) {
+  const form = new FormData()
+  form.set('payload', JSON.stringify(payload))
+  const t0 = Date.now()
+  const events = []
+  try {
+    const res = await fetch(`${server}/api/chat`, {
+      method: 'POST',
+      headers: { 'x-forwarded-email': email, 'x-forwarded-access-token': bearer(profile) },
+      body: form,
+      signal: AbortSignal.timeout(signalMs),
+    })
+    if (!res.ok || !res.body) throw new Error(`/api/chat → ${res.status} ${(await res.text()).slice(0, 200)}`)
+    const { sseData } = await import('../shared/sse.ts')
+    const dec = new TextDecoder()
+    let buf = ''
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true })
+      let i
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        const data = sseData(block)
+        if (data === null) continue
+        try {
+          events.push({ t: Date.now() - t0, event: JSON.parse(data) })
+        } catch {}
+      }
+    }
+    return { events, error: null }
+  } catch (e) {
+    return { events, error: String(e.message || e), at: Date.now() - t0 }
+  }
+}
+
+async function ledgerSum(pool, sessionId, email) {
+  if (!pool || sessionId == null) return null
+  const r = await pool.query('SELECT COALESCE(SUM(cost_usd),0)::float AS usd, COUNT(*) FILTER (WHERE cost_usd IS NULL)::int AS unpriced FROM usage_ledger WHERE session_id = $1 AND user_email = $2', [sessionId, email])
+  // the share the visual review spent (kind `deck_review`), apart from the turn's own calls
+  const k = await pool.query("SELECT COALESCE(SUM(cost_usd),0)::float AS usd, COALESCE(SUM(prompt_tokens),0)::int AS prompt_tokens, COALESCE(SUM(completion_tokens),0)::int AS completion_tokens FROM usage_ledger WHERE session_id = $1 AND user_email = $2 AND kind = 'deck_review'", [sessionId, email])
+  return { ...r.rows[0], review: k.rows[0] }
+}
+
+async function generate(argv) {
+  const server = arg(argv, 'server')
+  const dsDir = arg(argv, 'ds-dir')
+  const ds = arg(argv, 'ds')
+  const out = resolve(arg(argv, 'out'))
+  const runs = Number(arg(argv, 'runs', '3'))
+  const profile = arg(argv, 'profile', 'fe-vm-lojinha-do-tio-pedro')
+  const email = arg(argv, 'email', process.env.DATABRICKS_USER_EMAIL || 'baseline@local.test')
+  const cap = Number(arg(argv, 'budget', '100'))
+  const conc = Number(arg(argv, 'concurrency', '3'))
+  const only = (arg(argv, 'only', '') || '').split(',').filter(Boolean)
+  if (!server || !dsDir || !ds || !argv.includes('--out')) throw new Error('usage: generate --server URL --ds-dir DIR --ds NAME --out DIR [--runs 3] [--only ids] [--budget 100] [--concurrency 3] [--profile P]')
+  const prompts = readJson(join(HERE, 'fixtures/deck-baseline/prompts.json')).filter((p) => !only.length || only.includes(p.id))
+  const dsOut = join(out, ds)
+  mkdirSync(dsOut, { recursive: true })
+
+  // the DS: import the bundle with the app's own importer, store it, select it, and freeze what the render bundle returns
+  let tplFile = join(dsOut, 'template.json')
+  let template
+  if (existsSync(tplFile)) template = readJson(tplFile)
+  else {
+    const patch = await importDs(dsDir)
+    delete patch._importReport
+    const { template: created } = await api(server, profile, email, 'POST', '/api/deck-templates', { ...patch, name: `baseline-${ds}` })
+    await api(server, profile, email, 'POST', `/api/deck-templates/${created.id}/select`, {})
+    template = (await api(server, profile, email, 'GET', '/api/deck-templates/selected')).template
+    writeJson(tplFile, template)
+  }
+  const dsHash = hashDs(template)
+  writeJson(join(dsOut, 'ds.json'), { ds, dsHash, source: dsDir.startsWith('/') ? dsDir.split('/').slice(-2).join('/') : dsDir, name: template.name })
+  // make sure THIS ds is the selected one (a resumed run, or the other DS ran in between)
+  const list = (await api(server, profile, email, 'GET', '/api/deck-templates')).templates || []
+  const mine = list.find((t) => t.name === `baseline-${ds}`)
+  if (!mine) throw new Error(`template baseline-${ds} is not in the server (delete ${tplFile} to re-import)`)
+  await api(server, profile, email, 'POST', `/api/deck-templates/${mine.id}/select`, {})
+
+  let pool = null
+  try {
+    const pg = await import('pg')
+    pool = new pg.default.Pool({ max: 2 })
+    await pool.query('SELECT 1')
+  } catch (e) {
+    console.error('no ledger access: the cap runs on list-price token estimates (an upper bound) and on the full reservation for a deck with no usage seen:', e.message)
+    pool = null
+  }
+  const guard = new BudgetGuard({ capUsd: cap })
+  const costFile = join(out, 'cost.json')
+  const costs = existsSync(costFile) ? readJson(costFile) : { decks: {} }
+  for (const c of Object.values(costs.decks)) guard.add(c.usd)
+
+  const jobs = []
+  for (let run = 1; run <= runs; run++) for (const p of prompts) jobs.push({ p, run, file: join(dsOut, `${p.id}-r${run}.json`) })
+  const todo = jobs.filter((j) => !existsSync(j.file))
+  console.error(`[${ds}] ${jobs.length - todo.length} decks already frozen, ${todo.length} to generate (spent so far US$ ${guard.spent.toFixed(2)} of ${cap})`)
+  let stopped = false
+  const worker = async () => {
+    while (todo.length && !stopped) {
+      // reserve the estimate BEFORE the deck starts: in-flight decks of the other workers count against the cap
+      const reserve = guard.expected()
+      if (!guard.canStart(reserve)) {
+        stopped = true
+        console.error(`[${ds}] STOP: spent ${guard.spent.toFixed(2)} + in flight ${guard.reserved.toFixed(2)} + expected ${reserve.toFixed(2)} would cross the US$ ${cap} cap`)
+        return
+      }
+      const job = todo.shift()
+      const { p, run } = job
+      const tag = `${ds}/${p.id}-r${run}`
+      let sessionId = null
+      let followups = 0
+      const usage = { prompt_tokens: 0, completion_tokens: 0 }
+      let usageSeen = false
+      let t
+      try {
+        const acc = (u) => {
+          if (!u) return
+          usageSeen = true
+          usage.prompt_tokens += u.prompt_tokens || 0
+          usage.completion_tokens += u.completion_tokens || 0
+        }
+        const first = await turn(server, profile, email, { prompt: p.prompt, model: MODEL, temperature: 0.7 })
+        t = collectTurn(first.events)
+        if (first.error && !t.error) t.error = first.error
+        sessionId = t.sessionId
+        acc(t.usage)
+        if (t.kind === 'questions' && sessionId != null && !first.error) {
+          followups = 1
+          const more = await turn(server, profile, email, { prompt: FOLLOW_UP, sessionId, model: MODEL, temperature: 0.7 })
+          const t2 = collectTurn(more.events)
+          if (more.error && !t2.error) t2.error = more.error
+          acc(t2.usage)
+          t = { ...t2, firstVisibleMs: t.firstVisibleMs ?? (t2.firstVisibleMs === null ? null : t.totalMs + t2.firstVisibleMs), totalMs: t.totalMs + (t2.totalMs ?? 0) }
+        }
+      } catch (e) {
+        t = { kind: 'none', slides: [], title: null, error: String(e.message || e), firstVisibleMs: null, totalMs: null }
+      }
+      // billed cost: the ledger when it answers, never less than the list-price estimate of the usage seen. When nothing is known
+      // about what the gateway billed (no usage event and no ledger rows) the whole reservation is charged: fail closed.
+      const led = await ledgerSum(pool, sessionId, email).catch(() => null)
+      const est = estimateCostUsd(usage)
+      let usd = Math.max(led?.usd || 0, est)
+      const unknown = !usageSeen && !(led && led.usd > 0)
+      if (unknown) usd = Math.max(usd, reserve)
+      guard.add(usd, reserve)
+      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, reviewUsd: led?.review?.usd ?? null, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est, chargedReservation: unknown, ledger: !!pool }
+      writeJson(costFile, costs)
+      const deck = {
+        id: p.id, run, ds, dsHash, model: MODEL, lang: p.lang, prompt: p.prompt, expectedSlides: p.slides, sessionId,
+        kind: t.kind, title: t.title, slides: t.slides, followups, error: t.error,
+        timings: { firstVisibleMs: t.firstVisibleMs, totalMs: t.totalMs }, usage, review: t.review ?? null, reviewUsage: led?.review ?? null, generatedAt: new Date().toISOString(),
+      }
+      // a failed or empty turn is frozen as an attempt, never silently retried: the report counts it
+      writeJson(job.file, deck)
+      console.error(`[${tag}] ${t.kind} ${t.slides.length}/${p.slides} slides${t.error ? ' ERROR ' + t.error.slice(0, 80) : ''} · ${sec(t.totalMs)}s · US$ ${usd.toFixed(2)} (total ${guard.spent.toFixed(2)})`)
+    }
+  }
+  await Promise.all(Array.from({ length: conc }, async (_, i) => { await sleep(i * 1500); await worker() }))
+  await pool?.end()
+  console.error(`[${ds}] done${stopped ? ' (STOPPED at the cap)' : ''}; spent US$ ${guard.spent.toFixed(2)}`)
+  if (stopped) process.exitCode = 3
+}
+
+function loadDecks(inDir) {
+  const sets = {}
+  for (const ds of readdirSync(inDir).sort()) {
+    const dir = join(inDir, ds)
+    if (!statSync(dir).isDirectory() || !existsSync(join(dir, 'ds.json'))) continue
+    const meta = readJson(join(dir, 'ds.json'))
+    const decks = readdirSync(dir).filter((f) => /-r\d+\.json$/.test(f)).sort().map((f) => ({ file: f, ...readJson(join(dir, f)) }))
+    sets[ds] = { meta, template: readJson(join(dir, 'template.json')), decks }
+  }
+  return sets
+}
+
+async function measure(argv) {
+  const inDir = resolve(arg(argv, 'in'))
+  const doc = arg(argv, 'doc', 'legacy')
+  if (doc !== 'legacy' && doc !== 'v2') throw new Error('--doc legacy|v2')
+  const outDir = resolve(arg(argv, 'out', inDir))
+  const { chromium } = await import('@playwright/test')
+  const { buildSlideDocument } = await import('../shared/slideDocument.ts')
+  const { lintInPage } = await import('../shared/slideLint/index.ts')
+  const { resolveDeckCharts } = await import('../shared/deckChartPlaceholders.ts')
+  const { renderChartSvg } = await import('../shared/chart/svg.ts')
+  const { chartThemeFromTemplate } = await import('../shared/chart/theme.ts')
+  const { DEFAULT_CHART_STRINGS } = await import('../shared/chart/describe.ts')
+  const sets = loadDecks(inDir)
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch {
+    browser = await chromium.launch({ channel: 'chrome' })
+  }
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' })
+  const result = { doc, measuredAt: new Date().toISOString(), sets: {} }
+  const sheetPage = await ctx.newPage()
+  try {
+    for (const [ds, set] of Object.entries(sets)) {
+      const tpl = set.template
+      const fonts = [...new Set([...(tpl.fontAssets || []).map((f) => f.family), tpl.headingFont, tpl.bodyFont].filter(Boolean))]
+      const theme = chartThemeFromTemplate(tpl)
+      const decksOut = []
+      for (const deck of set.decks) {
+        const slidesDir = join(outDir, 'slides', ds, `${deck.id}-r${deck.run}`)
+        mkdirSync(slidesDir, { recursive: true })
+        const per = []
+        for (let i = 0; i < deck.slides.length; i++) {
+          const raw = deck.slides[i]
+          const html = resolveDeckCharts(raw, theme, { render: (s, c) => renderChartSvg(s, c), strings: DEFAULT_CHART_STRINGS, locale: deck.lang || 'pt' })
+          const page = await ctx.newPage()
+          try {
+            await page.setContent(buildSlideDocument(html, tpl, { version: doc === 'v2' ? 2 : 1, mode: 'check' }), { waitUntil: 'load' })
+            await page.evaluate('document.fonts.ready.then(() => true)')
+            const rep = await lintInPage(page, { dsFontFamilies: fonts })
+            const png = join(slidesDir, `${i + 1}.png`)
+            await page.screenshot({ path: png, clip: { x: 0, y: 0, width: 1280, height: 720 } })
+            per.push({ html: raw, m: slideMetrics(rep), findings: rep.findings, png: relative(outDir, png) })
+          } finally {
+            await page.close()
+          }
+        }
+        // contact sheet: a grid of the deck's slides with the finding counts under each
+        const sheetDir = join(outDir, 'contact', ds)
+        mkdirSync(sheetDir, { recursive: true })
+        const sheet = join(sheetDir, `${deck.id}-r${deck.run}.png`)
+        if (per.length) {
+          const cols = per.length > 6 ? 4 : per.length > 3 ? 3 : 2
+          const cells = per.map((s, i) => `<figure><img src="data:image/png;base64,${readFileSync(join(outDir, s.png)).toString('base64')}"><figcaption>${i + 1} · ${s.findings.length ? s.findings.map((f) => f.rule).join(', ') : 'clean'}</figcaption></figure>`).join('')
+          await sheetPage.setViewportSize({ width: cols * 440 + 20, height: 400 })
+          await sheetPage.setContent(`<style>body{margin:10px;font:12px system-ui;background:#eee}main{display:grid;grid-template-columns:repeat(${cols},430px);gap:10px}img{width:430px;height:242px;display:block;border:1px solid #999}figcaption{padding:2px 0;color:#222}</style><main>${cells}</main>`)
+          await sheetPage.screenshot({ path: sheet, fullPage: true })
+        }
+        decksOut.push({
+          id: deck.id, run: deck.run, ds, kind: deck.kind, error: deck.error, followups: deck.followups,
+          ...deckMetrics(per, { expectedSlides: deck.expectedSlides, timings: deck.timings, usage: deck.usage, review: deck.review, reviewUsage: deck.reviewUsage }),
+          contactSheet: relative(outDir, sheet),
+          perSlide: per.map((s, i) => ({ index: i + 1, png: s.png, metrics: s.m, findings: s.findings })),
+        })
+        console.error(`[${ds}/${deck.id}-r${deck.run}] ${per.length} slides, errors ${decksOut.at(-1).errors}`)
+      }
+      result.sets[ds] = { dsHash: set.meta.dsHash, decks: decksOut }
+    }
+  } finally {
+    await browser.close()
+  }
+  mkdirSync(outDir, { recursive: true })
+  writeJson(join(outDir, 'report.json'), result)
+  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'))
+}
+
+function writeReport(outDir, inDir, notesFile, beforeDir) {
+  const res = readJson(join(outDir, 'report.json'))
+  const costs = existsSync(join(inDir, 'cost.json')) ? readJson(join(inDir, 'cost.json')) : null
+  let cost = null
+  if (costs) {
+    const all = Object.values(costs.decks)
+    const decks = Object.values(res.sets).flatMap((s) => s.decks)
+    cost = {
+      usd: all.reduce((a, c) => a + (c.ledgerUsd ?? c.usd), 0),
+      estimatedUsd: all.reduce((a, c) => a + c.estimatedUsd, 0),
+      capUsd: 100,
+      promptTokens: decks.reduce((a, d) => a + d.promptTokens, 0),
+      completionTokens: decks.reduce((a, d) => a + d.completionTokens, 0),
+    }
+  }
+  const labels = existsSync(join(outDir, 'labels.json')) ? readJson(join(outDir, 'labels.json')) : null
+  const precision = labels ? precisionOf(labels.slides) : null
+  const notes = notesFile && existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : ''
+  // AFTER report: the §7.2 targets table against the BEFORE measurement is part of the report itself
+  const beforeFile = beforeDir ? join(resolve(beforeDir), 'report.json') : null
+  const comparison = beforeFile && existsSync(beforeFile) ? renderComparison(readJson(beforeFile).sets, res.sets).replace(/^## /gm, '### ').replace(/^# /m, '## ') : ''
+  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison })
+  writeFileSync(join(outDir, 'report.md'), md)
+  console.error(`wrote ${join(outDir, 'report.md')}`)
+}
+
+const fv = (v, d = 2) => (v === null || v === undefined ? '–' : Number(v).toFixed(d))
+const cell = (o) => Object.entries(o || {}).map(([k, v]) => `${k} ${k === 'median' || k === 'p95' ? sec(v) + ' s' : typeof v === 'number' ? fv(v) : v}`).join(', ') || '–'
+
+/** BEFORE/AFTER markdown: the targets table per DS, then the review outcome counts and skip reasons per DS (AFTER). */
+export function renderComparison(before, after) {
+  const L = ['# Deck visual review: BEFORE vs AFTER (§7.2)', '']
+  const rows = compareSets(before, after)
+  for (const ds of Object.keys(after)) {
+    const mine = rows.filter((r) => r.ds === ds)
+    L.push(`## DS \`${ds}\``, '', '| Target | BEFORE | AFTER | met | note |', '|---|---|---|:-:|---|')
+    for (const r of mine) {
+      const b = r.id === 'noRegression' ? cell(r.before) : cell(r.before)
+      L.push(`| ${r.label} | ${b} | ${cell(r.after)} | ${r.met ? 'MET' : 'MISSED'} | ${r.measurable ? '' : 'baseline too low to measure this target'} |`)
+    }
+    const decks = after[ds].decks
+    const out = {}
+    const reasons = {}
+    for (const d of decks) {
+      out[d.reviewOutcome || 'no review'] = (out[d.reviewOutcome || 'no review'] || 0) + 1
+      for (const [k, n] of Object.entries(d.reviewSkipReasons || {})) reasons[k] = (reasons[k] || 0) + n
+    }
+    L.push('', `Review outcomes (decks): ${Object.entries(out).map(([k, n]) => `${k} ${n}`).join(', ')}. Skipped slides by reason: ${Object.entries(reasons).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}.`, '')
+  }
+  return L.join('\n')
+}
+
+function compare(argv) {
+  const b = readJson(join(resolve(arg(argv, 'before')), 'report.json')).sets
+  const a = readJson(join(resolve(arg(argv, 'after')), 'report.json')).sets
+  const md = renderComparison(b, a)
+  writeFileSync(join(resolve(arg(argv, 'after')), 'compare.md'), md)
+  console.error(md)
+}
+
+function sample(argv) {
+  const dir = resolve(arg(argv, 'in'))
+  const n = Number(arg(argv, 'n', '30'))
+  const seed = Number(arg(argv, 'seed', '7'))
+  const res = readJson(join(dir, 'report.json'))
+  const slides = []
+  for (const [ds, set] of Object.entries(res.sets)) {
+    for (const d of set.decks) for (const s of d.perSlide) slides.push({ ds, deck: `${d.id}-r${d.run}`, index: s.index, findings: s.findings.length, png: s.png, list: s.findings })
+  }
+  const picked = pickLabelSample(slides, n, seed)
+  writeJson(join(dir, 'labels.json'), {
+    seed,
+    instructions: 'For every finding set verdict to "tp" (the finding is real and visible on the slide PNG) or "fp" (not a real defect), with a note for each fp.',
+    slides: picked.map((s) => ({
+      slide: `${s.ds}/${s.deck}/${s.index}`,
+      png: s.png,
+      findings: s.list.map((f) => ({ rule: f.rule, severity: f.severity, path: f.path, text: f.text || '', box: f.box, detail: f.detail, verdict: null, note: '' })),
+    })),
+  })
+  console.error(`wrote ${join(dir, 'labels.json')} with ${picked.length} slides`)
+}
+
+const [cmd, ...rest] = process.argv.slice(2)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before')) }[cmd]
+  if (!run) {
+    console.error('usage: deck-visual-baseline.mjs generate|measure|sample|report (see the header of this file)')
+    process.exit(2)
+  }
+  Promise.resolve(run(rest)).catch((e) => {
+    console.error(String(e.stack || e))
+    process.exit(1)
+  })
+}

@@ -3,6 +3,8 @@ import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import ArtifactCard from './ArtifactCard.tsx'
+import { thumbnailPath } from '../../../../shared/thumbnails.ts'
+import VersionBadge from './VersionBadge.tsx'
 
 // A compact card for a generated `spreadsheet` block — NOT a full preview.
 // It announces the workbook (title + "Spreadsheet · XLSX · N tabs") and offers
@@ -10,7 +12,7 @@ import ArtifactCard from './ArtifactCard.tsx'
 // .xlsx. The rich grid/charts live in the Studio. Same anatomy as the deck and
 // document cards (ArtifactCard).
 interface SpreadsheetBlockProps {
-  block: { title?: string | null; sheets?: unknown[]; spreadsheetId?: string | number | null }
+  block: { title?: string | null; sheets?: unknown[]; spreadsheetId?: string | number | null; versionNo?: number }
   onOpenSpreadsheet?: (id: string | number | null | undefined) => void
 }
 
@@ -57,6 +59,7 @@ export default function SpreadsheetBlock({ block, onOpenSpreadsheet }: Spreadshe
   return (
     <ArtifactCard
       kind="spreadsheet"
+      thumbnailUrl={block.spreadsheetId ? thumbnailPath('spreadsheet', String(block.spreadsheetId), {}) : null}
       icon={<Icon.SpreadsheetFile size={22} />}
       title={block.title || t('spreadsheetBlock.defaultTitle')}
       meta={meta}
@@ -76,6 +79,8 @@ export default function SpreadsheetBlock({ block, onOpenSpreadsheet }: Spreadshe
         'aria-busy': exporting || undefined,
       }}
       error={err}
-    />
+    >
+      <VersionBadge kind="spreadsheet" id={block.spreadsheetId} versionNo={block.versionNo} onOpen={onOpenSpreadsheet} />
+    </ArtifactCard>
   )
 }

@@ -21,6 +21,9 @@
 //    viewer's browser call a third party.
 
 import sanitizeHtml from 'sanitize-html'
+import { classifyImageSrc, EMPTY_EGRESS_POLICY, externalUrlHosts } from '../shared/urlEgressPolicy.ts'
+import { logEgress } from './egressLog.ts'
+import { BRAND_LOGO_MAX_CHARS, BRAND_SVG_TAGS, LOGO_FIELDS, isSafeBrandSvg, redactUrlsInText, sanitizeImageDataUrl } from '../shared/branding.ts'
 
 // htmlparser2 reports SVG element names with the spec's camelCase
 // (linearGradient), attribute names in lower case (the browser re-cases them)
@@ -122,6 +125,8 @@ const isWs = (c: string | undefined): boolean => c === ' ' || c === '\t' || c ==
 // what the tests measure (cssScanWork) is the production path.
 interface Meter {
   reads: number
+  /** keep only url(#fragment) (branding SVG: no data:, no relative path) */
+  fragmentOnly?: boolean
 }
 type Attribs = Record<string, string>
 const newMeter = (): Meter => ({ reads: 0 })
@@ -218,12 +223,15 @@ function localUrlArg(t: string, open: number, meter: Meter): number {
   if (t[k] !== ')') return read(-1)
   // the value is read again by the slice and the scheme checks
   meter.reads += end - start
-  return read(localUrlValue(t.slice(start, end)) ? k : -1)
+  const v = t.slice(start, end)
+  return read((meter.fragmentOnly ? v[0] === '#' : localUrlValue(v)) ? k : -1)
 }
 
 // pass 2
-export function stripRemoteCssUrls(input: string): string {
-  return scanCss(input, newMeter())
+export function stripRemoteCssUrls(input: string, opts: { fragmentOnly?: boolean } = {}): string {
+  const meter = newMeter()
+  if (opts.fragmentOnly) meter.fragmentOnly = true
+  return scanCss(input, meter)
 }
 
 // For tests: the characters the CSS pass reads for `input` (see newMeter).
@@ -385,4 +393,369 @@ export function sanitizeDsHtml(html: unknown): string {
   const out = sanitizeHtml(html, OPTIONS).replace(STYLE_BLOCK, (_: string, open: string, css: string, close: string) => open + stripRemoteCssUrls(css) + close)
   // sanitize-html drops the doctype; without it the srcdoc renders in quirks mode
   return /^\s*<!doctype html/i.test(html) ? `<!doctype html>${out}` : out
+}
+
+// ---- deck slide HTML (sanitizeHtmlDeck, server/blocks.ts) -----------------------------------------------------------
+//
+// A slide is model-written (or tool-influenced) markup that the app renders in a sandboxed frame. The frame cannot run
+// script, but an image, a stylesheet or a CSS url() still makes the browser call a host the page names, with whatever
+// the model put in the URL: a no-click leak. So the slide is cleaned when it is written AND when it is read (old rows).
+//
+// Unlike the DS thumbnail above this is a blocklist: slides use a wide vocabulary (inline SVG, filters, tables, custom
+// elements) and an allowlist would change how decks look. What is removed:
+//  - elements: script, iframe, frame(set), object, embed, applet, form, base, link, meta (refresh), and SVG <set> /
+//    <animate> that retarget an href;
+//  - attributes: on*, ping, formaction, srcdoc, background; javascript:/vbscript:/data:/file: on links;
+//  - any src, srcset, poster, data or href-on-media that is not a data: image or a relative path;
+//  - CSS: url(), @import, image-set() … that are not data:/relative/#fragment (stripRemoteCssUrls).
+// Kept: inline styles, <style>, inline SVG (<image href="data:…">), data: images, data-ds-asset-id / data-ds-logo,
+// http(s)/mailto/tel/#fragment links (they need a click).
+
+const DECK_APP_ORIGIN = 'https://app.invalid' // never the real origin: every absolute URL is "external" for the server
+const DECK_DROP_TAGS = new Set(['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'form', 'base', 'link', 'meta', 'portal', 'fencedframe', 'noembed', 'isindex'])
+const DECK_DROP_ATTRS = new Set(['ping', 'formaction', 'srcdoc', 'background', 'dynsrc', 'lowsrc', 'manifest', 'action'])
+const DECK_MEDIA_URL_ATTRS = new Set(['src', 'poster', 'data'])
+// eslint-disable-next-line no-control-regex
+const URL_NOISE = /[\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200f\u2028\u2029\u202f\u205f\u3000\ufeff]+/g
+
+/** The host of a URL-ish value (null when it has none or is not http(s)/protocol-relative). */
+function hostOfUrl(v: string): string | null {
+  try {
+    const u = new URL(v.replace(URL_NOISE, ''), DECK_APP_ORIGIN)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname && u.origin !== DECK_APP_ORIGIN ? u.hostname.toLowerCase() : null
+  } catch {
+    return null
+  }
+}
+
+/** A data: image or a relative path (what a persisted slide may load); everything else needs the network. */
+export function isLocalMediaUrl(v: string): boolean {
+  const k = classifyImageSrc(v, EMPTY_EGRESS_POLICY, DECK_APP_ORIGIN).kind
+  return k === 'data' || k === 'relative'
+}
+
+/** `href` of a link: script-bearing and document-replacing schemes are refused, http(s)/mailto/tel/#/relative are kept. */
+export function isSafeLinkHref(v: string): boolean {
+  const s = v.replace(URL_NOISE, '')
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(s)?.[1]?.toLowerCase()
+  return !scheme || scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel'
+}
+
+type DeckRemoved = { image: string[]; css: string[]; url: string[]; handler: string[]; truncated?: boolean }
+
+const SCRIPT_URL_START = /(?:^|[^a-z0-9:])((?:(?:https?|wss?|ftp):)?[\\/]{2})/gi
+const SCRIPT_URL_END = /[\s"'`<>()[\]{},;|^]/
+const MAX_SCRIPT_URL = 2048
+const MAX_SCRIPT_CANDIDATES = 256
+
+/**
+ * Hosts named inside script text (an on* handler, a javascript: URL), host-only, never a path. Candidates (`scheme://…`,
+ * `//…`, with `\\/` for `//`) are cut at the first delimiter and parsed with new URL() like the browser, so userinfo is
+ * dropped, backslashes are slashes and single-label hosts (`localhost`, an intranet name) count. A scheme-less `//x` needs
+ * a dotted host, an IP/localhost, a port or a path, so a bare `//comment` in code is not mistaken for a host. One pass,
+ * bounded candidates; hitting a cap marks the log entry `truncated`.
+ */
+function hostsInScript(v: string, removed: DeckRemoved): string[] {
+  const out: string[] = []
+  let seen = 0
+  for (const m of v.matchAll(SCRIPT_URL_START)) {
+    if (++seen > MAX_SCRIPT_CANDIDATES) {
+      removed.truncated = true
+      break
+    }
+    const at = (m.index ?? 0) + m[0].length - m[1]!.length
+    let end = at + m[1]!.length
+    const stop = Math.min(v.length, at + MAX_SCRIPT_URL)
+    while (end < stop && !SCRIPT_URL_END.test(v[end]!)) end++
+    if (end >= stop && stop < v.length) removed.truncated = true
+    const cand = v.slice(at, end)
+    const schemeless = !/^[a-z]+:/i.test(cand)
+    try {
+      const u = new URL(cand, DECK_APP_ORIGIN)
+      const host = u.hostname.toLowerCase()
+      if (!/^(?:https?|wss?|ftp):$/.test(u.protocol) || !host || u.origin === DECK_APP_ORIGIN) continue
+      // a scheme-less `//x` is a host only when it looks like one: dotted, an IP/localhost, or with a port or a path
+      if (schemeless && !host.includes('.') && !u.port && host !== 'localhost' && !/^\/.+/.test(u.pathname) && !host.startsWith('[')) continue
+      out.push(host)
+    } catch {
+      // not a URL: nothing to name
+    }
+  }
+  return out
+}
+
+function cleanDeckAttribs(tag: string, attribs: Attribs, removed: DeckRemoved): Attribs {
+  const css = (v: string) => {
+    const hosts = externalUrlHosts(v, 'html', DECK_APP_ORIGIN)
+    removed.css.push(...hosts.images, ...hosts.links)
+  }
+  const a: Attribs = {}
+  for (const [k, v0] of Object.entries(attribs)) {
+    const v = typeof v0 === 'string' ? v0 : ''
+    if (/^on/i.test(k)) {
+      removed.handler.push(...hostsInScript(v, removed))
+      continue
+    }
+    if (DECK_DROP_ATTRS.has(k)) {
+      const h = hostOfUrl(v)
+      if (h) removed.url.push(h)
+      continue
+    }
+    if (DECK_MEDIA_URL_ATTRS.has(k)) {
+      if (v && !isLocalMediaUrl(v)) {
+        const h = hostOfUrl(v)
+        if (h) removed.image.push(h)
+        continue
+      }
+    } else if (k === 'srcset') {
+      const single = v.trim().replace(/\s+[\d.]+[wx]$/i, '')
+      if (single && !/\s/.test(single) && isLocalMediaUrl(single)) {
+        a[k] = v
+      } else {
+        for (const m of v.matchAll(/(?:https?:)?\/\/[^\s,]+/gi)) {
+          const h = hostOfUrl(m[0])
+          if (h) removed.image.push(h)
+        }
+      }
+      continue
+    } else if (k === 'href' || k === 'xlink:href') {
+      if (tag === 'a' || tag === 'area') {
+        if (!isSafeLinkHref(v)) {
+          removed.handler.push(...hostsInScript(v, removed))
+          continue
+        }
+      } else if (v && !v.trim().startsWith('#') && !isLocalMediaUrl(v)) {
+        // <image>, <use>, <feImage>, <video>… : a reference that fetches, not one that navigates
+        const h = hostOfUrl(v)
+        if (h) removed.image.push(h)
+        continue
+      }
+    } else if (CSS_URL_ATTRS.includes(k) && v) {
+      const clean = stripRemoteCssUrls(v)
+      if (clean !== v) css(v)
+    } else if (k !== 'style' && v && (v.includes('(') || v.includes('\\')) && stripRemoteCssUrls(v) !== v) {
+      // any other attribute (cursor, shape-inside, a data-* or a made-up one): a remote url() in ANY value is dropped,
+      // not just in a list of names a browser is known to fetch from today
+      css(v)
+      continue
+    }
+    a[k] = v
+  }
+  const before = JSON.stringify(a)
+  const clean = cleanAttribs(tag, a)
+  if (JSON.stringify(clean) !== before) {
+    for (const k of Object.keys(a)) if (!(k in clean) || clean[k] !== a[k]) if (CSS_URL_ATTRS.includes(k) && a[k]) css(a[k])
+  }
+  return clean
+}
+
+const DECK_ATTR_SEEN = ['src', 'href', 'data', 'action', 'content', 'xlink:href']
+
+// The read paths clean the same stored slides on every load, so a small memo (input -> output, bounded by characters)
+// makes the repeat cost a hash lookup. Pure function of the input, so a hit is exact; the egress log fires on the miss only.
+const READ_MEMO_MAX_CHARS = 8_000_000
+const readMemo = new Map<string, string>()
+let readMemoChars = 0
+
+/**
+ * `partial` is for a slide still streaming (live build): the same allowlist, but neither memoized (every snapshot is a new
+ * input, it would evict the stored slides) nor written to the egress log (the finished slide is sanitized and logged once).
+ */
+export function sanitizeDeckSlideHtml(html: string, opts: { partial?: boolean } = {}): string {
+  if (typeof html !== 'string' || !html) return ''
+  if (opts.partial) return sanitizeDeckSlideHtmlUncached(html, true)
+  const hit = readMemo.get(html)
+  if (hit !== undefined) return hit
+  const out = sanitizeDeckSlideHtmlUncached(html)
+  if (html.length * 2 <= READ_MEMO_MAX_CHARS) {
+    while (readMemoChars + html.length * 2 > READ_MEMO_MAX_CHARS && readMemo.size) {
+      const oldest = readMemo.keys().next().value as string
+      readMemoChars -= (oldest.length + (readMemo.get(oldest) as string).length)
+      readMemo.delete(oldest)
+    }
+    readMemo.set(html, out)
+    readMemoChars += html.length + out.length
+  }
+  return out
+}
+
+function sanitizeDeckSlideHtmlUncached(html: string, quiet = false): string {
+  const removed: DeckRemoved = { image: [], css: [], url: [], handler: [] }
+  // `false` (allow all) is valid for sanitize-html but missing from its typings
+  const opts: Parameters<typeof sanitizeHtml>[1] & Record<string, unknown> = {
+    allowedTags: false as unknown as string[],
+    allowedAttributes: false as unknown as Record<string, string[]>,
+    allowVulnerableTags: true,
+    allowProtocolRelative: true,
+    // URL schemes are judged by cleanDeckAttribs (data: images, #fragments and relative paths stay)
+    allowedSchemesAppliedToAttributes: [],
+    allowedEmptyAttributes: ['alt', 'src', 'title'],
+    parseStyleAttributes: false,
+    exclusiveFilter: (frame: { tag: string; attribs?: Record<string, string> }) => {
+      const tag = frame.tag.toLowerCase()
+      const drop = DECK_DROP_TAGS.has(tag) || ((tag === 'set' || tag === 'animate') && /href/i.test(String(frame.attribs?.attributename || '')))
+      if (drop) {
+        for (const k of DECK_ATTR_SEEN) {
+          const h = typeof frame.attribs?.[k] === 'string' ? hostOfUrl(frame.attribs[k]!.replace(/^\s*\d*\s*;\s*url=/i, '')) : null
+          if (h) removed.url.push(h)
+        }
+      }
+      return drop
+    },
+    transformTags: { '*': (tagName: string, attribs: Attribs) => ({ tagName, attribs: cleanDeckAttribs(tagName.toLowerCase(), attribs, removed) }) },
+  }
+  const out = sanitizeHtml(html, opts).replace(STYLE_BLOCK, (_: string, open: string, css: string, close: string) => {
+    const clean = stripRemoteCssUrls(css)
+    if (clean !== css) {
+      const hosts = externalUrlHosts(css, 'html', DECK_APP_ORIGIN)
+      removed.css.push(...hosts.images, ...hosts.links)
+    }
+    return open + clean + close
+  })
+  if (!quiet) {
+  if (removed.image.length) logEgress({ surface: 'deck', kind: 'image', hosts: removed.image })
+  if (removed.css.length) logEgress({ surface: 'deck', kind: 'css', hosts: removed.css })
+  if (removed.url.length) logEgress({ surface: 'deck', kind: 'url', hosts: removed.url })
+  if (removed.handler.length || removed.truncated) logEgress({ surface: 'deck', kind: 'handler', hosts: removed.handler, ...(removed.truncated ? { truncated: true } : {}) })
+  }
+  // sanitize-html drops the doctype; without it a full document renders in quirks mode
+  return /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype html/i.test(html) ? `<!doctype html>${out}` : out
+}
+
+/** Slides as stored (strings or `{html, notes}`) cleaned for a response; other shapes pass through. Never writes. */
+export function cleanStoredSlides(slides: unknown): unknown {
+  if (!Array.isArray(slides)) return slides
+  return slides.map((s: unknown) => {
+    if (typeof s === 'string') return sanitizeDeckSlideHtml(s)
+    if (s && typeof s === 'object' && typeof (s as { html?: unknown }).html === 'string') return { ...(s as object), html: sanitizeDeckSlideHtml((s as { html: string }).html) }
+    return s
+  })
+}
+
+/** A message's `blocks` with every deck-html snapshot cleaned (old messages keep whatever was stored). */
+export function cleanStoredBlocks<B>(blocks: B): B {
+  if (!Array.isArray(blocks) || !blocks.some((b) => b && (b as { type?: unknown }).type === 'deck-html')) return blocks
+  return blocks.map((b) => (b && (b as { type?: unknown }).type === 'deck-html' ? { ...b, slides: cleanStoredSlides((b as { slides?: unknown }).slides) } : b)) as unknown as B
+}
+
+// ---- branding SVG (logos, favicon) -------------------------------------------------------------------------------------
+//
+// A brand logo comes from a third-party site or an uploaded folder and is stored for every user. It is parsed (not
+// regex-repaired), allowlisted element by element and attribute by attribute on the DECODED values (htmlparser2 decodes
+// character references, so `h&#114;ef` is just an unknown attribute name), then checked by the shared reject-only gate
+// isSafeBrandSvg (shared/branding.ts), which is also what the client runs. Case matters in this XML profile (viewBox,
+// linearGradient), so unlike the DS thumbnail profile above, names are never lower-cased.
+
+const BRAND_SVG_NS = 'http://www.w3.org/2000/svg'
+const BRAND_SVG_ATTR_CASE: Record<string, string> = {
+  viewbox: 'viewBox', preserveaspectratio: 'preserveAspectRatio', gradientunits: 'gradientUnits',
+  gradienttransform: 'gradientTransform', patternunits: 'patternUnits', patterntransform: 'patternTransform',
+  clippathunits: 'clipPathUnits', markerwidth: 'markerWidth', markerheight: 'markerHeight', refx: 'refX',
+  refy: 'refY', textlength: 'textLength',
+}
+const BRAND_SVG_ATTRS = new Set([
+  ...SVG_ATTRS.filter((a) => !a.startsWith('xmlns')).map((a) => BRAND_SVG_ATTR_CASE[a] ?? a),
+  'id', 'class', 'style', 'width', 'height', 'xml:space', 'version', 'spreadMethod', 'marker-start', 'marker-mid', 'marker-end',
+  'stdDeviation', 'in', 'in2', 'result', 'mode', 'values', 'type', 'operator', 'k1', 'k2', 'k3', 'k4',
+  'flood-color', 'flood-opacity', 'color-interpolation-filters', 'filterUnits', 'primitiveUnits', 'filter',
+])
+const BRAND_ENCODED_PUNCT = /%(?:2[fF]|3[aA]|3[fF]|23|40)/
+const BRAND_RASTER_DATA = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/
+
+function cleanBrandSvgAttribs(tagName: string, attribs: Attribs, root: boolean): Attribs {
+  const out: Attribs = {}
+  if (root) out.xmlns = BRAND_SVG_NS
+  for (const [name, raw] of Object.entries(attribs)) {
+    const value = String(raw)
+    if (name === 'href' || name === 'xlink:href') {
+      const v = value.trim()
+      if (tagName === 'use' && v.startsWith('#')) out[name] = v
+      else if (tagName === 'image' && BRAND_RASTER_DATA.test(v)) out[name] = v
+      continue
+    }
+    if (!BRAND_SVG_ATTRS.has(name)) continue // unknown, namespaced, on*, src, entity-spelled names: gone
+    // a value that is (or hides) a URL with a query/userinfo/fragment is not a presentation value
+    if (BRAND_ENCODED_PUNCT.test(value) || (name !== 'style' && redactUrlsInText(value) !== value)) continue
+    if (CSS_URL_ATTRS.includes(name)) {
+      const clean = stripRemoteCssUrls(value, { fragmentOnly: true })
+      if (name === 'style') {
+        if (clean.trim()) out[name] = clean
+      } else out[name] = clean !== value ? 'none' : value
+      continue
+    }
+    out[name] = value
+  }
+  return out
+}
+
+function brandSvgOptions(): Parameters<typeof sanitizeHtml>[1] {
+  let seenRoot = false
+  // `parser` (htmlparser2 options) is accepted by sanitize-html but missing from its typings
+  return {
+    // decodeEntities off: a text node arrives whole (decoding splits it at every reference), so textFilter judges all of it;
+    // attribute values are then raw, which only makes the checks stricter (an entity-spelled scheme is not `#` nor a data: raster)
+    parser: { xmlMode: true, decodeEntities: false },
+    allowedTags: [...BRAND_SVG_TAGS],
+    disallowedTagsMode: 'discard',
+    allowedAttributes: false as unknown as Record<string, string[]>, // every attribute reaches cleanBrandSvgAttribs, which allowlists
+    allowedSchemes: ['data'],
+    allowedSchemesAppliedToAttributes: ['href', 'xlink:href'],
+    allowProtocolRelative: false,
+    allowVulnerableTags: true, // <style> only: its text is cleaned below
+    nonTextTags: ['script', 'textarea', 'option', 'foreignObject', 'metadata', 'iframe', 'object', 'embed'],
+    parseStyleAttributes: false,
+    textFilter: (text: string) => {
+      const r = redactUrlsInText(text)
+      return r.includes('://') || r !== text ? '' : text
+    },
+    transformTags: {
+      '*': (tagName: string, attribs: Attribs) => {
+        const root = tagName === 'svg' && !seenRoot
+        if (root) seenRoot = true
+        return { tagName, attribs: cleanBrandSvgAttribs(tagName, attribs, root) }
+      },
+    },
+  } as Parameters<typeof sanitizeHtml>[1]
+}
+
+/** The branding-safe form of `raw` SVG markup, or null when it is not an SVG or cannot be made safe. Idempotent. */
+export function sanitizeBrandSvg(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > BRAND_LOGO_MAX_CHARS) return null
+  const start = raw.search(/<svg[\s>/]/)
+  if (start < 0) return null
+  let end = -1
+  for (const m of raw.matchAll(/<\/svg\s*>/g)) end = m.index! + m[0].length
+  if (end < 0) return null
+  let out = sanitizeHtml(raw.slice(start, end), brandSvgOptions())
+  out = out.replace(STYLE_BLOCK, (_: string, open: string, css: string, close: string) => open + stripRemoteCssUrls(css, { fragmentOnly: true }) + close)
+  if (!out.startsWith('<svg')) return null
+  if (out.includes('xlink:href=')) out = out.replace('<svg ', `<svg xmlns:xlink="http://www.w3.org/1999/xlink" `)
+  return isSafeBrandSvg(out) ? out : null
+}
+
+export function brandSvgToDataUrl(raw: unknown): string | null {
+  const clean = sanitizeBrandSvg(raw)
+  if (!clean) return null
+  const url = `data:image/svg+xml;base64,${Buffer.from(clean, 'utf8').toString('base64')}`
+  return url.length <= BRAND_LOGO_MAX_CHARS ? url : null
+}
+
+/** The shared sanitizeImageDataUrl contract, with SVG going through the server cleaner. */
+export function sanitizeBrandImageDataUrl(raw: unknown): string | null | undefined {
+  return sanitizeImageDataUrl(raw, brandSvgToDataUrl)
+}
+
+/** Cleans every logo/icon/favicon field of a branding-shaped object (the original is kept when it cannot be cleaned: the shared gate decides). */
+export function cleanBrandingImages<T>(b: T): T {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return b
+  const out = { ...(b as Record<string, unknown>) }
+  for (const f of LOGO_FIELDS) {
+    const v = out[f]
+    if (typeof v !== 'string' || !v) continue
+    const clean = sanitizeBrandImageDataUrl(v)
+    if (clean) out[f] = clean
+    else if (clean === null) out[f] = null
+    else if (/^data:image\/svg/i.test(v.trim())) out[f] = null // an SVG the cleaner rejects is dropped, never passed through
+  }
+  return out as T
 }

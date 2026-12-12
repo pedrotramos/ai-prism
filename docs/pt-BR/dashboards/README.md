@@ -1,4 +1,4 @@
-<!-- i18n: source=dashboards/README.md source-hash=3c99a9e376f716f3e4f10ea6673731072fd31b2e status=current -->
+<!-- i18n: source=dashboards/README.md source-hash=3bdbcf6cad0481f5715979c3adae5ee94ccd02fc status=current -->
 # AI Prism — dashboards AI/BI
 
 [English](../../../dashboards/README.md) · **Português (Brasil)** · [Español](../../es/dashboards/README.md)
@@ -25,11 +25,14 @@ nada nesta pasta está preso a uma conta, warehouse ou usuário específico.
 ### O que mostra
 
 Custo **faturado** de verdade — `DBU × preço de tabela` de `system.billing.usage` ⋈
-`system.billing.list_prices` — rateado por usuário pela fatia dele nos tokens diários
-do endpoint (`system.serving.endpoint_usage` ⋈ `system.serving.served_entities` para o
+`system.billing.list_prices` — estimativa da fatia do AI Prism em cada endpoint-dia: o custo faturado inteiro
+do endpoint vezes os tokens do AI Prism sobre **todos** os tokens do endpoint no dia, de
+qualquer chamador (`system.serving.endpoint_usage` ⋈ `system.serving.served_entities` para o
 nome do endpoint). O escopo é o AI Prism, pela marca
 `usage_context['application'] = 'ai-prism'` gravada em toda chamada ao gateway (ver
-`server/llm.ts`). **Atenção:** o `usage_context` cai em
+`server/llm.ts`) e, como a página de Custos, pela tag desta instalação: o parâmetro de
+dataset `app_tag` (padrão `ai-prism`; ajuste para o valor de `ai_prism_app` da sua
+instalação, ou seja, o nome do app) mantém as linhas dela mais as sem tag. **Atenção:** o `usage_context` cai em
 `system.serving.endpoint_usage.usage_context`, *não* em
 `system.ai_gateway.usage.request_tags`; uma consulta antiga lia a tabela/coluna errada
 e sempre devolvia "No data".

@@ -4,12 +4,12 @@
 //   node --test tests/runner.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { discoverTestFiles, summarizeEvents, evaluateRun, TEST_DIRS } from './run.mjs'
+import { discoverTestFiles, summarizeEvents, evaluateRun, hangCandidates, hangReport, TEST_DIRS } from './run.mjs'
 
 test('the suite covers server, shared, scripts, tests and client/src', () => {
   assert.deepEqual(TEST_DIRS, ['server', 'shared', 'scripts', 'tests', 'client/src'])
@@ -132,4 +132,85 @@ test('summary reporter records a string skip reason, and null for a bare skip', 
   const lines = []
   for await (const l of reporter(source())) lines.push(JSON.parse(l))
   assert.deepEqual(lines.map((l) => [l.skip, l.skipReason]), [[true, INFRA], [true, null], [false, null]])
+})
+
+// --shard i/n (CI matrix): a deterministic partition, every file in exactly one shard
+import { partitionFiles } from './run.mjs'
+
+test('partitionFiles: every file lands in exactly one shard, deterministically', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const all = discoverTestFiles(root)
+  for (const n of [1, 3, 4]) {
+    const shards = Array.from({ length: n }, (_, i) => partitionFiles(all, i + 1, n, root))
+    assert.deepEqual(shards.flat().sort(), all, `${n} shards cover the suite exactly once`)
+    assert.deepEqual(shards, Array.from({ length: n }, (_, i) => partitionFiles(all, i + 1, n, root)), 'same input, same partition')
+    if (n > 1) for (const s of shards) assert.ok(s.length > 0, 'no empty shard')
+  }
+})
+
+test('partitionFiles rejects an out-of-range shard', () => {
+  assert.throws(() => partitionFiles(['a.test.js'], 0, 4, '.'), /--shard/)
+  assert.throws(() => partitionFiles(['a.test.js'], 5, 4, '.'), /--shard/)
+})
+
+test('--list --shard prints only that shard, and rejects a malformed value', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const run = (...a) => execFileSync(process.execPath, ['tests/run.mjs', '--list', ...a], { cwd: root, encoding: 'utf8' }).trim().split('\n')
+  const all = run()
+  const parts = [1, 2, 3].flatMap((i) => run('--shard', `${i}/3`))
+  assert.deepEqual(parts.sort(), all)
+  assert.throws(() => run('--shard', '4/3'), /--shard needs/)
+  assert.throws(() => run('--shard', 'x'), /--shard needs/)
+})
+
+test('hangCandidates: a started-and-unfinished test names its file; start markers are not counted as tests', () => {
+  const line = (e) => JSON.stringify(e)
+  const files = ['server/a.test.js', 'server/b.test.js', 'server/c.test.js']
+  const done = [
+    line({ event: 'start', file: '/repo/server/a.test.js', name: 'a', nesting: 0 }),
+    line({ event: 'pass', file: '/repo/server/a.test.js', name: 'a', nesting: 0, type: 'test' }),
+  ]
+  const open = [...done, line({ event: 'start', file: '/repo/server/b.test.js', name: 'suite', nesting: 0 })].join('\n')
+  assert.deepEqual(hangCandidates(open, '/repo', files), { open: ['server/b.test.js'], candidates: [] })
+  assert.equal(summarizeEvents(open, '/repo').totals.tests, 1)
+  assert.deepEqual(hangCandidates('', '/repo', files), { open: [], candidates: ['server/a.test.js'] })
+  assert.deepEqual(hangCandidates('not json\n', '/repo'), { open: [], candidates: [] })
+})
+
+test('hangCandidates: a root and a reporter path that spell the same directory differently (/tmp vs /private/tmp) still match (QA r2, D104)', (t) => {
+  // a real symlink, so the test does not depend on the host: `alias` -> `real`, the reporter prints the resolved spelling
+  const base = mkdtempSync(path.join(tmpdir(), 'hang-alias-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const real = path.join(base, 'real')
+  const alias = path.join(base, 'alias')
+  mkdirSync(path.join(real, 'tests'), { recursive: true })
+  writeFileSync(path.join(real, 'tests', 'a.test.mjs'), '')
+  symlinkSync(real, alias)
+  const events = [
+    JSON.stringify({ event: 'start', file: path.join(real, 'tests/a.test.mjs'), name: 'ok', nesting: 0 }),
+    JSON.stringify({ event: 'pass', file: path.join(real, 'tests/a.test.mjs'), name: 'ok', nesting: 0, type: 'test' }),
+  ].join('\n')
+  const got = hangCandidates(events, alias, ['tests/a.test.mjs', 'tests/b.test.mjs'])
+  assert.deepEqual(got, { open: [], candidates: ['tests/a.test.mjs', 'tests/b.test.mjs'] })
+  // and the other way round: root resolved, reporter path through the alias
+  const events2 = events.split(real).join(alias)
+  assert.deepEqual(hangCandidates(events2, real, ['tests/a.test.mjs', 'tests/b.test.mjs']), got)
+  // a file that no longer exists on disk (deleted mid-run) falls back to the plain spelling instead of throwing
+  assert.deepEqual(hangCandidates(JSON.stringify({ event: 'start', file: '/nope/x.test.mjs', name: 'x', nesting: 0 }), '/nope', ['x.test.mjs']).open, ['x.test.mjs'])
+})
+
+test('hangCandidates: a file whose tests all passed but whose process stays alive is a candidate, next to the file after it (QA r1)', () => {
+  const events = [
+    JSON.stringify({ event: 'start', file: '/repo/server/finished.test.mjs', name: 'completed', nesting: 0 }),
+    JSON.stringify({ event: 'pass', file: '/repo/server/finished.test.mjs', name: 'completed', nesting: 0, type: 'test' }),
+  ].join('\n')
+  const got = hangCandidates(events, '/repo', ['server/finished.test.mjs', 'server/next.test.mjs'])
+  assert.deepEqual(got, { open: [], candidates: ['server/finished.test.mjs', 'server/next.test.mjs'] })
+  const [msg] = hangReport(got)
+  assert.match(msg, /cannot tell which/)
+  assert.match(msg, /server\/finished\.test\.mjs \(every test finished: an open handle/)
+  assert.match(msg, /server\/next\.test\.mjs \(nothing reported yet/)
+  // the last file of the shard has no successor
+  assert.deepEqual(hangCandidates(events, '/repo', ['server/finished.test.mjs']).candidates, ['server/finished.test.mjs'])
+  assert.deepEqual(hangReport({ open: [], candidates: [] }), [])
 })

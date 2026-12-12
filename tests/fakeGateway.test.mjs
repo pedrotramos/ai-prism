@@ -78,6 +78,21 @@ test('named tool scenario: [fake:args:<base64url>] overrides the arguments; an u
   assert.equal(none.text, 'fake: tool create_deck not offered')
 })
 
+test('named tool scenario: several [fake:tool:<name>] markers chain, the Nth tool round makes the Nth call with the args that follow it; then the model answers', async () => {
+  const fn = (name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })
+  const tools = [fn('update_document'), fn('create_document')]
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const user = { role: 'user', content: `edit [fake:tool:update_document] [fake:args:${enc({ document_id: '7' })}] then [fake:tool:create_document] [fake:args:${enc({ title: 'N' })}]` }
+  const asked = (name) => ({ role: 'assistant', content: null, tool_calls: [{ id: `c_${name}`, type: 'function', function: { name, arguments: '{}' } }] })
+  const first = await drain(llm.streamChat('t', MODEL, [user], { tools }))
+  assert.deepEqual([first.final.toolCalls[0].function.name, JSON.parse(first.final.toolCalls[0].function.arguments)], ['update_document', { document_id: '7' }])
+  const second = await drain(llm.streamChat('t', MODEL, [user, asked('update_document'), { role: 'tool', tool_call_id: 'c_update_document', content: 'err' }], { tools }))
+  assert.deepEqual([second.final.toolCalls[0].function.name, JSON.parse(second.final.toolCalls[0].function.arguments)], ['create_document', { title: 'N' }])
+  const third = await drain(llm.streamChat('t', MODEL, [user, asked('update_document'), { role: 'tool', tool_call_id: 'c_update_document', content: 'err' }, asked('create_document'), { role: 'tool', tool_call_id: 'c_create_document', content: 'ok' }], { tools }))
+  assert.equal(third.final.toolCalls, null)
+  assert.match(third.text, /The tool returned: ok/)
+})
+
 test('streaming chat: after a tool result the model answers instead of calling again', async () => {
   const tools = [{ type: 'function', function: { name: 'lookup_rows', parameters: { type: 'object', properties: {} } } }]
   const r = await drain(
@@ -241,9 +256,9 @@ test('live shapes: the endpoint listing uses fields the real listing has', async
   assert.ok(livePaths('servingEndpointsList').has('$.endpoints[].task:string'))
 })
 
-test('title generation: the real generateTitle gets the fake title (emoji + words)', async () => {
+test('title generation: the real generateTitle gets the fake title (emoji stripped)', async () => {
   const title = await llm.generateTitle('t', 'Compare Q3 revenue by region')
-  assert.equal(title, '🧪 Fake conversation')
+  assert.equal(title, 'Fake conversation')
   const req = gw.requests.at(-1)
   assert.equal(req.body.stream, undefined)
   assert.match(req.body.messages[0].content, /title chat conversations/)
@@ -290,4 +305,72 @@ test('hold: a held request waits for release; a caller that leaves is recorded i
   await hold2.entered
   hold2.release()
   assert.equal((await p2).status, 200)
+})
+
+test('System One (OpenJev): one noul answer per question, deterministic by keyword; [fake:openjev:error] is a 422', async () => {
+  const ask = (message) =>
+    fetch(`${gw.url}/ai-gateway/typesafe/v1/systemone`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'system.ai.openjev-qwen35-4b', state: { message, previous_artifact: 'none' }, questions: { deck: {}, document: {}, web: {} } }),
+    })
+  const ok = await ask('Escreva um relatório')
+  assert.equal(ok.status, 200)
+  const j = await ok.json()
+  assert.deepEqual(Object.keys(j.answers), ['deck', 'document', 'web'])
+  assert.ok(j.answers.document.noul > 0.9 && j.answers.deck.noul < 0.1 && j.answers.web.noul < 0.1)
+  assert.equal(typeof j.usage.input_tokens, 'number')
+  assert.equal((await ask('x [fake:openjev:error]')).status, 422)
+})
+
+// ---- the visual review's calls (slides T7): a slide that overflows once, a fix that repairs it, a vision pass with one issue -------------------------------------
+
+import { planReply } from '../scripts/fake-gateway.mjs'
+
+const slideBody = (headline) => ({
+  messages: [
+    { role: 'system', content: 'contract' },
+    { role: 'user', content: `Plano do deck (1 slides):\n1. [content] ${headline}\n\n---\nMaterialize o slide 1 (kind: content).\nHeadline: ${headline}\n\n<section> do slide 1:` },
+  ],
+})
+const fixBody = (html) => ({
+  messages: [
+    { role: 'system', content: 'Você corrige problemas VISUAIS de UM slide HTML do deck, apontados por uma verificação automática. Devolva SOMENTE a <section>' },
+    { role: 'user', content: `ACHADOS a corrigir (JSON):\n\`\`\`json\n[{"rule":"text_overflow"}]\n\`\`\`\n\nSLIDE ATUAL (dados):\n\`\`\`html\n${html}\n\`\`\`\n\nDevolva a <section> corrigida:` },
+  ],
+})
+const visionBody = () => ({
+  messages: [
+    { role: 'system', content: 'Você revisa o ASPECTO VISUAL de UM slide de apresentação, a partir da imagem dele (16:9).' },
+    { role: 'user', content: [{ type: 'text', text: 'Revise' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+  ],
+})
+
+test('[fake:slide-overflow]: the slide call returns a slide that overflows its box; the fix call returns the same text without the overflow', () => {
+  const first = planReply(slideBody('Receita 12% [fake:slide-overflow]')).text
+  assert.match(first, /^<section/)
+  assert.match(first, /data-fake="overflow"/)
+  assert.match(first, /overflow:hidden/)
+  const fixed = planReply(fixBody(first)).text
+  assert.match(fixed, /^<section/)
+  assert.doesNotMatch(fixed, /overflow:hidden/)
+  assert.match(fixed, /data-fake="fixed"/)
+  const strip = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  assert.equal(strip(fixed), strip(first), 'the fix keeps every word')
+  // an ordinary slide is untouched, and a fix of an ordinary slide returns it as it was
+  const plain = planReply(slideBody('Receita 12%')).text
+  assert.doesNotMatch(plain, /data-fake/)
+  assert.equal(planReply(fixBody(plain)).text, plain)
+})
+
+test('the vision call answers {"issues":[]} unless a slide armed [fake:vision-issue]; one arming yields one high issue, and its fix is marked', () => {
+  assert.deepEqual(JSON.parse(planReply(visionBody()).text), { issues: [] })
+  const armed = planReply(slideBody('Logo [fake:vision-issue]')).text
+  assert.match(armed, /data-fake="vision"/)
+  const issue = JSON.parse(planReply(visionBody()).text)
+  assert.equal(issue.issues.length, 1)
+  assert.equal(issue.issues[0].severity, 'high')
+  assert.deepEqual(JSON.parse(planReply(visionBody()).text), { issues: [] }, 'consumed')
+  const fixed = planReply(fixBody(armed)).text
+  assert.match(fixed, /data-fake="vision-fixed"/)
 })
