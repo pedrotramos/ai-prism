@@ -421,3 +421,33 @@ test('a tweak whose review leaves findings is still written once, and meta.revie
     }
   })
 })
+
+// ---- T9 QA r2: the check render of a tweak draws charts in the request's language ----------------------------------------------------------------------
+
+test('tweak: the check render gets the request language (Accept-Language): an en request draws 1,000.0, an es one 1.000,0, none falls back to pt', { skip: SKIP }, async () => {
+  const { resolveSlideCharts } = await import('./slideRender/charts.ts')
+  const { encodeChartAttr } = await import('../shared/deckChartPlaceholders.ts')
+  const spec = { v: 2, type: 'bar', data: { series: [{ name: 'R', data: [{ label: 'A', value: 1234.5 }, { label: 'B', value: 2345.6 }] }] }, format: { numbers: { decimals: 1 } } }
+  const chart = `<section class="slide"><h2>T</h2><figure class="prism-chart" data-size="half" data-prism-chart='${encodeChartAttr(spec)}'></figure></section>`
+  const seen: string[] = []
+  const host = { ...stubHost, render: async (html: string, o: { locale?: string } = {}) => (seen.push((await resolveSlideCharts(chart, null, { locale: o.locale })).html), stubHost.render(html)) }
+  const { reviewDeps } = await import('./deckReview.ts')
+  const prevHost = reviewDeps.getHost
+  const prev = env.DECK_VISUAL_REVIEW
+  env.DECK_VISUAL_REVIEW = 'check'
+  reviewDeps.getHost = async () => host as never
+  try {
+    for (const [header, re] of [['en-US,en;q=0.9', />1,000\.0<\/text>/], ['es', />1\.000,0<\/text>/], [undefined, />1\.000,0<\/text>/]] as const) {
+      seen.length = 0
+      const id = await newDeck(A, [sec('v1')])
+      const r = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mude', slideIndex: 0, baseRevision: 1, preview: true }, header ? { 'accept-language': header } : {})
+      assert.equal(r.status, 200, r.text)
+      assert.ok(seen.length >= 1, `${header}: the host was called`)
+      assert.match(seen[0]!, re, String(header))
+    }
+  } finally {
+    reviewDeps.getHost = prevHost
+    if (prev === undefined) delete env.DECK_VISUAL_REVIEW
+    else env.DECK_VISUAL_REVIEW = prev
+  }
+})
