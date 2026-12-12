@@ -1,14 +1,10 @@
-<!-- i18n: source=RELEASE.md source-hash=7d84b56548d42276382311787aeb69c06e611a51 status=current -->
+<!-- i18n: source=RELEASE.md source-hash=c4147e7ee25ddf25742165491572755c014bb4bf status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · [Português (Brasil)](../pt-BR/RELEASE.md) · **Español**
 
 La 2.0.0 es la primera versión mayor desde la 1.4.0. La lista completa de cambios está en [CHANGELOG.md](../../CHANGELOG.md);
 esta página es la versión corta: qué hay de nuevo, qué hacer al actualizar, qué todavía no existe y cómo se gobierna el gasto.
-
-> **Esta página es un borrador.** La revisión de slides (sección "Slides") describe la base como está integrada hoy. Queda
-> lista cuando entren el orquestador de la revisión, la pantalla de revisión y el valor por defecto de `DECK_VISUAL_REVIEW`, y
-> las secciones marcadas como *pendiente* se reescriben en ese momento.
 
 ## Novedades
 
@@ -54,9 +50,24 @@ esta página es la versión corta: qué hay de nuevo, qué hacer al actualizar, 
 - El **host de renderizado** (`server/slideRender/`) mide cada slide en un navegador headless en el servidor, y el verificador
   de slides (`shared/slideLint`) señala desbordes, superposición, casi-alineación, espaciado irregular, contraste, fuentes
   fuera del design system, imágenes rotas y slides vacíos.
-- *Pendiente:* el ciclo de revisión que usa todo esto (el estado "revisando" con navegación libre y sin nueva versión del
-  artefacto, y las correcciones automáticas) y el valor por defecto de `DECK_VISUAL_REVIEW`. En esta base la variable es
-  `off` y ningún turno usa todavía el host.
+- La **revisión visual** viene activada por defecto (`DECK_VISUAL_REVIEW=full` en `app.yaml`). Cada slide generado se renderiza
+  en el host de renderizado, se verifica y, cuando el verificador encuentra algo, lo corrige el modelo del propio deck; en modo
+  `full` una pasada de visión mira cada slide una vez. El deck nunca se bloquea: lo que no se puede corregir se entrega y se
+  informa. Una corrección solo se conserva si la nota mejora de verdad, y nunca quita ni inventa un número ni toca una imagen del
+  design system. Vale en las tres rutas del turno (chat, continue, regenerate), en `create_deck` y `update_deck` y en la edición
+  por IA del estudio (`/tweak`).
+- **Qué se ve.** Cada slide en la barra lleva un chip en vivo (armando, verificando, ajustando, luego ok, ajustado o "n
+  alertas"), y el estudio muestra un aviso ("Revisando el deck visualmente: puedes navegar; la edición vuelve al terminar").
+  Durante la revisión el editor queda desactivado, pero la navegación entre slides, la barra y Presentar siguen libres. Al
+  terminar, el estudio y la tarjeta del chat muestran un resumen (slides verificados y ajustados) y listan cada alerta que
+  quedó: slide, regla y el fragmento de texto del elemento, hasta 20. Una revisión con alertas pendientes, o con slides sin
+  verificar, se muestra como aviso, nunca como éxito; una revisión que no pudo ejecutarse dice que el deck se entregó sin
+  verificación.
+- **Resultados.** Cada versión guarda `passed`, `fixed` o `incomplete`. Los gráficos se dibujan en el renderizado de revisión
+  con el mismo renderizador del cliente (sin conexión) y se revisan como el resto del slide; un slide cuyo gráfico no se puede
+  dibujar (por ejemplo un mapa sin su geometría) se omite con el motivo `chart_unrendered`, así que el deck queda `incomplete` y
+  nunca `passed`. Las correcciones de la revisión no crean una nueva versión del artefacto: se guardan en la única versión que
+  hace el turno, y esa versión guarda el resultado (la migración `0053` agrega `incomplete`).
 - Los artefactos tienen **miniaturas** (`ARTIFACT_THUMBNAILS`).
 
 ### Centro de Observabilidad
@@ -114,14 +125,16 @@ el dashboard de costos siguen.
 
 ### Base de datos
 
-- **Las migraciones se ejecutan al arrancar, hasta la `0052`.** Una base nueva tiene 47 migraciones; los números `0004`,
-  `0013`, `0022`, `0023` y `0041` no existen. Las migraciones desde la 1.4.0 van de `0031` a `0052` (usos compartidos que
+- **Las migraciones se ejecutan al arrancar, hasta la `0053`.** Una base nueva tiene 48 migraciones; los números `0004`,
+  `0013`, `0022`, `0023` y `0041` no existen. Las migraciones desde la 1.4.0 van de `0031` a `0053` (usos compartidos que
   nunca vencen, costo por mensaje, preferencias del usuario, tour, versiones de artefactos, enrutamiento de modelo,
   ejecuciones de turno, conexión OAuth, agentes de Studio y su uso compartido, el catálogo de agentes, endurecimiento de la
-  lectura de admin, observabilidad y el registro del `state` del OAuth A2A, entre otras).
+  lectura de admin, observabilidad, el registro del `state` del OAuth A2A y el resultado de la revisión de decks, entre otras).
 - Toda migración tiene un `down`. Después del deploy, como dueño de las tablas, ejecute `node scripts/migrate.mjs grants` (o
   la secuencia completa `prepare`/`up --role`): vea [operations.md](operations.md), sección 6.4.
 - La `0047` crea cinco índices que bloquean escrituras unos segundos: aplíquela en una ventana tranquila.
+- La `0053` solo reemplaza la función del disparador `aipv_head_after` (para que una versión pueda guardar `incomplete`): DDL
+  idempotente, no se toca ninguna fila, y su `down` restaura la función de la `0036`.
 - La `0048` permite una `/` en `project_files.name` (hasta 512 caracteres). Su `down` falla si existen miembros de ZIP con `/`.
 - Las tablas `app_budget_settings`, `app_budget_rules` y `user_budget_snapshot` dejan de usarse y **no** se borran al
   arrancar. Para limpiar, como dueño del schema: `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`.
@@ -147,7 +160,7 @@ el dashboard de costos siguen.
 | `INTENT_ROUTER` | `race` | OpenJev (`system.ai.openjev-qwen35-4b`) y Haiku empiezan juntos. Vuelva con `INTENT_ROUTER=haiku`. Un workspace sin el endpoint usa Haiku. |
 | `MODEL_ROUTER` / modo del enrutamiento | `shadow` | Las decisiones se registran, nunca se aplican. `MODEL_ROUTER=off` lo desactiva. `on` exige los tres niveles definidos por un admin. |
 | `TURN_RUNNER` | activado | `TURN_RUNNER=0` restaura el comportamiento anterior, adjunto, sin cambio de esquema. `TURN_MAX_MS` (600000) y `TURN_MAX_ACTIVE_PER_USER` (3) limitan un turno. |
-| `DECK_VISUAL_REVIEW` | `off` | `check` o `full` para activarla. Con `off` no se inicia nada. |
+| `DECK_VISUAL_REVIEW` | `full` | Definido en `app.yaml`; el código del servidor trata la variable ausente como `off`. `check` mantiene las verificaciones de geometría y contraste y quita la pasada de visión; `off` apaga la revisión. Haga el redeploy después de cambiarlo. Costo y límites: vea [Gobierno de costos](#gobierno-de-costos-en-producción). |
 | `GENIE_FULL_EXPORT` | desactivado | La "descarga del resultado completo (CSV)" de las respuestas de Genie One no se ofrece hasta que defina `GENIE_FULL_EXPORT=on`. |
 | `ARTIFACT_THUMBNAILS` | activado | `off` desactiva las miniaturas, o `deck:off`, `spreadsheet:off`, `document:off` para un solo tipo. |
 | `AGENTS_ENABLED` | desactivado | Vea arriba. |
@@ -162,9 +175,12 @@ el dashboard de costos siguen.
 - **`ensureSpGrants` se eliminó:** los grants los hace `migrate.mjs grants`.
 - **El build del servidor** ahora escribe unos 30 archivos en `server-dist/` (unos 21 MB, frente a un archivo de unos 8,6 MB),
   incluido `archive-worker.mjs`. El arranque tiene rollback: vea las Notas de deploy (`APPKIT_BOOT`).
+- **La revisión visual de decks queda activada después de la actualización.** Un deploy que usa el `app.yaml` tal cual ejecuta el
+  navegador headless y hace las llamadas de modelo de la revisión (registradas como `deck_review`) para todo deck generado. Para
+  mantener el comportamiento de la 1.4.0, defina `DECK_VISUAL_REVIEW` como `off` en el `env` de `app.yaml`.
 - **Nuevas dependencias de runtime:** entre otras `echarts`, `d3-geo`, `sanitize-html`, `yauzl`, `@xyflow/react`,
-  `playwright-core` y `@sparticuz/chromium` (unos 190 MB descomprimidos en `/tmp` en el primer uso, y solo con la revisión de
-  slides activada). Los avisos están en [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+  `playwright-core` y `@sparticuz/chromium` (unos 190 MB descomprimidos en `/tmp` en el primer uso, lo que ahora ocurre por defecto porque la revisión de
+  slides está activada). Los avisos están en [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
 
 ## Límites conocidos y qué viene en la 2.x
 
@@ -180,7 +196,20 @@ el dashboard de costos siguen.
   conexión WebRTC; cerrarlo exige esos frames en su propio origen y política (previsto para la 2.x).
 - Un límite de solicitudes no es un tope de gasto: los límites de tasa son por usuario y por proceso, así que varias
   instancias multiplican el tope.
-- La revisión de slides todavía no está completa en esta página (vea la nota de borrador arriba).
+- **La revisión de slides tiene límites medidos.** Medido en 60 decks generados (10 prompts, 2 design systems, 3 ejecuciones):
+  - El desborde de texto llega a cero en el 97% (design system de control) a 100% (design system de referencia) de los decks,
+    pero el **contraste** llega a cero en solo el 13% (referencia) y el 50% (control), frente a una meta del 95%. 46 de los 60
+    decks terminan `incomplete`: un hallazgo queda y se informa, nunca se oculta.
+  - Los tokens por deck suben 66% (control) a 96% (referencia).
+  - El primer elemento visible todavía tarda unos 14 s: es la latencia del modelo antes del primer token del slide, no de la
+    revisión.
+  - El verificador deja pasar algunos defectos visibles: un logo claro sobre fondo claro (casi invisible en 27 de las 30
+    portadas de la referencia; ninguna regla se dispara y la pasada de visión no lo corrige), un título de portada oscuro sobre
+    fondo oscuro, invisible (1 deck), un texto cortado bajo un panel (1 deck), un pie de página en portugués dentro de decks en
+    inglés (2 decks) y una nota al pie pegada a la grilla de tarjetas (3 decks).
+  - El `/tweak` (la edición por IA del estudio) toma el idioma del `Accept-Language` del navegador, no de la configuración de
+    idioma de la app, así que una elección manual de idioma puede diferir del idioma de las etiquetas de gráfico de la revisión
+    allí (por defecto `pt`).
 
 ## Gobierno de costos en producción
 
@@ -199,6 +228,19 @@ el dashboard de costos siguen.
   ejecución también está limitada por `AGENT_RUN_TIMEOUT_MS` y `AGENTS_MAX_CONCURRENT_RUNS`; un turno de chat, por
   `TURN_MAX_MS` y `TURN_MAX_ACTIVE_PER_USER`; y hay límites de tasa por usuario de turnos y de solicitudes
   (`RATE_LIMIT_TURNS_PER_MIN`, `RATE_LIMIT_API_PER_MIN`).
-- **Budgets de la revisión de decks:** *pendiente*. La revisión visual gasta llamadas de modelo (la pasada de visión solo en
-  `full`); sus budgets se documentan aquí cuando entre el orquestador de la revisión. Con `DECK_VISUAL_REVIEW` en `off`, la
-  revisión no gasta nada.
+- **Budgets de la revisión de decks.** Las llamadas de modelo de la revisión se registran con el tipo `deck_review`, cuentan en
+  los budgets y aparecen en el diálogo de Costos como "Revisión visual del deck". Cada límite tiene un valor por defecto y un
+  tope y se define en el `env` de `app.yaml`: `DECK_REVIEW_LINT_FIXES` (2 por slide, máx. 4), `DECK_REVIEW_VISION_FIXES` (1 por
+  slide, máx. 2), `DECK_REVIEW_FIX_CALLS` (24 por deck, máx. 100), `DECK_REVIEW_TAIL_MS` (90000 ms después del último slide, máx.
+  600000) y `DECK_REVIEW_MAX_TOKENS` (400000 tokens por deck, máx. 5000000). Se aplican antes de cada llamada: una llamada reserva
+  primero sus tokens (una estimación conservadora de la entrada con margen del 25%, más una salida limitada enviada como
+  `max_tokens`), los slides concurrentes nunca admiten más de lo que queda, y una vez alcanzado el tope no se admite ninguna
+  llamada.
+- **El límite honesto.** El tope de tokens no es absoluto, porque el proveedor cuenta la entrada: el exceso es, como máximo, la
+  suma de los errores de estimación de entrada de las llamadas en curso en ese momento (hasta 4 workers de slide a la vez). El
+  uso real siempre se registra, y una respuesta con uso ausente o parcial cobra la reserva completa.
+- **Lo que cuesta la revisión.** Unos US$ 0,29 por deck con la revisión frente a US$ 0,15 sin ella (60 decks), con el
+  `deck_review` siendo cerca de la mitad, y +66% a +96% de tokens por deck. El diálogo de Costos muestra la línea `deck_review`.
+- **Cómo apagarla.** Un administrador define `DECK_VISUAL_REVIEW` como `off` en el `env` de `app.yaml` (o como `check` para solo
+  las verificaciones de geometría y contraste, sin la pasada de visión) y hace el redeploy. Con `off` no se inicia nada y no se
+  hace ninguna llamada de revisión ([operations.md](operations.md), sección 6.21).

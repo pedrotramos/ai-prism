@@ -5,10 +5,6 @@
 2.0.0 is the first major release since 1.4.0. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); this page is the
 short version: what is new, what to do when you upgrade, what is not there yet, and how spending is governed.
 
-> **Draft status of this page.** The slide review (the "Slides" section) describes the base as merged today. It is finished
-> when the review orchestrator, the review screen and the default for `DECK_VISUAL_REVIEW` land, and the sections marked
-> *pending* are rewritten then.
-
 ## Highlights
 
 ### Versioning of artifacts
@@ -48,8 +44,21 @@ short version: what is new, what to do when you upgrade, what is not there yet, 
 - The **render host** (`server/slideRender/`) measures each slide in a headless browser on the server and the slide checker
   (`shared/slideLint`) reports overflow, overlap, near-alignment, uneven spacing, contrast, fonts outside the design system,
   broken images and empty slides.
-- *Pending:* the review loop that uses them (the "reviewing" state with free navigation and no new artifact version, and the
-  automatic fixes), and the default of `DECK_VISUAL_REVIEW`. On this base the variable is `off` and no turn uses the host yet.
+- The **visual review** is on by default (`DECK_VISUAL_REVIEW=full` in `app.yaml`). Each generated slide is rendered in the
+  render host, checked and, when the checker finds something, fixed by the deck's own model; in `full` mode a vision pass looks
+  at each slide once. The deck is never blocked: what cannot be fixed is delivered and reported. A fix is kept only if the score
+  really improves, and it never removes or invents a number or touches a design system image. It runs on the three turn routes
+  (chat, continue, regenerate), in `create_deck` and `update_deck`, and in the studio's AI edit (`/tweak`).
+- **What you see.** Each slide on the rail carries a live chip (building, checking, fixing, then ok, fixed or "n alerts"), and
+  the studio shows a banner ("Reviewing the deck visually: you can browse, editing is back when it finishes"). During the review
+  the editor is off, but slide navigation, the rail and Present stay free. When it ends, the studio and the chat card show a
+  summary (slides checked and adjusted) and list each alert left: slide, rule and the element's text snippet, up to 20. A review
+  with alerts left, or slides not checked, is shown as a warning, never as success; a review that could not run says the deck was
+  delivered without verification.
+- **Outcomes.** Each version records `passed`, `fixed` or `incomplete`. Charts are drawn in the check render with the same
+  renderer the client uses (offline) and reviewed like the rest of the slide; a slide whose chart cannot be drawn (for example a
+  map without its geometry) is skipped with the reason `chart_unrendered`, so the deck is `incomplete` and never `passed`. The
+  review's fixes do not create a new artifact version: they are written in the one version the turn makes, and that version records the outcome (migration `0053` adds `incomplete`).
 - Artifacts have **thumbnails** (`ARTIFACT_THUMBNAILS`).
 
 ### Observability Center
@@ -99,13 +108,15 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 
 ### Database
 
-- **Migrations run at boot and up to `0052`.** A fresh database has 47 migrations; the numbers `0004`, `0013`, `0022`, `0023`
-  and `0041` do not exist. The migrations since 1.4.0 are `0031` to `0052` (shares that never expire, message cost, user
+- **Migrations run at boot and up to `0053`.** A fresh database has 48 migrations; the numbers `0004`, `0013`, `0022`, `0023`
+  and `0041` do not exist. The migrations since 1.4.0 are `0031` to `0053` (shares that never expire, message cost, user
   preferences, tour, artifact versions, model routing, turn runs, OAuth connection, studio agents and agent sharing, the agent
-  catalog, admin read hardening, observability and the A2A OAuth `state` ledger, among others).
+  catalog, admin read hardening, observability, the A2A OAuth `state` ledger and the deck review outcome, among others).
 - Every migration has a `down`. After the deploy, as the table owner, run `node scripts/migrate.mjs grants` (or the full
   `prepare`/`up --role` sequence): see [docs/operations.md §6.4](docs/operations.md#64-database-migrations).
 - `0047` builds five indexes that block writes for a few seconds: apply it in a quiet window.
+- `0053` only replaces the function of the trigger `aipv_head_after` (so a version can record `incomplete`): idempotent DDL, no
+  row is touched, and its `down` restores the function from `0036`.
 - `0048` lets `project_files.name` carry a `/` (up to 512 characters). Its `down` fails if ZIP members with a `/` exist.
 - The tables `app_budget_settings`, `app_budget_rules` and `user_budget_snapshot` are no longer used and are **not** dropped at
   boot. To clean up, as the schema owner: `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`.
@@ -131,7 +142,7 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 | `INTENT_ROUTER` | `race` | OpenJev (`system.ai.openjev-qwen35-4b`) and Haiku start together. Revert with `INTENT_ROUTER=haiku`. A workspace without the endpoint uses Haiku. |
 | `MODEL_ROUTER` / routing mode | `shadow` | Decisions are logged, never applied. `MODEL_ROUTER=off` turns it off. `on` needs the three tiers set by an admin. |
 | `TURN_RUNNER` | on | `TURN_RUNNER=0` restores the previous attached behaviour with no schema change. `TURN_MAX_MS` (600000) and `TURN_MAX_ACTIVE_PER_USER` (3) bound a turn. |
-| `DECK_VISUAL_REVIEW` | `off` | `check` or `full` to turn it on. With `off` nothing is started. |
+| `DECK_VISUAL_REVIEW` | `full` | Set in `app.yaml`; the server code treats an unset variable as `off`. `check` keeps the geometry and contrast checks and drops the vision pass; `off` turns the review off. Redeploy after a change. Cost and bounds: see [Cost governance](#cost-governance-in-production). |
 | `GENIE_FULL_EXPORT` | off | The "download full result (CSV)" for Genie One answers is not offered until you set `GENIE_FULL_EXPORT=on`. |
 | `ARTIFACT_THUMBNAILS` | on | `off` turns the thumbnails off, or `deck:off`, `spreadsheet:off`, `document:off` for one kind. |
 | `AGENTS_ENABLED` | off | See above. |
@@ -146,8 +157,11 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 - **`ensureSpGrants` is gone:** the grants are made by `migrate.mjs grants`.
 - **The server build** now writes about 30 files to `server-dist/` (about 21 MB, from one file of about 8.6 MB), including
   `archive-worker.mjs`. The boot has a rollback: see the Deploy notes (`APPKIT_BOOT`).
+- **The deck visual review is on after the upgrade.** A deploy that takes `app.yaml` as it is runs the headless browser and
+  makes the review's model calls (ledgered as `deck_review`) for every generated deck. To keep the 1.4.0 behaviour, set
+  `DECK_VISUAL_REVIEW` to `off` in the `env` of `app.yaml`.
 - **New runtime dependencies:** among others `echarts`, `d3-geo`, `sanitize-html`, `yauzl`, `@xyflow/react`, `playwright-core`
-  and `@sparticuz/chromium` (about 190 MB unpacked into `/tmp` on first use, and only when the slide review is on). The notices
+  and `@sparticuz/chromium` (about 190 MB unpacked into `/tmp` on first use, which now happens by default because the slide review is on). The notices
   are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Known limits and what comes in 2.x
@@ -162,7 +176,17 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 - **WebRTC from sandboxed frames:** inline script in a design-system card or a slide can still open a WebRTC connection; closing it
   needs those frames on their own origin and policy (planned for 2.x).
 - A request limit is not a spending cap: rate limits are per user and per process, so several instances multiply the ceiling.
-- The slide review is not complete on this page yet (see the draft note above).
+- **The slide review has measured limits.** Measured on 60 generated decks (10 prompts, 2 design systems, 3 runs):
+  - Overflow reaches zero in 97% (control design system) to 100% (reference design system) of decks, but **contrast** reaches
+    zero in only 13% (reference) and 50% (control), against a 95% target. 46 of the 60 decks end `incomplete`: a finding is left
+    and reported, never hidden.
+  - Tokens per deck rise by 66% (control) to 96% (reference).
+  - The first visible element still takes about 14 s: that is the model's latency before its first slide token, not the review.
+  - The checker misses some visible defects: a light logo on a light background (nearly invisible on 27 of the 30 reference
+    covers; no rule fires and the vision pass does not fix it), an invisible dark-on-dark cover title (1 deck), text clipped
+    under a panel (1 deck), a Portuguese footer inside English decks (2 decks) and a footnote touching the card grid (3 decks).
+  - `/tweak` (the studio's AI edit) takes its language from the browser's `Accept-Language`, not from the in-app language
+    setting, so a manual language choice can differ from the language of the review's chart labels there (default `pt`).
 
 ## Cost governance in production
 
@@ -179,5 +203,18 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
   (default 1.00, range 0.05 to 50) and keeps the answer so far with a notice; a run is also bound by `AGENT_RUN_TIMEOUT_MS`
   and `AGENTS_MAX_CONCURRENT_RUNS`; a chat turn by `TURN_MAX_MS` and `TURN_MAX_ACTIVE_PER_USER`; and the per-user turn and
   request rate limits (`RATE_LIMIT_TURNS_PER_MIN`, `RATE_LIMIT_API_PER_MIN`).
-- **Deck review budgets:** *pending*. The visual review spends model calls (the vision pass is in `full` only); its budgets are
-  documented here when the review orchestrator lands. While `DECK_VISUAL_REVIEW` is `off` the review spends nothing.
+- **Deck review budgets.** The review's model calls are ledgered as kind `deck_review`, count toward budgets, and show in the
+  Cost dialog as "Deck visual review". Each bound has a default and a ceiling and is set in the `env` of `app.yaml`:
+  `DECK_REVIEW_LINT_FIXES` (2 per slide, max 4), `DECK_REVIEW_VISION_FIXES` (1 per slide, max 2), `DECK_REVIEW_FIX_CALLS` (24 per
+  deck, max 100), `DECK_REVIEW_TAIL_MS` (90000 ms after the last slide, max 600000) and `DECK_REVIEW_MAX_TOKENS` (400000 tokens
+  per deck, max 5000000). They are enforced before every call: a call reserves its tokens first (a conservative estimate of its
+  input with a 25% margin, plus a capped output sent as `max_tokens`), concurrent slides can never admit more than is left, and
+  once the cap is reached no call is admitted.
+- **The honest bound.** The token cap is not absolute, because the provider counts the input itself: the overshoot is at most the
+  sum of the input-estimate errors of the calls in flight at that moment (up to 4 slide workers at once). The real usage is always
+  recorded, and a reply with missing or partial usage is charged its whole reservation.
+- **What the review costs.** About US$ 0.29 per deck with the review against US$ 0.15 without it (60 decks), with `deck_review`
+  about half of that, and +66% to +96% tokens per deck. The Cost dialog shows the `deck_review` line.
+- **Turning it off.** An administrator sets `DECK_VISUAL_REVIEW` to `off` in the `env` of `app.yaml` (or to `check` for the
+  geometry and contrast checks only, with no vision pass) and redeploys. With `off` nothing is launched and no review call is made
+  ([operations.md §6.21](docs/operations.md#621-slide-render-host-deck_visual_review-and-the-headless-browser)).
