@@ -92,6 +92,15 @@ export function summaryView(s: ReviewSummaryLike | null | undefined): SummaryVie
   return { kind: incomplete ? 'incomplete' : fixed > 0 ? 'fixed' : 'passed', checked, fixed, remaining, skipped }
 }
 
+/**
+ * The persisted review of a deck as the client holds it. GET /api/decks/:id (and the AI-edit answer) spread the row's meta onto the deck, so it is `deck.review`;
+ * a version snapshot keeps the stored `meta.review`. Anything that is not an object is no review.
+ */
+export function deckReviewOf(deck: { review?: unknown; meta?: { review?: unknown } | null } | null | undefined): ReviewSummaryLike | undefined {
+  const r = deck?.review ?? deck?.meta?.review
+  return r && typeof r === 'object' ? (r as ReviewSummaryLike) : undefined
+}
+
 /** The leftover rules of a review, most frequent first (then by name, so the order is stable). */
 export function alertLines(s: ReviewSummaryLike | null | undefined): Array<{ rule: string; n: number }> {
   const rem = s && typeof s === 'object' && s.remaining && typeof s.remaining === 'object' ? s.remaining : {}
