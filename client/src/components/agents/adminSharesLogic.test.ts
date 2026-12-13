@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { adminShareErrorKey, connectorLabel, decisionReason, outlineGraph } from './adminSharesLogic.ts'
+import { adminShareErrorKey, approvalReason, connectorLabel, decisionReason, outlineGraph } from './adminSharesLogic.ts'
 
 test('a reason is trimmed and must be 1..500 characters', () => {
   assert.deepEqual(decisionReason('  too risky  '), { ok: true, reason: 'too risky' })
@@ -43,4 +43,12 @@ test('a very large graph is capped so the admin screen stays responsive', () => 
   const out = outlineGraph({ nodes, edges: [] })
   assert.ok(out.length <= 200)
   assert.ok(out.every((n) => (n.detail ?? '').length <= 600))
+})
+
+// the reason box sits beside Approve too (gate r2, item 2): a typed reason must reach the request; an empty one stays optional on an approval
+test('an approval reason is optional: blank is none, a typed one is trimmed, an over-long one is refused', () => {
+  assert.deepEqual(approvalReason('   '), { ok: true, reason: null })
+  assert.deepEqual(approvalReason(''), { ok: true, reason: null })
+  assert.deepEqual(approvalReason('  looks fine  '), { ok: true, reason: 'looks fine' })
+  assert.deepEqual(approvalReason('x'.repeat(501)), { ok: false, error: 'too_long' })
 })
