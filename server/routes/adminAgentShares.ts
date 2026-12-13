@@ -3,7 +3,7 @@
 //   GET  /api/admin/agent-share-requests?status=pending   { requests } what the admin decides on: agent, owner, version, hash, scope, note and the
 //                                                         connectors the graph can send to (`status` defaults to pending)
 //   GET  /api/admin/agent-share-requests/:id              the item plus the `graph` of THAT version: the definition, never a run, a chat or an output (D6)
-//   POST /api/admin/agent-share-requests/:id/approve      { expectedHash } the hash the admin reviewed → { status } | 409 hash_mismatch | 403 own_request
+//   POST /api/admin/agent-share-requests/:id/approve      { expectedHash, reason? } (reason optional, 1..500: audited and sent to the creator) the hash the admin reviewed → { status } | 409 hash_mismatch | 403 own_request
 //   POST /api/admin/agent-share-requests/:id/reject       { reason } (1..500) → { status }
 //   POST /api/admin/agent-share-requests/:id/revoke       { reason } (1..500) → { status }  (an approved share, closed)
 //
@@ -101,7 +101,10 @@ export default function registerAdminAgentShareRoutes(app: Express, deps: AdminA
     if (idOf(req) === null) return code(res, 400, 'invalid_id')
     const h = isObj(req.body) ? req.body.expectedHash : undefined
     if (typeof h !== 'string' || !HASH.test(h)) return code(res, 400, 'expected_hash_required')
-    await decide(req, res, 'approve', h, null)
+    // an approval's reason is optional: blank is none, a typed one is recorded and notified like a rejection's (the SQL stores it, the bell shows it)
+    const reason = cleanAdminReason(isObj(req.body) ? req.body.reason : undefined)
+    if (reason === 'too_long') return code(res, 400, 'reason_too_long')
+    await decide(req, res, 'approve', h, reason)
   }))
 
   for (const decision of ['reject', 'revoke'] as const) {

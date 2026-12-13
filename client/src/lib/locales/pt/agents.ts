@@ -319,7 +319,7 @@ export default {
   'agents.shares.sends': '· envia dados',
   'agents.shares.review': 'Ver definição',
   'agents.shares.definition': 'Definição desta versão (somente leitura)',
-  'agents.shares.reason': 'Motivo (obrigatório para rejeitar)',
+  'agents.shares.reason': 'Motivo (obrigatório para rejeitar, opcional para aprovar)',
   'agents.shares.revokeReason': 'Motivo (obrigatório para revogar)',
   'agents.shares.reasonError.required': 'Escreva o motivo.',
   'agents.shares.reasonError.too_long': 'O motivo tem no máximo 500 caracteres.',

@@ -7,6 +7,13 @@ export function decisionReason(raw: string): { ok: true; reason: string } | { ok
   return v.length > 500 ? { ok: false, error: 'too_long' } : { ok: true, reason: v }
 }
 
+/** The reason on an approval is optional: blank is none (null), a typed one is trimmed and capped like a rejection's. */
+export function approvalReason(raw: string): { ok: true; reason: string | null } | { ok: false; error: 'too_long' } {
+  const v = raw.trim()
+  if (!v) return { ok: true, reason: null }
+  return v.length > 500 ? { ok: false, error: 'too_long' } : { ok: true, reason: v }
+}
+
 const CODES = new Set(['hash_mismatch', 'own_request', 'reason_required', 'reason_too_long', 'not_found', 'agents_disabled', 'expected_hash_required', 'invalid_status'])
 export const adminShareErrorKey = (code: string) => `agents.shares.err.${CODES.has(code) ? code : 'generic'}`
 

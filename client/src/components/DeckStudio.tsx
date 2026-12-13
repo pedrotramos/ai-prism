@@ -21,7 +21,7 @@ import { tweakImagePayload } from '../lib/promptImages.ts'
 import StudioAIPanelJs from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
 import { ReviewChip, ReviewSummary } from './deck/DeckReviewParts.tsx'
-import { bannerFor, chipFor } from './deck/deckReview.ts'
+import { bannerFor, chipFor, deckReviewOf } from './deck/deckReview.ts'
 import type { ReviewSummaryLike, SlideReviews } from './deck/deckReview.ts'
 import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
@@ -586,7 +586,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   const ro = versioning.readOnly // the lock, or an older version on screen: every edit affordance is off; navigation and Present stay
   const viewedVersion = versioning.viewing
   const deck: Deck | null = viewedVersion
-    ? ({ ...(headDeck || {}), title: viewedVersion.title, slides: ((viewedVersion.content as { slides?: DeckSlide[] } | null)?.slides || []) as DeckSlide[], meta: (viewedVersion.content as { meta?: unknown } | null)?.meta ?? headDeck?.meta } as Deck)
+    ? ({ ...(headDeck || {}), title: viewedVersion.title, slides: ((viewedVersion.content as { slides?: DeckSlide[] } | null)?.slides || []) as DeckSlide[], meta: (viewedVersion.content as { meta?: unknown } | null)?.meta ?? headDeck?.meta, review: undefined } as Deck)
     : headDeck
   // a save that landed moves the head's draft flag: the panel's "Salvar versão" follows it
   useEffect(() => {
@@ -1355,7 +1355,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // the lock's banner (T8). A deck being created has no row to lock: its phase rides the stream. Editing is off for both (the lock), navigation and Present are not.
   const lockPhase = deck?.streaming ? (deck.phase ?? null) : versioning.locked ? versioning.lock.phase : null
   const lockBanner = bannerFor({ phase: lockPhase, received, total: deck?.total })
-  const reviewSummary = lockPhase ? null : deck?.streaming ? deck.review : (deck?.meta as { review?: ReviewSummaryLike } | undefined)?.review
+  const reviewSummary = lockPhase ? null : deck?.streaming ? deck.review : deckReviewOf(deck as { review?: unknown; meta?: { review?: unknown } })
   const aiPlaceholder =
     effectiveScope === 'deck'
       ? t('deckStudio.tweak.placeholderDeck')

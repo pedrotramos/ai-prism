@@ -319,7 +319,7 @@ export default {
   'agents.shares.sends': '· sends data',
   'agents.shares.review': 'Review definition',
   'agents.shares.definition': 'Definition of this version (read only)',
-  'agents.shares.reason': 'Reason (required to reject)',
+  'agents.shares.reason': 'Reason (required to reject, optional to approve)',
   'agents.shares.revokeReason': 'Reason (required to revoke)',
   'agents.shares.reasonError.required': 'Write the reason.',
   'agents.shares.reasonError.too_long': 'The reason has 500 characters at most.',

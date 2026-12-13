@@ -5,7 +5,7 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { dangerBtn, ghostBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
 import { AdminSharesError, adminSharesApi } from './adminSharesApi.ts'
 import type { ShareRequestDetail, ShareRequestItem } from './adminSharesApi.ts'
-import { adminShareErrorKey, connectorLabel, decisionReason, outlineGraph } from './adminSharesLogic.ts'
+import { adminShareErrorKey, connectorLabel, approvalReason, decisionReason, outlineGraph } from './adminSharesLogic.ts'
 
 // Settings → Admin → Agents: the queue of Studio agents that an owner wants to share with the whole workspace or account (agents-t8, design-agents §6.2).
 // What an administrator approves is exactly the version on screen: Approve sends the hash of the version the server returned for it (`expectedHash`),
@@ -133,6 +133,12 @@ function RequestCard({ item, mode, onDone, level }: { item: ShareRequestItem; mo
     setReasonError(null)
     void decide(() => fn(v.reason))
   }
+  const approve = (hash: string) => {
+    const v = approvalReason(reason)
+    if (!v.ok) return setReasonError(v.error)
+    setReasonError(null)
+    void decide(() => adminSharesApi.approve(item.id, hash, v.reason))
+  }
   const outline = detail ? outlineGraph(detail.graph) : []
   const connectors = (detail ?? item).connectors
 
@@ -209,7 +215,7 @@ function RequestCard({ item, mode, onDone, level }: { item: ShareRequestItem; mo
           )}
           <div className="flex flex-wrap gap-2">
             {mode === 'pending' && detail && (
-              <button type="button" className={primaryBtn} disabled={busy || ownRequest} onClick={() => void decide(() => adminSharesApi.approve(item.id, detail.versionHash))} data-share-approve>
+              <button type="button" className={primaryBtn} disabled={busy || ownRequest} onClick={() => approve(detail.versionHash)} data-share-approve>
                 <Icon.Check size={16} /> {t('agents.shares.approve')}
               </button>
             )}

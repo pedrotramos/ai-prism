@@ -1,7 +1,7 @@
 // Visual review UX (slides T8, design-slides §4.5 and §7.1): while an AI edit reviews the deck the studio says so, and
 //   - the editor is off (the V3 lock) but navigation, the rail and Present stay free, and focus is never stolen after a manual navigation
 //   - the rail chips follow the review events: building, checking, fixing, then ok | fixed | n alerts
-//   - the persisted `meta.review` is summarised in the studio and in the chat card; an incomplete review never reads as success
+//   - the persisted review (`deck.review` as the API returns it) is summarised in the studio and in the chat card; an incomplete review never reads as success
 //   - the banner and the summary are localized (pt, en, es)
 // The turn stream is fed through window.__sse and the versions API from page.route, so nothing here needs a model.
 import { mkdirSync } from 'node:fs'
@@ -40,7 +40,7 @@ const REVIEW_OLD = { checked: 3, fixed: 1, issues: 2, skipped: 0, remaining: { t
 const REVIEW_PASSED = { checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full' }
 const REVIEW_SKIPPED = { checked: 0, fixed: 0, issues: 0, skipped: 3, remaining: {}, mode: 'full' }
 
-/** The persisted deck of the fixture with a `meta.review`, and a /state that follows `model.phase`. */
+/** The persisted deck of the fixture with a `review`, and a /state that follows `model.phase`. */
 async function open(browser, { theme = 'dark', locale = 'en-US', review = undefined } = {}) {
   const model = { phase: 'idle', review }
   const ctx = await browser.newContext({ ...contextOptions({ theme, mobile: false, locale }), viewport: VIEWPORT })
@@ -51,7 +51,8 @@ async function open(browser, { theme = 'dark', locale = 'en-US', review = undefi
     if (route.request().method() !== 'GET') return route.fallback()
     const r = await route.fetch()
     const body = await r.json()
-    if (model.review) body.deck = { ...body.deck, meta: { ...(body.deck.meta || {}), review: model.review } }
+    // the REAL server shape: GET /api/decks/:id spreads the row's meta onto the deck (server/db.ts getDeck), so the review is `deck.review`, never `deck.meta.review`
+    if (model.review) body.deck = { ...body.deck, review: model.review }
     return route.fulfill({ response: r, json: body })
   })
   await ctx.route(`**/api/artifacts/deck/${ids.deck}/state`, async (route) => {

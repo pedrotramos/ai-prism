@@ -43,7 +43,7 @@ const base = '/api/admin/agent-share-requests'
 export const adminSharesApi = {
   list: (status = 'pending', signal?: AbortSignal) => call<{ requests: ShareRequestItem[] }>('GET', `${base}?status=${encodeURIComponent(status)}`, undefined, signal),
   detail: (id: number, signal?: AbortSignal) => call<ShareRequestDetail>('GET', `${base}/${id}`, undefined, signal),
-  approve: (id: number, expectedHash: string) => call<{ status: string }>('POST', `${base}/${id}/approve`, { expectedHash }),
+  approve: (id: number, expectedHash: string, reason?: string | null) => call<{ status: string }>('POST', `${base}/${id}/approve`, { expectedHash, ...(reason ? { reason } : {}) }),
   reject: (id: number, reason: string) => call<{ status: string }>('POST', `${base}/${id}/reject`, { reason }),
   revoke: (id: number, reason: string) => call<{ status: string }>('POST', `${base}/${id}/revoke`, { reason }),
 }

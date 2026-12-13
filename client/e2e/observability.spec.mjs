@@ -726,6 +726,27 @@ test('Agent approvals: approve sends the hash of the version shown; reject and r
   await ctx.close()
 })
 
+test('Agent approvals: a reason typed beside Approve is sent with it (gate r2, item 2; an empty box is covered above)', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser)
+  await routeObs(page, { meta: () => PENDING_META })
+  const st = await routeQueue(page)
+  await page.goto(`${baseURL}/#/observability/agentApprovals`)
+  const card = page.locator('[data-admin-agent-shares] [data-request-id="5"]')
+  await card.getByRole('button', { name: 'Review definition' }).click()
+  await expect(card.getByLabel(/^Reason/)).toHaveAccessibleName('Reason (required to reject, optional to approve)')
+  await card.getByLabel(/^Reason/).fill('  checked the CRM connector  ')
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true })
+    await card.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `${SHOTS}/approval-reason-typed-light.png` })
+  }
+  await card.getByRole('button', { name: 'Approve this version' }).click()
+  await expect.poll(() => st.calls.length).toBe(1)
+  expect(st.calls[0]).toEqual({ id: 5, decision: 'approve', body: { expectedHash: AGENT_HASH, reason: 'checked the CRM connector' } })
+  await card.getByRole('button', { name: 'Approve this version' }).waitFor({ state: 'detached' }).catch(() => {})
+  await ctx.close()
+})
+
 test('Agent approvals: deciding your own request shows the own_request message and disables Approve', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await routeObs(page, { meta: () => PENDING_META })

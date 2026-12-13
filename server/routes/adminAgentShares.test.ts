@@ -144,6 +144,25 @@ test('approve passes the reviewed hash and the CALLER identity to ONE decision c
   }
 })
 
+test('approve takes an OPTIONAL reason: cleaned and passed to the decision (the owner is notified with it); blank is none; over 500 is refused', async () => {
+  const h = await start('approved')
+  try {
+    const url = '/api/admin/agent-share-requests/5/approve'
+    assert.equal((await h.call(ADMIN, 'POST', url, { expectedHash: HASH, reason: '  checked the connectors\u0007  ' })).status, 200)
+    assert.equal((await h.call(ADMIN, 'POST', url, { expectedHash: HASH, reason: '   ' })).status, 200)
+    assert.deepEqual(h.calls.map((c) => c.args[0]), [
+      { id: 5, decision: 'approve', expectedHash: HASH, reason: 'checked the connectors' },
+      { id: 5, decision: 'approve', expectedHash: HASH, reason: null },
+    ])
+    const long = await h.call(ADMIN, 'POST', url, { expectedHash: HASH, reason: 'x'.repeat(501) })
+    assert.equal(long.status, 400)
+    assert.equal(long.json.code, 'reason_too_long')
+    assert.equal(h.calls.length, 2)
+  } finally {
+    await h.close()
+  }
+})
+
 test('outcomes: hash_mismatch is 409, the owner approving her own request is 403 own_request, an unknown request is 404', async () => {
   for (const [outcome, status, code] of [['stale', 409, 'hash_mismatch'], ['self_review', 403, 'own_request'], ['not_found', 404, 'not_found']] as const) {
     const h = await start(outcome)
