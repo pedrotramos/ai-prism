@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDeckPhaseTracker, alertLines, applySlideReview, bannerFor, chipFor, findingLines, summaryView } from './deckReview.ts'
+import { createDeckPhaseTracker, deckReviewOf, alertLines, applySlideReview, bannerFor, chipFor, findingLines, summaryView } from './deckReview.ts'
 import type { ReviewSummaryLike } from './deckReview.ts'
 
 const sum = (over: Partial<ReviewSummaryLike> = {}): ReviewSummaryLike => ({ checked: 4, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', ...over })
@@ -135,4 +135,21 @@ test('createDeckPhaseTracker: no phase before the stream: the first one after it
   assert.equal(t.onPhase(6, 'reviewing'), false)
   assert.equal(t.onPhase(5, 'bogus'), true)
   assert.equal(t.phase, null)
+})
+
+// GET /api/decks/:id answers the row's meta SPREAD onto the deck (server/db.ts getDeck: `...(x.meta || {})`): the persisted review is `deck.review`, there is no
+// `deck.meta`. A client that reads only `deck.meta.review` shows no chips, banner or summary for a reviewed deck (gate r2, item 1).
+test('deckReviewOf reads the review of the deck the API really returns (meta spread at the top level)', () => {
+  const review = sum({ fixed: 1, issues: 1, remaining: { text_overflow: 1 } })
+  const fromApi = { id: '2', title: 'T', slides: [], format: 'html', docVersion: 2, review, revision: 3 }
+  assert.deepEqual(deckReviewOf(fromApi), review)
+})
+
+test('deckReviewOf also reads a deck that carries it under meta (a version snapshot, an older shape) and ignores a missing or malformed one', () => {
+  const review = sum()
+  assert.deepEqual(deckReviewOf({ meta: { review } }), review)
+  assert.equal(deckReviewOf({ meta: {} }), undefined)
+  assert.equal(deckReviewOf({ review: 'nope' }), undefined)
+  assert.equal(deckReviewOf(null), undefined)
+  assert.equal(deckReviewOf(undefined), undefined)
 })
