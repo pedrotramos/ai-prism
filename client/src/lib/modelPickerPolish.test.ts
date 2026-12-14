@@ -34,5 +34,5 @@ test('Auto uses the Brain icon in the trigger, the menu entry and the meta chip;
   const msg = src('../components/Message.tsx')
   const chip = msg.slice(msg.indexOf('data-testid="route-chip"'), msg.indexOf('data-testid="route-chip"') + 600)
   assert.ok(chip.includes('Icon.Brain'), 'route chip icon')
-  assert.ok(chip.includes('routeChipLevel'), 'route chip goes through routeChipLevel')
+  assert.ok(chip.includes('chipLevel') && msg.includes('routeChipLevel(routeChip.effort)'), 'route chip goes through routeChipLevel')
 })

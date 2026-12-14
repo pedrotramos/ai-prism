@@ -31,7 +31,7 @@ import { shortMessageDate } from '../lib/date.ts'
 import RefusalNotices from './message/RefusalNotice.tsx'
 import type { EditRefusal } from './studio/versionsLogic.ts'
 import CostBadge, { fmtCost, estimateCost } from './CostBadge.tsx'
-import { routeChipOf } from '../lib/modelRouting.ts'
+import { routeChipOf, routeChipLevel } from '../lib/modelRouting.ts'
 
 // message/NoticeCard types its callbacks as optional (undefined); the row passes null when there is none (a runtime no-op).
 type VoidFn = () => void
@@ -384,6 +384,8 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
   const meta = models.find((m) => m.id === msg.model)
   // an answer the router picked (Auto): "Auto → model · level"; no record (live-share viewer, shadow, older answer) = the plain chip
   const routeChip = routeChipOf(msg)
+  // "none" / absent / unknown effort = no segment at all (it is noise, and a raw i18n key when unlabeled)
+  const chipLevel = routeChip ? routeChipLevel(routeChip.effort) : null
   const routedMeta = routeChip ? models.find((m) => m.id === routeChip.model) : undefined
   const pt = msg.prompt_tokens
   const ct = msg.completion_tokens
@@ -696,8 +698,10 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
             <span className="inline-flex items-center gap-1 whitespace-nowrap ml-auto">
               {routeChip && (
                 <span className="inline-flex items-center gap-1 font-medium text-muted" data-testid="route-chip" title={t('message.routeChipTitle', { tier: t(`models.routing.tier.${routeChip.tier}`) })}>
-                  <Icon.Sparkle size={14} className="shrink-0 text-accent-text" />
-                  {t('message.routeChip', { model: routedMeta?.label || routeChip.model, level: t(`modelPicker.effort.${routeChip.effort || 'default'}`) })}
+                  <Icon.Brain size={14} className="shrink-0 text-accent-text" />
+                  {chipLevel
+                    ? t('message.routeChip', { model: routedMeta?.label || routeChip.model, level: t(`modelPicker.effort.${chipLevel}`) })
+                    : t('message.routeChipPlain', { model: routedMeta?.label || routeChip.model })}
                 </span>
               )}
               {!routeChip && meta && (

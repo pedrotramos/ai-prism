@@ -162,6 +162,8 @@ export default {
   // reasoning effort (W3-7) and the model blurbs, resolved by model id (modelBlurb.ts)
   'modelPicker.effort': 'Reasoning effort',
   'modelPicker.effortHint': 'How much the model thinks before answering. Applies to your next messages; more effort is slower and costs more.',
+  'modelPicker.effort.none': 'None',
+  'modelPicker.effort.auto': 'Auto',
   'modelPicker.effort.default': 'Default',
   'modelPicker.effort.low': 'Low',
   'modelPicker.effort.medium': 'Medium',

@@ -165,6 +165,8 @@ const catalog: Record<keyof typeof en, string> = {
   // reasoning effort (W3-7) and the model blurbs, resolved by model id (modelBlurb.ts)
   'modelPicker.effort': 'Esfuerzo de razonamiento',
   'modelPicker.effortHint': 'Cuánto piensa el modelo antes de responder. Vale para tus próximos mensajes; más esfuerzo tarda más y cuesta más.',
+  'modelPicker.effort.none': 'Ninguno',
+  'modelPicker.effort.auto': 'Automático',
   'modelPicker.effort.default': 'Predeterminado',
   'modelPicker.effort.low': 'Bajo',
   'modelPicker.effort.medium': 'Medio',
