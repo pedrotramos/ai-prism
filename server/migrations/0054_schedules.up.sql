@@ -13,8 +13,9 @@
 -- Who may do what (FORCE ROW LEVEL SECURITY on all five, policies prefixed aisc_; the user is app.user_email, an admin also needs app.is_admin = 'on'
 -- AND a user, the SCHEDULER identity is no user AND app.scheduler = 'on', set only by server/db/agentScheduler.ts):
 --   schedules           owner ALL | admin read + admin pause (guard trigger: status, pause columns, next_run_at only) | scheduler read (every status: an
---                       UPDATE's new row must also pass the SELECT policy, and active -> paused_system changes the status) + update of ACTIVE rows
---                       (guard trigger: counters, next_run_at and active -> paused_system only)
+--                       UPDATE's new row must also pass the SELECT policy, and active -> paused_system changes the status) + update (guard trigger: counters, next_run_at and
+--                       active -> paused_system only; on a schedule that is not active, run counters and cost only, so a run that finishes after a pause is
+--                       still counted and the scheduler can never resume anything)
 --   schedule_contents   owner ALL. Nothing else.
 --   schedule_runs       owner select + update (the fire and the finish run as the owner) | scheduler select / insert / update
 --   schedule_dispatches owner select + update | scheduler select / insert / update. No admin policy.
@@ -111,6 +112,9 @@ DECLARE
   sch boolean := coalesce(current_setting('app.scheduler', true), '') = 'on' AND NULLIF(current_setting('app.user_email', true), '') IS NULL;
   sched_cols constant text[] := ARRAY['next_run_at', 'last_run_at', 'last_run_status', 'last_run_session_id', 'run_count', 'total_cost_usd',
     'priced_runs', 'consecutive_failures', 'status', 'disabled_reason', 'paused_at', 'paused_reason', 'updated_at'];
+  -- all a scheduler may change on a schedule that is NOT active (paused by the owner, an admin or the system after the claim): what a finished run adds up
+  book_cols constant text[] := ARRAY['last_run_at', 'last_run_status', 'last_run_session_id', 'run_count', 'total_cost_usd',
+    'priced_runs', 'consecutive_failures', 'updated_at'];
   admin_cols constant text[] := ARRAY['status', 'paused_reason', 'paused_at', 'next_run_at', 'updated_at'];
   old_j jsonb;
   new_j jsonb;
@@ -128,6 +132,14 @@ BEGIN
 
   -- the scheduler identity: bookkeeping, and active -> paused_system, nothing else
   IF sch THEN
+    -- a schedule that is no longer active (a run finishing after its owner, an admin or the system paused it): the run's counters and cost still add up, but the
+    -- pause, its reason and the slot are not the scheduler's to touch, so it can never resume a schedule
+    IF OLD.status <> 'active' THEN
+      IF (new_j - book_cols) IS DISTINCT FROM (old_j - book_cols) THEN
+        RAISE EXCEPTION 'schedules_guard: the scheduler may only add up a finished run on a paused schedule' USING ERRCODE = '42501';
+      END IF;
+      RETURN NEW;
+    END IF;
     IF (new_j - sched_cols) IS DISTINCT FROM (old_j - sched_cols) THEN
       RAISE EXCEPTION 'schedules_guard: the scheduler may change run bookkeeping only' USING ERRCODE = '42501';
     END IF;
@@ -185,7 +197,7 @@ BEGIN
   EXECUTE 'DROP POLICY IF EXISTS aisc_sched_read ON ai_prism.schedules';
   EXECUTE format('CREATE POLICY aisc_sched_read ON ai_prism.schedules FOR SELECT USING (%s)', sched);
   EXECUTE 'DROP POLICY IF EXISTS aisc_sched_update ON ai_prism.schedules';
-  EXECUTE format('CREATE POLICY aisc_sched_update ON ai_prism.schedules FOR UPDATE USING (%s AND status = ''active'') WITH CHECK (%s)', sched, sched);
+  EXECUTE format('CREATE POLICY aisc_sched_update ON ai_prism.schedules FOR UPDATE USING (%s) WITH CHECK (%s)', sched, sched);
 
   -- schedule_contents: the owner and nobody else (no admin, no scheduler policy)
   EXECUTE 'DROP POLICY IF EXISTS aisc_contents_owner ON ai_prism.schedule_contents';

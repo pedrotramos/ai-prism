@@ -26,6 +26,7 @@ import { recordAdminAction, SYSTEM_ACTOR } from '../audit.ts'
 import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
 import { NEUTRAL_RUN_ERRORS } from '../scheduler/run.ts'
 import type { ClaimedRun, RunOutcome } from '../scheduler/run.ts'
+import { logger } from '../log.ts'
 import { groupRuns, MAX_RUNS_PER_DISPATCH } from './schedules.ts'
 
 // The advisory-lock key of the claim lives in server/lockKeys.ts (0x41505234, "APR4"), re-exported here.
@@ -441,13 +442,13 @@ const ACTIVE_RUN = `('claimed', 'dispatched', 'running')`
  * The schedule's counters for one finished run (inside a scheduler tx): success resets the failure counter, a transient failure adds one and pauses the
  * schedule as the system ('failing') at the threshold, `pauseReason` (a permanent code) pauses at once; a skipped run or a neutral code counts for nothing.
  */
-async function applyScheduleOutcome(c: DbClient, scheduleId: string, out: ScheduleRunOutcome, o: { failureThreshold: number; pauseReason?: string | null }, now: string | null): Promise<void> {
+async function applyScheduleOutcome(c: DbClient, scheduleId: string, out: ScheduleRunOutcome, o: { failureThreshold: number; pauseReason?: string | null }, now: string | null): Promise<boolean> {
   const success = out.status === 'succeeded'
   const neutral = out.status === 'skipped' || (out.errorCode != null && NEUTRAL_RUN_ERRORS.has(out.errorCode))
   const counts = !success && !neutral
   const pause = `(status = 'active' AND ($4::text IS NOT NULL OR ($3::boolean AND consecutive_failures + 1 >= $5::int)))`
   const priced = out.costUsd != null && out.unpriced !== true
-  await c.query(
+  const r = await c.query(
     `UPDATE schedules SET
         last_run_at = ${NOW(8)}, last_run_status = $6, run_count = run_count + 1, updated_at = ${NOW(8)},
         consecutive_failures = CASE WHEN $2::boolean THEN 0 WHEN $3::boolean THEN consecutive_failures + 1 ELSE consecutive_failures END,
@@ -460,6 +461,8 @@ async function applyScheduleOutcome(c: DbClient, scheduleId: string, out: Schedu
       WHERE id = $1::bigint`,
     [scheduleId, success, counts, o.pauseReason ?? null, o.failureThreshold, out.status, priced, now, priced ? out.costUsd : 0]
   )
+  // 0 rows is never silent: the schedule is gone, or a policy hid it (the bug this guards against was a paused schedule hidden from the scheduler)
+  return (r.rowCount ?? 0) > 0
 }
 
 /** Fails the runs claimed or dispatched and never fired within staleMs, expires their dispatches and counts each as a transient failure. Inside a scheduler tx. */
@@ -474,7 +477,12 @@ async function recoverStaleSchedules(c: DbClient, now: string | null, staleMs: n
   if (dispatchIds.length) {
     await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = ANY($1::uuid[]) AND status IN ('claimed', 'dispatched')`, [dispatchIds])
   }
-  for (const row of r.rows) await applyScheduleOutcome(c, row.schedule_id, { status: 'failed', errorCode: 'dispatch_timeout' }, { failureThreshold }, now)
+  for (const row of r.rows) {
+    // a failed bookkeeping must not block every later claim: it is logged with the ids, never thrown
+    if (!(await applyScheduleOutcome(c, row.schedule_id, { status: 'failed', errorCode: 'dispatch_timeout' }, { failureThreshold }, now))) {
+      logger.warn('schedule claim: a stale run could not be counted on its schedule', { schedule_id: row.schedule_id })
+    }
+  }
   return r.rows.length
 }
 
@@ -595,7 +603,11 @@ export async function finishScheduleRun(
     if (!r.rows[0]) return false
     await c.query(`SELECT set_config('app.user_email', '', true)`)
     await asScheduler(c)
-    await applyScheduleOutcome(c, r.rows[0].schedule_id, out, { failureThreshold: o.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD, pauseReason: o.pauseReason }, now)
+    // a run is never terminal without its counters: if the schedule's row cannot be updated the whole transaction rolls back, the run stays active and the
+    // caller retries (the engine's finish does, and the stale watchdog fails it if it never lands)
+    if (!(await applyScheduleOutcome(c, r.rows[0].schedule_id, out, { failureThreshold: o.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD, pauseReason: o.pauseReason }, now))) {
+      throw new Error('schedule_bookkeeping_lost')
+    }
     return true
   })
 }
