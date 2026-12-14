@@ -1,0 +1,31 @@
+// Scheduled tasks, activation UX (design-schedules-jobs.md 7.1, 14.2). Never "job", "notebook" or "workflow" (schedules.copy.test.ts).
+// **x** renders bold. {app} is the branded app name.
+export default {
+  'schedules.row.title': 'Scheduled tasks',
+  'schedules.row.hint': 'Run your tasks at set times, even with {app} closed.',
+  'schedules.row.checking': 'Checking…',
+  'schedules.row.unavailable': "Couldn't check scheduled tasks right now. Try again in a moment.",
+  'schedules.off.hover': "Scheduled tasks haven't been set up by your administrator.",
+  'schedules.activate.cta': 'Activate scheduled tasks',
+  'schedules.activate.title': 'Activate scheduled tasks',
+  'schedules.activate.body':
+    'To run your tasks on schedule, even with {app} closed, we need your authorization once. We will open a Databricks page: click **Run all** and wait about 1 minute. Everything runs with your own permissions, and the AI usage is billed to you.',
+  'schedules.activate.disclosure': 'While this is on, {app} can start your tasks at the scheduled time, at most 48 times a day. You can turn it off whenever you like.',
+  'schedules.activate.open': 'Open and activate',
+  'schedules.activate.later': 'Not now',
+  'schedules.activate.waiting': 'Waiting for activation… When the Databricks page shows ✓, we will come back here on our own.',
+  'schedules.activate.timeout': "We didn't get the confirmation. Go back to the page we opened and click **Run all**, or try again.",
+  'schedules.activate.retry': 'Try again',
+  'schedules.activate.success': 'Scheduled tasks activated. Your tasks run at their scheduled time.',
+  'schedules.activate.done': 'Done',
+  'schedules.activate.noLink': "We couldn't open the activation page. Please ask your administrator for help.",
+  'schedules.turnOff.title': 'Turn off scheduled tasks?',
+  'schedules.turnOff.body': 'No task will run until you turn it on again.',
+  'schedules.turnOff.confirm': 'Turn off',
+  'schedules.turnOff.cancel': 'Cancel',
+  'schedules.turnOff.failed': "Couldn't turn it off right now. Try again.",
+  'schedules.broken.reactivate': 'Your scheduled tasks stopped because the authorization was removed. Activate again to continue.',
+  'schedules.broken.contactAdmin': 'Your scheduled tasks stopped because of a configuration problem. Please ask your administrator for help.',
+  'schedules.degraded.title': 'Scheduled tasks are unstable',
+  'schedules.degraded.body': 'Some runs failed in the last few hours. Your tasks stay scheduled and {app} tries again at the next time.',
+}

@@ -204,7 +204,7 @@ test('POST of a good registration verifies as the SP and stores it active', asyn
   try {
     const r = await s.call('POST', ANA, GOOD)
     assert.equal(r.status, 200)
-    assert.deepEqual(r.json, { state: 'active', jobId: 777, scriptVersion: 1, verifiedAt: NOW.toISOString(), jobTags: r.json.jobTags, minVersion: 1, appName: 'ai-prism' })
+    assert.deepEqual(r.json, { state: 'active', jobId: 777, scriptVersion: 1, verifiedAt: NOW.toISOString(), jobTags: r.json.jobTags, minVersion: 1, appName: 'ai-prism', capability: 'ok', degraded: false, activateUrl: null })
     assert.deepEqual(s.spCalls, ['get:777'])
     assert.equal(s.rows.get(ANA)?.state, 'active')
     const g = await s.call('GET', ANA)

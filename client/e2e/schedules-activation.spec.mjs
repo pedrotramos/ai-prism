@@ -8,6 +8,14 @@ import { newVariantContext, clickSettings } from './lib.mjs'
 
 const URL_ACTIVATE = 'https://adb-1.example.net/#workspace/Workspace/Users/dep@example.com/.bundle/ai-prism/dev/files/schedules/activate'
 const VIEW = (over = {}) => ({ state: 'none', capability: 'ok', degraded: false, activateUrl: URL_ACTIVATE, jobTags: {}, minVersion: 1, appName: 'ai-prism', ...over })
+// The poll chains each request after the previous answer, so virtual time is advanced in 5 s steps with a real pause for the
+// stubbed fetch to answer; one runFor(60 s) would fire one tick only.
+const advance = async (page, ms) => {
+  for (let left = ms; left > 0; left -= 5000) {
+    await page.clock.runFor(Math.min(5000, left))
+    await page.waitForTimeout(40)
+  }
+}
 const OFF_HOVER = "Scheduled tasks haven't been set up by your administrator."
 
 async function open(browser, { answer = VIEW(), theme = 'dark', uiLang = 'en', clock = false } = {}) {
@@ -28,17 +36,27 @@ async function open(browser, { answer = VIEW(), theme = 'dark', uiLang = 'en', c
     if (a && a.__status) return r.fulfill({ status: a.__status, contentType: 'application/json', body: JSON.stringify(a.body) })
     return r.fulfill({ json: a })
   })
-  await page.route('https://adb-1.example.net/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>stub</title>' }))
+  await ctx.route('https://adb-1.example.net/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>stub</title>' }))
   if (clock) await page.clock.install()
   await page.goto('/#/chat')
-  await clickSettings(page)
-  await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
+  if (uiLang === 'en') {
+    await clickSettings(page)
+    await page.getByRole('button', { name: 'Preferences', exact: true }).first().click()
+  } else {
+    await page.locator('#app-sidebar [data-user-menu-trigger]').click()
+    await page.getByRole('menuitem', { name: 'Configurações', exact: true }).click()
+    await page.getByRole('button', { name: 'Preferências', exact: true }).first().click()
+  }
   const row = page.getByTestId('schedules-row')
   await expect(row).toBeVisible()
-  return { ctx, page, row, s, errors, sw: row.getByRole('switch', { name: 'Scheduled tasks' }), dialog: page.getByRole('dialog', { name: 'Activate scheduled tasks' }) }
+  return { ctx, page, row, s, errors, sw: row.getByRole('switch'), dialog: page.getByRole('dialog', { name: 'Activate scheduled tasks' }) }
 }
 
-const noJobWords = async (page) => expect(await page.locator('body').innerText()).not.toMatch(/\b(jobs?|notebooks?|workflows?)\b/i)
+// only what the schedules UI renders (the row and its dialogs), not the rest of the app's fixtures
+const noJobWords = async (page) => {
+  const text = (await page.getByTestId('schedules-row').innerText()) + '\n' + (await page.getByRole('dialog').allInnerTexts()).join('\n')
+  expect(text).not.toMatch(/\b(jobs?|notebooks?|workflows?)\b/i)
+}
 
 test('feature_off: the switch is disabled and the hover says the admin has not set it up (D63)', async ({ browser }) => {
   const { ctx, row, sw, errors } = await open(browser, { answer: VIEW({ capability: 'feature_off' }) })
@@ -103,11 +121,11 @@ test('waiting: after the click the dialog says it is waiting and polls every 5 s
   const before = s.gets
   await dialog.getByRole('link', { name: 'Open and activate' }).click()
   await expect(dialog).toContainText('Waiting for activation')
-  await page.clock.runFor(5000)
-  await expect.poll(() => s.gets).toBeGreaterThan(before)
+  await advance(page, 5000)
+  expect(s.gets).toBeGreaterThan(before)
   const mid = s.gets
-  await page.clock.runFor(10_000)
-  await expect.poll(() => s.gets).toBeGreaterThanOrEqual(mid + 2)
+  await advance(page, 10_000)
+  expect(s.gets).toBeGreaterThanOrEqual(mid + 2)
   await ctx.close()
 })
 
@@ -116,10 +134,10 @@ test('timeout: after 5 min with no activation the dialog offers to try again, an
   await sw.click()
   await dialog.getByRole('link', { name: 'Open and activate' }).click()
   await expect(dialog).toContainText('Waiting for activation')
-  await page.clock.runFor(5 * 60_000 + 6000)
+  await advance(page, 5 * 60_000 + 6000)
   await expect(dialog).toContainText("We didn't get the confirmation")
   const after = s.gets
-  await page.clock.runFor(60_000)
+  await advance(page, 60_000)
   expect(s.gets).toBe(after)
   await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Try again' }).click()
@@ -132,10 +150,10 @@ test('active (detected while waiting): the dialog says activated, the switch tur
   s.answer = (n) => (n >= 3 ? VIEW({ state: 'active', jobId: 7 }) : VIEW())
   await sw.click()
   await dialog.getByRole('link', { name: 'Open and activate' }).click()
-  await page.clock.runFor(15_000)
+  await advance(page, 15_000)
   await expect(dialog).toContainText('Scheduled tasks activated')
   const done = s.gets
-  await page.clock.runFor(60_000)
+  await advance(page, 60_000)
   expect(s.gets).toBe(done)
   await dialog.getByRole('button', { name: 'Done' }).click()
   await expect(dialog).toHaveCount(0)
@@ -178,17 +196,17 @@ test('polling stops when the dialog closes (counted as requests)', async ({ brow
   const { ctx, page, s, sw, dialog } = await open(browser, { clock: true })
   await sw.click()
   await dialog.getByRole('link', { name: 'Open and activate' }).click()
-  await page.clock.runFor(10_000)
+  await advance(page, 10_000)
   await dialog.getByRole('button', { name: 'Not now' }).click()
   await expect(dialog).toHaveCount(0)
   const closed = s.gets
-  await page.clock.runFor(120_000)
+  await advance(page, 120_000)
   expect(s.gets).toBe(closed)
   await ctx.close()
 })
 
 test('the row follows the UI language (pt-BR) and says no job, notebook or workflow in any state', async ({ browser }) => {
-  const { ctx, page, row, sw } = await open(browser, { uiLang: 'pt-BR' })
+  const { ctx, page, row, sw } = await open(browser, { uiLang: 'pt' })
   await expect(row).toContainText('Agendamentos')
   await sw.click()
   await expect(page.getByRole('dialog', { name: 'Ativar agendamentos' })).toContainText('Executar tudo')

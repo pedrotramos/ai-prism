@@ -43,18 +43,19 @@ function clock() {
   return {
     now: () => t,
     setTimer: (fn: () => void, ms: number) => { timers.set(++id, { at: t + ms, fn }); return id },
-    clearTimer: (h: number) => void timers.delete(h),
+    clearTimer: (h: unknown) => void timers.delete(h as number),
     pending: () => timers.size,
     async advance(ms: number) {
       const end = t + ms
+      const flush = () => new Promise<void>((r) => setImmediate(r))
+      await flush()
       for (;;) {
         const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0]
         if (!next || next[1].at > end) break
         t = next[1].at
         timers.delete(next[0])
         next[1].fn()
-        await Promise.resolve()
-        await Promise.resolve()
+        await flush()
       }
       t = end
     },
