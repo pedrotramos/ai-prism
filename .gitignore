@@ -25,3 +25,6 @@ scratch-decks/
 
 # kilobrain workspace
 .kilobrain/
+
+# orchestrator workspace (briefs, design notes): never committed
+.kilobrain/
