@@ -5,6 +5,8 @@ import UcSkillsAdminCard from './UcSkillsAdminCard.tsx'
 import UcSkillsUserCard from './UcSkillsUserCard.tsx'
 import type { UcSkillEntry } from '../lib/ucSkills.ts'
 import { getJSON, postJSON, putJSON, del, postForm } from '../api.ts'
+import UnsavedPrompt from './UnsavedPrompt.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
 import { useModalDialog } from '../lib/useModalDialog.ts'
@@ -292,15 +294,22 @@ function SkillEditorModal({ skill, isAdmin, onClose, onSaved, onError, returnFoc
   const [tried, setTried] = useState(false) // show required-field errors after the first save attempt
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
-  useModalDialog(dialogRef, { onClose, returnFocus })
+  // Unsaved edits: Esc, the scrim, X and Cancel ask save / discard / keep editing first
+  const initial = useRef(JSON.stringify([skill?.name || '', skill?.title || '', skill?.description || '', skill?.body || '', (skill?.triggers || []).join(', '), skill?.scope || 'user']))
+  const dirty = JSON.stringify([name, title, description, body, triggers, scope]) !== initial.current
+  const [asking, setAsking] = useState(false)
+  const requestClose = () => (dirty && !busy ? setAsking(true) : onClose())
+  useModalDialog(dialogRef, { onClose: requestClose, returnFocus })
+  // the Settings footer bar mirrors the editor's draft, so closing Settings asks too
+  useSettingsUnsaved({ dirty, save: () => save(), discard: onClose })
   const required = (v: string) => (tried && !v.trim() ? t('skills.fieldRequired') : '')
 
-  const save = async () => {
-    if (busy) return
+  const save = async (): Promise<boolean> => {
+    if (busy) return false
     setTried(true)
     if (!title.trim() || !description.trim() || !body.trim()) {
       setErr(t('skills.validationRequired'))
-      return
+      return false
     }
     setErr('')
     setBusy(true)
@@ -317,9 +326,11 @@ function SkillEditorModal({ skill, isAdmin, onClose, onSaved, onError, returnFoc
       if (skill) await putJSON(`/api/skills/${skill.id}`, payload)
       else await postJSON('/api/skills', payload)
       onSaved()
+      return true
     } catch (e) {
       setErr((e as Error).message)
       onError?.((e as Error).message)
+      return false
     } finally {
       setBusy(false)
     }
@@ -327,7 +338,7 @@ function SkillEditorModal({ skill, isAdmin, onClose, onSaved, onError, returnFoc
 
   return (
     <div className="fixed inset-0 z-modal-nested grid place-items-center p-4">
-      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={onClose} />
+      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={requestClose} />
       <div
         ref={dialogRef}
         role="dialog"
@@ -338,7 +349,7 @@ function SkillEditorModal({ skill, isAdmin, onClose, onSaved, onError, returnFoc
       >
         <div className="flex items-center justify-between">
           <h3 id={titleId} className="font-bold text-heading">{editing ? t('skills.editTitle') : t('skills.writeTitle')}</h3>
-          <button type="button" onClick={onClose} aria-label={t('common.close')} className="grid place-items-center w-9 h-9 rounded-lg hover:bg-[var(--surface-3)] text-[var(--muted)]">
+          <button type="button" onClick={requestClose} aria-label={t('common.close')} className="grid place-items-center w-9 h-9 rounded-lg hover:bg-[var(--surface-3)] text-[var(--muted)]">
             <Icon.Close size={18} />
           </button>
         </div>
@@ -405,14 +416,14 @@ function SkillEditorModal({ skill, isAdmin, onClose, onSaved, onError, returnFoc
         )}
         <div className="flex justify-end gap-2 pt-1">
           <button
-            onClick={onClose}
+            onClick={requestClose}
             disabled={busy}
             className="rounded-xl border border-[var(--border)] hover:bg-[var(--surface-3)] text-body px-4 py-2 disabled:opacity-50"
           >
             {t('common.cancel')}
           </button>
           <button
-            onClick={save}
+            onClick={() => void save()}
             disabled={busy}
             className="rounded-xl bg-action text-on-action hover:opacity-90 font-semibold text-body px-4 py-2 disabled:opacity-50"
           >
@@ -420,6 +431,17 @@ function SkillEditorModal({ skill, isAdmin, onClose, onSaved, onError, returnFoc
           </button>
         </div>
       </div>
+      {asking && (
+        <UnsavedPrompt
+          busy={busy}
+          failed={!!err}
+          onKeep={() => setAsking(false)}
+          onDiscard={onClose}
+          onSave={async () => {
+            if (await save()) setAsking(false)
+          }}
+        />
+      )}
     </div>
   )
 }
