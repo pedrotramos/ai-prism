@@ -5,16 +5,22 @@
 # (redirect https://<app-url>/api/oauth-connection/callback, scopes listed by the admin card). Then, as the deployer:
 #
 #   1. databricks secrets create-scope ai-prism-oauth -p <PROFILE>
-#      databricks secrets put-secret ai-prism-oauth client-id -p <PROFILE>
-#      databricks secrets put-secret ai-prism-oauth client-secret -p <PROFILE>
-#      databricks secrets put-secret ai-prism-oauth token-keys -p <PROFILE>
-#      (token-keys: `k1:<base64 of 32 random bytes>`, e.g. `openssl rand -base64 32`; never commit any of the three)
+#      read -rs -p 'Client id: ' K && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-id -p <PROFILE>; unset K
+#      read -rs -p 'Client secret: ' K && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-secret -p <PROFILE>; unset K
+#      printf 'k1:%s' "$(openssl rand -base64 32)" | databricks secrets put-secret ai-prism-oauth token-keys -p <PROFILE>
+#      (values are typed without echo or generated in-process and read from stdin, never in the process list, so no
+#      --string-value. token-keys: `k1:<base64 of 32 random bytes>`; never commit any of the three)
 #   2. cp bundle/optional/oauth-connection.yml.example bundle/optional/oauth-connection.yml
 #      (databricks.yml includes bundle/optional/*.yml; this .example is not matched)
-#   3. deploy with the variables, e.g.
-#      databricks bundle deploy -p <PROFILE> -t dev --var oauth_connection_secret_scope=ai-prism-oauth \
-#        --var oauth_connection_client_id_key=client-id --var oauth_connection_client_secret_key=client-secret \
-#        --var oauth_connection_token_keys_key=token-keys
+#   3. deploy with the variables. ./deploy.sh has no flag for them, but it runs `bundle deploy` and the Databricks CLI reads
+#      BUNDLE_VAR_<variable> from the environment, so export them before it:
+#        export BUNDLE_VAR_oauth_connection_secret_scope=ai-prism-oauth BUNDLE_VAR_oauth_connection_client_id_key=client-id \
+#          BUNDLE_VAR_oauth_connection_client_secret_key=client-secret BUNDLE_VAR_oauth_connection_token_keys_key=token-keys
+#        ./deploy.sh <PROFILE> [CATALOG]
+#      or, with the manual commands (docs/onboarding-deployment.md, Option B):
+#        databricks bundle deploy -p <PROFILE> -t dev --var oauth_connection_secret_scope=ai-prism-oauth \
+#          --var oauth_connection_client_id_key=client-id --var oauth_connection_client_secret_key=client-secret \
+#          --var oauth_connection_token_keys_key=token-keys
 #   4. uncomment OAUTH_CONNECTION_CLIENT_ID, OAUTH_CONNECTION_CLIENT_SECRET and AI_PRISM_TOKEN_KEYS (each with its
 #      `valueFrom`) in app.yaml and redeploy, then enable the connection in Settings -> Administrators.
 #

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=aca7d9a2e17d3620b4a1167d699e51a56b85bc17 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=a21e94aed4b8d91e4c4409bc65f9fa15fedd6793 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -46,9 +46,11 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
   com `openpgp: key expired` no `bundle deploy`. A CLI ≥ 1.20 guarda a credencial no
   keyring do SO (se um token antigo em cache atrapalhar, rode `databricks auth login`
   de novo ou exporte `DATABRICKS_AUTH_STORAGE=plaintext`).
-  **Faixa suportada:** o bundle é verificado (`bundle validate` e `bundle plan`) na CLI
-  **v1.28.0** (recomendada; versões 1.x mais novas devem funcionar) com o engine
-  **direct**. Versões abaixo da 1.20 são recusadas pelo `./deploy.sh` e pelo `deploy.ps1`. O engine Terraform só existe na CLI **1.19 ou mais
+  **Faixa suportada:** o **mínimo é a 1.20** (o `./deploy.sh` e o `deploy.ps1` recusam
+  qualquer versão mais antiga, e nada mais fixa versão). O bundle é verificado (`bundle
+  validate` e `bundle plan`) na CLI **v1.28.0** (recomendada), e um deploy novo completo
+  também funcionou na **v1.30.0**; outras versões 1.x devem funcionar. Todas usam o engine
+  **direct**. O engine Terraform só existe na CLI **1.19 ou mais
   antiga** (removido na 1.20.0): numa CLI mais nova, deixe `DATABRICKS_BUNDLE_ENGINE`
   sem definir ou use `direct`; `terraform` dá erro. O `bundle validate` sozinho não
   garante que o deploy funcione (ele não resolve todas as referências), então rode
@@ -59,9 +61,11 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
   ```
 - Permissão para criar **Databricks App**, **SQL Warehouse**, **Lakebase** e
   **Jobs** (o bundle cria todos). Para a UDF de Python e o Volume de imagens, você
-  precisa poder criar (ou já ter) o catálogo `ai_prism` — se não tiver `CREATE
-  CATALOG` no metastore, aponte para um catálogo existente com
-  `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`.
+  precisa poder criar (ou já ter) o catálogo `ai_prism`. **Num metastore compartilhado, ou
+  num workspace onde você não tem `CREATE CATALOG`, o padrão falha: passe um catálogo
+  existente que você possa usar como segundo argumento, `./deploy.sh <PROFILE> <CATALOGO>`**
+  (com os comandos manuais, `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`).
+  Você precisa de `USE CATALOG` e `CREATE SCHEMA` nele.
 - **Node.js 22.18+** e **npm** (`engines` do `package.json`; os testes end-to-end pedem 22.19+), com
   `npm ci --include=dev` feito: o `deploy.sh`/`deploy.ps1` compila os artefatos antes do deploy
   e roda o smoke depois (ver o passo 3).
@@ -104,6 +108,7 @@ recebem o perfil da CLI como argumento (nenhum host é fixado) e são idempotent
 
 ```bash
 ./deploy.sh <PROFILE> [CATALOGO]                 # CATALOGO padrão: ai_prism
+./deploy.sh <PROFILE> <EXISTING-CATALOG>       # sem CREATE CATALOG (metastore compartilhado): um catálogo existente
 ./deploy.sh --tag cost_center=1234 --tag area=Finanças <PROFILE>
 ./deploy.sh --lakebase-suspend-minutes 30 --usage-policy-id <id> <PROFILE>
 ./deploy.sh --skip-build --skip-smoke <PROFILE>   # artefatos do disco, sem smoke
@@ -167,6 +172,35 @@ A interface do notebook é em inglês; os campos são `catalog` (catálogo), `ac
 mesmo `deploy.sh` num cluster, onde em geral não há Node: lá o deploy usa os artefatos
 já compilados do zip de release e precisa de `AI_PRISM_SKIP_BUILD=1` e
 `AI_PRISM_SKIP_SMOKE=1` (rode o smoke depois, de uma máquina com Node, como na Opção B).
+
+> **Catálogo padrão.** Sem o segundo argumento o deploy usa `ai_prism` e o job de
+> auto-config tenta criá-lo. Isso exige `CREATE CATALOG` no metastore. Num metastore
+> compartilhado (workspaces FEVM, a maioria das contas corporativas) você normalmente não
+> tem essa permissão: passe um catálogo existente (`./deploy.sh <PROFILE> main`, por
+> exemplo), e o app cria o schema `default` e o Volume de imagens dentro dele.
+
+**Secrets opcionais (`APP_AUDIT_HASH_KEY`, a chave de tokens A2A, busca web com chave).** Os
+arquivos `bundle/optional/*.yml.example` recebem o scope e o nome do secret como variáveis
+do bundle, e o `./deploy.sh` não tem opção para elas. Não precisa: ele roda `bundle deploy`,
+e a CLI da Databricks lê **`BUNDLE_VAR_<variável>`** do ambiente, então exporte as variáveis
+antes do script. Para a chave de hash da auditoria:
+
+```bash
+databricks secrets create-scope ai-prism-audit -p <PROFILE>
+# gerada no próprio processo e lida do stdin: nunca ecoada, nunca na lista de processos
+printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
+cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
+export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
+./deploy.sh <PROFILE> [CATALOG]
+```
+
+Não use `--string-value` para o secret: o valor apareceria na lista de processos e no
+histórico do shell. `databricks secrets put-secret <scope> <key>` lê o valor do stdin (ou
+pergunta, num terminal), então envie-o por pipe como acima, ou digite sem eco com
+`read -rs -p 'Valor: ' K && printf %s "$K" | databricks secrets put-secret ...; unset K`.
+Mantenha o mesmo valor entre deploys. Os nomes das variáveis de cada recurso estão no
+cabeçalho do respectivo `bundle/optional/*.yml.example`. Na Opção B, use `--var nome=valor`
+no `bundle deploy` em vez das variáveis de ambiente.
 
 **Opcional: `APP_AUDIT_HASH_KEY`.** Não é necessária para fazer o deploy. Quando você a liga a um recurso de secret (veja o exemplo comentado em `app.yaml`), a trilha de auditoria do admin guarda hashes *com chave* dos identificadores, que um dicionário de e-mails não consegue reverter. Sem ela, o app usa o digest legado sem chave e apenas registra o aviso de boot `APP_AUDIT_HASH_KEY is not set`; nada mais muda. Mantenha a mesma chave entre deploys: uma chave nova muda todo hash novo.
 
@@ -236,6 +270,25 @@ O que o bundle (`databricks.yml`) gerencia:
 
 Ao final, `databricks bundle summary -p <PROFILE> -t dev` mostra a URL pública da
 App (atrás do OAuth do workspace).
+
+### Verificar o app publicado (health)
+
+O `GET /api/health` fica na **URL do app**, não no host do workspace; por isso
+`databricks api get /api/health` responde *Not Found* (ele chama o host do workspace). Chame
+a URL do app com `curl` e um bearer token OAuth da CLI. O token vai direto para o header da
+requisição e nunca é impresso:
+
+```bash
+APP_URL=$(databricks apps get ai-prism -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['url'])")
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H @<(printf 'Authorization: Bearer %s' "$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")") \
+  "$APP_URL/api/health"      # 200 = o processo e o banco respondem
+```
+
+(`bash` ou `zsh`; a substituição de processo `@<(...)` mantém o token fora da linha de
+comando.) Tire `-o /dev/null -w ...` para ler o corpo, `{"status":"ok","db":"ok",...}`; veja
+[docs/operations.md](../operations.md), seção 1, para as respostas. Um `302` ou uma página HTML
+de login significa que o token não foi aceito: rode `databricks auth login -p <PROFILE>` de novo.
 
 ### Sobre a UDF de Python (`execute_python`)
 
