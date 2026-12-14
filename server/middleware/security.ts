@@ -239,6 +239,9 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/skills/uc/:id/mode', 'default'),
   // first-visit tour state (w1-tour): a status word and a step number
   route('PUT', '/api/tour', 'default'),
+  // scheduled tasks: the activation page registers the caller's bridge, and deactivation forgets it (a few ids and a small ACL report)
+  route('POST', '/api/schedules/bridge', 'default'),
+  route('DELETE', '/api/schedules/bridge', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters

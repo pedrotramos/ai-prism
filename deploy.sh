@@ -305,6 +305,14 @@ PY
 RESOURCE_TAGS_JSON="$(apply_resource_tags "$TARGET")"
 export BUNDLE_VAR_resource_tags_json="$RESOURCE_TAGS_JSON"
 
+# The activation page of scheduled tasks (bundle/schedules/) writes the app name into the user's bridge script. It is a constant
+# the deploy writes here, never a parameter at run time. Gitignored (databricks.yml sync.include ships it).
+python3 - "$APP" <<'PY'
+import json, os, sys
+os.makedirs('bundle/schedules', exist_ok=True)
+json.dump({'APP_NAME': sys.argv[1]}, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
+PY
+
 # `databricks bundle summary` as JSON. CLI 1.28 refuses it when the profile's workspace_id
 # differs from the workspace it connects to; say how to fix that instead of the raw error.
 bundle_summary() { # <extra bundle args...>
