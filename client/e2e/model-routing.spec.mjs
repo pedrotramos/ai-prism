@@ -300,3 +300,36 @@ for (const theme of ['light', 'dark']) {
     await ctx.close()
   })
 }
+
+// default = Auto while routing is on (the "Padrão" badge moves off the first model); routing off keeps today's default
+const badge = (panel) => panel.locator('[data-model-item]', { has: panel.page().locator('text=/^Default$/') })
+for (const theme of ['light', 'dark']) {
+  test(`routing on: the Default badge is on Auto and nowhere else; a new chat uses Auto (${theme})`, async ({ browser }) => {
+    const { ctx, page } = await open(browser, { theme })
+    const panel = await openPicker(page)
+    await expect(panel.getByText('Default', { exact: true })).toHaveCount(1)
+    await expect(panel.locator('[data-auto-item]').getByText('Default', { exact: true })).toHaveCount(1)
+    await expect(panel.locator('[data-model-item]:not([data-auto-item])').getByText('Default', { exact: true })).toHaveCount(0)
+    await expect(page.locator('[data-composer]').getByRole('button', { name: 'Model: Auto' })).toBeVisible()
+    await expect(panel.locator('[data-auto-item]')).toBeVisible()
+    await shot(page, `picker-default-${theme}`)
+    await ctx.close()
+  })
+}
+
+test('routing off: the badge stays on the first catalog model, no Auto entry', async ({ browser }) => {
+  const { ctx, page } = await open(browser, { routing: { available: false, tiers: { complex: null, balanced: null, fast: null } } })
+  const panel = await openPicker(page)
+  await expect(panel.getByText('Default', { exact: true })).toHaveCount(1)
+  await expect(panel.locator('[data-model-item]').first()).toContainText('Default')
+  await expect(panel.locator('[data-auto-item]')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('an explicit user preference keeps its model for a new chat even with routing on', async ({ browser }) => {
+  const { ctx, page } = await open(browser)
+  await ctx.addInitScript((id) => localStorage.setItem('prism-model-pref', id), base.models[2].id)
+  await openPicker(page)
+  await expect(page.locator('[data-composer]').getByRole('button', { name: `Model: ${base.models[2].label}` })).toBeVisible()
+  await ctx.close()
+})
