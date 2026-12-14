@@ -13,6 +13,7 @@ const ITEM = { id: 5, agentId: 12, agentName: 'Weekly report', ownerLabel: 'ana@
 async function openAgentsTab(browser, baseURL, variant, pending) {
   const ctx = await newVariantContext(browser, variant)
   const page = await ctx.newPage()
+  await page.setViewportSize({ width: 1280, height: 900 })
   await page.route('**/api/me', (r) => json(r, { email: 'admin@example.com', isAdmin: true, isOwner: true }))
   await page.route('**/api/agents/status', (r) => json(r, { enabled: false, reason: 'env_off' }))
   await page.route('**/api/admin/agent-share-requests**', (r) => json(r, { requests: new URL(r.request().url()).searchParams.get('status') === 'pending' ? pending : [] }))
@@ -26,6 +27,7 @@ async function openAgentsTab(browser, baseURL, variant, pending) {
 const shot = async (page, name) => {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
   await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
 
