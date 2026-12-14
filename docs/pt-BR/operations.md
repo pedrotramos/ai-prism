@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=5250baccf9265e2f52e324d53b0048a33cd92358 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7aa6b11819de27f07820bdb48a5be378ece783e2 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1159,6 +1159,8 @@ O modelo de imagem de um turno é sempre um que o admin habilitou (Configuraçõ
 
 `GENIE_FULL_EXPORT=on` (literal exato `on`, sem espaços nas pontas, qualquer caixa, no `env` do `app.yaml`, depois republique: é lido a cada requisição) a liga. Ausente, vazio, `off` ou qualquer outro valor a mantém desligada: as quatro rotas de exportação respondem 404 como se não existissem, e o payload das mensagens não traz `exportRefs`, então o cliente não tem o que mostrar. Exige que o usuário tenha CAN USE no warehouse `SQL_WAREHOUSE_ID` e SELECT nas tabelas da consulta; `GENIE_EXPORT_MAX_BYTES` só pode baixar o teto de 1 GiB.
 
+Só respostas do Genie One são exportáveis: uma resposta que rodou SQL pelo Genie One. Um turno respondido por um Genie space (a ferramenta Genie por espaço) não oferece a exportação completa; ali o link direto para a Genie continua sendo o caminho para o resultado completo.
+
 O statement roda com o token do usuário trocado pelo escopo somente leitura `sql:restricted-query` em `/oidc/v1/token`. A troca foi medida com um token OAuth de usuário, **não** com o token on-behalf-of de um app implantado, então confira uma vez no deploy real (P1b) antes de deixar o recurso ligado:
 
 1. Faça o deploy com `GENIE_FULL_EXPORT=on`, pergunte à Genie One algo que devolva uma tabela e inicie uma exportação (`POST /api/sessions/:id/messages/:messageId/tool-calls/:callId/full-export`).
@@ -1168,6 +1170,7 @@ O statement roda com o token do usuário trocado pelo escopo somente leitura `sq
 |---|---|---|
 | `202`, depois o status vira `ready` e o arquivo baixa | O workspace aceita o token on-behalf-of do app para `sql:restricted-query`. | Deixe ligada. |
 | `503` `readonly_unavailable`, e a linha de log `genie_readonly_exchange_failed` com o status HTTP e o código de erro OAuth | A troca foi recusada. Nenhum statement foi enviado (nunca há retorno ao token do próprio usuário). | Volte `GENIE_FULL_EXPORT` para `off` e republique; "Abrir na Genie" continua. Informe o status e o código de erro OAuth. |
+| `202`, `ready` em segundos, e depois o pedido do arquivo responde `502` com `genie_export_file_failed (link_invalid: scheme_<classe>, upstream_status=200)` no log | O workspace respondeu ao pedido do chunk com 200 e um link que não é `https`. `<classe>` é a classe do esquema do link, de uma lista fixa (`https`, `http`, `dbfs`, `s3`, `relative`, `other`); o valor nunca é registrado. Só links pré-assinados `https` são uma forma documentada da Statement Execution API, então o app recusa os demais (não os busca e nunca envia um token a eles). | Reporte a classe da linha de log; não desligue o recurso só por isso, a exportação em si rodou. Veja a tabela de etapas abaixo. |
 | `409` `not_exportable` | A resposta não tem o que exportar (o statement da Genie não teve sucesso, ou não é uma consulta única), ou o Databricks recusou o statement na sessão somente leitura. | Nenhuma: esperado para essa resposta. |
 
 A linha de log traz só o motivo, o status HTTP e o código de erro OAuth, nunca um token. Para desligar a exportação a qualquer momento, remova a variável ou use `off`, e republique.
@@ -1178,7 +1181,7 @@ A linha de log traz só o motivo, o status HTTP e o código de erro OAuth, nunca
 |---|---|---|
 | `chunk_link` (status, código de erro) | O workspace recusou dar o link do chunk (por exemplo `NOT_FOUND` para um statement fechado ou inexistente, 4xx/5xx). | O id do statement e o escopo do token do usuário (`sql`); tente a exportação de novo. |
 | `chunk_link_network` (código de erro) | O app não alcançou o host do workspace. | A política de rede de saída do app para `DATABRICKS_HOST`. |
-| `link_invalid` (`no_link`, `scheme`, `malformed`) | O workspace respondeu sem um link `https` utilizável. | Reporte: o formato da resposta mudou. |
+| `link_invalid` (`no_link`; `scheme_<classe>` ou `malformed_<classe>`, classe entre `https`, `http`, `dbfs`, `s3`, `relative`, `other`) | O workspace respondeu sem um link `https` utilizável. A classe diz o que veio no lugar (nunca o valor). | Reporte a classe: o formato da resposta não é o link `https` pré-assinado documentado. |
 | `storage` (status) | O armazenamento recusou o link pré-assinado (um 403 é tentado de novo uma vez com link novo). | O firewall de armazenamento ou a política de rede do workspace deve permitir o endereço de saída do app para o host de armazenamento. |
 | `storage_network` (código de erro como `ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`) | O app não conseguiu conectar ao armazenamento em nuvem. | A política de rede de saída do app: o host de armazenamento dos links do resultado precisa estar acessível. |
 | `stream` / `stream_broken` | O corpo quebrou antes / depois do primeiro byte. | Tente de novo; se repetir, reporte o código. |

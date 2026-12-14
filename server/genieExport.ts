@@ -301,6 +301,19 @@ const UNDICI_CODES = new Set([
   'UND_ERR_RESPONSE_STATUS_CODE', 'UND_ERR_INFO', 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH', 'UND_ERR_NOT_SUPPORTED',
   'UND_ERR_INVALID_ARG', 'UND_ERR_INVALID_RETURN_VALUE', 'UND_ERR_HEADERS_OVERFLOW', 'UND_ERR_RES_EXCEEDED_MAX_SIZE', 'UND_ERR_PRX_TLS',
 ])
+/**
+ * The class of a link's scheme, for the log: one of a FIXED list, never the value (a presigned link is a credential). `relative` is a path with no scheme;
+ * everything that is not one of the named schemes is `other`.
+ */
+function linkSchemeClass(raw: string): 'https' | 'http' | 'dbfs' | 's3' | 'relative' | 'other' {
+  const m = /^([A-Za-z][A-Za-z0-9+.-]{0,15}):/.exec(raw.trim())
+  if (m) {
+    const scheme = m[1]!.toLowerCase()
+    return scheme === 'https' || scheme === 'http' || scheme === 'dbfs' || scheme === 's3' ? scheme : 'other'
+  }
+  return /^\/(?!\/)/.test(raw.trim()) ? 'relative' : 'other'
+}
+
 /** A workspace `error_code` to log: an allowlisted code, `other` for anything else, empty when there is none. */
 function workspaceCode(c: unknown): string {
   if (typeof c !== 'string' || !c) return ''
@@ -596,10 +609,10 @@ export function createExportService(deps: ExportServiceDeps = {}) {
               if (link?.external_link) {
                 const u = new URL(String(link.external_link))
                 if (u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:')) url = u
-                else why = 'scheme'
+                else why = `scheme_${linkSchemeClass(String(link.external_link))}`
               }
             } catch {
-              why = 'malformed'
+              why = `malformed_${linkSchemeClass(String(link?.external_link ?? ''))}`
             }
             if (!url) throw fileFailed('link_invalid', { status: 502, upstream: lr.status, code: why })
             // only the link's own headers; an Authorization one is never forwarded, ours included
