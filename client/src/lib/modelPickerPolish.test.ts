@@ -36,3 +36,9 @@ test('Auto uses the Brain icon in the trigger, the menu entry and the meta chip;
   assert.ok(chip.includes('Icon.Brain'), 'route chip icon')
   assert.ok(chip.includes('chipLevel') && msg.includes('routeChipLevel(routeChip.effort)'), 'route chip goes through routeChipLevel')
 })
+
+test('Brain and Sparkle carry their own data-icon identity (the e2e spec reads it from the DOM)', () => {
+  const icons = src('../components/Icons.tsx')
+  assert.match(icons, /export const Brain = [\s\S]*?data-icon="brain"/)
+  assert.match(icons, /export const Sparkle = [\s\S]*?data-icon="sparkle"/)
+})

@@ -29,6 +29,13 @@ async function open(browser, { routing = ROUTING_ON, theme = 'dark', locale, mob
   })
   return { ctx, page }
 }
+const BRAIN_PATH = 'M12 5a3 3 0 1 0-5.997.125'
+async function expectBrain(scope) {
+  const icon = scope.locator('svg[data-icon="brain"]').first()
+  await expect(icon).toBeVisible()
+  await expect(icon.locator('path').first()).toHaveAttribute('d', new RegExp('^' + BRAIN_PATH.replace(/[.]/g, '\\.')))
+  await expect(scope.locator('[data-icon="sparkle"]')).toHaveCount(0)
+}
 const modelButton = (page) => page.locator('[data-composer]').getByRole('button', { name: /^Model:/ })
 const openPicker = async (page) => {
   await SCREENS.welcome(page, PORT)
@@ -135,6 +142,7 @@ test('the answer chip reads "Auto → model · level" with the router cost; a vi
   await runTurn(page, { model: ROUTED.id, model_route: ROUTE })
   const chip = page.getByTestId('route-chip')
   await expect(chip).toHaveText(`Auto → ${ROUTED.label} · High`)
+  await expectBrain(chip)
   await expect(page.getByTestId('route-cost')).toBeVisible()
   await expect(page.getByTestId('route-cost')).toHaveAttribute('title', /OpenJev/)
   await page.waitForTimeout(450) // the message fades in
@@ -281,9 +289,13 @@ for (const theme of ['light', 'dark']) {
   test(`picker: the Auto trigger and entry wear the brain glyph (${theme})`, async ({ browser }) => {
     const { ctx, page } = await open(browser, { theme })
     const panel = await openPicker(page)
-    await expect(modelButton(page).locator('svg').first()).toBeVisible()
-    await expect(panel.locator('[data-auto-item] svg').first()).toBeVisible()
-    await page.waitForTimeout(300)
+    // the glyph itself, not just "some icon": the brain's identity and its first path, and never the sparkle
+    for (const scope of [modelButton(page), panel.locator('[data-auto-item]')]) {
+      await expectBrain(scope)
+    }
+    await expect(panel.locator('[data-icon="sparkle"]')).toHaveCount(0)
+    await expect(modelButton(page).locator('[data-icon="sparkle"]')).toHaveCount(0)
+    await expect(panel.locator('[data-auto-item]')).toBeVisible() // painted before the screenshot
     await shot(page, `picker-open-${theme}`)
     await ctx.close()
   })
