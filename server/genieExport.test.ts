@@ -1013,7 +1013,9 @@ const failLines = async (setup: (w: World) => void, expectStatus: number) => {
     const { exportId } = await startAndWait(w)
     const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
     assert.equal(r.status, expectStatus)
-    return { line: lines.find((l) => l.includes('genie_export_file_failed')), all: lines.join('\n'), w }
+    const found = lines.filter((l) => l.includes('genie_export_file_failed'))
+    assert.equal(found.length, 1, `exactly one warning per failed download, got ${found.length}`)
+    return { line: found[0], all: lines.join('\n'), w }
   } finally {
     setLogWriter(prev)
     await w.close()
@@ -1030,7 +1032,8 @@ test('file failure: the chunk endpoint refuses (HTTP 404, NOT_FOUND) -> 502 fail
   assert.ok(r.line, r.all.slice(0, 400))
   assert.match(r.line!, /chunk_link/)
   assert.match(r.line!, /NOT_FOUND/)
-  assert.match(r.line!, /"status":404/)
+  assert.match(r.line!, /"status":502/)
+  assert.match(r.line!, /upstream_status=404/)
   assert.ok(!r.line!.includes('secret-looking'), 'the workspace message is not echoed')
   noSecrets(r.all, r.w)
 })
@@ -1039,7 +1042,8 @@ test('file failure: storage refuses the presigned link twice (403) -> 502 failed
   const r = await failLines((w) => { w.storage.mode = 'forbid' }, 502)
   assert.ok(r.line, r.all.slice(0, 400))
   assert.match(r.line!, /storage/)
-  assert.match(r.line!, /"status":403/)
+  assert.match(r.line!, /"status":502/)
+  assert.match(r.line!, /upstream_status=403/)
   noSecrets(r.all, r.w)
 })
 
@@ -1047,6 +1051,7 @@ test('file failure: storage is unreachable (connection reset) -> 502 failed AND 
   const r = await failLines((w) => { w.storage.mode = 'reset' }, 502)
   assert.ok(r.line, r.all.slice(0, 400))
   assert.match(r.line!, /storage_network/)
+  assert.match(r.line!, /"status":502/)
   noSecrets(r.all, r.w)
 })
 
@@ -1055,6 +1060,8 @@ test('file failure: the workspace answers 200 with no usable link -> 502 failed 
   assert.ok(r.line, r.all.slice(0, 400))
   assert.match(r.line!, /link_invalid/)
   assert.match(r.line!, /no_link/)
+  assert.match(r.line!, /"status":502/)
+  assert.match(r.line!, /upstream_status=200/)
   noSecrets(r.all, r.w)
 })
 
@@ -1143,7 +1150,9 @@ test('file failure logging: a storage body failure before the first byte logs st
 })
 
 test('file failure logging: a storage body failure after the first byte logs stream_broken once', async () => {
-  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(Buffer.from(`${header}x,1,y\n`)); controller.error(new Error('body failed')) } })
+  // controller.error() right after enqueue() discards the queued chunk (Streams spec), so the error must come on the NEXT pull for a byte to be out first
+  let pulls = 0
+  const body = new ReadableStream<Uint8Array>({ async pull(controller) { if (pulls++ === 0) return controller.enqueue(Buffer.from(`${header}x,1,y\n`)); await new Promise((r) => setTimeout(r, 30)); controller.error(new Error('body failed')) /* after the first byte was written */ } })
   const result = await pipeFailure(streamFetcher(body))
   assert.equal(result.warnings.length, 1)
   assert.match(result.warnings[0]!, /genie_export_file_failed \(stream_broken/)

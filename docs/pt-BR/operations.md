@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=37d1c0391f2f7c27dc945521117cc666de3f7614 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=5250baccf9265e2f52e324d53b0048a33cd92358 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1172,7 +1172,7 @@ O statement roda com o token do usuário trocado pelo escopo somente leitura `sq
 
 A linha de log traz só o motivo, o status HTTP e o código de erro OAuth, nunca um token. Para desligar a exportação a qualquer momento, remova a variável ou use `off`, e republique.
 
-**O caminho do download e seus modos de falha.** `GET /api/full-exports/:id/file` é o último passo: para cada pedaço (chunk) do resultado o app pede ao workspace um link novo com o token da própria pessoa (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; o token somente leitura é recusado aí), depois busca esse link pré-assinado no armazenamento em nuvem **sem** cabeçalho `Authorization` e envia os bytes ao navegador. Uma falha antes do primeiro byte responde `502 {"error":"failed"}` e grava uma linha `warn`, `genie_export_file_failed (<etapa>[: <código>])`, com o status HTTP quando houver (nunca um link, uma assinatura, um token ou SQL):
+**O caminho do download e seus modos de falha.** `GET /api/full-exports/:id/file` é o último passo: para cada pedaço (chunk) do resultado o app pede ao workspace um link novo com o token da própria pessoa (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; o token somente leitura é recusado aí), depois busca esse link pré-assinado no armazenamento em nuvem **sem** cabeçalho `Authorization` e envia os bytes ao navegador. Uma falha antes do primeiro byte responde `502 {"error":"failed"}` (um erro de rede do workspace no link do chunk continua respondendo `500`) e grava exatamente uma linha `warn`, `genie_export_file_failed (<etapa>[: <código>, upstream_status=<n>])`. O `status` dela é o status HTTP que o app responde; `upstream_status` é o que o workspace ou o armazenamento disse, quando diferem. O código é um de uma lista fixa (`NOT_FOUND`, `PERMISSION_DENIED`, `ECONNRESET`, `ENOTFOUND`, ...) ou `other`; a linha nunca traz um link, uma assinatura, um token, SQL ou o texto de mensagem do outro lado:
 
 | Etapa no log | Significado | O que verificar |
 |---|---|---|

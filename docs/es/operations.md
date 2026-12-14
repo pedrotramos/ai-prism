@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=37d1c0391f2f7c27dc945521117cc666de3f7614 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=5250baccf9265e2f52e324d53b0048a33cd92358 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1184,7 +1184,7 @@ El statement corre con el token del usuario cambiado por el scope de solo lectur
 
 La línea de log lleva solo el motivo, el estado HTTP y el código de error OAuth, nunca un token. Para apagar la exportación en cualquier momento, quite la variable o use `off`, y republique.
 
-**La ruta de la descarga y sus modos de falla.** `GET /api/full-exports/:id/file` es el último paso: por cada fragmento (chunk) del resultado la app pide al workspace un enlace nuevo con el token de la propia persona (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; el token de solo lectura es rechazado ahí), luego obtiene ese enlace prefirmado del almacenamiento en la nube **sin** cabecera `Authorization` y envía los bytes al navegador. Una falla antes del primer byte responde `502 {"error":"failed"}` y escribe una línea `warn`, `genie_export_file_failed (<etapa>[: <código>])`, con el estado HTTP cuando lo hay (nunca un enlace, una firma, un token ni SQL):
+**La ruta de la descarga y sus modos de falla.** `GET /api/full-exports/:id/file` es el último paso: por cada fragmento (chunk) del resultado la app pide al workspace un enlace nuevo con el token de la propia persona (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; el token de solo lectura es rechazado ahí), luego obtiene ese enlace prefirmado del almacenamiento en la nube **sin** cabecera `Authorization` y envía los bytes al navegador. Una falla antes del primer byte responde `502 {"error":"failed"}` (un error de red del workspace en el enlace del chunk sigue respondiendo `500`) y escribe exactamente una línea `warn`, `genie_export_file_failed (<etapa>[: <código>, upstream_status=<n>])`. Su `status` es el estado HTTP con que responde la app; `upstream_status` es lo que dijo el workspace o el almacenamiento, cuando difieren. El código es uno de una lista fija (`NOT_FOUND`, `PERMISSION_DENIED`, `ECONNRESET`, `ENOTFOUND`, ...) u `other`; la línea nunca lleva un enlace, una firma, un token, SQL ni el texto del mensaje del otro lado:
 
 | Etapa en el log | Significado | Qué verificar |
 |---|---|---|
