@@ -27,7 +27,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-connections.md` | `5a5beb9` | [current](pt-BR/mcp-connections.md) | [machine](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `a3994e7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
-| `docs/onboarding-deployment.md` | `25f3592` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
+| `docs/onboarding-deployment.md` | `2a98867` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
 | `docs/operations.md` | `7aa6b11` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |

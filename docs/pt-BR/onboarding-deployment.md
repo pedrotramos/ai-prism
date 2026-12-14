@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=25f3592b09db346cb21789f6832e1cea343d2558 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2a98867065e4480381158c1009806543946982d5 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -157,6 +157,14 @@ O script, nesta ordem:
    (inclusive se a publicação ou o smoke falharem), e o script só termina com sucesso
    com o hand-off fechado. Sem `node` no PATH o hand-off nunca é aberto: o app continua
    no `public` e o script falha no fim.
+
+**Pasta de ativação dos agendamentos.** O mesmo job dá ao grupo `users` a permissão `CAN_RUN` em `bundle/schedules` nos arquivos do bundle (a página que o usuário abre uma vez para ativar os agendamentos) e depois confere que o service principal do app **não** tem nenhuma permissão ali: nem a própria, nem por um grupo (grupos de grupos incluídos), nem nada acima de exatamente `CAN_RUN` para `users`. Quem puder escrever nessa pasta pode executar código como cada usuário que ativar os agendamentos. O passo faz o job falhar, e com ele o deploy, em vez de só avisar, quando:
+
+- não encontra a pasta ou não consegue ler a lista de acesso (falha de get-status ou de leitura do ACL);
+- o service principal do app tem alguma permissão ali, ou o SCIM não consegue resolver os grupos dele ou não o conhece;
+- a lista de acesso está vazia ou não tem o formato documentado.
+
+Corrija a causa que o log indica e faça o deploy de novo. Um `databricks bundle deploy` solto que pule o job deixa a pasta só com quem fez o deploy, o que falha de forma segura: os usuários não conseguem abrir a página de ativação e continuam não ativados, e o app continua sem acesso de escrita.
 
 O script sai com código diferente de zero se qualquer passo falhar, inclusive o smoke.
 Um smoke que falha **não desfaz** o deploy: a versão nova já está no ar, então leia a

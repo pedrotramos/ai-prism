@@ -100,11 +100,11 @@ acl = [
   {'user_name': 'me', 'all_permissions': [{'permission_level': 'IS_OWNER', 'inherited': False}]},
   {'group_name': 'users', 'all_permissions': [{'permission_level': 'CAN_RUN', 'inherited': False}]},
 ]
-print(f(acl, SP))
+print(f(acl, SP, lambda: set()))
 acl2 = acl + [{'service_principal_name': SP, 'all_permissions': [{'permission_level': 'CAN_READ', 'inherited': True}]}]
-print(f(acl2, SP))
+print(f(acl2, SP, lambda: set()))
 acl3 = acl + [{'service_principal_name': SP, 'all_permissions': [{'permission_level': 'CAN_EDIT', 'inherited': False}, {'permission_level': 'CAN_RUN', 'inherited': True}]}]
-print(f(acl3, SP))
+print(f(acl3, SP, lambda: set()))
 `)
   assert.equal(out, "[]\n['CAN_READ']\n['CAN_EDIT', 'CAN_RUN']")
 })
@@ -160,7 +160,7 @@ print(f([owner, g('Devs', 'CAN_EDIT')], SP, lambda: {'devs'}))
 print(f([owner, g('devs', 'CAN_EDIT')], SP, lambda: {'other'}))
 print(f([owner, g('admins', 'CAN_MANAGE', True)], SP, lambda: {'admins'}))
 print(f([owner, g('users', 'CAN_EDIT')], SP, lambda: {'users'}))
-print(f([owner, g('users', 'CAN_RUN')], SP, None))
+print(f([owner, g('users', 'CAN_RUN')], SP, lambda: set()))
 `)
   assert.equal(out, "[]\n['CAN_EDIT']\n['CAN_EDIT']\n[]\n['CAN_MANAGE']\n['CAN_EDIT']\n[]")
 })
@@ -250,4 +250,21 @@ except Exception: print('refused')
 else: print('accepted')
 `)
   assert.equal(out, 'refused')
+})
+
+test('a folder ACL entry without exactly one principal, or with a non-list or non-string permission, is refused; users CAN_RUN plus anything else counts', () => {
+  const out = runPy(extractAll + `
+P = [{'permission_level': 'CAN_RUN', 'inherited': False}]
+bad = {'no principal': {'all_permissions': P}, 'two principals': {'user_name': 'a', 'group_name': 'b', 'all_permissions': P},
+       'empty principal': {'user_name': '', 'all_permissions': P}, 'perms not a list': {'user_name': 'a', 'all_permissions': 'x'},
+       'perm not a dict': {'user_name': 'a', 'all_permissions': ['CAN_RUN']}, 'level not a string': {'user_name': 'a', 'all_permissions': [{'permission_level': 3}]}}
+for label, e in bad.items():
+    try: f([owner, e], SP, lambda: set())
+    except Exception: print(label, 'refused')
+    else: print(label, 'ACCEPTED')
+print(f([owner, {'group_name': 'users', 'all_permissions': [{'permission_level': 'CAN_RUN'}, {'permission_level': 'CAN_READ'}]}], SP, lambda: set()))
+`)
+  assert.ok(!/ACCEPTED/.test(out), out)
+  assert.equal(out.split('\n').length, 7)
+  assert.ok(out.endsWith("['CAN_RUN', 'CAN_READ']"), out)
 })

@@ -162,6 +162,14 @@ The script runs these steps, in this order:
    succeeds when the hand-off is closed. Without `node` on the PATH the hand-off is
    never opened: the app keeps running on `public` and the script fails at the end.
 
+**Scheduling activation folder.** The same job gives the `users` group `CAN_RUN` on `bundle/schedules` in the bundle files (the page a user opens once to turn scheduling on) and then checks that the app service principal has **no** permission there: not its own, not through a group (groups of groups included), and nothing above exactly `CAN_RUN` for `users`. Anyone who can write that folder can run code as every user who activates scheduling. The step fails the job, and so the deploy, instead of warning, when:
+
+- it cannot find the folder or read its access list (get-status or ACL read failure);
+- the app service principal holds any permission there, or SCIM cannot resolve its groups or does not know it;
+- the access list is empty or not in the documented shape.
+
+Fix the cause the log names and deploy again. A bare `databricks bundle deploy` that skips the job leaves the folder deployer-only, which fails closed: users cannot open the activation page and stay not activated, and the app still has no write access.
+
 The script exits non-zero if any step fails, the smoke included. A failed smoke
 does **not** roll the deploy back: the new version is already live, so read the
 smoke table before you give users access. Without `npm` on the PATH, the script

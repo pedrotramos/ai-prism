@@ -5,6 +5,6 @@
 
 ### Deploy notes
 
-- The deploying user needs no new step: the folder grant is made by the post-deploy configuration job. If it prints a warning, a workspace admin gives the `users` group `CAN_RUN` on `<bundle files>/bundle/schedules`.
-- The post-deploy configuration job now fails (and so does the deploy) if the app service principal holds any permission on the scheduling folder. A bare `databricks bundle deploy` that skips that job leaves the folder deployer-only, which fails closed: users cannot open the activation page.
+- The deploying user needs no new step: the post-deploy configuration job (`ai_prism_auto_config`) gives the `users` group `CAN_RUN` on `<bundle files>/bundle/schedules`. **That step now fails the job, and so the deploy, instead of warning,** when it cannot find the folder (get-status), cannot read its access list, or cannot establish that the app service principal holds nothing there. To recover, fix the cause the log names and deploy again; do not skip the job.
+- The same step fails the job if the app service principal holds any permission on the folder: its own, one it gets through a group (groups of groups included, resolved through SCIM), or a `users` grant above exactly `CAN_RUN` (every principal is in `users`). It also fails if the service principal is not found by SCIM or the access list is malformed. A bare `databricks bundle deploy` that skips that job leaves the folder deployer-only, which fails closed: users cannot open the activation page, and the app has no write access.
 - Never add `workspace.workspace`, `jobs`, `sandbox` or `all-apis` to `user_api_scopes`: a test fails the build if they appear.

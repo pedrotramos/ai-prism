@@ -686,7 +686,8 @@ except Exception as e:  # non-fatal
 # with every activating user's rights). Anything it holds FAILS this job, and so the deploy: not a warning. That covers a grant to
 # the SP itself and a grant to any group it belongs to (resolved through SCIM, groups of groups included). It fails closed: an ACL
 # that cannot be read or is not the documented shape, a membership that cannot be resolved, or an unknown SP or folder id all fail.
-# The one grant that is ours and is ignored is `users` at CAN_RUN above (read and run only; it cannot change the files).
+# The one grant that is ours and is ignored is `users` at exactly CAN_RUN above (read and run only; it cannot change the files). Every
+# principal is implicitly in `users`, so any `users` grant above that counts as the SP's.
 # A bare `databricks bundle deploy` that skips this job leaves the folder deployer-only, which fails closed too (users cannot open
 # the activation page; the SP still has no write access). Outside the non-fatal grant above on purpose.
 def _sched_resolve_groups(sp):
@@ -711,28 +712,33 @@ def _sched_resolve_groups(sp):
     return set(seen.values())
 
 
-def _sched_sp_levels(acl, sp, member_of=None):
-    """Every permission level the principal `sp` holds on the folder in `acl` (a list of access_control_list entries): its own, and
-    those of every group it belongs to. `member_of` is a callable returning the set of group names, called only when the ACL names a
-    group that needs resolving; it may raise (the caller fails the job). Raises on an empty or malformed ACL."""
-    if not sp or not isinstance(acl, list) or not acl:
-        raise RuntimeError("the folder ACL is empty or unreadable")
-    levels, groups = [], None
+def _sched_sp_levels(acl, sp, member_of):
+    """Every permission level the principal `sp` holds on the folder in `acl` (a list of access_control_list entries): its own, those of
+    every group it belongs to, and every grant to `users` other than exactly CAN_RUN (every principal is implicitly in `users`, whether
+    or not SCIM lists it). `member_of` returns the set of group names the SP belongs to and is ALWAYS called: an SP id SCIM does not know
+    makes it raise, and that fails the job. Raises on an empty list or on any entry that is not exactly one principal with a non-empty
+    list of permissions."""
+    if not sp or not isinstance(acl, list) or not acl or not callable(member_of):
+        raise RuntimeError("the folder ACL is empty or unreadable, or the app service principal cannot be resolved")
+    groups = {g.lower() for g in member_of()}
+    levels = []
     for e in acl:
-        perms = e.get("all_permissions") if isinstance(e, dict) else None
-        if not isinstance(perms, list):
+        if not isinstance(e, dict):
             raise RuntimeError("the folder ACL is not in the documented shape")
-        names = [p.get("permission_level") for p in perms]
-        if e.get("service_principal_name") == sp:
-            levels += names
-        elif e.get("group_name"):
-            if e["group_name"] == "users" and set(names) <= {"CAN_RUN"}:
-                continue  # our own grant above
-            if groups is None:
-                if member_of is None:
-                    raise RuntimeError("group membership of the app service principal cannot be resolved")
-                groups = {g.lower() for g in member_of()}
-            if e["group_name"].lower() in groups:
+        who = [k for k in ("user_name", "group_name", "service_principal_name") if k in e]
+        perms = e.get("all_permissions")
+        if len(who) != 1 or not isinstance(e[who[0]], str) or not e[who[0]] or not isinstance(perms, list) or not perms or not all(isinstance(p, dict) and isinstance(p.get("permission_level"), str) for p in perms):
+            raise RuntimeError("the folder ACL is not in the documented shape")
+        names = [p["permission_level"] for p in perms]
+        if who[0] == "service_principal_name":
+            if e["service_principal_name"] == sp:
+                levels += names
+        elif who[0] == "group_name":
+            name = e["group_name"].lower()
+            if name == "users":
+                if set(names) != {"CAN_RUN"}:
+                    levels += names  # our own grant is exactly CAN_RUN; anything above it is the SP's too
+            elif name in groups:
                 levels += names
     return levels
 
