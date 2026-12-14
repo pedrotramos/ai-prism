@@ -38,6 +38,7 @@ function fakeClock(start: number) {
     },
     live: () => q.filter((x) => !x.cleared && x.at >= t).length,
     async advanceTo(end: number) {
+      await settle() // the boot read resolves before the first timer exists
       for (;;) {
         const next = q.filter((x) => !x.cleared).sort((a, b) => a.at - b.at || a.seq - b.seq)[0]
         if (!next || next.at > end) break
@@ -148,7 +149,7 @@ test('AC5 a slot 30 days away fires on time through a timer chain: no delay abov
 })
 
 test('the 15-minute re-arm is pure memory: a quiet day costs no database call', async () => {
-  const start = Date.parse('2026-12-01T00:00:00Z')
+  const start = Date.parse('2026-12-02T00:00:00Z')
   const clock = fakeClock(start)
   const f = fakeDb(clock, [mk(clock, '1', 'ana@test.invalid', MONTHLY)])
   const { e } = engine(clock, f.db)

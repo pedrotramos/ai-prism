@@ -25,6 +25,8 @@ export const SHARE_SWEEP_LOCK_KEY = 0x41505235
 export const MAINTENANCE_LOCK_KEY = 0x41505236
 /** The turn-run sweep: recovers expired runs, deletes ended runs' events after 1 h and the runs after 30 days (server/retention.ts). "APR7". */
 export const TURN_SWEEP_LOCK_KEY = 0x41505237
+/** The scheduled-task claim tick (schedules, dispatches), transaction level (server/db/agentScheduler.ts claimScheduleDispatches). "APR8"; apart from APR4 so a schedule claim never makes an agent claim answer `locked`. */
+export const SCHEDULE_CLAIM_LOCK_KEY = 0x41505238
 /** The deploy's first-admin audit seed, transaction level (server/audit.ts recordBootstrapAdminSeeds). 'AIPR' + W2-17. */
 export const BOOTSTRAP_AUDIT_LOCK_KEY = 0x41495052_0817
 
@@ -37,6 +39,7 @@ export const LOCK_KEYS = {
   SHARE_SWEEP_LOCK_KEY,
   MAINTENANCE_LOCK_KEY,
   TURN_SWEEP_LOCK_KEY,
+  SCHEDULE_CLAIM_LOCK_KEY,
   BOOTSTRAP_AUDIT_LOCK_KEY,
 } as const
 

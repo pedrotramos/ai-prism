@@ -344,6 +344,7 @@ test('claim: a run claimed or dispatched and never fired within staleMs fails as
   const a = await seed({ dueInMs: -MIN })
   const r1 = await claim()
   assert.equal(r1.dispatches.length, 1)
+  await q(`UPDATE schedules SET next_run_at = now() + interval '30 days' WHERE id = $1`, [a.id]) // no second slot inside the test window
   const later = new Date(Date.now() + 40 * MIN)
   const r2 = await claim({ now: later, staleMs: 30 * MIN })
   assert.equal(r2.recovered, 1)

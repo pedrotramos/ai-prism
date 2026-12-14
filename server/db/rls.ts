@@ -142,6 +142,11 @@ export const RLS_0045_TABLES = Object.freeze(['agent_catalog', 'user_agent_state
 // nonce and an expiry: nothing per-user). ENABLE + FORCE (no definer reads it).
 export const RLS_0052_TABLES = Object.freeze(['a2a_oauth_states'])
 
+// created with their policies and the guard trigger by 0054_schedules (v2-scope sched-t1): scheduled tasks that run as the user through the user's bridge
+// job. Owner rows; an admin reads and pauses schedules only; the SCHEDULER identity claims and keeps bookkeeping; schedule_contents is owner-only (no admin,
+// no scheduler policy). All ENABLE + FORCE (no definer reads them).
+export const RLS_0054_TABLES = Object.freeze(['schedules', 'schedule_contents', 'schedule_runs', 'schedule_dispatches', 'schedule_bridges'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -162,4 +167,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0044_TABLES,
   ...RLS_0045_TABLES,
   ...RLS_0052_TABLES,
+  ...RLS_0054_TABLES,
 ])
