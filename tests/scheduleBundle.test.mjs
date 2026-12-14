@@ -122,3 +122,97 @@ test('auto_config fails the job loudly when the app SP has any permission on the
   const grant = ac.slice(ac.indexOf('try:\n    _sched_id'), ac.indexOf('except Exception as e:  # non-fatal'))
   assert.ok(!/raise RuntimeError/.test(grant), 'the assertion is not swallowed by the non-fatal grant')
 })
+
+test('auto_config fails closed when it cannot read the folder ACL', () => {
+  const ac = acSource()
+  const start = ac.indexOf('if app_sp_client_id and "_sched_id" in globals() and _sched_id:')
+  const end = ac.indexOf('# COMMAND ----------', start)
+  assert.ok(start >= 0 && end > start)
+  const block = ac.slice(start, end)
+  const out = runPy(`
+block = ${JSON.stringify(block)}
+def fail_call(*args): raise RuntimeError('403')
+ns = {'app_sp_client_id': 'sp-1', '_sched_id': 'folder-1', '_sched_dir': '/Workspace/schedules', '_sched_call': fail_call, '_sched_sp_levels': lambda acl, sp: []}
+try: exec(block, ns)
+except RuntimeError: print('refused')
+else: raise AssertionError('unreadable ACL must fail closed')
+`)
+  assert.equal(out, 'refused')
+})
+
+const extractAll = `
+import re
+src = open(${JSON.stringify(root + 'bundle/auto_config.py')}, encoding='utf-8').read()
+ns = {'quote': __import__('urllib.parse', fromlist=['quote']).quote}
+for name in ('_sched_sp_levels', '_sched_resolve_groups'):
+    m = re.search(r'^def ' + name + r'\\(.*?(?=^\\S)', src, re.S | re.M)
+    assert m, 'auto_config.py has no ' + name
+    exec(m.group(0), ns)
+f, resolve = ns['_sched_sp_levels'], ns['_sched_resolve_groups']
+SP = 'sp-1'
+owner = {'user_name': 'me', 'all_permissions': [{'permission_level': 'IS_OWNER', 'inherited': False}]}
+def g(name, level, inh=False): return {'group_name': name, 'all_permissions': [{'permission_level': level, 'inherited': inh}]}
+`
+
+test('a group grant the app SP gets through a group it belongs to counts, however deep; our own users CAN_RUN does not', () => {
+  const out = runPy(extractAll + `
+print(f([owner, g('users', 'CAN_RUN')], SP, lambda: set()))
+print(f([owner, g('devs', 'CAN_EDIT')], SP, lambda: {'devs'}))
+print(f([owner, g('Devs', 'CAN_EDIT')], SP, lambda: {'devs'}))
+print(f([owner, g('devs', 'CAN_EDIT')], SP, lambda: {'other'}))
+print(f([owner, g('admins', 'CAN_MANAGE', True)], SP, lambda: {'admins'}))
+print(f([owner, g('users', 'CAN_EDIT')], SP, lambda: {'users'}))
+print(f([owner, g('users', 'CAN_RUN')], SP, None))
+`)
+  assert.equal(out, "[]\n['CAN_EDIT']\n['CAN_EDIT']\n[]\n['CAN_MANAGE']\n['CAN_EDIT']\n[]")
+})
+
+test('membership that cannot be resolved fails; so does a malformed or empty ACL', () => {
+  const out = runPy(extractAll + `
+def boom(): raise RuntimeError('scim 403')
+for label, acl, grp in [('unresolvable', [owner, g('devs', 'CAN_RUN')], boom), ('no resolver', [owner, g('devs', 'CAN_RUN')], None), ('empty', [], lambda: set()),
+                        ('not a list', None, lambda: set()), ('entry not a dict', [owner, 'x'], lambda: set()), ('no perms', [owner, {'group_name': 'a'}], lambda: set()),
+                        ('perms not a list', [owner, {'group_name': 'a', 'all_permissions': 3}], lambda: set())]:
+    try: f(acl, SP, grp)
+    except Exception: print(label, 'refused')
+    else: print(label, 'ACCEPTED')
+`)
+  assert.ok(!/ACCEPTED/.test(out), out)
+  assert.equal(out.split('\n').length, 7)
+})
+
+test('the group resolver walks the groups of groups and fails on anything it cannot read', () => {
+  const out = runPy(extractAll + `
+tree = {'g1': {'groups': [{'value': 'g2', 'display': 'parent'}]}, 'g2': {'groups': [{'value': 'g1', 'display': 'child'}]}}
+def call_ok(method, path, body=None):
+    if 'ServicePrincipals' in path: return {'Resources': [{'id': '5', 'groups': [{'value': 'g1', 'display': 'child'}]}]}
+    return tree[path.split('/Groups/')[1].split('?')[0]]
+ns['_sched_call'] = call_ok
+print(sorted(resolve(SP)))
+def call_none(method, path, body=None): return {'Resources': []}
+ns['_sched_call'] = call_none
+try: resolve(SP)
+except Exception: print('no such SP refused')
+def call_bad(method, path, body=None):
+    if 'ServicePrincipals' in path: return {'Resources': [{'id': '5', 'groups': [{'display': 'x'}]}]}
+ns['_sched_call'] = call_bad
+try: resolve(SP)
+except Exception: print('malformed group refused')
+`)
+  assert.equal(out, "['child', 'parent']\nno such SP refused\nmalformed group refused")
+})
+
+test('an unknown SP id or folder id also fails the job (absence cannot be established)', () => {
+  const ac = acSource()
+  const start = ac.indexOf('if app_sp_client_id and "_sched_id" in globals() and _sched_id:')
+  const end = ac.indexOf('# COMMAND ----------', start)
+  const out = runPy(`
+block = ${JSON.stringify(ac.slice(start, end))}
+for ns in ({'app_sp_client_id': '', '_sched_id': 'f'}, {'app_sp_client_id': 'sp', '_sched_id': None}, {'app_sp_client_id': 'sp'}):
+    ns.update({'_sched_dir': '/x', '_sched_call': lambda *a, **k: {}, '_sched_sp_levels': lambda *a: [], '_sched_resolve_groups': lambda sp: set()})
+    try: exec(block, ns)
+    except RuntimeError: print('refused')
+    else: print('ACCEPTED')
+`)
+  assert.equal(out, 'refused\nrefused\nrefused')
+})

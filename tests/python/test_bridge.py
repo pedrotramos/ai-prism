@@ -226,6 +226,61 @@ class OwnAcl(unittest.TestCase):
         c, _, _, _ = run(w=FakeW(acl=[self.OWNER, entry(SP_APP_ID, "CAN_MANAGE_RUN", kind="service_principal_name"), entry("admins", "CAN_MANAGE", True, "group_name")]))
         self.assertEqual(c, 0)
 
+    def test_an_unrecognized_sp_permission_level_fails_closed(self):
+        c, _, _, post = run(w=FakeW(acl=[self.OWNER, entry(SP_APP_ID, "CAN_MANAGE_FUTURE", kind="service_principal_name")]))
+        self.assertEqual([request["kind"] for request in post.requests], [])
+        self.assertEqual(c, 1)
+
+    def test_a_missing_acl_field_fails_closed_before_exchange(self):
+        w = FakeW()
+        original = w.api_client.do
+
+        def missing_acl(method, path, **kwargs):
+            if path.startswith("/api/2.0/permissions/jobs/"):
+                return {"job_id": 42}
+            return original(method, path, **kwargs)
+
+        w.api_client.do = missing_acl
+        c, out, _, post = run(w=w)
+        self.assertEqual([request["kind"] for request in post.requests], [])
+        self.assertEqual(c, 1)
+        self.assertIn("acl_unreadable", out)
+
+    def test_only_the_documented_shape_is_accepted(self):
+        sp = entry(SP_APP_ID, "CAN_MANAGE_RUN", kind="service_principal_name")
+        bad_acls = {
+            "empty list": [],
+            "no owner": [sp],
+            "entry not a dict": [self.OWNER, sp, "bob"],
+            "no all_permissions": [self.OWNER, sp, {"user_name": "bob@example.com"}],
+            "empty all_permissions": [self.OWNER, sp, {"user_name": "bob@example.com", "all_permissions": []}],
+            "all_permissions not a list": [self.OWNER, sp, {"user_name": "bob@example.com", "all_permissions": {"permission_level": "CAN_VIEW"}}],
+            "no principal": [self.OWNER, sp, {"all_permissions": [{"permission_level": "CAN_VIEW", "inherited": False}]}],
+            "two principals": [self.OWNER, sp, {"user_name": "a@b.c", "group_name": "g", "all_permissions": [{"permission_level": "CAN_VIEW", "inherited": False}]}],
+            "unknown level on another principal": [self.OWNER, sp, entry("bob@example.com", "CAN_MANAGE_FUTURE")],
+            "level not a string": [self.OWNER, sp, {"user_name": "bob@example.com", "all_permissions": [{"permission_level": 3, "inherited": False}]}],
+            "inherited not a bool": [self.OWNER, sp, {"user_name": "bob@example.com", "all_permissions": [{"permission_level": "CAN_VIEW", "inherited": "no"}]}],
+            "unknown entry key": [self.OWNER, sp, {"user_name": "bob@example.com", "role": "x", "all_permissions": [{"permission_level": "CAN_VIEW", "inherited": False}]}],
+            "unknown permission key": [self.OWNER, sp, {"user_name": "bob@example.com", "all_permissions": [{"permission_level": "CAN_VIEW", "inherited": False, "grant": "x"}]}],
+        }
+        for name, acl in bad_acls.items():
+            c, out, _, post = run(w=FakeW(acl=acl))
+            self.assertEqual((c, post.requests), (1, []), name)
+            self.assertIn("acl_unreadable", out, name)
+
+    def test_a_non_dict_or_acl_not_a_list_response_fails_closed(self):
+        for resp in (None, [], "x", {"access_control_list": None}, {"access_control_list": "x"}, {"access_control_list": {}}):
+            w = FakeW()
+            orig = w.api_client.do
+            w.api_client.do = lambda method, path, _o=orig, _r=resp, **kw: _r if path.startswith("/api/2.0/permissions/jobs/") else _o(method, path, **kw)
+            c, out, _, post = run(w=w)
+            self.assertEqual((c, post.requests), (1, []), repr(resp))
+
+    def test_the_documented_extra_fields_are_accepted(self):
+        sp = {"display_name": "app", "service_principal_name": SP_APP_ID, "all_permissions": [{"permission_level": "CAN_MANAGE_RUN", "inherited": False, "inherited_from_object": ["/jobs/1"]}]}
+        c, _, _, _ = run(w=FakeW(acl=[self.OWNER, sp]))
+        self.assertEqual(c, 0)
+
     def test_the_sp_with_a_direct_and_an_inherited_level_is_judged_by_the_highest(self):
         both = {"service_principal_name": SP_APP_ID, "all_permissions": [{"permission_level": "CAN_MANAGE_RUN", "inherited": False}, {"permission_level": "CAN_MANAGE", "inherited": True}]}
         self.assert_refused([self.OWNER, both])
