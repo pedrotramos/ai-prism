@@ -7,13 +7,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import crypto from 'node:crypto'
+import { Writable } from 'node:stream'
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import { buildGenieOneRefs, columnsMatch, linkFullResults } from './genieExport.ts'
+import { buildGenieOneRefs, columnsMatch, createExportService, GenieExportError, linkFullResults } from './genieExport.ts'
 import { fitRefsToBudget } from './resultRefsBudget.ts'
 import { setLogWriter } from './log.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
@@ -1079,4 +1080,71 @@ test('real-API shape: a statement response with `result.external_links`, `manife
   } finally {
     await w.close()
   }
+})
+
+async function pipeFailure(fetcher: typeof fetch) {
+  const lines: string[] = []
+  const previous = setLogWriter((line) => lines.push(line))
+  const service = createExportService({ env: { DATABRICKS_HOST: 'https://workspace.invalid' }, fetch: fetcher, audit: () => {} })
+  const now = Date.now()
+  const entry = { id: 'qa', email: 'qa@example.invalid', token: 'fixture', kind: 'genie-one', title: 'fixture', source: { sessionId: 's', messageId: 'm', callId: 'c' }, statementId: 'st', state: 'ready' as const, startedAt: now, expiresAt: now + 60_000, columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }, { name: 'b', type: 'STRING' }], totalChunks: 1, streaming: false, cancelled: false, ac: new AbortController() }
+  const res: any = new Writable({ write(_chunk, _encoding, done) { (this as Writable & { headersSent: boolean }).headersSent = true; done() } })
+  res.headersSent = false
+  res.status = function (status: number) { this.statusCode = status; return this }
+  res.setHeader = () => {}
+  let error: unknown = null
+  try { await service.pipeFile(entry as never, 'fixture', res) } catch (caught) { error = caught }
+  setLogWriter(previous)
+  return { status: error instanceof GenieExportError ? error.status : error ? 500 : res.statusCode, warnings: lines.filter((line) => line.includes('genie_export_file_failed')) }
+}
+
+const linkResponse = () => new Response(JSON.stringify({ external_links: [{ chunk_index: 0, row_offset: 0, row_count: 1, byte_count: 12, external_link: 'https://storage.invalid/chunk/0', expiration: '2099-01-01T00:00:00.000Z' }] }), { status: 200 })
+const streamFetcher = (body: ReadableStream<Uint8Array>) => async (input: string | URL | globalThis.Request) => {
+  const url = String(input)
+  if (url.includes('/result/chunks/0')) return linkResponse()
+  if (url.includes('/cancel')) return new Response('{}', { status: 200 })
+  if (url === 'https://storage.invalid/chunk/0') return new Response(body, { status: 200 })
+  throw new Error('unexpected mock request')
+}
+
+test('file failure security: an opaque bearer token, signed URL and SQL in a workspace error never reach the warning', async () => {
+  const token = 'opaqueAccessToken_0123456789abcdef'
+  const fetcher = async () => new Response(JSON.stringify({ error_code: token, message: `Bearer ${token} SELECT * FROM private_table https://storage.invalid/file?X-Amz-Signature=synthetic-signature` }), { status: 404 })
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.warnings.length, 1)
+  assert.ok(!result.warnings[0]!.includes(token))
+  assert.ok(!/Bearer |X-Amz-Signature|SELECT \* FROM/.test(result.warnings[0]!))
+})
+
+test('file failure logging: storage network failure records the client HTTP status', async () => {
+  const fetcher = async (input: string | URL | globalThis.Request) => {
+    if (String(input).includes('/result/chunks/0')) return linkResponse()
+    throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) })
+  }
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.status, 502)
+  assert.equal(result.warnings.length, 1)
+  assert.equal(JSON.parse(result.warnings[0]!).status, 502)
+})
+
+test('file failure behavior: a workspace chunk-link network failure preserves its pre-PR HTTP 500', async () => {
+  const fetcher = async () => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) })
+  }
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.status, 500)
+})
+
+test('file failure logging: a storage body failure before the first byte logs stream once', async () => {
+  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(new Error('body failed')) } })
+  const result = await pipeFailure(streamFetcher(body))
+  assert.equal(result.warnings.length, 1)
+  assert.match(result.warnings[0]!, /genie_export_file_failed \(stream/)
+})
+
+test('file failure logging: a storage body failure after the first byte logs stream_broken once', async () => {
+  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(Buffer.from(`${header}x,1,y\n`)); controller.error(new Error('body failed')) } })
+  const result = await pipeFailure(streamFetcher(body))
+  assert.equal(result.warnings.length, 1)
+  assert.match(result.warnings[0]!, /genie_export_file_failed \(stream_broken/)
 })
