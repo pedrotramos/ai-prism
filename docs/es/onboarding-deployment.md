@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=25f3592b09db346cb21789f6832e1cea343d2558 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2a98867065e4480381158c1009806543946982d5 status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -165,6 +165,14 @@ El script ejecuta estos pasos, en este orden:
    cualquier salida (también si fallan la publicación o el smoke), y el script solo
    termina con éxito con el traspaso cerrado. Sin `node` en el PATH el traspaso nunca se
    abre: la app sigue en `public` y el script falla al final.
+
+**Carpeta de activación de las programaciones.** El mismo job le da al grupo `users` el permiso `CAN_RUN` sobre `bundle/schedules` en los archivos del bundle (la página que el usuario abre una vez para activar las programaciones) y luego verifica que el service principal de la app **no** tenga ningún permiso allí: ni propio, ni por un grupo (incluidos los grupos de grupos), ni nada por encima de exactamente `CAN_RUN` para `users`. Quien pueda escribir en esa carpeta puede ejecutar código como cada usuario que active las programaciones. El paso hace fallar el job, y con él el despliegue, en lugar de solo avisar, cuando:
+
+- no encuentra la carpeta o no puede leer su lista de acceso (falla de get-status o de lectura del ACL);
+- el service principal de la app tiene algún permiso allí, o SCIM no puede resolver sus grupos o no lo conoce;
+- la lista de acceso está vacía o no tiene el formato documentado.
+
+Corrige la causa que indica el log y vuelve a desplegar. Un `databricks bundle deploy` suelto que omita el job deja la carpeta solo para quien despliega, lo que falla de forma segura: los usuarios no pueden abrir la página de activación y siguen sin activar, y la app sigue sin acceso de escritura.
 
 El script termina con un código distinto de cero si falla cualquier paso, incluido el
 smoke. Un smoke que falla **no revierte** el despliegue: la versión nueva ya está
