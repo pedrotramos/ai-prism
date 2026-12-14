@@ -1,3 +1,4 @@
+import { useAssistantName } from './lib/branding.tsx'
 import { useCallback, useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { speak, plainForSpeech } from './lib/speech.ts'
@@ -36,7 +37,8 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const s = useSessions({ notifyError, onSessionModel: cfg.setModel })
   const studios = useStudios({ currentId: s.currentId, navKey: s.navKey })
   const layout = useDeckFocus({ deckStudioId: studios.deckStudioId, navKey: s.navKey })
-  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang })
+  const assistantName = useAssistantName()
+  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName })
   const [voiceOpen, setVoiceOpen] = useState(false)
   useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
 

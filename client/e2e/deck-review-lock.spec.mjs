@@ -222,12 +222,9 @@ for (const theme of ['light', 'dark']) {
     const { ctx, page, errors } = await open(browser, { theme, review: REVIEW_INCOMPLETE })
     await page.goto(`${baseURL}/#/chat/${ids.s1}`)
     const card = page.locator('[data-artifact-card="deck"]').first()
-    const cardSummary = card.locator('[data-deck-review="incomplete"]')
-    await expect(cardSummary).toContainText('3 visual alerts left')
-    await expect(cardSummary).toContainText('Text overflow')
-    await expect(cardSummary.locator('[data-review-finding]')).toHaveCount(3)
-    await expect(cardSummary.locator('[data-review-finding]').first()).toHaveText('Slide 2 · Text overflow · “Receita cresceu 12% no trimestre”')
-    await expect(card.locator('[data-deck-review="passed"], [data-deck-review="fixed"]')).toHaveCount(0)
+    // the chat card keeps only a compact badge: the summary and the alert list live in the studio
+    await expect(card.locator('[data-deck-review-badge]')).toContainText('3 alerts')
+    await expect(card.locator('[data-deck-review], [data-review-finding]')).toHaveCount(0)
     await card.scrollIntoViewIfNeeded()
     await shot(page, `chat-block-summary-${theme}`)
     const root = await openDeckStudio(page, baseURL)
@@ -239,22 +236,24 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
-test('a clean review reads as success; a skipped one says it was delivered unverified; no review shows nothing', async ({ browser, baseURL }) => {
-  for (const [review, kind, text] of [
-    [REVIEW_PASSED, 'passed', 'Visual review: 3 slides checked, 0 adjusted'],
-    [REVIEW_SKIPPED, 'skipped', 'Visual review unavailable: the deck was delivered without verification'],
-    [{ ...REVIEW_PASSED, mode: 'off', checked: 0 }, null, null],
-    [undefined, null, null],
+test('a clean review reads as success in the studio; a skipped one says it was delivered unverified; no review shows nothing; the chat card flags only what is wrong', async ({ browser, baseURL }) => {
+  for (const [review, kind, text, badge] of [
+    [REVIEW_PASSED, 'passed', 'Visual review: 3 slides checked, 0 adjusted', null],
+    [REVIEW_SKIPPED, 'skipped', 'Visual review unavailable: the deck was delivered without verification', 'not checked'],
+    [{ ...REVIEW_PASSED, mode: 'off', checked: 0 }, null, null, null],
+    [undefined, null, null, null],
   ]) {
     const { ctx, page } = await open(browser, { review })
     await page.goto(`${baseURL}/#/chat/${ids.s1}`)
     const card = page.locator('[data-artifact-card="deck"]').first()
     await card.waitFor()
-    if (kind) await expect(card.locator(`[data-deck-review="${kind}"]`)).toContainText(text)
-    else {
-      await page.waitForTimeout(500)
-      await expect(card.locator('[data-deck-review]')).toHaveCount(0)
-    }
+    await page.waitForTimeout(500)
+    await expect(card.locator('[data-deck-review]')).toHaveCount(0)
+    if (badge) await expect(card.locator('[data-deck-review-badge]')).toContainText(badge)
+    else await expect(card.locator('[data-deck-review-badge]')).toHaveCount(0)
+    const root = await openDeckStudio(page, baseURL)
+    if (kind) await expect(root.locator(`[data-deck-review="${kind}"]`)).toContainText(text)
+    else await expect(root.locator('[data-deck-review]')).toHaveCount(0)
     await ctx.close()
   }
 })
@@ -265,8 +264,8 @@ test('the summary line is localized (pt, es)', async ({ browser, baseURL }) => {
     ['es-ES', 'Revisión visual: 3 slides verificados, 1 ajustado'],
   ]) {
     const { ctx, page } = await open(browser, { locale, review: REVIEW_INCOMPLETE })
-    await page.goto(`${baseURL}/#/chat/${ids.s1}`)
-    await expect(page.locator('[data-artifact-card="deck"] [data-deck-review]').first()).toContainText(text.split(':')[0])
+    const root = await openDeckStudio(page, baseURL)
+    await expect(root.locator('[data-deck-review]').first()).toContainText(text.split(':')[0])
     await ctx.close()
   }
 })
@@ -288,23 +287,20 @@ for (const theme of ['light', 'dark']) {
 
 test('a deck reviewed before the findings were persisted falls back to the rule counts', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser, { review: REVIEW_OLD })
-  await page.goto(`${baseURL}/#/chat/${ids.s1}`)
-  const summary = page.locator('[data-artifact-card="deck"] [data-deck-review="incomplete"]').first()
+  const root = await openDeckStudio(page, baseURL)
+  const summary = root.locator('[data-deck-review="incomplete"]').first()
   await expect(summary).toContainText('Alerts left: Text overflow ×2 · Low contrast ×1')
   await expect(summary.locator('[data-review-finding]')).toHaveCount(0)
   await ctx.close()
 })
 
-test('a snippet with markup renders as text in the chat card and the studio: nothing is injected, nothing runs', async ({ browser, baseURL }) => {
+test('a snippet with markup renders as text in the studio: nothing is injected, nothing runs', async ({ browser, baseURL }) => {
   const evil = '<img src=x onerror="window.__pwned=1"> <b>bold</b>'
   const review = { ...REVIEW_INCOMPLETE, findings: [{ index: 0, rule: 'text_overflow', text: evil }] }
   const { ctx, page } = await open(browser, { review })
   const dialogs = []
   page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss() })
   await page.goto(`${baseURL}/#/chat/${ids.s1}`)
-  const row = page.locator('[data-artifact-card="deck"] [data-review-finding]').first()
-  await expect(row).toContainText(evil) // the literal characters, as text
-  await expect(row.locator('img, b')).toHaveCount(0)
   const root = await openDeckStudio(page, baseURL)
   await expect(root.locator('[data-review-finding]').first()).toContainText(evil)
   await expect(root.locator('[data-review-finding] img, [data-review-finding] b')).toHaveCount(0)

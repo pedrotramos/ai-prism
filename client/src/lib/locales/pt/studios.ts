@@ -159,6 +159,8 @@ const catalog: Record<keyof typeof en, string> = {
   'deck.review.generating': 'Gerando slides ({n} de {total})',
   'deck.review.reviewing': 'Revisando o deck visualmente: você pode navegar; a edição volta ao terminar',
   'deck.review.summary': 'Revisão visual: {checked} slides verificados, {fixed} com ajustes',
+  'deck.review.dismiss': 'Dispensar resumo da revisão',
+  'deck.review.show': 'Mostrar o resumo da revisão visual',
   'deck.review.remaining': '{n} alertas visuais restantes',
   'deck.review.remainingOne': '1 alerta visual restante',
   'deck.review.skipped': 'Revisão visual indisponível: o deck foi entregue sem verificação',

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDeckPhaseTracker, deckReviewOf, alertLines, applySlideReview, bannerFor, chipFor, findingLines, summaryView } from './deckReview.ts'
+import { createDeckPhaseTracker, deckReviewOf, alertLines, applySlideReview, bannerFor, chipFor, findingLines, reviewBadgeOf, reviewDismissKey, summaryView } from './deckReview.ts'
 import type { ReviewSummaryLike } from './deckReview.ts'
 
 const sum = (over: Partial<ReviewSummaryLike> = {}): ReviewSummaryLike => ({ checked: 4, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', ...over })
@@ -152,4 +152,19 @@ test('deckReviewOf also reads a deck that carries it under meta (a version snaps
   assert.equal(deckReviewOf({ review: 'nope' }), undefined)
   assert.equal(deckReviewOf(null), undefined)
   assert.equal(deckReviewOf(undefined), undefined)
+})
+
+test('reviewBadgeOf: alerts left give a count, unchecked slides say so, a clean or absent review gives nothing', () => {
+  assert.deepEqual(reviewBadgeOf(sum({ issues: 4, remaining: { contrast: 3, crowded: 1 } })), { kind: 'alerts', n: 4 })
+  assert.deepEqual(reviewBadgeOf(sum({ issues: 1, skipped: 2 })), { kind: 'unchecked' })
+  assert.deepEqual(reviewBadgeOf(sum({ checked: 0, skipped: 3 })), { kind: 'unchecked' })
+  assert.equal(reviewBadgeOf(sum({ fixed: 2 })), null)
+  assert.equal(reviewBadgeOf(sum({ mode: 'off' })), null)
+  assert.equal(reviewBadgeOf(undefined), null)
+})
+
+test('reviewDismissKey is per deck and per version', () => {
+  assert.equal(reviewDismissKey(7, 3), 'prism-review-dismissed:7:v3')
+  assert.notEqual(reviewDismissKey(7, 3), reviewDismissKey(7, 4))
+  assert.notEqual(reviewDismissKey(7, 3), reviewDismissKey(8, 3))
 })

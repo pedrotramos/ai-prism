@@ -947,6 +947,15 @@ export function brandSidebarLabel(branding: UiBranding, hasLogo: boolean, aiWord
   return localizeAiWord(branding.appName, aiWord)
 }
 
+/**
+ * The name the assistant shows as the author of a reply (message header, PDF title, notification): the app name the brand gave it, 'AI' localized like the sidebar
+ * does; the product's own name when branding is off (or names nothing).
+ */
+export function brandAssistantName(branding: UiBranding, aiWord: string, fallback: string): string {
+  if (!branding.enabled) return fallback
+  return localizeAiWord(branding.appName, aiWord) || fallback
+}
+
 /** Picks the right logo data URL for a UI slot and color scheme. */
 export function pickBrandLogo(
   branding: UiBranding,

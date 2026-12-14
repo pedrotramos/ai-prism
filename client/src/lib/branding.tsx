@@ -7,6 +7,7 @@ import {
   DEFAULT_BRANDING,
   brandFontsHref,
   deriveThemeVars,
+  brandAssistantName,
   localizeAiWord,
   normalizeBranding,
   pickBrandLogo,
@@ -192,4 +193,11 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
 
 export function useBranding(): BrandingContextValue {
   return useContext(BrandingContext)
+}
+
+/** The assistant's display name: the branded app name while branding is on, 'AI Prism' (message.aiName) while it is off. The same branding the sidebar reads. */
+export function useAssistantName(): string {
+  const { branding } = useBranding()
+  const t = useT()
+  return brandAssistantName(branding, t('branding.aiWord'), t('message.aiName'))
 }

@@ -1,0 +1,4 @@
+### Changed
+
+- **The deck's visual-review summary no longer takes over the screen**: the chat card for a deck drops the review line and the list of remaining alerts and keeps one compact warning badge ("4 alerts", with the summary as its tooltip). In the Slides Studio the summary banner has a close button; the dismissal is remembered per deck version and a one-line status reopens it (keyboard included). The review shown now always belongs to the version on screen: an older version's card and an older version opened in the Studio no longer show the head's review.
+- **The assistant's name follows the branding**: the message author, the PDF export title and the "reply ready" notification use the branded app name while branding is on, the same one the sidebar shows, and "AI Prism" when it is off.

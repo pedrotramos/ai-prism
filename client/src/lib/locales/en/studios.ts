@@ -257,6 +257,8 @@ export default {
   'deck.review.generating': 'Building slides ({n} of {total})',
   'deck.review.reviewing': 'Reviewing the deck visually: you can browse, editing is back when it finishes',
   'deck.review.summary': 'Visual review: {checked} slides checked, {fixed} adjusted',
+  'deck.review.dismiss': 'Dismiss review summary',
+  'deck.review.show': 'Show the visual review summary',
   'deck.review.remaining': '{n} visual alerts left',
   'deck.review.remainingOne': '1 visual alert left',
   'deck.review.skipped': 'Visual review unavailable: the deck was delivered without verification',
