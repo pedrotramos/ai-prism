@@ -1157,3 +1157,13 @@ test('file failure logging: a storage body failure after the first byte logs str
   assert.equal(result.warnings.length, 1)
   assert.match(result.warnings[0]!, /genie_export_file_failed \(stream_broken/)
 })
+test('file failure security: a token-shaped network error name is not logged', async () => {
+  const tokenLikeName = 'UND_ERR_ACCESS_TOKEN'
+  const fetcher = async (input: string | URL | globalThis.Request) => {
+    if (String(input).includes('/result/chunks/0')) return linkResponse()
+    throw Object.assign(new TypeError('transport failed'), { name: tokenLikeName })
+  }
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.warnings.length, 1)
+  assert.ok(!result.warnings[0]!.includes(tokenLikeName))
+})
