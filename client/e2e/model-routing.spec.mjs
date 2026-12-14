@@ -11,6 +11,7 @@ const tiersOf = (ids) => Object.fromEntries(['complex', 'balanced', 'fast'].map(
 const ROUTING_ON = { available: true, tiers: tiersOf([base.models[0], base.models[1], base.models[2]]) }
 const PORT = 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173)
 const shot = async (page, name) => {
+  if (process.env.EVIDENCE_DIR) await page.setViewportSize({ width: 1280, height: 900 }) // the review size
   if (process.env.EVIDENCE_DIR) await page.screenshot({ path: `${process.env.EVIDENCE_DIR}/${name}.png` })
 }
 
@@ -149,13 +150,18 @@ test('the answer chip reads "Auto → model · level" with the router cost; a vi
   await viewer.ctx.close()
 })
 
-test('the chip shows the level "Default" when the router sent no effort, and a shadow record stays the plain chip', async ({ browser }) => {
+test('the chip drops the effort segment when the router sent none / no effort (never a raw key), and a shadow record stays the plain chip', async ({ browser }) => {
   const a = await open(browser, { theme: 'light' })
   await runTurn(a.page, { model: ROUTED.id, model_route: { ...ROUTE, decision: { ...ROUTE.decision, reasoningEffort: null } } })
-  await expect(a.page.getByTestId('route-chip')).toHaveText(`Auto → ${ROUTED.label} · Default`)
+  await expect(a.page.getByTestId('route-chip')).toHaveText(`Auto → ${ROUTED.label}`)
   await a.page.waitForTimeout(450)
   await shot(a.page, 'chip-light')
   await a.ctx.close()
+  const n = await open(browser, { theme: 'light' })
+  await runTurn(n.page, { model: ROUTED.id, model_route: { ...ROUTE, decision: { ...ROUTE.decision, reasoningEffort: 'none' } } })
+  await expect(n.page.getByTestId('route-chip')).toHaveText(`Auto → ${ROUTED.label}`)
+  await expect(n.page.getByTestId('route-chip')).not.toContainText('modelPicker.')
+  await n.ctx.close()
   const b = await open(browser)
   await runTurn(b.page, { model: ROUTED.id, model_route: { ...ROUTE, mode: 'shadow', applied: false } })
   await expect(b.page.getByText('Hi there').first()).toBeVisible()
@@ -268,5 +274,17 @@ for (const theme of ['light', 'dark']) {
     const r2 = await new AxeBuilder({ page: p.page }).withTags(AXE_TAGS).include('[role="dialog"]').analyze()
     expect(r2.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([])
     await p.ctx.close()
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`picker: the Auto trigger and entry wear the brain glyph (${theme})`, async ({ browser }) => {
+    const { ctx, page } = await open(browser, { theme })
+    const panel = await openPicker(page)
+    await expect(modelButton(page).locator('svg').first()).toBeVisible()
+    await expect(panel.locator('[data-auto-item] svg').first()).toBeVisible()
+    await page.waitForTimeout(300)
+    await shot(page, `picker-open-${theme}`)
+    await ctx.close()
   })
 }
