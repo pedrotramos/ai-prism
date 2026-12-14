@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=bc940bd00e185807b308baf1964b0c336cfd5f77 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=37d1c0391f2f7c27dc945521117cc666de3f7614 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1183,6 +1183,19 @@ El statement corre con el token del usuario cambiado por el scope de solo lectur
 | `409` `not_exportable` | La respuesta no tiene qué exportar (el statement de Genie no tuvo éxito, o no es una consulta única), o Databricks rechazó el statement en su sesión de solo lectura. | Ninguna: esperado para esa respuesta. |
 
 La línea de log lleva solo el motivo, el estado HTTP y el código de error OAuth, nunca un token. Para apagar la exportación en cualquier momento, quite la variable o use `off`, y republique.
+
+**La ruta de la descarga y sus modos de falla.** `GET /api/full-exports/:id/file` es el último paso: por cada fragmento (chunk) del resultado la app pide al workspace un enlace nuevo con el token de la propia persona (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; el token de solo lectura es rechazado ahí), luego obtiene ese enlace prefirmado del almacenamiento en la nube **sin** cabecera `Authorization` y envía los bytes al navegador. Una falla antes del primer byte responde `502 {"error":"failed"}` y escribe una línea `warn`, `genie_export_file_failed (<etapa>[: <código>])`, con el estado HTTP cuando lo hay (nunca un enlace, una firma, un token ni SQL):
+
+| Etapa en el log | Significado | Qué verificar |
+|---|---|---|
+| `chunk_link` (estado, código de error) | El workspace se negó a dar el enlace del chunk (por ejemplo `NOT_FOUND` para un statement cerrado o inexistente, 4xx/5xx). | El id del statement y el alcance del token del usuario (`sql`); reintente la exportación. |
+| `chunk_link_network` (código de error) | La app no alcanzó el host del workspace. | La política de red de salida de la app hacia `DATABRICKS_HOST`. |
+| `link_invalid` (`no_link`, `scheme`, `malformed`) | El workspace respondió sin un enlace `https` utilizable. | Repórtelo: cambió la forma de la respuesta. |
+| `storage` (estado) | El almacenamiento rechazó el enlace prefirmado (un 403 se reintenta una vez con un enlace nuevo). | El firewall de almacenamiento o la política de red del workspace debe permitir la dirección de salida de la app hacia el host de almacenamiento. |
+| `storage_network` (código de error como `ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`) | La app no pudo conectarse al almacenamiento en la nube. | La política de red de salida de la app: el host de almacenamiento de los enlaces del resultado debe ser alcanzable. |
+| `stream` / `stream_broken` | El cuerpo se rompió antes / después del primer byte. | Reintente; si se repite, reporte el código. |
+
+Los enlaces apuntan al almacenamiento en la nube, no al host del workspace, y vencen unos 15 minutos después de emitidos.
 
 ### 6.21 Host de renderizado de diapositivas: `DECK_VISUAL_REVIEW` y el navegador headless
 

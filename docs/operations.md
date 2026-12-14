@@ -1158,6 +1158,19 @@ The statement runs with the user's token exchanged for the read-only scope `sql:
 
 The log line carries only the reason, the HTTP status and the OAuth error code, never a token. To turn the export off at any time, remove the variable or set it to `off`, and redeploy.
 
+**The download path and its failure modes.** `GET /api/full-exports/:id/file` is the last step: for each result chunk the app asks the workspace for a fresh link with the person's own token (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; the read-only token is refused there), then fetches that presigned link from cloud storage **without** an `Authorization` header and streams the bytes to the browser. A failure before the first byte answers `502 {"error":"failed"}` and writes one `warn` line, `genie_export_file_failed (<stage>[: <code>])`, with the HTTP status when there is one (never a link, a signature, a token or SQL):
+
+| Stage in the log | Meaning | What to check |
+|---|---|---|
+| `chunk_link` (status, error code) | The workspace refused to give the chunk link (for example `NOT_FOUND` for a statement that was closed or never existed, 4xx/5xx). | The statement id and the user's token scope (`sql`); retry the export. |
+| `chunk_link_network` (error code) | The app could not reach the workspace host. | The app's outbound network policy to `DATABRICKS_HOST`. |
+| `link_invalid` (`no_link`, `scheme`, `malformed`) | The workspace answered without a usable `https` link. | Report it: the response shape changed. |
+| `storage` (status) | Cloud storage refused the presigned link (a 403 is retried once with a fresh link). | The workspace's storage firewall or network policy must allow the app's outbound address to the storage host. |
+| `storage_network` (error code such as `ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`) | The app could not connect to cloud storage at all. | The app's outbound network policy: the storage host of the result links must be reachable. |
+| `stream` / `stream_broken` | The body broke before / after the first byte. | Retry; if it repeats, report the code. |
+
+The links point at cloud storage, not at the workspace host, and expire about 15 minutes after they are issued.
+
 ### 6.21 Slide render host: `DECK_VISUAL_REVIEW` and the headless browser
 
 The deck review (2.0.0) measures each slide in a real browser on the server, so it reads the same layout the user sees. The render host (`server/slideRender/`) owns that browser. It ships **on**: `app.yaml` sets `DECK_VISUAL_REVIEW` to `full`, so a deployed app reviews every generated deck. An administrator turns it off by setting the value to `off` in the `env` of `app.yaml` (or to `check` for the geometry and contrast checks only, with no vision pass) and redeploying; with `off` nothing launches and nothing is downloaded at run time. The default comes from `app.yaml`: the server code itself treats an unset variable as `off`, so a local dev server, or a deploy whose `app.yaml` has no such entry, runs without review.

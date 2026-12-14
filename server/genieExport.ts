@@ -283,6 +283,16 @@ export function exportFileName(title: string | null | undefined): string {
   return `${base && /[A-Za-z0-9]/.test(base) ? base : 'resultado-genie'}.csv`
 }
 
+/** An error code that is safe to log: short, upper-case words (HTTP error_code, errno); anything else is dropped. */
+function safeCode(c: unknown): string {
+  return typeof c === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(c) ? c : ''
+}
+/** The errno-like code of a failed fetch (`ECONNRESET`, `ENOTFOUND`, `UND_ERR_*`), else the error's name; never its message (it can carry a host). */
+function networkCode(err: unknown): string {
+  const e = err as { cause?: { code?: unknown }; code?: unknown; name?: unknown } | null
+  return safeCode(e?.cause?.code) || safeCode(e?.code) || safeCode(e?.name) || 'unknown'
+}
+
 function hostOf(env: Record<string, string | undefined>): string {
   let h = String(env.DATABRICKS_HOST || '').trim()
   if (h && !h.startsWith('http')) h = `https://${h}`
@@ -337,6 +347,15 @@ export function createExportService(deps: ExportServiceDeps = {}) {
     if (status === 401 || status === 403 || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|UNAUTHORIZED/i.test(code) || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|does not have (USE|SELECT|READ|WRITE|EXECUTE|MODIFY|CREATE|ALL)\b|not authorized/i.test(text)) {
       return new GenieExportError('permission', 403)
     }
+    return new GenieExportError('failed', 502)
+  }
+
+  /**
+   * Why a download failed, for the operator: the stage, the HTTP status and a short error code, nothing else (P1b: a 502 used to leave no trace).
+   * Never the link or its signature, a token, the SQL or the workspace's message text. Returns the error the route answers (502 failed).
+   */
+  const fileFailed = (stage: string, d: { status?: number; code?: string } = {}): GenieExportError => {
+    logger.warn(`genie_export_file_failed (${[stage, d.code].filter(Boolean).join(': ')})`, d.status != null ? { status: d.status } : {})
     return new GenieExportError('failed', 502)
   }
 
@@ -524,28 +543,48 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       try {
         const openChunk = async (i: number): Promise<globalThis.Response> => {
           for (let attempt = 0; ; attempt++) {
-            const lr = await ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/result/chunks/${i}`, {}, fileAc.signal)
-            const lj = (await lr.json().catch(() => ({}))) as StatementJson
-            if (!lr.ok) throw failure(lj, lr.status)
+            let lr: globalThis.Response
+            let lj: StatementJson
+            try {
+              lr = await ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/result/chunks/${i}`, {}, fileAc.signal)
+              lj = (await lr.json().catch(() => ({}))) as StatementJson
+            } catch (err) {
+              if (gone) throw err
+              throw fileFailed('chunk_link_network', { code: networkCode(err) })
+            }
+            if (!lr.ok) {
+              const f = failure(lj, lr.status)
+              fileFailed('chunk_link', { status: lr.status, code: safeCode(lj.error_code) })
+              throw f
+            }
             const link = lj.external_links?.[0]
-            const url = (() => {
-              try {
-                const u = new URL(String(link?.external_link || ''))
-                return u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:') ? u : null
-              } catch {
-                return null
+            let url: URL | null = null
+            let why = 'no_link'
+            try {
+              if (link?.external_link) {
+                const u = new URL(String(link.external_link))
+                if (u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:')) url = u
+                else why = 'scheme'
               }
-            })()
-            if (!url) throw new GenieExportError('failed', 502)
+            } catch {
+              why = 'malformed'
+            }
+            if (!url) throw fileFailed('link_invalid', { code: why })
             // only the link's own headers; an Authorization one is never forwarded, ours included
             const headers: Record<string, string> = {}
             for (const [k, v] of Object.entries(link?.http_headers || {})) if (typeof v === 'string' && k.toLowerCase() !== 'authorization') headers[k] = v
-            const sr = await doFetch(url, { headers, signal: fileAc.signal })
+            let sr: globalThis.Response
+            try {
+              sr = await doFetch(url, { headers, signal: fileAc.signal })
+            } catch (err) {
+              if (gone) throw err
+              throw fileFailed('storage_network', { code: networkCode(err) })
+            }
             if (sr.status === 403 && attempt === 0) {
               await sr.body?.cancel().catch(() => {})
               continue // expired link: ask for a fresh one once
             }
-            if (!sr.ok || !sr.body) throw new GenieExportError('failed', 502)
+            if (!sr.ok || !sr.body) throw fileFailed('storage', { status: sr.status })
             return sr
           }
         }
@@ -585,7 +624,10 @@ export function createExportService(deps: ExportServiceDeps = {}) {
         if (guard.stats.truncated) e.truncated = true
       } catch (err) {
         outcome = gone ? 'aborted' : 'failed'
-        if (!res.headersSent) throw err
+        // a failure the stages above did not name (the body of a response that broke, the guard): logged once, still a clean 502 before the first byte
+        const named = err instanceof GenieExportError
+        const failed = !named && !gone ? fileFailed(res.headersSent ? 'stream_broken' : 'stream', { code: networkCode(err) }) : null
+        if (!res.headersSent) throw failed ?? err
         res.destroy()
       } finally {
         e.streaming = false
