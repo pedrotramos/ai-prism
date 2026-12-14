@@ -74,3 +74,51 @@ test('deploy.sh and deploy.ps1 write bundle/schedules/_app.json with APP_NAME be
   assert.ok(/_app\.json/.test(read('Install AI Prism.py')), 'the notebook installer writes it too')
   assert.ok(/schedules\/_app\.json/.test(read('.gitignore')), 'the generated file is not committed')
 })
+
+// design 14.4 item 5: the folder step also asserts the app SP holds NO permission on the folder and fails the job loudly if it does.
+import { spawnSync } from 'node:child_process'
+const acSource = () => read('bundle/auto_config.py')
+function runPy(code) {
+  const r = spawnSync('python3', ['-I', '-c', code], { encoding: 'utf8' })
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  return r.stdout.trim()
+}
+const extract = `
+import re
+src = open(${JSON.stringify(root + 'bundle/auto_config.py')}, encoding='utf-8').read()
+m = re.search(r'^def _sched_sp_levels\\(.*?(?=^\\S)', src, re.S | re.M)
+assert m, 'auto_config.py has no _sched_sp_levels'
+ns = {}
+exec(m.group(0), ns)
+f = ns['_sched_sp_levels']
+SP = 'sp-1'
+`
+
+test('auto_config reads the folder ACL and finds every level the app SP holds, direct or inherited', () => {
+  const out = runPy(extract + `
+acl = [
+  {'user_name': 'me', 'all_permissions': [{'permission_level': 'IS_OWNER', 'inherited': False}]},
+  {'group_name': 'users', 'all_permissions': [{'permission_level': 'CAN_RUN', 'inherited': False}]},
+]
+print(f(acl, SP))
+acl2 = acl + [{'service_principal_name': SP, 'all_permissions': [{'permission_level': 'CAN_READ', 'inherited': True}]}]
+print(f(acl2, SP))
+acl3 = acl + [{'service_principal_name': SP, 'all_permissions': [{'permission_level': 'CAN_EDIT', 'inherited': False}, {'permission_level': 'CAN_RUN', 'inherited': True}]}]
+print(f(acl3, SP))
+print(f(acl3, ''))
+print(f([], SP))
+`)
+  assert.equal(out, "[]\n['CAN_READ']\n['CAN_EDIT', 'CAN_RUN']\n[]\n[]")
+})
+
+test('auto_config fails the job loudly when the app SP has any permission on the folder, outside the non-fatal grant', () => {
+  const ac = acSource()
+  const at = ac.indexOf('_sched_sp_levels(')
+  assert.ok(at > 0)
+  const tail = ac.slice(ac.indexOf('def _sched_sp_levels'))
+  assert.ok(/raise RuntimeError\(/.test(tail.slice(0, 2500)), 'a RuntimeError is raised when the SP is on the folder')
+  assert.ok(/permissions\/directories\/\{_sched_id\}/.test(tail), 'the ACL is read back from the folder')
+  // the raise must not sit inside the grant's `try: ... except Exception` that only warns
+  const grant = ac.slice(ac.indexOf('try:\n    _sched_id'), ac.indexOf('except Exception as e:  # non-fatal'))
+  assert.ok(!/raise RuntimeError/.test(grant), 'the assertion is not swallowed by the non-fatal grant')
+})

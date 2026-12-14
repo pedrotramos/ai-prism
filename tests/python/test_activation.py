@@ -309,6 +309,76 @@ class Deactivate(unittest.TestCase):
         self.assertNotIn(EXCHANGED, "\n".join(lines))
 
 
+class DeactivateFailure(unittest.TestCase):
+    """QA r1: an unregister that did not complete must never be reported as done."""
+
+    def folder(self, d):
+        folder = pathlib.Path(d)
+        (folder / "_app.json").write_text(json.dumps({"APP_NAME": "ai-prism"}))
+        return folder
+
+    def test_non_2xx_unregister_is_not_reported_as_success(self):
+        a = load("activation")
+        for status in (302, 401, 403, 404, 500, 503):
+            with tempfile.TemporaryDirectory() as d:
+                lines = []
+                with self.assertRaises(a.ActivationError) as cm:
+                    a.deactivate(FakeW(existing_jobs=[]), EMAIL, self.folder(d), app_call=lambda m, u, h, b: (status, {}), exchange=fake_exchange, out=lines.append)
+                self.assertEqual(cm.exception.code, "unregister_%d" % status)
+                self.assertNotIn("✓", "\n".join(lines))
+
+    def test_a_thrown_unregister_error_is_a_failure_too_and_never_leaks_the_token(self):
+        a = load("activation")
+
+        def boom(m, u, h, b):
+            raise OSError("connect failed " + EXCHANGED)
+
+        with tempfile.TemporaryDirectory() as d:
+            lines = []
+            with self.assertRaises(a.ActivationError) as cm:
+                a.deactivate(FakeW(), EMAIL, self.folder(d), app_call=boom, exchange=fake_exchange, out=lines.append)
+            self.assertEqual(cm.exception.code, "unregister_failed")
+            self.assertNotIn(EXCHANGED, "\n".join(lines) + str(cm.exception))
+
+    def test_a_failed_exchange_is_a_failure_too(self):
+        a = load("activation")
+
+        def no_exchange(w, app):
+            raise RuntimeError("exchange_failed_400")
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(a.ActivationError):
+                a.deactivate(FakeW(), EMAIL, self.folder(d), app_call=FakeApp(), exchange=no_exchange, out=lambda s: None)
+
+    def test_a_retry_after_the_job_and_script_are_gone_finishes(self):
+        a = load("activation")
+        w = FakeW(existing_jobs=[])
+        orig = w.api_client.do
+
+        def gone(method, path, **kw):
+            if path == "/api/2.0/workspace/delete":
+                raise RuntimeError("RESOURCE_DOES_NOT_EXIST: Path doesn't exist")
+            return orig(method, path, **kw)
+
+        w.api_client.do = gone
+        with tempfile.TemporaryDirectory() as d:
+            lines = []
+            a.deactivate(w, EMAIL, self.folder(d), app_call=FakeApp(), exchange=fake_exchange, out=lines.append)
+            self.assertIn("✓", "\n".join(lines))
+
+    def test_the_failure_copy_exists_in_the_three_languages_and_says_it_did_not_finish(self):
+        a = load("activation")
+        for lang in ("pt", "en", "es"):
+            self.assertIn("{code}", a.COPY[lang]["off_failed"])
+        self.assertNotEqual(a.COPY["pt"]["off_failed"], a.COPY["pt"]["failed"])
+
+    def test_the_deactivation_notebook_prints_the_deactivation_failure_not_the_activation_one(self):
+        nb = json.loads((DIR / "deactivate.ipynb").read_text(encoding="utf-8"))
+        code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+        self.assertIn('say("off_failed"', code)
+        self.assertNotIn('say("failed"', code)
+
+
 class Copy(unittest.TestCase):
     """Acceptance 6: what the user reads has no job, notebook or workflow, in pt, en or es."""
 

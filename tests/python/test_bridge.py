@@ -14,6 +14,7 @@ BRIDGE_PATH = ROOT / "bundle" / "schedules" / "bridge.py"
 
 RUNTIME_TOKEN = "runtime-token-" + "R" * 12
 EXCHANGED_TOKEN = "exchanged-token-" + "E" * 12
+SP_APP_ID = "sp-app-id-1234"
 DISPATCH = "0b8e1f2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
 APP_URL = "https://ai-prism-123.aws.databricksapps.com"
 SCOPES = ["serving.serving-endpoints", "sql", "genie", "iam.access-control:read", "iam.current-user:read"]
@@ -28,17 +29,27 @@ def load_bridge(app_name="ai-prism"):
 
 
 class FakeW:
-    def __init__(self, scopes=None, run_count=1, url=APP_URL, client_id="app-client-id"):
+    def __init__(self, scopes=None, run_count=1, url=APP_URL, client_id="app-client-id", acl=None, acl_error=None):
         self.calls = []
+        self.acl_error = acl_error
+        self.acl = acl if acl is not None else [
+            {"user_name": "ana@example.com", "all_permissions": [{"permission_level": "IS_OWNER", "inherited": False}]},
+            {"service_principal_name": SP_APP_ID, "all_permissions": [{"permission_level": "CAN_MANAGE_RUN", "inherited": False}]},
+            {"group_name": "admins", "all_permissions": [{"permission_level": "CAN_MANAGE", "inherited": True}]},
+        ]
         self.run_count = run_count
         self.list_runs_kwargs = None
         self.config = types.SimpleNamespace(host="https://ws.example.com", authenticate=lambda: {"Authorization": "Bearer " + RUNTIME_TOKEN})
-        self.app = {"oauth2_app_client_id": client_id, "url": url, "effective_user_api_scopes": list(SCOPES if scopes is None else scopes)}
+        self.app = {"oauth2_app_client_id": client_id, "service_principal_client_id": SP_APP_ID, "url": url, "effective_user_api_scopes": list(SCOPES if scopes is None else scopes)}
         outer = self
 
         class Api:
             def do(self, method, path, **kw):
                 outer.calls.append(("api", method, path))
+                if path.startswith("/api/2.0/permissions/jobs/"):
+                    if outer.acl_error:
+                        raise outer.acl_error
+                    return {"access_control_list": outer.acl}
                 return outer.app
 
         class Jobs:
@@ -181,6 +192,74 @@ class Fires(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn(RUNTIME_TOKEN, out)
         self.assertIn("OSError", out)
+
+
+def entry(who, level, inherited=False, kind="user_name"):
+    return {kind: who, "all_permissions": [{"permission_level": level, "inherited": inherited}]}
+
+
+class OwnAcl(unittest.TestCase):
+    """Hardening (design 14.4 item 2): the bridge runs as the owner, so it reads its own ACL on every fire and refuses to fire
+    when the app SP holds more than CAN_MANAGE_RUN or another non-admin principal holds CAN_MANAGE."""
+
+    OWNER = entry("ana@example.com", "IS_OWNER")
+
+    def assert_refused(self, acl, code="acl_too_broad"):
+        for post in (FakePost(),):
+            c, out, w, post = run(w=FakeW(acl=acl), post=post)
+            self.assertEqual(c, 1)
+            self.assertIn(code, out)
+            self.assertEqual(post.requests, [], "no exchange and no fire may leave the job")
+
+    def test_the_normal_acl_fires(self):
+        c, _, w, post = run()
+        self.assertEqual(c, 0)
+        self.assertTrue(any(call[2].startswith("/api/2.0/permissions/jobs/42") for call in w.calls if call[0] == "api"))
+
+    def test_the_sp_above_can_manage_run_is_refused(self):
+        for level in ("CAN_MANAGE", "IS_OWNER"):
+            self.assert_refused([self.OWNER, entry(SP_APP_ID, level, kind="service_principal_name")])
+
+    def test_another_direct_manager_is_refused_but_inherited_admins_are_not(self):
+        self.assert_refused([self.OWNER, entry(SP_APP_ID, "CAN_MANAGE_RUN", kind="service_principal_name"), entry("bob@example.com", "CAN_MANAGE")])
+        self.assert_refused([self.OWNER, entry(SP_APP_ID, "CAN_MANAGE_RUN", kind="service_principal_name"), entry("devs", "CAN_MANAGE", kind="group_name")])
+        c, _, _, _ = run(w=FakeW(acl=[self.OWNER, entry(SP_APP_ID, "CAN_MANAGE_RUN", kind="service_principal_name"), entry("admins", "CAN_MANAGE", True, "group_name")]))
+        self.assertEqual(c, 0)
+
+    def test_the_sp_with_a_direct_and_an_inherited_level_is_judged_by_the_highest(self):
+        both = {"service_principal_name": SP_APP_ID, "all_permissions": [{"permission_level": "CAN_MANAGE_RUN", "inherited": False}, {"permission_level": "CAN_MANAGE", "inherited": True}]}
+        self.assert_refused([self.OWNER, both])
+
+    def test_an_unreadable_acl_fails_closed_without_a_token_in_the_output(self):
+        c, out, w, post = run(w=FakeW(acl_error=RuntimeError("403 " + RUNTIME_TOKEN)))
+        self.assertEqual(c, 1)
+        self.assertEqual(post.requests, [])
+        self.assertNotIn(RUNTIME_TOKEN, out)
+
+    def test_the_sp_identity_comes_from_the_live_app_not_from_a_parameter(self):
+        # an ACL naming a different SP at CAN_MANAGE is "another manager", the app's own SP is the one judged by level
+        self.assert_refused([self.OWNER, entry(SP_APP_ID, "CAN_MANAGE_RUN", kind="service_principal_name"), entry("other-sp", "CAN_MANAGE", kind="service_principal_name")])
+
+    def test_the_acl_check_runs_before_the_rate_limit_history_and_the_exchange(self):
+        c, _, w, post = run(w=FakeW(acl=[self.OWNER, entry(SP_APP_ID, "CAN_MANAGE", kind="service_principal_name")]))
+        self.assertEqual(c, 1)
+        self.assertIsNone(w.list_runs_kwargs)
+
+
+class ExchangePair(unittest.TestCase):
+    """Brief invariant (design 14.4 item 1): the bridge hard-codes this pair; the PAT subject type is what the run credential is."""
+
+    def test_the_two_constants(self):
+        b = load_bridge()
+        self.assertEqual(b._SUBJECT, "urn:databricks:params:oauth:token-type:personal-access-token")
+        self.assertEqual(b._REQUESTED, "urn:ietf:params:oauth:token-type:access_token")
+
+    def test_both_fields_are_sent_on_every_exchange(self):
+        from urllib.parse import unquote_plus
+        _, _, _, post = run()
+        form = {k: unquote_plus(v) for k, v in (p.split("=", 1) for p in post.requests[0]["data"].decode().split("&"))}
+        self.assertEqual(form["subject_token_type"], "urn:databricks:params:oauth:token-type:personal-access-token")
+        self.assertEqual(form["requested_token_type"], "urn:ietf:params:oauth:token-type:access_token")
 
 
 class RateLimit(unittest.TestCase):
