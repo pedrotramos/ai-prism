@@ -14,6 +14,7 @@ import { claimScheduleDispatches, finishScheduleRun, loadScheduleState } from '.
 import type { ClaimedDispatch, ScheduleClaimOptions, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
 import { nextSlot } from '../db/schedules.ts'
 import { onSchedulesChanged } from './scheduleEvents.ts'
+import { setEnvelopeProvider } from './envelope.ts'
 import type { ScheduleSignal } from './scheduleEvents.ts'
 import { withSpan } from '../telemetry.ts'
 import { logger } from '../log.ts'
@@ -250,6 +251,10 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     }
   }
 
+  // the admin's switch as this engine believes it (no read): what `schedulesEnvelopeEnabled()` answers
+  const me = {}
+  setEnvelopeProvider(() => cache.enabled, me)
+
   // boot: the one read with no user present
   void reload()
 
@@ -262,6 +267,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       stopped = true
       disarm()
       off()
+      setEnvelopeProvider(null, me)
       const pending = [ticking, reloading, ...inflight].filter((p): p is Promise<unknown> => p != null)
       if (!pending.length) return
       let bound: ReturnType<typeof setTimeout> | undefined

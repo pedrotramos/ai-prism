@@ -41,6 +41,7 @@ import registerMemoryRoutes from './routes/memory.js'
 import registerAdminUsageRoutes from './routes/adminUsage.js'
 import registerAgentRoutes from './routes/agents.js'
 import registerAdminAgentRoutes from './routes/adminAgents.js'
+import registerAdminScheduleRoutes from './routes/adminSchedules.js'
 import registerMcpAppsRoutes from './routes/mcpApps.js'
 import registerEgressRoutes from './routes/egress.ts'
 import registerGeoRoutes from './routes/geo.ts'
@@ -117,6 +118,7 @@ const routes = [
   registerAdminUsageRoutes,
   registerAgentRoutes,
   registerAdminAgentRoutes,
+  registerAdminScheduleRoutes,
   registerMcpAppsRoutes,
   registerEgressRoutes,
   registerGeoRoutes,

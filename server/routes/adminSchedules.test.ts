@@ -12,6 +12,7 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import { authed } from './authed.ts'
 import registerAdminScheduleRoutes from './adminSchedules.ts'
+import { ScheduleError } from '../db/schedules.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 
 const ADMIN = 'admin@example.com'
@@ -80,7 +81,7 @@ async function serve(env: Record<string, string | undefined> = { SCHEDULES_ENABL
   const signals: unknown[] = []
   const app = express()
   app.use(express.json())
-  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env, signal: (s: unknown) => signals.push(s) } as Parameters<typeof registerAdminScheduleRoutes>[1])
+  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env, signal: (s: unknown) => signals.push(s) } as unknown as Parameters<typeof registerAdminScheduleRoutes>[1])
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -165,7 +166,7 @@ test('settings: a write validates the keys, tells this process’s engine the sw
     assert.deepEqual(s.signals, [{ enabled: true }])
     await s.call('PUT', '/api/admin/schedules/settings', ADMIN, { maxPerUser: 5 })
     assert.equal(s.signals.length, 1, 'only a change of the switch is a signal')
-    s.db.throwWith = Object.assign(new Error('x'), { code: 'invalid_setting' })
+    s.db.throwWith = new ScheduleError('invalid_setting')
     assert.equal((await s.call('PUT', '/api/admin/schedules/settings', ADMIN, { maxPerUser: 5000 })).status, 400)
   } finally {
     await s.close()

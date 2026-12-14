@@ -626,3 +626,18 @@ export async function loadScheduleState(): Promise<{ enabled: boolean; nextDueAt
     return { enabled: r.rows[0].enabled === true, nextDueAt: (r.rows[0].at as Date | null) ?? null }
   })
 }
+
+/**
+ * The verification state and code of the given owners' bridges (sched-t7: the admin list's `bridgeState`). The admin identity has no policy on schedule_bridges
+ * (a row carries the job id), so this reads as the scheduler identity and selects state and code only: nothing else about a bridge leaves the table.
+ */
+export async function readBridgeStates(owners: string[]): Promise<Map<string, { state: string; code: string | null }>> {
+  const out = new Map<string, { state: string; code: string | null }>()
+  if (!owners.length) return out
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT owner_email, state, code FROM schedule_bridges WHERE owner_email = ANY($1::text[])`, [owners])
+    for (const b of r.rows as Raw[]) out.set(b.owner_email, { state: b.state, code: b.code ?? null })
+    return out
+  })
+}
