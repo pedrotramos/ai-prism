@@ -7,13 +7,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import crypto from 'node:crypto'
+import { Writable } from 'node:stream'
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import { buildGenieOneRefs, columnsMatch, linkFullResults } from './genieExport.ts'
+import { buildGenieOneRefs, columnsMatch, createExportService, GenieExportError, linkFullResults } from './genieExport.ts'
 import { fitRefsToBudget } from './resultRefsBudget.ts'
 import { setLogWriter } from './log.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
@@ -136,8 +137,10 @@ interface World {
     // D30: the token exchange, and what the workspace does with each token (P1 measured: a restricted token may POST a statement and nothing else)
     exchanges: Loose[]; exchangeMode: 'ok' | 'http400' | 'http500' | 'scope-sql' | 'scope-extra' | 'no-token' | 'hang'; minted: Map<string, string>
     authLog: { kind: 'post' | 'get' | 'chunk' | 'cancel'; token: string }[]; violations: string[]; fileWrites: number; refusedRestricted: number
-    restrictedFailure: ((statement: string) => string | null) | null; failMessage: string | null }
-  storage: { requests: { url: string; headers: Loose }[]; mode: 'ok' | 'stall'; chunks: string[]; aborted: number; forbidOnce: Set<number>; bigChunkBytes: number; bigWrites: number }
+    restrictedFailure: ((statement: string) => string | null) | null; failMessage: string | null
+    /** the chunk endpoint answers this instead of a link (a real workspace can: 400/404/5xx with an error_code) */
+    chunkFail: { status: number; body: Loose } | null; chunkLinkBody: ((i: number, url: string) => Loose) | null }
+  storage: { requests: { url: string; headers: Loose }[]; mode: 'ok' | 'stall' | 'forbid' | 'reset'; chunks: string[]; aborted: number; forbidOnce: Set<number>; bigChunkBytes: number; bigWrites: number }
   close(): Promise<void>
   call(method: string, path: string, email?: string, body?: Loose, signal?: AbortSignal): Promise<globalThis.Response>
   audits: Loose[]
@@ -151,13 +154,15 @@ const rowsOf = (from: number, n: number) => Array.from({ length: n }, (_, i) => 
 
 async function world(opts: { loadCall?: Loose; env?: Record<string, string | undefined>; allowInsecureLinks?: boolean; prepareDeadlineMs?: number; maxConcurrent?: number; exchangeTimeoutMs?: number } = {}): Promise<World> {
   const ws: World['ws'] = { posts: [], gets: [], cancels: [], chunkLinkCalls: [], state: 'SUCCEEDED', manifest: { total_chunk_count: 2, total_row_count: 6000, truncated: false, schema: { columns: [{ name: 'a', type_name: 'STRING' }, { name: 'n', type_name: 'INT' }, { name: 'b', type_name: 'STRING' }] } }, failWith: null, rejectChunkLinkOnce: new Set(), holdStatusPoll: false, holdPost: false,
-    exchanges: [], exchangeMode: 'ok', minted: new Map(), authLog: [], violations: [], fileWrites: 0, refusedRestricted: 0, restrictedFailure: null, failMessage: null }
+    exchanges: [], exchangeMode: 'ok', minted: new Map(), authLog: [], violations: [], fileWrites: 0, refusedRestricted: 0, restrictedFailure: null, failMessage: null, chunkFail: null, chunkLinkBody: null }
   const storage: World['storage'] = { requests: [], mode: 'ok', chunks: [header + rowsOf(0, 3000), rowsOf(3000, 3000)], aborted: 0, forbidOnce: new Set(), bigChunkBytes: 0, bigWrites: 0 }
 
   const storageServer = http.createServer((req, res) => {
     storage.requests.push({ url: req.url || '', headers: req.headers })
     const i = Number((req.url || '').split('/').pop())
     req.on('close', () => { if (!res.writableEnded) storage.aborted++ })
+    if (storage.mode === 'reset') return void req.socket.destroy()
+    if (storage.mode === 'forbid') { res.writeHead(403); return res.end('<Error><Code>AccessDenied</Code></Error>') }
     if (storage.forbidOnce.has(i)) { storage.forbidOnce.delete(i); res.writeHead(403); return res.end('expired') }
     res.writeHead(200, { 'content-type': 'text/csv' })
     if (storage.bigChunkBytes > 0) {
@@ -237,6 +242,8 @@ async function world(opts: { loadCall?: Loose; env?: Record<string, string | und
         if (restricted) return refuseRestricted()
         const i = Number(chunk[1])
         ws.chunkLinkCalls.push(i)
+        if (ws.chunkFail) return json(ws.chunkFail.status, ws.chunkFail.body)
+        if (ws.chunkLinkBody) return json(200, ws.chunkLinkBody(i, `${storageUrl}/chunk/${i}`))
         return json(200, { external_links: [{ chunk_index: i, external_link: `${storageUrl}/chunk/${i}`, expiration: '2099-01-01T00:00:00Z' }] })
       }
       if (req.method === 'GET' && /\/api\/2\.0\/sql\/statements\/[^/]+$/.test(url)) {
@@ -989,4 +996,182 @@ test('a refusal that arrives LATER (the statement ran, then failed read-only) is
       await w.close()
     }
   }
+})
+
+// ---- the download path says WHY it failed (P1b, 502 on GET file) ----------------------------------------------------------------------
+// Statement Execution API, "Get result chunk by index" (docs.databricks.com/api/workspace/statementexecution/getstatementresultchunkn): the answer is
+// { external_links: [{ chunk_index, row_offset, row_count, byte_count, external_link, expiration }] }, the same object the POST/GET statement carries
+// under `result`. The link is presigned: no Authorization header. Shape verified live on 2026-12-14 (AWS, 10 rows, 1 chunk; no http_headers).
+// A failure on that path used to answer 502 {"error":"failed"} and log NOTHING; it now logs the stage, the HTTP status and the error code, and
+// nothing that identifies the file (no link, no signature, no token, no SQL).
+const failLines = async (setup: (w: World) => void, expectStatus: number) => {
+  const lines: string[] = []
+  const prev = setLogWriter((l) => lines.push(String(l)))
+  const w = await world({ allowInsecureLinks: setup.length === 0 ? false : true })
+  try {
+    setup(w)
+    const { exportId } = await startAndWait(w)
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    assert.equal(r.status, expectStatus)
+    const found = lines.filter((l) => l.includes('genie_export_file_failed'))
+    assert.equal(found.length, 1, `exactly one warning per failed download, got ${found.length}`)
+    return { line: found[0], all: lines.join('\n'), w }
+  } finally {
+    setLogWriter(prev)
+    await w.close()
+  }
+}
+const noSecrets = (all: string, w: World) => {
+  for (const t of Object.values(TOKENS)) assert.ok(!all.includes(t), 'no token in the log')
+  assert.ok(!all.includes(w.storageUrl), 'no link in the log')
+  assert.ok(!/Signature|X-Amz|sig=|SELECT/i.test(all), 'no signature or SQL in the log')
+}
+
+test('file failure: the chunk endpoint refuses (HTTP 404, NOT_FOUND) -> 502 failed AND a log line with stage, status and error code', async () => {
+  const r = await failLines((w) => { w.ws.chunkFail = { status: 404, body: { error_code: 'NOT_FOUND', message: 'Statement 123 not found; secret-looking text' } } }, 502)
+  assert.ok(r.line, r.all.slice(0, 400))
+  assert.match(r.line!, /chunk_link/)
+  assert.match(r.line!, /NOT_FOUND/)
+  assert.match(r.line!, /"status":502/)
+  assert.match(r.line!, /upstream_status=404/)
+  assert.ok(!r.line!.includes('secret-looking'), 'the workspace message is not echoed')
+  noSecrets(r.all, r.w)
+})
+
+test('file failure: storage refuses the presigned link twice (403) -> 502 failed AND the log says stage storage with status 403', async () => {
+  const r = await failLines((w) => { w.storage.mode = 'forbid' }, 502)
+  assert.ok(r.line, r.all.slice(0, 400))
+  assert.match(r.line!, /storage/)
+  assert.match(r.line!, /"status":502/)
+  assert.match(r.line!, /upstream_status=403/)
+  noSecrets(r.all, r.w)
+})
+
+test('file failure: storage is unreachable (connection reset) -> 502 failed AND the log says stage storage_network, with the error code and no link', async () => {
+  const r = await failLines((w) => { w.storage.mode = 'reset' }, 502)
+  assert.ok(r.line, r.all.slice(0, 400))
+  assert.match(r.line!, /storage_network/)
+  assert.match(r.line!, /"status":502/)
+  noSecrets(r.all, r.w)
+})
+
+test('file failure: the workspace answers 200 with no usable link -> 502 failed AND the log says link_invalid (no_link), without any body', async () => {
+  const r = await failLines((w) => { w.ws.chunkLinkBody = () => ({ external_links: [] }) }, 502)
+  assert.ok(r.line, r.all.slice(0, 400))
+  assert.match(r.line!, /link_invalid/)
+  assert.match(r.line!, /no_link/)
+  assert.match(r.line!, /"status":502/)
+  assert.match(r.line!, /upstream_status=200/)
+  noSecrets(r.all, r.w)
+})
+
+test('file failure: a link that is not https in production -> the log says link_invalid (scheme) and never prints the link', async () => {
+  const r = await failLines(() => {}, 502)
+  assert.ok(r.line, r.all.slice(0, 400))
+  assert.match(r.line!, /link_invalid/)
+  assert.match(r.line!, /scheme/)
+  noSecrets(r.all, r.w)
+})
+
+test('real-API shape: a statement response with `result.external_links`, `manifest.chunks` and link row_count/byte_count/expiration streams as before', async () => {
+  const w = await world()
+  w.ws.manifest = { format: 'CSV', schema: { column_count: 3, columns: [{ name: 'a', type_text: 'STRING', type_name: 'STRING', position: 0 }, { name: 'n', type_text: 'INT', type_name: 'INT', position: 1 }, { name: 'b', type_text: 'STRING', type_name: 'STRING', position: 2 }] },
+    total_chunk_count: 1, chunks: [{ chunk_index: 0, row_offset: 0, row_count: 3000, byte_count: 1 }], total_row_count: 3000, total_byte_count: 1, truncated: false }
+  w.storage.chunks = [header + rowsOf(0, 3000)]
+  w.ws.chunkLinkBody = (i, url) => ({ external_links: [{ chunk_index: i, row_offset: 0, row_count: 3000, byte_count: 1, external_link: url, expiration: '2099-01-01T00:00:00.000Z' }] })
+  try {
+    const { exportId } = await startAndWait(w)
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    assert.equal(r.status, 200)
+    assert.equal((await r.text()).split('\n').filter(Boolean).length - 1, 3000)
+  } finally {
+    await w.close()
+  }
+})
+
+/** Opens when the response has been written to for the first time: a body that must fail AFTER the first byte waits on it instead of on a timer. */
+function firstByteGate() {
+  let open!: () => void
+  const opened = new Promise<void>((r) => { open = r })
+  return { open, opened }
+}
+
+async function pipeFailure(fetcher: typeof fetch, gate?: { open: () => void }) {
+  const lines: string[] = []
+  const previous = setLogWriter((line) => lines.push(line))
+  const service = createExportService({ env: { DATABRICKS_HOST: 'https://workspace.invalid' }, fetch: fetcher, audit: () => {} })
+  const now = Date.now()
+  const entry = { id: 'qa', email: 'qa@example.invalid', token: 'fixture', kind: 'genie-one', title: 'fixture', source: { sessionId: 's', messageId: 'm', callId: 'c' }, statementId: 'st', state: 'ready' as const, startedAt: now, expiresAt: now + 60_000, columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }, { name: 'b', type: 'STRING' }], totalChunks: 1, streaming: false, cancelled: false, ac: new AbortController() }
+  const res: any = new Writable({ write(_chunk, _encoding, done) { (this as Writable & { headersSent: boolean }).headersSent = true; gate?.open(); done() } })
+  res.headersSent = false
+  res.status = function (status: number) { this.statusCode = status; return this }
+  res.setHeader = () => {}
+  let error: unknown = null
+  try { await service.pipeFile(entry as never, 'fixture', res) } catch (caught) { error = caught }
+  setLogWriter(previous)
+  return { status: error instanceof GenieExportError ? error.status : error ? 500 : res.statusCode, warnings: lines.filter((line) => line.includes('genie_export_file_failed')) }
+}
+
+const linkResponse = () => new Response(JSON.stringify({ external_links: [{ chunk_index: 0, row_offset: 0, row_count: 1, byte_count: 12, external_link: 'https://storage.invalid/chunk/0', expiration: '2099-01-01T00:00:00.000Z' }] }), { status: 200 })
+const streamFetcher = (body: ReadableStream<Uint8Array>) => async (input: string | URL | globalThis.Request) => {
+  const url = String(input)
+  if (url.includes('/result/chunks/0')) return linkResponse()
+  if (url.includes('/cancel')) return new Response('{}', { status: 200 })
+  if (url === 'https://storage.invalid/chunk/0') return new Response(body, { status: 200 })
+  throw new Error('unexpected mock request')
+}
+
+test('file failure security: an opaque bearer token, signed URL and SQL in a workspace error never reach the warning', async () => {
+  const token = 'opaqueAccessToken_0123456789abcdef'
+  const fetcher = async () => new Response(JSON.stringify({ error_code: token, message: `Bearer ${token} SELECT * FROM private_table https://storage.invalid/file?X-Amz-Signature=synthetic-signature` }), { status: 404 })
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.warnings.length, 1)
+  assert.ok(!result.warnings[0]!.includes(token))
+  assert.ok(!/Bearer |X-Amz-Signature|SELECT \* FROM/.test(result.warnings[0]!))
+})
+
+test('file failure logging: storage network failure records the client HTTP status', async () => {
+  const fetcher = async (input: string | URL | globalThis.Request) => {
+    if (String(input).includes('/result/chunks/0')) return linkResponse()
+    throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) })
+  }
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.status, 502)
+  assert.equal(result.warnings.length, 1)
+  assert.equal(JSON.parse(result.warnings[0]!).status, 502)
+})
+
+test('file failure behavior: a workspace chunk-link network failure preserves its pre-PR HTTP 500', async () => {
+  const fetcher = async () => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) })
+  }
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.status, 500)
+})
+
+test('file failure logging: a storage body failure before the first byte logs stream once', async () => {
+  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(new Error('body failed')) } })
+  const result = await pipeFailure(streamFetcher(body))
+  assert.equal(result.warnings.length, 1)
+  assert.match(result.warnings[0]!, /genie_export_file_failed \(stream/)
+})
+
+test('file failure logging: a storage body failure after the first byte logs stream_broken once', async () => {
+  // controller.error() right after enqueue() discards the queued chunk (Streams spec), so the error must come on the NEXT pull for a byte to be out first
+  const gate = firstByteGate()
+  let pulls = 0
+  const body = new ReadableStream<Uint8Array>({ async pull(controller) { if (pulls++ === 0) return controller.enqueue(Buffer.from(`${header}x,1,y\n`)); await gate.opened; controller.error(new Error('body failed')) /* after the first byte was written */ } })
+  const result = await pipeFailure(streamFetcher(body), gate)
+  assert.equal(result.warnings.length, 1)
+  assert.match(result.warnings[0]!, /genie_export_file_failed \(stream_broken/)
+})
+test('file failure security: a token-shaped network error name is not logged', async () => {
+  const tokenLikeName = 'UND_ERR_ACCESS_TOKEN'
+  const fetcher = async (input: string | URL | globalThis.Request) => {
+    if (String(input).includes('/result/chunks/0')) return linkResponse()
+    throw Object.assign(new TypeError('transport failed'), { name: tokenLikeName })
+  }
+  const result = await pipeFailure(fetcher)
+  assert.equal(result.warnings.length, 1)
+  assert.ok(!result.warnings[0]!.includes(tokenLikeName))
 })

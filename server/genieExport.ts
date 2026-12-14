@@ -283,6 +283,36 @@ export function exportFileName(title: string | null | undefined): string {
   return `${base && /[A-Za-z0-9]/.test(base) ? base : 'resultado-genie'}.csv`
 }
 
+// What may reach a log line from an untrusted source: a code from this list or `other`, never the text the peer sent. A workspace `error_code` or
+// an error's `code`/`name` is attacker-influenced data (a crafted one can look like a token), so a regex on its shape is not a boundary; a list is.
+const WORKSPACE_CODES = new Set([
+  'NOT_FOUND', 'PERMISSION_DENIED', 'RESOURCE_DOES_NOT_EXIST', 'INVALID_PARAMETER_VALUE', 'BAD_REQUEST', 'INTERNAL_ERROR', 'TEMPORARILY_UNAVAILABLE',
+  'UNAUTHENTICATED', 'RESOURCE_EXHAUSTED', 'DEADLINE_EXCEEDED', 'UNAVAILABLE', 'ABORTED',
+])
+const NODE_CODES = new Set([
+  'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNABORTED', 'EPROTO',
+  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_STREAM_PREMATURE_CLOSE',
+  'TimeoutError', 'AbortError', 'TypeError',
+])
+// The undici error codes, EXACT (checked against the undici bundled with Node 22.22.3). A prefix match would let a crafted `Error.name` such as
+// `UND_ERR_ACCESS_TOKEN` through; anything not listed is `other`.
+const UNDICI_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_CLOSED', 'UND_ERR_DESTROYED', 'UND_ERR_ABORTED',
+  'UND_ERR_RESPONSE_STATUS_CODE', 'UND_ERR_INFO', 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH', 'UND_ERR_NOT_SUPPORTED',
+  'UND_ERR_INVALID_ARG', 'UND_ERR_INVALID_RETURN_VALUE', 'UND_ERR_HEADERS_OVERFLOW', 'UND_ERR_RES_EXCEEDED_MAX_SIZE', 'UND_ERR_PRX_TLS',
+])
+/** A workspace `error_code` to log: an allowlisted code, `other` for anything else, empty when there is none. */
+function workspaceCode(c: unknown): string {
+  if (typeof c !== 'string' || !c) return ''
+  return WORKSPACE_CODES.has(c) ? c : 'other'
+}
+/** The code of a failed fetch or stream (`ECONNRESET`, `ENOTFOUND`, `UND_ERR_*`, an error name): allowlisted, else `other`; never the error's message (it can carry a host). */
+function networkCode(err: unknown): string {
+  const e = err as { cause?: { code?: unknown }; code?: unknown; name?: unknown } | null
+  for (const c of [e?.cause?.code, e?.code, e?.name]) if (typeof c === 'string' && (NODE_CODES.has(c) || UNDICI_CODES.has(c))) return c
+  return 'other'
+}
+
 function hostOf(env: Record<string, string | undefined>): string {
   let h = String(env.DATABRICKS_HOST || '').trim()
   if (h && !h.startsWith('http')) h = `https://${h}`
@@ -337,6 +367,17 @@ export function createExportService(deps: ExportServiceDeps = {}) {
     if (status === 401 || status === 403 || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|UNAUTHORIZED/i.test(code) || /PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|does not have (USE|SELECT|READ|WRITE|EXECUTE|MODIFY|CREATE|ALL)\b|not authorized/i.test(text)) {
       return new GenieExportError('permission', 403)
     }
+    return new GenieExportError('failed', 502)
+  }
+
+  /**
+   * Why a download failed, for the operator: the stage, the status of the answer we give (`status`), what the peer said (`upstream_status=`, in the text:
+   * the logger writes a fixed set of fields) and an allowlisted code. Never the link or its signature, a token, the SQL or the peer's message text.
+   * Returns the error the route answers (502 failed) for the stages that answer it.
+   */
+  const fileFailed = (stage: string, d: { status: number; upstream?: number; code?: string }): GenieExportError => {
+    const detail = [d.code, d.upstream != null ? `upstream_status=${d.upstream}` : ''].filter(Boolean).join(', ')
+    logger.warn(`genie_export_file_failed (${stage}${detail ? `: ${detail}` : ''})`, { status: d.status })
     return new GenieExportError('failed', 502)
   }
 
@@ -513,10 +554,17 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       const guard = new CsvGuard({ columns: e.columns, maxBytes: exportMaxBytes(env) })
       let outcome: ExportAuditEvent['outcome'] = 'completed'
       let gone = false
+      // the first error the SOURCE (a storage body, the next chunk, the guard) raised: when it is set, a close of the response is the pipeline tearing it down,
+      // not the person leaving, and the failure is logged below instead of being taken for a disconnect
+      let streamErr: unknown = null
+      const reported = new WeakSet<object>() // errors a named stage already logged: the catch below must not log them a second time
+      guard.on('error', (err) => { streamErr ??= err })
       const onClose = () => {
         if (res.writableFinished) return
-        gone = true
-        outcome = 'aborted'
+        if (streamErr == null) {
+          gone = true
+          outcome = 'aborted'
+        }
         fileAc.abort()
         void ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/cancel`, { method: 'POST', body: '{}' }).catch(() => {})
       }
@@ -524,28 +572,51 @@ export function createExportService(deps: ExportServiceDeps = {}) {
       try {
         const openChunk = async (i: number): Promise<globalThis.Response> => {
           for (let attempt = 0; ; attempt++) {
-            const lr = await ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/result/chunks/${i}`, {}, fileAc.signal)
-            const lj = (await lr.json().catch(() => ({}))) as StatementJson
-            if (!lr.ok) throw failure(lj, lr.status)
+            let lr: globalThis.Response
+            let lj: StatementJson
+            try {
+              lr = await ws(token, `/api/2.0/sql/statements/${encodeURIComponent(e.statementId)}/result/chunks/${i}`, {}, fileAc.signal)
+              lj = (await lr.json().catch(() => ({}))) as StatementJson
+            } catch (err) {
+              if (gone) throw err
+              // answered as before this logging existed (the route's 500); only the reason is new
+              fileFailed('chunk_link_network', { status: 500, code: networkCode(err) })
+              if (err && typeof err === 'object') reported.add(err)
+              throw err
+            }
+            if (!lr.ok) {
+              const f = failure(lj, lr.status)
+              fileFailed('chunk_link', { status: f.status, upstream: lr.status, code: workspaceCode(lj.error_code) })
+              throw f
+            }
             const link = lj.external_links?.[0]
-            const url = (() => {
-              try {
-                const u = new URL(String(link?.external_link || ''))
-                return u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:') ? u : null
-              } catch {
-                return null
+            let url: URL | null = null
+            let why = 'no_link'
+            try {
+              if (link?.external_link) {
+                const u = new URL(String(link.external_link))
+                if (u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:')) url = u
+                else why = 'scheme'
               }
-            })()
-            if (!url) throw new GenieExportError('failed', 502)
+            } catch {
+              why = 'malformed'
+            }
+            if (!url) throw fileFailed('link_invalid', { status: 502, upstream: lr.status, code: why })
             // only the link's own headers; an Authorization one is never forwarded, ours included
             const headers: Record<string, string> = {}
             for (const [k, v] of Object.entries(link?.http_headers || {})) if (typeof v === 'string' && k.toLowerCase() !== 'authorization') headers[k] = v
-            const sr = await doFetch(url, { headers, signal: fileAc.signal })
+            let sr: globalThis.Response
+            try {
+              sr = await doFetch(url, { headers, signal: fileAc.signal })
+            } catch (err) {
+              if (gone) throw err
+              throw fileFailed('storage_network', { status: 502, code: networkCode(err) })
+            }
             if (sr.status === 403 && attempt === 0) {
               await sr.body?.cancel().catch(() => {})
               continue // expired link: ask for a fresh one once
             }
-            if (!sr.ok || !sr.body) throw new GenieExportError('failed', 502)
+            if (!sr.ok || !sr.body) throw fileFailed('storage', { status: 502, upstream: sr.status })
             return sr
           }
         }
@@ -565,6 +636,9 @@ export function createExportService(deps: ExportServiceDeps = {}) {
               let next: IteratorResult<Buffer>
               try {
                 next = await it.next()
+              } catch (err) {
+                streamErr ??= err
+                throw err
               } finally {
                 clearTimeout(timer)
               }
@@ -584,8 +658,15 @@ export function createExportService(deps: ExportServiceDeps = {}) {
         e.rows = guard.stats.rows
         if (guard.stats.truncated) e.truncated = true
       } catch (err) {
+        const cause = streamErr ?? err
         outcome = gone ? 'aborted' : 'failed'
-        if (!res.headersSent) throw err
+        // a failure the stages above did not name (the body of a response that broke, the guard): logged once, still a clean 502 before the first byte.
+        // A peer that left (`gone`, no source error) is not a failure of ours
+        const named = cause instanceof GenieExportError || (typeof cause === 'object' && cause !== null && reported.has(cause))
+        const failed = !named && !gone
+          ? fileFailed(res.headersSent ? 'stream_broken' : 'stream', { status: res.headersSent ? 200 : 502, code: networkCode(cause) })
+          : null
+        if (!res.headersSent) throw failed ?? err
         res.destroy()
       } finally {
         e.streaming = false

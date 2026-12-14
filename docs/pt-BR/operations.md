@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=bc940bd00e185807b308baf1964b0c336cfd5f77 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=5250baccf9265e2f52e324d53b0048a33cd92358 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1171,6 +1171,19 @@ O statement roda com o token do usuário trocado pelo escopo somente leitura `sq
 | `409` `not_exportable` | A resposta não tem o que exportar (o statement da Genie não teve sucesso, ou não é uma consulta única), ou o Databricks recusou o statement na sessão somente leitura. | Nenhuma: esperado para essa resposta. |
 
 A linha de log traz só o motivo, o status HTTP e o código de erro OAuth, nunca um token. Para desligar a exportação a qualquer momento, remova a variável ou use `off`, e republique.
+
+**O caminho do download e seus modos de falha.** `GET /api/full-exports/:id/file` é o último passo: para cada pedaço (chunk) do resultado o app pede ao workspace um link novo com o token da própria pessoa (`GET /api/2.0/sql/statements/{id}/result/chunks/{n}`; o token somente leitura é recusado aí), depois busca esse link pré-assinado no armazenamento em nuvem **sem** cabeçalho `Authorization` e envia os bytes ao navegador. Uma falha antes do primeiro byte responde `502 {"error":"failed"}` (um erro de rede do workspace no link do chunk continua respondendo `500`) e grava exatamente uma linha `warn`, `genie_export_file_failed (<etapa>[: <código>, upstream_status=<n>])`. O `status` dela é o status HTTP que o app responde; `upstream_status` é o que o workspace ou o armazenamento disse, quando diferem. O código é um de uma lista fixa (`NOT_FOUND`, `PERMISSION_DENIED`, `ECONNRESET`, `ENOTFOUND`, ...) ou `other`; a linha nunca traz um link, uma assinatura, um token, SQL ou o texto de mensagem do outro lado:
+
+| Etapa no log | Significado | O que verificar |
+|---|---|---|
+| `chunk_link` (status, código de erro) | O workspace recusou dar o link do chunk (por exemplo `NOT_FOUND` para um statement fechado ou inexistente, 4xx/5xx). | O id do statement e o escopo do token do usuário (`sql`); tente a exportação de novo. |
+| `chunk_link_network` (código de erro) | O app não alcançou o host do workspace. | A política de rede de saída do app para `DATABRICKS_HOST`. |
+| `link_invalid` (`no_link`, `scheme`, `malformed`) | O workspace respondeu sem um link `https` utilizável. | Reporte: o formato da resposta mudou. |
+| `storage` (status) | O armazenamento recusou o link pré-assinado (um 403 é tentado de novo uma vez com link novo). | O firewall de armazenamento ou a política de rede do workspace deve permitir o endereço de saída do app para o host de armazenamento. |
+| `storage_network` (código de erro como `ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`) | O app não conseguiu conectar ao armazenamento em nuvem. | A política de rede de saída do app: o host de armazenamento dos links do resultado precisa estar acessível. |
+| `stream` / `stream_broken` | O corpo quebrou antes / depois do primeiro byte. | Tente de novo; se repetir, reporte o código. |
+
+Os links apontam para o armazenamento em nuvem, não para o host do workspace, e expiram cerca de 15 minutos depois de emitidos.
 
 ### 6.21 Host de renderização de slides: `DECK_VISUAL_REVIEW` e o navegador headless
 
