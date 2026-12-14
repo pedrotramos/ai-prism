@@ -1089,13 +1089,20 @@ test('real-API shape: a statement response with `result.external_links`, `manife
   }
 })
 
-async function pipeFailure(fetcher: typeof fetch) {
+/** Opens when the response has been written to for the first time: a body that must fail AFTER the first byte waits on it instead of on a timer. */
+function firstByteGate() {
+  let open!: () => void
+  const opened = new Promise<void>((r) => { open = r })
+  return { open, opened }
+}
+
+async function pipeFailure(fetcher: typeof fetch, gate?: { open: () => void }) {
   const lines: string[] = []
   const previous = setLogWriter((line) => lines.push(line))
   const service = createExportService({ env: { DATABRICKS_HOST: 'https://workspace.invalid' }, fetch: fetcher, audit: () => {} })
   const now = Date.now()
   const entry = { id: 'qa', email: 'qa@example.invalid', token: 'fixture', kind: 'genie-one', title: 'fixture', source: { sessionId: 's', messageId: 'm', callId: 'c' }, statementId: 'st', state: 'ready' as const, startedAt: now, expiresAt: now + 60_000, columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }, { name: 'b', type: 'STRING' }], totalChunks: 1, streaming: false, cancelled: false, ac: new AbortController() }
-  const res: any = new Writable({ write(_chunk, _encoding, done) { (this as Writable & { headersSent: boolean }).headersSent = true; done() } })
+  const res: any = new Writable({ write(_chunk, _encoding, done) { (this as Writable & { headersSent: boolean }).headersSent = true; gate?.open(); done() } })
   res.headersSent = false
   res.status = function (status: number) { this.statusCode = status; return this }
   res.setHeader = () => {}
@@ -1151,9 +1158,10 @@ test('file failure logging: a storage body failure before the first byte logs st
 
 test('file failure logging: a storage body failure after the first byte logs stream_broken once', async () => {
   // controller.error() right after enqueue() discards the queued chunk (Streams spec), so the error must come on the NEXT pull for a byte to be out first
+  const gate = firstByteGate()
   let pulls = 0
-  const body = new ReadableStream<Uint8Array>({ async pull(controller) { if (pulls++ === 0) return controller.enqueue(Buffer.from(`${header}x,1,y\n`)); await new Promise((r) => setTimeout(r, 30)); controller.error(new Error('body failed')) /* after the first byte was written */ } })
-  const result = await pipeFailure(streamFetcher(body))
+  const body = new ReadableStream<Uint8Array>({ async pull(controller) { if (pulls++ === 0) return controller.enqueue(Buffer.from(`${header}x,1,y\n`)); await gate.opened; controller.error(new Error('body failed')) /* after the first byte was written */ } })
+  const result = await pipeFailure(streamFetcher(body), gate)
   assert.equal(result.warnings.length, 1)
   assert.match(result.warnings[0]!, /genie_export_file_failed \(stream_broken/)
 })

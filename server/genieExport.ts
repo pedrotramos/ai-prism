@@ -294,7 +294,13 @@ const NODE_CODES = new Set([
   'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_STREAM_PREMATURE_CLOSE',
   'TimeoutError', 'AbortError', 'TypeError',
 ])
-const UNDICI_CODE = /^UND_ERR_[A-Z_]{1,40}$/
+// The undici error codes, EXACT (checked against the undici bundled with Node 22.22.3). A prefix match would let a crafted `Error.name` such as
+// `UND_ERR_ACCESS_TOKEN` through; anything not listed is `other`.
+const UNDICI_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_CLOSED', 'UND_ERR_DESTROYED', 'UND_ERR_ABORTED',
+  'UND_ERR_RESPONSE_STATUS_CODE', 'UND_ERR_INFO', 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH', 'UND_ERR_NOT_SUPPORTED',
+  'UND_ERR_INVALID_ARG', 'UND_ERR_INVALID_RETURN_VALUE', 'UND_ERR_HEADERS_OVERFLOW', 'UND_ERR_RES_EXCEEDED_MAX_SIZE', 'UND_ERR_PRX_TLS',
+])
 /** A workspace `error_code` to log: an allowlisted code, `other` for anything else, empty when there is none. */
 function workspaceCode(c: unknown): string {
   if (typeof c !== 'string' || !c) return ''
@@ -303,7 +309,7 @@ function workspaceCode(c: unknown): string {
 /** The code of a failed fetch or stream (`ECONNRESET`, `ENOTFOUND`, `UND_ERR_*`, an error name): allowlisted, else `other`; never the error's message (it can carry a host). */
 function networkCode(err: unknown): string {
   const e = err as { cause?: { code?: unknown }; code?: unknown; name?: unknown } | null
-  for (const c of [e?.cause?.code, e?.code, e?.name]) if (typeof c === 'string' && (NODE_CODES.has(c) || UNDICI_CODE.test(c))) return c
+  for (const c of [e?.cause?.code, e?.code, e?.name]) if (typeof c === 'string' && (NODE_CODES.has(c) || UNDICI_CODES.has(c))) return c
   return 'other'
 }
 
