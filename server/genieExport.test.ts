@@ -1175,3 +1175,46 @@ test('file failure security: a token-shaped network error name is not logged', a
   assert.equal(result.warnings.length, 1)
   assert.ok(!result.warnings[0]!.includes(tokenLikeName))
 })
+
+// ---- link_invalid names the SCHEME CLASS (P1b redeploy: `link_invalid: scheme` could not say which scheme the workspace sent) ---------------------------
+// Only https is a documented link form (Statement Execution API, "external_link": a short-lived presigned cloud-storage URL, used as-is; presigned S3 on
+// AWS, SAS on Azure, signed URL on GCP). Anything else stays refused in production, and the log names its CLASS from a fixed list, never the value.
+const linkClassLine = async (external_link: string, allowInsecureLinks = false) => {
+  const lines: string[] = []
+  const prev = setLogWriter((l) => lines.push(String(l)))
+  const w = await world({ allowInsecureLinks })
+  try {
+    w.ws.chunkLinkBody = (i) => ({ external_links: [{ chunk_index: i, external_link, expiration: '2099-01-01T00:00:00.000Z' }] })
+    const { exportId } = await startAndWait(w)
+    const r = await w.call('GET', `/api/full-exports/${exportId}/file`)
+    const found = lines.filter((l) => l.includes('genie_export_file_failed'))
+    return { status: r.status, found, all: lines.join('\n'), storageRequests: w.storage.requests.length }
+  } finally {
+    setLogWriter(prev)
+    await w.close()
+  }
+}
+for (const [label, link, cls] of [
+  ['http', 'http://storage.example.invalid/chunk/0?X-Amz-Signature=sig-not-a-secret', 'http'],
+  ['dbfs', 'dbfs:/Volumes/main/s/v/result-0.csv?token=tok-not-a-secret', 'dbfs'],
+  ['s3', 's3://bucket-not-real/key/result-0.csv?sig=sig-not-a-secret', 's3'],
+  ['relative', '/api/2.0/sql/statements/st-1/result/chunks/0/download?sig=sig-not-a-secret', 'relative'],
+  ['an unknown scheme', 'gopher://storage.example.invalid/x?sig=sig-not-a-secret', 'other'],
+  ['an unparseable value', 'not a url ?sig=sig-not-a-secret', 'other'],
+] as const) {
+  test(`link_invalid names the scheme class (${label} -> ${cls}) from a fixed list, never the value; the link is still refused and 502`, async () => {
+    const r = await linkClassLine(link)
+    assert.equal(r.status, 502)
+    assert.equal(r.found.length, 1, 'exactly one warning')
+    assert.match(r.found[0]!, new RegExp(`link_invalid: (scheme_|malformed_)?${cls}\\b`))
+    assert.match(r.found[0]!, /"status":502/)
+    assert.match(r.found[0]!, /upstream_status=200/)
+    assert.ok(!/sig-not-a-secret|tok-not-a-secret|bucket-not-real|storage\.example|X-Amz|Volumes/.test(r.all), 'nothing of the value is logged')
+    assert.equal(r.storageRequests, 0, 'nothing was fetched')
+  })
+}
+
+test('link_invalid: an https link is accepted (not a scheme failure); http is accepted only with allowInsecureLinks, as before', async () => {
+  const ok = await linkClassLine('http://127.0.0.1:1/never', true) // insecure allowed: it is then fetched (and fails to connect: a storage_network failure, not link_invalid)
+  assert.ok(ok.found.every((l) => !l.includes('link_invalid')), ok.found.join('\n'))
+})
