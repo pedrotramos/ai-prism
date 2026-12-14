@@ -168,3 +168,37 @@ for (const theme of ['light', 'dark']) {
     }
   })
 }
+
+test('QA audit omission: an edited OAuth provider asks before Settings closes', async ({ browser, baseURL }) => {
+  const { ctx, page } = await openApp(browser, baseURL)
+  try {
+    const provider = { id: 'qa', displayName: 'QA provider', authorizeUrl: 'https://login.example.invalid/auth', tokenUrl: 'https://login.example.invalid/token', clientId: 'qa-client', scopes: ['read'], hostPatterns: ['api.example.invalid'], clientSecretRef: null, clientAuth: 'post', redirectUri: 'https://prism.example.invalid/callback' }
+    await page.route('**/api/admin/a2a-oauth-providers**', (route) => route.fulfill({ json: { providers: [provider], redirectConfigured: true } }))
+    const dialog = await openSettingsTab(page, 'Tools')
+    const card = dialog.locator('[data-a2a-providers]')
+    await card.getByRole('button', { name: 'Edit', exact: true }).click()
+    await card.getByLabel('Client secret (Unity Catalog)').fill('main.agents.qa_secret')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('alertdialog')).toBeVisible({ timeout: 3000 })
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('QA audit omission: an inspected MCP publish draft asks before Settings closes', async ({ browser, baseURL }) => {
+  test.setTimeout(30_000)
+  const { ctx, page } = await openApp(browser, baseURL)
+  try {
+    await page.route('**/api/admin/mcp-catalog/inspect', (route) => route.fulfill({ json: { serviceName: 'qa-service', status: 'connected', comment: 'Original description', tools: [{ name: 'ping', description: 'health check' }] } }))
+    const dialog = await openSettingsTab(page, 'Tools')
+    const addSection = dialog.getByRole('heading', { name: 'Add an MCP Service' }).locator('xpath=..')
+    await addSection.getByRole('textbox', { name: 'Add an MCP Service' }).fill('https://gateway.example.invalid/service')
+    await addSection.getByRole('button', { name: 'Check', exact: true }).click()
+    await addSection.getByLabel('Display name').fill('Unpublished custom service')
+    await addSection.getByLabel('Description').fill('Unpublished description')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('alertdialog')).toBeVisible({ timeout: 3000 })
+  } finally {
+    await ctx.close()
+  }
+})
