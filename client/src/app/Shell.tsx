@@ -461,7 +461,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         onModelsChanged={cfg.refreshModels}
         onCreateWithClaude={onCreateSkill}
         personal={personal as unknown as ComponentProps<typeof SettingsModal>['personal']}
-        defaults={{ models: cfg.models, model: cfg.model, onModelChange: cfg.setModel, toolPolicy: cfg.toolPolicy }}
+        defaults={{ models: cfg.models, model: cfg.newChatModel, onModelChange: cfg.choosePreferredModel, routingAvailable: cfg.routing.available, toolPolicy: cfg.toolPolicy }}
       />
 
       <VoiceOverlay

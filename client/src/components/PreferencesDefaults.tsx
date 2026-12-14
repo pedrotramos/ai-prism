@@ -19,16 +19,19 @@ export interface PreferencesDefaultsProps {
   models: Array<{ id: string; label: string; provider?: string | null }>
   model?: string
   onModelChange: (id: string) => void
+  /** Smart Routing is on for the org: Auto is offered (and is the default) */
+  routingAvailable?: boolean
   toolPolicy?: Record<string, boolean>
 }
 
-export default function PreferencesDefaults({ models, model, onModelChange, toolPolicy = {} }: PreferencesDefaultsProps) {
+export default function PreferencesDefaults({ models, model, onModelChange, routingAvailable = false, toolPolicy = {} }: PreferencesDefaultsProps) {
   const { t: tr, locale } = useI18n()
   const t = tr as Translate
   const modelId = useId()
   const rateId = useId()
   const [rate, setRate] = useState(readVoiceRate)
-  const selected = models.find((m) => m.id === model)
+  const isAuto = routingAvailable && model === 'auto'
+  const selected = isAuto ? undefined : models.find((m) => m.id === model)
   const names: Record<string, string> = { 'genie-one': 'Genie One', 'image-gen': t('tools.imageGen') }
   const active = NEW_CHAT_TOOLS.filter((k) => toolPolicy[k] !== false).map((k) => names[k])
 
@@ -49,16 +52,17 @@ export default function PreferencesDefaults({ models, model, onModelChange, tool
             </p>
             <div className="relative mt-2 w-full sm:w-72">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]">
-                <ProviderMark model={selected ?? { id: model ?? '' }} size={16} />
+                {isAuto ? <Icon.Brain size={16} /> : <ProviderMark model={selected ?? { id: model ?? '' }} size={16} />}
               </span>
               <select
                 id={modelId}
-                value={selected ? selected.id : ''}
+                value={isAuto ? 'auto' : selected ? selected.id : ''}
                 aria-describedby={`${modelId}-hint`}
                 onChange={(e) => onModelChange(e.target.value)}
                 className="w-full min-h-10 max-md:min-h-11 rounded-control border border-[var(--border)] bg-[var(--surface-2)] pl-9 pr-3 text-body focus:border-[var(--accent)]"
               >
-                {!selected && <option value="">{t('personal.defaults.model.none')}</option>}
+                {!selected && !isAuto && <option value="">{t('personal.defaults.model.none')}</option>}
+                {routingAvailable && <option value="auto">{t('modelPicker.auto')}</option>}
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}

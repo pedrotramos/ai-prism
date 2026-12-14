@@ -268,6 +268,28 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     assert.equal(session?.model, MODEL)
   })
 
+  test('a request with NO model is Auto while routing is available: the router decides and the chat keeps the sentinel', async () => {
+    reset('on')
+    const r = await chat({ prompt: `Responda OK nomodel-${RUN}`, model: undefined })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.equal(routerCalls.length, 1, 'one router request for a turn with no model')
+    assert.ok(r.events.find((e: Loose) => e.type === 'model_route'), 'the client is told the routed model')
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const session = (await query(`SELECT model FROM chat_sessions WHERE id = $1`, [sessionId]))[0]
+    assert.equal(session?.model, 'auto')
+  })
+
+  test('a request with NO model while routing is off keeps today\'s default and calls no router', async () => {
+    reset('off')
+    const r = await chat({ prompt: `Responda OK nomodel-off-${RUN}`, model: undefined })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.equal(routerCalls.length, 0)
+    assert.equal(r.events.find((e: Loose) => e.type === 'model_route'), undefined)
+    const sessionId = String(r.events.find((e: Loose) => e.type === 'meta').sessionId)
+    const session = (await query(`SELECT model FROM chat_sessions WHERE id = $1`, [sessionId]))[0]
+    assert.equal(session?.model, MODEL)
+  })
+
   test('manual compaction resolves Auto to the catalog default without invoking routing', async () => {
     reset('on')
     const sessionId = await newSession()
