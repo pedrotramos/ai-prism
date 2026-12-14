@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import * as Icon from './Icons.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { getJSON, postJSON, putJSON, del } from '../api.ts'
 import { mcpTitle, prettyMcpName } from '../lib/mcp.ts'
@@ -177,6 +178,14 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
   const saveEdit = async (entry: CatalogEntry) => {
     if (await save(entry, { displayName: (editing as EditingState).displayName.trim(), comment: (editing as EditingState).comment.trim() })) setEditing(null)
   }
+
+  // the modal footer shows Save / Discard while a catalog row is edited, and guards closing
+  const editedEntry = editing ? (entries || []).find((e) => e.connectionName === editing.connectionName) : undefined
+  useSettingsUnsaved({
+    dirty: !!(editing && editedEntry && (editing.displayName.trim() !== (editedEntry.displayName || '').trim() || editing.comment.trim() !== (editedEntry.comment || '').trim())),
+    save: async () => (editedEntry ? save(editedEntry, { displayName: (editing as EditingState).displayName.trim(), comment: (editing as EditingState).comment.trim() }).then((ok) => { if (ok) setEditing(null); return ok }) : false),
+    discard: () => setEditing(null),
+  })
 
   if (entries === null) {
     return <div className="text-body text-[var(--muted)]">{t('common.loading')}</div>

@@ -19,6 +19,7 @@ async function open(browser, baseURL, { theme = 'light', brandName = '' } = {}) 
   const puts = []
   await page.route('**/api/me', (r) => r.fulfill({ json: { email: 'qa.admin@integration.invalid', isAdmin: true, isOwner: true } }))
   const body = JSON.parse(fx.routes['GET /api/branding'].body)
+  body.branding = { ...body.branding, defaultTheme: theme } // the Branding live preview applies the saved default theme
   if (brandName) body.branding = { ...body.branding, ...SAVED, appName: brandName }
   await page.route('**/api/branding', (r) => r.fulfill({ json: body }))
   await page.route('**/api/admin/branding', (r) => {

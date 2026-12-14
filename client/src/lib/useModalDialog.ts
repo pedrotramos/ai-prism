@@ -8,6 +8,8 @@ import { useEffect, useRef, type RefObject } from 'react'
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
 
+const NESTED_MODAL = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
+
 export const focusablesIn = (el: ParentNode): HTMLElement[] =>
   [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => n.getClientRects().length > 0 && !n.closest('[inert]'))
 
@@ -59,7 +61,7 @@ export function useModalDialog(ref: RefObject<HTMLElement | null>, { onClose, in
     // is pulled back in, unless it went into a dialog nested inside this one
     const onFocusIn = (e: FocusEvent) => {
       if (el.contains(e.target as Node | null)) return
-      if (e.target instanceof Element && e.target.closest('[role="dialog"][aria-modal="true"]')) return
+      if (e.target instanceof Element && e.target.closest(NESTED_MODAL)) return
       ;(focusablesIn(el)[0] || el).focus({ preventScroll: true })
     }
     // focus can also fall to <body> without a focusin (a focused button that
@@ -69,7 +71,7 @@ export function useModalDialog(ref: RefObject<HTMLElement | null>, { onClose, in
       if (e.defaultPrevented || (e.key !== 'Tab' && e.key !== 'Escape')) return
       const active = document.activeElement
       if (active && active !== document.body && active !== document.documentElement) return
-      if (el.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (el.querySelector(NESTED_MODAL)) return
       onKey(e)
     }
     el.addEventListener('keydown', onKey)
