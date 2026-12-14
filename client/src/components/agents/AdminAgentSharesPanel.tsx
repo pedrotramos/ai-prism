@@ -42,7 +42,7 @@ export default function AdminAgentSharesPanel({ open = true, onPendingCount, lev
     if (open) void load()
   }, [open, load])
 
-  const empty = !loading && !error && pending.length === 0 && approved.length === 0
+  const empty = !loading && !error && pending.length === 0
   return (
     <section aria-labelledby={titleId} className="space-y-3" data-admin-agent-shares>
       <div>

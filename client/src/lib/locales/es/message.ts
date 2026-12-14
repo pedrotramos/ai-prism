@@ -37,6 +37,7 @@ const catalog: Record<keyof typeof en, string> = {
   'message.intentClassifyBy': 'intención enrutada por {model}',
   'message.intentClassifyTitle': 'Un modelo rápido y económico analizó la intención de tu solicitud antes de la respuesta, para decidir qué herramientas y capacidades necesita este turno. El pequeño costo de ese preanálisis está incluido en la estimación.',
   'message.routeChip': 'Auto → {model} · {level}',
+  'message.routeChipPlain': 'Auto → {model}',
   'message.routeChipTitle': 'Elegido por OpenJev para este mensaje (nivel {tier}). El nivel de razonamiento que pidió aparece después del modelo.',
   'message.routeCostBy': 'enrutado por OpenJev',
   'message.routeCostTitle': 'OpenJev leyó tu solicitud para elegir el modelo y el nivel de razonamiento antes de la respuesta. El pequeño costo de ese paso está incluido en la estimación.',

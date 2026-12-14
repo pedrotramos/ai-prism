@@ -34,6 +34,7 @@ export default {
   'message.intentClassifyBy': 'intent routed by {model}',
   'message.intentClassifyTitle': 'A fast, cheap model read your request\'s intent before the answer, to decide which tools and capabilities this turn needs. The small cost of that pre-analysis is included in the estimate.',
   'message.routeChip': 'Auto → {model} · {level}',
+  'message.routeChipPlain': 'Auto → {model}',
   'message.routeChipTitle': 'Chosen by OpenJev for this message ({tier} tier). The reasoning level it asked for is shown after the model.',
   'message.routeCostBy': 'routed by OpenJev',
   'message.routeCostTitle': 'OpenJev read your request to pick the model and the reasoning level before the answer. The small cost of that step is included in the estimate.',

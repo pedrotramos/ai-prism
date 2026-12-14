@@ -761,7 +761,7 @@ test('Agent approvals: deciding your own request shows the own_request message a
   await ctx.close()
 })
 
-test('Agent approvals: Settings no longer mounts the queue', async ({ browser, baseURL }) => {
+test('Agent approvals: the Settings Agents tab shows the queue too, never a blank panel', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await routeObs(page, { meta: () => PENDING_META })
   await routeQueue(page)
@@ -769,7 +769,7 @@ test('Agent approvals: Settings no longer mounts the queue', async ({ browser, b
   await clickSettings(page)
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Agents', exact: true }).click()
-  await expect(dialog.locator('[data-admin-agent-shares]')).toHaveCount(0)
+  await expect(dialog.locator('[data-admin-agent-shares]')).toBeVisible() // the Agents tab is not blank with scheduled agents off (client/e2e/settings-agents-tab.spec.mjs)
   await ctx.close()
 })
 

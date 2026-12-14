@@ -208,7 +208,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
       className={`w-full text-left rounded-control px-2 py-2 transition duration-fast flex gap-2.5 items-center ${isAuto ? 'bg-sunk' : 'hover:bg-sunk'}`}
     >
       <span className="grid place-items-center w-8 h-8 shrink-0 rounded-control bg-sunk border border-border-soft text-accent-text">
-        <Icon.Sparkle size={18} />
+        <Icon.Brain size={18} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block font-semibold text-body truncate">{t('modelPicker.auto')}</span>
@@ -235,7 +235,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
         title={isAuto ? t('modelPicker.auto') : current.label}
         className="flex items-center gap-1.5 max-w-full min-h-9 [@media(pointer:coarse)]:min-h-11 max-md:min-w-11 rounded-control hover:bg-sunk px-2 chevron-inset py-1 text-label font-medium text-fg transition duration-fast disabled:text-disabled-text"
       >
-        {isAuto ? <Icon.Sparkle size={16} className="shrink-0 text-accent-text" /> : <ProviderMark model={current} size={16} className="shrink-0" />}
+        {isAuto ? <Icon.Brain size={16} className="shrink-0 text-accent-text" /> : <ProviderMark model={current} size={16} className="shrink-0" />}
         <span className="truncate">{isAuto ? t('modelPicker.auto') : current.label}</span>
         {effortLevels.length > 0 && (
           <span

@@ -305,7 +305,7 @@ export default {
   'agents.shares.title': 'Wide agent shares',
   'agents.shares.intro': 'Studio agents whose owner wants to share them with the whole workspace or account. You read the definition and decide; the agent is never run here.',
   'agents.shares.loading': 'Loading requests',
-  'agents.shares.empty': 'No share requests.',
+  'agents.shares.empty': 'No agents are waiting for approval.',
   'agents.shares.pending': 'Waiting for a decision ({n})',
   'agents.shares.approved': 'Approved shares ({n})',
   'agents.shares.scope.workspace': 'Whole workspace',
