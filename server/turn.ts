@@ -30,7 +30,8 @@ import { routeIntent } from './intentRouter.ts'
 import { startModelRoute, decideRoute, modelRouterEvent, emitModelRouterEvent, MODEL_ROUTER_DEFAULT_ENDPOINT, ROUTER_QUESTIONS_VERSION } from './modelRouter.ts'
 import type { ModelRouteRecord, RouteDecision, RouterAnswer, RouterInput, RouterStatus } from './modelRouter.ts'
 import { getRoutingPolicy } from './db/modelRouting.ts'
-import { DEFAULT_ROUTING_POLICY, effectiveMode } from './modelRoutingPolicy.ts'
+import { DEFAULT_ROUTING_POLICY, effectiveMode, routingAvailable } from './modelRoutingPolicy.ts'
+import { isAutoRequest } from '../shared/defaultModel.ts'
 import type { ModelRoutingPolicy } from './modelRoutingPolicy.ts'
 import { modelById, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, reportUsage, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
@@ -870,13 +871,14 @@ export async function resolveTurnImageModel(req: { email: string; token: string 
 // warms the enabled-models cache resolveModelId validates against.
 function readTurnOptions(body: Loose = {}) {
   // smart routing: the sentinel `auto` opts the turn into the router. `model` is then only a placeholder (the app default) until
-  // prepareTurn decides; an absent model (an old client) is NOT auto and keeps today's default
+  // prepareTurn decides; an absent model is Auto only while routing is available (beginRouting, shared/defaultModel.ts)
   const auto = body.model === 'auto'
   const model = resolveModelId(auto ? undefined : body.model)
   const effort = parseReasoningEffort(body.reasoning_effort)
   return {
     model,
     auto,
+    requestedModel: body.model, // beginRouting: no model named + routing available = Auto
     // W3-7: an invalid value is a 400 (rejectBadReasoningEffort); a valid one the
     // chosen model does not accept (a stale client) is dropped, never forwarded
     reasoningEffortInvalid: !effort.ok,
@@ -892,6 +894,22 @@ function readTurnOptions(body: Loose = {}) {
     skills: body.skills,
     imageModel: cleanImageModelParam(body.imageModel),
   }
+}
+
+/**
+ * readTurnOptions plus the default-model rule shared with the client (shared/defaultModel.ts): a request that names NO model is an
+ * Auto turn while Smart Routing is available. Resolved here, once, before the session is created, so all three routes (chat,
+ * continue, regenerate) agree and a new chat keeps the `auto` sentinel. An explicit model is never routed; routing off or not
+ * available keeps today's default model.
+ */
+async function turnOptionsFor(req: Loose, body: Loose = {}) {
+  const models = await getUserModels(req)
+  const opts = readTurnOptions(body)
+  if (typeof opts.requestedModel === 'string' && opts.requestedModel !== '') return opts
+  if (opts.auto) return opts
+  const policy: ModelRoutingPolicy = await Promise.resolve(turnDeps.getRoutingPolicy(req.email, req.token)).catch(() => DEFAULT_ROUTING_POLICY)
+  if (isAutoRequest(opts.requestedModel, routingAvailable(policy, models as Loose))) opts.auto = true
+  return opts
 }
 
 // Cancellation of one turn. A client that goes away mid-turn (`close` on the
@@ -1229,7 +1247,7 @@ async function beginRouting({ req, opts, route, userText, history, imageCount, s
     const policy: ModelRoutingPolicy = await Promise.resolve(turnDeps.getRoutingPolicy(req.email, req.token)).catch(() => DEFAULT_ROUTING_POLICY)
     const mode = effectiveMode(policy)
     if (mode === 'off') return null
-    const auto = opts.auto === true
+    const auto = opts.auto === true // the sentinel, or a request with no model while routing is available (turnOptionsFor)
     const call = mode === 'shadow' || auto ? startModelRoute(req.token, routerInputOf(userText, history, imageCount), signal) : null
     const routing: TurnRouting = { mode, route, policy, auto, call, settled: null, decision: null, applied: false, reported: false }
     // note the answer the moment it lands, so the commit can ask "is it here yet?" without ever waiting for it
@@ -1881,8 +1899,7 @@ export default function registerTurnRoutes(app: Loose) {
         return res.status(400).json({ error: 'payload inválido' })
       }
       const prompt = (payload.prompt || '').trim()
-      await getUserModels(req) // warm the enabled-models cache before validating
-      const opts = readTurnOptions(payload)
+      const opts = await turnOptionsFor(req, payload) // warms the enabled-models cache before validating
       if (rejectBadReasoningEffort(res, opts, payload)) return
       const { model, systemPrompt, enabledToolRefs } = opts
       t.span.setAttribute('model', String(model || ''))
@@ -2252,8 +2269,7 @@ export default function registerTurnRoutes(app: Loose) {
       await ensureReady(req)
 
       t.span.setAttribute('session.id', String(sessionId))
-      await getUserModels(req)
-      const opts = readTurnOptions(req.body)
+      const opts = await turnOptionsFor(req, req.body)
       if (rejectBadReasoningEffort(res, opts, req.body)) return
       t.span.setAttribute('model', String(opts.model || ''))
 
@@ -2337,8 +2353,7 @@ export default function registerTurnRoutes(app: Loose) {
       await ensureReady(req)
 
       t.span.setAttribute('session.id', String(sessionId))
-      await getUserModels(req)
-      const opts = readTurnOptions(req.body)
+      const opts = await turnOptionsFor(req, req.body)
       if (rejectBadReasoningEffort(res, opts, req.body)) return
       t.span.setAttribute('model', String(opts.model || ''))
 

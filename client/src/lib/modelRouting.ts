@@ -5,7 +5,8 @@
 // pure part: reading the catalog's `routing`, deciding which model id a turn really sends, reading the per-answer disclosure
 // (`model_route`, the owner only) and the admin PUT. Tests: modelRouting.test.ts.
 
-export const AUTO_MODEL = 'auto'
+import { AUTO_MODEL, defaultChatModelId } from '../../../shared/defaultModel.ts'
+export { AUTO_MODEL }
 export const TIER_ORDER = ['complex', 'balanced', 'fast'] as const
 export type Tier = (typeof TIER_ORDER)[number]
 export type TierModel = { id: string; label: string } | null
@@ -34,12 +35,12 @@ export const isAuto = (id: string | null | undefined): boolean => id === AUTO_MO
 /**
  * The model id a chat sends and the picker shows. `auto` survives only while routing is available (an admin can turn it off while
  * a chat still holds Auto: that chat falls back to the catalog default instead of sending a sentinel the server may not honour);
- * an id that left the catalog also falls back.
+ * a missing id or one that left the catalog resolves to the shared default (shared/defaultModel.ts): Auto while routing is available.
  */
 export function resolveChatModel(model: string | null | undefined, routing: RoutingInfo, models: { id: string }[]): string | undefined {
-  if (isAuto(model)) return routing.available ? AUTO_MODEL : models[0]?.id
+  if (isAuto(model)) return defaultChatModelId(models, routing.available)
   if (model && models.some((m) => m.id === model)) return model
-  return models[0]?.id
+  return defaultChatModelId(models, routing.available) // missing or removed: the shared default (Auto while routing is available)
 }
 
 // ---- the per-answer disclosure ----
