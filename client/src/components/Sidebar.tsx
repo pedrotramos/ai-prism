@@ -729,7 +729,7 @@ export default function Sidebar({
               </span>
             )}
             {showCustomBrandText && (
-              <span className="font-brand-heading font-semibold tracking-tight text-body leading-none truncate">{brandLabel}</span>
+              <span className="font-brand-heading font-semibold tracking-tight text-body truncate">{brandLabel}</span>
             )}
             {showDefaultPrismText && <span className="font-semibold tracking-tight text-body leading-none">AI Prism</span>}
           </button>

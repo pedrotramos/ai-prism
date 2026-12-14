@@ -7,6 +7,7 @@ import { dangerBtn, ghostBtn, inputCls, primaryBtn, selectCls } from '../project
 import { AgentsApiError } from './agentsApi.ts'
 import { providersApi } from './adminCatalogApi.ts'
 import type { OauthProviderConfig } from './adminCatalogApi.ts'
+import { useSettingsUnsaved } from '../../lib/settingsUnsaved.tsx'
 import { providerErrorKey, splitList } from './adminCatalogLogic.ts'
 
 // Settings → Agents → OAuth providers (admins), agents-t11: the sign-in providers an `oauth2-user` agent can name. Each one holds the authorization and token
@@ -35,6 +36,7 @@ export default function A2aOauthProvidersCard({ open = true }: { open?: boolean 
   const [redirectConfigured, setRedirectConfigured] = useState(true)
   const [form, setForm] = useState<Form>(EMPTY)
   const [editing, setEditing] = useState(false)
+  const [baseline, setBaseline] = useState<Form>(EMPTY) // what the form held when it opened: EMPTY for a new provider, the saved one for an edit
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -51,8 +53,7 @@ export default function A2aOauthProvidersCard({ open = true }: { open?: boolean 
     if (open) void load()
   }, [open, load])
 
-  const submit = async (ev: FormEvent) => {
-    ev.preventDefault()
+  const saveProvider = async (): Promise<boolean> => {
     setBusy(true)
     setError(null)
     try {
@@ -61,14 +62,29 @@ export default function A2aOauthProvidersCard({ open = true }: { open?: boolean 
         scopes: splitList(form.scopes), hostPatterns: splitList(form.hostPatterns), clientSecretRef: form.clientSecretRef.trim() || null, clientAuth: form.clientAuth,
       })
       setForm(EMPTY)
+      setBaseline(EMPTY)
       setEditing(false)
       await load()
+      return true
     } catch (e) {
       setError(codeOf(e))
+      return false
     } finally {
       setBusy(false)
     }
   }
+  const submit = (ev: FormEvent) => {
+    ev.preventDefault()
+    void saveProvider()
+  }
+  const discardForm = () => {
+    setForm(EMPTY)
+    setBaseline(EMPTY)
+    setEditing(false)
+    setError(null)
+  }
+  // the modal footer shows Save / Discard while a provider is being added or edited, and guards closing
+  useSettingsUnsaved({ dirty: JSON.stringify(form) !== JSON.stringify(baseline), save: saveProvider, discard: discardForm })
   const remove = async (id: string) => {
     setBusy(true)
     try {
@@ -104,7 +120,7 @@ export default function A2aOauthProvidersCard({ open = true }: { open?: boolean 
                 <p className="text-body font-medium truncate">{p.displayName}</p>
                 <p className="text-caption text-[var(--faint)] font-mono truncate">{p.id}</p>
               </div>
-              <button type="button" className={ghostBtn} onClick={() => { setForm(toForm(p)); setEditing(true); setError(null) }}>
+              <button type="button" className={ghostBtn} onClick={() => { setForm(toForm(p)); setBaseline(toForm(p)); setEditing(true); setError(null) }}>
                 {t('agents.a2aOauth.admin.edit')}
               </button>
               <button type="button" className={dangerBtn} disabled={busy} onClick={() => void remove(p.id)}>
@@ -169,7 +185,7 @@ export default function A2aOauthProvidersCard({ open = true }: { open?: boolean 
             <Icon.Plus size={14} aria-hidden /> {editing ? t('agents.a2aOauth.admin.save') : t('agents.a2aOauth.admin.add')}
           </button>
           {editing && (
-            <button type="button" className={ghostBtn} onClick={() => { setForm(EMPTY); setEditing(false); setError(null) }}>
+            <button type="button" className={ghostBtn} onClick={discardForm}>
               {t('agents.a2aOauth.admin.cancel')}
             </button>
           )}

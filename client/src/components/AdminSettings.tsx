@@ -7,6 +7,7 @@ import { SaveStatus } from './SettingsControls.tsx'
 import ExternalAssetOriginsAdminCard from './ExternalAssetOriginsAdminCard.tsx'
 import OauthConnectionAdminCard from './OauthConnectionAdminCard.tsx'
 import { oauthConnectionUiEnabled } from '../lib/oauthConnectionUi.ts'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // Where the policies this page points to are configured. Plain documentation links: the client does not know
 // the workspace host, so there is no deep link into a workspace page.
@@ -113,6 +114,13 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
       .map(({ c }) => c)
   }, [candidates, principal, data])
 
+  // the modal footer shows Save / Discard while an administrator is typed but not added, and guards closing
+  useSettingsUnsaved({
+    dirty: principal.trim() !== '',
+    save: () => add(),
+    discard: () => setPrincipal(''),
+  })
+
   // First load: show a shimmer skeleton instead of a blank panel while
   // /api/admins resolves.
   if (!data)
@@ -125,9 +133,9 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
       </div>
     )
 
-  const add = async (value?: string) => {
+  const add = async (value?: string): Promise<boolean> => {
     const p = (value ?? principal).trim()
-    if (!p || busy) return
+    if (!p || busy) return false
     setBusy(true)
     setError('')
     setSaveState('saving')
@@ -136,10 +144,12 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
       setPrincipal('')
       await load()
       setSaveState('saved')
+      return true
     } catch (e) {
       const code = (e as Error).message || ''
       setError(code === 'sem_acesso' ? t('admins.error.noAccess') : code || t('admins.error.add'))
       setSaveState('idle')
+      return false
     } finally {
       setBusy(false)
     }

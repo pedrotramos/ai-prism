@@ -68,6 +68,20 @@ test('Add model: costs are prefilled from the gateway list price and labelled', 
   await ctx.close()
 })
 
+test('QA probe: an edited Add-model cost asks before switching Settings tabs', async ({ browser }) => {
+  const { ctx, page, dialog } = await setup(browser)
+  try {
+    await dialog.getByRole('button', { name: 'Add model', exact: true }).click()
+    const priceIn = dialog.getByLabel('New model: input cost (US$/1M tokens)')
+    await priceIn.fill('0.2')
+    await dialog.getByRole('button', { name: 'Tools', exact: true }).click()
+    await expect(page.getByRole('alertdialog')).toBeVisible()
+    await expect(priceIn).toHaveValue('0.2')
+  } finally {
+    await ctx.close()
+  }
+})
+
 test('list prices: a refusal shows a clear message and manual entry still works', async ({ browser }) => {
   const { ctx, page, dialog } = await setup(browser, { status: 'denied', suggestions: [] })
   await dialog.getByRole('button', { name: 'Fetch list prices' }).click()

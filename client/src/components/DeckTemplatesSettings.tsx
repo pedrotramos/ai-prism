@@ -8,6 +8,7 @@ import type { DsTemplate } from './DeckTemplateInspector.tsx'
 import { getJSON, postJSON, patchJSON, putJSON, del } from '../api.ts'
 import { EMPTY_TEMPLATE, extractFromFiles, mergeTemplate, stripExt, rasterizeToPng } from '../lib/pptxMining.ts'
 import { useT } from '../lib/i18n.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import { DS_FALLBACK } from '../lib/dsDefaults.ts'
 import { chartColorsOf, isHex as isHexColor } from '../lib/dsSettings.ts'
 import type { ExternalRef } from '../lib/dsExternalRefs.ts'
@@ -189,6 +190,22 @@ interface TemplateFormProps {
 function TemplateForm({ initial, onCancel, onSave, saving, onCreateNew }: TemplateFormProps) {
   const t = useT() as Translate
   const [tpl, setTpl] = useState<FormTemplate>(initial)
+  const initialJson = useRef(JSON.stringify(initial))
+  const dirty = JSON.stringify(tpl) !== initialJson.current
+  // the modal footer shows Save / Discard while the form is edited, and guards closing
+  useSettingsUnsaved({
+    dirty,
+    save: async () => {
+      if (!tpl.name.trim()) return false
+      try {
+        await onSave(tpl)
+        return true
+      } catch {
+        return false
+      }
+    },
+    discard: onCancel,
+  })
   // mergeTemplate takes a draft and returns a draft: a complete base stays complete
   const merge = (base: FormTemplate, patch: MinedPatch, opts?: { preferBase?: boolean }) => mergeTemplate(base, patch, opts) as FormTemplate
   const [selectedAsset, setSelectedAsset] = useState<string | null>(null) // asset id being edited

@@ -10,6 +10,7 @@ import { catalogApi } from './adminCatalogApi.ts'
 import { STRATEGIES, canEnable, catalogErrorKey, catalogStatusKey, formProblem, secretIssueKey, strategyKey } from './adminCatalogLogic.ts'
 import type { CatalogEntry, CatalogForm } from './adminCatalogLogic.ts'
 import A2aOauthProvidersCard from './A2aOauthProvidersCard.tsx'
+import { useSettingsUnsaved } from '../../lib/settingsUnsaved.tsx'
 
 // Settings → Agents → A2A agents (admins): register external agents that speak A2A, check their card, turn them on for the chat.
 // The card is read without any credential on the server; nothing typed here is a secret (an app-credential agent only NAMES a Unity Catalog secret,
@@ -46,11 +47,13 @@ export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean
 
   const replace = (e: CatalogEntry) => setEntries((prev) => prev.map((x) => (x.id === e.id ? e : x)))
 
-  const submit = async (ev: FormEvent) => {
-    ev.preventDefault()
+  const register = async (): Promise<boolean> => {
     const problem = formProblem(form)
     setDone(false)
-    if (problem) return setFormError(problem)
+    if (problem) {
+      setFormError(problem)
+      return false
+    }
     setBusy(true)
     setFormError(null)
     try {
@@ -58,12 +61,27 @@ export default function AdminAgentCatalogPanel({ open = true }: { open?: boolean
       setEntries((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)])
       setForm(EMPTY)
       setDone(true)
+      return true
     } catch (e) {
       setFormError(codeOf(e))
+      return false
     } finally {
       setBusy(false)
     }
   }
+  const submit = (ev: FormEvent) => {
+    ev.preventDefault()
+    void register()
+  }
+  // the modal footer shows Save / Discard while the registration form is filled in, and guards closing
+  useSettingsUnsaved({
+    dirty: JSON.stringify(form) !== JSON.stringify(EMPTY),
+    save: register,
+    discard: () => {
+      setForm(EMPTY)
+      setFormError(null)
+    },
+  })
   const needsProvider = form.authStrategy === 'oauth2-user'
   const needsSecret = form.authStrategy === 'app-credential'
 

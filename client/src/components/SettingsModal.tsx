@@ -1,8 +1,11 @@
-import { useState, useEffect, useId, useRef } from 'react'
+import { useState, useEffect, useId, useRef, useCallback } from 'react'
 import type { ComponentProps } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { useModalDialog } from '../lib/useModalDialog.ts'
+import { SettingsUnsavedContext, aggregateUnsaved } from '../lib/settingsUnsaved.tsx'
+import type { UnsavedHandle, UnsavedReport } from '../lib/settingsUnsaved.tsx'
+import UnsavedPrompt from './UnsavedPrompt.tsx'
 import { settingsGroups, resolveSettingsTab, mobileArea, MOBILE_AREAS } from '../lib/settingsNav.ts'
 import DeckTemplatesSettings from './DeckTemplatesSettings.tsx'
 import AdminSettings from './AdminSettings.tsx'
@@ -151,20 +154,64 @@ function SettingsDialog({
     setArea(mobileArea(next))
   }, [initialTab, isAdmin, agentsEnabled])
 
+  // unsaved edits reported by the open tab (settingsUnsaved.tsx); anything that
+  // would drop them goes through `guarded`, which asks save / discard / keep editing
+  const [sources, setSources] = useState<Record<string, UnsavedHandle>>({})
+  const report = useCallback<UnsavedReport>((key, handle) => {
+    setSources((m) => {
+      if (!handle) {
+        if (!(key in m)) return m
+        const { [key]: _gone, ...rest } = m
+        return rest
+      }
+      return { ...m, [key]: handle }
+    })
+  }, [])
+  const unsaved = aggregateUnsaved(Object.values(sources))
+  const [pending, setPending] = useState<{ then: () => void } | null>(null)
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const guarded = (then: () => void) => {
+    if (!unsaved) return then()
+    setSaveFailed(false)
+    setPending({ then })
+  }
+  const requestClose = () => guarded(onClose)
+  const saveFromBar = async (): Promise<boolean> => {
+    if (!unsaved || saveBusy) return false
+    setSaveBusy(true)
+    setSaveFailed(false)
+    try {
+      const ok = await unsaved.save()
+      if (!ok) setSaveFailed(true)
+      return ok
+    } catch {
+      setSaveFailed(true)
+      return false
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
   useModalDialog(dialogRef, {
-    onClose,
+    onClose: requestClose,
     initialFocus: (el) => [...el.querySelectorAll<HTMLElement>('[aria-current="page"]')].find((n) => n.getClientRects().length > 0),
   })
 
   const groups = settingsGroups({ isAdmin, agents: agentsEnabled })
   const select = (id: string) => {
-    setTab(id)
-    setArea(mobileArea(id))
+    if (id === tab) return
+    guarded(() => {
+      setTab(id)
+      setArea(mobileArea(id))
+    })
   }
   const pickArea = (id: string) => {
-    setArea(id)
     const first = groups.flatMap((g) => g.tabs).find((x) => mobileArea(x.id) === id)
-    if (first && mobileArea(tab) !== id) setTab(first.id)
+    guarded(() => {
+      setArea(id)
+      if (first && mobileArea(tab) !== id) setTab(first.id)
+    })
   }
   const currentLabel = groups.flatMap((g) => g.tabs).find((x) => x.id === tab)?.labelKey
   const visibleAreas = MOBILE_AREAS.filter((a) => groups.some((g) => a.groups.includes(g.id)))
@@ -176,8 +223,9 @@ function SettingsDialog({
   }
 
   return (
+    <SettingsUnsavedContext.Provider value={report}>
     <div className="fixed inset-0 z-modal grid place-items-center p-2 md:p-4">
-      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={onClose} />
+      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={requestClose} />
       <div
         ref={dialogRef}
         role="dialog"
@@ -192,7 +240,7 @@ function SettingsDialog({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={t('settings.close')}
             title={t('settings.close')}
             className="grid place-items-center w-11 h-11 -mr-2 rounded-control hover:bg-[var(--surface-3)] text-[var(--muted)]"
@@ -318,16 +366,71 @@ function SettingsDialog({
           </div>
         </div>
 
-        <div className="px-4 md:px-5 py-3 border-t border-[var(--border)] flex justify-end shrink-0">
+        <div className="px-4 md:px-5 py-3 border-t border-[var(--border)] flex flex-wrap items-center justify-end gap-2 shrink-0">
+          {unsaved && (
+            <div
+              role="group"
+              aria-label={t('settings.unsaved.label')}
+              data-testid="settings-unsaved-bar"
+              className="mr-auto flex flex-wrap items-center gap-2"
+            >
+              <span className="inline-flex items-center gap-2 text-label font-medium text-[var(--text)]" aria-live="polite">
+                <span aria-hidden className="w-2 h-2 rounded-pill bg-[var(--accent)]" />
+                {t('settings.unsaved.message')}
+              </span>
+              {saveFailed && !pending && (
+                <span role="alert" className="text-label text-[var(--danger)]">
+                  {t('settings.unsaved.saveFailed')}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => unsaved.discard()}
+                disabled={saveBusy}
+                className="rounded-control min-h-10 max-md:min-h-11 px-3.5 border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-label font-medium text-[var(--text)] disabled:opacity-50"
+              >
+                {t('settings.unsaved.discard')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveFromBar()}
+                disabled={saveBusy}
+                className="rounded-control min-h-10 max-md:min-h-11 px-4 bg-[var(--accent-strong)] text-[var(--on-accent)] hover:brightness-110 disabled:opacity-50 font-semibold text-body"
+              >
+                {saveBusy ? t('common.saving') : t('settings.unsaved.save')}
+              </button>
+            </div>
+          )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="rounded-card bg-action text-on-action hover:opacity-90 font-semibold text-body px-5 min-h-10 max-md:min-h-11"
           >
             {t('common.done')}
           </button>
         </div>
+        {pending && (
+          <UnsavedPrompt
+            busy={saveBusy}
+            failed={saveFailed}
+            onKeep={() => setPending(null)}
+            onDiscard={() => {
+              const next = pending.then
+              unsaved?.discard()
+              setPending(null)
+              next()
+            }}
+            onSave={async () => {
+              if (await saveFromBar()) {
+                const next = pending.then
+                setPending(null)
+                next()
+              }
+            }}
+          />
+        )}
       </div>
     </div>
+    </SettingsUnsavedContext.Provider>
   )
 }

@@ -5,6 +5,7 @@ import { getJSON } from '../api.ts'
 import { Field, SaveStatus, inputCls } from './SettingsControls.tsx'
 import { TIER_ORDER, putRouting, routingErrorKey } from '../lib/modelRouting.ts'
 import type { Tier } from '../lib/modelRouting.ts'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // Admin section of the Models tab: Smart Routing (v2-scope routing T5). The admin picks the mode (off / shadow / on) and which
 // enabled chat model serves each tier (Complex, Balanced, Fast); OpenJev then picks the tier and the reasoning level per message.
@@ -58,19 +59,19 @@ export default function ModelRoutingSection({ open, endpoints, onChanged }: { op
   // the models a tier can use: the enabled chat ones (image models never serve a tier)
   const choices = endpoints.filter((e) => e.enabled && e.modality !== 'image')
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     setError('')
     if (mode === 'on' && TIER_ORDER.some((k) => !tiers[k])) {
       setState('error')
       setError(t('models.routing.error.tiers_incomplete'))
-      return
+      return false
     }
     setState('saving')
     const r = await putRouting({ mode, tiers })
     if (!r.ok) {
       setState('error')
       setError(t(routingErrorKey(r)))
-      return
+      return false
     }
     setState('saved')
     try {
@@ -79,7 +80,18 @@ export default function ModelRoutingSection({ open, endpoints, onChanged }: { op
       /* the saved values stay on screen */
     }
     onChanged?.() // the picker offers Auto from /api/models
+    return true
   }
+  // the modal footer shows Save / Discard while the routing mode or tiers differ from what is saved, and guards closing
+  useSettingsUnsaved({
+    dirty: !!loaded && (mode !== loaded.mode || TIER_ORDER.some((k) => (tiers[k] || null) !== (loaded.tiers[k] || null))),
+    save,
+    discard: () => {
+      if (loaded) apply(loaded)
+      setError('')
+      setState('idle')
+    },
+  })
 
   const warn = (status: Status | undefined) => {
     if (!status || status === 'ok') return null
@@ -172,7 +184,7 @@ export default function ModelRoutingSection({ open, endpoints, onChanged }: { op
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={save}
+              onClick={() => void save()}
               disabled={state === 'saving'}
               className="shrink-0 inline-flex items-center gap-1.5 rounded-control bg-action text-on-action hover:opacity-90 disabled:opacity-50 text-label font-semibold px-3 min-h-9 transition duration-fast"
             >

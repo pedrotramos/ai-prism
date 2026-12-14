@@ -4,6 +4,7 @@ import { useT } from '../lib/i18n.tsx'
 import { SaveStatus } from './SettingsControls.tsx'
 import { EgressSaveError, fetchEgressSettings, saveEgressOrigins, validateOriginInput } from '../lib/egressAdminApi.ts'
 import type { EgressSettings } from '../lib/egressAdminApi.ts'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((o, i) => o === b[i])
@@ -65,12 +66,18 @@ export default function ExternalAssetOriginsAdminCard() {
     setState((st) => (st === 'saving' ? st : 'idle'))
   }
 
-  const save = async () => {
-    if (inFlight.current) return
+  // `extra`: a typed origin the admin never pressed Add on; the bar's Save adds it to the list it sends
+  const save = async (extra?: string): Promise<boolean> => {
+    if (inFlight.current) return false
     inFlight.current = true
     setState('saving')
     setProblem('')
-    const sent = list
+    const sent = extra && !list.includes(extra) ? [...list, extra] : list
+    if (sent !== list) {
+      setList(sent)
+      latest.current = sent
+      setInput('')
+    }
     try {
       const s = await saveEgressOrigins(sent)
       setData(s)
@@ -82,14 +89,36 @@ export default function ExternalAssetOriginsAdminCard() {
       // (D47=A). No automatic follow-up PUT: the admin sees the list and decides, and a revoked origin is never
       // written by a request the admin did not trigger.
       setState(sameList(latest.current, s.origins) ? 'saved' : 'idle')
+      return true
     } catch (e) {
       const rejected = e instanceof EgressSaveError ? e.rejected : []
       setProblem(rejected.length ? t('egress.rejected', { list: rejected.join(', ') }) : t('egress.saveFailed'))
       setState('idle')
+      return false
     } finally {
       inFlight.current = false
     }
   }
+  // the modal footer shows Save / Discard while the list differs from the saved one or an origin is typed but not added
+  useSettingsUnsaved({
+    dirty: dirty || input.trim() !== '',
+    save: async () => {
+      const raw = input.trim()
+      if (!raw) return save()
+      const v = validateOriginInput(raw, typeof location === 'undefined' ? undefined : location.host)
+      if (!v.ok) {
+        setProblem(t('egress.invalid', { value: raw }))
+        return false
+      }
+      return save(v.origin)
+    },
+    discard: () => {
+      setList(saved)
+      setInput('')
+      setProblem('')
+      setState('idle')
+    },
+  })
 
   const chipCls = 'inline-flex items-center gap-1.5 max-w-full rounded-pill bg-[var(--surface-3)] pl-2.5 pr-1 min-h-7 text-label'
 
@@ -187,7 +216,7 @@ export default function ExternalAssetOriginsAdminCard() {
             </button>
             <button
               type="button"
-              onClick={save}
+              onClick={() => void save()}
               disabled={!dirty || state === 'saving'}
               className="shrink-0 rounded-control bg-action text-on-action hover:opacity-90 disabled:opacity-40 text-label font-semibold px-3 min-h-11 transition duration-fast"
             >
