@@ -29,6 +29,14 @@ bundle:
 include:
   - bundle/optional/*.yml
 
+# bundle/schedules/ is what a user runs once to turn scheduling on (activate.ipynb, bridge.py, activation.py). It is listed
+# here because _app.json (written by deploy.sh / deploy.ps1 / the installer) is gitignored and the default sync skips ignored
+# files. The folder's ACL (CAN_RUN for users, nothing for the app service principal, never /Workspace/Shared) is set by
+# bundle/auto_config.py. `include` only adds to the default sync.
+sync:
+  include:
+    - bundle/schedules/*
+
 variables:
   tools_catalog:
     description: >-

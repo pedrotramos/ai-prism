@@ -651,6 +651,38 @@ else:
 
 # COMMAND ----------
 
+# Scheduling: the activation page and its helper files (bundle/schedules/) are synced next to this notebook. A user has to
+# be able to open and run them, so the folder gets CAN_RUN for the `users` group. The app service principal is NOT in this
+# grant and has no write access to the folder: whoever can write bridge.py or activation.py can run code as every user who
+# activates (design-schedules-jobs.md 5.6). Never /Workspace/Shared (writable by every user). Non-fatal: without the grant
+# only the activation page is closed to users, and the log says how to fix it.
+import json as _sched_json
+import urllib.request as _sched_request
+
+_sched_ctx = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
+_sched_host = workspace_host or ("https://" + _sched_ctx.browserHostName().get())
+_sched_headers = {"Authorization": f"Bearer {_sched_ctx.apiToken().get()}", "Content-Type": "application/json"}
+_sched_dir = _sched_ctx.notebookPath().get().rsplit("/", 1)[0] + "/schedules"
+
+
+def _sched_call(method, path, body=None):
+    _r = _sched_request.Request(
+        _sched_host + path, data=(_sched_json.dumps(body).encode() if body is not None else None), headers=_sched_headers, method=method
+    )
+    with _sched_request.urlopen(_r) as _resp:
+        return _sched_json.loads(_resp.read().decode() or "{}")
+
+
+try:
+    _sched_id = _sched_call("GET", "/api/2.0/workspace/get-status?path=" + _sched_request.quote(_sched_dir)).get("object_id")
+    _sched_call("PATCH", f"/api/2.0/permissions/directories/{_sched_id}", {"access_control_list": [{"group_name": "users", "permission_level": "CAN_RUN"}]})
+    print(f"Scheduling activation folder {_sched_dir}: CAN_RUN for the users group (the app service principal has no grant).")
+except Exception as e:  # non-fatal
+    print(f"WARNING: could not set CAN_RUN on {_sched_dir}: {e}")
+    print("Users cannot open the scheduling activation page until a workspace admin grants the `users` group CAN_RUN on that folder.")
+
+# COMMAND ----------
+
 # Surface the resolved config. APP_OWNER_EMAIL / SQL_WAREHOUSE_ID / PGHOST etc.
 # are wired into the app via the bundle's app resource env, but printing them
 # here gives the operator a single place to confirm what the deploy resolved.

@@ -1,0 +1,130 @@
+"""AI Prism scheduling bridge. It runs as the user who owns it, only when the app asks.
+
+It does one thing: exchange the run's own credential for a token meant for the app, then ask the app to start the
+due tasks (POST /api/schedules/fire {dispatchId}). The app does the work; this file never runs anything it receives.
+
+APP_NAME and SCRIPT_VERSION are written by the activation, never read from a parameter. The only input is one UUID.
+"""
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+APP_NAME = "@@APP_NAME@@"
+SCRIPT_VERSION = 1
+BRIDGE_MAX_FIRES_PER_DAY = 48
+FIRE_TIMEOUT_S = 30
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
+_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+_SUBJECT = "urn:ietf:params:oauth:token-type:access_token"
+
+
+class BridgeError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def parse_dispatch_id(value):
+    """The canonical UUID, or BridgeError. Nothing but a UUID is ever sent on."""
+    if not isinstance(value, str) or len(value) != 36:
+        raise BridgeError("bad_dispatch_id")
+    try:
+        parsed = str(uuid.UUID(value))
+    except ValueError:
+        raise BridgeError("bad_dispatch_id")
+    if parsed != value.lower():
+        raise BridgeError("bad_dispatch_id")
+    return parsed
+
+
+def parse_args(argv):
+    pairs = {}
+    if len(argv) % 2 or any(not argv[i].startswith("--") for i in range(0, len(argv), 2)):
+        raise BridgeError("bad_args")
+    for i in range(0, len(argv), 2):
+        pairs[argv[i][2:]] = argv[i + 1]
+    if set(pairs) != {"dispatch-id", "job-id"} or not re.fullmatch(r"[0-9]{1,18}", pairs["job-id"]):
+        raise BridgeError("bad_args")
+    return parse_dispatch_id(pairs["dispatch-id"]), int(pairs["job-id"])
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a 302 (consent page) is a failure, never followed
+
+
+def http_post(url, headers, data, timeout):
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
+            return r.status, r.read(65536)
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+
+
+def _exchange(w, post, client_id, scopes):
+    runtime = w.config.authenticate()["Authorization"].split(" ", 1)[1]
+    form = urllib.parse.urlencode(
+        {"grant_type": _GRANT, "subject_token": runtime, "subject_token_type": _SUBJECT, "audience": client_id, "scope": " ".join(scopes)}
+    ).encode()
+    status, body = post(w.config.host.rstrip("/") + "/oidc/v1/token", {"Content-Type": "application/x-www-form-urlencoded"}, form, FIRE_TIMEOUT_S)
+    if status != 200:
+        raise BridgeError("exchange_failed_%d" % status)
+    try:
+        token = json.loads(body).get("access_token")
+    except (ValueError, AttributeError):
+        token = None
+    if not isinstance(token, str) or not token:
+        raise BridgeError("exchange_no_token")
+    return token
+
+
+def run(argv, w, post=http_post, now=time.time, out=print):
+    """0 when the app accepted the fire, 1 otherwise. Prints a status or a code, never a token."""
+    try:
+        dispatch_id, job_id = parse_args(argv)
+        if not _NAME_RE.match(APP_NAME):
+            raise BridgeError("bad_app_name")
+        app = w.api_client.do("GET", "/api/2.0/apps/" + APP_NAME)  # scopes read live: a bundle change needs no re-activation
+        scopes = [s for s in (app.get("effective_user_api_scopes") or []) if isinstance(s, str) and s]
+        if not scopes or "all-apis" in scopes:
+            raise BridgeError("bad_scopes")
+        url = app.get("url")
+        parsed = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if not parsed or parsed.scheme != "https" or not parsed.hostname or parsed.username or not app.get("oauth2_app_client_id"):
+            raise BridgeError("bad_app")
+        since = int((now() - 86400) * 1000)
+        fires = 0
+        for _ in w.jobs.list_runs(job_id=job_id, start_time_from=since):
+            fires += 1
+            if fires > BRIDGE_MAX_FIRES_PER_DAY:
+                raise BridgeError("rate_limited")  # counted from this job's own history, which the app cannot edit
+        token = _exchange(w, post, app["oauth2_app_client_id"], scopes)
+        status, _ = post(
+            url.rstrip("/") + "/api/schedules/fire",
+            {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+            json.dumps({"dispatchId": dispatch_id}).encode(),
+            FIRE_TIMEOUT_S,
+        )
+        out("fire status %d" % status)  # the answer body is never read
+        return 0 if 200 <= status < 300 else 1
+    except BridgeError as e:
+        out("bridge error: " + e.code)
+    except Exception as e:  # noqa: BLE001 - only the class name leaves this function
+        out("bridge error: " + type(e).__name__)
+    return 1
+
+
+def main(argv=None):
+    from databricks.sdk import WorkspaceClient
+
+    return run(sys.argv[1:] if argv is None else argv, WorkspaceClient())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

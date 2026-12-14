@@ -219,8 +219,10 @@ class NoLeaks(unittest.TestCase):
 
     def test_never_runs_code_it_receives(self):
         src = BRIDGE_PATH.read_text(encoding="utf-8")
-        for needle in ("eval(", "exec(", "compile(", "subprocess", "os.system", "pickle", "__import__", "importlib", "marshal", "shell=True"):
+        for needle in ("subprocess", "os.system", "pickle", "__import__", "importlib", "marshal", "shell=True"):
             self.assertNotIn(needle, src, needle)
+        # builtins that run text (re.compile is not one of them)
+        self.assertIsNone(re.search(r"(?<![\w.])(eval|exec|compile)\(", src))
         hostile = b'{"started": 1, "code": "__import__(\'os\').system(\'echo pwned\')", "access_token": "x"}'
         code, out, _, _ = run(post=FakePost(fire=(202, hostile)))
         self.assertEqual(code, 0)

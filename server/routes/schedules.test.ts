@@ -295,16 +295,8 @@ test('GET re-verifies lazily when the last verification is older than 24 h, and 
 
 test('lazy re-verification: a deleted job turns the bridge broken/bridge_missing; a Jobs outage keeps it', async () => {
   let now = NOW
-  let job: JobSnapshot | { status: number } = jobOf(ANA)
-  const s = await serve({ now: () => now, job: undefined })
-  s.close()
-  const s2 = await (async () => {
-    const x = await serve({ now: () => now })
-    return x
-  })()
-  s2.close()
   // drive the same server with a mutable job
-  const cur = { job: job as JobSnapshot | { status: number } }
+  const cur: { job: JobSnapshot | { status: number } } = { job: jobOf(ANA) }
   const rows = new Map<string, BridgeRow>()
   const app = express()
   app.use(express.json())
