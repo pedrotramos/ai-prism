@@ -40,7 +40,7 @@ export default function ActivationDialog({
   const url = view?.activateUrl ?? null
 
   return (
-    <div className="fixed inset-0 z-[80] grid place-items-center p-4 bg-scrim">
+    <div className="fixed inset-0 z-modal-nested grid place-items-center p-4 bg-scrim">
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="w-full max-w-md rounded-panel border border-[var(--border)] bg-raised shadow-modal p-5 space-y-3">
         <h3 id={titleId} className="text-title font-semibold">
           {t('schedules.activate.title')}

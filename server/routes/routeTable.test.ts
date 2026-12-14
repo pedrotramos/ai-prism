@@ -142,7 +142,7 @@ const EXPECTED_ROUTES = [
   'GET /api/projects/:id/files/:fileId [auth,<anonymous>]',
   'GET /api/projects/:id/members [auth,<anonymous>]',
   'GET /api/projects/:id/sessions [auth,<anonymous>]',
-  'GET /api/schedules/bridge [auth,guard,<anonymous>]',
+  'GET /api/schedules/bridge [auth,<anonymous>]',
   'GET /api/search [auth,<anonymous>]',
   'GET /api/sessions [auth,<anonymous>]',
   'GET /api/sessions/:id [auth,<anonymous>]',
