@@ -88,26 +88,57 @@ def _exchange(w, post, client_id, scopes):
     return token
 
 
+_LEVELS = {"CAN_VIEW", "CAN_MANAGE_RUN", "CAN_MANAGE", "IS_OWNER"}
+_PRINCIPALS = ("user_name", "group_name", "service_principal_name")
+_ENTRY_KEYS = set(_PRINCIPALS) | {"display_name", "all_permissions"}
+_PERM_KEYS = {"permission_level", "inherited", "inherited_from_object"}
+
+
+def _read_acl(w, job_id):
+    """The job's ACL in its documented shape, or BridgeError. Anything else (missing, empty, an unknown field or level) is refused."""
+    resp = w.api_client.do("GET", "/api/2.0/permissions/jobs/%d" % job_id)
+    acl = resp.get("access_control_list") if isinstance(resp, dict) else None
+    if not isinstance(acl, list) or not acl:
+        raise BridgeError("acl_unreadable")
+    parsed, owners = [], 0
+    for e in acl:
+        if not isinstance(e, dict) or not set(e) <= _ENTRY_KEYS:
+            raise BridgeError("acl_unreadable")
+        who = [k for k in _PRINCIPALS if k in e]
+        perms = e.get("all_permissions")
+        if len(who) != 1 or not isinstance(e[who[0]], str) or not isinstance(perms, list) or not perms:
+            raise BridgeError("acl_unreadable")
+        levels = []
+        for p in perms:
+            if not isinstance(p, dict) or not set(p) <= _PERM_KEYS or p.get("permission_level") not in _LEVELS or not isinstance(p.get("inherited"), bool):
+                raise BridgeError("acl_unreadable")
+            levels.append((p["permission_level"], p["inherited"]))
+            owners += p["permission_level"] == "IS_OWNER"
+        parsed.append((who[0], e[who[0]], levels))
+    if not owners:
+        raise BridgeError("acl_unreadable")
+    return parsed
+
+
 def check_own_acl(w, job_id, sp):
     """This run is the owner's, so it can read its own job's ACL (the app SP cannot). Refuse when the app SP holds more than
     CAN_MANAGE_RUN, or any other principal holds CAN_MANAGE directly: either could rewrite the task and run code as the owner.
-    The inherited CAN_MANAGE of the workspace admins is the platform's own and is not counted. Unreadable means refused."""
+    The inherited CAN_MANAGE of the workspace admins is the platform's own and is not counted. Fails closed: an ACL that is
+    unreadable or not exactly the documented shape is refused, before the exchange and before any call to the app."""
     try:
-        acl = (w.api_client.do("GET", "/api/2.0/permissions/jobs/%d" % job_id) or {}).get("access_control_list") or []
-        for e in acl:
-            perms = e.get("all_permissions") or []
-            levels = [p.get("permission_level") for p in perms]
-            direct = [p.get("permission_level") for p in perms if not p.get("inherited")]
-            if e.get("service_principal_name") == sp:
-                bad = "CAN_MANAGE" in levels or "IS_OWNER" in levels
-            else:
-                bad = "CAN_MANAGE" in direct
-            if bad:
-                raise BridgeError("acl_too_broad")
+        acl = _read_acl(w, job_id)
     except BridgeError:
         raise
     except Exception:  # noqa: BLE001 - the reason is not worth a token-bearing message
         raise BridgeError("acl_unreadable")
+    for kind, who, levels in acl:
+        names = [lv for lv, _ in levels]
+        if kind == "service_principal_name" and who == sp:
+            bad = "CAN_MANAGE" in names or "IS_OWNER" in names
+        else:
+            bad = any(lv == "CAN_MANAGE" and not inherited for lv, inherited in levels)
+        if bad:
+            raise BridgeError("acl_too_broad")
 
 
 def run(argv, w, post=http_post, now=time.time, out=print):

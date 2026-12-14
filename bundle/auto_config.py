@@ -658,6 +658,7 @@ else:
 # only the activation page is closed to users, and the log says how to fix it.
 import json as _sched_json
 import urllib.request as _sched_request
+from urllib.parse import quote
 
 _sched_ctx = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
 _sched_host = workspace_host or ("https://" + _sched_ctx.browserHostName().get())
@@ -682,32 +683,77 @@ except Exception as e:  # non-fatal
     print("Users cannot open the scheduling activation page until a workspace admin grants the `users` group CAN_RUN on that folder.")
 
 # The app service principal must hold NO permission on that folder (it could otherwise rewrite bridge.py or activation.py, which run
-# with every activating user's rights). Anything it holds, direct or inherited, FAILS this job, and so the deploy: not a warning.
-# A bare `databricks bundle deploy` that skips this job leaves the folder deployer-only, which fails closed (users cannot open the
-# activation page; the SP still has no write access). Outside the non-fatal grant above on purpose.
-def _sched_sp_levels(acl, sp):
-    """Every permission level the principal `sp` holds in an ACL list (direct and inherited), in the order they appear."""
-    if not sp:
-        return []
-    return [p.get("permission_level") for e in acl if e.get("service_principal_name") == sp for p in (e.get("all_permissions") or [])]
+# with every activating user's rights). Anything it holds FAILS this job, and so the deploy: not a warning. That covers a grant to
+# the SP itself and a grant to any group it belongs to (resolved through SCIM, groups of groups included). It fails closed: an ACL
+# that cannot be read or is not the documented shape, a membership that cannot be resolved, or an unknown SP or folder id all fail.
+# The one grant that is ours and is ignored is `users` at CAN_RUN above (read and run only; it cannot change the files).
+# A bare `databricks bundle deploy` that skips this job leaves the folder deployer-only, which fails closed too (users cannot open
+# the activation page; the SP still has no write access). Outside the non-fatal grant above on purpose.
+def _sched_resolve_groups(sp):
+    """The display names of every group the service principal with application id `sp` belongs to, directly or through other groups."""
+    found = _sched_call("GET", "/api/2.0/preview/scim/v2/ServicePrincipals?attributes=id,groups&filter=" + quote('applicationId eq "%s"' % sp, safe=""))
+    res = found.get("Resources") if isinstance(found, dict) else None
+    if not isinstance(res, list) or len(res) != 1 or not isinstance(res[0], dict):
+        raise RuntimeError("the app service principal was not found by SCIM")
+    seen, queue = {}, list(res[0].get("groups") or [])
+    while queue:
+        grp = queue.pop()
+        gid, name = (grp.get("value"), grp.get("display")) if isinstance(grp, dict) else (None, None)
+        if not isinstance(gid, str) or not gid or not isinstance(name, str) or not name:
+            raise RuntimeError("a group of the app service principal could not be read")
+        if gid in seen:
+            continue
+        seen[gid] = name
+        parent = _sched_call("GET", f"/api/2.0/preview/scim/v2/Groups/{gid}?attributes=groups")
+        if not isinstance(parent, dict):
+            raise RuntimeError("a group of the app service principal could not be read")
+        queue.extend(parent.get("groups") or [])
+    return set(seen.values())
+
+
+def _sched_sp_levels(acl, sp, member_of=None):
+    """Every permission level the principal `sp` holds on the folder in `acl` (a list of access_control_list entries): its own, and
+    those of every group it belongs to. `member_of` is a callable returning the set of group names, called only when the ACL names a
+    group that needs resolving; it may raise (the caller fails the job). Raises on an empty or malformed ACL."""
+    if not sp or not isinstance(acl, list) or not acl:
+        raise RuntimeError("the folder ACL is empty or unreadable")
+    levels, groups = [], None
+    for e in acl:
+        perms = e.get("all_permissions") if isinstance(e, dict) else None
+        if not isinstance(perms, list):
+            raise RuntimeError("the folder ACL is not in the documented shape")
+        names = [p.get("permission_level") for p in perms]
+        if e.get("service_principal_name") == sp:
+            levels += names
+        elif e.get("group_name"):
+            if e["group_name"] == "users" and set(names) <= {"CAN_RUN"}:
+                continue  # our own grant above
+            if groups is None:
+                if member_of is None:
+                    raise RuntimeError("group membership of the app service principal cannot be resolved")
+                groups = {g.lower() for g in member_of()}
+            if e["group_name"].lower() in groups:
+                levels += names
+    return levels
 
 
 if app_sp_client_id and "_sched_id" in globals() and _sched_id:
     try:
-        _sched_acl = _sched_call("GET", f"/api/2.0/permissions/directories/{_sched_id}").get("access_control_list") or []
-    except Exception as e:  # cannot read: say so, the grant above already reported its own failure
-        _sched_acl = None
-        print(f"WARNING: could not read the ACL of {_sched_dir} to check that the app service principal is absent: {e}")
-    if _sched_acl is not None:
-        _sched_bad = _sched_sp_levels(_sched_acl, app_sp_client_id)
-        if _sched_bad:
-            raise RuntimeError(
-                f"The app service principal holds {sorted(set(_sched_bad))} on {_sched_dir}. It must hold nothing there: "
-                "remove that grant and run the deploy again (anyone who can write that folder can run code as every user who activates scheduling)."
-            )
-        print(f"Scheduling activation folder: the app service principal holds no permission on it (checked).")
+        _sched_acl = _sched_call("GET", f"/api/2.0/permissions/directories/{_sched_id}").get("access_control_list")
+    except Exception as e:
+        raise RuntimeError(f"Scheduling folder check: could not read the ACL of {_sched_dir} ({e}); the deploy fails because the app service principal's absence cannot be established.") from e
+    _sched_bad = _sched_sp_levels(_sched_acl, app_sp_client_id, lambda: _sched_resolve_groups(app_sp_client_id))
+    if _sched_bad:
+        raise RuntimeError(
+            f"The app service principal holds {sorted(set(_sched_bad))} on {_sched_dir}, directly or through a group. It must hold nothing there: "
+            "remove that grant and run the deploy again (anyone who can write that folder can run code as every user who activates scheduling)."
+        )
+    print("Scheduling activation folder: the app service principal holds no permission on it, directly or through a group (checked).")
 else:
-    print("Scheduling activation folder: the app service principal id or the folder id is unknown, so the SP-absent check was skipped.")
+    raise RuntimeError(
+        "Scheduling folder check: the app service principal id or the folder id is unknown, so it cannot be established that the "
+        "app service principal has no permission on the scheduling activation folder. Fix the cause (see the WARNING above) and deploy again."
+    )
 
 # COMMAND ----------
 

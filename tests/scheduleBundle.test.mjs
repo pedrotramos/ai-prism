@@ -105,10 +105,8 @@ acl2 = acl + [{'service_principal_name': SP, 'all_permissions': [{'permission_le
 print(f(acl2, SP))
 acl3 = acl + [{'service_principal_name': SP, 'all_permissions': [{'permission_level': 'CAN_EDIT', 'inherited': False}, {'permission_level': 'CAN_RUN', 'inherited': True}]}]
 print(f(acl3, SP))
-print(f(acl3, ''))
-print(f([], SP))
 `)
-  assert.equal(out, "[]\n['CAN_READ']\n['CAN_EDIT', 'CAN_RUN']\n[]\n[]")
+  assert.equal(out, "[]\n['CAN_READ']\n['CAN_EDIT', 'CAN_RUN']")
 })
 
 test('auto_config fails the job loudly when the app SP has any permission on the folder, outside the non-fatal grant', () => {
