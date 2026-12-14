@@ -305,7 +305,7 @@ export default {
   'agents.shares.title': 'Usos compartidos amplios de agentes',
   'agents.shares.intro': 'Agentes del Studio que su dueño quiere compartir con todo el workspace o la cuenta. Lees la definición y decides; el agente nunca se ejecuta aquí.',
   'agents.shares.loading': 'Cargando solicitudes',
-  'agents.shares.empty': 'Ninguna solicitud de uso compartido.',
+  'agents.shares.empty': 'Ningún agente está esperando aprobación.',
   'agents.shares.pending': 'Esperando decisión ({n})',
   'agents.shares.approved': 'Usos compartidos aprobados ({n})',
   'agents.shares.scope.workspace': 'Todo el workspace',
