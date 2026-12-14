@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import * as Icon from './Icons.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { getJSON, postJSON, putJSON, del } from '../api.ts'
 import { mcpTitle, prettyMcpName } from '../lib/mcp.ts'
@@ -118,8 +119,8 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
   // the server refuses the same two (see PUT /api/admin/mcp-catalog/:name)
   const publishable = preview && preview.status !== 'unavailable' && preview.status !== 'forbidden'
 
-  const publish = async () => {
-    if (!preview) return
+  const publish = async (): Promise<boolean> => {
+    if (!preview) return false
     setPublishing(true)
     try {
       await putJSON(`/api/admin/mcp-catalog/${encodeURIComponent(preview.serviceName)}`, {
@@ -130,8 +131,10 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
       setPreview(null)
       setInput('')
       await load()
+      return true
     } catch (e) {
       setError(errText(e))
+      return false
     } finally {
       setPublishing(false)
     }
@@ -177,6 +180,24 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
   const saveEdit = async (entry: CatalogEntry) => {
     if (await save(entry, { displayName: (editing as EditingState).displayName.trim(), comment: (editing as EditingState).comment.trim() })) setEditing(null)
   }
+
+  // the modal footer shows Save (publish) / Discard while the inspected service's name or description was edited
+  useSettingsUnsaved({
+    dirty: !!(preview && preview.status !== 'unavailable' && preview.status !== 'forbidden' && !entries?.some((e) => e.connectionName === preview.serviceName) && (preview.displayName !== prettyMcpName(preview.serviceName) || preview.description !== (preview.comment || ''))),
+    save: publish,
+    discard: () => {
+      setPreview(null)
+      setInput('')
+    },
+  })
+
+  // the modal footer shows Save / Discard while a catalog row is edited, and guards closing
+  const editedEntry = editing ? (entries || []).find((e) => e.connectionName === editing.connectionName) : undefined
+  useSettingsUnsaved({
+    dirty: !!(editing && editedEntry && (editing.displayName.trim() !== (editedEntry.displayName || '').trim() || editing.comment.trim() !== (editedEntry.comment || '').trim())),
+    save: async () => (editedEntry ? save(editedEntry, { displayName: (editing as EditingState).displayName.trim(), comment: (editing as EditingState).comment.trim() }).then((ok) => { if (ok) setEditing(null); return ok }) : false),
+    discard: () => setEditing(null),
+  })
 
   if (entries === null) {
     return <div className="text-body text-[var(--muted)]">{t('common.loading')}</div>
@@ -317,7 +338,7 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
               </button>
               {!alreadyIn && publishable && (
                 <button
-                  onClick={publish}
+                  onClick={() => void publish()}
                   disabled={publishing}
                   className="rounded-control bg-action text-on-action hover:opacity-90 text-label font-semibold min-h-9 px-3 py-1.5 disabled:opacity-50 transition duration-fast"
                 >

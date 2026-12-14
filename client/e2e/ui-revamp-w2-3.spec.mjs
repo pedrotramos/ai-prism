@@ -207,6 +207,8 @@ for (const variant of [LIGHT, DARK]) {
     await expect(dialog.getByRole('heading', { name: 'Policies', exact: true })).toBeVisible()
     await dialog.getByLabel('Add an administrator').fill('someone@example.com')
     checks.push(await dialog.getByRole('button', { name: 'Add', exact: true }).evaluate(inkOf))
+    // the typed principal is an unsaved draft now: leaving the tab with it would ask first, so clear it
+    await dialog.getByLabel('Add an administrator').fill('')
     await dialog.getByRole('button', { name: 'Design system', exact: true }).click()
     await expect(dialog.getByRole('combobox', { name: 'Design system' })).toBeVisible() // loaded, not the loading state
     checks.push(await dialog.getByRole('button', { name: 'Import folder' }).evaluate(inkOf))

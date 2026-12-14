@@ -9,6 +9,7 @@ import { priceSourceOf } from '../lib/dsSettings.ts'
 import { Field, SaveStatus, Switch, inputCls } from './SettingsControls.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
 import ModelRoutingSection from './ModelRoutingSection.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -249,7 +250,7 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
   // first. Image models are priced per-image, so no cost gate applies.
   // Only a price the admin TYPED is stored; a curated one stays null in the
   // override so it keeps following the curated list (price fixes propagate).
-  const addModel = async (ep: Endpoint) => {
+  const addModel = async (ep: Endpoint): Promise<boolean> => {
     const draft = addDraft[ep.id] || {}
     const pin = parsePrice(draft.priceIn)
     const pout = parsePrice(draft.priceOut)
@@ -265,16 +266,45 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
       if (errs.priceIn || errs.priceOut) {
         setAddErrors((m) => ({ ...m, [ep.id]: errs }))
         setError(t('models.addNeedsCost'))
-        return
+        return false
       }
     }
     setAddErrors((m) => ({ ...m, [ep.id]: undefined }))
     const ok = await save({ ...ep, enabled: false }, { enabled: true, priceIn: pin, priceOut: pout })
     // a failed save keeps what the admin typed so they can retry
-    if (!ok) return
+    if (!ok) return false
     setAddDraft((m) => ({ ...m, [ep.id]: undefined }))
     setRecommended((ids) => ids.filter((x) => x !== ep.id))
+    return true
   }
+
+  // An Add-model row counts as unsaved once the admin typed a cost that is not the gateway's own prefill.
+  const typedAddIds = Object.keys(addDraft).filter((id) => {
+    const d = addDraft[id]
+    const pre = prefilled[id]
+    if (!d?.priceIn && !d?.priceOut) return false
+    return (d.priceIn || '') !== (pre?.priceIn || '') || (d.priceOut || '') !== (pre?.priceOut || '')
+  })
+  // the modal footer shows Save / Discard while an Add-model cost is typed but not added, and guards closing
+  useSettingsUnsaved({
+    dirty: typedAddIds.length > 0,
+    save: async () => {
+      for (const id of typedAddIds) {
+        const ep = (endpoints || []).find((x) => x.id === id)
+        if (ep && !(await addModel(ep))) return false
+      }
+      return true
+    },
+    discard: () => {
+      setAddDraft((m) => {
+        const next = { ...m }
+        for (const id of typedAddIds) next[id] = prefilled[id]
+        return next
+      })
+      setAddErrors({})
+      setError('')
+    },
+  })
 
   // one-click "recomendados": sequential so each save lands before the next
   const addAllRecommended = async (list: Endpoint[]) => {

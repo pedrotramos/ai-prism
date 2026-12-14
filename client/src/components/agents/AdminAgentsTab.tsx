@@ -7,6 +7,7 @@ import { dangerBtn, ghostBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
 import { agentsApi, AgentsApiError } from './agentsApi.ts'
 import { browserTimeZone, chipKey, diffDefinitions, errorKey, formatInstant } from './agentsLogic.ts'
 import type { AdminAgentRow, AgentDefinition, AgentSettings } from './agentsLogic.ts'
+import { useSettingsUnsaved } from '../../lib/settingsUnsaved.tsx'
 
 // Settings → Agents (admins, only while agents are on): the approval queue and the agents setting.
 // What an admin approves is exactly the version on screen: approve sends the hash the server computed for it
@@ -279,7 +280,7 @@ function SettingsCard({ open, onChanged }: { open: boolean; onChanged?: (() => v
       .catch((e) => setError(e instanceof AgentsApiError ? e.code : 'internal_error'))
   }, [open])
 
-  const save = async (patch: Partial<Pick<AgentSettings, 'enabled' | 'maxRunCostUsd' | 'approvalDays'>>) => {
+  const save = async (patch: Partial<Pick<AgentSettings, 'enabled' | 'maxRunCostUsd' | 'approvalDays'>>): Promise<boolean> => {
     setState('saving')
     setError(null)
     try {
@@ -289,11 +290,23 @@ function SettingsCard({ open, onChanged }: { open: boolean; onChanged?: (() => v
       setDays(String(v.approvalDays))
       setState('saved')
       onChanged?.()
+      return true
     } catch (e) {
       setError(e instanceof AgentsApiError ? e.code : 'internal_error')
       setState('error')
+      return false
     }
   }
+  // the modal footer shows Save / Discard while the numeric fields differ from what is saved, and guards closing
+  useSettingsUnsaved({
+    dirty: !!s && (cost !== String(s.maxRunCostUsd) || days !== String(s.approvalDays)),
+    save: () => save({ maxRunCostUsd: Number(cost), approvalDays: Number(days) }),
+    discard: () => {
+      if (!s) return
+      setCost(String(s.maxRunCostUsd))
+      setDays(String(s.approvalDays))
+    },
+  })
   const r = s?.ranges
 
   return (

@@ -26,6 +26,7 @@ import BundleChip from './message/BundleChip.tsx'
 import './message/message.css'
 import { exportMessageToPdf } from '../pdfExport.ts'
 import { useT, useI18n } from '../lib/i18n.tsx'
+import { useAssistantName } from '../lib/branding.tsx'
 import { localizedSkill } from '../lib/systemSkills.ts'
 import { shortMessageDate } from '../lib/date.ts'
 import RefusalNotices from './message/RefusalNotice.tsx'
@@ -341,6 +342,7 @@ function errorInfo(error: MessageData['error']): { message: string; prompt: stri
 function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSwitchVariant, onEditUser, onOpenDeck, onOpenSpreadsheet, onOpenDocument, canRegenerate, streaming, isLatest, onSubmitAnswers, author }: MessageProps) {
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
+  const assistantName = useAssistantName()
   const { locale } = useI18n()
   const isUser = msg.role === 'user'
   const text = stripAttachments(msg.content)
@@ -598,7 +600,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
         <div className="ai-mark" aria-hidden>
           <Logo size={16} variant="mark" />
         </div>
-        <span className="font-semibold text-fg">{t('message.aiName')}</span>
+        <span data-msg-assistant-name className="font-semibold text-fg">{assistantName}</span>
         {withLine && <span className="text-muted min-w-0 truncate">{withLine}</span>}
       </div>
       <div className="min-w-0">
@@ -670,7 +672,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                 <ActionButton label={t('message.listenResponse')} onClick={() => onSpeak(plainText)}>
                   <Icon.Speaker size={15} />
                 </ActionButton>
-                <ActionButton label={t('message.exportPdf')} onClick={() => exportMessageToPdf(exportRef.current, t('message.pdfTitle'))}>
+                <ActionButton label={t('message.exportPdf')} onClick={() => exportMessageToPdf(exportRef.current, t('message.pdfTitle', { name: assistantName }))}>
                   <Icon.FileText size={15} />
                 </ActionButton>
                 {hasVariants && (

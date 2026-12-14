@@ -20,6 +20,7 @@ import {
   pickBrandLogo,
   previewThemeVars,
 } from '../../../shared/branding.ts'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import type { BrandButtonRadius, BrandLogoField, BrandThemeMode, UiBranding } from '../../../shared/branding.ts'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS)
@@ -154,7 +155,7 @@ function MiniBrandPreview({
             </div>
           )}
           <div
-            className={`text-title leading-tight max-w-64 truncate font-semibold [font-family:var(--pv-font-heading)] ${draft.welcomeTitleItalic ? 'italic' : ''}`}
+            className={`text-title max-w-64 truncate font-semibold [font-family:var(--pv-font-heading)] ${draft.welcomeTitleItalic ? 'italic' : ''}`}
           >
             {welcomeTitle}
           </div>
@@ -417,8 +418,8 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
     patch({ enabled: true, [slot]: dataUrl })
   }
 
-  const handleSave = async () => {
-    if (saving) return
+  const handleSave = async (): Promise<boolean> => {
+    if (saving) return false
     setSaving(true)
     setBanner(null)
     try {
@@ -427,12 +428,17 @@ export default function BrandingAdminTab({ open }: BrandingAdminTabProps) {
       applySavedBranding(res.branding)
       setDraft(res.branding)
       setBanner({ kind: 'ok', text: t('branding.savedNotice') })
+      return true
     } catch (e) {
       setBanner({ kind: 'err', text: (e as Error).message || t('settings.saveFailed') })
+      return false
     } finally {
       setSaving(false)
     }
   }
+
+  // the modal footer shows Save / Discard while the draft is unsaved, and guards closing
+  useSettingsUnsaved({ dirty, save: handleSave, discard: () => setDraft(savedBranding) })
 
   const handleReset = async () => {
     if (resetting) return
