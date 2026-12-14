@@ -374,6 +374,17 @@ test('finishScheduleRun: success resets the counter; three transient failures pa
   assert.deepEqual([s3.consecutive_failures, s3.c, s3.priced_runs], [0, 0.25, 1])
 })
 
+test('finishScheduleRun records counters when the owner pauses an already-claimed schedule', { skip }, async () => {
+  await clean()
+  const a = await seed({ dueInMs: -MIN })
+  const claimed = await claim()
+  const runId = claimed.dispatches.flatMap((d) => d.runs).find((r) => r.scheduleId === a.id)!.runId
+  assert.equal(await S.setSchedulePaused(a.owner, a.id, true), true)
+  assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'succeeded', errorCode: null, costUsd: 0.25 }), true)
+  const s = (await q(`SELECT status, run_count, total_cost_usd::float AS cost, priced_runs FROM schedules WHERE id = $1`, [a.id]))[0]
+  assert.deepEqual([s.status, s.run_count, s.cost, s.priced_runs], ['paused_user', 1, 0.25, 1])
+})
+
 test('loadScheduleState: the earliest active slot and the envelope switch, in ONE call; absent switch reads as off', { skip }, async () => {
   await clean()
   await q(`DELETE FROM app_settings WHERE key = 'schedules_enabled'`)
