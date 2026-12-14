@@ -88,6 +88,28 @@ def _exchange(w, post, client_id, scopes):
     return token
 
 
+def check_own_acl(w, job_id, sp):
+    """This run is the owner's, so it can read its own job's ACL (the app SP cannot). Refuse when the app SP holds more than
+    CAN_MANAGE_RUN, or any other principal holds CAN_MANAGE directly: either could rewrite the task and run code as the owner.
+    The inherited CAN_MANAGE of the workspace admins is the platform's own and is not counted. Unreadable means refused."""
+    try:
+        acl = (w.api_client.do("GET", "/api/2.0/permissions/jobs/%d" % job_id) or {}).get("access_control_list") or []
+        for e in acl:
+            perms = e.get("all_permissions") or []
+            levels = [p.get("permission_level") for p in perms]
+            direct = [p.get("permission_level") for p in perms if not p.get("inherited")]
+            if e.get("service_principal_name") == sp:
+                bad = "CAN_MANAGE" in levels or "IS_OWNER" in levels
+            else:
+                bad = "CAN_MANAGE" in direct
+            if bad:
+                raise BridgeError("acl_too_broad")
+    except BridgeError:
+        raise
+    except Exception:  # noqa: BLE001 - the reason is not worth a token-bearing message
+        raise BridgeError("acl_unreadable")
+
+
 def run(argv, w, post=http_post, now=time.time, out=print):
     """0 when the app accepted the fire, 1 otherwise. Prints a status or a code, never a token."""
     try:
@@ -102,6 +124,10 @@ def run(argv, w, post=http_post, now=time.time, out=print):
         parsed = urllib.parse.urlsplit(url) if isinstance(url, str) else None
         if not parsed or parsed.scheme != "https" or not parsed.hostname or parsed.username or not app.get("oauth2_app_client_id"):
             raise BridgeError("bad_app")
+        sp = app.get("service_principal_client_id")
+        if not isinstance(sp, str) or not sp:
+            raise BridgeError("bad_app")
+        check_own_acl(w, job_id, sp)
         since = int((now() - 86400) * 1000)
         fires = 0
         for _ in w.jobs.list_runs(job_id=job_id, start_time_from=since):

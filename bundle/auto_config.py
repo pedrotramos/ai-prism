@@ -681,6 +681,34 @@ except Exception as e:  # non-fatal
     print(f"WARNING: could not set CAN_RUN on {_sched_dir}: {e}")
     print("Users cannot open the scheduling activation page until a workspace admin grants the `users` group CAN_RUN on that folder.")
 
+# The app service principal must hold NO permission on that folder (it could otherwise rewrite bridge.py or activation.py, which run
+# with every activating user's rights). Anything it holds, direct or inherited, FAILS this job, and so the deploy: not a warning.
+# A bare `databricks bundle deploy` that skips this job leaves the folder deployer-only, which fails closed (users cannot open the
+# activation page; the SP still has no write access). Outside the non-fatal grant above on purpose.
+def _sched_sp_levels(acl, sp):
+    """Every permission level the principal `sp` holds in an ACL list (direct and inherited), in the order they appear."""
+    if not sp:
+        return []
+    return [p.get("permission_level") for e in acl if e.get("service_principal_name") == sp for p in (e.get("all_permissions") or [])]
+
+
+if app_sp_client_id and "_sched_id" in globals() and _sched_id:
+    try:
+        _sched_acl = _sched_call("GET", f"/api/2.0/permissions/directories/{_sched_id}").get("access_control_list") or []
+    except Exception as e:  # cannot read: say so, the grant above already reported its own failure
+        _sched_acl = None
+        print(f"WARNING: could not read the ACL of {_sched_dir} to check that the app service principal is absent: {e}")
+    if _sched_acl is not None:
+        _sched_bad = _sched_sp_levels(_sched_acl, app_sp_client_id)
+        if _sched_bad:
+            raise RuntimeError(
+                f"The app service principal holds {sorted(set(_sched_bad))} on {_sched_dir}. It must hold nothing there: "
+                "remove that grant and run the deploy again (anyone who can write that folder can run code as every user who activates scheduling)."
+            )
+        print(f"Scheduling activation folder: the app service principal holds no permission on it (checked).")
+else:
+    print("Scheduling activation folder: the app service principal id or the folder id is unknown, so the SP-absent check was skipped.")
+
 # COMMAND ----------
 
 # Surface the resolved config. APP_OWNER_EMAIL / SQL_WAREHOUSE_ID / PGHOST etc.

@@ -27,16 +27,19 @@ COPY = {
         "done": "✓ Agendamentos ativados. Pode fechar esta aba e voltar ao AI Prism.",
         "off": "✓ Autorização removida. Pode fechar esta aba e voltar ao AI Prism.",
         "failed": "Não foi possível ativar agora ({code}). Volte ao AI Prism e tente de novo.",
+        "off_failed": "A desativação não foi concluída ({code}). Rode esta página de novo ou tente desativar no AI Prism.",
     },
     "en": {
         "done": "✓ Scheduling is on. You can close this tab and go back to AI Prism.",
         "off": "✓ Authorization removed. You can close this tab and go back to AI Prism.",
         "failed": "Could not turn it on right now ({code}). Go back to AI Prism and try again.",
+        "off_failed": "Turning it off did not finish ({code}). Run this page again, or try turning it off in AI Prism.",
     },
     "es": {
         "done": "✓ Programaciones activadas. Puede cerrar esta pestaña y volver a AI Prism.",
         "off": "✓ Autorización eliminada. Puede cerrar esta pestaña y volver a AI Prism.",
         "failed": "No se pudo activar ahora ({code}). Vuelva a AI Prism e inténtelo de nuevo.",
+        "off_failed": "La desactivación no se completó ({code}). Ejecute esta página de nuevo o intente desactivar en AI Prism.",
     },
 }
 
@@ -246,9 +249,16 @@ def deactivate(w, email, folder, fs_root="/Workspace", app_call=http_call, excha
     own = find_own_bridge(w, email, app_name)
     if own:
         w.api_client.do("POST", "/api/2.2/jobs/delete", body={"job_id": int(own["job_id"])})
-    w.api_client.do("POST", "/api/2.0/workspace/delete", body={"path": home_dir(email) + "/bridge.py"})
     try:
-        app_call("DELETE", app["url"].rstrip("/") + "/api/schedules/bridge", {"Authorization": "Bearer " + exchange(w, app)}, None)
-    except Exception:  # noqa: BLE001 - the app also notices a missing job at its next check
-        pass
+        w.api_client.do("POST", "/api/2.0/workspace/delete", body={"path": home_dir(email) + "/bridge.py"})
+    except Exception as e:  # noqa: BLE001 - a retry after the script is already gone is a success of that step
+        if "RESOURCE_DOES_NOT_EXIST" not in str(e) and "doesn't exist" not in str(e):
+            raise
+    # The registration is what stops the app dispatching: a failure here is a failure of the whole step, never "done".
+    try:
+        status, _ = app_call("DELETE", app["url"].rstrip("/") + "/api/schedules/bridge", {"Authorization": "Bearer " + exchange(w, app)}, None)
+    except Exception:  # noqa: BLE001 - nothing of the error is shown: it could carry a token
+        raise ActivationError("unregister_failed")
+    if not isinstance(status, int) or not 200 <= status < 300:
+        raise ActivationError("unregister_%s" % status)
     say("off", out)

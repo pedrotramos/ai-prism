@@ -325,7 +325,7 @@ class ExitCode(unittest.TestCase):
 class Shape(unittest.TestCase):
     def test_small_and_standalone(self):
         src = BRIDGE_PATH.read_text(encoding="utf-8")
-        self.assertLess(len(src.splitlines()), 160)
+        self.assertLess(len(src.splitlines()), 200)
         self.assertNotIn("all-apis", src.replace("never all-apis", "").replace("'all-apis'", "").replace('"all-apis"', ""))
         self.assertIn("@@APP_NAME@@", src)
         self.assertTrue(re.search(r"^SCRIPT_VERSION = \d+$", src, re.M))
