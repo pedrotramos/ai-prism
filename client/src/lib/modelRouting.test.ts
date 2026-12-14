@@ -34,9 +34,26 @@ test('resolveChatModel: auto survives only while routing is available; otherwise
   assert.equal(resolveChatModel('auto', on, models), 'auto')
   assert.equal(resolveChatModel('auto', NO_ROUTING, models), 'm-fast', 'routing turned off after the chat chose Auto')
   assert.equal(resolveChatModel('m-bal', on, models), 'm-bal', 'an explicit pick is untouched')
-  assert.equal(resolveChatModel('gone', on, models), 'm-fast', 'a model that left the catalog falls back')
-  assert.equal(resolveChatModel(undefined, on, models), 'm-fast')
+  assert.equal(resolveChatModel('gone', on, models), AUTO_MODEL, 'a model that left the catalog falls back to the default: Auto while routing is on')
+  assert.equal(resolveChatModel('gone', NO_ROUTING, models), 'm-fast', '...and the first model while routing is off')
+  assert.equal(resolveChatModel(undefined, on, models), AUTO_MODEL)
   assert.equal(resolveChatModel('auto', NO_ROUTING, []), undefined)
+})
+
+test('a missing or removed chat model resolves to Auto while routing is available', () => {
+  const on = { available: true, tiers }
+  assert.deepEqual(
+    [undefined, null, 'gone'].map((model) => resolveChatModel(model, on, models)),
+    [AUTO_MODEL, AUTO_MODEL, AUTO_MODEL],
+  )
+})
+
+test('the same missing or removed model keeps today\'s first-model fallback while routing is not available', () => {
+  assert.deepEqual(
+    [undefined, null, 'gone', ''].map((model) => resolveChatModel(model, NO_ROUTING, models)),
+    ['m-fast', 'm-fast', 'm-fast', 'm-fast'],
+  )
+  assert.equal(resolveChatModel('m-bal', { available: true, tiers }, models), 'm-bal', 'an explicit valid model is kept with routing on')
 })
 
 test('routeChipOf: only an applied record with a decision yields the Auto chip; shadow and absent are the plain chip', () => {

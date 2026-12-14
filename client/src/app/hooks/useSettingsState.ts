@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { setExternalAssetOrigins } from '../../lib/egressPolicy.ts'
 import { getJSON } from '../../api.ts'
 import { loadPreferences } from '../../lib/preferences.ts'
-import { AUTO_MODEL, NO_ROUTING, parseRouting } from '../../lib/modelRouting.ts'
+import { NO_ROUTING, parseRouting } from '../../lib/modelRouting.ts'
+import { AUTO_MODEL, newChatModelId } from '../../../../shared/defaultModel.ts'
 import type { RoutingInfo } from '../../lib/modelRouting.ts'
 import { useBranding } from '../../lib/branding.tsx'
 import { archiveSupport } from '../../lib/folderBundle.ts'
@@ -75,6 +76,14 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
   // ZIP / folder attachments (B31): null while the server does not publish them (ARCHIVE_UPLOADS=off), so the UI hides every entry point
   const [archive, setArchive] = useState<ArchiveSupport | null>(null)
   const [model, setModel] = useState<string | undefined>(() => stored('prism-model'))
+  // the model the USER saved as their new-chat preference (Settings → Preferences). Distinct from `model`, which also holds the
+  // implicit default and the open chat's model: only this one is an explicit choice that the Auto default must not override.
+  const [preferred, setPreferred] = useState<string | undefined>(() => stored('prism-model-pref') || undefined)
+  const choosePreferredModel = (id: string) => {
+    persist('prism-model-pref', id)
+    setPreferred(id)
+    setModel(id)
+  }
   // image-generation model: '' means "use the org default" (resolved server-side)
   const [imageModel, setImageModel] = useState(() => stored('prism-image-model'))
   // image-model entries: the shape belongs to PersonalTab, which lists them
@@ -124,7 +133,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
     // sit on a phantom id (which would silently fall back to MODELS[0]
     // server-side on every turn)
     // 'auto' is not a catalog entry: it is valid while the server says routing is available
-    setModel((prev) => (prev && ((prev === AUTO_MODEL && r.available) || m.models.some((x) => x.id === prev)) ? prev : m.models[0]?.id))
+    setModel((prev) => (prev && ((prev === AUTO_MODEL && r.available) || m.models.some((x) => x.id === prev)) ? prev : newChatModelId({ preferred, models: m.models, routingAvailable: r.available })))
   }
 
   // boot: /api/me and /api/models are independent — fetched in parallel so the
@@ -182,7 +191,7 @@ export function useSettingsState({ notifyError }: { notifyError: (err: unknown) 
 
   return {
     theme, setTheme, responseLang, setResponseLang, notify, setNotify, email, isAdmin,
-    models, routing, supportedExt, mediaExt, archive, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
+    models, routing, newChatModel: newChatModelId({ preferred, models, routingAvailable: routing.available }), choosePreferredModel, supportedExt, mediaExt, archive, model, setModel, imageModel, setImageModel, imageModels, imageModelDefaultId,
     toolPolicy, webSearchAvailable, settingsOpen, settingsTab, openSettings, closeSettings, loadCatalog, refreshModels,
   }
 }
