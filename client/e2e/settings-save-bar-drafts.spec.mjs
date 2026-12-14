@@ -80,3 +80,53 @@ test('Skills editor: the scrim, X and Cancel ask first; Discard closes the edito
   await expect(dialog).toBeVisible()
   await ctx.close()
 })
+
+// ---- r3: the cards the second grep found under Models, Administrators, Personal and Skills ----
+test('Models: a changed routing tier shows the bar; Save sends the existing PUT', async ({ browser, baseURL }) => {
+  const { ctx, page, dialog } = await open(browser, baseURL)
+  const puts = []
+  const view = { mode: 'shadow', effectiveMode: 'shadow', tiers: { complex: null, balanced: null, fast: null }, tierStatus: { complex: 'unset', balanced: 'unset', fast: 'unset' } }
+  const ep = { id: 'm-big', displayName: 'Big Model', blurb: '', provider: 'Anthropic', modality: 'chat', enabled: true, sortOrder: 0, priceIn: 1, priceOut: 2, inferredPriceIn: null, inferredPriceOut: null, curated: true, discovered: true, removed: false }
+  await page.route('**/api/admin/model-endpoints', (r) => r.fulfill({ json: { endpoints: [ep], recommended: [] } }))
+  await page.route('**/api/admin/model-routing', (r) => {
+    if (r.request().method() === 'PUT') {
+      puts.push(r.request().postDataJSON())
+      return r.fulfill({ json: { ok: true } })
+    }
+    return r.fulfill({ json: view })
+  })
+  await dialog.getByRole('button', { name: 'Models (LLM)', exact: true }).click()
+  const section = dialog.getByRole('region', { name: 'Smart routing' })
+  await section.getByLabel('Complex', { exact: true }).selectOption('m-big')
+  const bar = dialog.getByTestId('settings-unsaved-bar')
+  await expect(bar).toBeVisible()
+  await bar.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => puts.length).toBe(1)
+  expect(puts[0].tiers.complex).toBe('m-big')
+  await ctx.close()
+})
+
+test('Administrators: a typed egress origin shows the bar and Discard clears it', async ({ browser, baseURL }) => {
+  const { ctx, page, dialog } = await open(browser, baseURL)
+  await page.route('**/api/admin/egress/settings', (r) => r.fulfill({ json: { mode: 'enforce', origins: [], envOrigins: [], effective: [] } }))
+  await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
+  const card = dialog.getByTestId('egress-origins-admin-card')
+  const input = card.getByRole('textbox')
+  await input.fill('https://cdn.example.com')
+  const bar = dialog.getByTestId('settings-unsaved-bar')
+  await expect(bar).toBeVisible()
+  await bar.getByRole('button', { name: 'Discard' }).click()
+  await expect(bar).toHaveCount(0)
+  await expect(input).toHaveValue('')
+  await ctx.close()
+})
+
+test('Personal: an edited memory asks before Settings closes', async ({ browser, baseURL }) => {
+  const { ctx, page, dialog } = await open(browser, baseURL)
+  await page.route('**/api/memory**', (r) => r.fulfill({ json: { items: [], limits: { contentMaxChars: 500, perUserMax: 200 }, categories: ['other'], sensitiveCategories: [] } }))
+  await dialog.getByRole('button', { name: 'Add memory' }).click()
+  await dialog.getByRole('textbox', { name: 'Memory text' }).fill('Prefers short answers')
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await ctx.close()
+})

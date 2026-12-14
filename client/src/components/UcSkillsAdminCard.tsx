@@ -3,6 +3,7 @@ import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { getJSON, postJSON, putJSON, del } from '../api.ts'
 import { inputCls } from './SettingsControls.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // useT() comes from i18n.tsx; keys are dynamic here, so `t` is the plain two-argument form.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -121,12 +122,27 @@ export default function UcSkillsAdminCard({ open }: { open: boolean }) {
     }
   }
 
-  const saveSources = async (next: string[]) => {
+  const saveSources = async (next: string[]): Promise<boolean> => {
     if (await run('sources', () => putJSON('/api/admin/uc-skills/sources', { sources: next }))) {
       setInput('')
       await load()
+      return true
     }
+    return false
   }
+  // the modal footer shows Save / Discard while a source is typed but not added, and guards closing
+  useSettingsUnsaved({
+    dirty: input.trim() !== '',
+    save: async () => {
+      const uri = toSourceUri(input)
+      if (!sources || sources.includes(uri)) {
+        setInput('')
+        return true
+      }
+      return saveSources([...sources, uri])
+    },
+    discard: () => setInput(''),
+  })
 
   const release = async (source: string, skill: string) => {
     if (await run(`${source}/${skill}`, () => postJSON('/api/admin/uc-skills/release', { source, skill }))) {

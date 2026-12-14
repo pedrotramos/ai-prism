@@ -4,6 +4,7 @@ import { useT } from '../lib/i18n.tsx'
 import { useModalDialog } from '../lib/useModalDialog.ts'
 import { inputCls } from './SettingsControls.tsx'
 import { memoryRequest, memoryErrorKey, categoryOptions, buildPayload, isSensitiveCategory } from '../lib/memoryUi.ts'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -51,7 +52,7 @@ const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n)}…` : s)
 interface EntryFormProps {
   entry?: MemoryEntry
   data: MemoryData
-  onSubmit: (payload: MemoryPayload) => void
+  onSubmit: (payload: MemoryPayload) => Promise<boolean> | boolean
   onCancel: () => void
   busy: boolean
   errorText: string
@@ -78,17 +79,23 @@ function EntryForm({ entry, data, onSubmit, onCancel, busy, errorText }: EntryFo
     // a sensitive category cannot outlive the opt-in that allowed it
     if (!on && isSensitiveCategory(category, sensitiveCategories) && category !== entry?.category) setCategory('other')
   }
-  const submit = () => {
-    if (busy || !content.trim()) return
-    onSubmit(buildPayload({ content, category, optIn }, sensitiveCategories))
+  const submit = async (): Promise<boolean> => {
+    if (busy || !content.trim()) return false
+    return onSubmit(buildPayload({ content, category, optIn }, sensitiveCategories))
   }
+  // the modal footer shows Save / Discard while a memory is being added or edited, and guards closing
+  useSettingsUnsaved({
+    dirty: content !== (entry?.content || '') || category !== (entry?.category || 'other') || optIn !== !!entry?.sensitiveOptIn,
+    save: submit,
+    discard: onCancel,
+  })
 
   return (
     <form
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault()
-        submit()
+        void submit()
       }}
     >
       <div>
@@ -272,15 +279,15 @@ export default function MemorySection() {
     await load()
   }
 
-  const submit = async (payload: MemoryPayload) => {
-    if (saving.current) return
+  const submit = async (payload: MemoryPayload): Promise<boolean> => {
+    if (saving.current) return false
     saving.current = true
     setBusy(true)
     setFormError('')
     const isNew = editing === 'new'
     const r = await memoryRequest(isNew ? 'POST' : 'PATCH', isNew ? '/api/memory' : `/api/memory/${encodeURIComponent(editing as string | number)}`, payload)
     saving.current = false
-    if (!alive.current) return
+    if (!alive.current) return false
     setBusy(false)
     if (r.ok) {
       const saved: MemoryEntry = r.data
@@ -288,6 +295,7 @@ export default function MemorySection() {
       setEditing(null)
       setNotice(t('memory.saved'))
       focusAfter.current = saved.id
+      return true
     } else if (r.status === 404 && !isNew) {
       await staleRefresh()
     } else if (r.status === 403 && r.code === 'memory_disabled') {
@@ -296,6 +304,7 @@ export default function MemorySection() {
     } else {
       setFormError(errText(r))
     }
+    return false
   }
 
   const remove = async (entry: MemoryEntry) => {
