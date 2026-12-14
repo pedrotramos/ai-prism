@@ -311,6 +311,11 @@ $Overrides | Add-Member -NotePropertyName 'resource_tags_list' -NotePropertyValu
 Write-Text $OverridesPath ($Overrides | ConvertTo-Json -Depth 10)
 $env:BUNDLE_VAR_resource_tags_json = $ResourceTagsJson
 
+# The activation page of scheduled tasks (bundle/schedules/) writes the app name into the user's bridge script: a constant the
+# deploy writes here, never a parameter at run time. Gitignored (databricks.yml sync.include ships it).
+New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'bundle\schedules') | Out-Null
+Write-Text (Join-Path $PSScriptRoot 'bundle\schedules\_app.json') (@{ APP_NAME = $App } | ConvertTo-Json -Compress)
+
 Write-Host '==> bundle deploy'
 Invoke-Db bundle deploy -p $Perfil -t $Target @Vars
 

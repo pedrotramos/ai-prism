@@ -351,6 +351,11 @@ print("\nAll good." + (" Switch 'action' to 'install' and run again." if ACTION 
 code(r'''# 4) Install: Lakebase, SQL Warehouse, dashboard, job and app → code → auto-config
 if ACTION != "install":
     dbutils.notebook.exit("'check' mode: nothing was created. Switch 'action' to 'install' and run again.")
+# The scheduling activation page reads the app name from bundle/schedules/_app.json (deploy.sh writes it too; written here so the
+# file exists even if the project copy came without the folder).
+os.makedirs(os.path.join(PROJ, "bundle", "schedules"), exist_ok=True)
+with open(os.path.join(PROJ, "bundle", "schedules", "_app.json"), "w") as _f:
+    json.dump({"APP_NAME": "ai-prism"}, _f)
 run(["bash", "deploy.sh", PROFILE, CATALOG])''')
 
 code(r'''# 5) Next steps
