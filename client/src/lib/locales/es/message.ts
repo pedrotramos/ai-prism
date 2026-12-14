@@ -28,7 +28,7 @@ const catalog: Record<keyof typeof en, string> = {
   'message.previousVersion': 'Versión anterior',
   'message.nextVersion': 'Versión siguiente',
   'message.listenResponse': 'Escuchar respuesta',
-  'message.pdfTitle': 'Respuesta — AI Prism',
+  'message.pdfTitle': 'Respuesta — {name}',
   'message.exportPdf': 'Exportar como PDF',
   'message.regenerate': 'Regenerar',
   'message.tokensInOut': 'Tokens de entrada / salida',

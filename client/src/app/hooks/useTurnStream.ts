@@ -20,6 +20,7 @@ import { attachmentManifest, bundleOriginOf, isRefusalCode, refusalText } from '
 import type { ChatMessage, RetryRoute, SessionsState } from './useSessions.ts'
 import type { SettingsState } from './useSettingsState.ts'
 import type { StudiosState } from './useStudios.ts'
+import { useAssistantName } from '../../lib/branding.tsx'
 
 type Translate = ReturnType<typeof useT>
 type Id = string | number
@@ -103,12 +104,12 @@ type RetryPlan =
 // Fires a desktop notification when a turn finishes — only if the user enabled
 // it AND the tab is in the background (no point notifying about something
 // they're already watching). Best-effort: silently no-ops without permission.
-function notifyTurnDone(enabled: boolean, t: Translate): void {
+function notifyTurnDone(enabled: boolean, t: Translate, name: string): void {
   if (!enabled) return
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
   if (typeof document !== 'undefined' && document.visibilityState === 'visible') return
   try {
-    new Notification('AI Prism', {
+    new Notification(name, {
       body: t('notify.ready'),
       tag: 'ai-prism-turn', // collapse repeats into one
     })
@@ -461,6 +462,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   currentIdRef.current = currentId
   streamingRef.current = streaming
   const { imageModel, responseLang, notify } = cfg
+  const assistantName = useAssistantName() // the branded name while branding is on: the notification says who answered
   // the agents mentioned in the last message sent, and the chat they belong to ('new' until the server names the chat of a first message):
   // regenerate and continue repeat them, in that chat only
   const mentionedRef = useRef<{ keys: string[]; forId: Id | 'new' }>({ keys: [], forId: 'new' })
@@ -711,7 +713,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
         sessionId: () => createdId || currentId,
         failure: { route: 'send', prompt, attachments, files: fileList, knownIds },
         beforeReload: async () => {
-          notifyTurnDone(notify, t)
+          notifyTurnDone(notify, t, assistantName)
           await loadSessions()
           if (createdId) setCurrentId((c) => c || createdId)
         },
@@ -996,7 +998,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
         sessionId: id,
         failure: { route: 'continue', knownIds },
         beforeReload: async () => {
-          notifyTurnDone(notify, t)
+          notifyTurnDone(notify, t, assistantName)
           await loadSessions()
         },
       })

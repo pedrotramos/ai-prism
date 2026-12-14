@@ -101,6 +101,20 @@ export function deckReviewOf(deck: { review?: unknown; meta?: { review?: unknown
   return r && typeof r === 'object' ? (r as ReviewSummaryLike) : undefined
 }
 
+/** The compact status of a review for a place that has no room for the summary (the chat chip, the studio's collapsed strip): alerts left, slides not checked, or nothing to flag. */
+export type ReviewBadge = { kind: 'alerts'; n: number } | { kind: 'unchecked' }
+export function reviewBadgeOf(s: ReviewSummaryLike | null | undefined): ReviewBadge | null {
+  const v = summaryView(s)
+  if (!v) return null
+  if (v.kind === 'skipped') return { kind: 'unchecked' }
+  if (v.kind !== 'incomplete') return null
+  if (v.remaining > 0) return { kind: 'alerts', n: v.remaining }
+  return v.skipped > 0 ? { kind: 'unchecked' } : { kind: 'alerts', n: 1 }
+}
+
+/** localStorage key of the banner's dismissal: per deck and per version, so a new version (a new review) shows its summary again. */
+export const reviewDismissKey = (deckId: string | number | null | undefined, versionNo: number | null | undefined): string => `prism-review-dismissed:${deckId ?? 'x'}:v${versionNo ?? 0}`
+
 /** The leftover rules of a review, most frequent first (then by name, so the order is stable). */
 export function alertLines(s: ReviewSummaryLike | null | undefined): Array<{ rule: string; n: number }> {
   const rem = s && typeof s === 'object' && s.remaining && typeof s.remaining === 'object' ? s.remaining : {}

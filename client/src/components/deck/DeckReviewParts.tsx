@@ -1,9 +1,10 @@
 // The visual review as the user sees it (design-slides §4.5): the summary of a finished review (the studio and the chat card share it) and the chip on a rail
 // slot. Theme tokens only. An incomplete review (alerts left, slides skipped) is a warning, never the success tone.
+import { useEffect, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
-import { alertLines, findingLines, summaryView } from './deckReview.ts'
+import { alertLines, findingLines, reviewBadgeOf, summaryView } from './deckReview.ts'
 import type { FindingLine, ReviewSummaryLike, SlideChip } from './deckReview.ts'
 
 const ruleLabel = (t: TFn, rule: string): string => {
@@ -95,5 +96,95 @@ export function ReviewChip({ chip, index }: { chip: SlideChip; index: number }) 
       {busy && <span className="inline-block w-1.5 h-1.5 mr-1 rounded-pill bg-current align-middle motion-safe:animate-pulse" aria-hidden />}
       {label}
     </span>
+  )
+}
+
+function badgeLabel(t: TFn, review: ReviewSummaryLike | null | undefined): string | null {
+  const b = reviewBadgeOf(review)
+  if (!b) return null
+  if (b.kind === 'unchecked') return t('deck.review.chip.skipped')
+  return b.n === 1 ? t('deck.review.chip.alertsOne') : t('deck.review.chip.alerts', { n: b.n })
+}
+
+/** The one-line status of a review's full summary text (the tooltip of the badge). */
+function summaryText(t: TFn, review: ReviewSummaryLike | null | undefined): string {
+  const v = summaryView(review)
+  if (!v) return ''
+  const head = v.kind === 'skipped' ? t('deck.review.skipped') : t('deck.review.summary', { checked: v.checked, fixed: v.fixed })
+  const left = v.kind === 'incomplete' && v.remaining > 0 ? ` · ${v.remaining === 1 ? t('deck.review.remainingOne') : t('deck.review.remaining', { n: v.remaining })}` : ''
+  return head + left
+}
+
+/** The chat card's only trace of the review: a small warning badge ("4 alerts") with the summary as its tooltip. Shows nothing for a clean review. It sits in the card's footer row and adds no height. */
+export function ReviewBadge({ review }: { review: ReviewSummaryLike | null | undefined }) {
+  const t: TFn = useT()
+  const label = badgeLabel(t, review)
+  if (!label) return null
+  const tip = summaryText(t, review)
+  return (
+    <span data-deck-review-badge title={tip} aria-label={`${tip}`} role="img" className="inline-flex items-center gap-1 rounded-pill bg-warning-soft px-2 py-0.5 text-caption font-semibold text-warning">
+      <Icon.AlertTriangle size={12} aria-hidden />
+      <span aria-hidden>{label}</span>
+    </span>
+  )
+}
+
+function readDismissed(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** The studio's review banner: the full summary with a close button; the dismissal is remembered under `storageKey` (per deck version) and leaves a one-line status that reopens it. */
+export function ReviewBanner({ review, storageKey }: { review: ReviewSummaryLike | null | undefined; storageKey: string }) {
+  const t: TFn = useT()
+  const [dismissed, setDismissed] = useState(() => readDismissed(storageKey))
+  useEffect(() => setDismissed(readDismissed(storageKey)), [storageKey])
+  const v = summaryView(review)
+  if (!v) return null
+  const set = (next: boolean) => {
+    setDismissed(next)
+    try {
+      if (next) localStorage.setItem(storageKey, '1')
+      else localStorage.removeItem(storageKey)
+    } catch {
+      // private browsing: the dismissal lasts for the session only
+    }
+  }
+  const bad = v.kind === 'incomplete' || v.kind === 'skipped'
+  const label = badgeLabel(t, review)
+  return (
+    <div className="shrink-0 border-b border-border-soft px-3 md:px-4 py-1.5">
+      {dismissed ? (
+        <button
+          type="button"
+          data-review-status
+          aria-expanded="false"
+          aria-label={t('deck.review.show')}
+          title={summaryText(t, review)}
+          onClick={() => set(false)}
+          className={`inline-flex min-h-6 items-center gap-1.5 rounded-control px-1 text-label hover:bg-surface-3 ${bad ? 'text-warning' : 'text-muted'}`}
+        >
+          {bad ? <Icon.AlertTriangle size={14} aria-hidden /> : <Icon.Check size={14} aria-hidden className="text-success" />}
+          <span>{bad && label ? label : t('deck.review.summary', { checked: v.checked, fixed: v.fixed })}</span>
+          <Icon.ChevronDown size={12} aria-hidden />
+        </button>
+      ) : (
+        <div className="flex items-start gap-2">
+          <ReviewSummary review={review} className="min-w-0 flex-1" />
+          <button
+            type="button"
+            aria-label={t('deck.review.dismiss')}
+            title={t('deck.review.dismiss')}
+            onClick={() => set(true)}
+            className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-control text-muted hover:bg-surface-3 hover:text-fg"
+          >
+            <Icon.Close size={14} aria-hidden />
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

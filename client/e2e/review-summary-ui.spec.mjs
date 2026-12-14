@@ -95,16 +95,14 @@ for (const theme of ['light', 'dark']) {
     await shot(page, `studio-banner-dismissed-${theme}`)
 
     await page.reload()
-    root = page.locator(STUDIO)
-    await root.waitFor()
-    await root.locator('iframe').first().waitFor().catch(() => {})
+    root = await openStudio(page, baseURL) // the studio is not part of the URL: open it again
     await expect(root.locator('[data-deck-review="incomplete"]')).toHaveCount(0)
 
     // keyboard: the compact status reopens it
     await root.locator('[data-review-status]').focus()
     await page.keyboard.press('Enter')
     await expect(root.locator('[data-deck-review="incomplete"]')).toBeVisible()
-    await expect(root.locator('[data-review-status]')).toHaveAttribute('aria-expanded', 'true')
+    await expect(root.getByRole('button', { name: 'Dismiss review summary' })).toBeVisible()
     await ctx.close()
   })
 }

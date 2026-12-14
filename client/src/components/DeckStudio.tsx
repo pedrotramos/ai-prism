@@ -20,8 +20,8 @@ import { usePromptImages } from '../hooks/usePromptImages.ts'
 import { tweakImagePayload } from '../lib/promptImages.ts'
 import StudioAIPanelJs from './studio/StudioAIPanel.tsx'
 import StudioExportMenu from './studio/StudioExportMenu.tsx'
-import { ReviewChip, ReviewSummary } from './deck/DeckReviewParts.tsx'
-import { bannerFor, chipFor, deckReviewOf } from './deck/deckReview.ts'
+import { ReviewBanner, ReviewChip } from './deck/DeckReviewParts.tsx'
+import { bannerFor, chipFor, deckReviewOf, reviewDismissKey } from './deck/deckReview.ts'
 import type { ReviewSummaryLike, SlideReviews } from './deck/deckReview.ts'
 import { LockBanner, VersionsButton, VersionsDialogs, VersionsPanel, ViewingBar } from './studio/VersionsPanel.tsx'
 import { useArtifactVersioning } from './studio/useArtifactVersioning.ts'
@@ -1355,7 +1355,15 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
   // the lock's banner (T8). A deck being created has no row to lock: its phase rides the stream. Editing is off for both (the lock), navigation and Present are not.
   const lockPhase = deck?.streaming ? (deck.phase ?? null) : versioning.locked ? versioning.lock.phase : null
   const lockBanner = bannerFor({ phase: lockPhase, received, total: deck?.total })
-  const reviewSummary = lockPhase ? null : deck?.streaming ? deck.review : deckReviewOf(deck as { review?: unknown; meta?: { review?: unknown } })
+  // the review of the version on screen: an older version carries its own (never the head's, which the deck object would fall back to)
+  const reviewSummary = lockPhase
+    ? null
+    : deck?.streaming
+      ? deck.review
+      : viewedVersion
+        ? deckReviewOf({ meta: (viewedVersion.content as { meta?: { review?: unknown } | null } | null)?.meta })
+        : deckReviewOf(deck as { review?: unknown; meta?: { review?: unknown } })
+  const reviewDismissId = reviewDismissKey(deck?.id ?? deckId, viewedVersion ? viewedVersion.versionNo : versioning.headNo)
   const aiPlaceholder =
     effectiveScope === 'deck'
       ? t('deckStudio.tweak.placeholderDeck')
@@ -1559,11 +1567,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
 
       <LockBanner v={versioning} override={lockBanner && lockPhase ? { phase: lockPhase, text: t(lockBanner.key, lockBanner.vars) } : null} />
       <ViewingBar v={versioning} onExport={() => exportPptx('universal')} />
-      {reviewSummary && (
-        <div className="shrink-0 border-b border-border-soft px-3 md:px-4 py-1.5">
-          <ReviewSummary review={reviewSummary} />
-        </div>
-      )}
+      {reviewSummary && <ReviewBanner review={reviewSummary} storageKey={reviewDismissId} />}
 
       {loadError && !loading ? (
         <div className="flex-1 grid place-items-center">

@@ -25,7 +25,7 @@ export default {
   'message.previousVersion': 'Previous version',
   'message.nextVersion': 'Next version',
   'message.listenResponse': 'Listen to response',
-  'message.pdfTitle': 'Response — AI Prism',
+  'message.pdfTitle': 'Response — {name}',
   'message.exportPdf': 'Export as PDF',
   'message.regenerate': 'Regenerate',
   'message.tokensInOut': 'Input / output tokens',
