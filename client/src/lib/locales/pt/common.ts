@@ -186,6 +186,7 @@ const catalog: Record<keyof typeof en, string> = {
   'modelPicker.blurb.databricks-gemini-4-argon': 'Multimodal de fronteira do Google, contexto longo',
   'modelPicker.blurb.databricks-gemini-3-8-flash': 'Multimodal, rápido e eficiente para alto volume',
   'modelPicker.blurb.databricks-kimi-k3': 'Contexto longo, multimodal e forte em trabalho agentivo',
+  'modelPicker.blurb.databricks-grok-4-7': 'xAI: raciocínio forte e contexto longo a custo baixo',
   'modelPicker.blurb.databricks-glm-5-3': 'Aberto, forte em raciocínio e código',
   'modelPicker.blurb.databricks-glm-5-3-flash': 'Aberto, leve e multimodal a custo mínimo',
   'modelPicker.blurb.databricks-llama-4-maverick': 'Pesos abertos, modelo geral robusto',

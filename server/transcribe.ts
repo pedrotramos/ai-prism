@@ -55,7 +55,8 @@ const MAX_MEDIA_BYTES = 15 * 1024 * 1024 // 15MB raw → ~20MB base64 body, unde
 
 // The multimodal model used for media understanding. Gemini is the family that
 // accepts audio/video on Databricks; overridable per workspace.
-const DEFAULT_MEDIA_MODEL = 'databricks-gemini-3-6-flash'
+// Gemini 3.8 Flash replaces 3.6 (probed 2026-12-14: accepts audio_url, and it is the cheaper of the two).
+export const DEFAULT_MEDIA_MODEL = 'databricks-gemini-3-8-flash'
 
 function ext(name: string): string {
   const i = name.lastIndexOf('.')

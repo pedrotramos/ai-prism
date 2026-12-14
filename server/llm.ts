@@ -128,6 +128,11 @@ export const MODELS: ModelInfo[] = [
   { id: 'databricks-kimi-k3', label: 'Kimi K3', provider: 'Moonshot AI', blurb: 'Contexto longo, multimodal e forte em trabalho agentivo', in: 3, out: 15, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
   { id: 'databricks-glm-5-3', label: 'GLM-5.3', provider: 'Zhipu AI', blurb: 'Aberto, forte em raciocínio e código', in: 1.4, out: 4.4, vision: false, streamUsage: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
   { id: 'databricks-glm-5-3-flash', label: 'GLM-5.3 Flash', provider: 'Zhipu AI', blurb: 'Aberto, leve e multimodal a custo mínimo', in: 0.15, out: 0.5, vision: true, streamUsage: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
+  // xAI Grok 4.7 — list price $2 in / $6 out per 1M (https://docs.grok.com/developers/pricing, standard rates; cached input $0.50).
+  // Probed live 2026-12-14 (lojinha): custom temperature accepted, stream_options accepted, image input works, max_tokens 400000
+  // accepted. reasoning_effort low/medium/high is accepted and an invalid value is rejected, but low vs high gave 163 vs 171
+  // completion tokens, so no effect is demonstrable: not flagged (same rule as Llama 4 / Qwen3.5 above).
+  { id: 'databricks-grok-4-7', label: 'Grok 4.7', provider: 'xAI', blurb: 'xAI: raciocínio forte e contexto longo a custo baixo', in: 2, out: 6, vision: true, streamUsage: true, tools: true, maxOut: 32768 },
   { id: 'databricks-llama-4-maverick', label: 'Llama 4 Maverick', provider: 'Meta', blurb: 'Pesos abertos, modelo geral robusto', in: 0.5, out: 1.5, vision: false, streamUsage: false, tools: true, maxOut: 8192 },
   { id: 'databricks-qwen35-122b-a10b', label: 'Qwen3.5 122B', provider: 'Alibaba', blurb: 'Aberto e eficiente, raciocínio MoE', in: 0.22, out: 2.2, vision: false, streamUsage: true, tools: true, maxOut: 8192 },
   // Geração anterior — continua curada (flags e preço conhecidos), mas

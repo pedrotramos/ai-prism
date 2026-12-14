@@ -182,6 +182,7 @@ export default {
   'modelPicker.blurb.databricks-gemini-4-argon': 'Google\'s frontier multimodal model, long context',
   'modelPicker.blurb.databricks-gemini-3-8-flash': 'Multimodal, fast and efficient for high volume',
   'modelPicker.blurb.databricks-kimi-k3': 'Long context, multimodal and strong at agentic work',
+  'modelPicker.blurb.databricks-grok-4-7': 'xAI: strong reasoning and long context at a low cost',
   'modelPicker.blurb.databricks-glm-5-3': 'Open, strong at reasoning and code',
   'modelPicker.blurb.databricks-glm-5-3-flash': 'Open, light and multimodal at minimal cost',
   'modelPicker.blurb.databricks-llama-4-maverick': 'Open weights, a robust general-purpose model',
