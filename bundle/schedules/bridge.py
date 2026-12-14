@@ -20,7 +20,11 @@ BRIDGE_MAX_FIRES_PER_DAY = 48
 FIRE_TIMEOUT_S = 30
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
 _GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
-_SUBJECT = "urn:ietf:params:oauth:token-type:access_token"
+# The run's own credential is an opaque, PAT-like token (no JWT), so it is exchanged as that type and an access token is requested
+# back. Measured on lojinha 2026-12-14: the access_token/jwt subject types answer TOKEN_INVALID, and `audience` alone is "unsupported"
+# without requested_token_type.
+_SUBJECT = "urn:databricks:params:oauth:token-type:personal-access-token"
+_REQUESTED = "urn:ietf:params:oauth:token-type:access_token"
 
 
 class BridgeError(Exception):
@@ -70,7 +74,7 @@ def http_post(url, headers, data, timeout):
 def _exchange(w, post, client_id, scopes):
     runtime = w.config.authenticate()["Authorization"].split(" ", 1)[1]
     form = urllib.parse.urlencode(
-        {"grant_type": _GRANT, "subject_token": runtime, "subject_token_type": _SUBJECT, "audience": client_id, "scope": " ".join(scopes)}
+        {"grant_type": _GRANT, "subject_token": runtime, "subject_token_type": _SUBJECT, "requested_token_type": _REQUESTED, "audience": client_id, "scope": " ".join(scopes)}
     ).encode()
     status, body = post(w.config.host.rstrip("/") + "/oidc/v1/token", {"Content-Type": "application/x-www-form-urlencoded"}, form, FIRE_TIMEOUT_S)
     if status != 200:
@@ -127,4 +131,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Only a failure exits: under the serverless runtime (IPython) even sys.exit(0) is reported as a failed run (measured).
+    code = main()
+    if code:
+        sys.exit(code)

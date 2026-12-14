@@ -115,7 +115,8 @@ class Exchange(unittest.TestCase):
         form = {k: unquote_plus(v) for k, v in form.items()}
         self.assertEqual(form["grant_type"], "urn:ietf:params:oauth:grant-type:token-exchange")
         self.assertEqual(form["subject_token"], RUNTIME_TOKEN)
-        self.assertEqual(form["subject_token_type"], "urn:ietf:params:oauth:token-type:access_token")
+        self.assertEqual(form["subject_token_type"], "urn:databricks:params:oauth:token-type:personal-access-token")
+        self.assertEqual(form["requested_token_type"], "urn:ietf:params:oauth:token-type:access_token")
         self.assertEqual(form["audience"], "app-client-id")
         self.assertEqual(fire["url"], APP_URL + "/api/schedules/fire")
         self.assertEqual(fire["headers"]["Authorization"], "Bearer " + EXCHANGED_TOKEN)
@@ -231,6 +232,15 @@ class NoLeaks(unittest.TestCase):
     def test_the_script_has_no_print_of_a_token_variable(self):
         src = BRIDGE_PATH.read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"print\([^)]*(token|authorization)", src, re.I))
+
+
+class ExitCode(unittest.TestCase):
+    def test_a_successful_run_returns_instead_of_exiting(self):
+        # serverless runs a script task inside IPython, where sys.exit(0) ends the run as FAILED ("SystemExit: 0"); only a failure may exit
+        src = BRIDGE_PATH.read_text(encoding="utf-8")
+        tail = src[src.index('if __name__ == "__main__":'):]
+        self.assertRegex(tail, r"code = main\(\)\n    if code:\n        sys\.exit\(code\)")
+        self.assertNotRegex(tail, r"sys\.exit\(main\(\)\)")
 
 
 class Shape(unittest.TestCase):
