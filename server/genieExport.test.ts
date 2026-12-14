@@ -1206,7 +1206,7 @@ for (const [label, link, cls] of [
     const r = await linkClassLine(link)
     assert.equal(r.status, 502)
     assert.equal(r.found.length, 1, 'exactly one warning')
-    assert.match(r.found[0]!, new RegExp(`link_invalid \\((scheme_|malformed_)?${cls}\\b`))
+    assert.match(r.found[0]!, new RegExp(`link_invalid: (scheme_|malformed_)?${cls}\\b`))
     assert.match(r.found[0]!, /"status":502/)
     assert.match(r.found[0]!, /upstream_status=200/)
     assert.ok(!/sig-not-a-secret|tok-not-a-secret|bucket-not-real|storage\.example|X-Amz|Volumes/.test(r.all), 'nothing of the value is logged')
