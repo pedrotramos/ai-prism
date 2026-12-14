@@ -214,3 +214,40 @@ for ns in ({'app_sp_client_id': '', '_sched_id': 'f'}, {'app_sp_client_id': 'sp'
 `)
   assert.equal(out, 'refused\nrefused\nrefused')
 })
+
+test('a users grant above CAN_RUN is caught even when SCIM omits implicit membership', () => {
+  const out = runPy(extractAll + `
+for level in ('CAN_EDIT', 'CAN_MANAGE'):
+    print(f([owner, g('users', level)], SP, lambda: set()))
+`)
+  assert.equal(out, "['CAN_EDIT']\n['CAN_MANAGE']")
+})
+
+test('an unknown nonempty SP id is refused even with only the users CAN_RUN exception', () => {
+  const ac = acSource()
+  const start = ac.indexOf('if app_sp_client_id and "_sched_id" in globals() and _sched_id:')
+  const end = ac.indexOf('# COMMAND ----------', start)
+  const out = runPy(extractAll + `
+block = ${JSON.stringify(ac.slice(start, end))}
+def call(method, path, body=None):
+    if '/permissions/directories/' in path:
+        return {'access_control_list': [owner, g('users', 'CAN_RUN')]}
+    if 'ServicePrincipals' in path:
+        return {'Resources': []}
+    raise AssertionError(path)
+ns.update({'app_sp_client_id': 'unknown-sp', '_sched_id': 'folder-1', '_sched_dir': '/Workspace/schedules', '_sched_call': call})
+try: exec(block, ns)
+except Exception: print('refused')
+else: print('accepted')
+`)
+  assert.equal(out, 'refused')
+})
+
+test('a folder ACL entry with empty all_permissions is malformed and refused', () => {
+  const out = runPy(extractAll + `
+try: f([owner, {'service_principal_name': SP, 'all_permissions': []}], SP, lambda: set())
+except Exception: print('refused')
+else: print('accepted')
+`)
+  assert.equal(out, 'refused')
+})
