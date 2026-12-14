@@ -40,10 +40,11 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const [voiceOpen, setVoiceOpen] = useState(false)
   useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
 
-  // Smart routing (D10): a NEW chat starts on Auto while the org has routing on; an explicit pick then sticks for that chat, and
+  // Smart routing (D10): a NEW chat starts on the default, which is Auto while the org has routing on (shared/defaultModel.ts), unless
+  // the user saved a model as their preference; an explicit pick then sticks for that chat, and
   // an opened chat keeps the model it stored (useSessions → onSessionModel).
   useEffect(() => {
-    if (cfg.routing.available && s.currentId == null && !s.loadingSession && s.missingId == null) cfg.setModel('auto')
+    if (cfg.routing.available && s.currentId == null && !s.loadingSession && s.missingId == null) cfg.setModel(cfg.newChatModel)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cfg.routing.available, s.currentId, s.loadingSession])
 

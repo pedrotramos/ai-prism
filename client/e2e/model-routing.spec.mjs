@@ -302,7 +302,6 @@ for (const theme of ['light', 'dark']) {
 }
 
 // default = Auto while routing is on (the "Padrão" badge moves off the first model); routing off keeps today's default
-const badge = (panel) => panel.locator('[data-model-item]', { has: panel.page().locator('text=/^Default$/') })
 for (const theme of ['light', 'dark']) {
   test(`routing on: the Default badge is on Auto and nowhere else; a new chat uses Auto (${theme})`, async ({ browser }) => {
     const { ctx, page } = await open(browser, { theme })
@@ -311,7 +310,7 @@ for (const theme of ['light', 'dark']) {
     await expect(panel.locator('[data-auto-item]').getByText('Default', { exact: true })).toHaveCount(1)
     await expect(panel.locator('[data-model-item]:not([data-auto-item])').getByText('Default', { exact: true })).toHaveCount(0)
     await expect(page.locator('[data-composer]').getByRole('button', { name: 'Model: Auto' })).toBeVisible()
-    await expect(panel.locator('[data-auto-item]')).toBeVisible()
+    await expect(panel).toHaveCSS('opacity', '1') // the fade-in has finished: the screenshot is of the settled panel
     await shot(page, `picker-default-${theme}`)
     await ctx.close()
   })

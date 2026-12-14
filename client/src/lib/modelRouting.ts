@@ -5,7 +5,8 @@
 // pure part: reading the catalog's `routing`, deciding which model id a turn really sends, reading the per-answer disclosure
 // (`model_route`, the owner only) and the admin PUT. Tests: modelRouting.test.ts.
 
-export const AUTO_MODEL = 'auto'
+import { AUTO_MODEL } from '../../../shared/defaultModel.ts'
+export { AUTO_MODEL }
 export const TIER_ORDER = ['complex', 'balanced', 'fast'] as const
 export type Tier = (typeof TIER_ORDER)[number]
 export type TierModel = { id: string; label: string } | null

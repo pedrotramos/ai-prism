@@ -7,6 +7,7 @@ import { useT } from '../lib/i18n.tsx'
 import { modelBlurb } from '../lib/modelBlurb.ts'
 import { usePopoverFit } from './usePopoverFit.ts'
 import { AUTO_MODEL, NO_ROUTING, resolveChatModel } from '../lib/modelRouting.ts'
+import { isDefaultEntry } from '../../../shared/defaultModel.ts'
 import type { RoutingInfo } from '../lib/modelRouting.ts'
 import { EFFORT_CHOICES, effortLevelsOf, useReasoningEffort, setReasoningEffort } from '../lib/reasoningEffort.ts'
 
@@ -87,7 +88,6 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
   // under Auto the router picks the level: the control is hidden and nothing is sent (reasoningEffort.ts)
   const effortLevels = isAuto ? [] : effortLevelsOf(current)
   const effortLevel = effortLevels.includes(effort) ? EFFORT_CHOICES.indexOf(effort) : 0
-  const defaultId = models[0]?.id
   const currentIsMore = !isAuto && !!current && !recommended.some((m) => m.id === current.id)
 
   const close = (refocus = true) => {
@@ -178,7 +178,7 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="font-semibold text-body truncate">{m.label}</span>
-            {m.id === defaultId && (
+            {isDefaultEntry(m.id, models, routing.available) && (
               <span className="shrink-0 text-caption font-medium text-accent-text bg-accent-soft rounded-badge px-1.5">{t('composer.model.default')}</span>
             )}
             {badge && (
@@ -211,7 +211,12 @@ export default function ModelPicker({ models, value, onChange, disabled, placeme
         <Icon.Brain size={18} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block font-semibold text-body truncate">{t('modelPicker.auto')}</span>
+        <span className="flex items-center gap-2">
+          <span className="font-semibold text-body truncate">{t('modelPicker.auto')}</span>
+          {isDefaultEntry(AUTO_MODEL, models, routing.available) && (
+            <span className="shrink-0 text-caption font-medium text-accent-text bg-accent-soft rounded-badge px-1.5">{t('composer.model.default')}</span>
+          )}
+        </span>
         <span className="block text-label text-[var(--muted)] mt-0.5">{t('modelPicker.auto.blurb')}</span>
       </span>
       {isAuto && <Icon.Check size={16} className="text-[var(--accent)] shrink-0" />}
