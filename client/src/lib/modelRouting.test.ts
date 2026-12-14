@@ -39,6 +39,22 @@ test('resolveChatModel: auto survives only while routing is available; otherwise
   assert.equal(resolveChatModel('auto', NO_ROUTING, []), undefined)
 })
 
+test('a missing or removed chat model resolves to Auto while routing is available', () => {
+  const on = { available: true, tiers }
+  assert.deepEqual(
+    [undefined, null, 'gone'].map((model) => resolveChatModel(model, on, models)),
+    [AUTO_MODEL, AUTO_MODEL, AUTO_MODEL],
+  )
+})
+
+test('the same missing or removed model keeps today\'s first-model fallback while routing is not available', () => {
+  assert.deepEqual(
+    [undefined, null, 'gone', ''].map((model) => resolveChatModel(model, NO_ROUTING, models)),
+    ['m-fast', 'm-fast', 'm-fast', 'm-fast'],
+  )
+  assert.equal(resolveChatModel('m-bal', { available: true, tiers }, models), 'm-bal', 'an explicit valid model is kept with routing on')
+})
+
 test('routeChipOf: only an applied record with a decision yields the Auto chip; shadow and absent are the plain chip', () => {
   const rec = { v: 1, mode: 'on', applied: true, decision: { tier: 'complex', model: 'm-big', reasoningEffort: 'high' }, usage: { prompt_tokens: 120, completion_tokens: 9 }, router: { endpoint: 'openjev', status: 'ok', ms: 400 } }
   assert.deepEqual(routeChipOf({ model_route: rec }), { tier: 'complex', model: 'm-big', effort: 'high', usage: { prompt_tokens: 120, completion_tokens: 9 }, endpoint: 'openjev' })
