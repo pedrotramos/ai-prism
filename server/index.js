@@ -60,7 +60,8 @@ import registerAdminAgentShareRoutes from './routes/adminAgentShares.ts'
 import registerAdminAgentCatalogRoutes from './routes/adminAgentCatalog.ts'
 import registerA2aOauthRoutes from './routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
-import { startAgentScheduler } from './scheduler/index.ts'
+import { startAgentScheduler, startScheduleEngine } from './scheduler/index.ts'
+import { onScheduleDispatch, wireScheduleFire } from './scheduler/fireWiring.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -154,6 +155,12 @@ app.use(finalErrorHandler())
 // No stop() on SIGTERM: this boot has no shutdown hook; a run cut off by a redeploy is failed as lease_expired by the
 // next tick of any instance and never re-run (ADR-0018).
 if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
+// scheduled tasks (sched-t1/t3; off unless SCHEDULES_ENABLED=1): the engine claims due slots, the dispatcher starts the owner's bridge job as the app SP, and the
+// fire route (wired here) runs the turns as the user. No stop(), like the agent scheduler: a dispatch that dies with the process is failed by the next claim.
+if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
+  wireScheduleFire()
+  startScheduleEngine({ onDispatch: onScheduleDispatch })
+}
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
 // (server/turnRunner.ts drain). Under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, so the drain is best-effort inside its

@@ -142,7 +142,7 @@ function wd(o: { fail?: (id: string, code: string) => Promise<boolean>; getRun?:
   const timers: { fn: () => unknown; ms: number; cleared: boolean }[] = []
   const degraded = createDegradedTracker()
   const w = createWatchdog({
-    runner: { runNow: async () => ({ status: 500, text: '' }), getRun: o.getRun ?? (async () => ({ status: 200, state: { result_state: 'FAILED', state_message: 'boom' } })) },
+    runner: { getRun: o.getRun ?? (async () => ({ status: 200, state: { result_state: 'FAILED', state_message: 'boom' } })) },
     db: {
       async failUnfired(id, owner, code) {
         dbCalls.push(`${id}:${owner}:${code}`)

@@ -22,6 +22,7 @@ import {
   getToolPolicy,
   insertCompaction,
   setMessageModelRoute,
+  deleteSession,
 } from './db.ts'
 import { commitTurnAnswer } from './db/turnCommit.ts'
 import { getProjectRole, historyRewriteAccess } from './db/projects.ts'
@@ -97,6 +98,10 @@ import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
 import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
+import { randomUUID } from 'node:crypto'
+import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
+import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
+import type { FiredRun } from './db/scheduleFire.ts'
 import { trace, context, SpanStatusCode } from '@opentelemetry/api'
 import { startSpan } from './telemetry.ts'
 
@@ -1882,7 +1887,118 @@ export async function runTurnHeadless(input: HeadlessTurnInput): Promise<Headles
   return out
 }
 
+// ---- the scheduled turn (scheduled tasks, sched-t3; design-schedules-jobs.md 5.4, 14.3 T3) ----
+// A scheduled run is an ORDINARY CHAT TURN as the user: the same turnOptionsFor → prepareTurn → runAssistantTurn → finishTurn as /api/chat for a NEW chat, with
+// the user's own token (the one the bridge's fire request carried), in her own new chat, titled with the schedule's name. Differences from /api/chat, each
+// deliberate: no browser (TurnRunner.start gives the engine a response nobody watches), no attachments, no AI title (the name is the title), no completion hooks
+// (a scheduled prompt teaches the memory nothing), and the usage rows carry kind 'scheduled' (still the user's, on her ledger). It never touches the app SP.
+// <schedule-turn>
+export async function startScheduledTurn(input: { ownerEmail: string; token: string; run: FiredRun }): Promise<StartedTurn> {
+  const { ownerEmail, token, run } = input
+  const appUrl = String(process.env.DATABRICKS_APP_URL || '')
+  const req: Loose = {
+    id: `sched-${randomUUID()}`,
+    email: ownerEmail,
+    token,
+    usageScope: null,
+    body: {},
+    params: {},
+    files: [],
+    protocol: 'https',
+    get: (h: string) => (h.toLowerCase() === 'host' && appUrl ? appUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '') : undefined),
+  }
+  await ensureReady(req)
+  // the request /api/chat would receive for this prompt: the options come from the SAME function
+  const payload: Loose = { prompt: run.prompt, enabledTools: run.tools }
+  if (run.model) payload.model = run.model
+  if (run.language) Object.assign(payload, { responseLang: run.language, uiLang: run.language })
+  const opts = await turnOptionsFor(req, payload)
+  // the owner's cap, BEFORE a chat exists: at the cap nothing is created and the caller waits for a slot
+  await turnRunner.checkLimit(ownerEmail, token)
+  const title = run.name
+  const sessionId = String(await createSession(ownerEmail, token, title, opts.auto ? 'auto' : opts.model, opts.systemPrompt, opts.enabledToolRefs, null, false))
+  let started
+  try {
+    started = await turnRunner.start({ ownerEmail, token, sessionId, route: 'schedule', runAs: 'user', skipLimit: true }, (res) => runScheduledBody({ req, res, run, opts, sessionId, title }))
+  } catch (e) {
+    await deleteSession(ownerEmail, token, sessionId).catch(() => {}) // the run never began: no empty chat is left behind
+    throw e
+  }
+  const done: Promise<TurnResult> = started.done.then((r) => {
+    const v = (r.value ?? { status: 'failed', errorCode: 'turn_failed', costUsd: null, unpriced: true }) as Pick<TurnResult, 'status' | 'errorCode' | 'costUsd' | 'unpriced'>
+    return { status: v.status, errorCode: v.errorCode, sessionId, turnRunId: started.run.runId, costUsd: v.costUsd, unpriced: v.unpriced }
+  })
+  return { runId: started.run.runId, done }
+}
+
+async function runScheduledBody(a: { req: Loose; res: RunnerResponse; run: FiredRun; opts: Loose; sessionId: string; title: string }): Promise<Pick<TurnResult, 'status' | 'errorCode' | 'costUsd' | 'unpriced'>> {
+  const { req, res, run, opts, sessionId, title } = a
+  const t: Loose = { failed: null, messageId: null }
+  const outcome = async (costUsd: number | null) => {
+    try {
+      await res.run?.finish({ ...runOutcome(t, res), messageId: t.messageId ?? null })
+    } catch (e: Loose) {
+      logger.warn('turn run could not be finished', { err: e })
+    }
+    const o = runOutcome(t, res)
+    return { status: o.status === 'succeeded' ? ('succeeded' as const) : o.status === 'cancelled' ? ('cancelled' as const) : ('failed' as const), errorCode: o.errorCode, costUsd, unpriced: costUsd == null }
+  }
+  let cost: number | null = null
+  await runWithUsageScope({ email: req.email, token: req.token, kind: 'scheduled', sessionId }, async () => {
+    const store = currentUsageScope()
+    req.usageScope = store
+    let release: Loose = null
+    const send: Loose = heartbeatSend(res, () => release)
+    const cancel: Loose = createTurnCancel(res, () => release, () => sessionId)
+    try {
+      release = turnLock.acquire(sessionId, { by: req.email })
+      if (!release) throw codedError('turn_in_flight')
+      setUsageSession(sessionId)
+      bufferTurnUsage(store)
+      await addMessage(req.email, req.token, { sessionId, role: 'user', content: run.prompt, attachments: null })
+      send({ type: 'meta', sessionId: String(sessionId), isNew: true, title, request_id: String(req.id || '') })
+      const history = await listMessages(req.email, req.token, sessionId)
+      const ctx = await prepareTurn({ route: 'chat', req, res, send, sessionId, history, userText: run.prompt, opts, chartState: { nextId: 1, items: [] }, signal: cancel.signal, cancel })
+      const result = await runAssistantTurn(ctx)
+      if (result.error) t.failed = result.error
+      const finished = await finishTurn(ctx, result, { cancel, blocksEvent: { sessionId: String(sessionId) } })
+      t.messageId = finished.assistantMsg?.id ?? null
+      cost = turnAnswerCost(store)
+      if (!cancel.gone && finished.assistantMsg) {
+        // the chat is the user's: it is searchable like any other (best effort, never fatal to the run)
+        const quiet = (what: string) => (e: Loose) => {
+          if (!cancel.signal.aborted) logger.warn(what, { err: e })
+        }
+        await Promise.all([
+          updateSessionEmbedding(req, sessionId, history, { signal: cancel.signal }).catch(quiet('embedding update failed')),
+          indexSessionMessages(req, sessionId, { signal: cancel.signal }).catch(quiet('message embedding index failed')),
+          cancel.guard(() => updateSession(req.email, req.token, sessionId, {})).catch(quiet('session update failed')),
+        ])
+      }
+      send({ type: 'done' })
+      res.end()
+    } catch (e: Loose) {
+      t.failed = e
+      logger.warn('scheduled turn failed', { run_id: run.runId, code: turnRunErrorCode(e) })
+      try {
+        send({ type: 'error', error: turnRunErrorCode(e), code: turnRunErrorCode(e) })
+        send({ type: 'done' })
+      } catch {
+        // a run that cannot say so is still ended below
+      }
+      res.end()
+    } finally {
+      if (cancel.gone) dropTurnUsage(store)
+      else flushTurnUsage(store)
+      release?.()
+    }
+  })
+  return outcome(cost)
+}
+// </schedule-turn>
+
 export default function registerTurnRoutes(app: Loose) {
+  registerScheduledTurnStarter(startScheduledTurn)
   // ---- streaming chat ----
   app.post('/api/chat', auth, upload.array('files'), rebindUsageScope, turnRoute('/api/chat', async (req: Loose, res: Loose, t: Loose) => {
     let release: Loose = null
