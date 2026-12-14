@@ -202,7 +202,7 @@ export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_
 Do not use `--string-value` for the secret: the value would show up in the process list and
 in your shell history. `databricks secrets put-secret <scope> <key>` reads the value from
 stdin (or prompts for it when run in a terminal), so pipe it in as above, or type it with
-`read -rs -p 'Value: ' K && printf %s "$K" | databricks secrets put-secret ...; unset K`.
+`printf 'Value: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ...; unset K` (works in Bash and zsh; an empty value stops the step).
 Keep the same value across deploys. The variable names for each feature are in the header
 of its `bundle/optional/*.yml.example` file. With Option B, use `--var name=value` on
 `bundle deploy` instead of the environment variables.
@@ -239,7 +239,8 @@ node scripts/migrate.mjs prepare --role <app SP client id>
 databricks apps deploy ai-prism --source-code-path <SRC> -p <PROFILE>
 
 # 4) post-deploy smoke against the app URL (exits non-zero if something is broken)
-APP_URL=<URL-do-app> DATABRICKS_TOKEN=<token-oauth> npm run smoke
+DATABRICKS_TOKEN="$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")" \
+  APP_URL=<URL-do-app> npm run smoke
 
 # 5) as the database owner: pending migrations + the app SP's least-privilege grants
 #    (PGHOST/PGUSER/PGPASSWORD: see "About Lakebase roles and grants")

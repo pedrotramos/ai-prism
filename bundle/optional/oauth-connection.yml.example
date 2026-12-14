@@ -5,8 +5,8 @@
 # (redirect https://<app-url>/api/oauth-connection/callback, scopes listed by the admin card). Then, as the deployer:
 #
 #   1. databricks secrets create-scope ai-prism-oauth -p <PROFILE>
-#      read -rs -p 'Client id: ' K && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-id -p <PROFILE>; unset K
-#      read -rs -p 'Client secret: ' K && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-secret -p <PROFILE>; unset K
+#      printf 'Client id: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-id -p <PROFILE>; unset K
+#      printf 'Client secret: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-secret -p <PROFILE>; unset K
 #      printf 'k1:%s' "$(openssl rand -base64 32)" | databricks secrets put-secret ai-prism-oauth token-keys -p <PROFILE>
 #      (values are typed without echo or generated in-process and read from stdin, never in the process list, so no
 #      --string-value. token-keys: `k1:<base64 of 32 random bytes>`; never commit any of the three)

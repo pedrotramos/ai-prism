@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=a21e94aed4b8d91e4c4409bc65f9fa15fedd6793 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=25f3592b09db346cb21789f6832e1cea343d2558 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -197,7 +197,7 @@ export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_
 Não use `--string-value` para o secret: o valor apareceria na lista de processos e no
 histórico do shell. `databricks secrets put-secret <scope> <key>` lê o valor do stdin (ou
 pergunta, num terminal), então envie-o por pipe como acima, ou digite sem eco com
-`read -rs -p 'Valor: ' K && printf %s "$K" | databricks secrets put-secret ...; unset K`.
+`printf 'Valor: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ...; unset K` (works in Bash and zsh; an empty value stops the step).
 Mantenha o mesmo valor entre deploys. Os nomes das variáveis de cada recurso estão no
 cabeçalho do respectivo `bundle/optional/*.yml.example`. Na Opção B, use `--var nome=valor`
 no `bundle deploy` em vez das variáveis de ambiente.
@@ -233,7 +233,8 @@ node scripts/migrate.mjs prepare --role <app SP client id>
 databricks apps deploy ai-prism --source-code-path <SRC> -p <PROFILE>
 
 # 4) smoke pós-deploy contra a URL do app (sai != 0 se algo quebrar)
-APP_URL=<URL-do-app> DATABRICKS_TOKEN=<token-oauth> npm run smoke
+DATABRICKS_TOKEN="$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")" \
+  APP_URL=<URL-do-app> npm run smoke
 
 # 5) como dono do banco: migrações pendentes + grants de menor privilégio do SP
 #    (PGHOST/PGUSER/PGPASSWORD: ver "Sobre os roles e grants do Lakebase")
