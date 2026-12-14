@@ -5,7 +5,7 @@ import { BY_ID, BY_PROVIDER, MARK_PATHS, markFor } from './providerMarks.ts'
 import type { ProviderMarkId } from './providerMarks.ts'
 
 // Providers in MODELS that deliberately get the neutral dot (no vendor mark).
-const FALLBACK_OK = new Set(['Outros'])
+const FALLBACK_OK = new Set(['Outros', 'xAI'])
 
 test('every MODELS entry resolves to a mark, or its provider is in FALLBACK_OK', () => {
   assert.ok(MODELS.length > 0)

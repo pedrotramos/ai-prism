@@ -76,6 +76,11 @@ export function routeChipOf(msg: { model_route?: unknown } | null | undefined): 
   }
 }
 
+/** The effort level worth showing on the chip: only low|medium|high. `none`, absent or anything unknown shows no segment. */
+export function routeChipLevel(effort: string | null | undefined): 'low' | 'medium' | 'high' | null {
+  return effort === 'low' || effort === 'medium' || effort === 'high' ? effort : null
+}
+
 /** The SSE frame `model_route` (sent before the first token) as a patch of the streaming message. */
 export function routeEventPatch(ev: { type?: string; model: string; tier: string; reasoning?: string | null }) {
   return {
