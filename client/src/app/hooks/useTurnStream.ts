@@ -20,7 +20,6 @@ import { attachmentManifest, bundleOriginOf, isRefusalCode, refusalText } from '
 import type { ChatMessage, RetryRoute, SessionsState } from './useSessions.ts'
 import type { SettingsState } from './useSettingsState.ts'
 import type { StudiosState } from './useStudios.ts'
-import { useAssistantName } from '../../lib/branding.tsx'
 
 type Translate = ReturnType<typeof useT>
 type Id = string | number
@@ -433,6 +432,8 @@ interface UseTurnStreamArgs {
   pushToast: ToastsState['pushToast']
   t: Translate
   uiLang: string
+  /** the name the assistant answers under (the branded one while branding is on); the desktop notification carries it */
+  assistantName?: string
 }
 
 /** waits between the retries of a failed cancel (ms) */
@@ -441,7 +442,7 @@ const STOP_RETRY_MS = [1000, 2000]
 const STOP_CHASE_MS = 1000
 const STOP_CHASE_TRIES = 15
 
-export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang }: UseTurnStreamArgs) {
+export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
@@ -462,7 +463,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   currentIdRef.current = currentId
   streamingRef.current = streaming
   const { imageModel, responseLang, notify } = cfg
-  const assistantName = useAssistantName() // the branded name while branding is on: the notification says who answered
+  const assistantName = brandedName || 'AI Prism' // the branded name while branding is on (the caller reads it): the notification says who answered
   // the agents mentioned in the last message sent, and the chat they belong to ('new' until the server names the chat of a first message):
   // regenerate and continue repeat them, in that chat only
   const mentionedRef = useRef<{ keys: string[]; forId: Id | 'new' }>({ keys: [], forId: 'new' })

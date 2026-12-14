@@ -600,7 +600,7 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
         <div className="ai-mark" aria-hidden>
           <Logo size={16} variant="mark" />
         </div>
-        <span data-msg-author className="font-semibold text-fg">{assistantName}</span>
+        <span data-msg-assistant-name className="font-semibold text-fg">{assistantName}</span>
         {withLine && <span className="text-muted min-w-0 truncate">{withLine}</span>}
       </div>
       <div className="min-w-0">

@@ -147,7 +147,7 @@ for (const theme of ['light', 'dark']) {
   test(`the message author reads the branded name when branding is on (${theme})`, async ({ browser, baseURL }) => {
     const { ctx, page } = await open(browser, { theme, branding: { appName: 'Pague Menos AI' } })
     await page.goto(`${baseURL}/#/chat/${ids.s1}`)
-    const author = page.locator('[data-msg-role="assistant"] [data-msg-author]').first()
+    const author = page.locator('[data-msg-role="assistant"] [data-msg-assistant-name]').first()
     await expect(author).toHaveText('Pague Menos AI')
     await shot(page, `author-branded-${theme}`)
     await ctx.close()
@@ -157,6 +157,6 @@ for (const theme of ['light', 'dark']) {
 test('the message author reads AI Prism when branding is off', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await page.goto(`${baseURL}/#/chat/${ids.s1}`)
-  await expect(page.locator('[data-msg-role="assistant"] [data-msg-author]').first()).toHaveText('AI Prism')
+  await expect(page.locator('[data-msg-role="assistant"] [data-msg-assistant-name]').first()).toHaveText('AI Prism')
   await ctx.close()
 })
