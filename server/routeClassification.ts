@@ -124,6 +124,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/studio-agents(\/|$)/, // Studio agents: the caller's rank on an AGENT (owner, editor, user); no chat, no artifact
   /^(GET|POST) \/api\/studio-agent-runs(\/|$)/, // the caller's own runs (runner-only)
   /^(GET|POST|DELETE) \/api\/schedules\/bridge$/, // the caller's own bridge registration for scheduled tasks (own row of schedule_bridges; no chat, no artifact)
+  /^POST \/api\/schedules\/fire$/, // the bridge job, as the user, starts a dispatch of her OWN schedules (each run is a NEW chat of hers; the dispatch is owner-scoped)
   /^(GET|POST) \/api\/notifications(\/|$)/, // the caller's own notifications
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/deck-templates(\/|$)/, // design systems, not chats
   /^(GET|POST|DELETE) \/api\/mcp\/connections(\/|$)/,

@@ -74,7 +74,7 @@ function fakes(runNow: SpRunner['runNow']) {
       calls.push(`mark:${d.dispatchId}`)
       return true
     },
-    async recordJobRun(id, run) {
+    async recordJobRun(id, _owner, run) {
       calls.push(`job_run:${id}:${run}`)
     },
     async failDispatch(id, owner, code, o) {

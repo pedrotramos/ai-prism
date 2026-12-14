@@ -1,0 +1,172 @@
+// startScheduledTurn (sched-t3, design-schedules-jobs.md 5.4, 14.3 T3): a scheduled run is an ordinary chat turn AS THE USER (TurnRunner.start with route 'schedule'
+// and runAs 'user'), on the fake AI Gateway and the local pgvector Postgres.
+//
+//   AC4 parity snapshot: the request the model receives (model, messages, tools, tool_choice, temperature) equals /api/chat's for the same prompt and user
+//   + one NEW chat per run, titled with the schedule's name; the ledger rows are the user's with kind 'scheduled'; the user's token (never an SP token) is what the gateway sees;
+//     the per-user turn cap (TURN_MAX_ACTIVE_PER_USER) is honoured; runAs app_sp is refused on the schedule route
+//
+//   node --test server/turnScheduled.pg.test.ts
+//
+// Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
+import { sseData } from '../shared/sse.ts'
+import test, { before, after, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import pg from 'pg'
+import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+
+type Loose = any
+
+const env = process.env
+env.PGHOST ||= '127.0.0.1'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
+env.PGUSER ||= 'ai_prism'
+env.PGPASSWORD ||= 'ai_prism'
+env.PGDATABASE ||= 'ai_prism'
+env.PGSSLMODE ||= 'disable'
+env.LOCAL_DEV_MODE = '1'
+env.LOCAL_PGVECTOR = '1'
+env.APPKIT_BOOT = '1'
+env.RATE_LIMIT_API_PER_MIN = '0'
+env.RATE_LIMIT_TURNS_PER_MIN = '0'
+delete env.DATABRICKS_CLIENT_ID
+delete env.DATABRICKS_CLIENT_SECRET
+delete env.DATABRICKS_APP_NAME
+delete env.DATABRICKS_APP_PORT
+delete env.DATABRICKS_APP_URL
+for (const k of ['WEB_SEARCH_DISABLED', 'WEB_SEARCH_BACKEND', 'WEB_SEARCH_MCP_SERVICE', 'WEB_SEARCH_CONNECTION', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'SEARXNG_URL']) delete env[k]
+
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+async function skipReason() {
+  if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
+  const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false, connectionTimeoutMillis: 2000 })
+  try {
+    await c.connect()
+    const ext = await c.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`)
+    return ext.rows.length ? null : 'pgvector is not installed in this Postgres'
+  } catch (e: Loose) {
+    return `no Postgres at ${env.PGHOST}:${env.PGPORT} (${e.code || e.message}); run npm run local:up`
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const SKIP = (await skipReason()) || false
+const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
+if (gw) env.DATABRICKS_HOST = gw.url
+
+
+const turn = await import('./turn.ts')
+const db = await import('./db.ts')
+const { turnRunner } = await import('./turnRunner.ts')
+
+const RUN = randomUUID().slice(0, 8)
+const OWNER = `sched-${RUN}@test.invalid`
+const USER_TOKEN = `user-token-${RUN}`
+const MODEL = 'databricks-claude-sonnet-5-5'
+
+let server: Loose
+let base = ''
+async function query(sql: string, params?: unknown[]): Promise<Loose[]> {
+  const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
+  await c.connect()
+  try {
+    return (await c.query(sql, params)).rows
+  } finally {
+    await c.end()
+  }
+}
+const as = (email: string, init: Loose = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-forwarded-email': email } })
+const run = (id: string, over: Loose = {}) => ({ runId: id, scheduleId: `s${id}`, name: `Resumo ${id} ${RUN}`, prompt: `Responda OK (${RUN}-${id})`, language: null, model: MODEL, tools: [], ...over })
+const modelCalls = (before: number) => gw.requests.slice(before).filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream)
+
+before(async () => {
+  if (SKIP) return
+  const { app }: Loose = await import('./index.js')
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', resolve)
+  })
+  base = `http://127.0.0.1:${server.address().port}`
+  await db.ensureSchema(OWNER, 'x')
+})
+after(async () => {
+  if (SKIP) return
+  await new Promise((r) => {
+    server?.close(r)
+    server?.closeAllConnections()
+  })
+  await gw?.close()
+  await query(`DELETE FROM usage_ledger WHERE user_email = $1`, [OWNER]).catch(() => {})
+  await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [OWNER]).catch(() => {})
+})
+
+/** the fields of a model request that the user's prompt, tools and options decide (not ids, titles or timing) */
+const prepared = (r: Loose) => ({ model: r.body.model, temperature: r.body.temperature, tools: r.body.tools ?? null, tool_choice: r.body.tool_choice ?? null, messages: r.body.messages })
+
+describe('startScheduledTurn', { skip: SKIP }, () => {
+  test('AC4 snapshot: the prepared request equals /api/chat\'s for the same prompt and user (plain, and with a tool)', async () => {
+    for (const prompt of [`Responda OK (${RUN}-plain)`, `Crie um documento com o título "Relatório ${RUN}" [fake:tool:create_document]`]) {
+      const before = gw.requests.length
+      const form = new FormData()
+      form.append('payload', JSON.stringify({ prompt, model: MODEL, enabledTools: ['artifact:document'] }))
+      const res = await fetch(`${base}/api/chat`, as(OWNER, { method: 'POST', body: form }))
+      assert.equal(res.status, 200)
+      await res.text()
+      const viaChat = modelCalls(before)[0]
+      const mid = gw.requests.length
+      const started = await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('p', { prompt, tools: ['artifact:document'] }) })
+      const r = await started.done
+      assert.equal(r.status, 'succeeded', JSON.stringify(r))
+      const viaSchedule = modelCalls(mid)[0]
+      assert.ok(viaChat && viaSchedule)
+      assert.deepEqual(prepared(viaSchedule), prepared(viaChat))
+    }
+  })
+
+  test('one NEW chat per run, titled with the schedule name, with the user message and an answer; the run row has the session', async () => {
+    const a = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('a') })).done
+    const b = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('b') })).done
+    assert.equal(a.status, 'succeeded')
+    assert.equal(b.status, 'succeeded')
+    assert.notEqual(a.sessionId, b.sessionId)
+    for (const [r, id] of [[a, 'a'], [b, 'b']] as const) {
+      const s = (await query(`SELECT title FROM chat_sessions WHERE id = $1 AND user_email = $2`, [r.sessionId, OWNER]))[0]
+      assert.equal(s.title, `Resumo ${id} ${RUN}`)
+      const msgs = await query(`SELECT role FROM messages WHERE session_id = $1 ORDER BY id`, [r.sessionId])
+      assert.deepEqual(msgs.map((m) => m.role), ['user', 'assistant'])
+      const tr = (await query(`SELECT route, run_as, status FROM turn_runs WHERE id = $1`, [r.turnRunId]))[0]
+      assert.deepEqual({ route: tr.route, run_as: tr.run_as, status: tr.status }, { route: 'schedule', run_as: 'user', status: 'succeeded' })
+    }
+  })
+
+  test('AC: usage lands on the USER: ledger rows are kind scheduled for the owner on the run session, and the gateway is called with the user token', async () => {
+    const before = gw.requests.length
+    const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('u') })).done
+    assert.equal(r.status, 'succeeded')
+    const rows = await query(`SELECT kind, user_email FROM usage_ledger WHERE session_id = $1`, [r.sessionId])
+    assert.ok(rows.length >= 1)
+    assert.ok(rows.every((x) => x.kind === 'scheduled' && x.user_email === OWNER), JSON.stringify(rows))
+    const calls = gw.requests.slice(before).filter((x: Loose) => x.path === '/serving-endpoints/chat/completions')
+    assert.ok(calls.length >= 1)
+    for (const c of calls) assert.equal(c.authorization, `Bearer ${USER_TOKEN}`)
+  })
+
+  test('the per-user turn cap is honoured: at the cap start() throws turn_limit and creates NO chat', async () => {
+    const hold = gw.hold((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream && JSON.stringify(r.body.messages).includes(`${RUN}-held`))
+    const cap = turnRunner.maxActivePerUser
+    const held: Loose[] = []
+    for (let i = 0; i < cap; i++) held.push(await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run(`h${i}`, { prompt: `Responda OK (${RUN}-held ${i})` }) }))
+    const chats = (await query(`SELECT count(*)::int AS n FROM chat_sessions WHERE user_email = $1`, [OWNER]))[0].n
+    await assert.rejects(turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('over') }), (e: Loose) => e.code === 'turn_limit')
+    assert.equal((await query(`SELECT count(*)::int AS n FROM chat_sessions WHERE user_email = $1`, [OWNER]))[0].n, chats)
+    hold.release()
+    for (const h of held) assert.equal((await h.done).status, 'succeeded')
+  })
+
+  test('TurnRunner.start refuses the app SP on the schedule route', async () => {
+    await assert.rejects(
+      turnRunner.start({ ownerEmail: OWNER, token: USER_TOKEN, sessionId: '1', route: 'schedule', runAs: 'app_sp' }, async () => {}),
+      /user/
+    )
+  })
+})
