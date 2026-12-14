@@ -1,0 +1,273 @@
+// The scheduled-task engine (sched-t1, design-schedules-jobs.md §14.1; ADR-0018's timer rules, minus its 15-minute database poll).
+//
+// The database is read only at BOOT (the one read with no user present: a restart on a quiet weekend must still see Monday 08:00), at a DUE SLOT (the claim,
+// then one finish per run), when a failed read left the cache dirty, and opportunistically at most once per 5 minutes on a user request (touch(): the
+// database is awake for that request anyway). Between those the engine is memory: the next-due slot and the admin's envelope switch live in a cache, the
+// timer chain re-arms itself every 15 minutes at most (a pure in-memory wake: it catches a drifted clock, never reads) and never asks setTimeout for more
+// than 2^31-1 ms (24.8 days; Node turns a longer delay into 1 ms), so a monthly slot costs no extra read and still fires on time.
+//
+// The claim is the single source of truth (server/db/agentScheduler.ts claimScheduleDispatches): another replica's edit, a stale cache or a late signal can
+// make a wake early or empty (one extra claim, which also returns the real next slot), never lose a slot and never run one twice.
+//
+// What a claimed dispatch DOES (run-now of the owner's bridge job) is sched-t3: `onDispatch` is the seam. The engine is not started by the server yet.
+import { claimScheduleDispatches, finishScheduleRun, loadScheduleState } from '../db/agentScheduler.ts'
+import type { ClaimedDispatch, ScheduleClaimOptions, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
+import { nextSlot } from '../db/schedules.ts'
+import { onSchedulesChanged } from './scheduleEvents.ts'
+import type { ScheduleSignal } from './scheduleEvents.ts'
+import { withSpan } from '../telemetry.ts'
+import { logger } from '../log.ts'
+
+export type { ClaimedDispatch, ClaimedScheduleRun, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
+type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
+
+/** Every database call the engine makes, so a test can count or replace them. */
+export interface ScheduleDb {
+  /** the boot read (and the refresh): the earliest active slot and the envelope switch, ONE call */
+  loadState: () => Promise<{ enabled: boolean; nextDueAt: Date | null }>
+  claim: (o: ScheduleClaimOptions) => Promise<ScheduleClaimResult>
+  finishRun: (ownerEmail: string, runId: string, out: ScheduleRunOutcome, o?: { failureThreshold?: number; pauseReason?: string | null }) => Promise<boolean>
+}
+
+export interface ScheduleEngineOptions {
+  env?: Record<string, string | undefined>
+  instanceId?: string
+  now?: () => number
+  setTimer?: (fn: () => unknown, ms: number) => unknown
+  clearTimer?: (h: unknown) => void
+  maxSleepMs?: number
+  limit?: number
+  graceMs?: number
+  staleMs?: number
+  failureThreshold?: number
+  stopTimeoutMs?: number
+  log?: Logger
+  /** what to do with a claimed dispatch (sched-t3: run-now of the owner's bridge). Errors are logged; the claim's stale watchdog fails what never fires. */
+  onDispatch: (d: ClaimedDispatch) => unknown
+  db?: Partial<ScheduleDb>
+}
+export interface ScheduleEngine {
+  /** what this process just learned (a write of its own): merged into the cache with NO read */
+  signal(s: ScheduleSignal): void
+  /** a user request passed: refresh the cache from the database if the last refresh is older than 5 minutes */
+  touch(): Promise<void>
+  /** a run's outcome, as its owner (retried a few times; false = not the owner's, or already terminal) */
+  finish(ownerEmail: string, runId: string, out: ScheduleRunOutcome, o?: { pauseReason?: string | null }): Promise<boolean>
+  stop(): Promise<void>
+}
+
+export const SCHEDULE_ENGINE_DEFAULTS = Object.freeze({
+  maxSleepMs: 15 * 60_000,
+  limit: 50,
+  graceMs: 60 * 60_000,
+  staleMs: 30 * 60_000,
+  failureThreshold: 3,
+  stopTimeoutMs: 10_000,
+})
+/** setTimeout's ceiling is 2^31-1 ms; stay one second under it */
+const MAX_TIMER_MS = 2 ** 31 - 1 - 1000
+/** a due slot fires after this much, never in a hot loop (also what an early DB clock costs: one empty claim per this) */
+const MIN_REARM_MS = 500
+/** after a failed read or claim: look again soon */
+const RETRY_MS = 60_000
+/** another replica holds the claim: it is taking this slot, look again shortly */
+const LOCKED_RETRY_MS = 5_000
+/** the opportunistic refresh on a user request */
+const TOUCH_EVERY_MS = 5 * 60_000
+const FINISH_ATTEMPTS = 3
+const FINISH_RETRY_MS = 50
+
+/** null unless env.SCHEDULES_ENABLED === '1' (no timer, no SQL). */
+export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | null {
+  const env = o.env ?? process.env
+  if (env.SCHEDULES_ENABLED !== '1') return null
+  const D = SCHEDULE_ENGINE_DEFAULTS
+  const now = o.now ?? (() => Date.now())
+  const setTimer = o.setTimer ?? ((fn: () => unknown, ms: number) => setTimeout(fn, ms))
+  const clearTimer = o.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
+  const log = o.log ?? logger
+  const maxSleepMs = Math.min(o.maxSleepMs ?? D.maxSleepMs, 24 * 3600_000 * 60)
+  const limit = o.limit ?? D.limit
+  const graceMs = o.graceMs ?? D.graceMs
+  const staleMs = o.staleMs ?? D.staleMs
+  const failureThreshold = o.failureThreshold ?? D.failureThreshold
+  const stopTimeoutMs = o.stopTimeoutMs ?? D.stopTimeoutMs
+  const instanceId = o.instanceId ?? `${process.pid}-${Math.random().toString(36).slice(2, 10)}`
+  const db: ScheduleDb = { loadState: loadScheduleState, claim: claimScheduleDispatches, finishRun: finishScheduleRun, ...o.db }
+
+  // the next-due cache: what the engine believes without asking the database
+  const cache = { enabled: false, nextDueAt: null as number | null, dirty: false }
+  let lastRefresh = Number.NEGATIVE_INFINITY
+  let stopped = false
+  let handle: unknown = null
+  let ticking: Promise<void> | null = null
+  let reloading: Promise<void> | null = null
+  // what signals told us while a read or a claim was in flight: applied on top of its (older) answer
+  let during: { at: number | null; enabled: boolean | undefined } = { at: null, enabled: undefined }
+  const inflight = new Set<Promise<unknown>>()
+
+  const disarm = () => {
+    if (handle !== null) clearTimer(handle)
+    handle = null
+  }
+  // Arms ONE timer: for the next-due slot (capped at the max sleep and at setTimeout's ceiling, so a long wait is a chain of memory-only wakes)
+  const arm = (forceMs?: number) => {
+    disarm()
+    if (stopped) return
+    let ms: number
+    if (forceMs !== undefined) ms = forceMs
+    else if (cache.enabled && cache.nextDueAt !== null) ms = Math.max(MIN_REARM_MS, cache.nextDueAt - now())
+    else ms = maxSleepMs
+    ms = Math.max(0, Math.min(ms, maxSleepMs, MAX_TIMER_MS))
+    const h = setTimer(() => void wake(), Math.round(ms))
+    ;(h as { unref?: () => unknown } | null)?.unref?.()
+    handle = h
+  }
+
+  const merge = (at: Date | null): number | null => {
+    let t = at ? at.getTime() : null
+    if (during.at !== null && (t === null || during.at < t)) t = during.at
+    return t
+  }
+  const beginBusy = () => {
+    during = { at: null, enabled: undefined }
+  }
+
+  async function wake(): Promise<void> {
+    handle = null
+    if (stopped) return
+    if (cache.dirty) return reload()
+    if (cache.enabled && cache.nextDueAt !== null && now() >= cache.nextDueAt) return tick()
+    arm() // nothing due: a pure in-memory re-arm
+  }
+
+  // the boot read, a refresh after a failure, and touch(): one call
+  function reload(): Promise<void> {
+    if (stopped) return Promise.resolve()
+    if (reloading) return reloading
+    beginBusy()
+    reloading = (async () => {
+      let retry: number | undefined
+      try {
+        const r = await db.loadState()
+        if (stopped) return
+        cache.enabled = during.enabled ?? r.enabled
+        cache.nextDueAt = merge(r.nextDueAt)
+        cache.dirty = false
+        lastRefresh = now()
+      } catch (e) {
+        log.warn('schedule engine: could not read the next slot', { err: e })
+        cache.dirty = true
+        retry = RETRY_MS
+      } finally {
+        reloading = null
+      }
+      arm(retry)
+    })()
+    return reloading
+  }
+
+  function tick(): Promise<void> {
+    if (stopped) return Promise.resolve()
+    if (ticking) return ticking // one claim at a time in this process
+    beginBusy()
+    ticking = (async () => {
+      let retry: number | undefined
+      try {
+        const r = await withSpan('schedule.claim', {}, async (span) => {
+          const res = await db.claim({ instanceId, limit, graceMs, staleMs, next: nextSlot, failureThreshold })
+          span.setAttribute('dispatches', res.dispatches.length)
+          span.setAttribute('skipped', res.skipped)
+          span.setAttribute('locked', res.locked)
+          return res
+        })
+        if (stopped) return
+        lastRefresh = now()
+        if (r.locked) {
+          retry = LOCKED_RETRY_MS
+        } else {
+          cache.nextDueAt = merge(r.nextDueAt)
+          if (during.enabled !== undefined) cache.enabled = during.enabled
+          if (r.dispatches.length || r.skipped || r.recovered) log.info(`schedule engine: ${r.dispatches.length} dispatches, ${r.skipped} skipped, ${r.recovered} recovered`, { dispatches: r.dispatches.length, skipped: r.skipped, recovered: r.recovered })
+          for (const d of r.dispatches) dispatch(d)
+        }
+      } catch (e) {
+        log.warn('schedule engine: claim failed', { err: e })
+        cache.dirty = true
+        retry = RETRY_MS
+      } finally {
+        ticking = null
+      }
+      arm(retry)
+    })()
+    return ticking
+  }
+
+  function dispatch(d: ClaimedDispatch) {
+    const p = (async () => {
+      try {
+        await o.onDispatch(d)
+      } catch (e) {
+        log.warn('schedule engine: a dispatch handler threw', { dispatch_id: d.dispatchId, err: e })
+      }
+    })()
+    inflight.add(p)
+    void p.finally(() => inflight.delete(p))
+  }
+
+  const off = onSchedulesChanged((s) => signal(s))
+  function signal(s: ScheduleSignal): void {
+    if (stopped) return
+    const busy = ticking !== null || reloading !== null
+    if (s.enabled !== undefined) {
+      cache.enabled = s.enabled
+      if (busy) during.enabled = s.enabled
+    }
+    if (s.nextDueAt instanceof Date && Number.isFinite(s.nextDueAt.getTime())) {
+      const t = s.nextDueAt.getTime()
+      if (cache.nextDueAt === null || t < cache.nextDueAt) cache.nextDueAt = t
+      if (busy && (during.at === null || t < during.at)) during.at = t
+    }
+    if (s.dirty) cache.dirty = true
+    if (!busy) arm() // a re-arm from memory: no read
+  }
+
+  async function touch(): Promise<void> {
+    if (stopped || ticking || reloading) return
+    if (now() - lastRefresh < TOUCH_EVERY_MS) return
+    await reload()
+  }
+
+  async function finish(ownerEmail: string, runId: string, out: ScheduleRunOutcome, extra: { pauseReason?: string | null } = {}): Promise<boolean> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await db.finishRun(ownerEmail, runId, out, { failureThreshold, pauseReason: extra.pauseReason })
+      } catch (e) {
+        if (attempt >= FINISH_ATTEMPTS) throw e
+        log.warn('schedule engine: finishing a run failed, retrying', { run_id: runId, attempt, err: e })
+        await new Promise((res) => setTimeout(res, FINISH_RETRY_MS * attempt))
+      }
+    }
+  }
+
+  // boot: the one read with no user present
+  void reload()
+
+  return {
+    signal,
+    touch,
+    finish,
+    async stop() {
+      if (stopped) return
+      stopped = true
+      disarm()
+      off()
+      const pending = [ticking, reloading, ...inflight].filter((p): p is Promise<unknown> => p != null)
+      if (!pending.length) return
+      let bound: ReturnType<typeof setTimeout> | undefined
+      const timedOut = new Promise<void>((res) => (bound = setTimeout(res, stopTimeoutMs)))
+      await Promise.race([Promise.allSettled(pending), timedOut])
+      if (bound) clearTimeout(bound)
+    },
+  }
+}
