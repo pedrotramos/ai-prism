@@ -231,7 +231,10 @@ test('AC1 writes: nobody writes another owner\'s rows; contents are owner-only f
   await denied(asApp(SCH, (c) => c.query(`UPDATE schedules SET owner_email = $2 WHERE id = $1`, [ana.id, bob.owner])))
   assert.equal((await asApp(SCH, (c) => c.query(`UPDATE schedules SET consecutive_failures = 1, last_run_at = now() WHERE id = $1`, [ana.id]))).rowCount, 1)
   assert.equal((await asApp(SCH, (c) => c.query(`UPDATE schedules SET status = 'paused_system', disabled_reason = 'failing', paused_at = now() WHERE id = $1`, [ana.id]))).rowCount, 1)
-  assert.equal((await asApp(SCH, (c) => c.query(`UPDATE schedules SET status = 'active', paused_at = NULL WHERE id = $1`, [ana.id]))).rowCount, 0, 'the scheduler sees no paused schedule, so it cannot resume one')
+  await denied(asApp(SCH, (c) => c.query(`UPDATE schedules SET status = 'active', paused_at = NULL WHERE id = $1`, [ana.id]))) // paused: the guard allows counters only
+  await denied(asApp(SCH, (c) => c.query(`UPDATE schedules SET next_run_at = now(), disabled_reason = NULL WHERE id = $1`, [ana.id])))
+  await denied(asApp(SCH, (c) => c.query(`UPDATE schedules SET status = 'paused_user' WHERE id = $1`, [ana.id])))
+  assert.equal((await asApp(SCH, (c) => c.query(`UPDATE schedules SET run_count = run_count + 1, total_cost_usd = total_cost_usd + 1 WHERE id = $1`, [ana.id]))).rowCount, 1, 'counters still add up on a paused schedule')
   // the owner may resume her own system pause
   assert.equal((await asApp(A, (c) => c.query(`UPDATE schedules SET status = 'active', paused_at = NULL, disabled_reason = NULL WHERE id = $1`, [ana.id]))).rowCount, 1)
   // the scheduler cannot write a bridge, an admin cannot read one
@@ -383,6 +386,34 @@ test('finishScheduleRun records counters when the owner pauses an already-claime
   assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'succeeded', errorCode: null, costUsd: 0.25 }), true)
   const s = (await q(`SELECT status, run_count, total_cost_usd::float AS cost, priced_runs FROM schedules WHERE id = $1`, [a.id]))[0]
   assert.deepEqual([s.status, s.run_count, s.cost, s.priced_runs], ['paused_user', 1, 0.25, 1])
+})
+
+test('finishScheduleRun counts a run that finishes after an admin pause or a system pause, and cannot resume either', { skip }, async () => {
+  await clean()
+  for (const how of ['admin', 'system'] as const) {
+    const a = await seed({ dueInMs: -MIN })
+    const runId = (await claim()).dispatches.flatMap((d) => d.runs).find((r) => r.scheduleId === a.id)!.runId
+    if (how === 'admin') await asApp({ email: owner('adm'), admin: true }, (c) => c.query(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), paused_reason = 'x' WHERE id = $1`, [a.id]))
+    else await q(`UPDATE schedules SET status = 'paused_system', paused_at = now(), disabled_reason = 'failing', next_run_at = NULL WHERE id = $1`, [a.id])
+    const slot = (await q(`SELECT next_run_at FROM schedules WHERE id = $1`, [a.id]))[0].next_run_at
+    assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'failed', errorCode: 'gateway_error', costUsd: 0.5 }), true)
+    const s = (await q(`SELECT status, run_count, consecutive_failures, total_cost_usd::float AS cost, next_run_at FROM schedules WHERE id = $1`, [a.id]))[0]
+    assert.deepEqual([s.status, s.run_count, s.consecutive_failures, s.cost, s.next_run_at], [how === 'admin' ? 'paused_admin' : 'paused_system', 1, 1, 0.5, slot], how + ': counted, still paused, slot untouched')
+  }
+})
+
+test('finishScheduleRun never passes silently when the schedule row cannot be updated: it throws and the run stays active', { skip }, async () => {
+  await clean()
+  const a = await seed({ dueInMs: -MIN })
+  const runId = (await claim()).dispatches[0]!.runs[0]!.runId
+  // hide the schedule from the scheduler: a state it must report, not swallow
+  await q(`CREATE POLICY zz_hide ON schedules AS RESTRICTIVE FOR UPDATE USING (false)`)
+  try {
+    await assert.rejects(sched.finishScheduleRun(a.owner, runId, { status: 'succeeded', errorCode: null }), /schedule_bookkeeping_lost/)
+    assert.equal((await q(`SELECT status FROM schedule_runs WHERE id = $1`, [runId]))[0].status, 'claimed', 'rolled back: the run is not terminal without its counters')
+  } finally {
+    await q(`DROP POLICY zz_hide ON schedules`)
+  }
 })
 
 test('loadScheduleState: the earliest active slot and the envelope switch, in ONE call; absent switch reads as off', { skip }, async () => {
