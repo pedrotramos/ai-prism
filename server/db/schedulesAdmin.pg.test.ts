@@ -354,3 +354,45 @@ test('releasing claimed dispatches: the runs are skipped (envelope_off), the dis
   assert.deepEqual(sch, { status: 'active', consecutive_failures: 0 })
   assert.equal(await skipClaimedDispatches(got.dispatches.map((d: any) => d.dispatchId)), 0, 'a second release changes nothing')
 })
+
+test('an envelope-off commit while a claim is committing cannot produce a dispatch', { skip }, async () => {
+  await reset()
+  await adm((e, t) => A.writeScheduleEnvelope(e, t, { enabled: true }))
+  const owner = email('off-commit-race')
+  const schedule = await mk(owner, HOURLY)
+  await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
+  await q(`CREATE FUNCTION qa_hold_schedule_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(61371, 219); RETURN NEW; END $$`)
+  await q(`CREATE TRIGGER qa_hold_schedule_dispatch BEFORE INSERT ON schedule_dispatches FOR EACH ROW EXECUTE FUNCTION qa_hold_schedule_dispatch()`)
+  const locker = new pg.Client(conn(SCRATCH, SUPERUSER))
+  await locker.connect()
+  await locker.query(`SELECT pg_advisory_lock(61371, 219)`)
+  let claim: Promise<any> | null = null
+  try {
+    const { claimScheduleDispatches } = await import('./agentScheduler.ts')
+    claim = claimScheduleDispatches({ instanceId: 'qa-off-commit-race', limit: 50, graceMs: 60 * 60_000, staleMs: 30 * 60_000, now: new Date(), next: S.nextSlot, failureThreshold: 3 })
+    const deadline = Date.now() + 3000
+    let blocked = false
+    while (Date.now() < deadline) {
+      const waiting = await q(
+        `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory' AND query ILIKE '%INSERT INTO schedule_dispatches%' LIMIT 1`
+      )
+      if (waiting.length) {
+        blocked = true
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(blocked, 'the claim reached the dispatch insert while holding its transaction')
+    await q(`UPDATE app_settings SET value = 'false'::jsonb WHERE key = 'schedules_enabled'`)
+    await locker.query(`SELECT pg_advisory_unlock(61371, 219)`)
+    const result = await claim
+    assert.deepEqual([result.dispatches.length, result.enabled], [0, false])
+  } finally {
+    await locker.query(`SELECT pg_advisory_unlock(61371, 219)`).catch(() => {})
+    if (claim) await claim.catch(() => {})
+    await q(`DROP TRIGGER IF EXISTS qa_hold_schedule_dispatch ON schedule_dispatches`).catch(() => {})
+    await q(`DROP FUNCTION IF EXISTS qa_hold_schedule_dispatch()`).catch(() => {})
+    await locker.end()
+  }
+})
