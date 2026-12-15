@@ -40,6 +40,8 @@ type Raw = Record<string, any> // any: a pg row
 type Now = { now?: Date | null }
 
 // `$n` of the statements below is this expression: the caller's clock when given, else the database's
+/** SQL: the admin's persisted envelope switch is on (an absent or non-true value is off) */
+const ENVELOPE_ON = `COALESCE((SELECT value FROM app_settings WHERE key = 'schedules_enabled') = 'true'::jsonb, false)`
 const NOW = (n: number) => `COALESCE($${n}::timestamptz, now())`
 const nowParam = (o?: Now): string | null => (o?.now instanceof Date && Number.isFinite(o.now.getTime()) ? o.now.toISOString() : null)
 const isId = (id: unknown): id is string => typeof id === 'string' && /^\d{1,18}$/.test(id)
@@ -671,8 +673,19 @@ export async function markDispatching(dispatchId: string, ownerEmail: string, o:
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
-    const r = await c.query(`UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)} WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' RETURNING id`, [dispatchId, ownerEmail, now])
-    if (!r.rows.length) return false
+    // The transition is conditional on the PERSISTED envelope switch, in the same statement (sched-t7, design 5.5): a claim that committed before an off
+    // (possibly on another replica) can no longer reach Jobs once the off is committed. Only a run-now already issued before the off may finish.
+    const r = await c.query(
+      `UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)}
+        WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' AND ${ENVELOPE_ON} RETURNING id`,
+      [dispatchId, ownerEmail, now]
+    )
+    if (!r.rows.length) {
+      // nothing moved: another process took it (nothing more to do), or the envelope is off, and then the claimed runs are released as skipped, never failed
+      await c.query(`UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = $1::uuid AND status = 'claimed' AND NOT ${ENVELOPE_ON}`, [dispatchId])
+      await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' AND NOT ${ENVELOPE_ON}`, [dispatchId, ownerEmail])
+      return false
+    }
     await c.query(`UPDATE schedule_runs SET status = 'dispatched', dispatched_at = ${NOW(2)} WHERE dispatch_id = $1::uuid AND status = 'claimed'`, [dispatchId, now])
     return true
   })

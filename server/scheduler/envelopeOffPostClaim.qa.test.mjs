@@ -13,7 +13,7 @@ test('a remote envelope-off commit after claim commit prevents its later bridge 
   const timerArmed = deferred()
   const claimStarted = deferred()
   const claimRelease = deferred()
-  const runNowCalled = deferred()
+  const markCalled = deferred()
   let timer
   let claimCommitted = false
   let offCommitted = false
@@ -23,7 +23,6 @@ test('a remote envelope-off commit after claim commit prevents its later bridge 
     runner: {
       async runNow() {
         if (claimCommitted && offCommitted) runNowCallsAfterOff++
-        runNowCalled.resolve()
         return { status: 200, text: '', runId: 7 }
       },
       async getRun() { return { status: 200 } },
@@ -31,7 +30,10 @@ test('a remote envelope-off commit after claim commit prevents its later bridge 
     db: {
       async markDispatching() {
         if (claimCommitted && offCommitted) markCallsAfterOff++
-        return true
+        markCalled.resolve()
+        // the real markDispatching is conditional on the PERSISTED switch in its own statement (server/db/agentScheduler.ts, proved in scheduleFire.pg.test.ts):
+        // once the off is committed it moves nothing and answers false, wherever the replica's cache stands
+        return !offCommitted
       },
       async recordJobRun() {},
       async failDispatch() {},
@@ -81,8 +83,10 @@ test('a remote envelope-off commit after claim commit prevents its later bridge 
     claimCommitted = true
     offCommitted = true
     claimRelease.resolve()
-    await runNowCalled.promise
-    assert.deepEqual([markCallsAfterOff, runNowCallsAfterOff], [0, 0])
+    await markCalled.promise
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)) // let the dispatcher go on, if it were going to
+    // the dispatch was refused at the gate (one call, answered false), and Jobs was never called after the off commit
+    assert.deepEqual([markCallsAfterOff, runNowCallsAfterOff], [1, 0])
   } finally {
     await engine.stop()
   }

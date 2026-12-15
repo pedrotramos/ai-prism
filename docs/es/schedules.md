@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=4566c8ba94d37bfdcb1b9d98ff4b314864f43f23 status=machine -->
+<!-- i18n: source=docs/schedules.md source-hash=ea3a1986f5400ebd59b70f3859cd0c49f8e1ad47 status=machine -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -125,8 +125,11 @@ de configuración en un máximo de 24 h.
 - **Envelope (admin, Configuración):** activado/desactivado, costo máximo por ejecución, máximo de tareas por usuario,
   piso horario. Desactivar el envelope detiene los dispatches y las lecturas de base de datos en los horarios; los
   usuarios ven el estado deshabilitado. Los administradores pueden pausar y reanudar las tareas de un usuario; cada
-  acción escribe una fila de auditoría sin contenido. La pantalla del envelope llega con la tarea de administración;
-  hasta entonces la capacidad la controla solo `SCHEDULES_ENABLED`.
+  acción escribe una fila de auditoría sin contenido. La pantalla es **Configuración → Agentes → Tareas programadas**.
+  Activa o desactiva las tareas **solo ahí** (o con `PUT /api/admin/schedules/settings`): la escritura de
+  activar/desactivar y cada claim y dispatch se serializan en la base de datos, así que ninguna ejecución nueva empieza
+  después de confirmado el apagado (una ejecución ya iniciada termina). Un `UPDATE` manual en SQL de la configuración
+  `schedules_enabled` se salta esa protección y puede dejar pasar un dispatch más de un claim que ya estaba en curso.
 - **Degradado:** 3 o más `bridge_run_failed` consecutivos en el workspace en 24 horas muestran el banner "Las tareas
   programadas están inestables". Una causa probable es el acceso de salida bloqueado (consulta los
   [Requisitos previos](onboarding-deployment.md#1-requisitos-previos-5-min)).
@@ -139,7 +142,7 @@ de configuración en un máximo de 24 h.
    él, cada fire falla y el estado pasa a degradado).
 2. Define `SCHEDULES_ENABLED` como `'1'` en `app.yaml` y vuelve a desplegar. Despliega con `./deploy.sh` / `deploy.ps1`
    (escriben el archivo que lee la página de activación y ejecutan el job de configuración posterior al despliegue).
-3. Cuando el envelope del administrador esté disponible, un administrador lo activa en Configuración (hasta entonces decide solo `SCHEDULES_ENABLED`).
+3. Un administrador activa el envelope en **Configuración → Agentes → Tareas programadas** (con `SCHEDULES_ENABLED` apagado nada se ejecuta, diga lo que diga el envelope).
 4. **Rollback:** quita la línea y vuelve a desplegar el mismo build. El dispatcher se detiene, las tablas permanecen, los
    jobs bridge quedan inactivos (sin cron, sin costo).
 

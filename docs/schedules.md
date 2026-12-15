@@ -112,8 +112,11 @@ rewritten script is caught by the settings check within 24 h.
   dispatch.
 - **Envelope (admin, Settings):** on/off, maximum cost per run, maximum schedules per user, hourly floor. Turning the
   envelope off stops dispatches and database reads at slots; users see the disabled state. Admins can pause and
-  resume a user's schedules; each action writes an audit row without content. The envelope screen ships with the
-  admin task; until it does the capability is controlled by `SCHEDULES_ENABLED` alone.
+  resume a user's schedules; each action writes an audit row without content. The screen is **Settings → Agents →
+  Scheduled tasks**. Turn schedules on or off **only there** (or through `PUT /api/admin/schedules/settings`): the
+  on/off write and every claim and dispatch are serialised in the database, so no new run starts after the off is
+  committed (a run already started finishes). A manual SQL `UPDATE` of the `schedules_enabled` setting bypasses that
+  fence and can let a claim that was already in flight dispatch once more.
 - **Degraded:** 3 or more consecutive `bridge_run_failed` across the workspace within 24 hours show the "Schedules are
   unstable" banner. A likely cause is blocked outbound access (see [Prerequisites](onboarding-deployment.md#1-prerequisites-5-min)).
 
@@ -125,7 +128,7 @@ rewritten script is caught by the settings check within 24 h.
    state becomes degraded).
 2. Set `SCHEDULES_ENABLED` to `'1'` in `app.yaml` and redeploy. Deploy with `./deploy.sh` / `deploy.ps1` (they write the
    file the activation page reads and run the post-deploy configuration job).
-3. Once the admin envelope is available, an administrator turns it on in Settings (until then `SCHEDULES_ENABLED` alone decides).
+3. An administrator turns the envelope on in **Settings → Agents → Scheduled tasks** (with `SCHEDULES_ENABLED` off nothing runs, whatever the envelope says).
 4. **Rollback:** remove the line and redeploy the same build. The dispatcher stops, the tables stay, the bridge jobs go
    dormant (no cron, no cost).
 
