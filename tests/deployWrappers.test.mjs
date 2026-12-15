@@ -63,6 +63,15 @@ fi
 if [ "$1 $2" = "bundle summary" ] && [ -n "$FAKE_SUMMARY_MISMATCH" ]; then
   echo "Error: workspace_id 111 in your configuration does not match the connected workspace (ID: 222); remove or correct workspace_id in your profile or bundle config to disambiguate" >&2; exit 1
 fi
+if [ "$1 $2" = "bundle deploy" ]; then
+  if [ -f bundle/schedules/_app.json ]; then
+    printf 'APP_JSON_AT_BUNDLE_DEPLOY=' >> "$FAKE_LOG"
+    cat bundle/schedules/_app.json >> "$FAKE_LOG"
+    printf '\n' >> "$FAKE_LOG"
+  else
+    echo 'APP_JSON_AT_BUNDLE_DEPLOY=missing' >> "$FAKE_LOG"
+  fi
+fi
 dep='"active_deployment":{"status":{"state":"SUCCEEDED"}}'
 if [ "$busy" = 1 ]; then dep='"pending_deployment":{"status":{"state":"IN_PROGRESS"}}'; fi
 case "$1 $2" in
@@ -215,6 +224,16 @@ for (const sh of SHELLS) {
 
   t('builds before bundle deploy and runs the smoke against the app URL after the auto-config', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
+  })
+
+  t('writes the activation path into _app.json before bundle deploy', () => {
+    const res = sh.run(['DEV'])
+    assert.equal(res.code, 0, res.out)
+    const record = res.calls.find((call) => call.startsWith('APP_JSON_AT_BUNDLE_DEPLOY='))
+    assert.ok(record, `bundle deploy did not inspect _app.json:\n${res.calls.join('\n')}`)
+    const app = JSON.parse(record.slice('APP_JSON_AT_BUNDLE_DEPLOY='.length))
+    assert.equal(app.APP_NAME, 'ai-prism')
+    assert.equal(app.SCHEDULES_ACTIVATE_PATH, '/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files/bundle/schedules/activate')
   })
 
   // Setup gap 1: CLI 1.28 rejects \`bundle summary\` when the profile's workspace_id
