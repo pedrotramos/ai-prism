@@ -63,49 +63,52 @@ export const POLL_MS = 5000
 export const POLL_MAX_MS = 5 * 60_000
 
 export interface BridgePollerDeps {
-  fetchState: () => Promise<BridgeView>
+  /** must honour `signal`: it is aborted at the deadline and on stop() */
+  fetchState: (signal: AbortSignal) => Promise<BridgeView>
   onState: (v: BridgeView) => void
   onTimeout: () => void
-  now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (h: unknown) => void
 }
 
 /** start(): one request now, then one every 5 s until the bridge is active (or the feature is off), stop() is called, or 5 min pass
- *  (onTimeout once). A failed request is skipped, not fatal. stop() cancels the pending timer and ignores any answer in flight. */
+ *  (onTimeout once). A failed request is skipped, not fatal. The 5 min deadline is its own timer, set at start, so a request that
+ *  never settles cannot hold the poll past it: at the deadline, and on stop(), the request in flight is aborted and its answer ignored. */
 export function createBridgePoller(d: BridgePollerDeps) {
-  const now = d.now ?? Date.now
   const setTimer = d.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
   const clearTimer = d.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
   let run = 0
   let handle: unknown = null
-  let startedAt = 0
+  let deadline: unknown = null
+  let inflight: AbortController | null = null
   let running = false
 
   const stop = () => {
     running = false
     run++
     if (handle !== null) clearTimer(handle)
+    if (deadline !== null) clearTimer(deadline)
     handle = null
+    deadline = null
+    inflight?.abort()
+    inflight = null
   }
 
   async function tick(mine: number) {
     handle = null
+    const ctl = new AbortController()
+    inflight = ctl
     let v: BridgeView | null = null
     try {
-      v = await d.fetchState()
+      v = await d.fetchState(ctl.signal)
     } catch {
       v = null
     }
     if (mine !== run) return
+    inflight = null
     if (v) {
       d.onState(v)
       if (v.state === 'active' || v.capability !== 'ok') return stop()
-    }
-    if (now() - startedAt + POLL_MS > POLL_MAX_MS) {
-      stop()
-      d.onTimeout()
-      return
     }
     handle = setTimer(() => void tick(mine), POLL_MS)
   }
@@ -114,8 +117,13 @@ export function createBridgePoller(d: BridgePollerDeps) {
     start() {
       if (running) return
       running = true
-      startedAt = now()
-      void tick(++run)
+      const mine = ++run
+      deadline = setTimer(() => {
+        if (mine !== run) return
+        stop()
+        d.onTimeout()
+      }, POLL_MAX_MS)
+      void tick(mine)
     },
     stop,
   }

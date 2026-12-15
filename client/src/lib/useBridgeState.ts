@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { classifyBridge, createBridgePoller } from './scheduleBridge.ts'
 import type { ActivationUi, BridgeView, FetchFailure } from './scheduleBridge.ts'
 
-export async function fetchBridge(): Promise<BridgeView> {
-  const r = await fetch('/api/schedules/bridge', { headers: { Accept: 'application/json' } })
+export async function fetchBridge(signal?: AbortSignal): Promise<BridgeView> {
+  const r = await fetch('/api/schedules/bridge', { headers: { Accept: 'application/json' }, signal })
   if (!r.ok) {
     const body = (await r.json().catch(() => ({}))) as { code?: string }
     throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status, code: body.code } satisfies FetchFailure)

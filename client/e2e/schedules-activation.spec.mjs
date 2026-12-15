@@ -32,6 +32,7 @@ async function open(browser, { answer = VIEW(), theme = 'dark', uiLang = 'en', c
       return r.fulfill({ json: s.answer })
     }
     s.gets++
+    if (s.hang && s.gets > 1) return // a request that never settles
     const a = typeof s.answer === 'function' ? s.answer(s.gets) : s.answer
     if (a && a.__status) return r.fulfill({ status: a.__status, contentType: 'application/json', body: JSON.stringify(a.body) })
     return r.fulfill({ json: a })
@@ -211,5 +212,16 @@ test('the row follows the UI language (pt-BR) and says no job, notebook or workf
   await sw.click()
   await expect(page.getByRole('dialog', { name: 'Ativar agendamentos' })).toContainText('Executar tudo')
   await noJobWords(page)
+  await ctx.close()
+})
+
+test('timeout at 5 min even when the bridge request never answers', async ({ browser }) => {
+  const { ctx, page, s, sw, dialog } = await open(browser, { clock: true })
+  s.hang = true
+  await sw.click()
+  await dialog.getByRole('link', { name: 'Open and activate' }).click()
+  await expect(dialog).toContainText('Waiting for activation')
+  await advance(page, 5 * 60_000 + 1000)
+  await expect(dialog).toContainText("We didn't get the confirmation")
   await ctx.close()
 })

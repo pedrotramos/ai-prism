@@ -75,7 +75,6 @@ function setup(answers: Array<BridgeView | Error>) {
     },
     onState: (v) => log.push(`state:${v.state}`),
     onTimeout: () => log.push('timeout'),
-    now: c.now,
     setTimer: c.setTimer,
     clearTimer: c.clearTimer,
   })
@@ -135,7 +134,6 @@ test('times out at 5 min even when a bridge request never settles', async () => 
     },
     onState: () => {},
     onTimeout: () => { timeouts++ },
-    now: c.now,
     setTimer: c.setTimer,
     clearTimer: c.clearTimer,
   })
@@ -168,4 +166,49 @@ test('start twice does not double the poll', async () => {
   await s.c.advance(POLL_MS * 2)
   assert.equal(s.calls(), 3)
   s.p.stop()
+})
+
+test('the request in flight is aborted at the deadline and on stop()', async () => {
+  const c = clock()
+  const signals: AbortSignal[] = []
+  const mk = () =>
+    createBridgePoller({
+      fetchState: (sig) => {
+        signals.push(sig)
+        return new Promise<BridgeView>(() => {})
+      },
+      onState: () => {},
+      onTimeout: () => {},
+      setTimer: c.setTimer,
+      clearTimer: c.clearTimer,
+    })
+  const a = mk()
+  a.start()
+  await c.advance(POLL_MAX_MS)
+  assert.equal(signals[0]!.aborted, true)
+  const b = mk()
+  b.start()
+  await c.advance(0)
+  assert.equal(signals[1]!.aborted, false)
+  b.stop()
+  assert.equal(signals[1]!.aborted, true)
+})
+
+test('an answer that arrives after stop() is ignored', async () => {
+  const c = clock()
+  let resolve!: (v: BridgeView) => void
+  const seen: string[] = []
+  const p = createBridgePoller({
+    fetchState: () => new Promise<BridgeView>((r) => (resolve = r)),
+    onState: (v) => seen.push(v.state),
+    onTimeout: () => seen.push('timeout'),
+    setTimer: c.setTimer,
+    clearTimer: c.clearTimer,
+  })
+  p.start()
+  p.stop()
+  resolve(view({ state: 'active' }))
+  await c.advance(POLL_MS)
+  assert.deepEqual(seen, [])
+  assert.equal(c.pending(), 0)
 })
