@@ -232,6 +232,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --include=dev --ignore-scripts
 
+      - name: CJK font for the slide checker tests
+        # tests/slideLint.qa-f8-r2-adversarial.test.mjs paints CJK glyphs and measures their ink;
+        # the runner image has no CJK font, so without this the glyphs paint nothing.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+
       - name: Postgres roles fixture (W2-1, row-level security)
         # The service user above is a SUPERUSER, which skips row-level security: a
         # suite running db.js as it would prove nothing about the policies.
