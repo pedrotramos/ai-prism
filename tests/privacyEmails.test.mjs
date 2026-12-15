@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-// Build output and third-party metadata carry upstream package authors.
-const SKIP_PATH = /^(client\/dist\/|server-dist\/|package-lock\.json$)/
+// Only the hashed client build and the lockfile (upstream package authors) are skipped.
+// server-dist/index.cjs is the executable `npm start` runs, so it IS scanned.
+const SKIP_PATH = /^(client\/dist\/|package-lock\.json$)/
 
 const ALLOWED_DOMAINS = new Map([
   // URL-userinfo / SSRF / egress-policy fixtures: the "address" is a URL authority, not a mailbox.
@@ -28,6 +29,8 @@ const ALLOWED_DOMAINS = new Map([
   ['contoso.com', 'Microsoft docs placeholder tenant'],
   // Negative fixtures proving the publish guard rejects non-reserved domains.
   ['acme.com', 'fixtureServer publish-guard negative case'],
+  // Upstream author in a bundled third-party licence header inside server-dist/index.cjs (required attribution).
+  ['spam.raszi.hu', 'bundled third-party licence attribution in server-dist/index.cjs'],
   // Input-validation fixture (over-long local part).
   ['t.io', 'adminObservability oversized-address case'],
 ])
@@ -54,6 +57,12 @@ test('the matcher flags real domains and passes reserved ones', () => {
   const real = ['gmail', 'com'].join('.')
   const corp = ['corp', 'databricks', 'com'].join('.')
   assert.deepEqual(offenders(`a@${real} b@${corp}`), [real, corp])
+})
+
+test('the tracked runtime bundle is scanned and carries no real fallback address', () => {
+  const bundle = readFileSync(path.join(ROOT, 'server-dist/index.cjs'), 'utf8')
+  assert.deepEqual(offenders(bundle), [])
+  assert.ok(!SKIP_PATH.test('server-dist/index.cjs'), 'server-dist/index.cjs must not be skipped by the guard')
 })
 
 test('no tracked file contains an e-mail on a non-reserved domain', () => {
