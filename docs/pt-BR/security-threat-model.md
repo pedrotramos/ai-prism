@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=ea4efc59b71f0c3c3e77c168ca8dd0356fac4dca status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=8882297b977c4b9c5a2ff1d8a2988ebef0fe1ea9 status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -213,6 +213,26 @@ Quando o operador define `AGENTS_ENABLED=1` e um administrador liga os agentes a
 | Uma execução sem supervisão mostra uma View ou envia uma mensagem | Nada é capturado sob o service principal (MCP Apps), e a execução não tem compositor |
 
 Riscos residuais, registrados de propósito: um administrador pode aprovar o próprio agente (auditado); o caso do app parado acima deixou uma linha `running` por cerca de 15 minutos; se um endpoint de serving restrito exige permissão explícita para o service principal, e o caminho `sp_no_user_credentials` em tempo de execução, não foram exercitados ao vivo (as recusas ao salvar foram). Uma tentativa de forjar uma linha aprovada que nomeia um serviço pessoal com um `UPDATE` (como a identidade admin sem usuário) foi desfeita pela proteção do banco: a linha voltou a `draft` com a aprovação limpa, e executar agora respondeu `409 not_approved`. Inserir uma linha já aprovada como a identidade de seed não foi tentado.
+
+### 3.2.1 Tarefas agendadas que rodam como o usuário: a aresta da bridge
+
+As [tarefas agendadas](schedules.md) executam um turno **como a pessoa**, por meio de um job de bridge por usuário (`SCHEDULES_ENABLED=1`). Fronteiras de confiança: (1) navegador para o app, inalterada; (2) o service principal do app para o job de bridge do usuário, somente `CAN_MANAGE_RUN`; (3) bridge para o app, um token emitido pela plataforma com o app como audience, os escopos do app, 1 h, `sub` = o usuário; (4) dentro do job, todos os direitos do usuário, e **só o arquivo do próprio usuário roda ali**.
+
+**A nova aresta, dita sem rodeios.** Um service principal do app comprometido pode iniciar a bridge de um usuário em um horário que ele escolher. Isso dá ao app um token do usuário **enquanto a pessoa está ausente**. Hoje o app só recebe um enquanto a pessoa está ativa. O **escopo** não é maior (os `user_api_scopes` do app, iguais aos de um turno interativo); a **janela** é maior.
+
+| Ameaça | Controle |
+|---|---|
+| O app aciona bridges à vontade | O teto próprio da bridge de 48 fires por 24 h, contado a partir do histórico de execuções do job por um código que o service principal não pode alterar; o `fire` aceita apenas um despacho `dispatched` do próprio chamador, com no máximo 30 minutos, uma única vez; o usuário revoga apagando o job ou removendo a concessão; o administrador, desligando o envelope ou desabilitando o app. O texto de ativação divulga a aresta |
+| O app reescreve o código da bridge e depois a aciona (todos os direitos do usuário) | O `bridge.py` fica na pasta pessoal do usuário, onde o service principal não grava; o notebook de ativação fica na pasta do bundle implantado, onde o service principal **não** tem nenhuma permissão e que nunca é `/Workspace/Shared`; o job de configuração do deploy verifica isso e faz o deploy falhar caso contrário. A verificação de registro recusa qualquer nível do service principal acima de `CAN_MANAGE_RUN` (`sp_permission_too_broad`) |
+| A lista de acesso da bridge é ampliada depois do registro | **Risco residual, registrado.** `CAN_MANAGE_RUN` não consegue ler a lista de permissões (403), então o registro depende do autorrelato do dono. Só o dono ou um administrador do workspace pode ampliá-la. Limitado por: uma nova verificação das configurações a cada 24 h no máximo (caminho da tarefa, `run_as`, cron, trigger e tags geram `bridge_unverified`) e pelo `bridge.py` lendo a própria ACL a cada fire e se recusando a disparar. Nunca amplie essa ACL |
+| A troca de token | O script fixa no código a única troca que funciona (subject type de personal access token, requested type de access token), solicita os escopos efetivos atuais do app, nunca `all-apis`, e nunca imprime um token |
+| Segredos e PII | Nenhum segredo novo, nada no Lakebase, nada nos parâmetros do job além do id de despacho. Os nomes dos jobs carregam o e-mail do dono (como o `run_as` na cobrança), já visível aos administradores do workspace. Nenhum prompt nem resposta entra no job |
+| Ferramentas em um turno agendado | As ferramentas habilitadas do dono, admitidas de novo a cada execução (`admission.ts`); a identidade é o usuário, e a rota do turno agendado nunca alcança o caminho do service principal (um teste de lint garante) |
+
+**Alternativas rejeitadas.**
+
+- **N3, o escopo sandbox (zero cliques).** Permitiria ao app executar código arbitrário como o usuário sempre que ele estivesse ativo, com uma credencial de escopo não documentado: `all-apis` por outra porta. Beta e desligado por padrão. Rejeitada.
+- **N4, `workspace.workspace` para o app gravar o código de ativação na pasta pessoal do usuário.** Não economiza nenhum clique (o usuário ainda executa a página uma vez), e o app poderia então **reescrever o `bridge.py`** e acioná-lo com todos os direitos do usuário. Rejeitada, com uma regra permanente: **nunca adicionar `workspace.workspace`, `jobs`, `sandbox` ou `all-apis` (nem um escopo de escrita de arquivos em uma pasta pessoal) aos `user_api_scopes`.** Um teste sobre o `databricks.yml` quebra o build se algum aparecer.
 
 ---
 
