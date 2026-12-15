@@ -67,6 +67,12 @@ and seeds the person who deployed as the **bootstrap admin**.
   `./deploy.sh <PROFILE> <CATALOG>`** (with the manual commands,
   `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`). You need `USE CATALOG` and
   `CREATE SCHEMA` on it.
+- **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: serverless jobs
+  and serverless notebooks enabled in the workspace; users allowed to create jobs (the default); users with `CAN_USE`
+  on the app; and outbound access from serverless compute to `*.databricksapps.com` not blocked by a serverless
+  network policy (without it every scheduled run fails and the feature shows as unstable). Deploy with `./deploy.sh`
+  or `deploy.ps1`: a bare `databricks bundle deploy` that skips the post-deploy configuration job leaves the
+  `bundle/schedules` folder deployer-only, so activation is unavailable (it fails closed).
 - **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+), with
   `npm ci --include=dev` done: `deploy.sh` / `deploy.ps1` build the artifacts before the deploy
   and run the smoke after it (see step 3).
