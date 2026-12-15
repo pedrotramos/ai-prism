@@ -20,7 +20,7 @@
 // Codes only: an agent_runs.error_code, a disabled_reason and an audit row carry codes and ids, never a message.
 import { withTx } from './pool.ts'
 import crypto from 'node:crypto'
-import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY } from '../lockKeys.ts'
+import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY, schedulesEnvelopeLockName } from '../lockKeys.ts'
 import type { DbClient } from './pool.ts'
 import { recordAdminAction, SYSTEM_ACTOR } from '../audit.ts'
 import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
@@ -40,6 +40,8 @@ type Raw = Record<string, any> // any: a pg row
 type Now = { now?: Date | null }
 
 // `$n` of the statements below is this expression: the caller's clock when given, else the database's
+/** SQL: the admin's persisted envelope switch is on (an absent or non-true value is off) */
+const ENVELOPE_ON = `COALESCE((SELECT value FROM app_settings WHERE key = 'schedules_enabled') = 'true'::jsonb, false)`
 const NOW = (n: number) => `COALESCE($${n}::timestamptz, now())`
 const nowParam = (o?: Now): string | null => (o?.now instanceof Date && Number.isFinite(o.now.getTime()) ? o.now.toISOString() : null)
 const isId = (id: unknown): id is string => typeof id === 'string' && /^\d{1,18}$/.test(id)
@@ -426,6 +428,8 @@ export interface ScheduleClaimResult {
   recovered: number
   /** the earliest next_run_at of an active schedule after this tick: the engine's cache, with no extra read */
   nextDueAt: Date | null
+  /** the admin's envelope switch as this claim read it (authoritative; absent on `locked`): false = nothing was claimed. The engine's cache learns it. */
+  enabled?: boolean
 }
 export interface ScheduleRunOutcome {
   status: 'succeeded' | 'failed' | 'skipped'
@@ -500,7 +504,19 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
     if (!lock.rows[0].ok) return { dispatches: [], skipped: 0, locked: true, recovered: 0, nextDueAt: null }
 
     const recovered = await recoverStaleSchedules(c, now, o.staleMs, threshold)
-    const at = (await c.query(`SELECT ${NOW(1)} AS now`, [now])).rows[0].now as Date
+    // the persisted envelope switch is authoritative (sched-t7, design 5.5: the global stop is immediate): a replica whose cache still says on claims nothing
+    // once any replica committed off. Read in this transaction, with the clock, so it costs no extra round trip.
+    // The envelope write takes this key exclusively (writeScheduleEnvelope), the claim holds it until it commits (claims already exclude each other through APR8, so only the write waits): either the off commit comes first and the
+    // read below sees it (0 dispatches), or the write waits for this claim to commit, and what was claimed before the off is the accepted "already dispatched"
+    // case. (A row lock FOR SHARE on app_settings would do the same, but the scheduler identity has no UPDATE policy there, so it would see no row.)
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesEnvelopeLockName()])
+    const head = (await c.query(`SELECT ${NOW(1)} AS now, (SELECT value FROM app_settings WHERE key = 'schedules_enabled') AS enabled`, [now])).rows[0]
+    const at = head.now as Date
+    if (head.enabled !== true) {
+      // off: due slots stay where they are (a slot missed while off collapses to one skipped row on the first claim after it is switched on, as after any downtime)
+      const early = (await c.query(`SELECT min(next_run_at) AS at FROM schedules WHERE status = 'active'`)).rows[0].at as Date | null
+      return { dispatches: [], skipped: 0, locked: false, recovered, nextDueAt: early ?? null, enabled: false }
+    }
     let skipped = 0
     let room = Math.max(0, Math.floor(o.limit))
     const pending: { scheduleId: string; owner: string; slot: Date }[] = []
@@ -509,6 +525,7 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
       const due = await c.query(
         `SELECT s.id::text AS id, s.owner_email, s.cadence, s.next_run_at
            FROM schedules s WHERE s.status = 'active' AND s.next_run_at <= ${NOW(1)}
+            AND (SELECT value FROM app_settings WHERE key = 'schedules_enabled') = 'true'::jsonb
           ORDER BY s.owner_email, s.next_run_at, s.id
           FOR UPDATE OF s SKIP LOCKED LIMIT $2`,
         [now, room]
@@ -579,7 +596,7 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
       }
     }
     const next = (await c.query(`SELECT min(next_run_at) AS at FROM schedules WHERE status = 'active'`)).rows[0].at as Date | null
-    return { dispatches, skipped, locked: false, recovered, nextDueAt: next ?? null }
+    return { dispatches, skipped, locked: false, recovered, nextDueAt: next ?? null, enabled: true }
   })
 }
 
@@ -628,6 +645,21 @@ export async function loadScheduleState(): Promise<{ enabled: boolean; nextDueAt
   })
 }
 
+/**
+ * The verification state and code of the given owners' bridges (sched-t7: the admin list's `bridgeState`). The admin identity has no policy on schedule_bridges
+ * (a row carries the job id), so this reads as the scheduler identity and selects state and code only: nothing else about a bridge leaves the table.
+ */
+export async function readBridgeStates(owners: string[]): Promise<Map<string, { state: string; code: string | null }>> {
+  const out = new Map<string, { state: string; code: string | null }>()
+  if (!owners.length) return out
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT owner_email, state, code FROM schedule_bridges WHERE owner_email = ANY($1::text[])`, [owners])
+    for (const b of r.rows as Raw[]) out.set(b.owner_email, { state: b.state, code: b.code ?? null })
+    return out
+  })
+}
+
 // ---- dispatch bookkeeping (sched-t3, design-schedules-jobs.md 5.4, 6.1, 6.3) ----------------------------------------------------------------------
 // The dispatcher and the watchdog write as the scheduler identity, for ONE dispatch each, named by id and owner. The fire route writes as the owner
 // (server/db/scheduleFire.ts).
@@ -641,8 +673,19 @@ export async function markDispatching(dispatchId: string, ownerEmail: string, o:
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
-    const r = await c.query(`UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)} WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' RETURNING id`, [dispatchId, ownerEmail, now])
-    if (!r.rows.length) return false
+    // The transition is conditional on the PERSISTED envelope switch, in the same statement (sched-t7, design 5.5): a claim that committed before an off
+    // (possibly on another replica) can no longer reach Jobs once the off is committed. Only a run-now already issued before the off may finish.
+    const r = await c.query(
+      `UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)}
+        WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' AND ${ENVELOPE_ON} RETURNING id`,
+      [dispatchId, ownerEmail, now]
+    )
+    if (!r.rows.length) {
+      // nothing moved: another process took it (nothing more to do), or the envelope is off, and then the claimed runs are released as skipped, never failed
+      await c.query(`UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = $1::uuid AND status = 'claimed' AND NOT ${ENVELOPE_ON}`, [dispatchId])
+      await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' AND NOT ${ENVELOPE_ON}`, [dispatchId, ownerEmail])
+      return false
+    }
     await c.query(`UPDATE schedule_runs SET status = 'dispatched', dispatched_at = ${NOW(2)} WHERE dispatch_id = $1::uuid AND status = 'claimed'`, [dispatchId, now])
     return true
   })
@@ -695,5 +738,43 @@ export async function failScheduleDispatch(
       )
     }
     return true
+  })
+}
+
+/**
+ * Releases claimed dispatches the engine will not send because the envelope was switched off while the claim was in flight (sched-t7). The runs become
+ * `skipped` with the code `envelope_off` and the dispatches `expired`: the slot is missed, not back-filled (the same as a slot missed during downtime), and
+ * nothing is counted as a failure. Only rows still `claimed` change. Returns the number of runs skipped.
+ */
+export async function skipClaimedDispatches(dispatchIds: string[]): Promise<number> {
+  if (!dispatchIds.length) return 0
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(
+      `UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = ANY($1::uuid[]) AND status = 'claimed'`,
+      [dispatchIds]
+    )
+    await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = ANY($1::uuid[]) AND status = 'claimed'`, [dispatchIds])
+    return r.rowCount ?? 0
+  })
+}
+
+/**
+ * The error CODE of each schedule's latest finished run (sched-t7: the admin list's `lastErrorCode`; null when that run succeeded or none ended). The admin has
+ * no policy on schedule_runs (it carries chat and turn ids), so this reads as the scheduler identity and selects the schedule id and the code only; the column
+ * is constrained to `^[a-z_]{1,48}$`, so it can never hold message text.
+ */
+export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (!scheduleIds.length) return out
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(
+      `SELECT DISTINCT ON (schedule_id) schedule_id::text AS id, error_code FROM schedule_runs
+        WHERE schedule_id = ANY($1::bigint[]) AND finished_at IS NOT NULL ORDER BY schedule_id, finished_at DESC, claimed_at DESC`,
+      [scheduleIds]
+    )
+    for (const b of r.rows as Raw[]) if (b.error_code) out.set(b.id, b.error_code)
+    return out
   })
 }

@@ -100,6 +100,8 @@ const clean = async () => {
   await q(`DELETE FROM schedule_dispatches`)
   await q(`DELETE FROM schedule_bridges`)
   await q(`DELETE FROM schedules`)
+  // the claim is gated by the admin's envelope switch (sched-t7): every claim test runs with it on, and the gate itself is tested in schedulesAdmin.pg.test.ts
+  await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', 'true'::jsonb) ON CONFLICT (key) DO UPDATE SET value = 'true'::jsonb`)
 }
 const HOURLY = { freq: 'hourly' as const, minute: 0, tz: 'UTC' }
 
