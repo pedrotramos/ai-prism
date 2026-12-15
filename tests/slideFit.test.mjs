@@ -145,6 +145,60 @@ test('a chart whose axis ticks overlap the text below ends clean by figure-heigh
   assert.ok(/<svg[^>]*style="display:block"/.test(fitted), 'the svg is byte-identical: the resolver redraws it, the fit never patches it')
 })
 
+test('chart fitting leaves the live SVG unchanged while returning figure data-h', async () => {
+  const page = await open(stampForFit(fixture('chart-axis-overlap.html')))
+  try {
+    const before = await page.locator('svg[data-prism-chart-svg]').evaluate((el) => ({
+      style: el.getAttribute('style'),
+      height: el.getBoundingClientRect().height,
+    }))
+    const r = await fitInPage(page)
+    const after = await page.locator('svg[data-prism-chart-svg]').evaluate((el) => ({
+      style: el.getAttribute('style'),
+      height: el.getBoundingClientRect().height,
+    }))
+    assert.deepEqual(after, before)
+    assert.ok(r.patch.some((entry) => entry.attrs?.['data-h']))
+  } finally {
+    await page.close()
+  }
+})
+
+/** What a painted slide is, for equality: every element's tag, rounded box and font size, plus each svg's markup and each figure's data-h. */
+const paintedState = (page) => page.evaluate(() => ({
+  boxes: [...document.querySelectorAll('section, section *')].filter((e) => e.namespaceURI === 'http://www.w3.org/1999/xhtml').map((e) => {
+    const q = e.getBoundingClientRect()
+    return [e.tagName, Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10, Math.round(q.width * 10) / 10, Math.round(q.height * 10) / 10, getComputedStyle(e).fontSize]
+  }),
+  svgs: [...document.querySelectorAll('svg')].map((e) => e.outerHTML),
+  figureH: [...document.querySelectorAll('[data-prism-chart]')].map((e) => e.getAttribute('data-h')),
+}))
+
+for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overlap.html', 'over-capacity.html', 'chart-cell-too-small.html', 'fits-clean.html']) {
+  test(`${name}: the page fitInPage leaves is exactly what applyFitPatch renders fresh (boxes, font sizes, svg markup, data-h, lint)`, async () => {
+    const html = stampForFit(fixture(name))
+    const page = await open(html)
+    let left, leftLint, r
+    try {
+      r = await fitInPage(page)
+      left = await paintedState(page)
+      leftLint = geometry(await lintOf(page)).map((f) => `${f.rule}|${f.path}`)
+    } finally {
+      await page.close()
+    }
+    const fresh = await open(applyFitPatch(html, r))
+    try {
+      const got = await paintedState(fresh)
+      assert.deepEqual(got.svgs, left.svgs, 'svg markup identical')
+      assert.deepEqual(got.figureH, left.figureH, 'figure data-h identical')
+      assert.deepEqual(got.boxes, left.boxes, 'every box and font size identical')
+      assert.deepEqual(geometry(await lintOf(fresh)).map((f) => `${f.rule}|${f.path}`), leftLint, 'same lint')
+    } finally {
+      await fresh.close()
+    }
+  })
+}
+
 test('a chart cell the resolver cannot follow (under 160 px) is reported over_capacity, not faked', async () => {
   const { r, fitted } = await fit('chart-cell-too-small.html')
   assert.equal(r.outcome, 'over_capacity')
