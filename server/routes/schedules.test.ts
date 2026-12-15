@@ -50,6 +50,8 @@ interface Opts {
   minVersion?: number
   now?: () => Date
   extraEnv?: Record<string, string>
+  /** the admin envelope switch as the engine cache holds it (default on) */
+  envelopeOn?: boolean
   appJson?: Record<string, unknown>
 }
 
@@ -92,6 +94,7 @@ async function serve(opts: Opts = {}) {
     env: { SCHEDULES_ENABLED: opts.enabled === false ? '0' : '1', DATABRICKS_APP_NAME: 'ai-prism', AI_PRISM_RESOURCE_TAGS: '{"cost_center":"1234"}', ...opts.extraEnv },
     minVersion: opts.minVersion ?? 1,
     now: opts.now ?? (() => NOW),
+    envelopeEnabled: () => opts.envelopeOn !== false,
     appJson: () => opts.appJson ?? null,
   })
   const server = app.listen(0)
@@ -136,6 +139,24 @@ test('the feature flag off: GET answers 200 capability feature_off (the UI needs
     assert.deepEqual([s.storeCalls, s.spCalls], [[], []])
   } finally {
     s.close()
+  }
+})
+
+test('sched-t7: the admin envelope off: capability admin_off, with no database read; the env flag off still wins', async () => {
+  const s = await serve({ envelopeOn: false })
+  try {
+    const r = await s.call('GET', ANA)
+    assert.equal(r.status, 200)
+    assert.equal(r.json.capability, 'admin_off')
+    assert.deepEqual([s.storeCalls, s.spCalls], [[], []], 'the answer comes from the engine cache: no read of any kind')
+  } finally {
+    s.close()
+  }
+  const off = await serve({ enabled: false, envelopeOn: false })
+  try {
+    assert.equal((await off.call('GET', ANA)).json.capability, 'feature_off')
+  } finally {
+    off.close()
   }
 })
 
@@ -401,6 +422,7 @@ test('lazy re-verification: a deleted job turns the bridge broken/bridge_missing
     },
     spJobs: { getJob: async () => ('status' in cur.job ? { status: cur.job.status } : { status: 200, job: cur.job }) },
     env: { SCHEDULES_ENABLED: '1', DATABRICKS_APP_NAME: 'ai-prism' },
+    envelopeEnabled: () => true,
     minVersion: 1,
     now: () => now,
   })

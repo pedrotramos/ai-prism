@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=4566c8ba94d37bfdcb1b9d98ff4b314864f43f23 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=ea3a1986f5400ebd59b70f3859cd0c49f8e1ad47 status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -120,8 +120,11 @@ inalterado é pega no próximo fire; um script reescrito é pego pela verificaç
 - **Envelope (administrador, Configurações):** ligado/desligado, custo máximo por execução, máximo de agendamentos por
   usuário, piso de uma hora. Desligar o envelope interrompe os despachos e as leituras do banco nos horários; os
   usuários veem o estado desabilitado. Administradores podem pausar e retomar os agendamentos de um usuário; cada ação
-  grava uma linha de auditoria sem conteúdo. A tela do envelope vem com a tarefa de administração; até lá a
-  capacidade é controlada só por `SCHEDULES_ENABLED`.
+  grava uma linha de auditoria sem conteúdo. A tela é **Configurações → Agentes → Agendamentos**. Ligue ou desligue os
+  agendamentos **somente ali** (ou por `PUT /api/admin/schedules/settings`): a escrita de ligar/desligar e cada claim e
+  despacho são serializados no banco, então nenhuma execução nova começa depois que o desligar é confirmado (uma
+  execução já iniciada termina). Um `UPDATE` manual em SQL da configuração `schedules_enabled` contorna essa proteção e
+  pode deixar passar mais um despacho de um claim que já estava em andamento.
 - **Degradado:** 3 ou mais `bridge_run_failed` consecutivos no workspace em 24 horas mostram o banner "Agendamentos
   instáveis". Uma causa provável é o acesso de saída bloqueado (veja os
   [Pré-requisitos](onboarding-deployment.md#1-pré-requisitos-5-min)).
@@ -134,7 +137,7 @@ inalterado é pega no próximo fire; um script reescrito é pego pela verificaç
    vira degradado).
 2. Defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` e faça o redeploy. Faça o deploy com `./deploy.sh` /
    `deploy.ps1` (eles gravam o arquivo que a página de ativação lê e executam o job de configuração pós-deploy).
-3. Quando o envelope do administrador estiver disponível, um administrador o liga em Configurações (até lá, só `SCHEDULES_ENABLED` decide).
+3. Um administrador liga o envelope em **Configurações → Agentes → Agendamentos** (com `SCHEDULES_ENABLED` desligado nada roda, seja qual for o envelope).
 4. **Rollback:** remova a linha e faça o redeploy do mesmo build. O dispatcher para, as tabelas ficam, os jobs de bridge
    ficam dormentes (sem cron, sem custo).
 

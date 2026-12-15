@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=4cd7e9524c3a8379ffd78951734b78e5199aa76d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7d2930cfb5e02c4cb0d1505481f7d5b3617f654b status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1219,8 +1219,8 @@ Se o primeiro render num deploy novo responder `renderer_unavailable`, leia a li
 A Central de Observabilidade é uma página de admin que mostra o que acontece na plataforma sem mostrar o que as pessoas escreveram.
 Tem quatro abas: **Atividade**, **Compartilhamentos**, **Aprovações de agentes** e **Auditoria**.
 
-**Quem abre e como.** Somente administradores. A barra lateral tem uma entrada **Observabilidade** para admins (na barra recolhida é
-um ícone com o mesmo nome); quem não é admin não tem a entrada. A página fica em `#/observability` e cada aba em
+**Quem abre e como.** Somente administradores. O menu da conta tem uma entrada **Observabilidade** para admins (clique no seu nome ou avatar;
+o menu mostra um chevron, e um ponto enquanto houver aprovações de agentes pendentes); quem não é admin não tem a entrada. A página fica em `#/observability` e cada aba em
 `#/observability/<aba>` (`activity`, `shares`, `agentApprovals`, `audit`). Quem não é admin e abre o link à mão vê o painel
 **Apenas administradores** e nada mais: o servidor responde `403` a `GET /api/admin/observability/meta` e a página não faz outra
 requisição. Uma aba desconhecida ou oculta na URL cai na primeira aba visível.

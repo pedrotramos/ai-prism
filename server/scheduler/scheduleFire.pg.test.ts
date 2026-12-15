@@ -176,7 +176,13 @@ test('a run whose schedule was paused or deleted since the claim is skipped, nev
   assert.deepEqual(await fire.claimFire(ana, 'tok', e.id, { windowMs: WINDOW }), { kind: 'gone' })
 })
 
+const setEnvelope = (on: boolean | null) =>
+  on === null
+    ? q(`DELETE FROM app_settings WHERE key = 'schedules_enabled'`)
+    : q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(on)])
+
 test('markDispatching: claimed -> dispatched once, and it never downgrades a fired dispatch; recordJobRun stores the run id', { skip }, async () => {
+  await setEnvelope(true)
   const ana = owner('ana')
   const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
   assert.equal(await sched.markDispatching(d.id, ana), true)
@@ -187,6 +193,26 @@ test('markDispatching: claimed -> dispatched once, and it never downgrades a fir
   await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW })
   assert.equal(await sched.markDispatching(d.id, ana), false)
   assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'fired')
+})
+
+test('sched-t7: markDispatching is conditional on the PERSISTED envelope switch: off (or no setting) marks nothing, skips the runs as envelope_off and expires the dispatch, counting no failure', { skip }, async () => {
+  const ana = owner('ana')
+  for (const off of [false, null] as const) {
+    await setEnvelope(off)
+    const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
+    assert.equal(await sched.markDispatching(d.id, ana), false, `envelope ${off === null ? 'absent' : 'off'}: the caller never calls Jobs`)
+    assert.deepEqual((await q(`SELECT DISTINCT status, error_code FROM schedule_runs WHERE dispatch_id = $1`, [d.id])), [{ status: 'skipped', error_code: 'envelope_off' }])
+    assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'expired')
+    assert.equal((await q(`SELECT max(consecutive_failures)::int AS n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 0, 'a skip is not a failure')
+  }
+  await setEnvelope(true)
+  const ok = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 1 })
+  assert.equal(await sched.markDispatching(ok.id, ana), true, 'on: unchanged')
+  // an already-dispatched dispatch is not skipped by an off that comes later: it is the accepted "already dispatched" case
+  await setEnvelope(false)
+  assert.equal(await sched.markDispatching(ok.id, ana), false)
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedule_runs WHERE dispatch_id = $1`, [ok.id])).map((x) => x.status), ['dispatched'])
+  await setEnvelope(true)
 })
 
 test('owner_inactive: every active schedule of the owner is paused_system in ONE transaction; another owner is untouched', { skip }, async () => {

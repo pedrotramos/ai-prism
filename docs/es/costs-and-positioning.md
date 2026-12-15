@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/costs-and-positioning.md source-hash=2d6be2ce391fe7d4c8db3044582f394539dde10e status=current -->
+<!-- i18n: source=docs/costs-and-positioning.md source-hash=ace6ffcd7e11ac5bd6a5ed9efd769bffb8cf6004 status=current -->
 # Costos de AI Prism y su posicionamiento
 
 [English](../costs-and-positioning.md) · [Português (Brasil)](../pt-BR/costs-and-positioning.md) · **Español**
@@ -75,8 +75,8 @@ sigue siendo el del dashboard.
 
 ### Página de costos en la app (admins)
 
-Los admins también ven los números facturados dentro de AI Prism: **Costos** en la
-barra lateral (`#/costs`). La página ejecuta las mismas consultas que el dashboard de
+Los admins también ven los números facturados dentro de AI Prism: **Costos** en el
+menú de la cuenta (haz clic en tu nombre o avatar; el menú muestra un chevron) (`#/costs`). La página ejecuta las mismas consultas que el dashboard de
 Costos de IA, en el SQL Warehouse de la app, **con el token del propio admin**. Muestra
 lo que ese admin puede leer con `SELECT`, y nadie más puede abrirla (quien no es admin
 ve "Solo administradores").
