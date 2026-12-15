@@ -1,0 +1,31 @@
+// Scheduled tasks, activation UX (design-schedules-jobs.md 7.1, 14.2). The pt text is the design note's, word for word.
+// Never "job", "notebook" or "workflow" (schedules.copy.test.ts). **x** renders bold. {app} is the branded app name.
+export default {
+  'schedules.row.title': 'Agendamentos',
+  'schedules.row.hint': 'Rode suas tarefas no horário marcado, mesmo com o {app} fechado.',
+  'schedules.row.checking': 'Verificando…',
+  'schedules.row.unavailable': 'Não foi possível verificar os agendamentos agora. Tente de novo em instantes.',
+  'schedules.off.hover': 'Agendamentos não foram configurados pelo administrador.',
+  'schedules.activate.cta': 'Ativar agendamentos',
+  'schedules.activate.title': 'Ativar agendamentos',
+  'schedules.activate.body':
+    'Para rodar suas tarefas no horário, mesmo com o {app} fechado, precisamos da sua autorização uma única vez. Vamos abrir uma página do Databricks: clique em **Executar tudo** e aguarde cerca de 1 minuto. Tudo roda com as suas permissões, e o consumo de IA fica no seu nome.',
+  'schedules.activate.disclosure': 'Enquanto estiver ativado, o {app} pode iniciar suas tarefas no horário marcado, no máximo 48 vezes por dia. Você pode desativar quando quiser.',
+  'schedules.activate.open': 'Abrir e ativar',
+  'schedules.activate.later': 'Agora não',
+  'schedules.activate.waiting': 'Aguardando a ativação… Quando a página do Databricks mostrar ✓, voltamos aqui sozinhos.',
+  'schedules.activate.timeout': 'Não recebemos a confirmação. Volte à página aberta e clique em **Executar tudo**, ou tente de novo.',
+  'schedules.activate.retry': 'Tentar de novo',
+  'schedules.activate.success': 'Agendamentos ativados. Suas tarefas rodam no horário marcado.',
+  'schedules.activate.done': 'Concluir',
+  'schedules.activate.noLink': 'Não foi possível abrir a página de ativação. Peça ajuda ao administrador.',
+  'schedules.turnOff.title': 'Desativar agendamentos?',
+  'schedules.turnOff.body': 'Nenhuma tarefa será executada até você ativar de novo.',
+  'schedules.turnOff.confirm': 'Desativar',
+  'schedules.turnOff.cancel': 'Cancelar',
+  'schedules.turnOff.failed': 'Não foi possível desativar agora. Tente de novo.',
+  'schedules.broken.reactivate': 'Seus agendamentos pararam porque a autorização foi removida. Ative de novo para continuar.',
+  'schedules.broken.contactAdmin': 'Seus agendamentos pararam por um problema de configuração. Peça ajuda ao administrador.',
+  'schedules.degraded.title': 'Agendamentos instáveis',
+  'schedules.degraded.body': 'Algumas execuções falharam nas últimas horas. Suas tarefas continuam agendadas e o {app} tenta de novo no próximo horário.',
+}
