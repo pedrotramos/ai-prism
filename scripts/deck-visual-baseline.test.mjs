@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -335,6 +335,64 @@ test('generate retains session and usage for a partial SSE stream', async () => 
   }
 })
 
+test('generate stops spending at the hard budget cap when a single deck exceeds its reservation', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'deck-baseline-budget-cap-'))
+  const output = join(temp, 'out')
+  const qaOut = join(output, 'qa')
+  const bin = join(temp, 'bin')
+  const root = dirname(fileURLToPath(import.meta.url))
+  mkdirSync(qaOut, { recursive: true })
+  mkdirSync(bin)
+  writeFileSync(join(qaOut, 'template.json'), JSON.stringify({ name: 'baseline-qa', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
+  const mockCli = join(bin, 'databricks')
+  writeFileSync(mockCli, '#!/bin/sh\nprintf \'{"access_token":"qa-test-only"}\\n\'\n')
+  chmodSync(mockCli, 0o755)
+  const server = createServer((req, res) => {
+    req.resume()
+    res.setHeader('content-type', 'application/json')
+    if (req.method === 'GET' && req.url === '/api/deck-templates') {
+      res.end(JSON.stringify({ templates: [{ id: 'template-id', name: 'baseline-qa' }] }))
+    } else if (req.method === 'POST' && req.url === '/api/deck-templates/template-id/select') {
+      res.end('{}')
+    } else if (req.method === 'POST' && req.url === '/api/chat') {
+      res.setHeader('content-type', 'text/event-stream')
+      res.writeHead(200)
+      for (const event of [
+        { type: 'meta', sessionId: 778 },
+        { type: 'usage', usage: { prompt_tokens: 76_000_000, completion_tokens: 0 } },
+        { type: 'done' },
+      ]) res.write(`data: ${JSON.stringify(event)}\n\n`)
+      res.end()
+    } else {
+      res.writeHead(404)
+      res.end('{}')
+    }
+  })
+  let child
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    child = spawn(process.execPath, [join(root, 'deck-visual-baseline.mjs'), 'generate', '--server', `http://127.0.0.1:${address.port}`, '--ds-dir', join(root, 'fixtures/deck-baseline/control-ds'), '--ds', 'qa', '--out', output, '--runs', '1', '--only', 'pt-kpi-cover', '--budget', '150', '--concurrency', '1', '--profile', 'qa-mock', '--email', 'baseline@local.test'], {
+      cwd: root,
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH || ''}`, PGHOST: '127.0.0.1', PGPORT: '1', PGCONNECT_TIMEOUT: '250' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (part) => { stderr += part })
+    const timer = setTimeout(() => child.kill('SIGTERM'), 10000)
+    const [code] = await once(child, 'close')
+    clearTimeout(timer)
+    const costs = JSON.parse(readFileSync(join(output, 'cost.json'), 'utf8'))
+    assert.ok(costs.decks['qa/pt-kpi-cover-r1'].usd <= 150, `billed US$ ${costs.decks['qa/pt-kpi-cover-r1'].usd} exceeds --budget 150`)
+    assert.equal(code, 3, stderr)
+  } finally {
+    if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    if (server.listening) await new Promise((resolve) => server.close(resolve))
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
+
 test('BudgetGuard settles a reservation: reserved goes back to 0 and the actual cost is spent; an unknown cost charged as the reservation keeps the cap', () => {
   const g = new BudgetGuard({ capUsd: 10, safety: 1, firstDeckUsd: 4 })
   const r1 = g.expected()
@@ -538,4 +596,53 @@ test('the 2nd in-repo DS: scripts/fixtures/ds-specimens/neutral is a generate-ab
   const src = readFileSync(fileURLToPath(new URL('./deck-visual-baseline.mjs', import.meta.url)), 'utf8')
   assert.match(src, /ds-specimens\/neutral/, 'the header documents the neutral DS command')
   assert.doesNotMatch(src, /Downloads/, 'no path to the local corporate DS in the repo')
+})
+
+test('the §6 raster sample uses five decks from each in-repo DS and excludes the corporate ref set', () => {
+  const mk = (ds) => ({ decks: Array.from({ length: 14 }, (_, i) => deckOf({ id: `p${i}`, run: 1 + (i % 3), ds })) })
+  const sample = pptxRasterSample({ ctl: mk('ctl'), neutral: mk('neutral'), ref: mk('ref') }, 10)
+  assert.equal(sample.length, 10)
+  assert.equal(sample.filter((d) => d.ds === 'ctl').length, 5)
+  assert.equal(sample.filter((d) => d.ds === 'neutral').length, 5)
+  assert.ok(sample.every((d) => d.ds !== 'ref'))
+})
+
+test('the §6 target table names fix calls and content guard gates', () => {
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [deckOf({})] } } })
+  assert.ok(md.includes('Fix calls per slide') && md.includes('Content guard violations'), 'both §6 Tier-2 gates remain visible even when not measured')
+})
+
+test('the per-deck report exposes every §6 counted review metric, even when unavailable', () => {
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [deckOf({})] } } })
+  for (const metric of ['Condensed', 'Rejected by reason', 'Review tokens per deck', 'Review tail p50']) {
+    assert.ok(md.includes(metric), `missing §6 metric: ${metric}`)
+  }
+})
+
+test('BudgetGuard fails closed for a non-finite --budget value', () => {
+  assert.equal(new BudgetGuard({ capUsd: Number.NaN }).canStart(), false)
+})
+
+test('the geometry target cannot pass when an expected slide was not measured', () => {
+  const rows = absoluteTargets({ ctl: { decks: [{ slides: 0, missingSlides: 4, geometrySlides: 0, textTooSmall: 0, reviewIncompleteDeck: false }] } })
+  assert.notEqual(rows.find((r) => r.id === 'geometry').met, true)
+})
+
+test('synthetic prompts do not use the flagged organization names', () => {
+  const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8'))
+  for (const p of prompts.filter((x) => x.synthetic)) {
+    assert.doesNotMatch(p.prompt, /Aurora Pagamentos|Northwind Fulfilment|Cobre Andino|Estaleiro Atlântico/i, p.id)
+  }
+})
+
+test('the tracked repository contains no corporate DS Downloads path', () => {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)))
+  const pathNeedle = 'Databricks_Corporate_' + 'Slides_Design_System'
+  let matches = ''
+  try {
+    matches = execFileSync('git', ['-C', root, 'grep', '-l', '-F', pathNeedle, 'HEAD', '--'], { encoding: 'utf8' })
+  } catch (error) {
+    if (error.status !== 1) throw error
+  }
+  assert.equal(matches, '', 'tracked repository still includes the corporate DS path')
 })
