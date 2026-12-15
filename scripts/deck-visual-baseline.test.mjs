@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
   precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS, reviewOutcomeOf, compareSets,
+  absoluteTargets, pptxRasterSample, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD,
 } from './deck-visual-baseline.mjs'
 
 const finding = (rule, severity = 'error') => ({ rule, severity, path: 'section>div', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} })
@@ -247,12 +248,13 @@ test('renderReport labels the v2 measurement as AFTER and carries the comparison
   assert.match(renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: {}, comparison: '## BEFORE vs AFTER targets' }), /## BEFORE vs AFTER targets/)
 })
 
-test('the committed fixtures: 10 prompts (6 pt, 2 en, 2 es), unique ids, every brief says not to ask questions', () => {
+test('the committed fixtures: 14 prompts (10 original + 4 synthetic data-heavy), unique ids, every brief says not to ask questions', () => {
   const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8'))
-  assert.equal(prompts.length, 10)
-  const by = (l) => prompts.filter((p) => p.lang === l).length
+  assert.equal(prompts.length, 14)
+  const orig = prompts.filter((p) => !p.synthetic)
+  const by = (l) => orig.filter((p) => p.lang === l).length
   assert.deepEqual([by('pt'), by('en'), by('es')], [6, 2, 2])
-  assert.equal(new Set(prompts.map((p) => p.id)).size, 10)
+  assert.equal(new Set(prompts.map((p) => p.id)).size, 14)
   assert.ok(prompts.some((p) => p.slides === 12))
   for (const p of prompts) assert.ok(p.prompt.length > 200 && Number.isInteger(p.slides), p.id)
   const covered = new Set(prompts.flatMap((p) => p.covers))
@@ -261,7 +263,9 @@ test('the committed fixtures: 10 prompts (6 pt, 2 en, 2 es), unique ids, every b
 
 test('the golden subset: one frozen ref deck per prompt, each with slides and a DS hash', () => {
   const dir = fileURLToPath(new URL('./fixtures/deck-baseline/golden/', import.meta.url))
-  const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8'))
+  // the 4 data-heavy synthetic prompts (F5a) have no frozen deck: the golden subset stays the original 10
+  const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8')).filter((p) => !p.synthetic)
+  assert.equal(prompts.length, 10)
   for (const p of prompts) {
     const d = JSON.parse(readFileSync(`${dir}${p.id}-r1.json`, 'utf8'))
     assert.equal(d.id, p.id)
@@ -408,4 +412,130 @@ test('compareSets: the §7.2 targets per DS, met or missed, with the "not measur
   assert.equal(rowb('ref', 'tokens').met, false, '+50%')
   assert.equal(rowb('ref', 'adherence').met, false)
   assert.equal(rowb('ctl', 'noRegression').met, false)
+})
+
+// ---- F5a: the split metrics, the absolute targets, the cap label, the data-heavy prompts, the neutral DS ----
+
+test('slideMetrics splits text_overflow, out_of_bounds (text errors), empty_slide and text_too_small; `overflow` stays the combined legacy bucket', () => {
+  const m = slideMetrics(report([
+    finding('text_overflow'), finding('out_of_bounds'), finding('out_of_bounds'), finding('out_of_bounds', 'warn'),
+    finding('empty_slide'), finding('text_too_small', 'warn'), finding('text_too_small', 'warn'),
+  ]))
+  assert.equal(m.textOverflow, 1)
+  assert.equal(m.outOfBounds, 2, 'text out_of_bounds errors only; image bleed warnings are not counted')
+  assert.equal(m.emptySlide, 1)
+  assert.equal(m.textTooSmall, 2)
+  assert.equal(m.overflow, 3, 'text_overflow + text out_of_bounds, as the §7.2 BEFORE reports measured it')
+})
+
+test('reviewIncompleteCauses is always on: geometry / contrast / asset / skipped, from the measured slides, with or without a review', () => {
+  const sl = (rep) => ({ html: '<section>x</section>', m: slideMetrics(report(rep.f, {}, rep.inc || 0)) })
+  const slides = [
+    sl({ f: [finding('text_overlap')] }), sl({ f: [finding('out_of_bounds')] }), sl({ f: [] }), sl({ f: [], inc: 2 }),
+    sl({ f: [finding('contrast')] }), sl({ f: [finding('broken_asset')] }), sl({ f: [finding('empty_slide')] }),
+  ]
+  const none = reviewIncompleteCauses(slides, {})
+  assert.deepEqual(none, { geometry: 3, contrast: 2, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count')
+  const withSkip = reviewIncompleteCauses([sl({ f: [] })], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 2, remaining: {}, mode: 'full' }, slides: {} } })
+  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, asset: 0, skipped: 2, total: 2 })
+  const m = deckMetrics(slides, {})
+  assert.equal(m.reviewIncompleteDeck, true)
+  assert.deepEqual(m.reviewIncomplete, none)
+  assert.equal(deckMetrics([sl({ f: [] })], {}).reviewIncompleteDeck, false)
+})
+
+test('deckMetrics carries the split buckets, text_too_small, and the fit outcome mix when a slide has one (F5b hook)', () => {
+  const slides = [
+    { html: 'a', m: slideMetrics(report([finding('text_overflow'), finding('out_of_bounds')])), fit: { outcome: 'fitted', scale: 0.88 } },
+    { html: 'b', m: slideMetrics(report([finding('text_too_small', 'warn')])), fit: { outcome: 'clean', scale: 1 } },
+    { html: 'c', m: slideMetrics(report([])), fit: { outcome: 'over_capacity', scale: 0.64 } },
+  ]
+  const m = deckMetrics(slides, {})
+  assert.equal(m.textOverflow, 1)
+  assert.equal(m.outOfBounds, 1)
+  assert.equal(m.textTooSmall, 1)
+  assert.deepEqual(m.fitMix, { clean: 1, fitted: 1, over_capacity: 1 })
+  assert.equal(deckMetrics([{ html: 'a', m: slideMetrics(report([])) }], {}).fitMix, null, 'no fit measured: null, not zeros')
+})
+
+const deckOf = (o) => ({ id: 'p', run: 1, slides: 2, overflow: 0, textOverflow: 0, outOfBounds: 0, emptySlide: 0, textTooSmall: 0, misalignment: 0, overlap: 0, contrast: 0, contrastIncomplete: 0, fontFallback: 0, brokenAssets: 0, fallbackSlides: 0, missingSlides: 0, errors: 0, zeroErrors: true, adherence: 1, firstVisibleMs: 1000, totalMs: 1000, promptTokens: 1, completionTokens: 1, reviewIncomplete: { geometry: 0, contrast: 0, asset: 0, skipped: 0, total: 0 }, reviewIncompleteDeck: false, geometrySlides: 0, reviewTailMs: 20000, fitMix: null, ...o })
+
+test('absoluteTargets: the §6 targets from one set alone (no BEFORE), per DS', () => {
+  const sets = {
+    a: { decks: [deckOf({}), deckOf({})] },
+    b: { decks: [deckOf({ reviewIncompleteDeck: true, reviewIncomplete: { geometry: 1, contrast: 0, asset: 0, skipped: 0, total: 1 }, geometrySlides: 1, textTooSmall: 1, reviewTailMs: 95000 }), deckOf({})] },
+  }
+  const rows = absoluteTargets(sets)
+  const row = (ds, id) => rows.find((r) => r.ds === ds && r.id === id)
+  assert.equal(row('a', 'reviewIncomplete').met, true)
+  assert.equal(row('b', 'reviewIncomplete').met, false)
+  assert.equal(row('b', 'reviewIncomplete').value, 1, '1 deck with the review incomplete')
+  assert.equal(row('a', 'geometry').met, true)
+  assert.equal(row('b', 'geometry').met, false)
+  assert.equal(row('a', 'textTooSmall').met, true)
+  assert.equal(row('b', 'textTooSmall').met, false)
+  assert.equal(row('a', 'reviewTail').met, true)
+  assert.equal(row('b', 'reviewTail').met, false, 'p95 95 s > 90 s')
+  assert.equal(row('a', 'fitMix').value, null, 'no --fit run: reported as not measured')
+})
+
+test('renderReport carries the §6 targets and the split columns WITHOUT --before', () => {
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { a: { dsHash: 'h', decks: [deckOf({ outOfBounds: 2, emptySlide: 1, reviewIncompleteDeck: true, reviewIncomplete: { geometry: 1, contrast: 0, asset: 0, skipped: 1, total: 2 } })] } } })
+  assert.match(md, /## Targets \(§6\)/)
+  assert.match(md, /0 decks with the review incomplete/)
+  assert.match(md, /Out of bounds \(text\)/)
+  assert.match(md, /Empty slide/)
+  assert.match(md, /Review incomplete: geometry/)
+  assert.match(md, /Review incomplete by cause/)
+})
+
+test('the report lists the .pptx raster sample (10 decks, 5 per in-repo DS) and is deterministic', () => {
+  const mk = (ds) => ({ decks: Array.from({ length: 14 }, (_, i) => deckOf({ id: `p${i}`, run: 1 + (i % 3), ds })) })
+  const sets = { ctl: mk('ctl'), neutral: mk('neutral') }
+  const a = pptxRasterSample(sets, 10)
+  assert.equal(a.length, 10)
+  assert.equal(a.filter((d) => d.ds === 'ctl').length, 5)
+  assert.equal(a.filter((d) => d.ds === 'neutral').length, 5)
+  assert.deepEqual(pptxRasterSample(sets, 10), a)
+  assert.equal(new Set(a.map((d) => `${d.ds}/${d.id}-r${d.run}`)).size, 10)
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p0' })] } }, pptxSample: a })
+  assert.match(md, /## \.pptx raster sample/)
+  assert.match(md, /scripts\/pptx-to-png\.sh/)
+  assert.match(md, new RegExp(`${a[0].ds}/${a[0].id}-r${a[0].run}`))
+})
+
+test('the cost cap label is the live cap (US$ 150), never a hard-coded 100, and follows --budget when the cost file records it', () => {
+  assert.equal(DEFAULT_CAP_USD, 150)
+  assert.equal(benchmarkCapUsd({ capUsd: 80, decks: {} }), 80, 'recorded by generate')
+  assert.equal(benchmarkCapUsd({ decks: {} }), 150)
+  assert.equal(benchmarkCapUsd(null), 150)
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: {}, cost: { usd: 1, estimatedUsd: 1, capUsd: benchmarkCapUsd(null), promptTokens: 1, completionTokens: 1 } })
+  assert.match(md, /cap US\$ 150/)
+  assert.doesNotMatch(md, /cap US\$ 100/)
+})
+
+test('the 4 synthetic data-heavy prompts: in-prompt data (no Genie), flagged synthetic, covering the dry-run class', () => {
+  const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8'))
+  const syn = prompts.filter((p) => p.synthetic)
+  assert.equal(syn.length, 4)
+  const covered = new Set(syn.flatMap((p) => p.covers))
+  for (const c of ['data-table-12x5', 'kpi-3-charts', 'comparison-matrix-6x4', 'timeline-long-labels']) assert.ok(covered.has(c), c)
+  const table = syn.find((p) => p.covers.includes('data-table-12x5'))
+  assert.equal(table.slides, 5)
+  assert.ok((table.prompt.match(/\n\|/g) || []).length >= 13, 'the 12 rows + header are in the prompt as a markdown table')
+  for (const p of syn) {
+    assert.ok(p.prompt.length > 300, p.id)
+    assert.doesNotMatch(p.prompt, /genie|databricks|workspace/i, `${p.id}: synthetic, no live data`)
+    assert.match(p.prompt, /perguntas|questions|preguntas/i, `${p.id}: tells the model not to ask`)
+  }
+})
+
+test('the 2nd in-repo DS: scripts/fixtures/ds-specimens/neutral is a generate-able bundle, and the corporate DS is not in the repo', () => {
+  const dir = fileURLToPath(new URL('./fixtures/ds-specimens/neutral/', import.meta.url))
+  const man = JSON.parse(readFileSync(`${dir}_ds_manifest.json`, 'utf8'))
+  assert.equal(man.namespace, 'neutral_specimens')
+  assert.ok(readFileSync(`${dir}colors_and_type.css`, 'utf8').length > 100)
+  const src = readFileSync(fileURLToPath(new URL('./deck-visual-baseline.mjs', import.meta.url)), 'utf8')
+  assert.match(src, /ds-specimens\/neutral/, 'the header documents the neutral DS command')
+  assert.doesNotMatch(src, /Downloads/, 'no path to the local corporate DS in the repo')
 })
