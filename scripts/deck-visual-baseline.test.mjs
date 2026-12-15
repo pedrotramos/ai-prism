@@ -6,14 +6,14 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
   precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS, reviewOutcomeOf, compareSets,
-  absoluteTargets, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD,
+  absoluteTargets, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD, MODEL_LIMITS, CapGate,
 } from './deck-visual-baseline.mjs'
 
 const finding = (rule, severity = 'error') => ({ rule, severity, path: 'section>div', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} })
@@ -329,7 +329,7 @@ test('generate retains session and usage for a partial SSE stream', async () => 
     assert.equal(deck.sessionId, 777, 'preserve the session id from the partial stream for ledger lookup')
     assert.equal(costs.decks['qa/pt-kpi-cover-r1'].usd, 3, 'preserve usage from the partial stream for the cap')
   } finally {
-    if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
     if (server.listening) await new Promise((resolve) => server.close(resolve))
     rmSync(temp, { recursive: true, force: true })
   }
@@ -387,13 +387,13 @@ test('generate stops spending at the hard budget cap when a single deck exceeds 
     assert.ok(costs.decks['qa/pt-kpi-cover-r1'].usd <= 150, `billed US$ ${costs.decks['qa/pt-kpi-cover-r1'].usd} exceeds --budget 150`)
     assert.equal(code, 3, stderr)
   } finally {
-    if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
     if (server.listening) await new Promise((resolve) => server.close(resolve))
     rmSync(temp, { recursive: true, force: true })
   }
 })
 
-test('generate bounds concurrent over-cap spend to one in-flight turn', async () => {
+test('generate aborts EVERY in-flight request when the cap is reached, freezes nothing from them, and bounds the overrun to what was metered', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'deck-baseline-concurrent-cap-'))
   const output = join(temp, 'out')
   const qaOut = join(output, 'qa')
@@ -405,8 +405,11 @@ test('generate bounds concurrent over-cap spend to one in-flight turn', async ()
   const mockCli = join(bin, 'databricks')
   writeFileSync(mockCli, '#!/bin/sh\nprintf \'{"access_token":"qa-test-only"}\\n\'\n')
   chmodSync(mockCli, 0o755)
-  const pending = []
-  const usage = { prompt_tokens: 3_000_000, completion_tokens: 450_000 } // US$ 10.50: 20 rounds × 150k prompt + 22.5k completion tokens
+  // the real per-turn bound (20 rounds x 200k prompt + 32768 out at list price) is US$ 14.55: three of them need a cap above 43.65
+  const CAP = 44
+  const usage = { prompt_tokens: 10_000_000, completion_tokens: 1_000_000 } // US$ 30 per turn
+  const open = []
+  let closedByClient = 0
   const server = createServer((req, res) => {
     req.resume()
     if (req.method === 'GET' && req.url === '/api/deck-templates') {
@@ -416,19 +419,15 @@ test('generate bounds concurrent over-cap spend to one in-flight turn', async ()
       res.setHeader('content-type', 'application/json')
       res.end('{}')
     } else if (req.method === 'POST' && req.url === '/api/chat') {
-      pending.push(res)
-      if (pending.length === 3) {
-        for (const [index, response] of pending.entries()) {
-          response.setHeader('content-type', 'text/event-stream')
-          response.writeHead(200)
-          for (const event of [
-            { type: 'meta', sessionId: 780 + index },
-            { type: 'usage', usage },
-            { type: 'done' },
-          ]) response.write(`data: ${JSON.stringify(event)}\n\n`)
-          response.end()
-        }
-      }
+      const idx = open.length
+      open.push(res)
+      res.on('close', () => { if (!res.writableFinished) closedByClient++ })
+      res.setHeader('content-type', 'text/event-stream')
+      res.writeHead(200)
+      res.write(`data: ${JSON.stringify({ type: 'meta', sessionId: 780 + idx })}\n\n`)
+      // the workers start 1.5 s apart: once all three turns are open, the FIRST reports US$ 30 (past its own bound, so the arithmetic of the reservations is void)
+      // and ends; the other two stream nothing and only end if the harness lets them
+      if (open.length === 3) setTimeout(() => { open[0].write(`data: ${JSON.stringify({ type: 'usage', usage })}\n\n`); open[0].write(`data: ${JSON.stringify({ type: 'done' })}\n\n`); open[0].end() }, 200)
     } else {
       res.statusCode = 404
       res.end('{}')
@@ -439,22 +438,26 @@ test('generate bounds concurrent over-cap spend to one in-flight turn', async ()
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const address = server.address()
-    child = spawn(process.execPath, [join(root, 'deck-visual-baseline.mjs'), 'generate', '--server', `http://127.0.0.1:${address.port}`, '--ds-dir', join(root, 'fixtures/deck-baseline/control-ds'), '--ds', 'qa', '--out', output, '--runs', '3', '--only', 'pt-kpi-cover', '--budget', '19.66', '--concurrency', '3', '--profile', 'qa-mock', '--email', 'baseline@local.test'], {
+    child = spawn(process.execPath, [join(root, 'deck-visual-baseline.mjs'), 'generate', '--server', `http://127.0.0.1:${address.port}`, '--ds-dir', join(root, 'fixtures/deck-baseline/control-ds'), '--ds', 'qa', '--out', output, '--runs', '3', '--only', 'pt-kpi-cover', '--budget', String(CAP), '--concurrency', '3', '--profile', 'qa-mock', '--email', 'baseline@local.test'], {
       cwd: root,
       env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH || ''}`, PGHOST: '127.0.0.1', PGPORT: '1', PGCONNECT_TIMEOUT: '250' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stderr = ''
     child.stderr.setEncoding('utf8').on('data', (part) => { stderr += part })
-    const timer = setTimeout(() => child.kill('SIGTERM'), 10000)
+    const timer = setTimeout(() => child.kill('SIGTERM'), 20000)
     const [code] = await once(child, 'close')
     clearTimeout(timer)
     const costs = JSON.parse(readFileSync(join(output, 'cost.json'), 'utf8'))
-    assert.equal(pending.length, 3, 'all three reserved turns were already in flight')
+    assert.equal(open.length, 3, `all three bounds fit under the cap, so three turns were in flight: ${stderr}`)
     assert.equal(code, 3, stderr)
-    assert.ok(costs.overCapUsd <= 10.50, `US$ ${costs.overCapUsd} over cap exceeds one turn at US$ 10.50`)
+    assert.equal(costs.stoppedAtCap, true)
+    assert.equal(closedByClient, 2, 'the two turns still streaming nothing were aborted by the harness at the cap, not left to run')
+    assert.ok(costs.overCapUsd <= 30, `US$ ${costs.overCapUsd} over the cap exceeds the one turn that was metered (US$ 30)`)
+    for (const f of readdirSync(join(output, 'qa'))) assert.ok(!/-r\d+\.json$/.test(f), `${f}: a deck cut at the cap is not frozen`)
   } finally {
-    if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    for (const r of open) r.destroy()
     if (server.listening) await new Promise((resolve) => server.close(resolve))
     rmSync(temp, { recursive: true, force: true })
   }
@@ -754,11 +757,12 @@ test('--budget: finite positive numbers only; TurnMeter cuts a turn the moment i
   const two = new TurnMeter({ allowanceUsd: 1, baseUsd: 0.95 })
   assert.equal(two.watch({ type: 'meta' }, 10), false)
   assert.equal(two.watch({ type: 'usage', usage: { prompt_tokens: 50_000, completion_tokens: 0 } }, 10), true, 'the first turn of the deck counts')
-  const g = new BudgetGuard({ capUsd: 10, safety: 1, firstDeckUsd: 1 })
+  const g = new BudgetGuard({ capUsd: 20, safety: 1, firstDeckUsd: 1 })
   assert.equal(g.canStart(TURN_BOUND_USD), true)
-  assert.equal(g.allowance(TURN_BOUND_USD), 10 - 0, 'a turn may spend what the others did not reserve')
-  assert.equal(g.canStart(TURN_BOUND_USD), false, 'a second bound no longer fits under 10')
-  assert.ok(TURN_BOUND_USD >= 6 && TURN_BOUND_USD <= 7, `bound US$ ${TURN_BOUND_USD}`)
+  assert.equal(g.allowance(TURN_BOUND_USD), 20 - 0, 'a turn may spend what the others did not reserve')
+  assert.equal(g.canStart(TURN_BOUND_USD), false, 'a second bound (US$ 14.55) no longer fits under 20')
+  // the bound is computed from the app's own limits, never a fixed number: it follows MODEL_LIMITS, and those mirror the source
+  assert.ok(Math.abs(TURN_BOUND_USD - MODEL_LIMITS.maxRounds * ((MODEL_LIMITS.contextTokens * 2 + MODEL_LIMITS.maxOutTokens * 10) / 1e6)) < 1e-9)
 })
 
 test('the §6 rows come from the review events: fix calls per slide, content-guard violations, condensed, rejected by reason', () => {
@@ -804,4 +808,29 @@ test('the default .pptx sample names an unavailable in-repo DS instead of substi
   const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets, pptxSample: sample })
   assert.match(md, /Sample unavailable for `neutral`/)
   assert.doesNotMatch(md, /- `ref\//)
+})
+
+test('MODEL_LIMITS mirror the app: max_tokens of the benchmark model (server/llm.ts) and MAX_ROUNDS of the tool loop (server/modelToolLoop.ts)', () => {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)))
+  const llm = readFileSync(join(root, 'server/llm.ts'), 'utf8')
+  const row = llm.split('\n').find((l) => l.includes("id: 'databricks-claude-sonnet-5-5'"))
+  assert.equal(Number(/maxOut:\s*(\d+)/.exec(row)[1]), MODEL_LIMITS.maxOutTokens)
+  assert.equal(Number(/const MAX_ROUNDS = (\d+)/.exec(readFileSync(join(root, 'server/modelToolLoop.ts'), 'utf8'))[1]), MODEL_LIMITS.maxRounds)
+})
+
+test('CapGate: cumulative spend across ALL in-flight decks plus the settled spend aborts every request at the cap', () => {
+  const guard = new BudgetGuard({ capUsd: 10 })
+  const gate = new CapGate({ capUsd: 10, guard })
+  const mk = () => ({ ac: new AbortController(), meter: new TurnMeter({ allowanceUsd: 100 }) })
+  const a = mk(), b = mk(), c = mk()
+  const ha = gate.open(a.meter, a.ac), hb = gate.open(b.meter, b.ac), hc = gate.open(c.meter, c.ac)
+  guard.add(2) // a settled deck
+  assert.equal(gate.watch(ha, { type: 'usage', usage: { prompt_tokens: 1_500_000, completion_tokens: 0 } }, 0), false, '2 + 3 < 10')
+  assert.equal(gate.watch(hb, { type: 'usage', usage: { prompt_tokens: 1_500_000, completion_tokens: 0 } }, 0), false, '2 + 3 + 3 < 10')
+  assert.ok(![a, b, c].some((x) => x.ac.signal.aborted))
+  assert.equal(gate.watch(hc, { type: 'usage', usage: { prompt_tokens: 1_500_000, completion_tokens: 0 } }, 0), true, '2 + 9 >= 10 across three decks, none of them over its own share')
+  assert.ok([a, b, c].every((x) => x.ac.signal.aborted), 'every in-flight request is aborted, not only the one that crossed')
+  const late = mk()
+  gate.open(late.meter, late.ac)
+  assert.equal(late.ac.signal.aborted, true, 'a deck that opens after the cap was hit is aborted at once')
 })
