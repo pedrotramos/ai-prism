@@ -149,13 +149,12 @@ test('the lint is read-only: it does not mutate the slide', async () => {
 
 test('only: a geometry-only pass reports just the listed rules, skips axe and costs less work (counted, not timed)', async () => {
   const fx = pos.find((f) => f.file === 'contrast-grey-on-white.html')
-  const page = await ctx.newPage()
+  const doc = buildSlideDocument(fx.html, null, { version: 1, mode: 'check' })
+  const full = await run(fx)
+  assert.ok(full.findings.some((f) => f.rule === 'contrast'), 'the full pass sees the contrast defect')
+  const page = await ctx.newPage() // a fresh window: setContent on a used page keeps its globals
   try {
-    await page.setContent(buildSlideDocument(fx.html, null, { version: 1, mode: 'check' }), { waitUntil: 'load' })
-    const full = await lintInPage(page, { dsFontFamilies: [] })
-    assert.ok(full.findings.some((f) => f.rule === 'contrast'), 'the full pass sees the contrast defect')
-    // axe was injected by the full pass; a fresh page proves the `only` pass does not inject it
-    await page.setContent(buildSlideDocument(fx.html, null, { version: 1, mode: 'check' }), { waitUntil: 'load' })
+    await page.setContent(doc, { waitUntil: 'load' })
     const geo = await lintInPage(page, { dsFontFamilies: [], only: ['out_of_bounds'] })
     assert.equal(await page.evaluate('typeof window.axe'), 'undefined', 'axe is not injected without contrast')
     assert.deepEqual(geo.findings.filter((f) => f.rule !== 'out_of_bounds'), [])
