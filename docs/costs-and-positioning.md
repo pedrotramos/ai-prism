@@ -74,8 +74,8 @@ in the dashboard.
 
 ### Costs page in the app (admins)
 
-Admins also get the billed numbers inside AI Prism: **Costs** in the sidebar
-(`#/costs`). The page runs the same queries as the AI Costs dashboard, on the
+Admins also get the billed numbers inside AI Prism: **Costs** in the account menu
+(click your name or avatar; the menu shows a chevron) (`#/costs`). The page runs the same queries as the AI Costs dashboard, on the
 app's SQL Warehouse, **with the admin's own token**. It shows what that admin is
 allowed to `SELECT`, and nobody else can open it (non-admins get "Admins only").
 

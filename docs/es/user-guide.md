@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/user-guide.md source-hash=0d1e424fd4d8b99ea2d0ff8ade88635f1391e721 status=machine -->
+<!-- i18n: source=docs/user-guide.md source-hash=864cb1464362a0c967483c309be5421847f59e10 status=machine -->
 # Guía del usuario
 
 [English](../user-guide.md) · [Português (Brasil)](../pt-BR/user-guide.md) · **Español**
@@ -132,9 +132,11 @@ este orden:
    Prism, arriba, hace lo mismo.
 2. **Buscar conversaciones** abre la página Historial con el cuadro de búsqueda
    listo.
-3. **Proyectos**, **Agentes** y **Costos**. **Agentes** aparece cuando los
-   agentes programados están activados en tu organización; **Costos** es solo
-   para administradores.
+3. **Proyectos** y **Agentes**. **Agentes** aparece cuando los agentes
+   programados están activados en tu organización. Los administradores
+   encuentran **Costos** y **Observabilidad** en el menú de la cuenta (haz clic
+   en tu nombre o avatar, abajo a la izquierda; el menú muestra un chevron), no
+   en esta lista.
 4. **Tus proyectos**, cada uno con un puntito de color y un **+** que empieza una
    conversación dentro de él, seguidos de **tus conversaciones**, de la más
    nueva a la más antigua, agrupadas en Hoy, Ayer, Últimos 7 días, Últimos 30
@@ -158,8 +160,8 @@ ofrece **Empezar la primera conversación**.
 
 En el computador, la flecha junto al logotipo contrae la barra lateral en un
 carril estrecho con las mismas acciones como iconos: expandir, Nueva
-conversación, Buscar conversaciones, Proyectos, Agentes, Costos, el tema,
-Configuración y tu cuenta. Pasa el ratón sobre un icono para ver su nombre. Tu
+conversación, Buscar conversaciones, Proyectos, Agentes, el tema,
+Configuración y tu cuenta (los administradores abren Costos y Observabilidad en el menú de la cuenta). Pasa el ratón sobre un icono para ver su nombre. Tu
 elección se recuerda en este navegador.
 
 La barra lateral se vuelve carril por sí sola cuando la ventana mide 1100 px o

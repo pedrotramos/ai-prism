@@ -122,8 +122,10 @@ order:
 1. **New chat** starts an empty conversation. The AI Prism logo at the top
    does the same.
 2. **Search chats** opens the History page with the search box ready.
-3. **Projects**, **Agents** and **Costs**. **Agents** appears when scheduled
-   agents are turned on for your organization; **Costs** is for admins only.
+3. **Projects** and **Agents**. **Agents** appears when scheduled agents are
+   turned on for your organization. Admins find **Costs** and **Observability**
+   in the account menu (click your name or avatar at the bottom left; the menu
+   shows a chevron), not in this list.
 4. **Your projects**, each with a small coloured dot and a **+** that starts a
    chat inside it, followed by **your conversations**, newest first, grouped by
    Today, Yesterday, Last 7 days, Last 30 days and Older. Select a title to open
@@ -145,7 +147,7 @@ list says so and offers **Start your first chat**.
 
 On a computer, the arrow next to the logo collapses the sidebar into a narrow
 rail with the same actions as icons: expand, New chat, Search chats, Projects,
-Agents, Costs, the theme, Settings and your account. Hover an icon to see its
+Agents, the theme, Settings and your account (admins open Costs and Observability from the account menu). Hover an icon to see its
 name. Your choice is remembered on this browser.
 
 The sidebar is a rail by itself when the window is 1100 px wide or less. Hover

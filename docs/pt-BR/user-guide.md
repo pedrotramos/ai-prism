@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/user-guide.md source-hash=0d1e424fd4d8b99ea2d0ff8ade88635f1391e721 status=current -->
+<!-- i18n: source=docs/user-guide.md source-hash=864cb1464362a0c967483c309be5421847f59e10 status=current -->
 # Guia do usuário
 
 [English](../user-guide.md) · **Português (Brasil)** · [Español](../es/user-guide.md)
@@ -123,9 +123,10 @@ ordem:
 1. **Nova conversa** começa uma conversa vazia. O logotipo do AI Prism no topo
    faz o mesmo.
 2. **Buscar conversas** abre a página Histórico com a caixa de busca pronta.
-3. **Projetos**, **Agentes** e **Custos**. **Agentes** aparece quando os
-   agentes agendados estão ligados na sua organização; **Custos** é só para
-   admins.
+3. **Projetos** e **Agentes**. **Agentes** aparece quando os agentes agendados
+   estão ligados na sua organização. Admins encontram **Custos** e
+   **Observabilidade** no menu da conta (clique no seu nome ou avatar, embaixo à
+   esquerda; o menu mostra um chevron), não nesta lista.
 4. **Seus projetos**, cada um com um pontinho colorido e um **+** que começa uma
    conversa dentro dele, seguidos das **suas conversas**, da mais nova para a
    mais antiga, agrupadas em Hoje, Ontem, Últimos 7 dias, Últimos 30 dias e
@@ -149,7 +150,7 @@ pular quando as conversas chegam. Sem conversas ainda, a lista avisa e oferece
 
 No computador, a seta ao lado do logotipo recolhe a barra lateral num trilho
 estreito com as mesmas ações em ícones: expandir, Nova conversa, Buscar
-conversas, Projetos, Agentes, Custos, o tema, Configurações e sua conta. Passe
+conversas, Projetos, Agentes, o tema, Configurações e sua conta (admins abrem Custos e Observabilidade no menu da conta). Passe
 o mouse sobre um ícone para ver o nome. Sua escolha fica guardada neste
 navegador.
 
