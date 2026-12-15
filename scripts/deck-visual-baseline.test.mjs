@@ -393,6 +393,73 @@ test('generate stops spending at the hard budget cap when a single deck exceeds 
   }
 })
 
+test('generate bounds concurrent over-cap spend to one in-flight turn', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'deck-baseline-concurrent-cap-'))
+  const output = join(temp, 'out')
+  const qaOut = join(output, 'qa')
+  const bin = join(temp, 'bin')
+  const root = dirname(fileURLToPath(import.meta.url))
+  mkdirSync(qaOut, { recursive: true })
+  mkdirSync(bin)
+  writeFileSync(join(qaOut, 'template.json'), JSON.stringify({ name: 'baseline-qa', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
+  const mockCli = join(bin, 'databricks')
+  writeFileSync(mockCli, '#!/bin/sh\nprintf \'{"access_token":"qa-test-only"}\\n\'\n')
+  chmodSync(mockCli, 0o755)
+  const pending = []
+  const usage = { prompt_tokens: 3_000_000, completion_tokens: 450_000 } // US$ 10.50: 20 rounds × 150k prompt + 22.5k completion tokens
+  const server = createServer((req, res) => {
+    req.resume()
+    if (req.method === 'GET' && req.url === '/api/deck-templates') {
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ templates: [{ id: 'template-id', name: 'baseline-qa' }] }))
+    } else if (req.method === 'POST' && req.url === '/api/deck-templates/template-id/select') {
+      res.setHeader('content-type', 'application/json')
+      res.end('{}')
+    } else if (req.method === 'POST' && req.url === '/api/chat') {
+      pending.push(res)
+      if (pending.length === 3) {
+        for (const [index, response] of pending.entries()) {
+          response.setHeader('content-type', 'text/event-stream')
+          response.writeHead(200)
+          for (const event of [
+            { type: 'meta', sessionId: 780 + index },
+            { type: 'usage', usage },
+            { type: 'done' },
+          ]) response.write(`data: ${JSON.stringify(event)}\n\n`)
+          response.end()
+        }
+      }
+    } else {
+      res.statusCode = 404
+      res.end('{}')
+    }
+  })
+  let child
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    child = spawn(process.execPath, [join(root, 'deck-visual-baseline.mjs'), 'generate', '--server', `http://127.0.0.1:${address.port}`, '--ds-dir', join(root, 'fixtures/deck-baseline/control-ds'), '--ds', 'qa', '--out', output, '--runs', '3', '--only', 'pt-kpi-cover', '--budget', '19.66', '--concurrency', '3', '--profile', 'qa-mock', '--email', 'baseline@local.test'], {
+      cwd: root,
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH || ''}`, PGHOST: '127.0.0.1', PGPORT: '1', PGCONNECT_TIMEOUT: '250' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (part) => { stderr += part })
+    const timer = setTimeout(() => child.kill('SIGTERM'), 10000)
+    const [code] = await once(child, 'close')
+    clearTimeout(timer)
+    const costs = JSON.parse(readFileSync(join(output, 'cost.json'), 'utf8'))
+    assert.equal(pending.length, 3, 'all three reserved turns were already in flight')
+    assert.equal(code, 3, stderr)
+    assert.ok(costs.overCapUsd <= 10.50, `US$ ${costs.overCapUsd} over cap exceeds one turn at US$ 10.50`)
+  } finally {
+    if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'close') }
+    if (server.listening) await new Promise((resolve) => server.close(resolve))
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
+
 test('BudgetGuard settles a reservation: reserved goes back to 0 and the actual cost is spent; an unknown cost charged as the reservation keeps the cap', () => {
   const g = new BudgetGuard({ capUsd: 10, safety: 1, firstDeckUsd: 4 })
   const r1 = g.expected()
