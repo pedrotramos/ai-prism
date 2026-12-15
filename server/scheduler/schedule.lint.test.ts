@@ -1,0 +1,78 @@
+// Lint (sched-t3 AC5, pattern of identity.lint.test.ts): a scheduled turn runs AS THE USER. Neither the app service principal's identity nor the headless turn
+// is reachable from the schedule fire path.
+//   node --test server/scheduler/schedule.lint.test.ts
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const SERVER = path.join(HERE, '..')
+const rel = (f: string) => path.relative(SERVER, f).split(path.sep).join('/')
+function code(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+}
+const read = (r: string) => code(fs.readFileSync(path.join(SERVER, r), 'utf8'))
+
+// what a user-run schedule turn may never touch
+const FORBIDDEN = /app_sp|runTurnHeadless|appServiceToken|createHeadlessRequest|createHeadlessResponse|withRunIdentity/
+
+/** the relative `.ts` imports of a file */
+function importsOf(file: string): string[] {
+  const src = code(fs.readFileSync(file, 'utf8'))
+  const out: string[] = []
+  for (const m of src.matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const p = path.resolve(path.dirname(file), m[1]!)
+    for (const cand of [p, `${p}.ts`, p.replace(/\.js$/, '.ts')]) if (fs.existsSync(cand) && fs.statSync(cand).isFile()) out.push(cand)
+  }
+  return out
+}
+function closure(entry: string): string[] {
+  const seen = new Set<string>()
+  const todo = [entry]
+  while (todo.length) {
+    const f = todo.pop()!
+    if (seen.has(f)) continue
+    seen.add(f)
+    todo.push(...importsOf(f))
+  }
+  return [...seen].map(rel).sort()
+}
+
+const FIRE_PATH = ['routes/schedules.ts', 'scheduler/fireRuns.ts', 'db/scheduleFire.ts']
+
+test('AC5 the fire path never names the SP identity or the headless turn', () => {
+  for (const f of FIRE_PATH) assert.doesNotMatch(read(f), FORBIDDEN, f)
+})
+
+test('AC5 the fire route reaches neither the headless turn nor the agent runner (import closure of routes/schedules.ts)', () => {
+  const files = closure(path.join(SERVER, 'routes/schedules.ts'))
+  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) assert.ok(!files.includes(banned), `${banned} is reachable from the schedule route`)
+  for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse/, f)
+})
+
+test('AC5 the scheduled turn itself (turn.ts, between its markers) runs under the caller\'s token: no SP, no headless', () => {
+  const src = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
+  const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(src)
+  assert.ok(m, 'turn.ts must wrap startScheduledTurn in // <schedule-turn> ... // </schedule-turn>')
+  const body = code(m![1]!)
+  assert.match(body, /route:\s*'schedule'/)
+  assert.match(body, /runAs:\s*'user'/)
+  assert.doesNotMatch(body, FORBIDDEN)
+})
+
+test('AC5 TurnRunner.start refuses the app SP on the schedule route', () => {
+  const src = read('turnRunner.ts')
+  assert.match(src, /schedule[\s\S]{0,200}app_sp|app_sp[\s\S]{0,200}schedule/, 'turnRunner.ts must guard route schedule against runAs app_sp')
+})
+
+test('AC5 the one module that sets the schedule-run SP identity is not on the fire path: dispatch.ts is the only caller of the SP token for run-now', () => {
+  const users = fs
+    .readdirSync(path.join(SERVER, 'scheduler'))
+    .filter((f) => /\.ts$/.test(f) && !/\.test\./.test(f))
+    .filter((f) => /appServiceToken/.test(read(`scheduler/${f}`)))
+    .sort()
+  assert.deepEqual(users, ['dispatch.ts', 'run.ts', 'spJobs.ts'].filter((f) => users.includes(f)))
+  assert.ok(users.includes('dispatch.ts'))
+})

@@ -437,6 +437,37 @@ export class RunnerResponse {
   }
 }
 
+/** A response with no socket behind it: a turn that nobody watches live (a scheduled run). It reports itself closed at once, so no stream or ping is ever opened. */
+function unwatchedResponse(): Loose {
+  const res: Loose = {
+    headersSent: true,
+    statusCode: 200,
+    writableEnded: false,
+    setHeader: () => res,
+    flushHeaders: () => {},
+    status: () => res,
+    json: () => res,
+    write: () => true,
+    end: () => res,
+    on: (event: string, cb: () => void) => {
+      if (event === 'close') cb()
+      return res
+    },
+  }
+  return res
+}
+
+export interface StartInput {
+  ownerEmail: string
+  /** the user's token (memory only) */
+  token: string
+  sessionId: string | number
+  route: TurnRoute
+  runAs: 'user' | 'app_sp'
+  /** the caller already checked the owner's cap (checkLimit) before it created the chat; the database still enforces it */
+  skipLimit?: boolean
+}
+
 export class TurnRunner {
   readonly store: RunStore
   readonly instanceId: string
@@ -460,6 +491,27 @@ export class TurnRunner {
   /** The response a turn route hands to the engine in place of the Express one. */
   response(real: Loose): RunnerResponse {
     return new RunnerResponse(real, this)
+  }
+
+  /**
+   * Starts a turn that no browser watches (a scheduled run, route 'schedule'): the run is created (one per chat, under the owner's cap, in every process), then
+   * `body` runs DETACHED with the RunnerResponse the turn engine writes to. Resolves once the run exists; `done` settles when `body` has ended (never rejects).
+   * The caller ends the run (`res.run.finish`) from `body`, as a route does in settleRun. A schedule turn runs only AS THE USER: its token is the caller's own
+   * and the app service principal is refused here (design-schedules-jobs.md 5.4, 5.6).
+   * Throws TurnRunError turn_busy / turn_limit before anything runs.
+   */
+  async start<T>(i: StartInput, body: (res: RunnerResponse, run: TurnRun) => Promise<T>): Promise<{ run: TurnRun; res: RunnerResponse; done: Promise<{ value?: T; error?: unknown }> }> {
+    if (i.route === 'schedule' && i.runAs !== 'user') throw new Error('a scheduled turn runs only as the user, never as app_sp')
+    const res = new RunnerResponse(unwatchedResponse(), this)
+    const run = await res.begin({ ownerEmail: i.ownerEmail, token: i.token, sessionId: i.sessionId, route: i.route, runAs: i.runAs }, { skipLimit: i.skipLimit })
+    const done = (async (): Promise<{ value?: T; error?: unknown }> => {
+      try {
+        return { value: await body(res, run) }
+      } catch (error) {
+        return { error }
+      }
+    })()
+    return { run, res, done }
   }
 
   register(run: TurnRun, res: RunnerResponse): void {

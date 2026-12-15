@@ -1,8 +1,10 @@
 // Scheduled tasks: the caller's bridge registration (design-schedules-jobs.md 5.2, 14.2).
 //
-//   GET    /api/schedules/bridge   { state: none|active|broken, code?, jobId?, scriptVersion?, verifiedAt?, jobTags, minVersion, appName }
+//   GET    /api/schedules/bridge   { state: none|active|broken, code?, jobId?, scriptVersion?, verifiedAt?, jobTags, minVersion, appName,
+//                                    capability: ok|feature_off|admin_off, degraded, activateUrl|null }  (capability/degraded/activateUrl: T4, the activation UX)
 //   POST   /api/schedules/bridge   { jobId, scriptVersion, acl: { spLevel, otherManagers } }  → the same shape, verified
 //   DELETE /api/schedules/bridge   forget the registration (idempotent)
+//   POST   /api/schedules/fire     { dispatchId }  → the bridge, as the user, asks the app to run a dispatch's turns (sched-t3, below)
 //
 // POST is called by the activation page with an exchanged token, as the user. The app then reads the job as the app SP (CAN_MANAGE_RUN:
 // jobs/get only) and refuses a bridge that is not exactly what activation makes (server/scheduler/bridgeVerify.ts). The app never
@@ -20,11 +22,27 @@ import { defaultSpJobs } from '../scheduler/spJobs.ts'
 import type { SpJobs } from '../scheduler/spJobs.ts'
 import { getResourceTags } from '../resourceTags.ts'
 import { logger } from '../log.ts'
+import { getFireDeps } from '../scheduler/fireRuns.ts'
+import type { FireDeps } from '../scheduler/fireRuns.ts'
 
 /** Oldest script the app still accepts; raise it when bridge.py changes in a way the app depends on. */
 export const SCHEDULE_BRIDGE_MIN_VERSION = 1
 const REVERIFY_AFTER_MS = 24 * 3600_000
 const MAX_MANAGERS = 20
+
+/** A workspace path the activation page can live at: absolute, no scheme, query, fragment or whitespace. */
+const ACTIVATE_PATH = /^\/(?!\/)[^\s?#]+$/
+
+/** https://<workspace host>/#workspace<path>: where the user runs the activation once. Null (fail closed: the dialog shows no link)
+ *  when the host or the path is missing or malformed. Not verified live (T9). */
+export function activateUrlOf(env: Record<string, string | undefined>): string | null {
+  const host = String(env.DATABRICKS_HOST ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+  const path = String(env.SCHEDULES_ACTIVATE_PATH ?? '').trim()
+  if (!host || !/^[A-Za-z0-9.-]+(:\d+)?$/.test(host) || !ACTIVATE_PATH.test(path)) return null
+  return `https://${host}/#workspace${path}`
+}
+
+export type ScheduleCapability = 'ok' | 'feature_off' | 'admin_off'
 
 type Env = Record<string, string | undefined>
 export interface ScheduleRouteDeps {
@@ -34,7 +52,11 @@ export interface ScheduleRouteDeps {
   env?: Env
   minVersion?: number
   now?: () => Date
+  /** the fire path (tests); production: the wiring server/scheduler/fireWiring.ts sets */
+  fire?: FireDeps
 }
+
+const DISPATCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 interface Registration {
   jobId: number
@@ -68,7 +90,12 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const appName = () => env.DATABRICKS_APP_NAME || 'ai-prism'
   const tags = () => getResourceTags(env)
   /** what the activation page needs besides the state: the tags to put on the job (the operator's, 6.4) and the minimum script */
-  const extras = () => ({ jobTags: tags(), minVersion, appName: appName() })
+  const extras = () => ({ jobTags: tags(), minVersion, appName: appName(), capability: capability(), degraded: degraded(), activateUrl: activateUrlOf(env) })
+
+  /** What the UI may offer (D60). TODO(T7): `admin_off` when the admin envelope is off; today only the env flag decides. */
+  const capability = (): ScheduleCapability => (enabled() ? 'ok' : 'feature_off')
+  /** TODO(T3): true after 3+ consecutive bridge_run_failed workspace-wide in 24 h (7.1); nothing records runs yet. */
+  const degraded = (): boolean => false
 
   function view(row: BridgeRow | null) {
     if (!row) return { state: 'none' as const, ...extras() }
@@ -101,10 +128,12 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     if (!res.headersSent) res.status(500).json({ error: 'internal_error' })
   }
 
-  app.get('/api/schedules/bridge', auth, guard, async (req, res) => {
+  app.get('/api/schedules/bridge', auth, async (req, res) => {
     try {
       const a = authed(req)
       res.setHeader('Cache-Control', 'private, no-store')
+      // flag off: the UI needs the reason (the disabled toggle and its hover), so this verb answers 200 and reads nothing
+      if (!enabled()) return void res.json(view(null))
       let row = await store.read(a.email, a.token)
       if (row && now().getTime() - row.verifiedAt.getTime() > REVERIFY_AFTER_MS) {
         const c = await checkJob(a.email, row.jobId)
@@ -158,6 +187,38 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
       res.json(view(null))
     } catch (e) {
       fail(res, e, 'remove')
+    }
+  })
+
+  // POST /api/schedules/fire (design 5.4, 14.1): called by the bridge job AS THE USER (an exchanged token, audience = this app). The identity is the proxy's;
+  // the dispatch must be the caller's own, and anyone else's is indistinguishable from none (404). The turns then run as that user, one chat per run.
+  app.post('/api/schedules/fire', auth, guard, async (req, res) => {
+    const dispatchId = (req.body as { dispatchId?: unknown } | undefined)?.dispatchId
+    if (typeof dispatchId !== 'string' || !DISPATCH_ID.test(dispatchId)) return void res.status(400).json({ error: 'invalid_dispatch', code: 'invalid_dispatch' })
+    const f = deps.fire ?? getFireDeps()
+    if (!f) return void res.status(503).json({ error: 'schedules_unavailable', code: 'schedules_unavailable' })
+    try {
+      const a = authed(req)
+      res.setHeader('Cache-Control', 'private, no-store')
+      const r = await f.claim(a.email, a.token, dispatchId)
+      switch (r.kind) {
+        case 'not_found':
+          return void res.status(404).json({ error: 'not_found', code: 'not_found' })
+        case 'not_dispatched':
+          return void res.status(409).json({ error: 'not_dispatched', code: 'not_dispatched' })
+        case 'gone':
+          return void res.status(410).json({ error: 'dispatch_expired', code: 'dispatch_expired' })
+        case 'already':
+          return void res.status(200).json({ status: 'already_started' })
+        case 'started':
+          // the fire arrived: no watchdog, and the bridge works (the degraded streak is over)
+          f.watchdog.fired(dispatchId)
+          f.degraded.recordSuccess()
+          f.start({ ownerEmail: a.email, token: a.token, runs: r.runs })
+          return void res.status(202).json({ status: 'started', started: r.runs.length })
+      }
+    } catch (e) {
+      fail(res, e, 'fire')
     }
   })
 }

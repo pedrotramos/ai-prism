@@ -10,6 +10,7 @@ import tokensCss from '../styles/tokens.css?raw'
 import { Switch } from './SettingsControls.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
 import MemorySection from './MemorySection.tsx'
+import SchedulesRow from './schedules/SchedulesRow.tsx'
 import { setShowConfidence, useShowConfidence } from '../lib/preferences.ts'
 import { useTour } from './tour/TourProvider.tsx'
 
@@ -306,6 +307,7 @@ export default function PersonalTab({
           </div>
           <Switch checked={showConfidence} onChange={() => void setShowConfidence(!showConfidence)} labelledBy={confidenceId} describedBy={`${confidenceId}-hint`} />
         </div>
+        <SchedulesRow />
       </div>
 
       {/* the first-visit tour: redo it now, or skip it (and change your mind later) */}

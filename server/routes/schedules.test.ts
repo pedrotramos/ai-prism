@@ -49,6 +49,7 @@ interface Opts {
   job?: JobSnapshot | { status: number }
   minVersion?: number
   now?: () => Date
+  extraEnv?: Record<string, string>
 }
 
 async function serve(opts: Opts = {}) {
@@ -87,7 +88,7 @@ async function serve(opts: Opts = {}) {
     auth: fakeAuth,
     store,
     spJobs,
-    env: { SCHEDULES_ENABLED: opts.enabled === false ? '0' : '1', DATABRICKS_APP_NAME: 'ai-prism', AI_PRISM_RESOURCE_TAGS: '{"cost_center":"1234"}' },
+    env: { SCHEDULES_ENABLED: opts.enabled === false ? '0' : '1', DATABRICKS_APP_NAME: 'ai-prism', AI_PRISM_RESOURCE_TAGS: '{"cost_center":"1234"}', ...opts.extraEnv },
     minVersion: opts.minVersion ?? 1,
     now: opts.now ?? (() => NOW),
   })
@@ -107,10 +108,10 @@ async function serve(opts: Opts = {}) {
 
 const GOOD = { jobId: 777, scriptVersion: 1, acl: { spLevel: 'CAN_MANAGE_RUN', otherManagers: [] } }
 
-test('the feature flag off: every verb answers 404 schedules_disabled and touches nothing', async () => {
+test('the feature flag off: POST and DELETE answer 404 schedules_disabled and touch nothing', async () => {
   const s = await serve({ enabled: false })
   try {
-    for (const m of ['GET', 'POST', 'DELETE']) {
+    for (const m of ['POST', 'DELETE']) {
       const r = await s.call(m, ANA, m === 'POST' ? GOOD : undefined)
       assert.equal(r.status, 404, m)
       assert.equal(r.json.error, 'schedules_disabled', m)
@@ -118,6 +119,58 @@ test('the feature flag off: every verb answers 404 schedules_disabled and touche
     assert.deepEqual([s.storeCalls, s.spCalls], [[], []])
   } finally {
     s.close()
+  }
+})
+
+test('the feature flag off: GET answers 200 capability feature_off (the UI needs the reason) and reads nothing', async () => {
+  const s = await serve({ enabled: false })
+  try {
+    const r = await s.call('GET', ANA)
+    assert.equal(r.status, 200)
+    assert.equal(r.json.capability, 'feature_off')
+    assert.equal(r.json.state, 'none')
+    assert.equal(r.json.degraded, false)
+    assert.equal(r.json.activateUrl, null)
+    assert.deepEqual([s.storeCalls, s.spCalls], [[], []])
+  } finally {
+    s.close()
+  }
+})
+
+test('GET carries capability ok and degraded false while the feature is on', async () => {
+  const s = await serve()
+  try {
+    const r = await s.call('GET', ANA)
+    assert.equal(r.json.capability, 'ok')
+    assert.equal(r.json.degraded, false)
+  } finally {
+    s.close()
+  }
+})
+
+test('GET builds activateUrl from DATABRICKS_HOST and SCHEDULES_ACTIVATE_PATH, and is null when either is missing (fail closed)', async () => {
+  const both = await serve({ extraEnv: { DATABRICKS_HOST: 'https://adb-1.azuredatabricks.net/', SCHEDULES_ACTIVATE_PATH: '/Workspace/Users/dep@example.com/.bundle/ai-prism/dev/files/schedules/activate' } })
+  const bare = await serve({ extraEnv: { DATABRICKS_HOST: 'adb-1.azuredatabricks.net' } })
+  const none = await serve()
+  try {
+    assert.equal((await both.call('GET', ANA)).json.activateUrl, 'https://adb-1.azuredatabricks.net/#workspace/Workspace/Users/dep@example.com/.bundle/ai-prism/dev/files/schedules/activate')
+    assert.equal((await bare.call('GET', ANA)).json.activateUrl, null)
+    assert.equal((await none.call('GET', ANA)).json.activateUrl, null)
+  } finally {
+    both.close()
+    bare.close()
+    none.close()
+  }
+})
+
+test('activateUrl refuses a path that is not an absolute workspace path, or carries a scheme, query or fragment', async () => {
+  for (const bad of ['schedules/activate', 'https://evil.example/x', '/a b?x=1', '/a#b', '//evil.example/x']) {
+    const s = await serve({ extraEnv: { DATABRICKS_HOST: 'https://adb-1.azuredatabricks.net', SCHEDULES_ACTIVATE_PATH: bad } })
+    try {
+      assert.equal((await s.call('GET', ANA)).json.activateUrl, null, bad)
+    } finally {
+      s.close()
+    }
   }
 })
 
@@ -151,7 +204,7 @@ test('POST of a good registration verifies as the SP and stores it active', asyn
   try {
     const r = await s.call('POST', ANA, GOOD)
     assert.equal(r.status, 200)
-    assert.deepEqual(r.json, { state: 'active', jobId: 777, scriptVersion: 1, verifiedAt: NOW.toISOString(), jobTags: r.json.jobTags, minVersion: 1, appName: 'ai-prism' })
+    assert.deepEqual(r.json, { state: 'active', jobId: 777, scriptVersion: 1, verifiedAt: NOW.toISOString(), jobTags: r.json.jobTags, minVersion: 1, appName: 'ai-prism', capability: 'ok', degraded: false, activateUrl: null })
     assert.deepEqual(s.spCalls, ['get:777'])
     assert.equal(s.rows.get(ANA)?.state, 'active')
     const g = await s.call('GET', ANA)

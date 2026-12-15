@@ -436,6 +436,7 @@ export interface ScheduleRunOutcome {
   unpriced?: boolean
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ACTIVE_RUN = `('claimed', 'dispatched', 'running')`
 
 /**
@@ -639,5 +640,75 @@ export async function readBridgeStates(owners: string[]): Promise<Map<string, { 
     const r = await c.query(`SELECT owner_email, state, code FROM schedule_bridges WHERE owner_email = ANY($1::text[])`, [owners])
     for (const b of r.rows as Raw[]) out.set(b.owner_email, { state: b.state, code: b.code ?? null })
     return out
+  })
+}
+
+// ---- dispatch bookkeeping (sched-t3, design-schedules-jobs.md 5.4, 6.1, 6.3) ----------------------------------------------------------------------
+// The dispatcher and the watchdog write as the scheduler identity, for ONE dispatch each, named by id and owner. The fire route writes as the owner
+// (server/db/scheduleFire.ts).
+
+/**
+ * claimed -> dispatched, for the dispatch and its runs, BEFORE run-now (the fire arrives about 2 minutes later and must find it dispatched). False when it is
+ * no longer `claimed` (another process took it, or it already failed): the caller does not call Jobs.
+ */
+export async function markDispatching(dispatchId: string, ownerEmail: string, o: Now = {}): Promise<boolean> {
+  if (!UUID_RE.test(dispatchId)) return false
+  const now = nowParam(o)
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)} WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' RETURNING id`, [dispatchId, ownerEmail, now])
+    if (!r.rows.length) return false
+    await c.query(`UPDATE schedule_runs SET status = 'dispatched', dispatched_at = ${NOW(2)} WHERE dispatch_id = $1::uuid AND status = 'claimed'`, [dispatchId, now])
+    return true
+  })
+}
+
+/** The Jobs run id of the dispatch, for the watchdog's runs/get. Only while it is waiting for its fire. */
+export async function recordJobRun(dispatchId: string, ownerEmail: string, jobRunId: number): Promise<void> {
+  if (!UUID_RE.test(dispatchId) || !Number.isSafeInteger(jobRunId) || jobRunId <= 0) return
+  await withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    await c.query(`UPDATE schedule_dispatches SET job_run_id = $3::bigint WHERE id = $1::uuid AND owner_email = $2 AND status = 'dispatched'`, [dispatchId, ownerEmail, jobRunId])
+  })
+}
+
+/**
+ * Fails a dispatch that is claimed or dispatched, and its runs, with `code` (each run counted on its schedule). ONE transaction. `pauseOwner` (a permanent
+ * code: the owner is inactive, the bridge or the SP's permission is gone) also pauses EVERY active schedule of the owner as the system, in that same
+ * transaction. `onlyUnfired` (the watchdog) requires the dispatch to be waiting for its fire. Returns false when nothing was waiting (it fired, or it already
+ * failed): then nothing was written.
+ */
+export async function failScheduleDispatch(
+  dispatchId: string,
+  ownerEmail: string,
+  code: string,
+  o: Now & { pauseOwner?: boolean; onlyUnfired?: boolean; failureThreshold?: number } = {}
+): Promise<boolean> {
+  if (!UUID_RE.test(dispatchId) || !/^[a-z_]{1,48}$/.test(code)) return false
+  const now = nowParam(o)
+  const threshold = o.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const d = await c.query(
+      `UPDATE schedule_dispatches SET status = 'failed' WHERE id = $1::uuid AND owner_email = $2 AND status IN ${o.onlyUnfired ? `('dispatched')` : `('claimed', 'dispatched')`} RETURNING id`,
+      [dispatchId, ownerEmail]
+    )
+    if (!d.rows.length) return false
+    const runs = await c.query(
+      `UPDATE schedule_runs SET status = 'failed', error_code = $2, finished_at = ${NOW(3)} WHERE dispatch_id = $1::uuid AND status IN ${ACTIVE_RUN} RETURNING schedule_id::text`,
+      [dispatchId, code, now]
+    )
+    for (const r of runs.rows) {
+      if (!(await applyScheduleOutcome(c, r.schedule_id, { status: 'failed', errorCode: code }, { failureThreshold: threshold, pauseReason: o.pauseOwner ? code : null }, now))) {
+        logger.warn('schedule dispatch: a failed run could not be counted on its schedule', { schedule_id: r.schedule_id })
+      }
+    }
+    if (o.pauseOwner) {
+      await c.query(
+        `UPDATE schedules SET status = 'paused_system', disabled_reason = $2, paused_at = ${NOW(3)}, next_run_at = NULL WHERE owner_email = $1 AND status = 'active'`,
+        [ownerEmail, code, now]
+      )
+    }
+    return true
   })
 }

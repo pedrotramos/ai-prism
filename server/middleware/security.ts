@@ -248,6 +248,8 @@ export const JSON_ROUTE_LIMITS = [
   // scheduled tasks: the activation page registers the caller's bridge, and deactivation forgets it (a few ids and a small ACL report)
   route('POST', '/api/schedules/bridge', 'default'),
   route('DELETE', '/api/schedules/bridge', 'default'),
+  // the bridge job (as the user) starts a dispatch: one UUID
+  route('POST', '/api/schedules/fire', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters

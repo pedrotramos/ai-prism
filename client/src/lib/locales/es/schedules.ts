@@ -1,0 +1,31 @@
+// Scheduled tasks, activation UX (design-schedules-jobs.md 7.1, 14.2). Never "job", "notebook" or "workflow" (schedules.copy.test.ts).
+// **x** renders bold. {app} is the branded app name.
+export default {
+  'schedules.row.title': 'Tareas programadas',
+  'schedules.row.hint': 'Ejecuta tus tareas en el horario marcado, incluso con {app} cerrado.',
+  'schedules.row.checking': 'Verificando…',
+  'schedules.row.unavailable': 'No se pudo verificar las tareas programadas ahora. Inténtalo de nuevo en un momento.',
+  'schedules.off.hover': 'El administrador no ha configurado las tareas programadas.',
+  'schedules.activate.cta': 'Activar tareas programadas',
+  'schedules.activate.title': 'Activar tareas programadas',
+  'schedules.activate.body':
+    'Para ejecutar tus tareas en el horario, incluso con {app} cerrado, necesitamos tu autorización una sola vez. Abriremos una página de Databricks: haz clic en **Ejecutar todo** y espera cerca de 1 minuto. Todo se ejecuta con tus propios permisos, y el consumo de IA queda a tu nombre.',
+  'schedules.activate.disclosure': 'Mientras esté activado, {app} puede iniciar tus tareas en el horario marcado, como máximo 48 veces al día. Puedes desactivarlo cuando quieras.',
+  'schedules.activate.open': 'Abrir y activar',
+  'schedules.activate.later': 'Ahora no',
+  'schedules.activate.waiting': 'Esperando la activación… Cuando la página de Databricks muestre ✓, volveremos aquí solos.',
+  'schedules.activate.timeout': 'No recibimos la confirmación. Vuelve a la página abierta y haz clic en **Ejecutar todo**, o inténtalo de nuevo.',
+  'schedules.activate.retry': 'Intentar de nuevo',
+  'schedules.activate.success': 'Tareas programadas activadas. Tus tareas se ejecutan en el horario marcado.',
+  'schedules.activate.done': 'Listo',
+  'schedules.activate.noLink': 'No pudimos abrir la página de activación. Pide ayuda al administrador.',
+  'schedules.turnOff.title': '¿Desactivar las tareas programadas?',
+  'schedules.turnOff.body': 'Ninguna tarea se ejecutará hasta que lo actives de nuevo.',
+  'schedules.turnOff.confirm': 'Desactivar',
+  'schedules.turnOff.cancel': 'Cancelar',
+  'schedules.turnOff.failed': 'No se pudo desactivar ahora. Inténtalo de nuevo.',
+  'schedules.broken.reactivate': 'Tus tareas programadas se detuvieron porque se eliminó la autorización. Actívalas de nuevo para continuar.',
+  'schedules.broken.contactAdmin': 'Tus tareas programadas se detuvieron por un problema de configuración. Pide ayuda al administrador.',
+  'schedules.degraded.title': 'Tareas programadas inestables',
+  'schedules.degraded.body': 'Algunas ejecuciones fallaron en las últimas horas. Tus tareas siguen programadas y {app} lo intenta de nuevo en el próximo horario.',
+}
