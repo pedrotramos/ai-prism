@@ -102,7 +102,7 @@ test('a candidate that halves the overflow, plus the fit, is accepted (the score
   const { host } = hostOf((html) => (html === CAND ? { lint: report(finding('text_overflow')), html: FITTED, fit: FIT(0.88, 'over_capacity') } : { lint: report(finding('text_overflow'), finding('text_overflow')), fit: FIT(0.64, 'over_capacity') }))
   const out = await run({ host, fit: {}, fix: async () => ({ html: CAND }) })
   assert.equal(out.html, FITTED, 'accepted: 20 -> 10')
-  assert.equal(out.review.rejected?.not_better ?? 0, 0)
+  assert.deepEqual(out.review.after, { text_overflow: 1 })
 })
 
 test('a candidate that is no better after the fit is refused, and the best stays (monotone)', async () => {

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildSlideDocument, SLIDE_STAGE_H, SLIDE_STAGE_W } from '../../shared/slideDocument.ts'
 import { lintInPage, type LintReport } from '../../shared/slideLint/index.ts'
+import { fitInPage, stampForFit, applyFitPatch, type FitOptions, type FitResult } from '../../shared/slideFit/index.ts'
 import { logger } from '../log.ts'
 import { resolveSlideCharts } from './charts.ts'
 import { RenderError, type RenderOptions, type RenderResult, type SlideRenderHost } from './host.ts'
@@ -186,6 +187,39 @@ function abortRace(signal?: AbortSignal): { promise: Promise<never>; dispose: ()
   return { promise, dispose: () => { if (onAbort) signal.removeEventListener('abort', onAbort); onAbort = null } }
 }
 const never = <T>() => new Promise<T>(() => {})
+
+/** Fit passes in one job: the first sizes the text and the chart boxes, the second re-measures the real redraw of a section whose chart boxes the first set. */
+const MAX_FIT_PASSES = 2
+
+/**
+ * The fit of one slide inside the job's page (design-deck-generation §5.2). The html is stamped, painted, fitted in the page and the patch merged into it. When the fit set
+ * a chart box (`data-h`) the in-page measurement only approximated the redraw (nothing in the page can redraw an svg), so the FITTED section is painted again, through the
+ * real chart renderer, and the fit runs once more on it: what the final lint sees is the real redraw. If the passes run out with a chart box still being set, the page is
+ * repainted from the section as it will be saved and the lint reads that. The page is always left painted as the returned section renders.
+ */
+async function fitLoop(html: string, fitOpts: FitOptions, paint: (src: string) => Promise<void>, evaluator: { evaluate<T>(e: string): Promise<T> }): Promise<{ fit: FitResult; html: string | undefined }> {
+  let cur = html
+  let acc: FitResult | null = null
+  let changed = false
+  let settled = false
+  for (let pass = 0; pass < MAX_FIT_PASSES && !settled; pass++) {
+    const stamped = stampForFit(cur)
+    await paint(stamped)
+    const r = await fitInPage(evaluator, fitOpts)
+    settled = !r.patch.some((e) => e.attrs?.['data-h'])
+    let merged: FitResult = r
+    if (acc) {
+      const scale = Math.round(acc.scale * r.scale * 1000) / 1000
+      const outcome: FitResult['outcome'] = r.outcome === 'over_capacity' ? 'over_capacity' : changed || r.patch.length ? 'fitted' : 'clean'
+      merged = { scale, outcome, steps: acc.steps + r.steps, before: acc.before, after: r.after, patch: r.patch.length ? r.patch : acc.patch }
+    }
+    cur = applyFitPatch(stamped, r.patch.length ? merged : { ...r, patch: [] })
+    if (r.patch.length) changed = true
+    acc = merged
+  }
+  if (!settled) await paint(cur)
+  return { fit: acc as FitResult, html: changed ? cur : undefined }
+}
 
 export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost {
   const env = o.env ?? process.env
@@ -371,21 +405,41 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
         await route.abort()
       })
       const page = await ctx.newPage()
-      // the chart figures are drawn on the server first (no page script, offline); `charted` says how many stay empty
-      charted.v = await resolveSlideCharts(html, opts.template as never, { locale: opts.locale })
-      await page.setContent(buildSlideDocument(charted.v.html, opts.template ?? null, { version: opts.version ?? 1, mode: 'check' }), { waitUntil: 'load' })
-      const cdp = await ctx.newCDPSession(page)
+      let cdp: CdpLike | null = null
       const evaluator = {
         evaluate: async <T>(expression: string): Promise<T> => {
-          const res = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+          const res = await (cdp as CdpLike).send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
           if (res?.exceptionDetails) throw new Error(`page evaluate failed: ${firstLine(res.exceptionDetails.exception?.description || res.exceptionDetails.text)}`)
           return res?.result?.value as T
         },
       }
-      await evaluator.evaluate('document.fonts.ready.then(function(){return true})')
+      // One paint: the chart figures are drawn on the server first (no page script, offline; `charted` says how many stay empty), then the document is built and the
+      // fonts settle. A figure box (`data-h`) is read by the real chart renderer here, so a repaint of a fitted section is the true redraw.
+      const paint = async (src: string) => {
+        charted.v = await resolveSlideCharts(src, opts.template as never, { locale: opts.locale })
+        await page.setContent(buildSlideDocument(charted.v.html, opts.template ?? null, { version: opts.version ?? 1, mode: 'check' }), { waitUntil: 'load' })
+        cdp ??= await (ctx as ContextLike).newCDPSession(page)
+        await evaluator.evaluate('document.fonts.ready.then(function(){return true})')
+      }
+      let fit: FitResult | undefined
+      let fittedHtml: string | undefined
+      const fitOpts = opts.fit && typeof opts.fit === 'object' ? opts.fit : null
+      let painted = false
+      if (fitOpts) {
+        try {
+          const done = await fitLoop(html, fitOpts, paint, evaluator)
+          fit = done.fit
+          fittedHtml = done.html
+          painted = true
+        } catch {
+          // a fit that cannot run never costs the slide its review: the plain render follows (a browser that died fails that one too, and says so). Nothing of the error is logged.
+          logger.warn('slide_render_fit_failed')
+        }
+      }
+      if (!painted) await paint(html)
       const lint: LintReport = await lintInPage(evaluator, { dsFontFamilies: [], ...opts.lint })
       const png = opts.png === false ? undefined : await page.screenshot({ type: 'png' })
-      return { lint, png }
+      return { lint, png, fit, fittedHtml }
     })()
     work.catch(() => {})
 
@@ -395,9 +449,11 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
     })
     const abort = abortRace(opts.signal)
     try {
-      const { lint, png } = await Promise.race([work, timeout, abort.promise, r.gone])
+      const { lint, png, fit, fittedHtml } = await Promise.race([work, timeout, abort.promise, r.gone])
       const result: RenderResult = { lint, ...(charted.v && charted.v.figures ? { charts: { figures: charted.v.figures, unrendered: charted.v.unrendered } } : {}), metrics: { queuedMs: 0, renderMs: Math.round((performance.now() - t0) * 10) / 10, requestsBlocked: blocked } }
       if (png) result.png = png
+      if (fit) result.fit = fit
+      if (fittedHtml !== undefined) result.html = fittedHtml
       return result
     } catch (e) {
       if (e instanceof RenderError) throw e

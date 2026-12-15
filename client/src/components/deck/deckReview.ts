@@ -13,6 +13,8 @@ export interface ReviewSummaryLike {
   findings?: Array<{ index: number; rule: string; text: string }>
   /** a bound or a cancel cut the review short (server/deckReview.ts DeckReviewSummary.stop) */
   stop?: 'budget' | 'cancelled'
+  /** slides the deterministic fit resized (server/deckReview.ts DeckReviewSummary.fitted) */
+  fitted?: number
 }
 
 export type ChipState = 'building' | 'checking' | 'fixing' | 'ok' | 'fixed' | 'alerts' | 'skipped'
@@ -75,10 +77,12 @@ export interface SummaryView {
   skipped: number
   /** the review stopped early for this reason: shown, never silent */
   stop?: 'budget' | 'cancelled'
+  /** slides resized to fit: shown as one line, never silent */
+  fitted?: number
 }
 
-const stopOf = (s: ReviewSummaryLike): { stop?: 'budget' | 'cancelled' } => (s.stop === 'budget' || s.stop === 'cancelled' ? { stop: s.stop } : {})
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+const stopOf = (s: ReviewSummaryLike): { stop?: 'budget' | 'cancelled'; fitted?: number } => ({ ...(s.stop === 'budget' || s.stop === 'cancelled' ? { stop: s.stop } : {}), ...(count(s.fitted) ? { fitted: count(s.fitted) } : {}) })
 
 /**
  * What a finished review says to the user. Null = say nothing: no review, `off` (the operator turned the check off, so there is nothing to disclose and a

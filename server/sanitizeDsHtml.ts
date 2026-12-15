@@ -496,6 +496,9 @@ function cleanDeckAttribs(tag: string, attribs: Attribs, removed: DeckRemoved): 
       removed.handler.push(...hostsInScript(v, removed))
       continue
     }
+    // the fit's own attributes (design-deck-generation §5.7): the mark is a scale of the lattice, digits only; a stamp is the engine's scaffolding and never persists
+    if (k === 'data-pf') continue
+    if (k === 'data-prism-fit' && !/^(?:0\.\d{1,3}|1)$/.test(v)) continue
     if (DECK_DROP_ATTRS.has(k)) {
       const h = hostOfUrl(v)
       if (h) removed.url.push(h)

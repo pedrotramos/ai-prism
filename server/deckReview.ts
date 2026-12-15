@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { Parser } from 'htmlparser2'
 import { completeWithUsage, modelById, AUX_FAST_MODEL } from './llm.ts'
 import { buildDsStyleContract, buildFixMessages, buildVisionMessages, VISION_RULES } from './deckHtmlPolicy.ts'
-import type { DsTemplate, SlideBrief, VisionFinding } from './deckHtmlPolicy.ts'
+import type { DsTemplate, FixHint, SlideBrief, VisionFinding } from './deckHtmlPolicy.ts'
 import { getSlideRenderHost, isUnavailable, RenderError, visualReviewMode } from './slideRender/host.ts'
 import type { SlideRenderHost } from './slideRender/host.ts'
 import { startSpan, finishSpan } from './telemetry.ts'
@@ -27,6 +27,7 @@ import { logger } from './log.ts'
 import { score } from '../shared/slideLint/types.ts'
 import type { LintFinding, LintReport, LintRule } from '../shared/slideLint/types.ts'
 import type { SlideDocTemplate, SlideDocVersion } from '../shared/slideDocument.ts'
+import type { FitOptions, FitResult } from '../shared/slideFit/index.ts'
 import { sanitizeHtmlDeck } from './blocks.ts'
 
 export type ReviewMode = 'off' | 'lint' | 'full'
@@ -86,6 +87,8 @@ export interface DeckReviewSummary {
   findings?: ReviewFinding[]
   /** a bound or the user ended work the deck still wanted: the deck was delivered with less review than it asked for (shown in the Studio) */
   stop?: 'budget' | 'cancelled'
+  /** slides the deterministic fit resized (absent: none, or the fit was off) */
+  fitted?: number
 }
 
 type Usage = Record<string, number>
@@ -107,6 +110,10 @@ export interface SlideReview {
   findings?: Array<{ rule: string; text: string; path?: string }>
   /** fix candidates the loop threw away, by reason (counts only) */
   rejected?: Partial<Record<RejectReason, number>>
+  /** what the deterministic fit did to the slide the review hands on (absent: the fit was off, or the slide was not rendered) */
+  fit?: { scale: number; outcome: FitResult['outcome'] }
+  /** measurements the fit took on this slide, over every render of it (telemetry) */
+  fitSteps?: number
 }
 /** Why a fix candidate was not used: a content-guard reason, or one of the loop's own refusals. */
 export type RejectReason = GuardReason | 'budget' | 'empty' | 'identical' | 'fix_failed' | 'render_failed' | 'not_better' | 'vision_not_better'
@@ -467,7 +474,8 @@ export function parseVisionIssues(text: string): VisionFinding[] | null {
 // ---------------------------------------------------------------- one slide
 
 /** `maxTokens` is the output cap the budget granted: the gateway request must carry it. */
-export type FixFn = (html: string, findings: Array<LintFinding | VisionFinding>, signal: AbortSignal, maxTokens: number) => Promise<{ html: string; usage?: Usage | null } | null>
+/** `hint` is only given when the fit is on: the round, whether the last candidate was refused, and the measured target. */
+export type FixFn = (html: string, findings: Array<LintFinding | VisionFinding>, signal: AbortSignal, maxTokens: number, hint?: FixHint) => Promise<{ html: string; usage?: Usage | null } | null>
 export type VisionFn = (png: Buffer, signal: AbortSignal, maxTokens: number) => Promise<{ issues: VisionFinding[]; usage?: Usage | null } | null>
 export interface ReviewDeps {
   host: SlideRenderHost
@@ -481,7 +489,9 @@ export interface ReviewDeps {
   docVersion?: SlideDocVersion
   locale?: string
   /** input tokens of a fix request for this slide and these findings (the real messages' size); a default estimate when absent */
-  estimateFixTokens?: (html: string, findings: Array<LintFinding | VisionFinding>) => number
+  estimateFixTokens?: (html: string, findings: Array<LintFinding | VisionFinding>, hint?: FixHint) => number
+  /** the deterministic fit, run by the render host on every render (FIT0 and after every candidate); absent = no fit, the loop as it was */
+  fit?: FitOptions
 }
 
 // What the budget is asked for. The input of a fix is its prompt (the DS contract is the big part), estimated at 3 chars a token, on the safe side; the output is the
@@ -494,7 +504,7 @@ const VISION_OUTPUT_MAX = 600
 /** The margin every input estimate carries on top of chars / 3 (see the token contract at BudgetState). */
 export const INPUT_ESTIMATE_MARGIN = 1.25
 export const withInputMargin = (rawTokens: number): number => Math.ceil(rawTokens * INPUT_ESTIMATE_MARGIN)
-export const defaultFixEstimate = (html: string, findings: unknown[]): number => withInputMargin(Math.ceil((FIX_PROMPT_OVERHEAD_CHARS + html.length + JSON.stringify(findings).length) / 3))
+export const defaultFixEstimate = (html: string, findings: unknown[], _hint?: unknown): number => withInputMargin(Math.ceil((FIX_PROMPT_OVERHEAD_CHARS + html.length + JSON.stringify(findings).length) / 3))
 /** The least output a fix is useful with (the section whole, plus a margin) and the most it is allowed to ask for. */
 export function fixOutputBounds(html: string): { min: number; max: number } {
   const body = Math.ceil(html.length / 3)
@@ -508,6 +518,31 @@ const countsOf = (r: Pick<LintReport, 'findings'>): Partial<Record<LintRule, num
   const c: Partial<Record<LintRule, number>> = {}
   for (const f of r.findings) c[f.rule] = (c[f.rule] ?? 0) + 1
   return c
+}
+
+/**
+ * How much the content must shrink, measured: the worst overflow among the findings (px) as a share of the box it overflows (the content height of that block), at most
+ * 90%. A finding with no overflow measure says nothing; none measurable = no target.
+ */
+export function measuredTargetOf(findings: Array<{ rule: string; box?: { h?: number }; detail?: Record<string, unknown> }>): { px: number; pct: number } | null {
+  let best: { px: number; pct: number } | null = null
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  for (const f of findings) {
+    if (f.rule !== 'text_overflow' && f.rule !== 'out_of_bounds') continue
+    const d = f.detail ?? {}
+    const px = Math.ceil(n(d.by) || n(d.scrollH) - n(d.clientH))
+    if (!(px > 0)) continue
+    const h = n(f.box?.h) > 0 ? n(f.box?.h) : 720
+    const pct = Math.min(90, Math.max(1, Math.ceil((100 * px) / h)))
+    if (!best || px > best.px) best = { px, pct }
+  }
+  return best
+}
+
+/** DECK_FIT: the fit is on unless the variable says off|0|false|no. The options are the engine's defaults (`{}`); undefined = no fit at all. */
+export function fitOptionsOf(env: Record<string, string | undefined> = process.env): FitOptions | undefined {
+  const v = String(env.DECK_FIT ?? '').trim().toLowerCase()
+  return v === 'off' || v === '0' || v === 'false' || v === 'no' ? undefined : {}
 }
 
 /** `<section>…</section>` out of a model reply (fences and chatter dropped), or '' when there is none. */
@@ -573,17 +608,20 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   deps.emit('checking')
   const briefText = briefTextOf(brief)
   const wantPng = deps.mode === 'full'
-  const render = async (html: string) => {
-    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal }), signal)
+  type Best = { html: string; report: LintReport; png?: Buffer; fit?: SlideReview['fit'] }
+  // the host fits the slide in the page it renders (FIT0 on the first render, and again on every candidate): what comes back is the fitted section and the lint OF it
+  const render = async (html: string): Promise<{ r: Awaited<ReturnType<SlideRenderHost['render']>>; best: (cand?: string) => Best }> => {
+    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal, ...(deps.fit ? { fit: deps.fit } : {}) }), signal)
     review.renderMs += r.metrics?.renderMs ?? 0
-    return r
+    if (r.fit) review.fitSteps = (review.fitSteps ?? 0) + (r.fit.steps || 0)
+    return { r, best: () => ({ html: r.html ?? html, report: r.lint, png: r.png, ...(r.fit ? { fit: { scale: r.fit.scale, outcome: r.fit.outcome } } : {}) }) }
   }
-  let best: { html: string; report: LintReport; png?: Buffer }
+  let best: Best
   try {
-    const r = await render(original)
+    const { r, best: first } = await render(original)
     // a chart region the check could not draw is not reviewed: the slide is skipped (so the deck is incomplete), never passed
     if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered')
-    best = { html: original, report: r.lint, png: r.png }
+    best = first()
   } catch (e) {
     return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))
   }
@@ -597,9 +635,9 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
 
   // One fix call: the budget admits it (or not) in one step, the request carries the granted output cap, the call can be ended by the deadline, and the
   // reservation is settled whatever happens (a call that never answered is charged in full). The candidate is then guarded and rendered; null = nothing usable.
-  const tryFix = async (findings: Array<LintFinding | VisionFinding>, attempt: number): Promise<{ html: string; report: LintReport; png?: Buffer } | null> => {
+  const tryFix = async (findings: Array<LintFinding | VisionFinding>, attempt: number, hint?: FixHint): Promise<Best | null> => {
     const bounds = fixOutputBounds(best.html)
-    const res = budget.reserve({ kind: 'fix', inputTokens: (deps.estimateFixTokens ?? defaultFixEstimate)(best.html, findings), minOutput: bounds.min, maxOutput: bounds.max })
+    const res = budget.reserve({ kind: 'fix', inputTokens: (deps.estimateFixTokens ?? defaultFixEstimate)(best.html, findings, hint), minOutput: bounds.min, maxOutput: bounds.max })
     if (!res) {
       blocked = true
       reject('budget')
@@ -611,7 +649,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
     let usage: Usage | null | undefined = null
     let threw = false
     try {
-      out = await abortable(deps.fix(best.html, findings, signal, res.maxTokens), signal)
+      out = await abortable(hint ? deps.fix(best.html, findings, signal, res.maxTokens, hint) : deps.fix(best.html, findings, signal, res.maxTokens), signal)
       usage = out?.usage
     } catch (e) {
       if (signal.aborted) blocked = true
@@ -647,8 +685,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
       return null
     }
     try {
-      const r = await render(cand)
-      return { html: cand, report: r.lint, png: r.png }
+      return (await render(cand)).best()
     } catch {
       reject('render_failed')
       return null
@@ -657,13 +694,22 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
 
   // lint rounds: the first when there is any finding, the next only while an error remains
   let rounds = 0
+  let refused = false
   while (rounds < lim.maxLintFixes && !signal.aborted && !blocked) {
     const errors = best.report.findings.some((f) => f.severity === 'error')
     if (rounds === 0 ? best.report.findings.length === 0 : !errors) break
     rounds++
-    const cand = await tryFix(best.report.findings, rounds)
-    if (cand && acceptCandidate(best.report, cand.report)) best = cand
-    else if (cand) reject('not_better')
+    // with the fit on, the call carries the round, whether the last candidate was refused and the measured target: its input is never the previous one
+    const target = deps.fit ? measuredTargetOf(best.report.findings) : null
+    const hint: FixHint | undefined = deps.fit ? { round: rounds, retry: refused, ...(target ? { target } : {}) } : undefined
+    const cand = await tryFix(best.report.findings, rounds, hint)
+    if (cand && acceptCandidate(best.report, cand.report)) {
+      best = cand
+      refused = false
+    } else {
+      refused = true
+      if (cand) reject('not_better')
+    }
   }
 
   // vision: once, on the best render; a high issue earns one fix, kept when it is not worse (acceptVisionCandidate: the lint cannot see what the vision saw)
@@ -689,7 +735,10 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
         review.vision = high.length ? 'issues' : 'ok'
         if (high.length) {
           if (lim.maxVisionFixes > 0 && !signal.aborted) {
-            const cand = await tryFix(high, rounds + 1)
+            // the vision fix hears the lint findings still open as well (the lint and the eye each see what the other cannot)
+            const target = deps.fit ? measuredTargetOf(best.report.findings) : null
+            const hint: FixHint | undefined = deps.fit ? { round: rounds + 1, retry: false, ...(target ? { target } : {}) } : undefined
+            const cand = await tryFix([...best.report.findings, ...high], rounds + 1, hint)
             if (cand && acceptVisionCandidate(best.report, cand.report)) {
               best = cand
               review.vision = 'ok'
@@ -702,6 +751,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
 
   review.after = countsOf(best.report)
+  if (best.fit) review.fit = best.fit
   review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '', path: f.path })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
   // any finding left, warnings included, or a high vision issue left: the slide is an issue
   if (best.report.findings.length > 0 || review.vision === 'issues') {
@@ -751,6 +801,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   const all: ReviewFinding[] = []
   let budgetStop = false
   let cancelStop = false
+  let fitted = 0
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
     if (r.reason === 'budget') budgetStop = true
@@ -760,13 +811,14 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
       continue
     }
     s.checked++
+    if (r.fit && (r.fit.outcome === 'fitted' || (r.fit.outcome === 'over_capacity' && r.fit.scale < 1))) fitted++
     if (r.outcome === 'fixed') s.fixed++
     if (r.outcome === 'issues') s.issues++
     for (const [k, n] of Object.entries(groupedCounts(r.findings, r.after))) if (n) s.remaining[k] = (s.remaining[k] ?? 0) + n
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -878,6 +930,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
   const mode = reviewModeOf(env)
   if (mode === 'off') return null
   const limits = budgetFromEnv(env)
+  const fitOpts = fitOptionsOf(env)
   const budget = createBudget(limits, opts.now)
   const own = new AbortController()
   const signal = opts.signal ? AbortSignal.any([opts.signal, own.signal]) : own.signal
@@ -902,13 +955,13 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
   let tailStartedAt: number | null = null
   const nowFn = opts.now ?? Date.now
 
-  const messagesOf = (html: string, findings: Array<LintFinding | VisionFinding>) => buildFixMessages({ dsContract }, html, findings)
-  const fix: FixFn = async (html, findings, sig, maxTokens) => {
-    const { text, usage } = await completeWithUsage(opts.token as string, model, messagesOf(html, findings) as never, { maxTokens: Math.min(maxTokens, FIX_MAX_TOKENS, ceiling), temperature: 0.2, signal: sig, usageKind: USAGE_KIND })
+  const messagesOf = (html: string, findings: Array<LintFinding | VisionFinding>, hint?: FixHint) => buildFixMessages({ dsContract }, html, findings, hint)
+  const fix: FixFn = async (html, findings, sig, maxTokens, hint) => {
+    const { text, usage } = await completeWithUsage(opts.token as string, model, messagesOf(html, findings, hint) as never, { maxTokens: Math.min(maxTokens, FIX_MAX_TOKENS, ceiling), temperature: 0.2, signal: sig, usageKind: USAGE_KIND })
     add(usage)
     return { html: text, usage }
   }
-  const estimateFixTokens = (html: string, findings: Array<LintFinding | VisionFinding>) => withInputMargin(Math.ceil(JSON.stringify(messagesOf(html, findings)).length / 3))
+  const estimateFixTokens = (html: string, findings: Array<LintFinding | VisionFinding>, hint?: FixHint) => withInputMargin(Math.ceil(JSON.stringify(messagesOf(html, findings, hint)).length / 3))
   const vision: VisionFn | null = visionModel
     ? async (png, sig, maxTokens) => {
         visionCalls++
@@ -935,7 +988,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
         out = { html, review }
       } else {
         try {
-          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens })
+          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens, ...(fitOpts ? { fit: fitOpts } : {}) })
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
           logger.warn(`deck review: the slide review failed (${errTag(e)})`)
@@ -979,6 +1032,12 @@ function reportTelemetry(reviews: SlideReview[], s: DeckReviewSummary, x: { fixC
     const skipped = reviews.find((r) => r.outcome === 'skipped' && r.reason)?.reason // a stop on a slide that was reviewed is `stop`, not a skip
     if (skipped) attrs.skipped_reason = skipped
     if (s.stop) attrs.stop = s.stop
+    const fits = reviews.filter((r) => r.fit)
+    if (fits.length) {
+      for (const o of ['clean', 'fitted', 'over_capacity'] as const) attrs[`fit_${o}`] = fits.filter((r) => r.fit!.outcome === o).length
+      attrs.fit_scale_p50 = pct(fits.map((r) => r.fit!.scale), 50)
+      attrs.fit_steps_sum = reviews.reduce((a, r) => a + (r.fitSteps ?? 0), 0)
+    }
     for (const r of reviews) for (const [k, n] of Object.entries(r.rejected ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
     for (const r of reviews) {
       for (const [k, n] of Object.entries(r.before)) attrs[`before_${k}`] = ((attrs[`before_${k}`] as number) ?? 0) + (n ?? 0)

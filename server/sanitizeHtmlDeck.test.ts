@@ -332,7 +332,7 @@ test('repeat reads of the same stored slide are memoized and give the same outpu
 // ---- F4: the fit's mark and the figure box survive a save (§5.3) ------------------------------------------------------------
 
 test('F4: data-prism-fit and a fitted figure box (data-h) survive the deck sanitizer, with the inline px values the fit wrote', () => {
-  const out = one('<section class="slide" data-prism-fit="0.88"><h2 style="font-size:34px;line-height:40px">T</h2><figure data-prism-chart="x" data-size="half" data-h="260"></figure></section>')
+  const out = one('<section class="slide" data-prism-fit="0.88"><h2 style="font-size:34px;line-height:40px">T</h2><div class="box" data-size="half" data-h="260">c</div></section>')
   assert.match(out, /data-prism-fit="0\.88"/)
   assert.match(out, /data-h="260"/)
   assert.match(out, /font-size:\s*34px/)
