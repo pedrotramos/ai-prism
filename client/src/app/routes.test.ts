@@ -113,3 +113,11 @@ test('#/agents/studio/:id is the Agent Studio of one agent, built back; a non-nu
   assert.deepEqual(parseRoute('#/agents/studio/12/x'), { view: 'chat', sessionId: null })
   assert.deepEqual(parseRoute('#/agents/new'), { view: 'agentNew' })
 })
+
+test('#/schedules is "Meus agendamentos"; the W4-4 scheduled agents page moved to #/agents/schedules (sched-t5)', () => {
+  assert.deepEqual(parseRoute('#/schedules'), { view: 'schedules' })
+  assert.equal(routeHash({ view: 'schedules' }), '#/schedules')
+  assert.deepEqual(parseRoute('#/agents/schedules'), { view: 'agentSchedules' })
+  assert.equal(routeHash({ view: 'agentSchedules' }), '#/agents/schedules')
+  assert.deepEqual(parseRoute('#/agents/schedules/9'), { view: 'chat', sessionId: null })
+})

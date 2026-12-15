@@ -1,0 +1,260 @@
+// "Meus agendamentos" against a real Postgres as the non-owner app role with FORCE RLS (sched-t5, design-schedules-jobs.md 14.3 T5):
+//   owner-only list / edit / pause / resume / delete / history / unread, a second user sees nothing and gets "not found" on another's ids,
+//   admin_paused (edit and resume refuse), the 48-fires-per-24-h cap on an edit, "Executar agora" (one pending run per schedule: run_pending).
+//   node --test server/db/schedulesOwner.pg.test.ts
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const env = process.env
+env.PGHOST ||= '127.0.0.1'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
+env.PGUSER ||= 'ai_prism'
+env.PGPASSWORD ||= 'ai_prism'
+env.PGSSLMODE ||= 'disable'
+env.LOCAL_DEV_MODE ||= '1'
+env.LOCAL_PGVECTOR = '1'
+delete env.DATABRICKS_CLIENT_ID
+delete env.DATABRICKS_CLIENT_SECRET
+const ADMIN_DB = env.PGDATABASE || 'ai_prism'
+const SUPERUSER = env.PGUSER
+const APP_ROLE = env.ISOLATION_APP_ROLE || 'ai_prism_app'
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+const SCRATCH = `sch1_${stamp}`
+const conn = (database: string, user = SUPERUSER) => ({ host: env.PGHOST, port: Number(env.PGPORT), user, password: env.PGPASSWORD, database, ssl: false, connectionTimeoutMillis: 2000 })
+
+async function skipReason(): Promise<string | null> {
+  if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
+  const c = new pg.Client(conn(ADMIN_DB))
+  try {
+    await c.connect()
+    const ext = await c.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`)
+    return ext.rows.length ? null : 'pgvector is not installed on this Postgres'
+  } catch (e) {
+    return `no Postgres at ${env.PGHOST}:${env.PGPORT} (${(e as { code?: string }).code})`
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const SKIP = await skipReason()
+const skip = SKIP || false
+
+let raw: pg.Client // the superuser on the scratch database: fixtures and raw checks, past RLS
+let sched: typeof import('./agentScheduler.ts')
+let S: typeof import('./schedules.ts')
+const grantsLog = { log() {}, warn() {} }
+
+async function setup() {
+  const adm = new pg.Client(conn(ADMIN_DB))
+  await adm.connect()
+  try {
+    const hasRole = await adm.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
+    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    await adm.query(`CREATE DATABASE ${SCRATCH}`)
+  } finally {
+    await adm.end()
+  }
+  raw = new pg.Client(conn(SCRATCH))
+  await raw.connect()
+  await raw.query(`CREATE EXTENSION IF NOT EXISTS vector`)
+  const { migrateUp } = await import('./migrate.ts')
+  const { applyAppGrants } = await import('./grants.ts')
+  await migrateUp(raw, { log: grantsLog })
+  await applyAppGrants(raw, { role: APP_ROLE, log: grantsLog })
+  env.PGDATABASE = SCRATCH
+  env.PGUSER = APP_ROLE
+  sched = await import('./agentScheduler.ts')
+  S = await import('./schedules.ts')
+}
+if (!SKIP) await setup()
+
+after(async () => {
+  if (SKIP) return
+  await raw?.end().catch(() => {})
+  const adm = new pg.Client(conn(ADMIN_DB))
+  await adm.connect().catch(() => {})
+  await adm.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${SCRATCH}' AND pid <> pg_backend_pid()`).catch(() => {})
+  await adm.query(`DROP DATABASE IF EXISTS ${SCRATCH}`).catch(() => {})
+  await adm.end().catch(() => {})
+})
+
+const MIN = 60_000
+let seq = 0
+const owner = (tag = 'o') => `${tag}-${stamp}-${++seq}@test.invalid`
+const q = async (sql: string, params: unknown[] = []) => (await raw.query(sql, params)).rows
+const clean = async () => {
+  await q(`DELETE FROM schedule_runs`)
+  await q(`DELETE FROM schedule_dispatches`)
+  await q(`DELETE FROM schedule_bridges`)
+  await q(`DELETE FROM schedules`)
+}
+const HOURLY = { freq: 'hourly' as const, minute: 0, tz: 'UTC' }
+const DAILY = { freq: 'daily' as const, hour: 8, minute: 0, tz: 'UTC' }
+
+async function make(email: string, over: { name?: string; cadence?: unknown } = {}) {
+  return S.createSchedule(email, { name: over.name ?? 'Resumo diário', prompt: 'Resuma as vendas de ontem', cadence: (over.cadence ?? DAILY) as never, language: 'pt' })
+}
+const bridge = (email: string) => q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, verified_at) VALUES ($1, 42, 1, 'active', now()) ON CONFLICT (owner_email) DO UPDATE SET state = 'active'`, [email])
+const addRun = async (id: string, email: string, o: { status?: string; session?: boolean; opened?: boolean } = {}) => {
+  let sid: string | null = null
+  if (o.session) sid = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'Execução', 'm') RETURNING id::text`, [email]))[0].id
+  const r = await q(
+    `INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, session_id, finished_at, opened_at) VALUES ($1::bigint, $2, now() - ($3 || ' minutes')::interval, $4, $5::bigint, now(), CASE WHEN $6::boolean THEN now() END) RETURNING id::text`,
+    [id, email, String(++seq), o.status ?? 'succeeded', sid, o.opened === true]
+  )
+  return { runId: r[0].id as string, sessionId: sid }
+}
+
+test('list: the owner\'s schedules with their text; a second user sees nothing', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const b = owner('b')
+  const s = await make(a, { name: 'Vendas' })
+  const mine = await S.listScheduleViews(a)
+  assert.deepEqual(mine.map((x) => [x.id, x.name, x.prompt, x.status]), [[s.id, 'Vendas', 'Resuma as vendas de ontem', 'active']])
+  assert.ok(mine[0]!.nextRunAt)
+  assert.deepEqual(await S.listScheduleViews(b), [])
+})
+
+test('IDOR: another user gets null/false on every id operation and changes nothing', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const b = owner('b')
+  const s = await make(a)
+  const { sessionId } = await addRun(s.id, a, { session: true })
+  assert.equal(await S.updateSchedule(b, s.id, { prompt: 'hijack' }), null)
+  assert.equal(await S.setSchedulePaused(b, s.id, true), false)
+  assert.equal(await S.deleteSchedule(b, s.id), false)
+  assert.equal(await S.listScheduleRuns(b, s.id), null)
+  assert.equal(await S.markRunOpened(b, sessionId!), 0)
+  assert.deepEqual(await S.unreadRunSessions(b), [])
+  const r = await q(`SELECT s.status, k.prompt, r.opened_at FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id JOIN schedule_runs r ON r.schedule_id = s.id WHERE s.id = $1`, [s.id])
+  assert.deepEqual([r[0].status, r[0].prompt, r[0].opened_at], ['active', 'Resuma as vendas de ontem', null])
+  assert.equal(sched && (await sched.queueManualRun(b, s.id)).kind, 'not_found')
+  // the sanctioned ids are not ids at all
+  assert.equal(await S.updateSchedule(a, "1; DROP TABLE schedules", { prompt: 'x' }), null)
+})
+
+test('edit: prompt, name and cadence; a new cadence recomputes the slot of an active schedule and leaves a paused one unscheduled', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const before = (await q(`SELECT next_run_at FROM schedules WHERE id = $1`, [s.id]))[0].next_run_at as Date
+  const v = await S.updateSchedule(a, s.id, { prompt: 'Outro texto', name: 'Novo nome', cadence: { freq: 'hourly', minute: 15, tz: 'UTC' } as never })
+  assert.equal(v!.prompt, 'Outro texto')
+  assert.equal(v!.name, 'Novo nome')
+  assert.equal(v!.cadence.freq, 'hourly')
+  const after = (await q(`SELECT next_run_at FROM schedules WHERE id = $1`, [s.id]))[0].next_run_at as Date
+  assert.notEqual(+after, +before)
+  assert.ok(+after - Date.now() <= 3_700_000 && +after > Date.now())
+  await S.setSchedulePaused(a, s.id, true)
+  await S.updateSchedule(a, s.id, { cadence: { freq: 'daily', hour: 9, minute: 0, tz: 'UTC' } as never })
+  assert.equal((await q(`SELECT next_run_at FROM schedules WHERE id = $1`, [s.id]))[0].next_run_at, null)
+})
+
+test('edit validates: sub-hour or unknown cadences, empty or long text', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const code = async (p: object) => ((await S.updateSchedule(a, s.id, p as never).catch((e) => e)) as { code?: string }).code
+  assert.equal(await code({ cadence: { freq: 'minutely', minute: 0, tz: 'UTC' } }), 'schedule_invalid')
+  assert.equal(await code({ cadence: { freq: 'hourly', minute: 0, tz: 'Mars/Base' } }), 'timezone_invalid')
+  assert.equal(await code({ name: '' }), 'name_invalid')
+  assert.equal(await code({ prompt: 'x'.repeat(4001) }), 'prompt_invalid')
+  assert.equal(await code({}), 'schedule_invalid')
+})
+
+test('the 48-fires-per-24-h cap counts every active schedule of the owner: an edit that would pass it is refused (cadence_cap), a pause frees room', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const h1 = await make(a, { cadence: HOURLY })
+  const h2 = await make(a, { cadence: HOURLY }) // 24 + 24 = 48: at the cap, allowed
+  const d = await make(a)
+  assert.equal(((await S.updateSchedule(a, d.id, { cadence: HOURLY as never }).catch((e) => e)) as { code?: string }).code, 'cadence_cap')
+  assert.equal((await q(`SELECT cadence ->> 'freq' AS f FROM schedules WHERE id = $1`, [d.id]))[0].f, 'daily')
+  await S.setSchedulePaused(a, h2.id, true)
+  assert.equal((await S.updateSchedule(a, d.id, { cadence: HOURLY as never }))!.cadence.freq, 'hourly')
+  // another owner's schedules never count against this one
+  const b = owner('b')
+  await make(b, { cadence: HOURLY })
+  await make(b, { cadence: HOURLY })
+  assert.ok(await make(owner('c'), { cadence: HOURLY }))
+  void h1
+})
+
+test('pause and resume; delete removes the content and the runs; admin_paused refuses edit, pause and resume but not delete', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  assert.equal(await S.setSchedulePaused(a, s.id, true), true)
+  assert.equal((await S.listScheduleViews(a))[0]!.status, 'paused_user')
+  assert.equal(await S.setSchedulePaused(a, s.id, false), true)
+  assert.equal((await S.listScheduleViews(a))[0]!.status, 'active')
+  await q(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1`, [s.id])
+  const code = async (p: Promise<unknown>) => ((await p.catch((e) => e)) as { code?: string }).code
+  assert.equal(await code(S.setSchedulePaused(a, s.id, false)), 'admin_paused')
+  assert.equal(await code(S.setSchedulePaused(a, s.id, true)), 'admin_paused')
+  assert.equal(await code(S.updateSchedule(a, s.id, { prompt: 'x' })), 'admin_paused')
+  assert.equal((await S.listScheduleViews(a))[0]!.status, 'paused_admin')
+  await addRun(s.id, a)
+  assert.equal(await S.deleteSchedule(a, s.id), true)
+  assert.deepEqual([(await q(`SELECT 1 FROM schedule_contents WHERE schedule_id = $1`, [s.id])).length, (await q(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1`, [s.id])).length], [0, 0])
+})
+
+test('history and the unread flag: runs newest first with their chat; opening the chat clears the dot, once', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const r1 = await addRun(s.id, a, { session: true })
+  const r2 = await addRun(s.id, a, { session: true, opened: true })
+  const r3 = await addRun(s.id, a, { status: 'skipped' })
+  const runs = (await S.listScheduleRuns(a, s.id))!
+  assert.deepEqual(runs.map((x) => [x.id, x.unread]), [[r1.runId, true], [r2.runId, false], [r3.runId, false]])
+  assert.equal(runs[0]!.sessionId, r1.sessionId)
+  assert.equal((await S.listScheduleViews(a))[0]!.unread, 1)
+  assert.deepEqual(await S.unreadRunSessions(a), [r1.sessionId])
+  assert.equal(await S.markRunOpened(a, r1.sessionId!), 1)
+  assert.equal(await S.markRunOpened(a, r1.sessionId!), 0)
+  assert.deepEqual(await S.unreadRunSessions(a), [])
+  assert.equal((await S.listScheduleViews(a))[0]!.unread, 0)
+})
+
+test('"Executar agora": queues one manual run + dispatch for the owner; a second one while it is pending is run_pending; not activated and admin_paused are told apart', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const none = await sched.queueManualRun(a, s.id)
+  assert.equal(none.kind, 'not_activated')
+  await bridge(a)
+  const first = await sched.queueManualRun(a, s.id)
+  assert.equal(first.kind, 'queued')
+  if (first.kind !== 'queued') return
+  assert.equal(first.dispatch.ownerEmail, a)
+  assert.equal(first.dispatch.bridgeJobId, 42)
+  assert.equal(first.dispatch.runs.length, 1)
+  const row = (await q(`SELECT trigger, status FROM schedule_runs WHERE id = $1`, [first.dispatch.runs[0]!.runId]))[0]
+  assert.deepEqual([row.trigger, row.status], ['manual', 'claimed'])
+  assert.equal((await sched.queueManualRun(a, s.id)).kind, 'run_pending')
+  assert.equal((await q(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1`, [s.id])).length, 1)
+  // the same manual run, concurrently: exactly one wins
+  const t = await make(a)
+  const both = await Promise.all([sched.queueManualRun(a, t.id), sched.queueManualRun(a, t.id)])
+  assert.deepEqual(both.map((x) => x.kind).sort(), ['queued', 'run_pending'])
+  await q(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1`, [t.id])
+  await q(`UPDATE schedule_runs SET status = 'failed' WHERE schedule_id = $1`, [t.id])
+  assert.equal((await sched.queueManualRun(a, t.id)).kind, 'admin_paused')
+})
+
+test('the list and the content stay owner-only for an admin and for the scheduler identity (the new reads add no policy)', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  assert.deepEqual(await rows({ email: owner('adm'), admin: true }, `SELECT 1 FROM schedule_contents WHERE schedule_id = $1`, [s.id]), [])
+  assert.deepEqual(await rows({ scheduler: true }, `SELECT 1 FROM schedule_contents WHERE schedule_id = $1`, [s.id]), [])
+})
