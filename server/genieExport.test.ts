@@ -1195,7 +1195,7 @@ const linkClassLine = async (external_link: string, allowInsecureLinks = false) 
   }
 }
 for (const [label, link, cls] of [
-  ['http', 'http://storage.example.invalid/chunk/0?X-Amz-Signature=sig-not-a-secret', 'http'],
+  ['http', 'http://storage.example.invalid/chunk/0?X-Amz-Signature=sig-not-a-secret', 'http_host_other'],
   ['dbfs', 'dbfs:/Volumes/main/s/v/result-0.csv?token=tok-not-a-secret', 'dbfs'],
   ['s3', 's3://bucket-not-real/key/result-0.csv?sig=sig-not-a-secret', 's3'],
   ['relative', '/api/2.0/sql/statements/st-1/result/chunks/0/download?sig=sig-not-a-secret', 'relative'],
@@ -1217,4 +1217,149 @@ for (const [label, link, cls] of [
 test('link_invalid: an https link is accepted (not a scheme failure); http is accepted only with allowInsecureLinks, as before', async () => {
   const ok = await linkClassLine('http://127.0.0.1:1/never', true) // insecure allowed: it is then fetched (and fails to connect: a storage_network failure, not link_invalid)
   assert.ok(ok.found.every((l) => !l.includes('link_invalid')), ok.found.join('\n'))
+})
+
+// ---- an `http` presigned link is upgraded to https for known cloud-storage hosts, and refused otherwise (P1b redeploy round 2) ---------------------------
+// The restricted session answered the chunk request with an `http:` link. A presigned link signs host, path and query, not the scheme, so a known
+// cloud-storage host is fetched over https (same host, path and query); any other http link stays refused, and the log names the host CLASS, never the host.
+async function httpLinkRun(link: string, opts: { env?: Record<string, string | undefined>; storage?: (url: string, n: number) => globalThis.Response | Promise<globalThis.Response> } = {}) {
+  const lines: string[] = []
+  const previous = setLogWriter((line) => lines.push(String(line)))
+  const fetched: string[] = []
+  const authSeen: string[] = []
+  const redirectModes: (RequestRedirect | undefined)[] = []
+  let storageCalls = 0
+  const fetcher = async (input: string | URL | globalThis.Request, init?: RequestInit) => {
+    const url = String(input)
+    if (url.includes('/result/chunks/0')) {
+      return new Response(JSON.stringify({ external_links: [{ chunk_index: 0, external_link: link, http_headers: { Authorization: 'Bearer not-forwarded', 'x-ms-blob-type': 'BlockBlob' }, expiration: '2099-01-01T00:00:00.000Z' }] }), { status: 200 })
+    }
+    if (url.includes('/cancel')) return new Response('{}', { status: 200 })
+    fetched.push(url)
+    authSeen.push(new Headers((init?.headers as HeadersInit) || {}).get('authorization') ?? '')
+    redirectModes.push(init?.redirect)
+    return opts.storage ? opts.storage(url, storageCalls++) : new Response('a,n,b\nx,1,y\n', { status: 200 })
+  }
+  const service = createExportService({ env: { DATABRICKS_HOST: 'https://adb-1234.5.azuredatabricks.net', ...(opts.env || {}) }, fetch: fetcher as typeof fetch, audit: () => {} })
+  const now = Date.now()
+  const entry = { id: 'qa', email: 'qa@example.invalid', token: 'fixture', kind: 'genie-one', title: 'fixture', source: { sessionId: 's', messageId: 'm', callId: 'c' }, statementId: 'st', state: 'ready' as const, startedAt: now, expiresAt: now + 60_000, columns: [{ name: 'a', type: 'STRING' }, { name: 'n', type: 'INT' }, { name: 'b', type: 'STRING' }], totalChunks: 1, streaming: false, cancelled: false, ac: new AbortController() }
+  const chunks: Buffer[] = []
+  const res: any = new Writable({ write(chunk, _e, done) { (this as Writable & { headersSent: boolean }).headersSent = true; chunks.push(Buffer.from(chunk)); done() } })
+  res.headersSent = false
+  res.status = function (status: number) { this.statusCode = status; return this }
+  res.setHeader = () => {}
+  let error: unknown = null
+  try { await service.pipeFile(entry as never, 'fixture', res) } catch (caught) { error = caught }
+  setLogWriter(previous)
+  return { fetched, authSeen, redirectModes, error, lines, warnings: lines.filter((l) => l.includes('genie_export_file_failed')), body: Buffer.concat(chunks).toString() }
+}
+
+const Q = '?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=sig-not-a-secret&X-Amz-Expires=900'
+for (const [label, host] of [
+  ['S3 regional', 'bucket.s3.us-west-2.amazonaws.com'],
+  ['S3 global', 'bucket.s3.amazonaws.com'],
+  ['Azure blob', 'acct.blob.core.windows.net'],
+  ['Azure dfs', 'acct.dfs.core.windows.net'],
+  ['GCS', 'storage.googleapis.com'],
+  ['the workspace host', 'adb-1234.5.azuredatabricks.net'],
+  ['a mixed-case S3 host', 'Bucket.S3.US-West-2.AmazonAWS.com'],
+] as const) {
+  test(`http link upgrade: ${label} -> fetched as https with the same host, path and query; no Authorization is forwarded`, async () => {
+    const r = await httpLinkRun(`http://${host}/some/key/result-0.csv${Q}`)
+    assert.equal(r.error, null)
+    assert.deepEqual(r.fetched, [`https://${host.toLowerCase()}/some/key/result-0.csv${Q}`])
+    assert.deepEqual(r.authSeen, [''])
+    assert.equal(r.body.replace(/^\uFEFF/, ''), 'a,n,b\nx,1,y\n')
+    assert.deepEqual(r.warnings, [])
+  })
+}
+
+test('http link upgrade: an explicit default port (:80) is dropped; a non-default port is refused and never fetched', async () => {
+  const ok = await httpLinkRun(`http://bucket.s3.amazonaws.com:80/k${Q}`)
+  assert.deepEqual(ok.fetched, [`https://bucket.s3.amazonaws.com/k${Q}`])
+  const bad = await httpLinkRun(`http://bucket.s3.amazonaws.com:8080/k${Q}`)
+  assert.deepEqual(bad.fetched, [])
+  assert.match(bad.warnings[0] ?? '', /link_invalid: scheme_http_port\b/)
+})
+
+for (const [label, link, cls] of [
+  ['a look-alike (suffix trick)', 'http://evil.amazonaws.com.attacker.io/k', 'other'],
+  ['a look-alike (prefix trick)', 'http://amazonaws.com.evil.example/k', 'other'],
+  ['the bare apex', 'http://amazonaws.com/k', 'other'],
+  ['userinfo hiding the host', 'http://bucket.s3.amazonaws.com@attacker.io/k', 'other'],
+  ['an IPv4 address', 'http://169.254.169.254/latest/meta-data', 'ip'],
+  ['an IPv6 address', 'http://[::1]/k', 'ip'],
+  ['localhost', 'http://localhost/k', 'localhost'],
+  ['a localhost subdomain', 'http://x.localhost/k', 'localhost'],
+  ['an unknown host', 'http://storage.example.invalid/k', 'other'],
+] as const) {
+  test(`http link upgrade: ${label} is refused as scheme_http_host_${cls}; nothing is fetched, nothing of the link is logged`, async () => {
+    const r = await httpLinkRun(`${link}${Q}`)
+    assert.equal(r.error instanceof GenieExportError ? r.error.status : null, 502)
+    assert.deepEqual(r.fetched, [], 'doFetch was never called for storage')
+    assert.equal(r.warnings.length, 1)
+    assert.match(r.warnings[0]!, new RegExp(`link_invalid: scheme_http_host_${cls}\\b`))
+    assert.ok(!/sig-not-a-secret|X-Amz|attacker|169\.254|evil|example\.invalid|bucket/.test(r.lines.join('\n')), 'no part of the link in the log')
+  })
+}
+
+test('http link upgrade: a failed fetch after the upgrade logs the storage stage with the upgrade marker (and still no link)', async () => {
+  const net = await httpLinkRun(`http://bucket.s3.amazonaws.com/k${Q}`, { storage: () => { throw Object.assign(new Error('boom bucket.s3.amazonaws.com'), { code: 'ECONNRESET' }) } })
+  assert.match(net.warnings[0] ?? '', /storage_network: upgraded_https:ECONNRESET/)
+  const st = await httpLinkRun(`http://bucket.s3.amazonaws.com/k${Q}`, { storage: () => new Response('no', { status: 400 }) })
+  assert.match(st.warnings[0] ?? '', /storage: upgraded_https, upstream_status=400/)
+  for (const r of [net, st]) assert.ok(!/sig-not-a-secret|X-Amz|amazonaws/.test(r.lines.join('\n')), 'no link in the log')
+})
+
+test('http link upgrade: a 403 on the upgraded link asks for a fresh link once, and the retry is upgraded too', async () => {
+  const r = await httpLinkRun(`http://bucket.s3.amazonaws.com/k${Q}`, { storage: (_u, n) => (n === 0 ? new Response('expired', { status: 403 }) : new Response('a,n,b\nx,1,y\n', { status: 200 })) })
+  assert.equal(r.error, null)
+  assert.equal(r.fetched.length, 2)
+  assert.ok(r.fetched.every((u) => u.startsWith('https://bucket.s3.amazonaws.com/')))
+})
+
+test('a non-upgraded https link failing in storage carries no upgrade marker', async () => {
+  const r = await httpLinkRun(`https://bucket.s3.amazonaws.com/k${Q}`, { storage: () => new Response('no', { status: 400 }) })
+  assert.match(r.warnings[0] ?? '', /storage: upstream_status=400/)
+  assert.ok(!r.warnings[0]!.includes('upgraded_https'))
+})
+
+test('http link upgrade: a valid uppercase workspace URL cannot misclassify another host as the workspace', async () => {
+  const r = await httpLinkRun(`http://https/k${Q}`, { env: { DATABRICKS_HOST: 'HTTPS://adb-1234.5.azuredatabricks.net' } })
+  assert.deepEqual(r.fetched, [])
+  assert.match(r.warnings[0] ?? '', /link_invalid: scheme_http_host_other\b/)
+})
+
+test('storage fetch does not auto-follow redirects to another host or down to http', async () => {
+  const r = await httpLinkRun(`https://bucket.s3.amazonaws.com/k${Q}`)
+  assert.deepEqual(r.redirectModes, ['manual'])
+})
+
+test('storage redirect: a 3xx from storage is a refusal (storage stage, redirect marker), never followed, body not read', async () => {
+  for (const [link, marker] of [[`https://bucket.s3.amazonaws.com/k${Q}`, /storage: redirect, upstream_status=302/], [`http://bucket.s3.amazonaws.com/k${Q}`, /storage: upgraded_https:redirect, upstream_status=302/]] as const) {
+    const r = await httpLinkRun(link, { storage: () => new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/x' } }) })
+    assert.equal(r.fetched.length, 1, 'no second request')
+    assert.match(r.warnings[0] ?? '', marker)
+    assert.ok(!/169\.254|sig-not-a-secret/.test(r.lines.join('\n')))
+  }
+})
+
+test('workspace host parsing: scheme case, missing scheme, trailing slash and path all give the same workspace host; garbage matches nothing', async () => {
+  for (const host of ['HTTPS://adb-1234.5.azuredatabricks.net', 'adb-1234.5.azuredatabricks.net', 'https://adb-1234.5.azuredatabricks.net/', 'Https://ADB-1234.5.azuredatabricks.net/some/path/']) {
+    const r = await httpLinkRun(`http://adb-1234.5.azuredatabricks.net/k${Q}`, { env: { DATABRICKS_HOST: host } })
+    assert.deepEqual(r.fetched, [`https://adb-1234.5.azuredatabricks.net/k${Q}`], host)
+  }
+  for (const host of ['', '   ', 'https://', 'ftp://adb-1234.5.azuredatabricks.net', 'http://[bad', 'http:/abc', 'https:abc', 'https:///abc', 'https:///adb-1234.5.azuredatabricks.net', 'https://abc', 'abc', 'localhost', 'https://127.0.0.1', '10.0.0.1', 'https://[::1]']) {
+    const r = await httpLinkRun(`http://adb-1234.5.azuredatabricks.net/k${Q}`, { env: { DATABRICKS_HOST: host } })
+    assert.deepEqual(r.fetched, [], `fails closed for ${JSON.stringify(host)}`)
+    assert.match(r.warnings[0] ?? '', /scheme_http_host_other/)
+  }
+})
+
+test('workspace host parsing: malformed scheme-like values match nothing', async () => {
+  for (const host of ['http:/adb-1234.5.azuredatabricks.net', 'https:/adb-1234.5.azuredatabricks.net']) {
+    const r = await httpLinkRun(`http://http/k${Q}`, { env: { DATABRICKS_HOST: host } })
+    assert.deepEqual(r.fetched, [], `fails closed for ${JSON.stringify(host)}`)
+    assert.match(r.warnings[0] ?? '', /scheme_http_host_other/)
+  }
 })
