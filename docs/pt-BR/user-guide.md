@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/user-guide.md source-hash=864cb1464362a0c967483c309be5421847f59e10 status=current -->
+<!-- i18n: source=docs/user-guide.md source-hash=606b980a1447f5786e9237e968ca263f2f5915d8 status=current -->
 # Guia do usuário
 
 [English](../user-guide.md) · **Português (Brasil)** · [Español](../es/user-guide.md)
@@ -137,10 +137,11 @@ ordem:
    "Estimativa a preço de tabela". É o mesmo valor do selo de custo, e cada
    usuário vê o seu. Se não puder ser carregado, avisa e oferece **Tentar de
    novo**; um valor desatualizado fica marcado.
-6. **Sua conta**, embaixo à esquerda: o e-mail com que você entrou, um botão que
-   alterna entre o tema claro e o escuro e a engrenagem que abre as
-   Configurações. No celular, a engrenagem fecha a barra lateral e abre as
-   Configurações.
+6. **Sua conta**, embaixo à esquerda: seu nome e e-mail, com um chevron que
+   mostra que dá para clicar. Clique para abrir o menu da conta:
+   **Configurações**, **Aparência** (Sistema, Claro ou Escuro), **Idioma da
+   interface** e, para admins, **Custos** e **Observabilidade**. No celular, a
+   barra lateral fecha quando você abre as Configurações.
 
 Enquanto a lista carrega, você vê linhas cinzas do mesmo tamanho, para nada
 pular quando as conversas chegam. Sem conversas ainda, a lista avisa e oferece
@@ -150,7 +151,8 @@ pular quando as conversas chegam. Sem conversas ainda, a lista avisa e oferece
 
 No computador, a seta ao lado do logotipo recolhe a barra lateral num trilho
 estreito com as mesmas ações em ícones: expandir, Nova conversa, Buscar
-conversas, Projetos, Agentes, o tema, Configurações e sua conta (admins abrem Custos e Observabilidade no menu da conta). Passe
+conversas, Projetos, Agentes e sua conta. O ícone da conta abre o mesmo menu da conta
+(Configurações, Aparência, Idioma da interface e, para admins, Custos e Observabilidade). Passe
 o mouse sobre um ícone para ver o nome. Sua escolha fica guardada neste
 navegador.
 
@@ -239,8 +241,8 @@ idioma da interface em **Padrão (navegador)** (Configurações, Preferências),
 o AI Prism segue o idioma do navegador. Se o navegador usar qualquer outro
 idioma, a interface aparece em inglês.
 
-O tema segue o seu sistema (claro ou escuro) até você escolher um: use o botão de lua no
-fim da barra lateral, ou **Aparência** em Configurações → Preferências, que oferece **Sistema**, **Claro**
+O tema segue o seu sistema (claro ou escuro) até você escolher um: abra o menu da conta (clique no seu nome ou avatar, embaixo à esquerda da barra
+lateral) e escolha **Aparência**, ou use **Aparência** em Configurações → Preferências, que oferece **Sistema**, **Claro**
 e **Escuro**.
 Trocar entre os temas claro e escuro faz as cores mudarem suavemente em
 200 ms. Se o sistema operacional estiver configurado para reduzir movimento,

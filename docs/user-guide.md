@@ -135,9 +135,11 @@ order:
    and the note "List-price estimate". It is the same figure as the cost pill,
    and every user sees their own. If it cannot be loaded it says so and offers
    **Try again**; a figure that is out of date is marked.
-6. **Your account**, at the bottom left: the e-mail you are signed in with, a
-   button that switches between the light and dark theme, and the gear that
-   opens Settings. On a phone the gear closes the sidebar and opens them.
+6. **Your account**, at the bottom left: your name and e-mail, with a chevron
+   that shows it is clickable. Click it to open the account menu: **Settings**,
+   **Appearance** (System, Light or Dark), **Interface language** and, for
+   admins, **Costs** and **Observability**. On a phone the sidebar closes when
+   you open Settings.
 
 While the list loads you see grey placeholder rows of the same size, so
 nothing jumps when the conversations arrive. With no conversations yet, the
@@ -147,7 +149,8 @@ list says so and offers **Start your first chat**.
 
 On a computer, the arrow next to the logo collapses the sidebar into a narrow
 rail with the same actions as icons: expand, New chat, Search chats, Projects,
-Agents, the theme, Settings and your account (admins open Costs and Observability from the account menu). Hover an icon to see its
+Agents and your account. The account icon opens the same account menu (Settings,
+Appearance, Interface language and, for admins, Costs and Observability). Hover an icon to see its
 name. Your choice is remembered on this browser.
 
 The sidebar is a rail by itself when the window is 1100 px wide or less. Hover
@@ -232,8 +235,8 @@ the interface language set to **Default (browser)** (Settings, Preferences),
 AI Prism follows your browser's language. If your browser uses any other language, the
 interface is shown in English.
 
-The theme follows your system (light or dark) until you choose one: use the moon button at the bottom of the
-sidebar, or **Appearance** in Settings → Preferences, which offers **System**, **Light** and **Dark**.
+The theme follows your system (light or dark) until you choose one: open the account menu (click your name or avatar at the bottom left of the
+sidebar) and choose **Appearance**, or use **Appearance** in Settings → Preferences, which offers **System**, **Light** and **Dark**.
 Switching between light and dark themes fades the colours over 200 ms. If
 your operating system is set to reduce motion, the switch is instant.
 
