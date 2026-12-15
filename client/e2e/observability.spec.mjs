@@ -103,7 +103,7 @@ async function open(browser, variant = { theme: 'light', mobile: false }, { tabs
 
 const seriousOrCritical = (res) => res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
 
-test('an admin opens Observability from the sidebar: tabs come from meta and the build flag, schedules stays hidden', async ({ browser, baseURL }) => {
+test('an admin opens Observability from the account menu: tabs come from meta and the build flag, schedules stays hidden', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser)
   await routeObs(page, { meta: () => ({ json: { ...META, tabs: { ...META.tabs, schedules: true } } }) }) // even a server that says true
   await page.goto(`${baseURL}/#/chat`)
@@ -159,7 +159,7 @@ test('#/observability/schedules falls back to activity; the e2e override reveals
   await b.ctx.close()
 })
 
-test('a non-admin has no sidebar entry and the deep link says "admins only" (no data request beyond meta)', async ({ browser, baseURL }) => {
+test('a non-admin has no account menu entry and the deep link says "admins only" (no data request beyond meta)', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await page.route('**/api/me', (r) => r.fulfill({ json: { email: 'user@example.com', isAdmin: false, isOwner: false } }))
   const seen = await routeObs(page, { meta: () => ({ status: 403 }) })
@@ -667,7 +667,7 @@ async function routeQueue(page, init = {}) {
 }
 const PENDING_META = { json: { ...META, pendingAgentRequests: 2 } }
 
-test('Agent approvals: the tab and the sidebar entry carry the pending count from meta; no count, no badge', async ({ browser, baseURL }) => {
+test('Agent approvals: the tab and the account menu entry carry the pending count from meta; no count, no badge', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await routeObs(page, { meta: () => PENDING_META })
   await routeQueue(page)
