@@ -45,7 +45,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   // effective opacity compounds down the tree (`all` is in document order, so a parent is seen first):
   // text under an element at opacity ~0 is not on screen, like display:none
   const effOpacity = new Map<Element, number>()
-  const hidden = (cs: CSSStyleDeclaration, op: number) => cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || op <= 0.01
+  const hidden = (cs: CSSStyleDeclaration, op: number) => cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || op <= 0.01 + 1e-9
   const visible: Element[] = []
   for (const el of all) {
     work++

@@ -203,6 +203,18 @@ test('text_too_small: opacity 0 on the element itself, and a compounded ~0 opaci
   assert.equal((await run(mk('<p style="font-size:8px;opacity:.5">faint</p>'))).findings.length, 1)
 })
 
+test('opacity threshold equality: compounded .2 × .05 is hidden from all text rules', async () => {
+  const rep = await run({
+    html: '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px">'
+      + '<p style="position:absolute;left:80px;top:100px;margin:0">Visible title</p>'
+      + '<div style="opacity:.2"><p style="font-size:8px;opacity:.05">Small boundary text</p></div>'
+      + '<div style="opacity:.2"><p style="position:absolute;left:80px;top:104px;margin:0;opacity:.05">Hidden twin on top</p></div>'
+      + '<div style="opacity:.2"><p style="position:absolute;left:1300px;top:300px;margin:0;opacity:.05">Hidden off the stage</p></div></section>',
+    opts: { dsFontFamilies: [] },
+  })
+  assert.deepEqual(rep.findings.filter((f) => ['text_too_small', 'text_overlap', 'out_of_bounds'].includes(f.rule)), [])
+})
+
 test('invisible (opacity 0) text is also kept out of text_overlap and out_of_bounds', async () => {
   const html = '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px">'
     + '<p style="position:absolute;left:80px;top:100px;margin:0">Visible title</p>'
