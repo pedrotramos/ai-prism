@@ -162,6 +162,30 @@ describe('schedule proposal card, per turn route', { skip: SKIP }, () => {
     for (const r of runs) assert.equal(proposalsOf(r.answer)[0]?.cadence?.tz, 'Europe/Madrid', r.route)
   })
 
+  test('the click, through the real app: the staged card is accepted by its id alone, once, for its owner only; the client\'s own text is never used', async () => {
+    const first = (await viaEachRoute(SCHED_PROMPT))[0]!
+    const card = proposalsOf(first.answer)[0]
+    assert.ok(card?.proposalId, 'the persisted card carries the server id')
+    const accept = (body: Loose, email = USER) =>
+      fetch(`${base}/api/schedules/proposals/accept`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-email': email }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: (await r.json()) as Loose }))
+    // another user's request with this id: indistinguishable from an unknown id
+    assert.equal((await accept({ proposalId: card.proposalId }, `other-${RUN}@test.invalid`)).status, 404)
+    assert.equal(await scheduleCount(), 0)
+    // the owner, with a forged prompt and cadence in the body: the staged ones are used
+    const ok = await accept({ proposalId: card.proposalId, prompt: 'forged prompt', cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, status: 'active' })
+    assert.equal(ok.status, 201, JSON.stringify(ok.body))
+    assert.equal(ok.body.status, 'paused_system') // no bridge in this database
+    assert.equal(ok.body.needsActivation, true)
+    const row = (await query(`SELECT k.prompt, k.name, s.cadence FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id WHERE s.owner_email = $1`, [USER]))[0]
+    assert.equal(row.prompt, 'Summarise last week sales by region')
+    assert.equal(row.cadence.freq, 'weekly')
+    // a second click is the same schedule
+    const again = await accept({ proposalId: card.proposalId })
+    assert.deepEqual({ status: again.status, id: again.body.id, alreadyCreated: again.body.alreadyCreated }, { status: 200, id: ok.body.id, alreadyCreated: true })
+    assert.equal(await scheduleCount(), 1)
+    await query(`DELETE FROM schedules WHERE owner_email = $1`, [USER])
+  })
+
   test('a trivial turn is not offered the tool, on any route', async () => {
     for (const r of await viaEachRoute((m) => `quanto é 2+2? ${m}`)) assert.ok(!r.tools.includes('propose_schedule'), `${r.route}: not offered`)
   })

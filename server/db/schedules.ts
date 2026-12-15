@@ -10,6 +10,7 @@ import { nextOccurrence } from '../agents/schedule.ts'
 import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
+import { schedulesLockName } from '../lockKeys.ts'
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
 export const JITTER_WINDOW_MS = 90_000
@@ -114,8 +115,8 @@ const row = (r: Raw): ScheduleRow => ({
   nextRunAt: r.next_run_at, lastRunAt: r.last_run_at, lastRunStatus: r.last_run_status, runCount: r.run_count, consecutiveFailures: r.consecutive_failures, createdAt: r.created_at,
 })
 
-/** Creates a schedule and its content in one transaction, as the owner. Tells this process's engine the new slot (no read). */
-export async function createSchedule(ownerEmail: string, input: ScheduleInput): Promise<ScheduleRow> {
+/** The insert of a schedule and its content inside the caller's transaction (as the owner). Validates like createSchedule. */
+async function insertSchedule(c: DbClient, ownerEmail: string, input: ScheduleInput): Promise<ScheduleRow> {
   const cadence = parseCadence(input.cadence)
   const name = String(input.name ?? '').trim()
   const prompt = String(input.prompt ?? '')
@@ -123,18 +124,99 @@ export async function createSchedule(ownerEmail: string, input: ScheduleInput): 
   if (prompt.length < 1 || prompt.length > 4000) throw new ScheduleError('prompt_invalid')
   const active = (input.status ?? 'active') === 'active'
   const next = active ? nextSlot(cadence, new Date(), ownerEmail) : null
-  const made = await withTx(ownerEmail, null, async (c: DbClient) => {
-    const r = await c.query(
-      `INSERT INTO schedules (owner_email, cadence, model, tools, status, disabled_reason, paused_at, next_run_at)
-       VALUES ($1, $2::jsonb, $3, $4::text[], $5, $6, CASE WHEN $5 = 'active' THEN NULL ELSE now() END, $7::timestamptz)
-       RETURNING ${COLS}`,
-      [ownerEmail, JSON.stringify(cadence), input.model ?? null, input.tools ?? [], active ? 'active' : 'paused_system', active ? null : (input.disabledReason ?? 'not_activated'), next]
-    )
-    await c.query(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt, language) VALUES ($1::bigint, $2, $3, $4, $5)`, [r.rows[0].id, ownerEmail, name, prompt, input.language ?? null])
-    return row(r.rows[0])
-  })
+  const r = await c.query(
+    `INSERT INTO schedules (owner_email, cadence, model, tools, status, disabled_reason, paused_at, next_run_at)
+     VALUES ($1, $2::jsonb, $3, $4::text[], $5, $6, CASE WHEN $5 = 'active' THEN NULL ELSE now() END, $7::timestamptz)
+     RETURNING ${COLS}`,
+    [ownerEmail, JSON.stringify(cadence), input.model ?? null, input.tools ?? [], active ? 'active' : 'paused_system', active ? null : (input.disabledReason ?? 'not_activated'), next]
+  )
+  await c.query(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt, language) VALUES ($1::bigint, $2, $3, $4, $5)`, [r.rows[0].id, ownerEmail, name, prompt, input.language ?? null])
+  return row(r.rows[0])
+}
+
+/** Creates a schedule and its content in one transaction, as the owner. Tells this process's engine the new slot (no read). */
+export async function createSchedule(ownerEmail: string, input: ScheduleInput): Promise<ScheduleRow> {
+  const made = await withTx(ownerEmail, null, (c: DbClient) => insertSchedule(c, ownerEmail, input))
   if (made.nextRunAt) notifySchedulesChanged({ nextDueAt: made.nextRunAt })
   return made
+}
+
+/** How long a staged proposal can still be accepted: the card is for the answer in front of the user, not for an old chat. */
+export const PROPOSAL_TTL_MS = 24 * 3600_000
+
+export type AcceptOutcome =
+  | { kind: 'created'; schedule: ScheduleRow; needsActivation: boolean }
+  | { kind: 'exists'; id: string; status: string; needsActivation: boolean }
+  | { kind: 'not_found' }
+  | { kind: 'expired' }
+  | { kind: 'used' }
+  /** the proposal itself or the envelope refuses it: schedule_too_frequent | schedule_limit | schedule_invalid | timezone_invalid */
+  | { kind: 'refused'; code: string }
+
+/**
+ * The click on a proposal card, as ONE transaction under the owner's lock (design-schedules-jobs.md 14.3 T6):
+ *   - the proposal is the SERVER's staged record, found by its id in the caller's OWN answers (chat_messages joined to her chat_sessions, so another
+ *     user's id is not_found), at most PROPOSAL_TTL_MS old. The text, cadence and zone are read from it; nothing the client sent is used;
+ *   - it is single use: the schedule's id is written into the staged block, and a second accept (a double click, two tabs, a retry) gets that schedule
+ *     back (`exists`), or `used` when she has since deleted it. The lock makes two overlapping accepts one;
+ *   - the envelope (`check`: the floor and her maximum, counted under the lock) and the bridge state decide the status: active only with an active
+ *     bridge, else paused_system (not_activated, or the broken bridge's code).
+ */
+export async function acceptScheduleProposal(
+  ownerEmail: string,
+  proposalId: string,
+  check: (cadence: AgentSchedule, count: number) => string | null,
+  now: Date = new Date()
+): Promise<AcceptOutcome> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proposalId)) return { kind: 'not_found' }
+  const id = proposalId.toLowerCase()
+  const out = await withTx(ownerEmail, null, async (c: DbClient): Promise<AcceptOutcome> => {
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
+    const found = (
+      await c.query(
+        `SELECT m.id, m.created_at, m.blocks FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+          WHERE s.user_email = $1 AND m.role = 'assistant' AND m.blocks @> $2::jsonb ORDER BY m.id DESC LIMIT 1`,
+        [ownerEmail, JSON.stringify([{ type: 'schedule-proposal', proposalId: id }])]
+      )
+    ).rows[0]
+    const block = (found?.blocks as Array<Record<string, any>> | undefined)?.find((b) => b?.type === 'schedule-proposal' && b.proposalId === id)
+    if (!found || !block) return { kind: 'not_found' }
+    if (now.getTime() - new Date(found.created_at).getTime() > PROPOSAL_TTL_MS) return { kind: 'expired' }
+    if (typeof block.refusal === 'string') return { kind: 'refused', code: block.refusal }
+    if (typeof block.acceptedScheduleId === 'string') {
+      const have = (await c.query(`SELECT status FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [block.acceptedScheduleId, ownerEmail])).rows[0]
+      return have ? { kind: 'exists', id: block.acceptedScheduleId, status: have.status, needsActivation: have.status === 'paused_system' } : { kind: 'used' }
+    }
+    let cadence: AgentSchedule
+    try {
+      cadence = parseCadence(block.cadence)
+    } catch (e) {
+      return { kind: 'refused', code: e instanceof ScheduleError ? e.code : 'schedule_invalid' }
+    }
+    const count = Number((await c.query(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [ownerEmail])).rows[0].n)
+    const refusal = check(cadence, count)
+    if (refusal) return { kind: 'refused', code: refusal }
+    const bridge = (await c.query(`SELECT state, code FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
+    const active = bridge?.state === 'active'
+    const language = block.language === 'pt' || block.language === 'en' || block.language === 'es' ? block.language : null
+    const schedule = await insertSchedule(c, ownerEmail, {
+      name: String(block.name ?? ''),
+      prompt: String(block.prompt ?? ''),
+      cadence,
+      language,
+      status: active ? 'active' : 'paused_system',
+      ...(active ? {} : { disabledReason: bridge?.state === 'broken' && bridge.code ? bridge.code : 'not_activated' }),
+    })
+    // single use: the staged block remembers the schedule it became
+    await c.query(
+      `UPDATE chat_messages SET blocks = (SELECT jsonb_agg(CASE WHEN b ->> 'proposalId' = $2 THEN b || jsonb_build_object('acceptedScheduleId', $3::text) ELSE b END ORDER BY ord)
+                                            FROM jsonb_array_elements(blocks) WITH ORDINALITY AS t(b, ord)) WHERE id = $1`,
+      [found.id, id, schedule.id]
+    )
+    return { kind: 'created', schedule, needsActivation: !active }
+  })
+  if (out.kind === 'created' && out.schedule.nextRunAt) notifySchedulesChanged({ nextDueAt: out.schedule.nextRunAt })
+  return out
 }
 
 /** The owner's schedules, newest first. */
@@ -145,22 +227,6 @@ export async function listSchedules(ownerEmail: string): Promise<ScheduleRow[]> 
 /** How many schedules the owner has (any status): the envelope's per-user maximum counts them all. One read, scoped to the owner. */
 export async function countSchedules(ownerEmail: string): Promise<number> {
   return withTx(ownerEmail, null, async (c: DbClient) => Number((await c.query(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [ownerEmail])).rows[0].n))
-}
-
-/**
- * The owner's schedule that already has exactly this text and cadence, or null: a proposal card clicked twice (or again after a reload) is one schedule.
- * Reads schedule_contents (owner-only RLS) joined to the owner's own schedules.
- */
-export async function findSameSchedule(ownerEmail: string, input: { name: string; prompt: string; cadence: AgentSchedule }): Promise<{ id: string; status: string } | null> {
-  const cadence = parseCadence(input.cadence)
-  return withTx(ownerEmail, null, async (c: DbClient) => {
-    const r = await c.query(
-      `SELECT s.id::text AS id, s.status FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email
-        WHERE s.owner_email = $1 AND s.cadence = $2::jsonb AND k.name = $3 AND k.prompt = $4 ORDER BY s.id DESC LIMIT 1`,
-      [ownerEmail, JSON.stringify(cadence), String(input.name ?? '').trim(), String(input.prompt ?? '')]
-    )
-    return r.rows[0] ? { id: r.rows[0].id, status: r.rows[0].status } : null
-  })
 }
 
 /** The text of the owner's schedule, or null (not hers, or none). */

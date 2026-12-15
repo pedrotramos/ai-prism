@@ -91,10 +91,12 @@ test('the card shows the label, the next run, the prompt and the financial notic
 
 test('the full prompt remains visible before the user confirms it', async ({ browser }) => {
   const prompt = Array.from({ length: 10 }, (_, i) => `Action ${i + 1}: summarize the source data and report the findings.`).join('\n')
-  const { ctx, card } = await open(browser, { block: PROPOSAL({ prompt }) })
+  const { ctx, page, card } = await open(browser, { block: PROPOSAL({ prompt }) })
   const promptElement = card.locator('p').first()
   const metrics = await promptElement.evaluate((el) => ({ clientHeight: el.clientHeight, scrollHeight: el.scrollHeight }))
   expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight)
+  await expect(card).toContainText('Action 10: summarize') // the last line is on screen, not behind a clamp
+  if (SHOTS) await shot(page, 'card-long-prompt')
   await ctx.close()
 })
 
@@ -113,8 +115,7 @@ test('the click with an active bridge saves it once and the card says it is sche
   await card.getByRole('button', { name: 'Schedule', exact: true }).click()
   await expect(card.getByRole('status')).toContainText(/scheduled/i)
   expect(s.accepts).toHaveLength(1)
-  expect(Object.keys(s.accepts[0]).sort()).toEqual(['cadence', 'language', 'name', 'prompt'])
-  expect(s.accepts[0].cadence.freq).toBe('weekly')
+  expect(s.accepts[0]).toEqual({ proposalId: '11111111-1111-4111-8111-111111111111' }) // only the server's id: no text, no cadence
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toHaveCount(0) // no second click
   await shot(page, 'card-scheduled-dark')
@@ -155,6 +156,15 @@ test('the server refusing at click time (the limit moved) is shown on the card',
   await expect(card.getByRole('alert')).toContainText(/limit|too many/i)
   expect(s.accepts).toHaveLength(1)
   await ctx.close()
+})
+
+test('an expired or used proposal (410) is explained on the card', async ({ browser }) => {
+  for (const code of ['proposal_expired', 'proposal_used']) {
+    const { ctx, card } = await open(browser, { accept: { status: 410, body: { error: code, code } } })
+    await card.getByRole('button', { name: 'Schedule', exact: true }).click()
+    await expect(card.getByRole('alert')).toContainText(code === 'proposal_expired' ? /expired/i : /already used/i)
+    await ctx.close()
+  }
 })
 
 test('Dismiss hides the card and writes nothing', async ({ browser }) => {

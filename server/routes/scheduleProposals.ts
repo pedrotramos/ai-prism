@@ -1,40 +1,31 @@
 // POST /api/schedules/proposals/accept (sched-t6): the click on a proposal card, the ONLY write of the proposal flow (propose_schedule stages a card and writes
-// nothing, server/scheduleTool.ts). It lives in its own file so the schedule CRUD routes (T5, server/routes/schedules.ts) stay theirs; it uses the same owner-scoped
-// functions of server/db/schedules.ts.
+// nothing, server/scheduleTool.ts). It lives in its own file so the schedule CRUD routes (T5, server/routes/schedules.ts) stay theirs.
 //
-//   POST /api/schedules/proposals/accept  { name, prompt, cadence, language? }
+//   POST /api/schedules/proposals/accept  { proposalId }
+//
+// CONSENT BINDING: the body carries the proposal's server id and nothing else. The prompt, the cadence and the zone are read from the staged record in the
+// caller's own answers (acceptScheduleProposal), so what runs is exactly what the card showed; any other field of the body is ignored. A proposal is single
+// use and expires (PROPOSAL_TTL_MS); another user's id is the same 404 as an unknown one.
 //     201 { id, status, needsActivation, nextRunAt }   created. `status` is the SERVER's call: 'active' only when the caller's bridge is active, else
 //                                                      'paused_system' with disabled_reason not_activated (or the broken bridge's code) and needsActivation=true:
 //                                                      the card then opens the activation dialog, and the user resumes the schedule on her page once it is on.
-//     200 { id, status, needsActivation, alreadyCreated: true }   the same text and cadence is already hers: one schedule, never two
-//     400 { code }  name_invalid | prompt_invalid | language_invalid | schedule_invalid | timezone_invalid
+//     200 { id, status, needsActivation, alreadyCreated: true }   this proposal was already accepted: the same schedule, never a second
+//     400 proposal_invalid (not a UUID) | schedule_invalid | timezone_invalid   404 proposal_not_found   410 proposal_expired | proposal_used
 //     422 schedule_too_frequent (below the envelope's floor)   409 schedule_limit (her maximum)   404 schedules_disabled
-// The body is never trusted for status or owner; the owner is the proxy's identity. SCHEDULES_ENABLED=1 turns the feature on.
+// SCHEDULES_ENABLED=1 turns the feature on.
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as defaultAuth } from '../middleware/auth.ts'
-import { ScheduleError, countSchedules, createSchedule, findSameSchedule, getBridge, parseCadence } from '../db/schedules.ts'
-import type { ScheduleInput } from '../db/schedules.ts'
-import { MAX_NAME, MAX_PROMPT, checkEnvelope, scheduleEnvelope } from '../scheduleTool.ts'
+import { acceptScheduleProposal } from '../db/schedules.ts'
+import type { AcceptOutcome } from '../db/schedules.ts'
+import { checkEnvelope, scheduleEnvelope } from '../scheduleTool.ts'
 import type { ScheduleEnvelope } from '../scheduleTool.ts'
 import { logger } from '../log.ts'
 
 export interface ProposalStore {
-  bridge(owner: string): Promise<{ state: string; code?: string | null } | null>
-  count(owner: string): Promise<number>
-  findSame(owner: string, input: { name: string; prompt: string; cadence: ScheduleInput['cadence'] }): Promise<{ id: string; status: string } | null>
-  create(owner: string, input: ScheduleInput): Promise<{ id: string; status: string; nextRunAt?: Date | null }>
+  accept(owner: string, proposalId: string, check: Parameters<typeof acceptScheduleProposal>[2]): Promise<AcceptOutcome>
 }
-
-export const pgProposalStore: ProposalStore = {
-  bridge: (owner) => getBridge(owner),
-  count: (owner) => countSchedules(owner),
-  findSame: (owner, input) => findSameSchedule(owner, input),
-  create: async (owner, input) => {
-    const r = await createSchedule(owner, input)
-    return { id: r.id, status: r.status, nextRunAt: r.nextRunAt }
-  },
-}
+export const pgProposalStore: ProposalStore = { accept: (owner, id, check) => acceptScheduleProposal(owner, id, check) }
 
 export interface ProposalRouteDeps {
   auth?: RequestHandler
@@ -43,7 +34,8 @@ export interface ProposalRouteDeps {
   envelope?: ScheduleEnvelope
 }
 
-const LANGS = new Set(['pt', 'en', 'es'])
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const REFUSED_STATUS: Record<string, number> = { schedule_limit: 409, schedule_too_frequent: 422 }
 
 export default function registerScheduleProposalRoutes(app: Express, deps: ProposalRouteDeps = {}) {
   const auth = deps.auth ?? defaultAuth
@@ -52,41 +44,29 @@ export default function registerScheduleProposalRoutes(app: Express, deps: Propo
 
   app.post('/api/schedules/proposals/accept', auth, async (req, res) => {
     if (env.SCHEDULES_ENABLED !== '1') return void res.status(404).json({ error: 'schedules_disabled', code: 'schedules_disabled' })
-    const bad = (code: string) => res.status(400).json({ error: code, code })
-    const b = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null) as Record<string, unknown> | null
-    if (!b) return void bad('schedule_invalid')
-    const name = typeof b.name === 'string' ? b.name.trim() : ''
-    const prompt = typeof b.prompt === 'string' ? b.prompt : ''
-    if (name.length < 1 || name.length > MAX_NAME) return void bad('name_invalid')
-    if (prompt.trim().length < 1 || prompt.length > MAX_PROMPT) return void bad('prompt_invalid')
-    if (b.language != null && !(typeof b.language === 'string' && LANGS.has(b.language))) return void bad('language_invalid')
-    let cadence: ScheduleInput['cadence']
-    try {
-      cadence = parseCadence(b.cadence)
-    } catch (e) {
-      return void bad(e instanceof ScheduleError ? e.code : 'schedule_invalid')
-    }
+    const proposalId = (req.body as { proposalId?: unknown } | undefined)?.proposalId
+    if (typeof proposalId !== 'string' || !UUID.test(proposalId)) return void res.status(400).json({ error: 'proposal_invalid', code: 'proposal_invalid' })
     try {
       const owner = authed(req).email
       res.setHeader('Cache-Control', 'private, no-store')
-      const same = await store.findSame(owner, { name, prompt, cadence })
-      if (same) return void res.status(200).json({ id: same.id, status: same.status, needsActivation: same.status === 'paused_system', alreadyCreated: true })
-      const refusal = checkEnvelope(cadence, await store.count(owner), deps.envelope ?? scheduleEnvelope(env))
-      if (refusal) return void res.status(refusal === 'schedule_limit' ? 409 : 422).json({ error: refusal, code: refusal })
-      // the status is the server's: only an active bridge lets a schedule run
-      const bridge = await store.bridge(owner)
-      const active = bridge?.state === 'active'
-      const made = await store.create(owner, {
-        name,
-        prompt,
-        cadence,
-        language: (b.language as 'pt' | 'en' | 'es' | undefined) ?? null,
-        status: active ? 'active' : 'paused_system',
-        ...(active ? {} : { disabledReason: bridge?.state === 'broken' && bridge.code ? bridge.code : 'not_activated' }),
-      })
-      res.status(201).json({ id: made.id, status: made.status, needsActivation: !active, nextRunAt: made.nextRunAt ? new Date(made.nextRunAt).toISOString() : null })
+      const envelope = deps.envelope ?? scheduleEnvelope(env)
+      const r = await store.accept(owner, proposalId, (cadence, count) => checkEnvelope(cadence, count, envelope))
+      const say = (status: number, code: string) => void res.status(status).json({ error: code, code })
+      switch (r.kind) {
+        case 'not_found':
+          return say(404, 'proposal_not_found')
+        case 'expired':
+          return say(410, 'proposal_expired')
+        case 'used':
+          return say(410, 'proposal_used')
+        case 'refused':
+          return say(REFUSED_STATUS[r.code] ?? 400, r.code)
+        case 'exists':
+          return void res.status(200).json({ id: r.id, status: r.status, needsActivation: r.needsActivation, alreadyCreated: true })
+        case 'created':
+          return void res.status(201).json({ id: r.schedule.id, status: r.schedule.status, needsActivation: r.needsActivation, nextRunAt: r.schedule.nextRunAt ? new Date(r.schedule.nextRunAt).toISOString() : null })
+      }
     } catch (e) {
-      if (e instanceof ScheduleError) return void bad(e.code)
       logger.warn('schedule proposal accept failed', { err: e })
       if (!res.headersSent) res.status(500).json({ error: 'internal_error' })
     }

@@ -146,6 +146,21 @@ test('sanitizeScheduleProposal re-validates: unknown keys dropped, bad cadence r
   assert.equal(sanitizeScheduleProposal({ type: 'schedule-proposal', proposalId: '11111111-1111-4111-8111-111111111111', name: 'a', prompt: 'p', cadence: { freq: 'secondly' } }), null)
 })
 
+test('capability: a period word or a mention of recurrence is not a request (pt, en, es)', () => {
+  for (const t of [
+    'What does weekly mean?', 'what is a weekly report', 'Why does the sun rise every day?', 'Explain monthly budgeting',
+    'O que significa semanal?', 'o que é um relatório mensal', 'por que o sol nasce todo dia?', 'qual a diferença entre diário e semanal',
+    '¿Qué significa mensual?', 'qué es un informe semanal', 'por qué sale el sol todos los días',
+  ]) assert.ok(!detectCapabilities(t, [], {}).schedule, t)
+})
+
+test('capability: a request for something recurring turns it on (pt, en, es)', () => {
+  for (const t of [
+    'todo dia às 9h me envie as vendas', 'toda semana faça um resumo dos chamados', 'every day at 9 send me the sales', 'summarize the tickets weekly', 'cada lunes genera un resumen de ventas', 'mándame un resumen mensualmente',
+    'agende isso', 'schedule this', 'agéndame esto',
+  ]) assert.equal(detectCapabilities(t, [], {}).schedule, true, t)
+})
+
 test('capability: schedule intent in pt, en and es; a trivial turn does not carry it', () => {
   for (const t of ['toda segunda às 8h me mande um resumo das vendas', 'every Monday at 8am summarise the sales', 'todos los lunes a las 8 resúmeme las ventas', 'agende essa análise para todo dia útil', 'schedule this report weekly']) {
     assert.equal(detectCapabilities(t, [], {}).schedule, true, t)

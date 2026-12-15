@@ -1141,15 +1141,23 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
 // aren't narrative-ambiguous (deck-questions answer, .pptx attachment, image
 // attachment) are always honored on top of whichever source we use.
 // A chart word in pt, en or es: the guide is worth its tokens even when the data sits in an attachment the sentence does not name.
-// A recurring task asked for in the CURRENT message (pt, en, es): "toda segunda", "every Monday", "todos los lunes", "agende", "schedule this", "weekly".
-// Deliberately narrow: this gates a tool, so a plain chat turn never carries it (project_latency_and_skills_gating).
+// A recurring task REQUESTED in the CURRENT message (pt, en, es). A period word alone ("weekly", "semanal", "todo dia") is a topic, not a request, and must not
+// load the tool on a plain question (project_latency_and_skills_gating), so the regex asks for intent:
+//   1. an explicit scheduling request ("agende", "schedule this", "set up a recurring"), or
+//   2. a recurrence ("every Monday", "toda segunda", "todos los lunes", "daily", "semanalmente") TOGETHER with a verb that asks for something to be done or sent.
+const L = '(?<![\\p{L}])'
+const R = '(?![\\p{L}])'
 const WEEKDAYS_RE = 'segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes'
-const SCHEDULE_INTENT_RE = new RegExp(
-  `\\b(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a cada|every|each)\\s+(?:${WEEKDAYS_RE}|dia|dias|d[ií]a|semana|m[eê]s|mes|hora|horas|manh[aã]|manana|mañana|day|week|weekday|month|hour|morning|weekdays)(?![\\p{L}])` +
-    `|\\b(?:agende|agendar|agendamento|ag[eé]ndame|agendar|programar|programe|schedule (?:this|it|that|a|the|my)|set up a (?:recurring|scheduled)|recurring)(?![\\p{L}])` +
-    `|\\b(?:diariamente|semanalmente|mensalmente|daily|weekly|monthly|hourly|diario|semanal|mensual)(?![\\p{L}])`,
+const SCHEDULE_EXPLICIT_RE = new RegExp(`${L}(?:agende|agendar|agendamento|ag[eé]ndame|programe|programar|schedule (?:this|it|that|a|the|my)|set up a (?:recurring|scheduled)|make (?:this|it) recurring)${R}`, 'iu')
+const SCHEDULE_RECURRENCE_RE = new RegExp(
+  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a cada|every|each)\\s+(?:${WEEKDAYS_RE}|dia|dias|d[ií]a|semana|m[eê]s|mes|hora|horas|manh[aã]|ma[nñ]ana|day|week|weekday|month|hour|morning|weekdays)|diariamente|semanalmente|mensalmente|mensualmente|daily|weekly|monthly|hourly)${R}`,
   'iu'
 )
+const SCHEDULE_REQUEST_RE = new RegExp(
+  `${L}(?:me\\s+(?:mande|envie|avise|lembre|traga|d[êe])|mande|envie|avise|lembre|fa[çc]a|gere|resuma|rode|execute|analise|monte|prepare|atualize|verifique|compare|busque|pesquise|send|email|run|generate|summari[sz]e|give me|notify|remind|compile|prepare|tell me|alert|analy[sz]e|m[aá]ndame|env[ií]ame|env[ií]a|manda|av[ií]same|recu[eé]rdame|hazme|haz|genera|gen[eé]rame|resume|res[uú]meme|ejecuta|analiza|prepara|actualiza|verifica|compara|busca|dame)${R}`,
+  'iu'
+)
+const wantsSchedule = (text: string) => SCHEDULE_EXPLICIT_RE.test(text) || (SCHEDULE_RECURRENCE_RE.test(text) && SCHEDULE_REQUEST_RE.test(text))
 const CHART_INTENT_RE =
   /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {
@@ -1211,7 +1219,7 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
   const chart = CHART_INTENT_RE.test(text) || !!dataIntent || historyHasBlock(history, ['chart'])
   // a recurring task: this message asks for one, or the answer just before it was a proposal the user is now adjusting ("mude para às 9h")
   const lastBlocks = Array.isArray(history?.[history.length - 1]?.blocks) ? history[history.length - 1].blocks : []
-  const schedule = (cls && typeof cls.schedule === 'boolean' ? cls.schedule : false) || SCHEDULE_INTENT_RE.test(text) || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
+  const schedule = (cls && typeof cls.schedule === 'boolean' ? cls.schedule : false) || wantsSchedule(text) || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
   return { deck, spreadsheet, pptxAdjust, image, document, chart, schedule, suppressDataTools }
 }
 

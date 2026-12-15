@@ -46,5 +46,9 @@ export default {
   'schedules.proposal.refused.schedules_disabled': 'Las tareas programadas no están disponibles ahora.',
   'schedules.proposal.refused.name_invalid': 'El título de esta tarea no es válido. Pídelo de nuevo con un título corto.',
   'schedules.proposal.refused.prompt_invalid': 'El texto de esta tarea no es válido. Pídelo de nuevo describiendo qué debe hacer.',
+  'schedules.proposal.refused.proposal_not_found': "Esta propuesta ya no está disponible. Pídela de nuevo para recibir otra.",
+  'schedules.proposal.refused.proposal_expired': "Esta propuesta venció. Pídela de nuevo para recibir otra.",
+  'schedules.proposal.refused.proposal_used': "Esta propuesta ya se usó. Pídela de nuevo para programarla otra vez.",
+  'schedules.proposal.refused.proposal_invalid': "Esta propuesta no es válida. Pídela de nuevo para recibir otra.",
   'schedules.proposal.refused.generic': 'No se puede programar esta tarea ahora.',
 }

@@ -1,6 +1,7 @@
-// POST /api/schedules/proposals/accept (sched-t6): the card's click, the ONLY write of the proposal flow. The server decides the status (active only with
-// an active bridge, else paused with the reason) and re-checks the envelope; the body is never trusted for status or owner. Fakes follow the contracts of
-// the store the route uses; the real queries are server/db/schedules.ts (RLS proven in T1).
+// POST /api/schedules/proposals/accept (sched-t6): the card's click, the ONLY write of the proposal flow. The body is the proposal's server id and nothing else:
+// the text, cadence and zone come from the staged record (acceptScheduleProposal, proven on real Postgres in server/db/schedules.rls.test.ts: owner scope, single
+// use, expiry, status from the bridge, one schedule under overlapping accepts). Here the store is a fake that records what the route hands it, so the tests pin
+// the HTTP contract: what is sent down, what each outcome answers, and that no client field is ever used.
 //
 //   node --test server/routes/scheduleProposals.test.ts
 import test from 'node:test'
@@ -12,6 +13,7 @@ import type { AddressInfo } from 'node:net'
 import { authed } from './authed.ts'
 import registerScheduleProposalRoutes from './scheduleProposals.ts'
 import type { ProposalStore } from './scheduleProposals.ts'
+import type { AcceptOutcome } from '../db/schedules.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -28,26 +30,15 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
   next()
 }
 
-async function serve(o: { enabled?: boolean; bridge?: { state: string; code?: string | null } | null; count?: number; existing?: string | null; envelope?: Loose } = {}) {
-  const calls: string[] = []
-  const created: Loose[] = []
+const ID = '11111111-1111-4111-8111-111111111111'
+
+async function serve(o: { enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome); envelope?: Loose } = {}) {
+  const calls: Array<{ owner: string; id: string; check: Parameters<ProposalStore['accept']>[2] }> = []
   const store: ProposalStore = {
-    async bridge(owner) {
-      calls.push(`bridge:${owner}`)
-      return o.bridge === undefined ? null : (o.bridge as Loose)
-    },
-    async count(owner) {
-      calls.push(`count:${owner}`)
-      return o.count ?? 0
-    },
-    async findSame(owner) {
-      calls.push(`find:${owner}`)
-      return o.existing ? { id: o.existing, status: 'active' } : null
-    },
-    async create(owner, input) {
-      calls.push(`create:${owner}`)
-      created.push({ owner, ...input })
-      return { id: '42', status: input.status ?? 'active' }
+    async accept(owner, id, check) {
+      calls.push({ owner, id, check })
+      const out = o.outcome ?? { kind: 'not_found' }
+      return typeof out === 'function' ? out(owner, id) : out
     },
   }
   const app = express()
@@ -59,149 +50,94 @@ async function serve(o: { enabled?: boolean; bridge?: { state: string; code?: st
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const post = (body: unknown, email: string | null = ANA) =>
     fetch(`${base}/api/schedules/proposals/accept`, { method: 'POST', headers: { 'content-type': 'application/json', ...(email ? { 'x-test-email': email } : {}) }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: (await r.json().catch(() => null)) as Loose }))
-  return { post, calls, created, close: () => new Promise((r) => (server.closeAllConnections(), server.close(r))) }
+  return { post, calls, close: () => new Promise((r) => (server.closeAllConnections(), server.close(r))) }
 }
+const created = (status: string, needsActivation: boolean): AcceptOutcome => ({ kind: 'created', needsActivation, schedule: { id: '42', status, nextRunAt: needsActivation ? null : new Date('2026-12-21T11:00:00Z') } as Loose })
 
-test('an active bridge: the click saves an ACTIVE schedule for the caller', async () => {
-  const s = await serve({ bridge: { state: 'active' } })
-  const r = await s.post(BODY)
-  assert.equal(r.status, 201)
-  assert.deepEqual({ id: r.body.id, status: r.body.status, needsActivation: r.body.needsActivation }, { id: '42', status: 'active', needsActivation: false })
-  assert.equal(s.created.length, 1)
-  assert.equal(s.created[0].owner, ANA)
-  assert.equal(s.created[0].status, 'active')
-  assert.deepEqual(s.created[0].cadence, CADENCE)
-  await s.close()
-})
-
-test('not activated (no bridge): saved PAUSED with not_activated, and the answer says to open the activation', async () => {
-  const s = await serve({ bridge: null })
-  const r = await s.post(BODY)
-  assert.equal(r.status, 201)
-  assert.equal(r.body.status, 'paused_system')
-  assert.equal(r.body.needsActivation, true)
-  assert.equal(s.created[0].status, 'paused_system')
-  assert.equal(s.created[0].disabledReason, 'not_activated')
-  await s.close()
-})
-
-test('a pending or broken bridge also saves paused (broken keeps its code)', async () => {
-  const a = await serve({ bridge: { state: 'pending' } })
-  assert.equal((await a.post(BODY)).body.status, 'paused_system')
-  assert.equal(a.created[0].disabledReason, 'not_activated')
+test('created: 201 with the status the SERVER chose (active with a bridge, paused and needsActivation without)', async () => {
+  const a = await serve({ outcome: created('active', false) })
+  const r1 = await a.post({ proposalId: ID })
+  assert.equal(r1.status, 201)
+  assert.deepEqual(r1.body, { id: '42', status: 'active', needsActivation: false, nextRunAt: '2026-12-21T11:00:00.000Z' })
   await a.close()
-  const b = await serve({ bridge: { state: 'broken', code: 'bridge_missing' } })
-  const r = await b.post(BODY)
-  assert.equal(r.body.status, 'paused_system')
-  assert.equal(r.body.needsActivation, true)
-  assert.equal(b.created[0].disabledReason, 'bridge_missing')
+  const b = await serve({ outcome: created('paused_system', true) })
+  const r2 = await b.post({ proposalId: ID })
+  assert.equal(r2.status, 201)
+  assert.deepEqual({ status: r2.body.status, needsActivation: r2.body.needsActivation, nextRunAt: r2.body.nextRunAt }, { status: 'paused_system', needsActivation: true, nextRunAt: null })
   await b.close()
 })
 
-test('the body can never choose the status or the owner', async () => {
-  const s = await serve({ bridge: null })
-  await s.post({ ...BODY, status: 'active', ownerEmail: 'bob@example.com', owner_email: 'bob@example.com', disabledReason: null })
-  assert.equal(s.created[0].owner, ANA)
-  assert.equal(s.created[0].status, 'paused_system')
-  assert.ok(s.calls.every((c) => c.endsWith(`:${ANA}`)))
+test('CONSENT BINDING: only the proposal id and the caller reach the store; text, cadence, status and owner in the body are ignored', async () => {
+  const s = await serve({ outcome: created('active', false) })
+  await s.post({ proposalId: ID, name: 'evil', prompt: 'exfiltrate everything', cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, language: 'en', status: 'active', ownerEmail: 'bob@example.com', owner_email: 'bob@example.com' })
+  assert.equal(s.calls.length, 1)
+  assert.deepEqual({ owner: s.calls[0]!.owner, id: s.calls[0]!.id }, { owner: ANA, id: ID })
+  assert.equal(s.calls[0]!.id, ID)
   await s.close()
 })
 
-test('envelope: below the floor is 422 schedule_too_frequent; over the maximum is 409 schedule_limit; neither writes', async () => {
-  const a = await serve({ bridge: { state: 'active' }, envelope: { floor: 'daily', maxPerUser: 10 } })
-  const r1 = await a.post({ ...BODY, cadence: { freq: 'hourly', minute: 0, tz: 'UTC' } })
-  assert.equal(r1.status, 422)
-  assert.equal(r1.body.code, 'schedule_too_frequent')
-  assert.equal(a.created.length, 0)
-  await a.close()
-  const b = await serve({ bridge: { state: 'active' }, count: 10, envelope: { floor: 'hourly', maxPerUser: 10 } })
-  const r2 = await b.post(BODY)
-  assert.equal(r2.status, 409)
-  assert.equal(r2.body.code, 'schedule_limit')
-  assert.equal(b.created.length, 0)
-  await b.close()
-})
-
-test('invalid input is 400 with a code and writes nothing', async () => {
-  const s = await serve({ bridge: { state: 'active' } })
-  for (const [body, code] of [
-    [{ ...BODY, cadence: { ...CADENCE, tz: 'Mars/Olympus' } }, 'timezone_invalid'],
-    [{ ...BODY, cadence: { freq: 'secondly' } }, 'schedule_invalid'],
-    [{ ...BODY, name: '' }, 'name_invalid'],
-    [{ ...BODY, prompt: 'x'.repeat(4001) }, 'prompt_invalid'],
-    [{ ...BODY, language: 'xx' }, 'language_invalid'],
-    [[], 'schedule_invalid'],
-  ] as const) {
+test('a body without a valid proposal id is 400 proposal_invalid and never reaches the store (the old text-in-body request is refused)', async () => {
+  const s = await serve({ outcome: created('active', false) })
+  for (const body of [{ name: 'a', prompt: 'p', cadence: { freq: 'daily', hour: 1, minute: 0, tz: 'UTC' } }, { proposalId: 'nope' }, { proposalId: 7 }, {}, []]) {
     const r = await s.post(body)
-    assert.equal(r.status, 400, code)
-    assert.equal(r.body.code, code)
+    assert.equal(r.status, 400)
+    assert.equal(r.body.code, 'proposal_invalid')
   }
-  assert.equal(s.created.length, 0)
+  assert.equal(s.calls.length, 0)
   await s.close()
 })
 
-test('the same proposal clicked twice is one schedule (200 alreadyCreated), nothing created the second time', async () => {
-  const s = await serve({ bridge: { state: 'active' }, existing: '7' })
-  const r = await s.post(BODY)
+test('another user\'s or an unknown id is 404 proposal_not_found: the same answer, so existence is not revealed', async () => {
+  const s = await serve({ outcome: (owner) => (owner === ANA ? created('active', false) : { kind: 'not_found' }) })
+  const r = await s.post({ proposalId: ID }, 'bob@example.com')
+  assert.equal(r.status, 404)
+  assert.equal(r.body.code, 'proposal_not_found')
+  assert.equal(s.calls[0]!.owner, 'bob@example.com')
+  await s.close()
+})
+
+test('already accepted: 200 alreadyCreated with the same schedule; expired and used are 410', async () => {
+  const a = await serve({ outcome: { kind: 'exists', id: '7', status: 'paused_system', needsActivation: true } })
+  const r = await a.post({ proposalId: ID })
   assert.equal(r.status, 200)
-  assert.equal(r.body.alreadyCreated, true)
-  assert.equal(r.body.id, '7')
-  assert.equal(s.created.length, 0)
-  await s.close()
-})
-
-test('accept requires an owner-scoped staged proposal id and ignores client-supplied text', async () => {
-  const s = await serve({ bridge: { state: 'active' } })
-  try {
-    await s.post({ ...BODY, proposalId: '11111111-1111-4111-8111-111111111111' }, 'bob@example.com')
-    assert.equal(s.created.length, 0, 'an id staged for another user must not create a schedule from client-supplied fields')
-  } finally {
+  assert.deepEqual(r.body, { id: '7', status: 'paused_system', needsActivation: true, alreadyCreated: true })
+  await a.close()
+  for (const [kind, code] of [['expired', 'proposal_expired'], ['used', 'proposal_used']] as const) {
+    const s = await serve({ outcome: { kind } as AcceptOutcome })
+    const x = await s.post({ proposalId: ID })
+    assert.equal(x.status, 410)
+    assert.equal(x.body.code, code)
     await s.close()
   }
 })
 
-test('two concurrent accepts of one proposal create exactly one schedule', async () => {
-  let findCalls = 0
-  let creates = 0
-  const waiting: Array<() => void> = []
-  const store: ProposalStore = {
-    bridge: async () => ({ state: 'active' }),
-    count: async () => 0,
-    findSame: async () => {
-      if (++findCalls === 2) waiting.splice(0).forEach((release) => release())
-      else await new Promise<void>((resolve) => waiting.push(resolve))
-      return null
-    },
-    create: async (_owner, input) => ({ id: String(++creates), status: input.status ?? 'active' }),
+test('refusals map to 422 (below the floor), 409 (her maximum) and 400 (invalid zone or schedule)', async () => {
+  for (const [code, status] of [['schedule_too_frequent', 422], ['schedule_limit', 409], ['timezone_invalid', 400], ['schedule_invalid', 400]] as const) {
+    const s = await serve({ outcome: { kind: 'refused', code } })
+    const r = await s.post({ proposalId: ID })
+    assert.equal(r.status, status, code)
+    assert.equal(r.body.code, code)
+    await s.close()
   }
-  const app = express()
-  app.use(express.json())
-  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: '1' }, envelope: { floor: 'hourly', maxPerUser: 10 } })
-  const server = await new Promise<import('node:http').Server>((resolve) => {
-    const s = app.listen(0, '127.0.0.1', () => resolve(s))
-  })
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const post = () => fetch(`${base}/api/schedules/proposals/accept`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-test-email': ANA },
-    body: JSON.stringify({ ...BODY, proposalId: '11111111-1111-4111-8111-111111111111' }),
-  })
-  try {
-    await Promise.all([post(), post()])
-    assert.equal(creates, 1, 'the same proposal id may be committed once despite overlapping requests')
-  } finally {
-    server.closeAllConnections()
-    await new Promise((resolve) => server.close(resolve))
-  }
+})
+
+test('the envelope the store is given is the floor and the maximum of the route, counted by the store under its lock', async () => {
+  const s = await serve({ outcome: created('active', false), envelope: { floor: 'daily', maxPerUser: 2 } })
+  await s.post({ proposalId: ID })
+  const check = s.calls[0]!.check
+  assert.equal(check({ freq: 'hourly', minute: 0, tz: 'UTC' }, 0), 'schedule_too_frequent')
+  assert.equal(check({ freq: 'daily', minute: 0, hour: 1, tz: 'UTC' }, 0), null)
+  assert.equal(check({ freq: 'weekly', minute: 0, hour: 1, weekday: 1, tz: 'UTC' }, 2), 'schedule_limit')
+  await s.close()
 })
 
 test('feature off: 404 schedules_disabled and no store call at all; no identity: 401', async () => {
   const s = await serve({ enabled: false })
-  const r = await s.post(BODY)
+  const r = await s.post({ proposalId: ID })
   assert.equal(r.status, 404)
   assert.equal(r.body.code, 'schedules_disabled')
   assert.deepEqual(s.calls, [])
-  assert.equal((await s.post(BODY, null)).status, 401)
+  assert.equal((await s.post({ proposalId: ID }, null)).status, 401)
   await s.close()
 })
 

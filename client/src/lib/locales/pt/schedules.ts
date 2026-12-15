@@ -46,5 +46,9 @@ export default {
   'schedules.proposal.refused.schedules_disabled': 'Os agendamentos não estão disponíveis agora.',
   'schedules.proposal.refused.name_invalid': 'O título desta tarefa não é válido. Peça de novo com um título curto.',
   'schedules.proposal.refused.prompt_invalid': 'O texto desta tarefa não é válido. Peça de novo descrevendo o que ela deve fazer.',
+  'schedules.proposal.refused.proposal_not_found': "Esta proposta não está mais disponível. Peça de novo para receber outra.",
+  'schedules.proposal.refused.proposal_expired': "Esta proposta expirou. Peça de novo para receber outra.",
+  'schedules.proposal.refused.proposal_used': "Esta proposta já foi usada. Peça de novo para agendar mais uma vez.",
+  'schedules.proposal.refused.proposal_invalid': "Esta proposta não é válida. Peça de novo para receber outra.",
   'schedules.proposal.refused.generic': 'Não é possível agendar esta tarefa agora.',
 }

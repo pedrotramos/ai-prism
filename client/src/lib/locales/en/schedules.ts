@@ -46,5 +46,9 @@ export default {
   'schedules.proposal.refused.schedules_disabled': "Scheduled tasks aren't available right now.",
   'schedules.proposal.refused.name_invalid': "This task's title isn't valid. Ask again with a short title.",
   'schedules.proposal.refused.prompt_invalid': "This task's text isn't valid. Ask again describing what it should do.",
+  'schedules.proposal.refused.proposal_not_found': "This proposal is no longer available. Ask again to get a new one.",
+  'schedules.proposal.refused.proposal_expired': "This proposal expired. Ask again to get a new one.",
+  'schedules.proposal.refused.proposal_used': "This proposal was already used. Ask again to schedule it once more.",
+  'schedules.proposal.refused.proposal_invalid': "This proposal isn't valid. Ask again to get a new one.",
   'schedules.proposal.refused.generic': "This task can't be scheduled right now.",
 }

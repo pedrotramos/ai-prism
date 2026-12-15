@@ -460,24 +460,108 @@ test('owner-side: createSchedule writes the schedule and its content as the owne
   assert.equal((await q(`SELECT count(*)::int n FROM schedule_contents`))[0].n, 0, 'the content goes with the schedule')
 })
 
-test('proposal card (sched-t6): countSchedules and findSameSchedule are the owner\'s own; a paused-system save has no slot; the same text and cadence is found once', { skip }, async () => {
+const CAD = { freq: 'weekly' as const, minute: 0, hour: 8, weekday: 1, tz: 'America/Sao_Paulo' }
+let proposalSeq = 0
+/** A staged proposal as the answer commit leaves it: an assistant message of the owner's chat with the block, `ageMs` old. */
+async function stageProposal(email: string, over: Record<string, unknown> = {}, ageMs = 0): Promise<string> {
+  const id = `00000000-0000-4000-8000-${String(++proposalSeq).padStart(12, '0')}`
+  const sid = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [email]))[0].id
+  const block = { type: 'schedule-proposal', proposalId: id, name: 'Resumo', prompt: 'the staged prompt', cadence: CAD, cadenceLabel: 'x', nextRunAt: null, language: 'en', ...over }
+  await q(`INSERT INTO chat_messages (session_id, role, content, blocks, created_at) VALUES ($1, 'assistant', 'a', $2::jsonb, now() - ($3 || ' milliseconds')::interval)`, [sid, JSON.stringify([block]), String(ageMs)])
+  return id
+}
+const allow = (max = 10) => (_c: unknown, count: number) => (count >= max ? 'schedule_limit' : null)
+
+test('proposal accept (sched-t6): the schedule is made from the STAGED record, paused without a bridge, and the block remembers it', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const r = await S.acceptScheduleProposal(ana, id, allow())
+  assert.equal(r.kind, 'created')
+  if (r.kind !== 'created') return
+  assert.equal(r.schedule.status, 'paused_system')
+  assert.equal(r.schedule.disabledReason, 'not_activated')
+  assert.equal(r.schedule.nextRunAt, null, 'no slot, so the engine never claims it')
+  assert.equal(r.needsActivation, true)
+  assert.deepEqual(await S.getScheduleContent(ana, r.schedule.id), { name: 'Resumo', prompt: 'the staged prompt', language: 'en' })
+  assert.equal((await q(`SELECT blocks -> 0 ->> 'acceptedScheduleId' AS s FROM chat_messages WHERE blocks @> $1::jsonb`, [JSON.stringify([{ proposalId: id }])]))[0].s, r.schedule.id)
+  assert.equal(await S.countSchedules(ana), 1)
+})
+
+test('proposal accept: an active bridge makes it active; a broken one keeps its code', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, verified_at) VALUES ($1, 7, 1, 'active', now())`, [ana])
+  const r = await S.acceptScheduleProposal(ana, await stageProposal(ana), allow())
+  assert.ok(r.kind === 'created' && r.schedule.status === 'active' && r.needsActivation === false && r.schedule.nextRunAt instanceof Date)
+  const bob = owner('bob')
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, code, verified_at) VALUES ($1, 8, 1, 'broken', 'bridge_missing', now())`, [bob])
+  const b = await S.acceptScheduleProposal(bob, await stageProposal(bob), allow())
+  assert.ok(b.kind === 'created' && b.schedule.status === 'paused_system' && b.schedule.disabledReason === 'bridge_missing')
+})
+
+test('proposal accept: another user\'s id, an unknown id and a malformed id are all not_found, and nothing is written', { skip }, async () => {
   await clean()
   const ana = owner('ana')
   const bob = owner('bob')
-  const cadence = { freq: 'weekly' as const, minute: 0, hour: 8, weekday: 1, tz: 'America/Sao_Paulo' }
-  assert.equal(await S.countSchedules(ana), 0)
-  assert.equal(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'p', cadence }), null)
-  const saved = await S.createSchedule(ana, { name: 'Resumo', prompt: 'p', cadence, status: 'paused_system', disabledReason: 'not_activated' })
-  assert.equal(saved.status, 'paused_system')
-  assert.equal(saved.nextRunAt, null, 'a schedule saved while not activated has no slot, so the engine never claims it')
-  assert.equal(saved.disabledReason, 'not_activated')
-  assert.equal(await S.countSchedules(ana), 1)
-  assert.equal(await S.countSchedules(bob), 0, 'the count is the owner\'s own')
-  assert.deepEqual(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'p', cadence }), { id: saved.id, status: 'paused_system' })
-  assert.equal(await S.findSameSchedule(bob, { name: 'Resumo', prompt: 'p', cadence }), null, 'another owner never sees it, even with the same text')
-  assert.equal(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'other', cadence }), null)
-  assert.equal(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'p', cadence: { ...cadence, hour: 9 } }), null)
+  const id = await stageProposal(ana)
+  assert.deepEqual(await S.acceptScheduleProposal(bob, id, allow()), { kind: 'not_found' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, '99999999-9999-4999-8999-999999999999', allow()), { kind: 'not_found' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, 'nope', allow()), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
+})
+
+test('proposal accept: single use (the same schedule comes back), "used" once she deleted it, and it expires after 24 h', { skip }, async () => {
   await clean()
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const first = await S.acceptScheduleProposal(ana, id, allow())
+  const again = await S.acceptScheduleProposal(ana, id, allow())
+  assert.ok(first.kind === 'created' && again.kind === 'exists' && again.id === first.schedule.id && again.needsActivation === true)
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 1)
+  assert.equal(await S.deleteSchedule(ana, first.schedule.id), true)
+  assert.deepEqual(await S.acceptScheduleProposal(ana, id, allow()), { kind: 'used' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0, 'a used proposal never makes a second schedule')
+  const old = await stageProposal(ana, {}, 25 * 3600_000)
+  assert.deepEqual(await S.acceptScheduleProposal(ana, old, allow()), { kind: 'expired' })
+})
+
+test('proposal accept: two overlapping accepts of one proposal make exactly ONE schedule', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const rs = await Promise.all(Array.from({ length: 4 }, () => S.acceptScheduleProposal(ana, id, allow())))
+  assert.equal(rs.filter((r) => r.kind === 'created').length, 1)
+  assert.equal(rs.filter((r) => r.kind === 'exists').length, 3)
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 1)
+})
+
+test('proposal accept: the per-user maximum holds under overlapping accepts of DIFFERENT proposals (counted under the owner\'s lock)', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const ids = await Promise.all([stageProposal(ana), stageProposal(ana), stageProposal(ana)])
+  const rs = await Promise.all(ids.map((id) => S.acceptScheduleProposal(ana, id, allow(1))))
+  assert.equal(rs.filter((r) => r.kind === 'created').length, 1)
+  assert.deepEqual(rs.filter((r) => r.kind !== 'created'), [{ kind: 'refused', code: 'schedule_limit' }, { kind: 'refused', code: 'schedule_limit' }])
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 1)
+})
+
+test('proposal accept: a refused or tampered record never makes a schedule', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { refusal: 'schedule_too_frequent', cadence: null }), allow()), { kind: 'refused', code: 'schedule_too_frequent' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { freq: 'secondly' } }), allow()), { kind: 'refused', code: 'schedule_invalid' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { ...CAD, tz: 'Mars/Olympus' } }), allow()), { kind: 'refused', code: 'timezone_invalid' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, {}), () => 'schedule_too_frequent'), { kind: 'refused', code: 'schedule_too_frequent' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
+})
+
+test('countSchedules is the owner\'s own', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  await S.createSchedule(ana, { name: 'a', prompt: 'p', cadence: CAD })
+  assert.equal(await S.countSchedules(ana), 1)
+  assert.equal(await S.countSchedules(owner('bob')), 0)
 })
 
 test('AC7 the down migration round-trips: 0054 down drops all five tables and the guard, up restores them; each file runs twice', { skip }, async () => {

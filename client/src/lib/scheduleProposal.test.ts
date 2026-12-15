@@ -13,8 +13,8 @@ const block = (over: Partial<ProposalBlock> = {}): ProposalBlock => ({
 })
 const reply = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-test('the request carries the text, the cadence and the language: nothing else', () => {
-  assert.deepEqual(Object.keys(acceptBody(block())).sort(), ['cadence', 'language', 'name', 'prompt'])
+test('the request carries the proposal id and nothing else: the server reads the text from its own record', () => {
+  assert.deepEqual(acceptBody(block()), { proposalId: '11111111-1111-4111-8111-111111111111' })
 })
 
 test('a created schedule says whether the activation is still needed', async () => {
@@ -27,6 +27,8 @@ test('already created (200) is its own answer; the envelope refusals carry their
   assert.deepEqual(await acceptProposal(block(), reply(422, { code: 'schedule_too_frequent' })), { kind: 'refused', code: 'schedule_too_frequent' })
   assert.deepEqual(await acceptProposal(block(), reply(409, { code: 'schedule_limit' })), { kind: 'refused', code: 'schedule_limit' })
   assert.deepEqual(await acceptProposal(block(), reply(404, { code: 'schedules_disabled' })), { kind: 'refused', code: 'schedules_disabled' })
+  assert.deepEqual(await acceptProposal(block(), reply(410, { code: 'proposal_expired' })), { kind: 'refused', code: 'proposal_expired' })
+  assert.deepEqual(await acceptProposal(block(), reply(404, { code: 'proposal_not_found' })), { kind: 'refused', code: 'proposal_not_found' })
   assert.deepEqual(await acceptProposal(block(), reply(500, { error: 'internal_error' })), { kind: 'failed' })
   assert.deepEqual(await acceptProposal(block(), async () => { throw new Error('offline') }), { kind: 'failed' })
 })
@@ -41,5 +43,6 @@ test('a block that already carries a refusal is never sent', async () => {
 test('every refusal maps to a catalog key; unknown codes read as the generic one', () => {
   assert.equal(refusalKey('schedule_too_frequent'), 'schedules.proposal.refused.schedule_too_frequent')
   assert.equal(refusalKey('schedule_limit'), 'schedules.proposal.refused.schedule_limit')
+  assert.equal(refusalKey('proposal_used'), 'schedules.proposal.refused.proposal_used')
   assert.equal(refusalKey('anything_else'), 'schedules.proposal.refused.generic')
 })

@@ -64,3 +64,8 @@ export function agentsLockName(ownerEmail: string): string {
 export function studioAgentsLockName(ownerEmail: string): string {
   return `studio_agents:${ownerEmail}`
 }
+
+/** Per-owner lock of saving a schedule: the proposal's single use, the per-user count and the insert are one step per owner (server/db/schedules.ts acceptScheduleProposal). */
+export function schedulesLockName(ownerEmail: string): string {
+  return `schedules:${ownerEmail}`
+}

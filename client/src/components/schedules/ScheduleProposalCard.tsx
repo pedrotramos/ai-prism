@@ -11,6 +11,7 @@ import ActivationDialog from './ActivationDialog.tsx'
 // new answer, a continued one, a regenerated one or an old chat, makes no request. While the owner has not activated scheduled tasks the click saves the
 // schedule paused and opens the activation dialog (T4); the user resumes it on her page once it is on.
 //
+// The WHOLE prompt is shown (wrapped, never clipped): it is what will run with the user's access and spend, and what the server will execute is the staged copy of it.
 // Dismiss only hides the card in this browser (the persisted answer keeps the block); it never writes.
 
 const btn = 'rounded-control min-h-10 max-md:min-h-11 px-4 text-body font-semibold inline-flex items-center justify-center disabled:opacity-50'
@@ -89,7 +90,7 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
       {block.prompt && (
         <div>
           <div className="text-label text-muted">{t('schedules.proposal.prompt')}</div>
-          <p className="text-body text-fg whitespace-pre-wrap break-words mt-0.5 line-clamp-6">{block.prompt}</p>
+          <p className="text-body text-fg whitespace-pre-wrap break-words mt-0.5">{block.prompt}</p>
         </div>
       )}
       <p data-testid="schedule-proposal-notice" className="text-label text-muted">
