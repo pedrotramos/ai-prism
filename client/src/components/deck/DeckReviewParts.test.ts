@@ -53,3 +53,12 @@ test('a cancel is shown too; no stop shows no line', () => {
   assert.match(html('en', review({ stop: 'cancelled' })), /data-review-stop="cancelled"/)
   assert.doesNotMatch(html('en', review()), /data-review-stop/)
 })
+
+test('F4: the summary says how many slides were resized to fit, in pt, en and es; none, no line', () => {
+  assert.match(html('en', review({ issues: 0, remaining: {}, fitted: 3 })), /data-review-fitted="3"[^>]*>[^<]*3 slides resized to fit/)
+  assert.match(html('en', review({ issues: 0, remaining: {}, fitted: 1 })), /data-review-fitted="1"[^>]*>[^<]*1 slide resized to fit/)
+  assert.match(html('pt', review({ issues: 0, remaining: {}, fitted: 2 })), /data-review-fitted="2"[^>]*>[^<]*2 slides redimensionados para caber/)
+  assert.match(html('es', review({ issues: 0, remaining: {}, fitted: 2 })), /data-review-fitted="2"[^>]*>[^<]*2 diapositivas redimensionadas/)
+  assert.doesNotMatch(html('en', review()), /data-review-fitted/)
+  assert.doesNotMatch(html('en', review({ fitted: 0 })), /data-review-fitted/)
+})

@@ -175,3 +175,11 @@ test('summaryView carries the stop reason (budget / cancelled) and ignores anyth
   assert.equal(summaryView(sum({ issues: 1, remaining: { text_overflow: 1 }, stop: 'bogus' as never }))?.stop, undefined)
   assert.equal(summaryView(sum())?.stop, undefined)
 })
+
+test('F4: summaryView carries the fitted count (a whole positive number, else none)', () => {
+  assert.equal(summaryView(sum({ fixed: 2, fitted: 2 } as never))?.fitted, 2)
+  assert.equal(summaryView(sum({ fitted: 0 } as never))?.fitted, undefined)
+  assert.equal(summaryView(sum({ fitted: -3 } as never))?.fitted, undefined)
+  assert.equal(summaryView(sum({ fitted: 'x' } as never))?.fitted, undefined)
+  assert.equal(summaryView(sum())?.fitted, undefined)
+})
