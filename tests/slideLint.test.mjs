@@ -328,3 +328,10 @@ test('ink measurement is bounded and cached: repeated text and fonts cost one me
   console.log(`# ink work gap (distinct - identical): ${diff.work - same.work}`)
   assert.ok(diff.work - same.work >= 300, 'the distinct slide really measured')
 })
+
+test('inkFallback: a slide that measures everything reports zero fallback lines; a width mismatch (rotated text) is counted as mismatch and stays conservative', async () => {
+  const ok = await run({ html: '<section style="width:1280px;height:720px;font:20px Arial,sans-serif"><p style="margin:20px">Plain caption</p></section>', opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  assert.deepEqual(ok.inkFallback, { budget: 0, unavailable: 0, mismatch: 0 })
+  const rot = await run({ html: '<section style="width:1280px;height:720px;font:20px Arial,sans-serif"><p style="margin:20px;transform:rotate(90deg);width:300px">Rotated caption text</p></section>', opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  assert.ok(rot.inkFallback.mismatch >= 1, JSON.stringify(rot.inkFallback))
+})

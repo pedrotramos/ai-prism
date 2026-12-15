@@ -49,13 +49,14 @@ test('budget exhaustion must not silently miss visible glyph collisions', async 
     const findings = report.findings.filter((finding) => finding.rule === 'text_overlap')
     assert.ok(geometry.sharedInkPixels > 0, JSON.stringify(geometry))
     assert.ok(findings.length > 0, JSON.stringify({ geometry, findings }))
+    assert.ok(report.inkFallback.budget > 0, 'the degraded lines are counted: ' + JSON.stringify(report.inkFallback))
     await page.close()
   } finally {
     await browser.close()
   }
 })
 
-test('budget fallback does not report line-box overlap for disjoint punctuation ink', async () => {
+test('budget fallback is conservative: it may over-report disjoint punctuation (never miss), and says so in inkFallback', async () => {
   const browser = await launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
@@ -98,7 +99,9 @@ test('budget fallback does not report line-box overlap for disjoint punctuation 
     const findings = report.findings.filter((finding) => finding.rule === 'text_overlap')
     assert.ok(geometry.fallbackOverlap > 1, JSON.stringify(geometry))
     assert.equal(geometry.sharedInkPixels, 0, JSON.stringify(geometry))
-    assert.deepEqual(findings, [], JSON.stringify({ geometry, findings }))
+    // decision (QA r3, user): an unmeasured line keeps the pre-ink content-area geometry with no tolerance, so it over-reports here
+    assert.ok(findings.length > 0, JSON.stringify({ geometry, findings }))
+    assert.ok(report.inkFallback.budget > 0, JSON.stringify(report.inkFallback))
   } finally {
     await browser.close()
   }

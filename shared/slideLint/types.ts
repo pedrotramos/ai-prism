@@ -36,6 +36,8 @@ export interface LintReport {
   ms: number
   /** Elements visited plus pairs compared: a deterministic cost measure. */
   work: number
+  /** Text lines whose ink could not be measured and kept the conservative content-area geometry, by cause. */
+  inkFallback: { budget: number; unavailable: number; mismatch: number }
 }
 
 export interface LintOptions {
