@@ -123,6 +123,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^GET \/api\/agent-catalog$/, // the agents the caller can run (cards only; each source answers with the caller's identity)
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/studio-agents(\/|$)/, // Studio agents: the caller's rank on an AGENT (owner, editor, user); no chat, no artifact
   /^(GET|POST) \/api\/studio-agent-runs(\/|$)/, // the caller's own runs (runner-only)
+  /^(GET|POST|DELETE) \/api\/schedules\/bridge$/, // the caller's own bridge registration for scheduled tasks (own row of schedule_bridges; no chat, no artifact)
   /^(GET|POST) \/api\/notifications(\/|$)/, // the caller's own notifications
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/deck-templates(\/|$)/, // design systems, not chats
   /^(GET|POST|DELETE) \/api\/mcp\/connections(\/|$)/,
