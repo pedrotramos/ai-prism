@@ -52,7 +52,7 @@ async function open(browser, { bridge = BRIDGE(), schedules = [sched('1')], runs
     if (m === 'PATCH') {
       const b = req.postDataJSON()
       s.bodies.push(b)
-      if (b.cadence?.freq === 'hourly' && s.cap) return json(r, { error: 'cadence_cap', code: 'cadence_cap' }, 422)
+      if (b.cadence?.freq === 'hourly' && s.cap) return json(r, { error: 'frequency_too_high', code: 'frequency_too_high' }, 422)
       Object.assign(row, b)
       return json(r, { schedule: row })
     }
@@ -110,7 +110,7 @@ test('edit: prompt and cadence are sent, and the list shows them', async ({ brow
   await ctx.close()
 })
 
-test('edit: no sub-hour choice exists, and a refused cadence (the daily cap) shows its message and keeps the dialog open', async ({ browser }) => {
+test('edit: no sub-hour choice exists, and a refused cadence (frequency_too_high) shows its message and keeps the dialog open', async ({ browser }) => {
   const { ctx, page, s, rows } = await open(browser)
   s.cap = true
   await rows.first().getByRole('button', { name: 'Edit' }).click()
@@ -119,7 +119,7 @@ test('edit: no sub-hour choice exists, and a refused cadence (the daily cap) sho
   expect(freqs).toEqual(['Every hour', 'Every day', 'Weekdays', 'Every week', 'Every month'])
   await dlg.getByLabel('Frequency', { exact: true }).selectOption('hourly')
   await dlg.getByRole('button', { name: 'Save' }).click()
-  await expect(dlg.getByRole('alert')).toContainText('48')
+  await expect(dlg.getByRole('alert')).toContainText('once an hour')
   await expect(dlg).toBeVisible()
   await ctx.close()
 })

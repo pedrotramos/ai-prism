@@ -68,7 +68,8 @@ function fakeService() {
       if (!r) return null
       if (r.status === 'paused_admin') throw new ScheduleError('admin_paused')
       if (patch.cadence && (patch.cadence as { freq?: string }).freq === 'minutely') throw new ScheduleError('schedule_invalid')
-      if (patch.cadence && (patch.cadence as { minute?: number }).minute === 99) throw new ScheduleError('cadence_cap')
+      if (patch.cadence && (patch.cadence as { minute?: number }).minute === 99) throw new ScheduleError('frequency_too_high')
+      if (patch.cadence && (patch.cadence as { minute?: number }).minute === 98) throw new ScheduleError('frequency_below_floor')
       Object.assign(r, { ...(patch.name != null ? { name: patch.name } : {}), ...(patch.prompt != null ? { prompt: patch.prompt } : {}), ...(patch.cadence ? { cadence: patch.cadence } : {}) })
       return view(r)
     },
@@ -189,7 +190,7 @@ test('pause, resume, edit and delete act on the caller\'s own schedule', async (
   }
 })
 
-test('edit: a bad body is 400 before the service is called; a sub-hour cadence and a cap breach are refused with their code', async () => {
+test('edit: a bad body is 400 before the service is called; a sub-hour cadence is 422 frequency_too_high and a cadence under the admin floor is 422 frequency_below_floor', async () => {
   const s = await serve()
   try {
     s.add(ANA, '1')
@@ -204,7 +205,9 @@ test('edit: a bad body is 400 before the service is called; a sub-hour cadence a
     assert.equal(sub.json!.code, 'schedule_invalid')
     const cap = await s.call('PATCH', '/api/schedules/1', ANA, { cadence: { freq: 'hourly', minute: 99, tz: 'UTC' } })
     assert.equal(cap.status, 422)
-    assert.equal(cap.json!.code, 'cadence_cap')
+    assert.equal(cap.json!.code, 'frequency_too_high')
+    const floor = await s.call('PATCH', '/api/schedules/1', ANA, { cadence: { freq: 'hourly', minute: 98, tz: 'UTC' } })
+    assert.deepEqual([floor.status, floor.json!.code], [422, 'frequency_below_floor'])
   } finally {
     await s.close()
   }

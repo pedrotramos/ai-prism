@@ -194,106 +194,60 @@ test('edit validates: sub-hour or unknown cadences, empty or long text', { skip 
   assert.equal(await code({}), 'schedule_invalid')
 })
 
-test('the 48-fires-per-24-h cap counts every active schedule of the owner: an edit that would pass it is refused (cadence_cap), a pause frees room', { skip }, async () => {
+const codeOf = async (p: Promise<unknown>) => ((await p.then(() => ({}), (e) => e)) as { code?: string }).code
+const setFloor = (v: string) => q(`INSERT INTO app_settings (key, value) VALUES ('schedules_min_frequency', to_jsonb($1::text)) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [v])
+
+test('no total per-user cap (design 14.6): three hourly schedules are allowed, on create, edit and resume', { skip }, async () => {
   await clean()
   const a = owner('a')
   const h1 = await make(a, { cadence: HOURLY })
-  const h2 = await make(a, { cadence: HOURLY }) // 24 + 24 = 48: at the cap, allowed
+  const h2 = await make(a, { cadence: HOURLY })
+  const h3 = await make(a, { cadence: HOURLY })
   const d = await make(a)
-  assert.equal(((await S.updateSchedule(a, d.id, { cadence: HOURLY as never }).catch((e) => e)) as { code?: string }).code, 'cadence_cap')
-  assert.equal((await q(`SELECT cadence ->> 'freq' AS f FROM schedules WHERE id = $1`, [d.id]))[0].f, 'daily')
-  await S.setSchedulePaused(a, h2.id, true)
   assert.equal((await S.updateSchedule(a, d.id, { cadence: HOURLY as never }))!.cadence.freq, 'hourly')
-  // another owner's schedules never count against this one
-  const b = owner('b')
-  await make(b, { cadence: HOURLY })
-  await make(b, { cadence: HOURLY })
-  assert.ok(await make(owner('c'), { cadence: HOURLY }))
-  void h1
+  await S.setSchedulePaused(a, h1.id, true)
+  assert.equal(await S.setSchedulePaused(a, h1.id, false), true)
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active' AND cadence ->> 'freq' = 'hourly'`, [a]))[0].n, 4)
+  void [h2, h3]
 })
 
-test('concurrent cadence edits cannot oversubscribe the 48-fires-per-24-h cap', { skip }, async () => {
+test('concurrent edits and resumes of hourly schedules all succeed: the per-owner lock serializes them but nothing is capped', { skip }, async () => {
   await clean()
   const a = owner('a')
-  const first = await make(a)
-  const second = await make(a)
-  await make(a)
-  const blocker = new pg.Client(conn(SCRATCH))
-  await blocker.connect()
-  await blocker.query('BEGIN')
-  await blocker.query('LOCK TABLE schedules IN SHARE MODE')
-  const edits = Promise.allSettled([
-    S.updateSchedule(a, first.id, { cadence: HOURLY }),
-    S.updateSchedule(a, second.id, { cadence: HOURLY }),
-  ])
-  let bothWaiting = false
-  try {
-    const deadline = Date.now() + 5000
-    while (Date.now() < deadline) {
-      const r = await raw.query(
-        `SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE datname = $1 AND usename = $2 AND wait_event_type = 'Lock' AND query LIKE '%UPDATE schedules SET cadence%'`,
-        [SCRATCH, APP_ROLE]
-      )
-      if (r.rows[0]!.n >= 1) {
-        bothWaiting = true
-        break
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-  } finally {
-    await blocker.query('COMMIT')
-    await blocker.end()
-  }
-  const results = await edits
-  assert.ok(bothWaiting, 'the first cap check should reach its write while the second one is in flight')
-  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'], 'serialized per owner: the second edit sees the first and is refused')
-  assert.equal(((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason as { code?: string }).code, 'cadence_cap')
-  const total = Number((await q(`SELECT sum(CASE WHEN cadence ->> 'freq' = 'hourly' THEN 24 ELSE 1 END)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active'`, [a]))[0].n)
-  assert.ok(total <= 48, `concurrent edits left ${total} fires per 24 hours`)
+  const ids = [(await make(a)).id, (await make(a)).id, (await make(a)).id]
+  const r = await Promise.allSettled(ids.map((id) => S.updateSchedule(a, id, { cadence: HOURLY as never })))
+  assert.deepEqual(r.map((x) => x.status), ['fulfilled', 'fulfilled', 'fulfilled'])
+  await Promise.all(ids.map((id) => S.setSchedulePaused(a, id, true)))
+  const r2 = await Promise.allSettled(ids.map((id) => S.setSchedulePaused(a, id, false)))
+  assert.deepEqual(r2.map((x) => x.status), ['fulfilled', 'fulfilled', 'fulfilled'])
 })
 
-test('concurrent resumes cannot oversubscribe the 48-fires-per-24-h cap', { skip }, async () => {
+test('frequency_too_high: an every-30-minutes cadence and a cron at :00 and :30 are refused on create and on edit', { skip }, async () => {
   await clean()
   const a = owner('a')
-  const first = await make(a, { cadence: HOURLY })
-  const second = await make(a, { cadence: HOURLY })
-  await make(a)
-  await S.setSchedulePaused(a, first.id, true)
-  await S.setSchedulePaused(a, second.id, true)
-  const blocker = new pg.Client(conn(SCRATCH))
-  await blocker.connect()
-  await blocker.query('BEGIN')
-  await blocker.query('LOCK TABLE schedules IN SHARE MODE')
-  const resumes = Promise.allSettled([
-    S.setSchedulePaused(a, first.id, false),
-    S.setSchedulePaused(a, second.id, false),
-  ])
-  let bothWaiting = false
-  try {
-    const deadline = Date.now() + 5000
-    while (Date.now() < deadline) {
-      const r = await raw.query(
-        `SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE datname = $1 AND usename = $2 AND wait_event_type = 'Lock' AND query LIKE '%UPDATE schedules SET status =%'`,
-        [SCRATCH, APP_ROLE]
-      )
-      if (r.rows[0]!.n >= 1) {
-        bothWaiting = true
-        break
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-  } finally {
-    await blocker.query('COMMIT')
-    await blocker.end()
+  const s = await make(a)
+  const every30 = { freq: 'every_30_minutes', minute: 0, tz: 'UTC' }
+  const cron = { cron: '0,30 * * * *' }
+  for (const bad of [every30, cron]) {
+    assert.equal(await codeOf(make(a, { cadence: bad })), 'frequency_too_high', JSON.stringify(bad))
+    assert.equal(await codeOf(S.updateSchedule(a, s.id, { cadence: bad as never })), 'frequency_too_high', JSON.stringify(bad))
   }
-  const results = await resumes
-  assert.ok(bothWaiting, 'the first resume cap check should reach its write while the second one is in flight')
-  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'], 'serialized per owner: the second resume sees the first and is refused')
-  assert.equal(((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason as { code?: string }).code, 'cadence_cap')
-  const total = Number((await q(`SELECT sum(CASE WHEN cadence ->> 'freq' = 'hourly' THEN 24 ELSE 1 END)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active'`, [a]))[0].n)
-  assert.ok(total <= 48, `concurrent resumes left ${total} fires per 24 hours`)
+  assert.equal((await q(`SELECT cadence ->> 'freq' AS f FROM schedules WHERE id = $1`, [s.id]))[0].f, 'daily')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [a]))[0].n, 1)
+})
+
+test('the admin floor only raises the minimum: with a daily floor, hourly is refused on create and on edit; daily is fine', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  await setFloor('daily')
+  try {
+    const s = await make(a)
+    assert.equal(await codeOf(S.updateSchedule(a, s.id, { cadence: HOURLY as never })), 'frequency_below_floor')
+    assert.equal(await codeOf(make(a, { cadence: HOURLY })), 'frequency_below_floor')
+    assert.equal((await S.updateSchedule(a, s.id, { cadence: { freq: 'daily', hour: 9, minute: 0, tz: 'UTC' } as never }))!.cadence.hour, 9)
+  } finally {
+    await q(`DELETE FROM app_settings WHERE key = 'schedules_min_frequency'`)
+  }
 })
 
 test('run-now does not dispatch while the global schedules envelope is off', { skip }, async () => {

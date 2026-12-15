@@ -1,7 +1,7 @@
 // "Meus agendamentos": the pure helpers of the page (sched-t5). node --test client/src/lib/scheduleUi.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cadenceLabel, scheduleState, canRunNow, errorKeyOf, fireCountPerDay } from './scheduleUi.ts'
+import { cadenceLabel, scheduleState, canRunNow, errorKeyOf } from './scheduleUi.ts'
 
 const T = (k: string, v?: Record<string, string | number>) => (v ? `${k}|${Object.entries(v).map(([a, b]) => `${a}=${b}`).join(',')}` : k)
 
@@ -30,14 +30,11 @@ test('canRunNow: only an active schedule (the fire skips a paused one) and only 
 test('errorKeyOf maps the route codes to catalog keys, and anything else to the generic one', () => {
   assert.equal(errorKeyOf('run_pending'), 'schedules.error.runPending')
   assert.equal(errorKeyOf('admin_paused'), 'schedules.error.adminPaused')
-  assert.equal(errorKeyOf('cadence_cap'), 'schedules.error.cadenceCap')
+  assert.equal(errorKeyOf('frequency_too_high'), 'schedules.error.frequencyTooHigh')
+  assert.equal(errorKeyOf('frequency_below_floor'), 'schedules.error.frequencyBelowFloor')
+  assert.equal(errorKeyOf('cadence_cap'), 'schedules.error.generic')
   assert.equal(errorKeyOf('not_activated'), 'schedules.error.notActivated')
   assert.equal(errorKeyOf('schedules_off'), 'schedules.error.schedulesOff')
   assert.equal(errorKeyOf('weird'), 'schedules.error.generic')
   assert.equal(errorKeyOf(undefined), 'schedules.error.generic')
-})
-
-test('fireCountPerDay mirrors the server cap (hourly 24, daily 1, ...)', () => {
-  assert.equal(fireCountPerDay({ freq: 'hourly' }), 24)
-  assert.equal(fireCountPerDay({ freq: 'daily' }), 1)
 })
