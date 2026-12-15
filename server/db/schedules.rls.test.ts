@@ -511,6 +511,35 @@ test('proposal accept: another user\'s id, an unknown id and a malformed id are 
   assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
 })
 
+test('proposal accept: a snapshot-share fork cannot turn the source assistant block into the recipient\'s staged proposal', { skip }, async () => {
+  await clean()
+  const { createShare, forkShare, isRefusal } = await import('./shares.ts')
+  const sourceOwner = owner('source')
+  const recipient = owner('fork')
+  const proposalId = 'fa000000-0000-4000-8000-000000000001'
+  const sourceSession = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'source', 'm') RETURNING id`, [sourceOwner]))[0].id)
+  const proposal = { type: 'schedule-proposal', proposalId, name: 'Resumo', prompt: 'source owner prompt', cadence: CAD, language: 'en' }
+  await q(`INSERT INTO chat_messages (session_id, role, content, blocks) VALUES ($1, 'assistant', 'proposal', $2::jsonb)`, [sourceSession, JSON.stringify([proposal])])
+
+  const share = await createShare(sourceOwner, 'qa-token', {
+    mode: 'snapshot',
+    source: { kind: 'chat', sessionId: sourceSession },
+    recipients: [{ kind: 'user', principal: recipient, role: 'view' }],
+    expiry: { expiresInDays: 7 },
+    includeToolPayloads: false,
+    acknowledgedSources: [],
+  })
+  if (isRefusal(share)) throw new Error(`snapshot share failed: ${JSON.stringify(share)}`)
+
+  const fork = await forkShare(recipient, 'qa-token', share.token, { copyImage: async () => ({ volumePath: '/unused', contentType: 'image/png' }) })
+  if (isRefusal(fork) || !('sessionId' in fork)) throw new Error(`fork failed: ${JSON.stringify(fork)}`)
+  const copied = await q(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [fork.sessionId])
+  assert.ok(copied.some((row) => Array.isArray(row.blocks) && row.blocks.some((block: Record<string, unknown>) => block.proposalId === proposalId)))
+
+  assert.deepEqual(await S.acceptScheduleProposal(recipient, proposalId, allow()), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [recipient]))[0].n, 0)
+})
+
 test('proposal accept: single use (the same schedule comes back), "used" once she deleted it, and it expires after 24 h', { skip }, async () => {
   await clean()
   const ana = owner('ana')

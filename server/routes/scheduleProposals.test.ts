@@ -76,15 +76,18 @@ test('CONSENT BINDING: only the proposal id and the caller reach the store; text
   await s.close()
 })
 
-test('a body without a valid proposal id is 400 proposal_invalid and never reaches the store (the old text-in-body request is refused)', async () => {
+test('an unknown or malformed proposal id is 404 proposal_not_found and never reaches the store', async () => {
   const s = await serve({ outcome: created('active', false) })
-  for (const body of [{ name: 'a', prompt: 'p', cadence: { freq: 'daily', hour: 1, minute: 0, tz: 'UTC' } }, { proposalId: 'nope' }, { proposalId: 7 }, {}, []]) {
-    const r = await s.post(body)
-    assert.equal(r.status, 400)
-    assert.equal(r.body.code, 'proposal_invalid')
+  try {
+    for (const body of [{ name: 'a', prompt: 'p', cadence: { freq: 'daily', hour: 1, minute: 0, tz: 'UTC' } }, { proposalId: 'nope' }, { proposalId: 7 }, {}, []]) {
+      const r = await s.post(body)
+      assert.equal(r.status, 404)
+      assert.equal(r.body.code, 'proposal_not_found')
+    }
+    assert.equal(s.calls.length, 0)
+  } finally {
+    await s.close()
   }
-  assert.equal(s.calls.length, 0)
-  await s.close()
 })
 
 test('another user\'s or an unknown id is 404 proposal_not_found: the same answer, so existence is not revealed', async () => {
