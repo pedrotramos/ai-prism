@@ -99,3 +99,16 @@ test('real: a chart the fit sizes is re-rendered through the real chart renderer
   assert.equal(r.charts?.figures, 1)
   assert.equal(r.charts?.unrendered, 0)
 })
+
+test('real: a chart slide fitted by data-h is geometry-clean after the real re-render, and the PNG is of that re-render (not the in-page approximation)', async () => {
+  assert.ok(usable)
+  const r = await host.render(CHART, { template: TEMPLATE, version: 2, png: true, fit: {} })
+  const h = /data-h="(\d+)"/.exec(r.html ?? '')?.[1]
+  assert.ok(h, 'the fit sized the figure box')
+  assert.deepEqual(geometry(r), [], 'clean on the host\'s own (re-mounted) page')
+  // an independent render of the returned section: same pixels, so the host's PNG was taken after the figure was redrawn at data-h
+  const again = await host.render(r.html!, { template: TEMPLATE, version: 2, png: true })
+  assert.deepEqual(geometry(again), [])
+  assert.ok(r.png && again.png)
+  assert.deepEqual(r.png, again.png)
+})
