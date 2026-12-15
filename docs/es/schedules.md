@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=73f17a4806ce350cdc6ab65e3b450d213acde009 status=machine -->
+<!-- i18n: source=docs/schedules.md source-hash=4566c8ba94d37bfdcb1b9d98ff4b314864f43f23 status=machine -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -60,9 +60,11 @@ Las tareas programadas son opt-in por persona.
 
 1. El usuario abre **Mis tareas programadas** (o guarda una tarea desde una tarjeta del chat) y elige **Activar**. El
    diálogo abre la página de activación en el workspace (en una pestaña nueva). El enlace se construye con
-   `DATABRICKS_HOST` y `SCHEDULES_ACTIVATE_PATH`, que el bundle define como
-   `<archivos del bundle>/bundle/schedules/activate`. Si falta la variable, el diálogo no muestra enlace y muestra el
-   mensaje de estado roto (falla de forma cerrada).
+   `DATABRICKS_HOST` y la ruta de activación. `deploy.sh` / `deploy.ps1` escriben esa ruta
+   (`<archivos del bundle>/bundle/schedules/activate`) en `bundle/schedules/_app.json`, que se sincroniza con la app y el
+   servidor lee al arrancar; la variable de entorno `SCHEDULES_ACTIVATE_PATH` la sobrescribe. Si no existe ninguna (por
+   ejemplo, tras un `bundle deploy` a secas), el diálogo no muestra enlace y muestra el mensaje de estado roto (falla de
+   forma cerrada).
 2. Ejecuta una vez la(s) celda(s) de la página. Requiere **notebooks serverless** y **permiso para crear jobs**.
 3. La página escribe `bridge.py`, crea el job, concede al service principal de la app `CAN_MANAGE_RUN` (nada más) y
    registra el job en la app. La app lee el job como service principal y lo rechaza salvo que sea exactamente lo que
@@ -110,7 +112,7 @@ de configuración en un máximo de 24 h.
   kind `scheduled`. El tope de costo por ejecución (`maxRunCostUsd`) y los presupuestos por usuario se aplican como en
   el chat.
 - **Cómputo del bridge:** una ejecución de job serverless por **dispatch** (no por tarea): unos **0,0035 DBU** por
-  ejecución en la sonda de diseño. *Por re-medir* con el bridge real en un workspace (la cifra se reemplaza tras la
+  ejecución en la sonda de diseño. *pendiente de volver a medir* con el bridge real en un workspace (la cifra se reemplaza tras la
   medición en vivo). Atribución: `system.billing.usage`, por `identity_metadata.run_as` y los tags del job de abajo.
 - **Inactivo:** cero. El job no tiene cron.
 
@@ -137,7 +139,7 @@ de configuración en un máximo de 24 h.
    él, cada fire falla y el estado pasa a degradado).
 2. Define `SCHEDULES_ENABLED` como `'1'` en `app.yaml` y vuelve a desplegar. Despliega con `./deploy.sh` / `deploy.ps1`
    (escriben el archivo que lee la página de activación y ejecutan el job de configuración posterior al despliegue).
-3. Un administrador activa el envelope en Configuración.
+3. Cuando el envelope del administrador esté disponible, un administrador lo activa en Configuración (hasta entonces decide solo `SCHEDULES_ENABLED`).
 4. **Rollback:** quita la línea y vuelve a desplegar el mismo build. El dispatcher se detiene, las tablas permanecen, los
    jobs bridge quedan inactivos (sin cron, sin costo).
 
@@ -145,7 +147,7 @@ de configuración en un máximo de 24 h.
 (`ai_prism_auto_config`) deja la carpeta `bundle/schedules` solo con los permisos de quien despliega. Eso **falla de
 forma cerrada**: los usuarios no pueden abrir la página de activación, así que siguen *sin activar*, y la app sigue sin
 acceso de escritura. Ejecuta el job (o usa `deploy.sh`) para dar al grupo `users` `CAN_RUN` en la carpeta. El mismo
-paso hace fallar el despliegue si el service principal de la app tiene algún permiso en esa carpeta.
+paso hace fallar el despliegue si el service principal de la app tiene algún permiso en esa carpeta. Un despliegue que se salta los scripts tampoco genera `bundle/schedules/_app.json`, así que también falta el enlace de activación (la ruta devuelve `activateUrl: null`) hasta que despliegues con los scripts o definas `SCHEDULES_ACTIVATE_PATH`.
 
 ## Baja de personas (offboarding)
 
@@ -168,11 +170,11 @@ Cada job bridge lleva: `ai_prism_app=<nombre de la app>`, `ai_prism_kind=schedul
 Lista y elimina los bridges de una instalación (como administrador del workspace; revisa primero la lista):
 
 ```bash
-APP=ai-prism   # your app name (the ai_prism_app tag)
+APP=ai-prism   # el nombre de tu app (la tag ai_prism_app)
 databricks jobs list --output json -p <PROFILE> \
   | jq -r --arg app "$APP" '.[] | select(.settings.tags.ai_prism_kind=="schedule_bridge" and .settings.tags.ai_prism_app==$app) | "\(.job_id)\t\(.creator_user_name)\t\(.settings.name)"'
 
-# After reviewing the list, delete:
+# Tras revisar la lista, elimina:
 databricks jobs list --output json -p <PROFILE> \
   | jq -r --arg app "$APP" '.[] | select(.settings.tags.ai_prism_kind=="schedule_bridge" and .settings.tags.ai_prism_app==$app) | .job_id' \
   | xargs -I{} databricks jobs delete {} -p <PROFILE>
@@ -216,7 +218,9 @@ Cada código de abajo aparece en la app (un banner con la solución, o en la eje
 
 | Código (HTTP) | Dónde | Significado |
 |---|---|---|
-| `schedules_disabled` (404) | cualquier `/api/schedules/*` | `SCHEDULES_ENABLED` no es `'1'` |
+| `feature_off` (200, campo `capability`) | `GET /bridge` | `SCHEDULES_ENABLED` no es `'1'`: la lectura responde con normalidad y la interfaz muestra el estado desactivado |
+| `schedules_disabled` (404) | `POST` / `DELETE /bridge`, `POST /fire` | `SCHEDULES_ENABLED` no es `'1'` |
+| `internal_error` (500) | cualquier `/api/schedules/*` | Fallo inesperado al leer, registrar, eliminar o disparar; el log del servidor tiene la causa. Reintenta y, si persiste, revisa la base de datos y el log de la app |
 | `invalid_bridge` (400) | `POST /bridge` | Cuerpo de registro mal formado |
 | `jobs_unavailable` (503) | `POST /bridge` | La app no pudo leer el job (transitorio); inténtalo de nuevo |
 | `invalid_dispatch` (400) | `POST /fire` | El id no es un UUID |
@@ -224,12 +228,14 @@ Cada código de abajo aparece en la app (un banner con la solución, o en la eje
 | `not_found` (404) | `POST /fire` | No existe ese dispatch para el llamador (no es suyo, o es desconocido) |
 | `not_dispatched` (409) | `POST /fire` | El dispatch no está en el estado `dispatched` |
 | `dispatch_expired` (410) | `POST /fire` | Tiene más de 30 minutos; la ejecución queda `failed` |
-| `already_started` (200) | `POST /fire` | Un segundo fire del mismo dispatch; nada se ejecuta dos veces |
 | `activateUrl: null` | `GET /bridge` | Falta `SCHEDULES_ACTIVATE_PATH` o `DATABRICKS_HOST`: el diálogo no muestra enlace |
 | `token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed`, `no_turn_starter` | la ejecución | El turno falló o no pudo iniciar: el chat muestra el error; `turn_limit` espera un lugar libre. Tras el umbral de fallos la tarea se pausa como `failing` |
 
+Un segundo `POST /fire` del mismo dispatch no es un error: responde 200 con `{status: 'already_started'}` y nada se ejecuta dos veces.
+
 Motivos de salida del script bridge (visibles en la página de la ejecución del job): `bad_dispatch_id`, `bad_args`,
-`exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `rate_limited` (el
+`exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (la app respondió con un nombre o formato inesperado: comprueba que `_app.json` y
+el script correspondan a la app desplegada y vuelve a activar), `rate_limited` (el
 tope de 48 / 24 h). Una ejecución que termina FAILED después de recibido su fire no es un fallo de la tarea.
 
 Errores de la página de activación: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`,

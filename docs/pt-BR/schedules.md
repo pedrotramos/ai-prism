@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=73f17a4806ce350cdc6ab65e3b450d213acde009 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=4566c8ba94d37bfdcb1b9d98ff4b314864f43f23 status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -57,8 +57,10 @@ O agendamento é opt-in por pessoa.
 
 1. O usuário abre **Meus agendamentos** (ou salva um agendamento a partir de um card do chat) e seleciona **Ativar**. O
    diálogo abre a página de ativação no workspace (nova aba). O link é montado a partir de `DATABRICKS_HOST` e
-   `SCHEDULES_ACTIVATE_PATH`, que o bundle define como `<arquivos do bundle>/bundle/schedules/activate`. Se a variável
-   faltar, o diálogo não mostra link e exibe a mensagem de estado quebrado (falha fechada).
+   o caminho de ativação. `deploy.sh` / `deploy.ps1` gravam esse caminho (`<arquivos do bundle>/bundle/schedules/activate`) em
+   `bundle/schedules/_app.json`, que é sincronizado com o app e lido pelo servidor na inicialização; a variável de ambiente
+   `SCHEDULES_ACTIVATE_PATH` o sobrepõe. Se nenhum dos dois existir (por exemplo, após um `bundle deploy` puro), o diálogo
+   não mostra link e exibe a mensagem de estado quebrado (falha fechada).
 2. A pessoa executa a(s) célula(s) da página uma vez. É preciso ter **notebooks serverless** e **permissão para criar
    jobs**.
 3. A página grava o `bridge.py`, cria o job, concede ao service principal do app `CAN_MANAGE_RUN` (nada além) e
@@ -132,7 +134,7 @@ inalterado é pega no próximo fire; um script reescrito é pego pela verificaç
    vira degradado).
 2. Defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` e faça o redeploy. Faça o deploy com `./deploy.sh` /
    `deploy.ps1` (eles gravam o arquivo que a página de ativação lê e executam o job de configuração pós-deploy).
-3. Um administrador liga o envelope em Configurações.
+3. Quando o envelope do administrador estiver disponível, um administrador o liga em Configurações (até lá, só `SCHEDULES_ENABLED` decide).
 4. **Rollback:** remova a linha e faça o redeploy do mesmo build. O dispatcher para, as tabelas ficam, os jobs de bridge
    ficam dormentes (sem cron, sem custo).
 
@@ -140,7 +142,7 @@ inalterado é pega no próximo fire; um script reescrito é pego pela verificaç
 `bundle/schedules` apenas com as permissões do deployer. Isso **falha fechado**: os usuários não conseguem abrir a
 página de ativação, então continuam *não ativados*, e o app continua sem acesso de escrita. Execute o job (ou use o
 `deploy.sh`) para dar ao grupo `users` o `CAN_RUN` na pasta. A mesma etapa faz o deploy falhar se o service principal
-do app tiver qualquer permissão nessa pasta.
+do app tiver qualquer permissão nessa pasta. Um deploy que ignora os scripts também deixa de gerar `bundle/schedules/_app.json`, então o link de ativação também falta (a rota devolve `activateUrl: null`) até você implantar com os scripts ou definir `SCHEDULES_ACTIVATE_PATH`.
 
 ## Desligamento de pessoas
 
@@ -163,11 +165,11 @@ Todo job de bridge carrega: `ai_prism_app=<nome do app>`, `ai_prism_kind=schedul
 Liste e apague as bridges de uma instalação (execute como administrador do workspace; revise a lista antes):
 
 ```bash
-APP=ai-prism   # your app name (the ai_prism_app tag)
+APP=ai-prism   # o nome do seu app (a tag ai_prism_app)
 databricks jobs list --output json -p <PROFILE> \
   | jq -r --arg app "$APP" '.[] | select(.settings.tags.ai_prism_kind=="schedule_bridge" and .settings.tags.ai_prism_app==$app) | "\(.job_id)\t\(.creator_user_name)\t\(.settings.name)"'
 
-# After reviewing the list, delete:
+# Depois de revisar a lista, exclua:
 databricks jobs list --output json -p <PROFILE> \
   | jq -r --arg app "$APP" '.[] | select(.settings.tags.ai_prism_kind=="schedule_bridge" and .settings.tags.ai_prism_app==$app) | .job_id' \
   | xargs -I{} databricks jobs delete {} -p <PROFILE>
@@ -211,7 +213,9 @@ agendamentos** → **Ativar** e executar a página de novo.
 
 | Código (HTTP) | Onde | Significado |
 |---|---|---|
-| `schedules_disabled` (404) | qualquer `/api/schedules/*` | `SCHEDULES_ENABLED` não é `'1'` |
+| `feature_off` (200, campo `capability`) | `GET /bridge` | `SCHEDULES_ENABLED` não é `'1'`: a leitura responde normalmente e a interface mostra o estado desativado |
+| `schedules_disabled` (404) | `POST` / `DELETE /bridge`, `POST /fire` | `SCHEDULES_ENABLED` não é `'1'` |
+| `internal_error` (500) | qualquer `/api/schedules/*` | Falha inesperada ao ler, registrar, remover ou disparar; o log do servidor tem a causa. Tente de novo e, se persistir, verifique o banco e o log do app |
 | `invalid_bridge` (400) | `POST /bridge` | Corpo de registro malformado |
 | `jobs_unavailable` (503) | `POST /bridge` | O app não conseguiu ler o job (transitório); tente de novo |
 | `invalid_dispatch` (400) | `POST /fire` | O id não é um UUID |
@@ -219,12 +223,14 @@ agendamentos** → **Ativar** e executar a página de novo.
 | `not_found` (404) | `POST /fire` | Não existe esse despacho para o chamador (não é dele, ou é desconhecido) |
 | `not_dispatched` (409) | `POST /fire` | O despacho não está no estado `dispatched` |
 | `dispatch_expired` (410) | `POST /fire` | Mais antigo que 30 minutos; a execução fica `failed` |
-| `already_started` (200) | `POST /fire` | Um segundo fire do mesmo despacho; nada roda duas vezes |
 | `activateUrl: null` | `GET /bridge` | Falta `SCHEDULES_ACTIVATE_PATH` ou `DATABRICKS_HOST`: o diálogo não mostra link |
 | `token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed`, `no_turn_starter` | a execução | O turno falhou ou não conseguiu iniciar: o chat mostra o erro; `turn_limit` espera uma vaga livre. Após o limite de falhas, o agendamento pausa como `failing` |
 
+Um segundo `POST /fire` do mesmo despacho não é um erro: responde 200 com `{status: 'already_started'}` e nada roda duas vezes.
+
 Motivos de saída do script da bridge (visíveis na página da execução do job): `bad_dispatch_id`, `bad_args`,
-`exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `rate_limited` (o
+`exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (o app respondeu com nome ou formato inesperado: confira se o `_app.json` e o script
+correspondem ao app implantado e ative de novo), `rate_limited` (o
 teto de 48 / 24 h). Uma execução que termina FAILED depois de o fire ter sido recebido não é uma falha do agendamento.
 
 Erros da página de ativação: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`, `register_<status>`,

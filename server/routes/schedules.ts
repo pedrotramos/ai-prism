@@ -11,6 +11,8 @@
 // edits or deletes a job: DELETE only forgets the row, and the deactivation page removes the job as the user. GET re-checks the job
 // lazily when the last check is over 24 h old (no background sweep, D52). Own row only: the store names the caller.
 // SCHEDULES_ENABLED=1 turns the feature on (404 schedules_disabled otherwise).
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as defaultAuth } from '../middleware/auth.ts'
@@ -33,11 +35,24 @@ const MAX_MANAGERS = 20
 /** A workspace path the activation page can live at: absolute, no scheme, query, fragment or whitespace. */
 const ACTIVATE_PATH = /^\/(?!\/)[^\s?#]+$/
 
-/** https://<workspace host>/#workspace<path>: where the user runs the activation once. Null (fail closed: the dialog shows no link)
- *  when the host or the path is missing or malformed. Not verified live (T9). */
-export function activateUrlOf(env: Record<string, string | undefined>): string | null {
+/** bundle/schedules/_app.json, written by deploy.sh / deploy.ps1 before `bundle deploy` and synced with the app source. The bundle's `config.env`
+ *  does not reach the running app, so this file is how the activation path arrives. Null when missing, unreadable or not a JSON object. */
+export function readAppJson(root: string = process.cwd()): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(readFileSync(join(root, 'bundle', 'schedules', '_app.json'), 'utf8'))
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** https://<workspace host>/#workspace<path>: where the user runs the activation once. The path is SCHEDULES_ACTIVATE_PATH (an override) or else
+ *  the one the deploy wrote in _app.json. Null (fail closed: the dialog shows no link) when the host or the path is missing or malformed,
+ *  e.g. after a bare `bundle deploy`. Not verified live (T9). */
+export function activateUrlOf(env: Record<string, string | undefined>, appJson: Record<string, unknown> | null = null): string | null {
   const host = String(env.DATABRICKS_HOST ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
-  const path = String(env.SCHEDULES_ACTIVATE_PATH ?? '').trim()
+  const fromFile = typeof appJson?.SCHEDULES_ACTIVATE_PATH === 'string' ? appJson.SCHEDULES_ACTIVATE_PATH : ''
+  const path = String(env.SCHEDULES_ACTIVATE_PATH || fromFile).trim()
   if (!host || !/^[A-Za-z0-9.-]+(:\d+)?$/.test(host) || !ACTIVATE_PATH.test(path)) return null
   return `https://${host}/#workspace${path}`
 }
@@ -54,6 +69,8 @@ export interface ScheduleRouteDeps {
   now?: () => Date
   /** the fire path (tests); production: the wiring server/scheduler/fireWiring.ts sets */
   fire?: FireDeps
+  /** the deploy's _app.json (tests); production: read once at registration */
+  appJson?: () => Record<string, unknown> | null
 }
 
 const DISPATCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -82,6 +99,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const auth = deps.auth ?? defaultAuth
   const store = deps.store ?? pgBridgeStore
   const env = deps.env ?? process.env
+  const appJson = (deps.appJson ?? readAppJson)()
   const minVersion = deps.minVersion ?? SCHEDULE_BRIDGE_MIN_VERSION
   const now = deps.now ?? (() => new Date())
   const spJobs = (): SpJobs => deps.spJobs ?? defaultSpJobs()
@@ -90,7 +108,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const appName = () => env.DATABRICKS_APP_NAME || 'ai-prism'
   const tags = () => getResourceTags(env)
   /** what the activation page needs besides the state: the tags to put on the job (the operator's, 6.4) and the minimum script */
-  const extras = () => ({ jobTags: tags(), minVersion, appName: appName(), capability: capability(), degraded: degraded(), activateUrl: activateUrlOf(env) })
+  const extras = () => ({ jobTags: tags(), minVersion, appName: appName(), capability: capability(), degraded: degraded(), activateUrl: activateUrlOf(env, appJson) })
 
   /** What the UI may offer (D60). TODO(T7): `admin_off` when the admin envelope is off; today only the env flag decides. */
   const capability = (): ScheduleCapability => (enabled() ? 'ok' : 'feature_off')

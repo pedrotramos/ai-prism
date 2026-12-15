@@ -53,8 +53,10 @@ Scheduling is opt-in per person.
 
 1. The user opens **My schedules** (or saves a schedule from a chat card) and selects **Turn on**. The dialog opens the
    activation page in the workspace (a new tab). The link is built from `DATABRICKS_HOST` and
-   `SCHEDULES_ACTIVATE_PATH`, which the bundle sets to `<bundle files>/bundle/schedules/activate`. If the variable is
-   missing the dialog shows no link and the broken-state message (fail closed).
+   the activation path. `deploy.sh` / `deploy.ps1` write that path (`<bundle files>/bundle/schedules/activate`) into
+   `bundle/schedules/_app.json`, which is synced with the app and read by the server at boot; the `SCHEDULES_ACTIVATE_PATH`
+   environment variable overrides it. If neither is present (for example after a bare `bundle deploy`) the dialog shows
+   no link and the broken-state message (fail closed).
 2. They run the page's cell(s) once. It needs **serverless notebooks** and **permission to create jobs**.
 3. The page writes `bridge.py`, creates the job, grants the app's service principal `CAN_MANAGE_RUN` (nothing more),
    and registers the job with the app. The app reads the job as the service principal and refuses it unless it is
@@ -123,7 +125,7 @@ rewritten script is caught by the settings check within 24 h.
    state becomes degraded).
 2. Set `SCHEDULES_ENABLED` to `'1'` in `app.yaml` and redeploy. Deploy with `./deploy.sh` / `deploy.ps1` (they write the
    file the activation page reads and run the post-deploy configuration job).
-3. An administrator turns the envelope on in Settings.
+3. Once the admin envelope is available, an administrator turns it on in Settings (until then `SCHEDULES_ENABLED` alone decides).
 4. **Rollback:** remove the line and redeploy the same build. The dispatcher stops, the tables stay, the bridge jobs go
    dormant (no cron, no cost).
 
@@ -131,7 +133,8 @@ rewritten script is caught by the settings check within 24 h.
 `bundle/schedules` folder with its deployer-only permissions. That **fails closed**: users cannot open the activation
 page, so they stay *not activated*, and the app still has no write access. Run the job (or use `deploy.sh`) to give
 the `users` group `CAN_RUN` on the folder. The same step fails the deploy if the app service principal holds any
-permission on that folder.
+permission on that folder. A deploy that bypasses the scripts also skips `bundle/schedules/_app.json`, so the activation link
+is missing too (the route returns `activateUrl: null`) until you deploy with the scripts or set `SCHEDULES_ACTIVATE_PATH`.
 
 ## Offboarding
 
@@ -201,7 +204,9 @@ Every code below appears in the app (a banner with the fix, or on the run). "Re-
 
 | Code (HTTP) | Where | Meaning |
 |---|---|---|
-| `schedules_disabled` (404) | any `/api/schedules/*` | `SCHEDULES_ENABLED` is not `'1'` |
+| `feature_off` (200, field `capability`) | `GET /bridge` | `SCHEDULES_ENABLED` is not `'1'`: the read answers normally and the UI shows the disabled state |
+| `schedules_disabled` (404) | `POST` / `DELETE /bridge`, `POST /fire` | `SCHEDULES_ENABLED` is not `'1'` |
+| `internal_error` (500) | any `/api/schedules/*` | An unexpected failure while reading, registering, removing or firing; the server log has the cause. Try again, then check the database and the app log |
 | `invalid_bridge` (400) | `POST /bridge` | Malformed registration body |
 | `jobs_unavailable` (503) | `POST /bridge` | The app could not read the job (transient); try again |
 | `invalid_dispatch` (400) | `POST /fire` | The id is not a UUID |
@@ -209,12 +214,14 @@ Every code below appears in the app (a banner with the fix, or on the run). "Re-
 | `not_found` (404) | `POST /fire` | No such dispatch for the caller (not theirs, or unknown) |
 | `not_dispatched` (409) | `POST /fire` | The dispatch is not in the `dispatched` state |
 | `dispatch_expired` (410) | `POST /fire` | Older than 30 minutes; the run is `failed` |
-| `already_started` (200) | `POST /fire` | A second fire of the same dispatch; nothing runs twice |
 | `activateUrl: null` | `GET /bridge` | `SCHEDULES_ACTIVATE_PATH` or `DATABRICKS_HOST` is missing: the dialog shows no link |
 | `token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed`, `no_turn_starter` | the run | The turn failed or could not start: the chat shows the error; `turn_limit` waits for a free slot. After the failure threshold the schedule pauses as `failing` |
 
+A second `POST /fire` for the same dispatch is not an error: it answers 200 with `{status: 'already_started'}` and nothing runs twice.
+
 Bridge script exit reasons (visible in the job run page): `bad_dispatch_id`, `bad_args`, `exchange_failed_<status>`,
-`exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `rate_limited` (the 48 / 24 h ceiling). A run
+`exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (the app answered with an unexpected name or shape: check that `_app.json` and the
+script match the deployed app, then re-activate), `rate_limited` (the 48 / 24 h ceiling). A run
 that ends FAILED after its fire was received is not a failure of the schedule.
 
 Activation page errors: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`, `register_<status>`,
