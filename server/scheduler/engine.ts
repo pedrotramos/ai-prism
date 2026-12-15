@@ -10,7 +10,7 @@
 // make a wake early or empty (one extra claim, which also returns the real next slot), never lose a slot and never run one twice.
 //
 // What a claimed dispatch DOES (run-now of the owner's bridge job) is sched-t3: `onDispatch` is the seam. The engine is not started by the server yet.
-import { claimScheduleDispatches, finishScheduleRun, loadScheduleState } from '../db/agentScheduler.ts'
+import { claimScheduleDispatches, finishScheduleRun, loadScheduleState, skipClaimedDispatches } from '../db/agentScheduler.ts'
 import type { ClaimedDispatch, ScheduleClaimOptions, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
 import { nextSlot } from '../db/schedules.ts'
 import { onSchedulesChanged } from './scheduleEvents.ts'
@@ -28,6 +28,8 @@ export interface ScheduleDb {
   loadState: () => Promise<{ enabled: boolean; nextDueAt: Date | null }>
   claim: (o: ScheduleClaimOptions) => Promise<ScheduleClaimResult>
   finishRun: (ownerEmail: string, runId: string, out: ScheduleRunOutcome, o?: { failureThreshold?: number; pauseReason?: string | null }) => Promise<boolean>
+  /** releases claimed dispatches that will not be sent (the envelope went off while the claim was in flight): the runs become skipped, nothing is counted as a failure */
+  skipDispatches?: (dispatchIds: string[]) => Promise<number>
 }
 
 export interface ScheduleEngineOptions {
@@ -94,7 +96,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
   const failureThreshold = o.failureThreshold ?? D.failureThreshold
   const stopTimeoutMs = o.stopTimeoutMs ?? D.stopTimeoutMs
   const instanceId = o.instanceId ?? `${process.pid}-${Math.random().toString(36).slice(2, 10)}`
-  const db: ScheduleDb = { loadState: loadScheduleState, claim: claimScheduleDispatches, finishRun: finishScheduleRun, ...o.db }
+  const db: ScheduleDb = { loadState: loadScheduleState, claim: claimScheduleDispatches, finishRun: finishScheduleRun, skipDispatches: skipClaimedDispatches, ...o.db }
 
   // the next-due cache: what the engine believes without asking the database
   const cache = { enabled: false, nextDueAt: null as number | null, dirty: false }
@@ -188,9 +190,23 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
           retry = LOCKED_RETRY_MS
         } else {
           cache.nextDueAt = merge(r.nextDueAt)
+          // the claim read the persisted switch: it is authoritative, so this replica learns an off another one committed. A signal that arrived while the claim
+          // was in flight is newer than its answer and wins.
           if (during.enabled !== undefined) cache.enabled = during.enabled
+          else if (typeof r.enabled === 'boolean') cache.enabled = r.enabled
           if (r.dispatches.length || r.skipped || r.recovered) log.info(`schedule engine: ${r.dispatches.length} dispatches, ${r.skipped} skipped, ${r.recovered} recovered`, { dispatches: r.dispatches.length, skipped: r.skipped, recovered: r.recovered })
-          for (const d of r.dispatches) dispatch(d)
+          if (!cache.enabled && r.dispatches.length) {
+            // switched off while this claim was in flight: send nothing and release what was claimed (the slot is missed, not back-filled)
+            const ids = r.dispatches.map((d) => d.dispatchId)
+            log.info(`schedule engine: the envelope is off, releasing ${ids.length} claimed dispatches`, { dispatches: ids.length })
+            try {
+              await db.skipDispatches?.(ids)
+            } catch (e) {
+              log.warn('schedule engine: could not release claimed dispatches (the stale watchdog will fail them)', { err: e })
+            }
+          } else {
+            for (const d of r.dispatches) dispatch(d)
+          }
         }
       } catch (e) {
         log.warn('schedule engine: claim failed', { err: e })

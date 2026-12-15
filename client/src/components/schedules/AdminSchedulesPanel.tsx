@@ -243,6 +243,7 @@ function Row({ row, locale, onChanged }: { row: AdminScheduleRow; locale: string
         {t(`schedAdmin.freq.${row.frequency}`)} · {row.cadenceLabel.split(' · ')[1]} · {t('schedAdmin.row.next', { when: when(row.nextRunAt) })} · {t('schedAdmin.row.runs', { n: row.runCount })}
         {row.avgCostUsd != null ? ` · ${t('schedAdmin.row.avgCost', { usd: row.avgCostUsd.toFixed(3) })}` : ''}
       </p>
+      {row.lastErrorCode && <p className="text-caption text-[var(--muted)]">{t('schedAdmin.row.lastError', { code: row.lastErrorCode })}</p>}
       {row.disabledReason && <p className="text-caption text-[var(--muted)]">{t('schedAdmin.row.disabledReason', { code: row.disabledReason })}</p>}
       {paused && row.pausedReason && <p className="text-caption text-[var(--muted)]">{t('schedAdmin.row.pausedReason', { reason: row.pausedReason })}</p>}
       {asking ? (

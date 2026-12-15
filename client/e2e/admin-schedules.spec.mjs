@@ -13,7 +13,7 @@ import { AXE_TAGS, VARIANTS, clickSettings, newVariantContext, variantName } fro
 const SHOTS = process.env.ADMIN_SCHED_SHOTS_DIR || ''
 const row = (over = {}) => ({
   id: '12', ownerEmail: 'ana@example.com', frequency: 'weekly', cadenceLabel: 'weekly · America/Sao_Paulo', status: 'active', pausedBy: null, pausedReason: null, pausedAt: null, disabledReason: null,
-  toolNames: ['web_search'], model: null, createdAt: '2026-12-01T10:00:00.000Z', nextRunAt: '2026-12-21T11:00:00.000Z', lastRunAt: null, lastRunStatus: null, runCount: 3, avgCostUsd: 0.042,
+  toolNames: ['web_search'], model: null, createdAt: '2026-12-01T10:00:00.000Z', nextRunAt: '2026-12-21T11:00:00.000Z', lastRunAt: null, lastRunStatus: null, lastErrorCode: null, runCount: 3, avgCostUsd: 0.042,
   totalCostUsd: 0.126, consecutiveFailures: 0, ownerLastAccessedAt: null, bridgeState: 'active', bridgeCode: null, ...over,
 })
 const SETTINGS = { enabled: true, maxRunCostUsd: 1, maxPerUser: 10, minFrequency: 'hourly', ranges: { maxRunCostUsd: [0.05, 50], maxPerUser: [1, 50] }, frequencies: ['hourly', 'daily', 'weekly', 'monthly'], featureFlag: true }
@@ -101,7 +101,7 @@ test('AC1: with the deployment flag off the admin reads how to switch the featur
 })
 
 test('AC2: the list shows who, when, status and bridge state, never what a schedule says', async ({ browser }) => {
-  const server = makeServer([row(), row({ id: '13', ownerEmail: 'bob@example.com', status: 'paused_system', pausedBy: 'system', disabledReason: 'bridge_missing', bridgeState: 'broken', bridgeCode: 'bridge_missing', frequency: 'daily', cadenceLabel: 'daily · UTC' })])
+  const server = makeServer([row(), row({ id: '13', ownerEmail: 'bob@example.com', status: 'paused_system', pausedBy: 'system', disabledReason: 'bridge_missing', lastErrorCode: 'dispatch_timeout', bridgeState: 'broken', bridgeCode: 'bridge_missing', frequency: 'daily', cadenceLabel: 'daily · UTC' })])
   const { ctx, dialog } = await open(browser, server)
   const item = dialog.getByRole('listitem').filter({ hasText: 'ana@example.com' })
   await expect(item.getByText('Schedule #12')).toBeVisible()
@@ -111,6 +111,7 @@ test('AC2: the list shows who, when, status and bridge state, never what a sched
   const other = dialog.getByRole('listitem').filter({ hasText: 'bob@example.com' })
   await expect(other.getByText('Needs attention')).toBeVisible()
   await expect(other.getByText('Reason: bridge_missing')).toBeVisible()
+  await expect(other.getByText('Last run error: dispatch_timeout')).toBeVisible()
   await ctx.close()
 })
 

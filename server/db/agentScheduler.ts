@@ -426,6 +426,8 @@ export interface ScheduleClaimResult {
   recovered: number
   /** the earliest next_run_at of an active schedule after this tick: the engine's cache, with no extra read */
   nextDueAt: Date | null
+  /** the admin's envelope switch as this claim read it (authoritative; absent on `locked`): false = nothing was claimed. The engine's cache learns it. */
+  enabled?: boolean
 }
 export interface ScheduleRunOutcome {
   status: 'succeeded' | 'failed' | 'skipped'
@@ -500,7 +502,15 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
     if (!lock.rows[0].ok) return { dispatches: [], skipped: 0, locked: true, recovered: 0, nextDueAt: null }
 
     const recovered = await recoverStaleSchedules(c, now, o.staleMs, threshold)
-    const at = (await c.query(`SELECT ${NOW(1)} AS now`, [now])).rows[0].now as Date
+    // the persisted envelope switch is authoritative (sched-t7, design 5.5: the global stop is immediate): a replica whose cache still says on claims nothing
+    // once any replica committed off. Read in this transaction, with the clock, so it costs no extra round trip.
+    const head = (await c.query(`SELECT ${NOW(1)} AS now, (SELECT value FROM app_settings WHERE key = 'schedules_enabled') AS enabled`, [now])).rows[0]
+    const at = head.now as Date
+    if (head.enabled !== true) {
+      // off: due slots stay where they are (a slot missed while off collapses to one skipped row on the first claim after it is switched on, as after any downtime)
+      const early = (await c.query(`SELECT min(next_run_at) AS at FROM schedules WHERE status = 'active'`)).rows[0].at as Date | null
+      return { dispatches: [], skipped: 0, locked: false, recovered, nextDueAt: early ?? null, enabled: false }
+    }
     let skipped = 0
     let room = Math.max(0, Math.floor(o.limit))
     const pending: { scheduleId: string; owner: string; slot: Date }[] = []
@@ -509,6 +519,7 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
       const due = await c.query(
         `SELECT s.id::text AS id, s.owner_email, s.cadence, s.next_run_at
            FROM schedules s WHERE s.status = 'active' AND s.next_run_at <= ${NOW(1)}
+            AND (SELECT value FROM app_settings WHERE key = 'schedules_enabled') = 'true'::jsonb
           ORDER BY s.owner_email, s.next_run_at, s.id
           FOR UPDATE OF s SKIP LOCKED LIMIT $2`,
         [now, room]
@@ -579,7 +590,7 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
       }
     }
     const next = (await c.query(`SELECT min(next_run_at) AS at FROM schedules WHERE status = 'active'`)).rows[0].at as Date | null
-    return { dispatches, skipped, locked: false, recovered, nextDueAt: next ?? null }
+    return { dispatches, skipped, locked: false, recovered, nextDueAt: next ?? null, enabled: true }
   })
 }
 
@@ -710,5 +721,43 @@ export async function failScheduleDispatch(
       )
     }
     return true
+  })
+}
+
+/**
+ * Releases claimed dispatches the engine will not send because the envelope was switched off while the claim was in flight (sched-t7). The runs become
+ * `skipped` with the code `envelope_off` and the dispatches `expired`: the slot is missed, not back-filled (the same as a slot missed during downtime), and
+ * nothing is counted as a failure. Only rows still `claimed` change. Returns the number of runs skipped.
+ */
+export async function skipClaimedDispatches(dispatchIds: string[]): Promise<number> {
+  if (!dispatchIds.length) return 0
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(
+      `UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = ANY($1::uuid[]) AND status = 'claimed'`,
+      [dispatchIds]
+    )
+    await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = ANY($1::uuid[]) AND status = 'claimed'`, [dispatchIds])
+    return r.rowCount ?? 0
+  })
+}
+
+/**
+ * The error CODE of each schedule's latest finished run (sched-t7: the admin list's `lastErrorCode`; null when that run succeeded or none ended). The admin has
+ * no policy on schedule_runs (it carries chat and turn ids), so this reads as the scheduler identity and selects the schedule id and the code only; the column
+ * is constrained to `^[a-z_]{1,48}$`, so it can never hold message text.
+ */
+export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (!scheduleIds.length) return out
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(
+      `SELECT DISTINCT ON (schedule_id) schedule_id::text AS id, error_code FROM schedule_runs
+        WHERE schedule_id = ANY($1::bigint[]) AND finished_at IS NOT NULL ORDER BY schedule_id, finished_at DESC, claimed_at DESC`,
+      [scheduleIds]
+    )
+    for (const b of r.rows as Raw[]) if (b.error_code) out.set(b.id, b.error_code)
+    return out
   })
 }

@@ -97,6 +97,12 @@ test('AC3 an off signal during an in-flight claim prevents that claim from dispa
     c.calls.push('claim')
     return pending
   }
+  const released: string[][] = []
+  c.db.skipDispatches = async (ids) => {
+    c.calls.push('skip')
+    released.push(ids)
+    return ids.length
+  }
   const { e, dispatched } = start(c)
   try {
     await c.advance(3600_000)
@@ -112,6 +118,7 @@ test('AC3 an off signal during an in-flight claim prevents that claim from dispa
     })
     await c.advance(0)
     assert.equal(dispatched.length, 0)
+    assert.deepEqual(released, [['d1']], 'the claimed rows are released (skipped), not left for the watchdog to fail')
   } finally {
     await e.stop()
   }

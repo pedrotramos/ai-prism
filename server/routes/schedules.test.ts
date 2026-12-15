@@ -384,6 +384,7 @@ test('lazy re-verification: a deleted job turns the bridge broken/bridge_missing
     },
     spJobs: { getJob: async () => ('status' in cur.job ? { status: cur.job.status } : { status: 200, job: cur.job }) },
     env: { SCHEDULES_ENABLED: '1', DATABRICKS_APP_NAME: 'ai-prism' },
+    envelopeEnabled: () => true,
     minVersion: 1,
     now: () => now,
   })

@@ -11,6 +11,7 @@
 // edits or deletes a job: DELETE only forgets the row, and the deactivation page removes the job as the user. GET re-checks the job
 // lazily when the last check is over 24 h old (no background sweep, D52). Own row only: the store names the caller.
 // SCHEDULES_ENABLED=1 turns the feature on (404 schedules_disabled otherwise).
+import { schedulesEnvelopeEnabled } from '../scheduler/envelope.ts'
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as defaultAuth } from '../middleware/auth.ts'
@@ -54,6 +55,8 @@ export interface ScheduleRouteDeps {
   now?: () => Date
   /** the fire path (tests); production: the wiring server/scheduler/fireWiring.ts sets */
   fire?: FireDeps
+  /** the admin envelope switch as the engine cache holds it, with no database read (tests); production: schedulesEnvelopeEnabled */
+  envelopeEnabled?: () => boolean
 }
 
 const DISPATCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -92,8 +95,9 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   /** what the activation page needs besides the state: the tags to put on the job (the operator's, 6.4) and the minimum script */
   const extras = () => ({ jobTags: tags(), minVersion, appName: appName(), capability: capability(), degraded: degraded(), activateUrl: activateUrlOf(env) })
 
-  /** What the UI may offer (D60). TODO(T7): `admin_off` when the admin envelope is off; today only the env flag decides. */
-  const capability = (): ScheduleCapability => (enabled() ? 'ok' : 'feature_off')
+  const envelopeEnabled = deps.envelopeEnabled ?? schedulesEnvelopeEnabled
+  /** What the UI may offer (D60): the env flag first, then the admin's envelope switch (the engine cache: no database read). */
+  const capability = (): ScheduleCapability => (!enabled() ? 'feature_off' : envelopeEnabled() ? 'ok' : 'admin_off')
   /** TODO(T3): true after 3+ consecutive bridge_run_failed workspace-wide in 24 h (7.1); nothing records runs yet. */
   const degraded = (): boolean => false
 
@@ -132,8 +136,8 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     try {
       const a = authed(req)
       res.setHeader('Cache-Control', 'private, no-store')
-      // flag off: the UI needs the reason (the disabled toggle and its hover), so this verb answers 200 and reads nothing
-      if (!enabled()) return void res.json(view(null))
+      // flag off or the admin's envelope off: the UI needs the reason (the disabled toggle and its hover), so this verb answers 200 and reads nothing
+      if (capability() !== 'ok') return void res.json(view(null))
       let row = await store.read(a.email, a.token)
       if (row && now().getTime() - row.verifiedAt.getTime() > REVERIFY_AFTER_MS) {
         const c = await checkJob(a.email, row.jobId)

@@ -8,7 +8,8 @@ import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, principalTarget, recordAdminAction } from '../audit.ts'
 import { ScheduleError, nextSlot, parseCadence } from './schedules.ts'
-import { readBridgeStates } from './agentScheduler.ts'
+import { readBridgeStates, readLastRunErrors } from './agentScheduler.ts'
+import { schedulesLockName } from '../lockKeys.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 
 /** The frequency presets, shortest first; the envelope's floor is one of them ('weekdays' counts as daily). Hourly is the shortest interval there is. */
@@ -81,8 +82,12 @@ export async function writeScheduleEnvelope(adminEmail: string, token: string | 
   )
 }
 
-/** Throws ScheduleError('frequency_below_floor' | 'schedules_limit') when the envelope refuses a new schedule. Called inside the creating transaction. */
+/**
+ * Throws ScheduleError('frequency_below_floor' | 'schedules_limit') when the envelope refuses a new schedule. Called inside the creating transaction, which
+ * it serialises per owner (a transaction-level advisory lock): the count and the insert are one step, so two concurrent creates at the cap give one success.
+ */
 export async function assertWithinEnvelope(c: Q, ownerEmail: string, freq: string): Promise<void> {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
   const env = await readEnvelopeOn(c)
   if ((RANK[freq] ?? 0) < RANK[env.minFrequency]!) throw new ScheduleError('frequency_below_floor')
   const n = (await c.query(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [ownerEmail])).rows[0].n as number
@@ -93,7 +98,7 @@ export async function assertWithinEnvelope(c: Q, ownerEmail: string, freq: strin
 
 /** The EXACT keys of an admin list row (design-runner.md D.5 minus `identityMode`, plus `bridgeState` and `bridgeCode` of §5.5). A test pins the set. */
 export const ADMIN_SCHEDULE_KEYS = [
-  'id', 'ownerEmail', 'frequency', 'cadenceLabel', 'status', 'pausedBy', 'pausedReason', 'pausedAt', 'disabledReason', 'toolNames', 'model', 'createdAt', 'nextRunAt', 'lastRunAt', 'lastRunStatus',
+  'id', 'ownerEmail', 'frequency', 'cadenceLabel', 'status', 'pausedBy', 'pausedReason', 'pausedAt', 'disabledReason', 'toolNames', 'model', 'createdAt', 'nextRunAt', 'lastRunAt', 'lastRunStatus', 'lastErrorCode',
   'runCount', 'avgCostUsd', 'totalCostUsd', 'consecutiveFailures', 'ownerLastAccessedAt', 'bridgeState', 'bridgeCode',
 ] as const
 export interface AdminScheduleRow {
@@ -114,6 +119,8 @@ export interface AdminScheduleRow {
   nextRunAt: string | null
   lastRunAt: string | null
   lastRunStatus: string | null
+  /** the error CODE of the latest finished run (a code only, never text), or null */
+  lastErrorCode: string | null
   runCount: number
   avgCostUsd: number | null
   totalCostUsd: number
@@ -161,6 +168,7 @@ export async function listSchedulesForAdmin(
   )
   const page = rows.slice(0, limit)
   const bridges = await readBridgeStates([...new Set(page.map((r) => r.owner_email as string))])
+  const lastErrors = await readLastRunErrors(page.map((r) => r.id as string))
   const items = page.map((r): AdminScheduleRow => {
     const b = bridges.get(r.owner_email)
     const total = Number(r.total_cost_usd)
@@ -180,6 +188,7 @@ export async function listSchedulesForAdmin(
       nextRunAt: iso(r.next_run_at),
       lastRunAt: iso(r.last_run_at),
       lastRunStatus: r.last_run_status ?? null,
+      lastErrorCode: lastErrors.get(r.id) ?? null,
       runCount: r.run_count,
       avgCostUsd: r.priced_runs > 0 ? total / r.priced_runs : null,
       totalCostUsd: total,

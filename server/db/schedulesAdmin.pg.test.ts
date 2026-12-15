@@ -148,7 +148,7 @@ test('AC1 lastErrorCode is the last finished run\'s error CODE (never text); a n
   const lastOf = async () => (await adm((e, t) => A.listSchedulesForAdmin(e, t, {}))).items.find((r: any) => r.id === s.id).lastErrorCode
   assert.equal(await lastOf(), null)
   const run = (status: string, code: string | null, ago: string) =>
-    q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, error_code, claimed_at, finished_at) VALUES ($1::bigint, $2, now() - $3::interval, $4, $5, now() - $3::interval, now() - $3::interval)`, [s.id, ana, ago, status, code, ago])
+    q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, error_code, claimed_at, finished_at) VALUES ($1::bigint, $2, now() - $3::interval, $4, $5, now() - $3::interval, now() - $3::interval)`, [s.id, ana, ago, status, code])
   await run('failed', 'gateway_error', '3 hours')
   assert.equal(await lastOf(), 'gateway_error')
   await run('failed', 'dispatch_timeout', '2 hours')
@@ -317,4 +317,40 @@ test('a replica with a stale enabled cache cannot claim after another replica tu
     failureThreshold: 3,
   })
   assert.equal(result.dispatches.length, 0)
+})
+
+test('the claim with the envelope off: nothing is claimed, due slots stay put, the answer says enabled=false; on again, the slot is claimed', { skip }, async () => {
+  await reset()
+  const owner = email('off-claim')
+  const schedule = await mk(owner, HOURLY)
+  await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
+  const { claimScheduleDispatches } = await import('./agentScheduler.ts')
+  const claim = () => claimScheduleDispatches({ instanceId: 'qa-off', limit: 50, graceMs: 60 * 60_000, staleMs: 30 * 60_000, now: new Date(), next: S.nextSlot, failureThreshold: 3 })
+  const off = await claim() // no setting at all = off
+  assert.deepEqual([off.dispatches.length, off.enabled], [0, false])
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_runs`))[0].n, 0)
+  assert.ok((await q(`SELECT next_run_at < now() AS past FROM schedules WHERE id = $1::bigint`, [schedule.id]))[0].past, 'the due slot was not advanced')
+  await adm((e, t) => A.writeScheduleEnvelope(e, t, { enabled: true }))
+  const on = await claim()
+  assert.deepEqual([on.dispatches.length, on.enabled], [1, true])
+})
+
+test('releasing claimed dispatches: the runs are skipped (envelope_off), the dispatch expires, nothing counts as a failure', { skip }, async () => {
+  await reset()
+  await adm((e, t) => A.writeScheduleEnvelope(e, t, { enabled: true }))
+  const owner = email('release')
+  const schedule = await mk(owner, HOURLY)
+  await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
+  const { claimScheduleDispatches, skipClaimedDispatches } = await import('./agentScheduler.ts')
+  const got = await claimScheduleDispatches({ instanceId: 'qa-release', limit: 50, graceMs: 60 * 60_000, staleMs: 30 * 60_000, now: new Date(), next: S.nextSlot, failureThreshold: 3 })
+  assert.equal(got.dispatches.length, 1)
+  assert.equal(await skipClaimedDispatches(got.dispatches.map((d: any) => d.dispatchId)), 1)
+  const run = (await q(`SELECT status, error_code FROM schedule_runs WHERE schedule_id = $1::bigint`, [schedule.id]))[0]
+  assert.deepEqual(run, { status: 'skipped', error_code: 'envelope_off' })
+  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1::uuid`, [got.dispatches[0]!.dispatchId]))[0].status, 'expired')
+  const sch = (await q(`SELECT status, consecutive_failures FROM schedules WHERE id = $1::bigint`, [schedule.id]))[0]
+  assert.deepEqual(sch, { status: 'active', consecutive_failures: 0 })
+  assert.equal(await skipClaimedDispatches(got.dispatches.map((d: any) => d.dispatchId)), 0, 'a second release changes nothing')
 })

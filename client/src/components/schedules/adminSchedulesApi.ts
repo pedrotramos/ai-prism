@@ -39,6 +39,8 @@ export interface AdminScheduleRow {
   nextRunAt: string | null
   lastRunAt: string | null
   lastRunStatus: string | null
+  /** the error CODE of the latest finished run (a code, never text), or null */
+  lastErrorCode: string | null
   runCount: number
   avgCostUsd: number | null
   totalCostUsd: number
