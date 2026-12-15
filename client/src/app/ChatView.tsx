@@ -489,8 +489,9 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       </div>
       </TableExportTitleContext.Provider>
 
+      {/* the composer area is its own stacking context above the scrolling chat (sticky table headers sit at z-raised), so its focus ring and menus are never painted over */}
       {!home && (
-        <div className="shrink-0 pb-2">
+        <div className="shrink-0 pb-2 relative z-sticky">
           <div className="max-w-3xl mx-auto">{composerNode}</div>
         </div>
       )}
