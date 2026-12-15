@@ -250,6 +250,20 @@ test('the admin floor only raises the minimum: with a daily floor, hourly is ref
   }
 })
 
+test('resuming an existing hourly schedule honors a newly raised admin floor', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a, { cadence: HOURLY })
+  await S.setSchedulePaused(a, s.id, true)
+  await setFloor('daily')
+  try {
+    assert.equal(await codeOf(S.setSchedulePaused(a, s.id, false)), 'frequency_below_floor')
+    assert.equal((await q(`SELECT status FROM schedules WHERE id = $1::bigint`, [s.id]))[0].status, 'paused_user')
+  } finally {
+    await q(`DELETE FROM app_settings WHERE key = 'schedules_min_frequency'`)
+  }
+})
+
 test('run-now does not dispatch while the global schedules envelope is off', { skip }, async () => {
   await clean()
   const a = owner('a')
