@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-// Only the hashed client build and the lockfile (upstream package authors) are skipped.
-// server-dist/index.cjs is the executable `npm start` runs, so it IS scanned.
+// The hashed client build and the lockfile carry upstream package authors, so they skip the
+// general domain check. They are still scanned for the employer domain (EMPLOYER_RE below).
+// server-dist/index.cjs is the executable `npm start` runs, so it gets the full check.
 const SKIP_PATH = /^(client\/dist\/|package-lock\.json$)/
 
 const ALLOWED_DOMAINS = new Map([
@@ -36,6 +37,10 @@ const ALLOWED_DOMAINS = new Map([
 ])
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g
+
+// Built at runtime so this file never contains the employer domain next to a local part.
+const EMPLOYER = ['databricks', 'com'].join('.')
+const EMPLOYER_RE = new RegExp(`[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\\.)*${EMPLOYER.replaceAll('.', '\\.')}`, 'i')
 
 export function isReserved(domain) {
   const d = domain.toLowerCase()
@@ -65,22 +70,34 @@ test('the tracked runtime bundle is scanned and carries no real fallback address
   assert.ok(!SKIP_PATH.test('server-dist/index.cjs'), 'server-dist/index.cjs must not be skipped by the guard')
 })
 
-test('no tracked file contains an e-mail on a non-reserved domain', () => {
-  const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 })
-    .split('\0')
-    .filter((f) => f && !SKIP_PATH.test(f))
+/** entries: [{ path, buf }]. Returns redacted "<path>: <user>@<domain>" lines. */
+export function scanFiles(entries) {
   const bad = []
-  for (const f of files) {
-    let buf
-    try {
-      buf = readFileSync(path.join(ROOT, f))
-    } catch {
-      continue // deleted in the working tree
-    }
+  for (const { path: f, buf } of entries) {
     if (buf.includes(0)) continue // binary
-    const hits = offenders(buf.toString('utf8'))
+    const text = buf.toString('utf8')
+    if (SKIP_PATH.test(f)) {
+      // skipped for the general check; the employer domain with ANY local part still fails
+      if (EMPLOYER_RE.test(text)) bad.push(`${f}: <user>@${EMPLOYER}`)
+      continue
+    }
+    const hits = offenders(text)
     if (hits.length) bad.push(`${f}: ${[...new Set(hits)].map((d) => `<user>@${d}`).join(', ')}`)
   }
+  return bad
+}
+
+test('no tracked file contains an e-mail on a non-reserved domain', () => {
+  const entries = []
+  for (const f of execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 }).split('\0')) {
+    if (!f) continue
+    try {
+      entries.push({ path: f, buf: readFileSync(path.join(ROOT, f)) })
+    } catch {
+      // deleted in the working tree
+    }
+  }
+  const bad = scanFiles(entries)
   assert.deepEqual(bad, [], `real-looking e-mail domains (use <user>@example.com, or allowlist with a reason):\n${bad.join('\n')}`)
 })
 
