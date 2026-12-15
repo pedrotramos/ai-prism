@@ -345,8 +345,8 @@ function networkCode(err: unknown): string {
 }
 
 /**
- * The workspace base URL from DATABRICKS_HOST: a real URL parse, scheme case-insensitive, `https://` when there is none, path kept, trailing slashes dropped.
- * Unparseable -> '' (the `workspace` host class then matches nothing: it fails closed, and never a bogus host such as a scheme).
+ * The workspace base URL from DATABRICKS_HOST for API calls: a real URL parse, scheme case-insensitive, `https://` when there is none, path kept, trailing
+ * slashes dropped. Unparseable -> ''.
  */
 function hostOf(env: Record<string, string | undefined>): string {
   const raw = String(env.DATABRICKS_HOST || '').trim()
@@ -360,10 +360,29 @@ function hostOf(env: Record<string, string | undefined>): string {
   }
 }
 
+/**
+ * The hostname the `workspace` host class trusts (the TRUST ANCHOR for upgrading an http link), parsed strictly from DATABRICKS_HOST:
+ * `[http(s)://]<host>[:<port>][/path]` (scheme case-insensitive, exactly two slashes when given), then a real URL parse. The hostname must have a dot and be
+ * neither an IP nor localhost, and carry no userinfo. Anything else (`http:/abc`, `https:abc`, `https:///abc`, `abc`, `10.0.0.1`) -> '': the class matches
+ * nothing (fails closed), and never a bogus host such as a scheme. Separate from hostOf, which only builds the API base URL.
+ */
+function workspaceHostnameOf(env: Record<string, string | undefined>): string {
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!/^(?:https?:\/\/)?[^\s/:?#@\\]+(?::\d+)?(?:\/.*)?$/i.test(raw)) return ''
+  try {
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
+    const h = u.hostname.replace(/^\[|\]$/g, '')
+    if (!h.includes('.') || isIP(h) || h === 'localhost' || h.endsWith('.localhost')) return ''
+    return h
+  } catch {
+    return ''
+  }
+}
+
 export function createExportService(deps: ExportServiceDeps = {}) {
   const env = deps.env ?? process.env
   const doFetch = deps.fetch ?? fetch
-  const wsHostname = (() => { try { return new URL(hostOf(env)).hostname } catch { return '' } })()
+  const wsHostname = workspaceHostnameOf(env)
   const pollMs = deps.pollMs ?? 2000
   const prepareDeadlineMs = deps.prepareDeadlineMs ?? 10 * 60 * 1000
   const idleTimeoutMs = deps.idleTimeoutMs ?? 60_000

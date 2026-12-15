@@ -1349,7 +1349,7 @@ test('workspace host parsing: scheme case, missing scheme, trailing slash and pa
     const r = await httpLinkRun(`http://adb-1234.5.azuredatabricks.net/k${Q}`, { env: { DATABRICKS_HOST: host } })
     assert.deepEqual(r.fetched, [`https://adb-1234.5.azuredatabricks.net/k${Q}`], host)
   }
-  for (const host of ['', '   ', 'https://', 'ftp://adb-1234.5.azuredatabricks.net', 'http://[bad']) {
+  for (const host of ['', '   ', 'https://', 'ftp://adb-1234.5.azuredatabricks.net', 'http://[bad', 'http:/abc', 'https:abc', 'https:///abc', 'https:///adb-1234.5.azuredatabricks.net', 'https://abc', 'abc', 'localhost', 'https://127.0.0.1', '10.0.0.1', 'https://[::1]']) {
     const r = await httpLinkRun(`http://adb-1234.5.azuredatabricks.net/k${Q}`, { env: { DATABRICKS_HOST: host } })
     assert.deepEqual(r.fetched, [], `fails closed for ${JSON.stringify(host)}`)
     assert.match(r.warnings[0] ?? '', /scheme_http_host_other/)
