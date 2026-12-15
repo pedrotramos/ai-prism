@@ -827,3 +827,41 @@ test('`measure --fit` re-measures a frozen deck offline: the overflowing slide i
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('Tier 1 excludes slack-only scores from the geometry denominator', () => {
+  const m = deckMetrics([
+    fitSlideOf('over_capacity', 1, 1),
+    fitSlideOf('fitted', 10, 0),
+  ], {})
+  assert.deepEqual(m.fitTier1, {
+    slides: 2,
+    withFinding: 1,
+    cleaned: 1,
+    residual: 0,
+    residualNotOverCapacity: 0,
+    residualSlackOnly: 1,
+  })
+})
+
+test('measure --fit re-fits after replaying a chart at its patched size', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'f5b-chart-replay-'))
+  try {
+    const dsDir = join(dir, 'in', 'ctl')
+    mkdirSync(dsDir, { recursive: true })
+    writeFileSync(join(dsDir, 'ds.json'), JSON.stringify({ ds: 'ctl', dsHash: 'h', source: 'x', name: 'x' }))
+    writeFileSync(join(dsDir, 'template.json'), JSON.stringify({ id: 1, name: 'x', primaryColor: '#123456', secondaryColor: '#345678', accentColor: '#c05a1e', backgroundColor: '#ffffff', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
+    const fixture = JSON.parse(readFileSync(join(root, 'fixtures/deck-baseline/golden/pt-bar-chart-r1.json'), 'utf8'))
+    writeFileSync(join(dsDir, 'pt-bar-chart-r1.json'), JSON.stringify({ id: fixture.id, run: 1, ds: 'ctl', lang: fixture.lang, expectedSlides: fixture.expectedSlides, kind: fixture.kind, slides: fixture.slides }))
+    const out = join(dir, 'out')
+    const r = spawnSyncNode([join(root, 'deck-visual-baseline.mjs'), 'measure', '--in', join(dir, 'in'), '--doc', 'v2', '--out', out, '--fit'])
+    assert.equal(r.status, 0, r.stderr)
+    const deck = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).sets.ctl.decks[0]
+    const targetRules = new Set(['text_overflow', 'out_of_bounds', 'text_overlap'])
+    const unclassified = deck.perSlide
+      .filter((slide) => slide.findings.some((finding) => targetRules.has(finding.rule)) && slide.fit.outcome !== 'over_capacity')
+      .map((slide) => ({ index: slide.index, outcome: slide.fit.outcome, before: slide.fit.before, after: slide.fit.after, findings: slide.findings.filter((finding) => targetRules.has(finding.rule)).map((finding) => finding.rule) }))
+    assert.deepEqual(unclassified, [], 'the final chart redraw must be re-fitted or leave an over_capacity residual')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
