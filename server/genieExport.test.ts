@@ -1227,6 +1227,7 @@ async function httpLinkRun(link: string, opts: { env?: Record<string, string | u
   const previous = setLogWriter((line) => lines.push(String(line)))
   const fetched: string[] = []
   const authSeen: string[] = []
+  const redirectModes: (RequestRedirect | undefined)[] = []
   let storageCalls = 0
   const fetcher = async (input: string | URL | globalThis.Request, init?: RequestInit) => {
     const url = String(input)
@@ -1236,6 +1237,7 @@ async function httpLinkRun(link: string, opts: { env?: Record<string, string | u
     if (url.includes('/cancel')) return new Response('{}', { status: 200 })
     fetched.push(url)
     authSeen.push(new Headers((init?.headers as HeadersInit) || {}).get('authorization') ?? '')
+    redirectModes.push(init?.redirect)
     return opts.storage ? opts.storage(url, storageCalls++) : new Response('a,n,b\nx,1,y\n', { status: 200 })
   }
   const service = createExportService({ env: { DATABRICKS_HOST: 'https://adb-1234.5.azuredatabricks.net', ...(opts.env || {}) }, fetch: fetcher as typeof fetch, audit: () => {} })
@@ -1249,7 +1251,7 @@ async function httpLinkRun(link: string, opts: { env?: Record<string, string | u
   let error: unknown = null
   try { await service.pipeFile(entry as never, 'fixture', res) } catch (caught) { error = caught }
   setLogWriter(previous)
-  return { fetched, authSeen, error, lines, warnings: lines.filter((l) => l.includes('genie_export_file_failed')), body: Buffer.concat(chunks).toString() }
+  return { fetched, authSeen, redirectModes, error, lines, warnings: lines.filter((l) => l.includes('genie_export_file_failed')), body: Buffer.concat(chunks).toString() }
 }
 
 const Q = '?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=sig-not-a-secret&X-Amz-Expires=900'
@@ -1320,4 +1322,15 @@ test('a non-upgraded https link failing in storage carries no upgrade marker', a
   const r = await httpLinkRun(`https://bucket.s3.amazonaws.com/k${Q}`, { storage: () => new Response('no', { status: 400 }) })
   assert.match(r.warnings[0] ?? '', /storage: upstream_status=400/)
   assert.ok(!r.warnings[0]!.includes('upgraded_https'))
+})
+
+test('http link upgrade: a valid uppercase workspace URL cannot misclassify another host as the workspace', async () => {
+  const r = await httpLinkRun(`http://https/k${Q}`, { env: { DATABRICKS_HOST: 'HTTPS://adb-1234.5.azuredatabricks.net' } })
+  assert.deepEqual(r.fetched, [])
+  assert.match(r.warnings[0] ?? '', /link_invalid: scheme_http_host_other\b/)
+})
+
+test('storage fetch does not auto-follow redirects to another host or down to http', async () => {
+  const r = await httpLinkRun(`https://bucket.s3.amazonaws.com/k${Q}`)
+  assert.deepEqual(r.redirectModes, ['manual'])
 })
