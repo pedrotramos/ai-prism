@@ -588,6 +588,7 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     for (const d of dk) for (const [r, n] of Object.entries(d.reviewRejected || {})) rejTot[r] = (rejTot[r] || 0) + n
     const tk = setStats(dk, ['reviewTokens', 'reviewTailMs'])
     const fm = dk.filter((d) => d.fitMix).reduce((a, d) => ({ clean: a.clean + (d.fitMix.clean || 0), fitted: a.fitted + (d.fitMix.fitted || 0), over_capacity: a.over_capacity + (d.fitMix.over_capacity || 0) }), { clean: 0, fitted: 0, over_capacity: 0 })
+    L.push('')
     L.push('Review cost and outcome (§6; `not measured` = no data in this run):', '', '| Metric | value |', '|---|---|')
     L.push(`| Fit outcome mix | ${dk.some((d) => d.fitMix) ? `clean ${fm.clean}, fitted ${fm.fitted}, over_capacity ${fm.over_capacity}` : 'not measured'} |`)
     L.push(`| Condensed (slides) | ${known('reviewCondensed').length ? sumKnown('reviewCondensed') : 'not measured'} |`)
