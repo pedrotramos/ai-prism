@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
   precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS, reviewOutcomeOf, compareSets,
-  absoluteTargets, pptxRasterSample, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD,
+  absoluteTargets, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD,
 } from './deck-visual-baseline.mjs'
 
 const finding = (rule, severity = 'error') => ({ rule, severity, path: 'section>div', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} })
@@ -595,7 +595,7 @@ test('the 2nd in-repo DS: scripts/fixtures/ds-specimens/neutral is a generate-ab
   assert.ok(readFileSync(`${dir}colors_and_type.css`, 'utf8').length > 100)
   const src = readFileSync(fileURLToPath(new URL('./deck-visual-baseline.mjs', import.meta.url)), 'utf8')
   assert.match(src, /ds-specimens\/neutral/, 'the header documents the neutral DS command')
-  assert.doesNotMatch(src, /Downloads/, 'no path to the local corporate DS in the repo')
+  assert.doesNotMatch(src, new RegExp('Down' + 'loads'), 'no path to the local corporate DS in the repo')
 })
 
 test('the §6 raster sample uses five decks from each in-repo DS and excludes the corporate ref set', () => {
@@ -645,4 +645,96 @@ test('the tracked repository contains no corporate DS Downloads path', () => {
     if (error.status !== 1) throw error
   }
   assert.equal(matches, '', 'tracked repository still includes the corporate DS path')
+})
+
+test('synthetic prompts name no organisation: no capitalised org-like word outside a small allowlist of generic terms', () => {
+  const prompts = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/deck-baseline/prompts.json', import.meta.url)), 'utf8'))
+  // generic words a prompt may capitalise: months, the generic vendor letters, public payment/unit terms, acronyms
+  const ok = new Set(['English', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Janeiro', 'Março', 'Maio', 'Junho', 'Julho', 'Setembro', 'Novembro', 'Alfa', 'Beta', 'Gamma', 'Delta', 'Pix', 'ATM', 'TED', 'QR', 'Code', 'KPI', 'USD', 'ERP', 'API', 'NPS'])
+  for (const p of prompts.filter((x) => x.synthetic)) {
+    const body = p.prompt.split('\n').filter((l) => !l.startsWith('|')).join('\n')
+    // drop each sentence's first word and each "Slide n:" / "Diapositiva n:" label, then look for capitalised words (acronyms of 2 letters are state codes, not names)
+    const words = body.replace(/(^|[.!?:;]\s+)\S+/g, '$1').replace(/(Slide|Diapositiva)\s+\d+:\s*\S*/g, '').match(/\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wáéíóúâêôãõç]{2,}\b/g) || []
+    assert.deepEqual(words.filter((w) => !ok.has(w)), [], `${p.id}: capitalised words that could be an organisation name`)
+  }
+  // and the detector does catch the old shape
+  assert.ok(('para o comitê da Aurora Pagamentos hoje'.match(/\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wáéíóúâêôãõç]{2,}\b/g) || []).some((w) => !ok.has(w)))
+})
+
+test('no tracked file carries a Downloads path, the corporate DS folder name or a user home path', () => {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)))
+  const files = execFileSync('git', ['-C', root, 'ls-files', '-z', '--', '.', ':!package-lock.json', ':!client/dist'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean)
+  // the patterns are built at runtime so this file does not match itself; /Users/<name> (a real macOS home) and /home/<name> are personal paths, `/Users/<me>`-style placeholders and workspace paths (`/Workspace/Users/`) are not
+  const bad = [new RegExp('Down' + 'loads/'), new RegExp('Corporate_' + 'Slides'), new RegExp('(?<!Workspace)/Users/(?!<|\\$|%|\\{)[a-z][a-z0-9._-]+/'), new RegExp('/home/(?!app\\b|runner\\b)[a-z][a-z0-9._-]+/')]
+  const hits = []
+  for (const f of files) {
+    let text
+    try { text = readFileSync(join(root, f), 'utf8') } catch { continue }
+    if (text.includes('\0')) continue
+    for (const re of bad) if (re.test(text)) hits.push(`${f} (${re.source})`)
+  }
+  assert.deepEqual(hits, [])
+})
+
+test('--budget: finite positive numbers only; TurnMeter cuts a turn the moment its spend reaches the allowance', () => {
+  assert.equal(parseBudget('150'), 150)
+  assert.equal(parseBudget('12.5'), 12.5)
+  for (const bad of ['NaN', 'abc', '', '-1', '0', 'Infinity', '1e3', undefined]) assert.throws(() => parseBudget(bad), /--budget/, String(bad))
+  const m = new TurnMeter({ allowanceUsd: 1 })
+  assert.equal(m.watch({ type: 'deck_slide_delta' }, 3000), false, '1000 estimated completion tokens = US$ 0.01')
+  assert.equal(m.watch({ type: 'usage', usage: { prompt_tokens: 400_000, completion_tokens: 10_000 } }, 100), false, 'US$ 0.90')
+  assert.equal(m.watch({ type: 'usage', usage: { prompt_tokens: 500_000, completion_tokens: 10_000 } }, 100), true, 'US$ 1.10 reaches the allowance')
+  const two = new TurnMeter({ allowanceUsd: 1, baseUsd: 0.95 })
+  assert.equal(two.watch({ type: 'meta' }, 10), false)
+  assert.equal(two.watch({ type: 'usage', usage: { prompt_tokens: 50_000, completion_tokens: 0 } }, 10), true, 'the first turn of the deck counts')
+  const g = new BudgetGuard({ capUsd: 10, safety: 1, firstDeckUsd: 1 })
+  assert.equal(g.canStart(TURN_BOUND_USD), true)
+  assert.equal(g.allowance(TURN_BOUND_USD), 10 - 0, 'a turn may spend what the others did not reserve')
+  assert.equal(g.canStart(TURN_BOUND_USD), false, 'a second bound no longer fits under 10')
+  assert.ok(TURN_BOUND_USD >= 6 && TURN_BOUND_USD <= 7, `bound US$ ${TURN_BOUND_USD}`)
+})
+
+test('the §6 rows come from the review events: fix calls per slide, content-guard violations, condensed, rejected by reason', () => {
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  const rev = { tailMs: 1000, summary: { checked: 4, fixed: 2, issues: 0, skipped: 0, remaining: {}, mode: 'full', condensed: 1 }, slides: { 0: { state: 'fixed', fixes: 2, rejected: { not_better: 1, numbers_changed: 2 } }, 1: { state: 'fixed', fixes: 1 }, 2: { state: 'passed', fixes: 0 }, 3: { state: 'passed', fixes: 0 } } }
+  const m = deckMetrics(slides, { review: rev })
+  assert.equal(m.reviewFixCalls, 3)
+  assert.equal(m.reviewSlidesChecked, 4)
+  assert.deepEqual(m.reviewRejected, { not_better: 1, numbers_changed: 2 })
+  assert.equal(m.reviewGuardViolations, 2, 'a guard reason counts; not_better does not')
+  assert.equal(m.reviewCondensed, 1)
+  const none = deckMetrics(slides, {})
+  assert.equal(none.reviewFixCalls, null)
+  assert.equal(none.reviewRejected, null)
+  const rows = absoluteTargets({ ctl: { decks: [deckOf(m)] }, ref: { decks: [deckOf({})] } })
+  assert.equal(rows.find((r) => r.ds === 'ctl' && r.id === 'fixCalls').met, true, '0.75 <= 1.44')
+  assert.equal(rows.find((r) => r.ds === 'ctl' && r.id === 'contentGuard').met, false)
+  assert.equal(rows.find((r) => r.ds === 'ref' && r.id === 'fixCalls').met, null, 'no review: not measured')
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [deckOf(m)] } } })
+  assert.match(md, /Condensed \(slides\) \| 1/)
+  assert.match(md, /Rejected by reason \| not_better 1, numbers_changed 2/)
+  assert.match(md, /Review tail p50 \/ p95/)
+})
+
+test('geometry target: partial coverage is NOT MET (incomplete) and the finding count is reported apart from the slide count', () => {
+  const rows = absoluteTargets({ ctl: { decks: [deckOf({ slides: 3, missingSlides: 1, geometrySlides: 0, geometryFindings: 0 })] }, b: { decks: [deckOf({ slides: 2, geometrySlides: 1, geometryFindings: 4 })] } })
+  const g = (ds) => rows.find((r) => r.ds === ds && r.id === 'geometry')
+  assert.equal(g('ctl').met, false)
+  assert.equal(g('ctl').incomplete, true)
+  assert.equal(g('b').findings, 4)
+  assert.equal(g('b').value, 1, '1 slide carries the 4 findings')
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [deckOf({ slides: 3, missingSlides: 1 })] } } })
+  assert.match(md, /NOT MET \(incomplete\)/)
+  assert.match(md, /1 expected slides NOT measured/)
+})
+
+test('the default .pptx sample names an unavailable in-repo DS instead of substituting ref', () => {
+  const sets = { ctl: { decks: Array.from({ length: 6 }, (_, i) => deckOf({ id: `p${i}`, run: 1 })) }, ref: { decks: Array.from({ length: 6 }, (_, i) => deckOf({ id: `q${i}`, run: 1 })) } }
+  const sample = pptxRasterSample(sets, 10)
+  assert.equal(sample.length, 5)
+  assert.ok(sample.every((d) => d.ds === 'ctl'))
+  assert.deepEqual(pptxSampleMissing(sets), ['neutral'])
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets, pptxSample: sample })
+  assert.match(md, /Sample unavailable for `neutral`/)
+  assert.doesNotMatch(md, /- `ref\//)
 })
