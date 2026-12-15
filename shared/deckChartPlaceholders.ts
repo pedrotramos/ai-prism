@@ -248,12 +248,12 @@ export interface ResolveChartsOptions {
 /** The smallest side a figure box can be set to by `data-h` / `data-w`: below it a chart has no room for its own axes and labels. */
 export const DECK_CHART_MIN_SIDE = 160
 
-/** A whole number written as plain digits (no sign, no unit, no exponent, no decimals, no whitespace); anything else is no override. */
+/** A whole number written as plain digits (no sign, no unit, no exponent, no decimals, no whitespace, 1 to 5 digits); anything else is no override. */
 const boxSide = (open: string, name: 'data-h' | 'data-w'): number | null => {
   const m = new RegExp(`(?:^|[\\s"'/])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(open)
   // the raw value as written: no trim, so a value with any whitespace around its digits is no override
   const v = m?.[1] ?? m?.[2] ?? m?.[3] ?? ''
-  return /^[0-9]+$/.test(v) ? Number(v) : null
+  return /^[0-9]{1,5}$/.test(v) ? Number(v) : null
 }
 
 /**
