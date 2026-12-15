@@ -59,34 +59,96 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
     if (!hidden(cs, op)) visible.push(el)
   }
 
-  // `rect` is the ink-side box (the font's content area per line); `orect` is the same box with every
-  // line clipped to its line box, centred, but never under the ink height (min(content area, max(line-height, .75 em))): what text_overlap compares.
-  // A display number set at line-height 1.1 has a content area taller than its line box: the spill
-  // into a neighbour is not visible, so it is not an overlap. `normal` line-height has no clip.
+  // `rect` is the font's content area per line (what text_overflow and out_of_bounds use). `orect` is what
+  // text_overlap compares: the INK of each line, measured with canvas measureText on the element's own
+  // computed font (actualBoundingBox ascent/descent/left/right, anchored on the line's baseline), so a
+  // display number whose content area pokes into its caption does not overlap, and glyphs that really
+  // collide (accents, CJK, a line-height of .5) do. When a line cannot be measured (no canvas, a transform
+  // or truncation that makes the measured width disagree with the laid-out one, or the per-slide budget is
+  // spent) the line falls back to its line box: min(content area, line-height), centred.
   interface TextItem { el: Element; rect: Rect; orect: Rect; right: number; bottom: number }
   const texts: TextItem[] = []
   const range = doc.createRange()
+  const MEASURE_BUDGET = 400 // canvas measureText calls per slide (cache misses)
+  const SPLIT_BUDGET = 4000 // characters probed to split a wrapped text node into its lines
+  let measures = 0
+  let splitChars = 0
+  const mctx = doc.createElement('canvas').getContext('2d')
+  const inkCache = new Map<string, { asc: number; desc: number; left: number; right: number; fAsc: number; width: number } | null>()
+  const inkOf = (cs: CSSStyleDeclaration, text: string) => {
+    const tt = cs.textTransform
+    const shown = tt === 'uppercase' ? text.toUpperCase() : tt === 'lowercase' ? text.toLowerCase() : text
+    const font = cs.font || `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    const ls = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing
+    const key = `${font}|${ls}|${shown}`
+    if (inkCache.has(key)) return inkCache.get(key)!
+    let v: { asc: number; desc: number; left: number; right: number; fAsc: number; width: number } | null = null
+    if (mctx && measures < MEASURE_BUDGET) {
+      measures++
+      work++
+      try {
+        mctx.font = font
+        ;(mctx as any).letterSpacing = ls
+        mctx.textAlign = 'left'
+        mctx.textBaseline = 'alphabetic'
+        const m = mctx.measureText(shown)
+        if (Number.isFinite(m.actualBoundingBoxAscent) && Number.isFinite(m.fontBoundingBoxAscent)) {
+          v = { asc: m.actualBoundingBoxAscent, desc: m.actualBoundingBoxDescent, left: m.actualBoundingBoxLeft, right: m.actualBoundingBoxRight, fAsc: m.fontBoundingBoxAscent, width: m.width }
+        }
+      } catch { v = null }
+    }
+    inkCache.set(key, v)
+    return v
+  }
   for (const el of visible) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity, any = false
-    let ot = Infinity, ob = -Infinity
+    let ol = Infinity, ot = Infinity, or = -Infinity, ob = -Infinity
     const elStyle = styleOf.get(el)!
     const lh = parseFloat(elStyle.lineHeight) // NaN for `normal`
-    // the ink never shrinks below ~0.75 em even when the line-height does: a line-height of .5 leaves
-    // glyphs that overprint, and that collision has to stay visible to the overlap rule
-    const inkMin = 0.75 * (parseFloat(elStyle.fontSize) || 0)
+    // one laid-out line: its content-area rect q and the source text it shows
+    const addLine = (q: { left: number; top: number; right: number; bottom: number; width: number; height: number }, text: string) => {
+      any = true
+      l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom)
+      const clean = text.replace(/\s+/g, ' ').trim()
+      const ink = clean ? inkOf(elStyle, clean) : null
+      if (ink && Math.abs(ink.width - q.width) <= Math.max(2, 0.1 * q.width)) {
+        const base = q.top + ink.fAsc // the content area starts one font-ascent above the baseline
+        ol = Math.min(ol, q.left - ink.left); or = Math.max(or, q.left + ink.right)
+        ot = Math.min(ot, base - ink.asc); ob = Math.max(ob, base + ink.desc)
+        return
+      }
+      const h = lh > 0 && lh < q.height ? lh : q.height
+      const mid = q.top + q.height / 2
+      ol = Math.min(ol, q.left); or = Math.max(or, q.right)
+      ot = Math.min(ot, mid - h / 2); ob = Math.max(ob, mid + h / 2)
+    }
     for (const n of Array.from(el.childNodes)) {
       if (n.nodeType !== 3 || !(n.nodeValue || '').trim()) continue
+      const src = n.nodeValue || ''
       range.selectNodeContents(n)
-      for (const q of Array.from(range.getClientRects())) {
-        if (q.width <= 0 || q.height <= 0) continue
-        any = true
-        l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom)
-        const h = lh > 0 && lh < q.height ? Math.min(q.height, Math.max(lh, inkMin)) : q.height
-        const mid = q.top + q.height / 2
-        ot = Math.min(ot, mid - h / 2); ob = Math.max(ob, mid + h / 2)
-      }
+      const qs = Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0)
+      if (qs.length === 1) addLine(qs[0]!, src)
+      else if (qs.length > 1 && splitChars + src.length <= SPLIT_BUDGET) {
+        // a wrapped node: walk its characters to cut the text at the line breaks
+        splitChars += src.length
+        work += src.length
+        let start = 0, cur: { l: number; t: number; r: number; b: number } | null = null
+        const flush = (end: number) => {
+          if (cur) addLine({ left: cur.l, top: cur.t, right: cur.r, bottom: cur.b, width: cur.r - cur.l, height: cur.b - cur.t }, src.slice(start, end))
+          cur = null
+        }
+        for (let i = 0; i < src.length; i++) {
+          range.setStart(n, i); range.setEnd(n, i + 1)
+          const q = range.getClientRects()[0]
+          if (!q || q.width <= 0 || q.height <= 0) continue
+          if (cur && q.top > cur.t + (cur.b - cur.t) / 2 && q.bottom > cur.b + 0.5) { flush(i); start = i }
+          if (!cur) cur = { l: q.left, t: q.top, r: q.right, b: q.bottom }
+          else { cur.l = Math.min(cur.l, q.left); cur.t = Math.min(cur.t, q.top); cur.r = Math.max(cur.r, q.right); cur.b = Math.max(cur.b, q.bottom) }
+        }
+        flush(src.length)
+      } else for (const q of qs) addLine(q, '') // too long to split: line-box fallback
     }
-    if (any) texts.push({ el, rect: { x: l, y: t, w: r - l, h: b - t }, orect: { x: l, y: ot, w: r - l, h: ob - ot }, right: r, bottom: b })
+    if (any) texts.push({ el, rect: { x: l, y: t, w: r - l, h: b - t }, orect: { x: ol, y: ot, w: or - ol, h: ob - ot }, right: r, bottom: b })
   }
 
   const clips = (cs: CSSStyleDeclaration) => cs.overflowX !== 'visible' || cs.overflowY !== 'visible'
