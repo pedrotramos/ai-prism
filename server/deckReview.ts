@@ -541,13 +541,15 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
+// Only names the code knows: an identifier-shaped name can itself be slide text, so the shape is no guard.
+const SAFE_ERROR_NAMES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError', 'TimeoutError', 'FetchError', 'RenderError'])
 /**
  * What a log line may say of an error: its class name and an HTTP status or code, nothing else. A provider's `message` can echo the prompt, which is the slide's text,
  * so it never reaches a log (the logger redacts patterns, not arbitrary text).
  */
 export function errTag(e: unknown): string {
   const o = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>
-  const name = typeof o.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(o.name) ? o.name : 'Error'
+  const name = typeof o.name === 'string' && SAFE_ERROR_NAMES.has(o.name) ? o.name : 'Error'
   const status = Number.isInteger(o.status) ? ` ${o.status}` : typeof o.code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(o.code) ? ` ${o.code}` : ''
   return name + status
 }
@@ -974,7 +976,7 @@ function reportTelemetry(reviews: SlideReview[], s: DeckReviewSummary, x: { fixC
     const renders = reviews.map((r) => r.renderMs)
     attrs.render_p50_ms = pct(renders, 50)
     attrs.render_p95_ms = pct(renders, 95)
-    const skipped = reviews.find((r) => r.reason)?.reason
+    const skipped = reviews.find((r) => r.outcome === 'skipped' && r.reason)?.reason // a stop on a slide that was reviewed is `stop`, not a skip
     if (skipped) attrs.skipped_reason = skipped
     if (s.stop) attrs.stop = s.stop
     for (const r of reviews) for (const [k, n] of Object.entries(r.rejected ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
