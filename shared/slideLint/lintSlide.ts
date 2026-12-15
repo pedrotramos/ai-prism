@@ -53,11 +53,17 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
     if (!hidden(cs)) visible.push(el)
   }
 
-  interface TextItem { el: Element; rect: Rect; right: number; bottom: number }
+  // `rect` is the ink-side box (the font's content area per line); `orect` is the same box with every
+  // line clipped to its line box, centred (min(content area, line-height)): what text_overlap compares.
+  // A display number set at line-height 1.1 has a content area taller than its line box: the spill
+  // into a neighbour is not visible, so it is not an overlap. `normal` line-height has no clip.
+  interface TextItem { el: Element; rect: Rect; orect: Rect; right: number; bottom: number }
   const texts: TextItem[] = []
   const range = doc.createRange()
   for (const el of visible) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity, any = false
+    let ot = Infinity, ob = -Infinity
+    const lh = parseFloat(styleOf.get(el)!.lineHeight) // NaN for `normal`
     for (const n of Array.from(el.childNodes)) {
       if (n.nodeType !== 3 || !(n.nodeValue || '').trim()) continue
       range.selectNodeContents(n)
@@ -65,9 +71,12 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
         if (q.width <= 0 || q.height <= 0) continue
         any = true
         l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom)
+        const h = lh > 0 && lh < q.height ? lh : q.height
+        const mid = q.top + q.height / 2
+        ot = Math.min(ot, mid - h / 2); ob = Math.max(ob, mid + h / 2)
       }
     }
-    if (any) texts.push({ el, rect: { x: l, y: t, w: r - l, h: b - t }, right: r, bottom: b })
+    if (any) texts.push({ el, rect: { x: l, y: t, w: r - l, h: b - t }, orect: { x: l, y: ot, w: r - l, h: ob - ot }, right: r, bottom: b })
   }
 
   const clips = (cs: CSSStyleDeclaration) => cs.overflowX !== 'visible' || cs.overflowY !== 'visible'
@@ -134,21 +143,21 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   }
 
   // ---- text_overlap (sweep on x, so the cost follows the neighbours, not n²)
-  const sorted = on('text_overlap') ? [...texts].sort((a, b) => a.rect.x - b.rect.x) : []
+  const sorted = on('text_overlap') ? [...texts].sort((a, b) => a.orect.x - b.orect.x) : []
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i]!
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j]!
-      if (b.rect.x >= a.rect.x + a.rect.w) break
+      if (b.orect.x >= a.orect.x + a.orect.w) break
       work++
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue
-      const ix = Math.min(a.rect.x + a.rect.w, b.rect.x + b.rect.w) - Math.max(a.rect.x, b.rect.x)
-      const iy = Math.min(a.rect.y + a.rect.h, b.rect.y + b.rect.h) - Math.max(a.rect.y, b.rect.y)
-      if (ix <= 0 || iy <= 0) continue
+      const ix = Math.min(a.orect.x + a.orect.w, b.orect.x + b.orect.w) - Math.max(a.orect.x, b.orect.x)
+      const iy = Math.min(a.orect.y + a.orect.h, b.orect.y + b.orect.h) - Math.max(a.orect.y, b.orect.y)
+      if (ix <= 0 || iy <= 1) continue // line boxes within 1 px are touching, not overlapping (sub-pixel layout)
       const area = ix * iy
-      const smaller = Math.min(a.rect.w * a.rect.h, b.rect.w * b.rect.h)
+      const smaller = Math.min(a.orect.w * a.orect.h, b.orect.w * b.orect.h)
       if (area > 16 && area > 0.02 * smaller) {
-        add('text_overlap', 'error', b.el, rectOf({ left: Math.max(a.rect.x, b.rect.x), top: Math.max(a.rect.y, b.rect.y), width: ix, height: iy }), { with: pathOf(a.el), pct: Math.round((100 * area) / smaller) }, pathOf(a.el))
+        add('text_overlap', 'error', b.el, rectOf({ left: Math.max(a.orect.x, b.orect.x), top: Math.max(a.orect.y, b.orect.y), width: ix, height: iy }), { with: pathOf(a.el), pct: Math.round((100 * area) / smaller) }, pathOf(a.el))
       }
     }
   }
