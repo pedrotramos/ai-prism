@@ -49,6 +49,11 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"org\":\"disabled\",\"user\":\"not_consented\",\"features\":{\"offline_schedules\":{\"available\":false,\"reason\":\"unsupported\"},\"budget_usage\":{\"available\":false,\"reason\":\"unsupported\"}}}"
   },
+  "GET /api/schedules/unread": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"sessionIds\":[],\"count\":0}"
+  },
   "GET /api/schedules/bridge": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

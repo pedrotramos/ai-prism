@@ -5,8 +5,8 @@ import { useT } from '../../lib/i18n.tsx'
 import { useAssistantName } from '../../lib/branding.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
 import { forgetBridge, useBridgeState } from '../../lib/useBridgeState.ts'
-import { BROKEN_COPY } from '../../lib/scheduleBridge.ts'
 import ActivationDialog from './ActivationDialog.tsx'
+import BridgeBanners from './BridgeBanners.tsx'
 
 const btn = 'rounded-control min-h-10 max-md:min-h-11 px-4 text-body font-semibold inline-flex items-center justify-center'
 
@@ -56,8 +56,6 @@ export default function SchedulesRow() {
   const active = ui?.kind === 'active'
   const disabled = !ui || off || ui.kind === 'unavailable'
   const hint = !ui ? t('schedules.row.checking') : off ? t('schedules.off.hover') : ui.kind === 'unavailable' ? t('schedules.row.unavailable') : t('schedules.row.hint', { app })
-  const broken = ui?.kind === 'broken' ? BROKEN_COPY[ui.code] ?? 'reactivate' : null
-  const degraded = (ui?.kind === 'active' || ui?.kind === 'not_activated' || ui?.kind === 'broken') && ui.degraded
 
   const closeDialog = () => {
     setDialog(null)
@@ -94,22 +92,7 @@ export default function SchedulesRow() {
           <Switch checked={active} disabled={disabled} onChange={() => setDialog(active ? 'turnoff' : 'activate')} labelledBy={titleId} describedBy={`${titleId}-hint`} />
         </span>
       </div>
-      {broken && (
-        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-control border border-[color-mix(in_srgb,var(--warning)_50%,transparent)] bg-[var(--warning-soft)] px-3 py-2 text-label">
-          <span>{broken === 'contact_admin' ? t('schedules.broken.contactAdmin') : t('schedules.broken.reactivate')}</span>
-          {broken === 'reactivate' && (
-            <button type="button" onClick={() => setDialog('activate')} className="min-h-10 max-md:min-h-11 px-3 rounded-control bg-action text-on-action text-label font-semibold hover:opacity-90">
-              {t('schedules.activate.cta')}
-            </button>
-          )}
-        </div>
-      )}
-      {degraded && (
-        <div role="status" className="mt-2 rounded-control border border-[color-mix(in_srgb,var(--warning)_50%,transparent)] bg-[var(--warning-soft)] px-3 py-2 text-label">
-          <div className="font-semibold">{t('schedules.degraded.title')}</div>
-          <div>{t('schedules.degraded.body', { app })}</div>
-        </div>
-      )}
+      <BridgeBanners ui={ui} onActivate={() => setDialog('activate')} />
       {dialog === 'activate' && (
         <ActivationDialog view={view} ui={ui} watching={watchKey !== null} timedOut={timedOut} onOpened={() => setWatchKey((k) => (k ?? 0) + 1)} onRetry={() => setWatchKey((k) => (k ?? 0) + 1)} onClose={closeDialog} />
       )}

@@ -186,7 +186,7 @@ el dashboard de costos siguen.
 
 - **Las programaciones en el Centro de Observabilidad no están en la 2.0.0** (decisión D66). No hay pestaña
   **Programaciones**: la vista de todas las programaciones con costo medio por ejecución, frecuencia, último acceso y
-  **pausa** por el admin llega en la 2.x. Hasta entonces, cada dueño gestiona las suyas en `#/schedules`, y los admins aprueban,
+  **pausa** por el admin llega en la 2.x. Hasta entonces, cada dueño gestiona las suyas en `#/agents/schedules`, y los admins aprueban,
   rechazan o revocan un agente programado y definen el tope de costo por las rutas de admin de agentes
   ([operations.md](operations.md), secciones 6.22 y 6.15).
 - **La conexión OAuth de la app** (programaciones sin conexión que leen datos de la empresa con el permiso del dueño, y el uso

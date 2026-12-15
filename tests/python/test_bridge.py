@@ -324,16 +324,17 @@ class RateLimit(unittest.TestCase):
         self.assertEqual(w.list_runs_kwargs["job_id"], 42)
         self.assertEqual(w.list_runs_kwargs["start_time_from"], int((now - 86400) * 1000))
 
-    def test_48_runs_including_this_one_is_allowed_49_is_not(self):
-        code, _, _, post = run(w=FakeW(run_count=48))
+    def test_1200_runs_including_this_one_is_allowed_1201_is_not(self):
+        code, _, _, post = run(w=FakeW(run_count=1200))
         self.assertEqual(code, 0)
-        code, out, _, post = run(w=FakeW(run_count=49))
+        code, out, _, post = run(w=FakeW(run_count=1201))
         self.assertEqual(code, 1)
         self.assertEqual(post.requests, [])
         self.assertIn("rate_limited", out)
 
-    def test_the_ceiling_is_a_48_constant(self):
-        self.assertEqual(load_bridge().BRIDGE_MAX_FIRES_PER_DAY, 48)
+    def test_the_ceiling_is_a_runaway_brake_of_24_times_the_max_per_user(self):
+        # 24 fires a day x the admin's maxPerUser ceiling of 50 (design 14.6); not a product limit
+        self.assertEqual(load_bridge().BRIDGE_MAX_FIRES_PER_DAY, 24 * 50)
 
 
 class NoLeaks(unittest.TestCase):

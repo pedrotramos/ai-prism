@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { parseRoute, routeHash } from './routes.ts'
 import type { Route } from './routes.ts'
 
@@ -112,4 +113,25 @@ test('#/agents/studio/:id is the Agent Studio of one agent, built back; a non-nu
   assert.deepEqual(parseRoute('#/agents/studio'), { view: 'chat', sessionId: null })
   assert.deepEqual(parseRoute('#/agents/studio/12/x'), { view: 'chat', sessionId: null })
   assert.deepEqual(parseRoute('#/agents/new'), { view: 'agentNew' })
+})
+
+test('#/schedules is "Meus agendamentos"; the W4-4 scheduled agents page moved to #/agents/schedules (sched-t5)', () => {
+  assert.deepEqual(parseRoute('#/schedules'), { view: 'schedules' })
+  assert.equal(routeHash({ view: 'schedules' }), '#/schedules')
+  assert.deepEqual(parseRoute('#/agents/schedules'), { view: 'agentSchedules' })
+  assert.equal(routeHash({ view: 'agentSchedules' }), '#/agents/schedules')
+  assert.deepEqual(parseRoute('#/agents/schedules/9'), { view: 'chat', sessionId: null })
+})
+
+test('scheduled-agent docs direct users to #/agents/schedules after the route move', () => {
+  for (const path of [
+    '../../../docs/agents.md',
+    '../../../docs/adr/0021-agent-studio-versioned-graphs-shared-by-role.md',
+    '../../../docs/es/agents.md',
+    '../../../docs/pt-BR/agents.md',
+  ]) {
+    const contents = readFileSync(new URL(path, import.meta.url), 'utf8')
+    assert.ok(contents.includes('`#/agents/schedules`'), `${path} still sends scheduled-agent readers to #/schedules`)
+    assert.doesNotMatch(contents, /(?:scheduled agents|agentes programados|agentes agendados)[^`]*`#\/schedules`/i, `${path} still sends scheduled-agent readers to #/schedules`)
+  }
 })

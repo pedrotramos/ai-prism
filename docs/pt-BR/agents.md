@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=5d67eaafaaf7fc11750dc45ff97eb59aaeee6c01 status=current -->
+<!-- i18n: source=docs/agents.md source-hash=679d3c536d06ae88c7951c15095791d8e7ec80fd status=current -->
 # Agentes
 
 [English](../agents.md) · **Português (Brasil)** · [Español](../es/agents.md)
@@ -187,7 +187,7 @@ que muda no dia em que existir uma rota de invocação.
 
 ## Agentes agendados
 
-Os agentes agendados mudaram de lugar: ficam em `#/schedules` (**Agentes agendados** na aba Agentes e na barra lateral),
+Os agentes agendados mudaram de lugar: ficam em `#/agents/schedules` (**Agentes agendados** na aba Agentes e na barra lateral),
 sem se misturar ao catálogo. É uma funcionalidade à parte, com aprovação própria, descrita a seguir.
 
 
