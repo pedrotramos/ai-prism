@@ -33,7 +33,7 @@ const DEF: AgentDefinition = {
   lang: 'en',
 }
 const row = (over: Partial<AgentRow> = {}): AgentRow => ({
-  id: '1', ownerEmail: 'a@x.com', name: 'Weekly', description: '', definition: DEF, revision: 3, status: 'draft', approvalExpiresAt: null, decisionReason: null,
+  id: '1', ownerEmail: 'a@example.com', name: 'Weekly', description: '', definition: DEF, revision: 3, status: 'draft', approvalExpiresAt: null, decisionReason: null,
   enabled: false, nextRunAt: null, lastRunAt: null, consecutiveFailures: 0, disabledReason: null, createdAt: '2026-11-18T00:00:00Z', updatedAt: '2026-11-18T00:00:00Z', ...over,
 })
 

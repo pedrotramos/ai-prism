@@ -29,7 +29,7 @@ function deps(over: Partial<RunDeps> = {}): RunDeps & { prompts: string[]; clock
     ...over,
   } as RunDeps & { prompts: string[]; clock: { t: number } }
 }
-const base = { trigger: 'manual' as const, input: 'oi', ctx: { email: 'a@x.com', token: 't', lang: 'pt' as const } }
+const base = { trigger: 'manual' as const, input: 'oi', ctx: { email: 'a@example.com', token: 't', lang: 'pt' as const } }
 
 test('trigger → llm → reply: templates resolve {{input}} and {{node.output}}; steps and usage are reported', async () => {
   const d = deps()

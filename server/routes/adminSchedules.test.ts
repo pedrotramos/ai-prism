@@ -140,10 +140,10 @@ test('the admin routes work with the env flag off too (so the admin can read how
 test('list: the filters are passed down validated; the answer is the data layer page', async () => {
   const s = await serve()
   try {
-    const r = await s.call('GET', '/api/admin/schedules?status=paused_admin&owner=a%40b.co&cursor=12&limit=5', ADMIN)
+    const r = await s.call('GET', '/api/admin/schedules?status=paused_admin&owner=a%40example.com&cursor=12&limit=5', ADMIN)
     assert.equal(r.status, 200)
     assert.deepEqual(r.body, { items: [{ id: '1', ownerEmail: USER }], nextCursor: null })
-    assert.deepEqual(s.db.calls[0]!.args[0], { status: 'paused_admin', owner: 'a@b.co', cursor: '12', limit: 5 })
+    assert.deepEqual(s.db.calls[0]!.args[0], { status: 'paused_admin', owner: 'a@example.com', cursor: '12', limit: 5 })
     assert.equal((await s.call('GET', '/api/admin/schedules?status=bogus', ADMIN)).status, 400)
     assert.equal((await s.call('GET', '/api/admin/schedules?cursor=x1', ADMIN)).body.code, 'bad_cursor')
     assert.equal((await s.call('GET', '/api/admin/schedules?limit=0', ADMIN)).body.code, 'bad_limit')

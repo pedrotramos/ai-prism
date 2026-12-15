@@ -24,7 +24,7 @@ const MAX_HOST_LEN = 100
 const MAX_ROUTE_LEN = 120
 const HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/
 
-/** `Evil.com/p?d=S`, `https://u:pw@x.com:8443/a#f` -> `evil.com`, `x.com`; null when nothing host-like is left. */
+/** `Evil.com/p?d=S`, `https://u:pw@example.com:8443/a#f` -> `evil.com`, `x.com`; null when nothing host-like is left. */
 function hostOnly(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   let h = raw.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')

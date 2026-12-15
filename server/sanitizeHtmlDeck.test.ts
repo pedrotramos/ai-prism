@@ -81,7 +81,7 @@ const KEPT: Array<[string, string, RegExp]> = [
   ['data-ds-asset-id single quote', "<section><img data-ds-asset-id='illustration_1' alt=''></section>", /data-ds-asset-id="illustration_1"/],
   ['data-ds-logo', '<section><img data-ds-logo alt=""></section>', /data-ds-logo/],
   ['https link', '<section><a href="https://example.com/x">x</a></section>', /href="https:\/\/example\.com\/x"/],
-  ['mailto link', '<section><a href="mailto:a@b.co">x</a></section>', /href="mailto:a@b\.co"/],
+  ['mailto link', '<section><a href="mailto:a@example.com">x</a></section>', /href="mailto:a@example\.com"/],
   ['fragment link', '<section><a href="#s2">x</a></section>', /href="#s2"/],
   ['class, id, data-*, aria-*', '<section class="slide" id="s1" data-x="1" aria-label="a"><h1>t</h1></section>', /class="slide" id="s1" data-x="1" aria-label="a"/],
   ['table', '<section><table><tr><td colspan="2">a</td></tr></table></section>', /<td colspan="2">a<\/td>/],

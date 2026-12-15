@@ -19,8 +19,8 @@ test.afterEach(() => {
 
 test('the list builds its query from the filters that are set', async () => {
   mock(200, { items: [], nextCursor: null })
-  await adminSchedulesApi.list({ status: 'paused_admin', owner: 'a@b.co', cursor: '' })
-  assert.equal(calls[0]!.url, '/api/admin/schedules?status=paused_admin&owner=a%40b.co')
+  await adminSchedulesApi.list({ status: 'paused_admin', owner: 'a@example.com', cursor: '' })
+  assert.equal(calls[0]!.url, '/api/admin/schedules?status=paused_admin&owner=a%40example.com')
   await adminSchedulesApi.list()
   assert.equal(calls[1]!.url, '/api/admin/schedules')
 })
@@ -33,7 +33,7 @@ test('pause, resume and the owner variants hit their routes with the documented 
   await adminSchedulesApi.resume('7')
   assert.equal(calls[1]!.url, '/api/admin/schedules/7/resume')
   mock(200, { changed: 2 })
-  await adminSchedulesApi.pauseOwner('a@b.co', 'x')
+  await adminSchedulesApi.pauseOwner('a@example.com', 'x')
   assert.equal(calls[0]!.url, '/api/admin/schedule-owners/pause')
 })
 

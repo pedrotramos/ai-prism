@@ -61,7 +61,7 @@ test('userHash: 12 hex chars, stable, never the e-mail', () => {
 })
 
 test('redaction: no e-mail, token, prompt or SQL reaches the output', () => {
-  const email = 'maria.silva@cliente.com.br'
+  const email = 'maria.silva@example.com'
   const bearer = 'Bearer abc.def-ghi_JKL123456'
   // assembled at runtime: a literal token-shaped string trips secret scanners
   const dapi = ['da', 'pi', '0123456789abcdef'.repeat(2)].join('')

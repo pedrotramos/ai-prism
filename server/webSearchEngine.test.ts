@@ -49,13 +49,13 @@ test('engineEnv: the kill-switch and an env "off" still win over the selected en
 test('the turn decision follows the selected engine: native registers via the managed candidate, external via its own service', () => {
   resetAvailability()
   const native = resolveWebSearchBackend({}).chain
-  markCandidate('u@x.com', native[0]!, 'up')
-  assert.equal(webSearchForTurn({ email: 'u@x.com', env: engineEnv(NATIVE_ENGINE, {}) }).registered, true)
+  markCandidate('u@example.com', native[0]!, 'up')
+  assert.equal(webSearchForTurn({ email: 'u@example.com', env: engineEnv(NATIVE_ENGINE, {}) }).registered, true)
   const envExt = engineEnv(TAVILY, {})
   // an explicitly selected engine counts until a call fails (the managed candidate is not in its chain at all)
   assert.deepEqual(resolveWebSearchBackend(envExt).chain.map((c) => c.kind), ['external-mcp'])
-  markCandidate('u@x.com', resolveWebSearchBackend(envExt).chain[0]!, 'up')
-  const d = webSearchForTurn({ email: 'u@x.com', env: envExt })
+  markCandidate('u@example.com', resolveWebSearchBackend(envExt).chain[0]!, 'up')
+  const d = webSearchForTurn({ email: 'u@example.com', env: envExt })
   assert.equal(d.registered, true)
   assert.ok(d.shadowedServices.has(TAVILY) && d.shadowedServices.has(MANAGED_WEB_SEARCH_SERVICE))
 })
@@ -65,14 +65,14 @@ test('createWebSearchEngine: default native, reads the stored engine, caches, in
   let reads = 0
   let t = 0
   const e = createWebSearchEngine({ read: async () => { reads++; return stored }, now: () => t })
-  assert.equal(await e.current('u@x.com', 'tok'), TAVILY)
+  assert.equal(await e.current('u@example.com', 'tok'), TAVILY)
   stored = NATIVE_ENGINE
-  assert.equal(await e.current('u@x.com', 'tok'), TAVILY) // cached
+  assert.equal(await e.current('u@example.com', 'tok'), TAVILY) // cached
   assert.equal(reads, 1)
   e.invalidate()
-  assert.equal(await e.current('u@x.com', 'tok'), NATIVE_ENGINE)
+  assert.equal(await e.current('u@example.com', 'tok'), NATIVE_ENGINE)
   const bad = createWebSearchEngine({ read: async () => { throw new Error('db') }, now: () => t })
-  assert.equal(await bad.current('u@x.com', 'tok'), NATIVE_ENGINE)
+  assert.equal(await bad.current('u@example.com', 'tok'), NATIVE_ENGINE)
 })
 
 function fakeAuth(req: Request, res: Response, next: NextFunction) {
@@ -149,14 +149,14 @@ test('webSearchForTurn flags `unavailable` only for a cached, unexpired failure 
   resetAvailability()
   const env = engineEnv(TAVILY, {})
   const cand = resolveWebSearchBackend(env).chain[0]!
-  markCandidate('u@x.com', cand, 'down', { code: 'unavailable' })
-  const d = webSearchForTurn({ email: 'u@x.com', env })
+  markCandidate('u@example.com', cand, 'down', { code: 'unavailable' })
+  const d = webSearchForTurn({ email: 'u@example.com', env })
   assert.equal(d.registered, false)
   assert.equal(d.unavailable, true)
   // never probed, policy off, or kill-switch: no notice
   resetAvailability()
-  assert.equal(webSearchForTurn({ email: 'u@x.com', env: {} }).unavailable, false)
-  markCandidate('u@x.com', cand, 'down', { code: 'unavailable' })
-  assert.equal(webSearchForTurn({ email: 'u@x.com', env, toolPolicy: { 'web-search': false } }).unavailable, false)
-  assert.equal(webSearchForTurn({ email: 'u@x.com', env: { ...env, WEB_SEARCH_DISABLED: '1' } }).unavailable, false)
+  assert.equal(webSearchForTurn({ email: 'u@example.com', env: {} }).unavailable, false)
+  markCandidate('u@example.com', cand, 'down', { code: 'unavailable' })
+  assert.equal(webSearchForTurn({ email: 'u@example.com', env, toolPolicy: { 'web-search': false } }).unavailable, false)
+  assert.equal(webSearchForTurn({ email: 'u@example.com', env: { ...env, WEB_SEARCH_DISABLED: '1' } }).unavailable, false)
 })

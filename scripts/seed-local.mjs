@@ -19,7 +19,7 @@ const client = new pg.Client({
   ssl: false,
 })
 
-const email = process.env.DATABRICKS_USER_EMAIL || 'local-dev@databricks.com'
+const email = process.env.DATABRICKS_USER_EMAIL || 'ana.silva@example.com'
 await client.connect()
 try {
   await client.query('BEGIN')
