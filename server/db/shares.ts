@@ -803,6 +803,7 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
         if (next.type === 'schedule-proposal') {
           next.readOnly = true
           delete next.acceptedScheduleId
+          delete next.stagedBy // the copy keeps no provenance: it was staged for nobody in this chat
         }
         let dropped = false
         for (const kind of ARTIFACT_KINDS) {

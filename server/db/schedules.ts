@@ -188,6 +188,8 @@ export async function acceptScheduleProposal(
     ).rows[0]
     const block = (found?.blocks as Array<Record<string, any>> | undefined)?.find((b) => b?.type === 'schedule-proposal' && b.proposalId === id)
     if (!found || !block) return { kind: 'not_found' }
+    // the newest block with this id decides: a read-only copy (a fork, even the owner's own) is never acceptable, and neither is the original behind it
+    if (block.readOnly === true) return { kind: 'not_found' }
     if (String(block.stagedBy ?? '').toLowerCase() !== ownerEmail.toLowerCase()) return { kind: 'not_found' }
     if (now.getTime() - new Date(found.created_at).getTime() > PROPOSAL_TTL_MS) return { kind: 'expired' }
     if (typeof block.refusal === 'string') return { kind: 'refused', code: block.refusal }
