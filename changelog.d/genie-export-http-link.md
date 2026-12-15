@@ -1,0 +1,3 @@
+### Fixed
+
+- **Full Genie export: an `http` chunk link no longer fails the download.** When the workspace answers the chunk request with a presigned link whose scheme is `http` and whose host is a known cloud-storage host (`*.amazonaws.com`, `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `storage.googleapis.com`, or the workspace's own host), the app fetches it over `https` (same host, path and query, still without `Authorization`). Any other `http` link stays refused, now as `link_invalid: scheme_http_host_<class>` (`ip`, `localhost`, `other`) or `scheme_http_port`, so the log tells which kind of host it was without printing it. A storage failure after the upgrade carries `upgraded_https` in the log line. `docs/operations.md` §6.20 (en, pt-BR, es) describes it.
