@@ -211,6 +211,43 @@ test('watchdog: another replica already took the fire -> the guarded write repor
   assert.equal(x.degraded.isDegraded(), false)
 })
 
+test('watchdog: a fire taken by ANOTHER replica cannot be known here: exactly ONE guarded call per dispatch, a no-op write, nothing counted', async () => {
+  const x = wd({ fail: async () => false })
+  x.w.arm(DISPATCH, 'ana@example.com', 1)
+  await x.timers[0]!.fn()
+  assert.equal(x.dbCalls.length, 1)
+  assert.equal(x.degraded.isDegraded(), false)
+})
+
+test('watchdog: a fire before run-now returns prevents a later arm from touching the database', async () => {
+  const x = wd({ fail: async () => false })
+  x.w.fired(DISPATCH)
+  x.w.arm(DISPATCH, 'ana@example.com', 1)
+  await x.timers[0]!.fn()
+  assert.deepEqual(x.dbCalls, [])
+})
+
+test('watchdog: a fire during the run-state lookup prevents the pending expiry write', async () => {
+  let enterLookup!: () => void
+  const lookupEntered = new Promise<void>((resolve) => { enterLookup = resolve })
+  let resolveLookup!: (result: Awaited<ReturnType<SpRunner['getRun']>>) => void
+  const lookup = new Promise<Awaited<ReturnType<SpRunner['getRun']>>>((resolve) => { resolveLookup = resolve })
+  const x = wd({
+    fail: async () => false,
+    getRun: async () => {
+      enterLookup()
+      return lookup
+    },
+  })
+  x.w.arm(DISPATCH, 'ana@example.com', 1)
+  const expiry = x.timers[0]!.fn()
+  await lookupEntered
+  x.w.fired(DISPATCH)
+  resolveLookup({ status: 200, state: { result_state: 'SUCCESS' } })
+  await expiry
+  assert.deepEqual(x.dbCalls, [])
+})
+
 test('watchdog: no job run id (run-now never answered) still fails the runs', async () => {
   const x = wd()
   x.w.arm(DISPATCH, 'ana@example.com', null)
