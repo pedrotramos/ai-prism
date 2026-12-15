@@ -89,6 +89,15 @@ test('the card shows the label, the next run, the prompt and the financial notic
   await ctx.close()
 })
 
+test('the full prompt remains visible before the user confirms it', async ({ browser }) => {
+  const prompt = Array.from({ length: 10 }, (_, i) => `Action ${i + 1}: summarize the source data and report the findings.`).join('\n')
+  const { ctx, card } = await open(browser, { block: PROPOSAL({ prompt }) })
+  const promptElement = card.locator('p').first()
+  const metrics = await promptElement.evaluate((el) => ({ clientHeight: el.clientHeight, scrollHeight: el.scrollHeight }))
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight)
+  await ctx.close()
+})
+
 test('light theme and Portuguese copy render the same card', async ({ browser }) => {
   const { ctx, page, card, s } = await open(browser, { theme: 'light', uiLang: 'pt-BR', block: PROPOSAL({ cadenceLabel: 'Toda segunda-feira às 08:00 (America/Sao_Paulo)', language: 'pt' }) })
   await expect(card.getByRole('button', { name: 'Agendar', exact: true })).toBeVisible()

@@ -150,6 +150,51 @@ test('the same proposal clicked twice is one schedule (200 alreadyCreated), noth
   await s.close()
 })
 
+test('accept requires an owner-scoped staged proposal id and ignores client-supplied text', async () => {
+  const s = await serve({ bridge: { state: 'active' } })
+  try {
+    await s.post({ ...BODY, proposalId: '11111111-1111-4111-8111-111111111111' }, 'bob@example.com')
+    assert.equal(s.created.length, 0, 'an id staged for another user must not create a schedule from client-supplied fields')
+  } finally {
+    await s.close()
+  }
+})
+
+test('two concurrent accepts of one proposal create exactly one schedule', async () => {
+  let findCalls = 0
+  let creates = 0
+  const waiting: Array<() => void> = []
+  const store: ProposalStore = {
+    bridge: async () => ({ state: 'active' }),
+    count: async () => 0,
+    findSame: async () => {
+      if (++findCalls === 2) waiting.splice(0).forEach((release) => release())
+      else await new Promise<void>((resolve) => waiting.push(resolve))
+      return null
+    },
+    create: async (_owner, input) => ({ id: String(++creates), status: input.status ?? 'active' }),
+  }
+  const app = express()
+  app.use(express.json())
+  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: '1' }, envelope: { floor: 'hourly', maxPerUser: 10 } })
+  const server = await new Promise<import('node:http').Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s))
+  })
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const post = () => fetch(`${base}/api/schedules/proposals/accept`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-email': ANA },
+    body: JSON.stringify({ ...BODY, proposalId: '11111111-1111-4111-8111-111111111111' }),
+  })
+  try {
+    await Promise.all([post(), post()])
+    assert.equal(creates, 1, 'the same proposal id may be committed once despite overlapping requests')
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
 test('feature off: 404 schedules_disabled and no store call at all; no identity: 401', async () => {
   const s = await serve({ enabled: false })
   const r = await s.post(BODY)

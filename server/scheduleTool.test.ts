@@ -170,3 +170,7 @@ test('the tool is offered only when the turn asks for it AND the feature is on (
     else process.env.SCHEDULES_ENABLED = prev
   }
 })
+
+test('an ordinary question containing a frequency word does not enable schedule capability', () => {
+  assert.equal(detectCapabilities('What does weekly mean?', [], {}).schedule, false)
+})
