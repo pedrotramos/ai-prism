@@ -11,6 +11,8 @@ export interface ReviewSummaryLike {
   mode: string
   /** the findings left (server/deckReview.ts ReviewFinding): absent on a deck reviewed before they were persisted */
   findings?: Array<{ index: number; rule: string; text: string }>
+  /** a bound or a cancel cut the review short (server/deckReview.ts DeckReviewSummary.stop) */
+  stop?: 'budget' | 'cancelled'
 }
 
 export type ChipState = 'building' | 'checking' | 'fixing' | 'ok' | 'fixed' | 'alerts' | 'skipped'
@@ -71,8 +73,11 @@ export interface SummaryView {
   /** alerts left, summed over the rules */
   remaining: number
   skipped: number
+  /** the review stopped early for this reason: shown, never silent */
+  stop?: 'budget' | 'cancelled'
 }
 
+const stopOf = (s: ReviewSummaryLike): { stop?: 'budget' | 'cancelled' } => (s.stop === 'budget' || s.stop === 'cancelled' ? { stop: s.stop } : {})
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
 
 /**
@@ -87,9 +92,9 @@ export function summaryView(s: ReviewSummaryLike | null | undefined): SummaryVie
   const skipped = count(s.skipped)
   const fixed = count(s.fixed)
   const remaining = sumCounts(typeof s.remaining === 'object' && s.remaining ? s.remaining : undefined)
-  if (checked === 0) return skipped > 0 ? { kind: 'skipped', checked, fixed: 0, remaining: 0, skipped } : null
+  if (checked === 0) return skipped > 0 ? { kind: 'skipped', checked, fixed: 0, remaining: 0, skipped, ...stopOf(s) } : null
   const incomplete = count(s.issues) > 0 || skipped > 0 || remaining > 0
-  return { kind: incomplete ? 'incomplete' : fixed > 0 ? 'fixed' : 'passed', checked, fixed, remaining, skipped }
+  return { kind: incomplete ? 'incomplete' : fixed > 0 ? 'fixed' : 'passed', checked, fixed, remaining, skipped, ...stopOf(s) }
 }
 
 /**
