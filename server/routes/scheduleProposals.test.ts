@@ -130,7 +130,7 @@ test('invalid input is 400 with a code and writes nothing', async () => {
     [{ ...BODY, name: '' }, 'name_invalid'],
     [{ ...BODY, prompt: 'x'.repeat(4001) }, 'prompt_invalid'],
     [{ ...BODY, language: 'xx' }, 'language_invalid'],
-    [null, 'schedule_invalid'],
+    [[], 'schedule_invalid'],
   ] as const) {
     const r = await s.post(body)
     assert.equal(r.status, 400, code)

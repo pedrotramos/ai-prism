@@ -64,6 +64,7 @@ async function open(browser, { block = PROPOSAL(), bridge = BRIDGE({ state: 'act
 const shot = async (page, name) => {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
+  await page.waitForTimeout(700) // the message's fade-in
   await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
 const noJobWords = (text) => expect(text).not.toMatch(/\b(jobs?|notebooks?|workflows?)\b/i)

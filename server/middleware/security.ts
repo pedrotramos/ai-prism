@@ -244,6 +244,8 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/schedules/bridge', 'default'),
   // the bridge job (as the user) starts a dispatch: one UUID
   route('POST', '/api/schedules/fire', 'default'),
+  // the click on a proposal card (sched-t6): a title, a prompt of at most 4000 characters and a small cadence
+  route('POST', '/api/schedules/proposals/accept', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters

@@ -13,6 +13,7 @@ import { canonicalizeDeckCharts, capDeckSlide, MAX_MAP_EXTRA_DECK_CHARS } from '
 import type { CapStats } from '../shared/deckChartPlaceholders.ts'
 import { logger } from './log.ts'
 import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
+import { sanitizeScheduleProposal } from './scheduleTool.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -84,7 +85,7 @@ function scanJsonObject(text: Json, start: Json) {
   return null // never balanced — truncated mid-generation
 }
 
-const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document', 'uncertainty'])
+const ALLOWED_TYPES = new Set(['chart', 'table', 'insight', 'deck-html', 'deck-questions', 'spreadsheet', 'image', 'document', 'uncertainty', 'schedule-proposal'])
 
 // Pure-HTML deck engine (feat/deck-html-engine): a deck whose slides are
 // self-contained flowing <section> HTML strings, not a semantic tree. Caps keep
@@ -1140,6 +1141,15 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
 // aren't narrative-ambiguous (deck-questions answer, .pptx attachment, image
 // attachment) are always honored on top of whichever source we use.
 // A chart word in pt, en or es: the guide is worth its tokens even when the data sits in an attachment the sentence does not name.
+// A recurring task asked for in the CURRENT message (pt, en, es): "toda segunda", "every Monday", "todos los lunes", "agende", "schedule this", "weekly".
+// Deliberately narrow: this gates a tool, so a plain chat turn never carries it (project_latency_and_skills_gating).
+const WEEKDAYS_RE = 'segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes'
+const SCHEDULE_INTENT_RE = new RegExp(
+  `\\b(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a cada|every|each)\\s+(?:${WEEKDAYS_RE}|dia|dias|d[ií]a|semana|m[eê]s|mes|hora|horas|manh[aã]|manana|mañana|day|week|weekday|month|hour|morning|weekdays)(?![\\p{L}])` +
+    `|\\b(?:agende|agendar|agendamento|ag[eé]ndame|agendar|programar|programe|schedule (?:this|it|that|a|the|my)|set up a (?:recurring|scheduled)|recurring)(?![\\p{L}])` +
+    `|\\b(?:diariamente|semanalmente|mensalmente|daily|weekly|monthly|hourly|diario|semanal|mensual)(?![\\p{L}])`,
+  'iu'
+)
 const CHART_INTENT_RE =
   /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {
@@ -1199,7 +1209,10 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
   // The chart guide (CHART_SKILL) is for turns that are about a chart or about data: a chart word (always honored, whoever read the sentence), a
   // data request, or a thread that already has a chart (a follow-up like "destaque o Sul" carries no chart word). A plain chat turn never loads it.
   const chart = CHART_INTENT_RE.test(text) || !!dataIntent || historyHasBlock(history, ['chart'])
-  return { deck, spreadsheet, pptxAdjust, image, document, chart, suppressDataTools }
+  // a recurring task: this message asks for one, or the answer just before it was a proposal the user is now adjusting ("mude para às 9h")
+  const lastBlocks = Array.isArray(history?.[history.length - 1]?.blocks) ? history[history.length - 1].blocks : []
+  const schedule = (cls && typeof cls.schedule === 'boolean' ? cls.schedule : false) || SCHEDULE_INTENT_RE.test(text) || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
+  return { deck, spreadsheet, pptxAdjust, image, document, chart, schedule, suppressDataTools }
 }
 
 // The product's built-in capabilities, surfaced as read-only "system skills":
@@ -1850,6 +1863,8 @@ function resolveOne(raw: Json, byId: Json, template: Json, imageById: Json, unc?
     if (!doc) return null
     return { type: 'document', title: doc.title, markdown: doc.markdown }
   }
+  // a card for a recurring task: only ever one the server staged (extractPrismBlocks checks the record before this runs); re-validated here
+  if (raw.type === 'schedule-proposal') return sanitizeScheduleProposal(raw)
   if (raw.type === 'uncertainty') {
     const u = unc
     return sanitizeUncertainty(raw, u?.ctx.evidenceText ?? '', u?.ctx.today ?? new Date(), { sourceIds: u?.ctx.sourceIds, used: u?.used })
@@ -1993,6 +2008,12 @@ export function extractPrismBlocks(
       parsed = JSON.parse(scanned.json)
     } catch {
       continue // malformed JSON — degrade to plain text, no block
+    }
+    // a schedule proposal is the SERVER's block (propose_schedule stages it): the same text typed by the model has no record and is dropped, so a model
+    // cannot put a card in front of the user that the tool never validated. Each record is spent once.
+    if (parsed?.type === 'schedule-proposal') {
+      if ((unspent.get(scanned.json) ?? 0) <= 0) continue
+      unspent.set(scanned.json, (unspent.get(scanned.json) as number) - 1)
     }
     const chart = parsed?.type === 'chart' ? resolveChartBlock(parsed, byId, normalizeChartSeries, { v1 }) : null
     const resolved = parsed?.type === 'chart' ? (chart?.block ?? null) : resolveOne(parsed, byId, template, imageById, uncState)

@@ -142,6 +142,27 @@ export async function listSchedules(ownerEmail: string): Promise<ScheduleRow[]> 
   return withTx(ownerEmail, null, async (c: DbClient) => (await c.query(`SELECT ${COLS} FROM schedules WHERE owner_email = $1 ORDER BY id DESC`, [ownerEmail])).rows.map(row))
 }
 
+/** How many schedules the owner has (any status): the envelope's per-user maximum counts them all. One read, scoped to the owner. */
+export async function countSchedules(ownerEmail: string): Promise<number> {
+  return withTx(ownerEmail, null, async (c: DbClient) => Number((await c.query(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [ownerEmail])).rows[0].n))
+}
+
+/**
+ * The owner's schedule that already has exactly this text and cadence, or null: a proposal card clicked twice (or again after a reload) is one schedule.
+ * Reads schedule_contents (owner-only RLS) joined to the owner's own schedules.
+ */
+export async function findSameSchedule(ownerEmail: string, input: { name: string; prompt: string; cadence: AgentSchedule }): Promise<{ id: string; status: string } | null> {
+  const cadence = parseCadence(input.cadence)
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    const r = await c.query(
+      `SELECT s.id::text AS id, s.status FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email
+        WHERE s.owner_email = $1 AND s.cadence = $2::jsonb AND k.name = $3 AND k.prompt = $4 ORDER BY s.id DESC LIMIT 1`,
+      [ownerEmail, JSON.stringify(cadence), String(input.name ?? '').trim(), String(input.prompt ?? '')]
+    )
+    return r.rows[0] ? { id: r.rows[0].id, status: r.rows[0].status } : null
+  })
+}
+
 /** The text of the owner's schedule, or null (not hers, or none). */
 export async function getScheduleContent(ownerEmail: string, id: string): Promise<{ name: string; prompt: string; language: string | null } | null> {
   if (!isId(id)) return null
