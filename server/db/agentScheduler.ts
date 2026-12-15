@@ -628,6 +628,47 @@ export async function loadScheduleState(): Promise<{ enabled: boolean; nextDueAt
   })
 }
 
+// ---- "Executar agora" (sched-t5, design-schedules-jobs.md 14.1) ----------------------------------------------------------------------------------
+export type ManualRunResult =
+  | { kind: 'queued'; dispatch: ClaimedDispatch }
+  | { kind: 'not_found' }
+  | { kind: 'admin_paused' }
+  | { kind: 'not_runnable' }
+  | { kind: 'not_activated' }
+  | { kind: 'run_pending' }
+
+/**
+ * The owner's "Executar agora": one manual run (slot = now) in its own dispatch, claimed exactly as a due slot is, so the dispatcher takes it from here. The
+ * owner is named by the caller (the proxy's identity) and by every statement; another user's schedule is `not_found`. The schedule row is locked, so two
+ * clicks at once make one run and one `run_pending` (the unique index on active runs is the backstop). It writes as the scheduler identity because the
+ * owner has no insert policy on runs and dispatches: the fire is the only place a user's session changes them.
+ */
+export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now = {}): Promise<ManualRunResult> {
+  if (typeof scheduleId !== 'string' || !/^\d{1,18}$/.test(scheduleId) || !ownerEmail) return { kind: 'not_found' }
+  const now = nowParam(o)
+  return withTx('', null, async (c: DbClient): Promise<ManualRunResult> => {
+    await asScheduler(c)
+    const s = (await c.query(`SELECT status FROM schedules WHERE id = $1::bigint AND owner_email = $2 FOR UPDATE`, [scheduleId, ownerEmail])).rows[0]
+    if (!s) return { kind: 'not_found' }
+    if (s.status === 'paused_admin') return { kind: 'admin_paused' }
+    if (s.status !== 'active') return { kind: 'not_runnable' }
+    const b = (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
+    if (!b || b.state !== 'active') return { kind: 'not_activated' }
+    if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ${ACTIVE_RUN} LIMIT 1`, [scheduleId])).rows.length) return { kind: 'run_pending' }
+    const dispatchId = crypto.randomUUID()
+    const run = (
+      await c.query(
+        `INSERT INTO schedule_runs (schedule_id, owner_email, dispatch_id, trigger, slot_at, status, claimed_at)
+         VALUES ($1::bigint, $2, $3::uuid, 'manual', ${NOW(4)}, 'claimed', ${NOW(4)}) RETURNING id::text AS id, slot_at`,
+        [scheduleId, ownerEmail, dispatchId, now]
+      )
+    ).rows[0]
+    await c.query(`INSERT INTO schedule_dispatches (id, owner_email, status, claimed_at) VALUES ($1::uuid, $2, 'claimed', ${NOW(3)})`, [dispatchId, ownerEmail, now])
+    const slotAt = iso(run.slot_at)
+    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, bridgeJobId: Number(b.job_id), bridgeState: b.state, runs: [{ runId: run.id, scheduleId, slotAt }] } }
+  })
+}
+
 // ---- dispatch bookkeeping (sched-t3, design-schedules-jobs.md 5.4, 6.1, 6.3) ----------------------------------------------------------------------
 // The dispatcher and the watchdog write as the scheduler identity, for ONE dispatch each, named by id and owner. The fire route writes as the owner
 // (server/db/scheduleFire.ts).

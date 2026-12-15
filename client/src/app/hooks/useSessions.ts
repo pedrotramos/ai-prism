@@ -381,9 +381,9 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
       setObsTab(route.tab)
       setView('observability')
     }
-    // #/agents (the Agents tab) and #/agents/new (the Studio entry) are always there; #/schedules is the W4-4 panel, which the Shell
-    // shows only while the server says scheduled agents are on (otherwise it stays on the chat)
-    else if (route.view === 'agents' || route.view === 'agentNew' || route.view === 'schedules') setView(route.view)
+    // #/agents (the Agents tab) and #/agents/new (the Studio entry) are always there; #/schedules is "Meus agendamentos"; #/agents/schedules is the W4-4 panel,
+    // which the Shell shows only while the server says scheduled agents are on (otherwise it stays on the chat)
+    else if (route.view === 'agents' || route.view === 'agentNew' || route.view === 'schedules' || route.view === 'agentSchedules') setView(route.view)
     else if (route.view === 'agentStudio') {
       setAgentStudioId(route.id)
       setView('agentStudio')
@@ -568,6 +568,12 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     pushHash(routeHash({ view: 'schedules' }))
   }
 
+  const openAgentSchedules = () => {
+    setMissingId(null)
+    setView('agentSchedules')
+    pushHash(routeHash({ view: 'agentSchedules' }))
+  }
+
   const openArtifacts = () => {
     setMissingId(null)
     setView('artifacts')
@@ -661,7 +667,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
     loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects: viewGuarded(openProjects), newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
-    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory: viewGuarded(openHistory), closeHistory: viewGuarded(closeHistory), openCosts: viewGuarded(openCosts), openObservability: viewGuarded(openObservability), obsTab, openAgents: viewGuarded(openAgents), openAgentNew: viewGuarded(openAgentNew), openAgentStudio: viewGuarded(openAgentStudio), agentStudioId, openSchedules: viewGuarded(openSchedules), openArtifacts: viewGuarded(openArtifacts), openShare: viewGuarded(openShare), shareToken, viewLeaveRef,
+    searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory: viewGuarded(openHistory), closeHistory: viewGuarded(closeHistory), openCosts: viewGuarded(openCosts), openObservability: viewGuarded(openObservability), obsTab, openAgents: viewGuarded(openAgents), openAgentNew: viewGuarded(openAgentNew), openAgentStudio: viewGuarded(openAgentStudio), agentStudioId, openSchedules: viewGuarded(openSchedules), openAgentSchedules: viewGuarded(openAgentSchedules), openArtifacts: viewGuarded(openArtifacts), openShare: viewGuarded(openShare), shareToken, viewLeaveRef,
     retryLoad, refreshMessages, removeSession, leaveGuardRef, guardedLeave, renameSession, patchCurrent, saveSystemPrompt,
     currentTitle: sessions.find((x) => String(x.id) === String(currentId))?.title,
   }

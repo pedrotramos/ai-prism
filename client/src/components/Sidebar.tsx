@@ -138,9 +138,14 @@ interface SidebarProps {
   /** the Agents tab: always there */
   onOpenAgents?: () => void
   agentsActive?: boolean
-  /** scheduled agents (W4-4, #/schedules): Shell passes the opener only while the server says the feature is on */
+  /** "Meus agendamentos" (#/schedules): always there; the page says by itself when the feature is off (D63) */
   onOpenSchedules?: () => void
   schedulesActive?: boolean
+  /** scheduled agents (W4-4, #/agents/schedules): Shell passes the opener only while the server says the feature is on */
+  onOpenAgentSchedules?: () => void
+  agentSchedulesActive?: boolean
+  /** chats of scheduled runs the user has not opened: they carry a dot */
+  unreadSessionIds?: ReadonlySet<string>
   projects?: SidebarProject[]
   onOpenProjects?: () => void
   projectsActive: boolean
@@ -203,6 +208,9 @@ export default function Sidebar({
   agentsActive = false,
   onOpenSchedules,
   schedulesActive = false,
+  onOpenAgentSchedules,
+  agentSchedulesActive = false,
+  unreadSessionIds,
   projects = [],
   onOpenProjects,
   projectsActive,
@@ -440,6 +448,11 @@ export default function Sidebar({
                   {t('projects.chats.by', { name: sNode.owner_email })}
                 </span>
               </span>
+            ) : unreadSessionIds?.has(String(sNode.id)) ? (
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="truncate">{sNode.title}</span>
+                <span data-testid="chat-unread-dot" role="img" aria-label={t('schedules.unread')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
+              </span>
             ) : (
               sNode.title
             )}
@@ -611,11 +624,23 @@ export default function Sidebar({
               type="button"
               onClick={onOpenSchedules}
               className={railBtn}
-              aria-label={t('agentsHub.schedulesNav')}
-              title={t('agentsHub.schedulesNav')}
+              aria-label={t('schedules.nav')}
+              title={t('schedules.nav')}
               aria-current={schedulesActive ? 'page' : undefined}
             >
               <Icon.Clock size={18} />
+            </button>
+          )}
+          {onOpenAgentSchedules && (
+            <button
+              type="button"
+              onClick={onOpenAgentSchedules}
+              className={railBtn}
+              aria-label={t('agentsHub.schedulesNav')}
+              title={t('agentsHub.schedulesNav')}
+              aria-current={agentSchedulesActive ? 'page' : undefined}
+            >
+              <Icon.Bot size={18} />
             </button>
           )}
           {onOpenCosts && (
@@ -794,7 +819,13 @@ export default function Sidebar({
             )}
             {onOpenSchedules && (
               <button type="button" onClick={go(onOpenSchedules)} aria-current={schedulesActive ? 'page' : undefined} className={navItem(schedulesActive)}>
-                <Icon.Clock size={17} /> {t('agentsHub.schedulesNav')}
+                <Icon.Clock size={17} /> {t('schedules.nav')}
+                {unreadSessionIds && unreadSessionIds.size > 0 && <span data-testid="nav-unread-dot" role="img" aria-label={t('schedules.unread')} className="ml-auto w-2 h-2 rounded-full bg-[var(--accent)]" />}
+              </button>
+            )}
+            {onOpenAgentSchedules && (
+              <button type="button" onClick={go(onOpenAgentSchedules)} aria-current={agentSchedulesActive ? 'page' : undefined} className={navItem(agentSchedulesActive)}>
+                <Icon.Bot size={17} /> {t('agentsHub.schedulesNav')}
               </button>
             )}
             {/* admins only (Shell passes onOpenCosts just for them) */}

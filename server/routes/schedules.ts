@@ -23,7 +23,10 @@ import type { SpJobs } from '../scheduler/spJobs.ts'
 import { getResourceTags } from '../resourceTags.ts'
 import { logger } from '../log.ts'
 import { getFireDeps } from '../scheduler/fireRuns.ts'
-import type { FireDeps } from '../scheduler/fireRuns.ts'
+import type { FireDeps, RunNowResult } from '../scheduler/fireRuns.ts'
+import { isSchedulesDegraded } from '../scheduler/degraded.ts'
+import * as owned from '../db/schedules.ts'
+import type { RunView, SchedulePatch, ScheduleView } from '../db/schedules.ts'
 
 /** Oldest script the app still accepts; raise it when bridge.py changes in a way the app depends on. */
 export const SCHEDULE_BRIDGE_MIN_VERSION = 1
@@ -42,6 +45,26 @@ export function activateUrlOf(env: Record<string, string | undefined>): string |
   return `https://${host}/#workspace${path}`
 }
 
+/** The owner's side of "Meus agendamentos": server/db/schedules.ts, as the signed-in user. Injectable for the route tests. */
+export interface ScheduleService {
+  list(owner: string): Promise<ScheduleView[]>
+  update(owner: string, id: string, patch: SchedulePatch): Promise<ScheduleView | null>
+  setPaused(owner: string, id: string, paused: boolean): Promise<boolean>
+  remove(owner: string, id: string): Promise<boolean>
+  runs(owner: string, id: string): Promise<RunView[] | null>
+  markOpened(owner: string, sessionId: string): Promise<number>
+  unread(owner: string): Promise<string[]>
+}
+const dbService: ScheduleService = {
+  list: owned.listScheduleViews,
+  update: owned.updateSchedule,
+  setPaused: owned.setSchedulePaused,
+  remove: owned.deleteSchedule,
+  runs: owned.listScheduleRuns,
+  markOpened: owned.markRunOpened,
+  unread: owned.unreadRunSessions,
+}
+
 export type ScheduleCapability = 'ok' | 'feature_off' | 'admin_off'
 
 type Env = Record<string, string | undefined>
@@ -54,6 +77,10 @@ export interface ScheduleRouteDeps {
   now?: () => Date
   /** the fire path (tests); production: the wiring server/scheduler/fireWiring.ts sets */
   fire?: FireDeps
+  /** the owner's CRUD (tests); production: server/db/schedules.ts */
+  svc?: ScheduleService
+  /** "Executar agora" (tests); production: the wiring server/scheduler/fireWiring.ts sets */
+  runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
 }
 
 const DISPATCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -94,8 +121,9 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
 
   /** What the UI may offer (D60). TODO(T7): `admin_off` when the admin envelope is off; today only the env flag decides. */
   const capability = (): ScheduleCapability => (enabled() ? 'ok' : 'feature_off')
-  /** TODO(T3): true after 3+ consecutive bridge_run_failed workspace-wide in 24 h (7.1); nothing records runs yet. */
-  const degraded = (): boolean => false
+  /** 3+ consecutive bridge_run_failed workspace-wide within 24 h (7.1), held in memory by the watchdog (server/scheduler/degraded.ts). */
+  const degraded = (): boolean => isSchedulesDegraded()
+  const svc = deps.svc ?? dbService
 
   function view(row: BridgeRow | null) {
     if (!row) return { state: 'none' as const, ...extras() }
@@ -219,6 +247,130 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
       }
     } catch (e) {
       fail(res, e, 'fire')
+    }
+  })
+
+  // ---- "Meus agendamentos" (sched-t5): the owner's schedules. The identity is the proxy's; every call names the caller as the owner, and another user's id is
+  // indistinguishable from none (404 not_found). The flag off is 404 schedules_disabled, except /unread, which answers empty (the sidebar asks on every load).
+  const ID = /^\d{1,18}$/
+  const notFound = (res: Parameters<RequestHandler>[1]) => void res.status(404).json({ error: 'not_found', code: 'not_found' })
+  const refuse = (res: Parameters<RequestHandler>[1], e: unknown, what: string): void => {
+    const code = (e as { code?: string } | null)?.code
+    const status = code === 'admin_paused' ? 403 : code === 'cadence_cap' ? 422 : code === 'schedule_invalid' || code === 'timezone_invalid' || code === 'name_invalid' || code === 'prompt_invalid' ? 400 : 0
+    if (status && e instanceof owned.ScheduleError) return void res.status(status).json({ error: code, code })
+    fail(res, e, what)
+  }
+  const idOf = (req: Parameters<RequestHandler>[0]): string | null => (ID.test(String(req.params.id)) ? String(req.params.id) : null)
+
+  app.get('/api/schedules', auth, guard, async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.json({ schedules: await svc.list(authed(req).email) })
+    } catch (e) {
+      fail(res, e, 'list')
+    }
+  })
+
+  app.get('/api/schedules/unread', auth, async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'private, no-store')
+      if (!enabled()) return void res.json({ sessionIds: [], count: 0 })
+      const sessionIds = await svc.unread(authed(req).email)
+      res.json({ sessionIds, count: sessionIds.length })
+    } catch (e) {
+      fail(res, e, 'unread')
+    }
+  })
+
+  app.post('/api/schedules/opened', auth, guard, async (req, res) => {
+    const sessionId = (req.body as { sessionId?: unknown } | undefined)?.sessionId
+    if (typeof sessionId !== 'string' || !ID.test(sessionId)) return void res.status(400).json({ error: 'invalid_session', code: 'invalid_session' })
+    try {
+      await svc.markOpened(authed(req).email, sessionId)
+      res.json({ ok: true })
+    } catch (e) {
+      fail(res, e, 'opened')
+    }
+  })
+
+  app.patch('/api/schedules/:id', auth, guard, async (req, res) => {
+    const id = idOf(req)
+    if (!id) return notFound(res)
+    const b = req.body as Record<string, unknown> | null
+    const keys = b && typeof b === 'object' && !Array.isArray(b) ? Object.keys(b) : []
+    const ok =
+      keys.length > 0 &&
+      keys.every((k) => k === 'name' || k === 'prompt' || k === 'cadence') &&
+      (b!.name === undefined || (typeof b!.name === 'string' && b!.name.trim().length >= 1 && b!.name.length <= 200)) &&
+      (b!.prompt === undefined || (typeof b!.prompt === 'string' && b!.prompt.length >= 1 && b!.prompt.length <= 8000)) &&
+      (b!.cadence === undefined || (typeof b!.cadence === 'object' && b!.cadence !== null && !Array.isArray(b!.cadence)))
+    if (!ok) return void res.status(400).json({ error: 'invalid_schedule', code: 'invalid_schedule' })
+    try {
+      const v = await svc.update(authed(req).email, id, { name: b!.name as string | undefined, prompt: b!.prompt as string | undefined, cadence: b!.cadence })
+      if (!v) return notFound(res)
+      res.json({ schedule: v })
+    } catch (e) {
+      refuse(res, e, 'edit')
+    }
+  })
+
+  for (const paused of [true, false]) {
+    app.post(`/api/schedules/:id/${paused ? 'pause' : 'resume'}`, auth, guard, async (req, res) => {
+      const id = idOf(req)
+      if (!id) return notFound(res)
+      try {
+        if (!(await svc.setPaused(authed(req).email, id, paused))) return notFound(res)
+        res.json({ ok: true })
+      } catch (e) {
+        refuse(res, e, paused ? 'pause' : 'resume')
+      }
+    })
+  }
+
+  app.delete('/api/schedules/:id', auth, guard, async (req, res) => {
+    const id = idOf(req)
+    if (!id) return notFound(res)
+    try {
+      if (!(await svc.remove(authed(req).email, id))) return notFound(res)
+      res.json({ ok: true })
+    } catch (e) {
+      fail(res, e, 'delete')
+    }
+  })
+
+  app.get('/api/schedules/:id/runs', auth, guard, async (req, res) => {
+    const id = idOf(req)
+    if (!id) return notFound(res)
+    try {
+      res.setHeader('Cache-Control', 'private, no-store')
+      const runs = await svc.runs(authed(req).email, id)
+      if (!runs) return notFound(res)
+      res.json({ runs })
+    } catch (e) {
+      fail(res, e, 'runs')
+    }
+  })
+
+  // "Executar agora": one manual run through the same dispatcher a due slot uses. 409 run_pending while a run of this schedule is waiting or running.
+  app.post('/api/schedules/:id/run', auth, guard, async (req, res) => {
+    const id = idOf(req)
+    if (!id) return notFound(res)
+    const runNow = deps.runNow ?? getFireDeps()?.runNow
+    if (!runNow) return void res.status(503).json({ error: 'schedules_unavailable', code: 'schedules_unavailable' })
+    try {
+      const r = await runNow(authed(req).email, id)
+      switch (r.kind) {
+        case 'queued':
+          return void res.status(202).json({ status: 'queued', runId: r.runId })
+        case 'not_found':
+          return notFound(res)
+        case 'admin_paused':
+          return void res.status(403).json({ error: 'admin_paused', code: 'admin_paused' })
+        default:
+          return void res.status(409).json({ error: r.kind, code: r.kind })
+      }
+    } catch (e) {
+      fail(res, e, 'run now')
     }
   })
 }

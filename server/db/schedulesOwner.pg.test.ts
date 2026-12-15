@@ -94,6 +94,29 @@ const clean = async () => {
   await q(`DELETE FROM schedule_bridges`)
   await q(`DELETE FROM schedules`)
 }
+// ---- the app role with an identity set the way withTx / agentScheduler.ts set it, on its own connection ----
+type Who = { email?: string; admin?: boolean; scheduler?: boolean }
+async function asApp<T>(who: Who, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const c = new pg.Client(conn(SCRATCH, APP_ROLE))
+  await c.connect()
+  try {
+    await c.query('BEGIN')
+    await c.query(`SET LOCAL search_path TO ai_prism, public`)
+    await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', $2, true), set_config('app.scheduler', $3, true)`, [who.email ?? '', who.admin ? 'on' : 'off', who.scheduler ? 'on' : 'off'])
+    const r = await fn(c)
+    await c.query('COMMIT')
+    return r
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {})
+    throw e
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const rows = (who: Who, sql: string, params: unknown[] = []) => asApp(who, async (c) => (await c.query(sql, params)).rows)
+
+// the admin's pause is the admin's act: the guard trigger refuses it from anyone else, even the superuser
+const adminPause = (id: string) => rows({ email: 'admin@test.invalid', admin: true }, `UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1::bigint`, [id])
 const HOURLY = { freq: 'hourly' as const, minute: 0, tz: 'UTC' }
 const DAILY = { freq: 'daily' as const, hour: 8, minute: 0, tz: 'UTC' }
 
@@ -196,7 +219,7 @@ test('pause and resume; delete removes the content and the runs; admin_paused re
   assert.equal((await S.listScheduleViews(a))[0]!.status, 'paused_user')
   assert.equal(await S.setSchedulePaused(a, s.id, false), true)
   assert.equal((await S.listScheduleViews(a))[0]!.status, 'active')
-  await q(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1`, [s.id])
+  await adminPause(s.id)
   const code = async (p: Promise<unknown>) => ((await p.catch((e) => e)) as { code?: string }).code
   assert.equal(await code(S.setSchedulePaused(a, s.id, false)), 'admin_paused')
   assert.equal(await code(S.setSchedulePaused(a, s.id, true)), 'admin_paused')
@@ -246,7 +269,7 @@ test('"Executar agora": queues one manual run + dispatch for the owner; a second
   const t = await make(a)
   const both = await Promise.all([sched.queueManualRun(a, t.id), sched.queueManualRun(a, t.id)])
   assert.deepEqual(both.map((x) => x.kind).sort(), ['queued', 'run_pending'])
-  await q(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1`, [t.id])
+  await adminPause(t.id)
   await q(`UPDATE schedule_runs SET status = 'failed' WHERE schedule_id = $1`, [t.id])
   assert.equal((await sched.queueManualRun(a, t.id)).kind, 'admin_paused')
 })

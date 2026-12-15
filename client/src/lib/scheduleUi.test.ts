@@ -20,9 +20,9 @@ test('scheduleState: the label key and the actions a state allows (admin_paused 
   assert.deepEqual(scheduleState('paused_admin'), { key: 'schedules.state.pausedAdmin', canPause: false, canResume: false, canEdit: false, readOnly: true })
 })
 
-test('canRunNow: not for an admin pause, and only when the bridge is active', () => {
+test('canRunNow: only an active schedule (the fire skips a paused one) and only when the bridge is active', () => {
   assert.equal(canRunNow('active', 'active'), true)
-  assert.equal(canRunNow('paused_user', 'active'), true)
+  assert.equal(canRunNow('paused_user', 'active'), false)
   assert.equal(canRunNow('paused_admin', 'active'), false)
   assert.equal(canRunNow('active', 'not_activated'), false)
 })
@@ -37,6 +37,6 @@ test('errorKeyOf maps the route codes to catalog keys, and anything else to the 
 })
 
 test('fireCountPerDay mirrors the server cap (hourly 24, daily 1, ...)', () => {
-  assert.equal(fireCountPerDay({ freq: 'hourly', minute: 0, tz: 'UTC' }), 24)
-  assert.equal(fireCountPerDay({ freq: 'daily', hour: 1, minute: 0, tz: 'UTC' }), 1)
+  assert.equal(fireCountPerDay({ freq: 'hourly' }), 24)
+  assert.equal(fireCountPerDay({ freq: 'daily' }), 1)
 })

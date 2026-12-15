@@ -113,12 +113,23 @@ export const scheduledTurnStarter: TurnStarter = (i) => {
   return starter(i)
 }
 
+/** The answer of "Executar agora" (server/db/agentScheduler.ts queueManualRun, with the dispatch handed on to the dispatcher). */
+export type RunNowResult =
+  | { kind: 'queued'; runId: string }
+  | { kind: 'not_found' }
+  | { kind: 'admin_paused' }
+  | { kind: 'not_runnable' }
+  | { kind: 'not_activated' }
+  | { kind: 'run_pending' }
+
 /** What POST /api/schedules/fire needs, filled once by server/scheduler/fireWiring.ts (the route imports no database module of the scheduler). */
 export interface FireDeps {
   claim: (ownerEmail: string, token: string, dispatchId: string) => Promise<FireClaim>
   start: (a: { ownerEmail: string; token: string; runs: FiredRun[] }) => void
   watchdog: { fired(dispatchId: string): void }
   degraded: Pick<DegradedTracker, 'recordSuccess'>
+  /** "Executar agora" (sched-t5): queues one manual run for the owner and hands its dispatch to the dispatcher */
+  runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
 }
 let wiring: FireDeps | null = null
 export function setFireDeps(d: FireDeps | null): void {
