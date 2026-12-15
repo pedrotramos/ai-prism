@@ -68,5 +68,37 @@
     "covers": ["cover", "long-headlines", "cards", "closing"],
     "slides": 4,
     "prompt": "Prepara una presentación de 4 diapositivas en español para la gerencia de Distribuidora Andina sobre por qué consolidar los datos comerciales. Ya tengo todo el contexto, no hagas preguntas: genera el deck ahora. Los títulos deben ser frases completas y largas que expresen la conclusión, de más de 14 palabras cada una. Diapositiva 1: portada con un título largo de valor. Diapositiva 2: tres tarjetas sobre qué se pierde hoy con los datos dispersos en cinco sistemas de ventas. Diapositiva 3: tres tarjetas sobre qué se gana al consolidarlos en una sola plataforma gobernada. Diapositiva 4: cierre con una llamada a la acción concreta y un plazo de 30 días."
+  },
+  {
+    "id": "pt-fraud-table-12x5",
+    "lang": "pt",
+    "synthetic": true,
+    "covers": ["data-table-12x5", "bar-chart", "cover"],
+    "slides": 5,
+    "prompt": "Crie uma apresentação de 5 slides em português para o comitê de risco sobre o monitoramento de fraude da Aurora Pagamentos no último mês. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Use exatamente os dados da tabela abaixo, sem inventar números. Slide 1: capa. Slide 2: a tabela completa com as 12 linhas e as 5 colunas, legível. Slide 3: gráfico de barras com a taxa de fraude por canal. Slide 4: os 3 canais de maior risco e uma recomendação para cada. Slide 5: próximos passos.\n\n| Canal | Região | Alertas no mês | Taxa de fraude | Perda evitada |\n|---|---|---|---|---|\n| Cartão não presente | SP | 18.420 | 0,92% | R$ 1,9 mi |\n| Pix instantâneo | RJ | 12.310 | 0,71% | R$ 1,2 mi |\n| Boleto | MG | 9.870 | 0,38% | R$ 0,6 mi |\n| Transferência TED | RS | 4.205 | 0,55% | R$ 0,9 mi |\n| Cartão presente | PR | 15.980 | 0,64% | R$ 1,4 mi |\n| Saque em ATM | BA | 3.440 | 0,47% | R$ 0,3 mi |\n| Débito automático | SC | 7.115 | 0,22% | R$ 0,2 mi |\n| Compra internacional | SP | 2.960 | 1,48% | R$ 1,1 mi |\n| Pix agendado | PE | 5.730 | 0,41% | R$ 0,4 mi |\n| Carteira digital | CE | 11.240 | 0,83% | R$ 1,0 mi |\n| Crédito consignado | GO | 1.870 | 0,29% | R$ 0,5 mi |\n| Pagamento por QR Code | DF | 6.390 | 0,52% | R$ 0,5 mi |"
+  },
+  {
+    "id": "en-kpi-three-charts",
+    "lang": "en",
+    "synthetic": true,
+    "covers": ["kpi-3-charts", "kpi-band", "cover"],
+    "slides": 4,
+    "prompt": "Create a 4-slide presentation in English for the operations review of Northwind Fulfilment, Q3. I already have all the context, do not ask questions: generate the deck now. Slide 1: cover. Slide 2: three charts side by side, each with a one-line takeaway: on-time shipment rate by month (Jul 91.2%, Aug 93.5%, Sep 95.1%), cost per order in USD (Jul 4.80, Aug 4.55, Sep 4.31) and return rate by month (Jul 6.1%, Aug 5.4%, Sep 4.9%). Slide 3: a KPI band with 4 indicators: orders shipped 482,300, average pick time 3.2 min, warehouse utilisation 87%, customer complaints 1,140 (down 18%). Slide 4: next quarter priorities, three short items."
+  },
+  {
+    "id": "es-comparison-6x4",
+    "lang": "es",
+    "synthetic": true,
+    "covers": ["comparison-matrix-6x4", "cover"],
+    "slides": 4,
+    "prompt": "Crea una presentación de 4 diapositivas en español para el comité de compras sobre la elección de plataforma de facturación de Cobre Andino. Ya tengo todo el contexto, no hagas preguntas: genera el deck ahora. Diapositiva 1: portada. Diapositiva 2: matriz comparativa de 6 criterios por 4 proveedores (Alfa, Beta, Gamma, Delta), cada celda con una valoración corta: Costo anual (Alfa USD 120 mil, Beta USD 95 mil, Gamma USD 140 mil, Delta USD 80 mil); Integración con ERP (Alfa nativa, Beta por API, Gamma nativa, Delta manual); Tiempo de implantación (Alfa 12 semanas, Beta 8 semanas, Gamma 16 semanas, Delta 6 semanas); Soporte (Alfa 24x7, Beta horario comercial, Gamma 24x7, Delta correo); Cumplimiento fiscal (Alfa completo, Beta parcial, Gamma completo, Delta parcial); Escalabilidad (Alfa alta, Beta media, Gamma alta, Delta baja). Diapositiva 3: la recomendación con los dos riesgos principales. Diapositiva 4: cronograma de decisión en tres pasos."
+  },
+  {
+    "id": "pt-timeline-long-labels",
+    "lang": "pt",
+    "synthetic": true,
+    "covers": ["timeline-long-labels", "timeline", "cover"],
+    "slides": 4,
+    "prompt": "Crie uma apresentação de 4 slides em português para a diretoria sobre o cronograma de migração do data center da Estaleiro Atlântico. Já tenho todo o contexto, não faça perguntas: gere o deck agora. Slide 1: capa. Slide 2: linha do tempo horizontal com 6 marcos de rótulo longo: Janeiro, levantamento completo do inventário de aplicações legadas e dependências entre sistemas; Março, aprovação do desenho da arquitetura de destino pelo comitê de segurança da informação; Maio, migração piloto das cargas não críticas de homologação para a nuvem; Julho, migração em ondas dos sistemas financeiros e de faturamento com janela de congelamento; Setembro, descomissionamento dos servidores físicos e renegociação dos contratos de hospedagem; Novembro, auditoria final de conformidade e encerramento formal do projeto. Slide 3: os 3 principais riscos do cronograma com mitigação. Slide 4: decisões que precisamos da diretoria."
   }
 ]

@@ -3,10 +3,12 @@
 // them, measure every slide with the slide checker, and write the report that BEFORE/AFTER compares.
 //
 //   node scripts/deck-visual-baseline.mjs generate --server http://127.0.0.1:8731 --ds-dir <bundle> --ds ref \
-//        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 100] [--concurrency 3]
-//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]
+//        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 150] [--concurrency 3]
+//      the two in-repo design systems: --ds-dir scripts/fixtures/deck-baseline/control-ds --ds ctl, and
+//      --ds-dir scripts/fixtures/ds-specimens/neutral --ds neutral (synthetic, no fonts); any other bundle is local-only evidence
+//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]   # `--fit` (geometry after the fit) is F5b, after F3
 //   node scripts/deck-visual-baseline.mjs sample   --in <dir> [--n 30] [--seed 7]     # writes labels.json to fill in
-//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>]   # report.md from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
+//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>] [--pptx-ds ctl,neutral]   # report.md from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
 //
 // `generate` needs a running server (LOCAL_DEV_MODE, a throwaway Postgres) whose DATABRICKS_HOST is the gateway; the
 // bearer for every request comes from `databricks auth token -p <profile>` (never printed, never written). The cost
@@ -26,14 +28,26 @@ import { fileURLToPath } from 'node:url'
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The numeric metrics every slide and deck carries (summed into the deck, averaged into the set). */
-export const METRIC_KEYS = ['overflow', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'errors', 'warns']
+export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'errors', 'warns']
 
-/** A LintReport → the buckets §7.2 names. `contrast` counts axe violations; `contrastIncomplete` is undecidable-by-code and counted apart. */
+/** The live hard cap of the Tier-2 benchmark (design-deck-generation §6, decision Q4): US$ 150. */
+export const DEFAULT_CAP_USD = 150
+/** The cap a cost file was generated under (`generate --budget` records it); a file without one is reported against the live cap. */
+export const benchmarkCapUsd = (costs) => (costs && Number.isFinite(costs.capUsd) ? costs.capUsd : DEFAULT_CAP_USD)
+
+/** A LintReport → the buckets §7.2 and §6 name. `overflow` is the combined legacy bucket (text_overflow + text out_of_bounds) the §7.2 BEFORE reports measured; `textOverflow` and `outOfBounds` are the same findings split. `contrast` counts axe violations; `contrastIncomplete` is undecidable-by-code and counted apart. */
 export function slideMetrics(report) {
   const m = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   for (const f of report.findings || []) {
     // out_of_bounds is an error for TEXT and a warning for image/SVG/canvas bleed (lintSlide): only text is overflow
-    if (f.rule === 'text_overflow' || (f.rule === 'out_of_bounds' && f.severity === 'error')) m.overflow++
+    if (f.rule === 'text_overflow') {
+      m.overflow++
+      m.textOverflow++
+    } else if (f.rule === 'out_of_bounds' && f.severity === 'error') {
+      m.overflow++
+      m.outOfBounds++
+    } else if (f.rule === 'empty_slide') m.emptySlide++
+    else if (f.rule === 'text_too_small') m.textTooSmall++
     else if (f.rule === 'misalignment' || f.rule === 'spacing') m.misalignment++
     else if (f.rule === 'text_overlap') m.overlap++
     else if (f.rule === 'contrast') m.contrast++
@@ -53,21 +67,53 @@ export function isFallbackSlide(html) {
   return /<section\b[^>]*style="[^"]*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*\.6em;\s*padding:\s*56px 72px;\s*font-family:\s*var\(--font-body\)/i.test(String(html || ''))
 }
 
-/** slides: [{ html, m }] (m from slideMetrics) + what the generate step recorded about the deck. */
+/** The slide's findings that are geometry (the fit's and the review's job): text overflow, text out of bounds, overlap, empty, too small. */
+const geometryOf = (m) => (m.textOverflow || 0) + (m.outOfBounds || 0) + (m.overlap || 0) + (m.emptySlide || 0) + (m.textTooSmall || 0)
+
+/**
+ * `review_incomplete`, by cause, ALWAYS on (design-deck-generation §6): counted from the measured slides, so it exists with or without a
+ * review run. geometry / contrast (violations or axe-incomplete) / asset (broken) are slides still carrying that finding; `skipped` is what
+ * the review itself gave up on (its summary, else the slide states). `total` is their sum; a deck is incomplete when it is above 0.
+ */
+export function reviewIncompleteCauses(slides, meta = {}) {
+  const c = { geometry: 0, contrast: 0, asset: 0, skipped: 0 }
+  for (const s of slides) {
+    if (geometryOf(s.m) > 0) c.geometry++
+    if ((s.m.contrast || 0) + (s.m.contrastIncomplete || 0) > 0) c.contrast++
+    if ((s.m.brokenAssets || 0) > 0) c.asset++
+  }
+  const r = meta.review
+  c.skipped = r?.summary?.skipped ?? Object.values(r?.slides || {}).filter((x) => x.state === 'skipped').length
+  return { ...c, total: c.geometry + c.contrast + c.asset + c.skipped }
+}
+
+/** slides: [{ html, m, fit? }] (m from slideMetrics; fit = { outcome } when `measure --fit` ran) + what the generate step recorded about the deck. */
 export function deckMetrics(slides, meta = {}) {
   const d = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   let color = 0
   let token = 0
   let fallbackSlides = 0
+  let geometrySlides = 0
+  let fitMix = null
   for (const s of slides) {
+    if (geometryOf(s.m) > 0) geometrySlides++
+    if (s.fit?.outcome) {
+      fitMix ||= { clean: 0, fitted: 0, over_capacity: 0 }
+      fitMix[s.fit.outcome] = (fitMix[s.fit.outcome] || 0) + 1
+    }
     for (const k of METRIC_KEYS) d[k] += s.m[k] || 0
     color += s.m.colorDecls || 0
     token += s.m.tokenColorDecls || 0
     if (isFallbackSlide(s.html)) fallbackSlides++
   }
+  const reviewIncomplete = reviewIncompleteCauses(slides, meta)
   return {
     slides: slides.length,
     ...d,
+    geometrySlides,
+    fitMix,
+    reviewIncomplete,
+    reviewIncompleteDeck: reviewIncomplete.total > 0,
     fallbackSlides,
     missingSlides: Math.max(0, (meta.expectedSlides || 0) - slides.length),
     adherence: color ? token / color : 1,
@@ -145,6 +191,59 @@ export function compareSets(before, after) {
     row('tokens', { before: { mean: bt.mean }, after: { mean: at.mean }, met: at.mean <= bt.mean * 1.35 })
   }
   return rows
+}
+
+const ABS_LABELS = {
+  reviewIncomplete: '0 decks with the review incomplete',
+  geometry: '0 geometry findings on 100% of slides (text_overflow, text out_of_bounds, text_overlap, empty_slide, text_too_small)',
+  textTooSmall: '`text_too_small` = 0 (the engine introduces none)',
+  reviewTail: 'Review tail p95 <= 90 s',
+  fitMix: 'Fit outcome mix (clean / fitted / over_capacity); every residual is over_capacity',
+}
+
+/**
+ * The §6 targets that need no BEFORE: one measured set per DS (`{ [ds]: { decks } }`) is enough, so the report never depends on `--before`.
+ * `value` is what was counted (null = not measured), `met` is true/false, or null when the number cannot decide it (no fit run, no review tail).
+ * Targets that need a live run (fix calls per slide, content-guard violations) are Tier 2 and read from the review summaries there.
+ */
+export function absoluteTargets(sets) {
+  const rows = []
+  for (const [ds, set] of Object.entries(sets)) {
+    const decks = set.decks || []
+    const sum = (f) => decks.reduce((a, d) => a + (f(d) || 0), 0)
+    const row = (id, o) => rows.push({ ds, id, label: ABS_LABELS[id], ...o })
+    const incompleteDecks = decks.filter((d) => d.reviewIncompleteDeck).length
+    row('reviewIncomplete', { value: incompleteDecks, of: decks.length, met: incompleteDecks === 0 })
+    const geo = sum((d) => d.geometrySlides)
+    row('geometry', { value: geo, of: sum((d) => d.slides), met: geo === 0 })
+    const small = sum((d) => d.textTooSmall)
+    row('textTooSmall', { value: small, met: small === 0 })
+    const tail = setStats(decks, ['reviewTailMs']).reviewTailMs
+    row('reviewTail', { value: tail.p95, n: tail.n, met: tail.n ? tail.p95 <= 90000 : null })
+    const mixed = decks.filter((d) => d.fitMix)
+    const mix = mixed.length ? mixed.reduce((a, d) => ({ clean: a.clean + (d.fitMix.clean || 0), fitted: a.fitted + (d.fitMix.fitted || 0), over_capacity: a.over_capacity + (d.fitMix.over_capacity || 0) }), { clean: 0, fitted: 0, over_capacity: 0 }) : null
+    row('fitMix', { value: mix, met: null })
+  }
+  return rows
+}
+
+/**
+ * The decks QA rasterises to `.pptx` PNGs (`scripts/pptx-to-png.sh`) and compares with the HTML contact sheet: `n` in total, an equal
+ * share per DS (design-deck-generation §6: 5 per in-repo DS), spread evenly over the DS's decks (sorted by prompt, run) so it is the same
+ * list every time for the same set.
+ */
+export function pptxRasterSample(sets, n = 10) {
+  const dss = Object.keys(sets).sort()
+  const out = []
+  dss.forEach((ds, i) => {
+    const decks = [...(sets[ds].decks || [])].sort((a, b) => (a.id === b.id ? a.run - b.run : a.id < b.id ? -1 : 1))
+    const k = Math.min(decks.length, Math.floor(n / dss.length) + (i < n % dss.length ? 1 : 0))
+    for (let j = 0; j < k; j++) {
+      const d = decks[Math.floor((j * decks.length) / k)]
+      out.push({ ds, id: d.id, run: d.run })
+    }
+  })
+  return out
 }
 
 /** mean / median / p95 (nearest rank) / share at zero over the decks that have the metric; `pctZeroErrors` over all decks. */
@@ -345,7 +444,11 @@ const f1 = (v) => (v === null || v === undefined ? '–' : v.toFixed(1))
 const f2 = (v) => (v === null || v === undefined ? '–' : v.toFixed(2))
 const sec = (ms) => (ms === null || ms === undefined ? '–' : (ms / 1000).toFixed(1))
 const REPORT_ROWS = [
-  ['overflow', 'Overflow (text_overflow + text out_of_bounds; image/SVG bleed is not counted)'],
+  ['overflow', 'Overflow, combined (text_overflow + text out_of_bounds; the §7.2 bucket; image/SVG bleed is not counted)'],
+  ['textOverflow', 'Text overflow'],
+  ['outOfBounds', 'Out of bounds (text)'],
+  ['emptySlide', 'Empty slide'],
+  ['textTooSmall', 'Text too small'],
   ['misalignment', 'Misalignment (misalignment + spacing)'],
   ['overlap', 'Text overlap'],
   ['contrast', 'Contrast violations (axe)'],
@@ -359,7 +462,7 @@ const REPORT_ROWS = [
 const TIME_ROWS = [['firstVisibleMs', 'Time to first visible element (s)'], ['totalMs', 'Total generation time (s)']]
 const TOKEN_ROWS = [['promptTokens', 'Prompt tokens'], ['completionTokens', 'Completion tokens']]
 
-export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison }) {
+export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison, pptxSample }) {
   const L = []
   // `--doc legacy` is the T3 BEFORE baseline; `--doc v2` is the AFTER measurement of the final engine
   L.push(`# Deck visual baseline (${doc === 'v2' ? 'AFTER' : 'BEFORE'})`, '')
@@ -369,6 +472,16 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
   for (const [k, s] of Object.entries(sets)) L.push(`- DS \`${k}\` snapshot hash: \`${s.dsHash}\``)
   L.push('- Timing caveats: decks were generated up to 3 at a time (`--concurrency`), so the durations are per-request wall time under that load, not serial throughput. "Time to first visible element" is the first `deck_slide_delta` event reaching the client (paintable sanitized HTML), a proxy: no browser frame was measured.')
   L.push('')
+  // the §6 targets come from this set alone: the report does not need `--before`
+  const abs = absoluteTargets(sets)
+  if (abs.length) {
+    L.push('## Targets (§6)', '', '| DS | Target | measured | met |', '|---|---|---|:-:|')
+    for (const r of abs) {
+      const v = r.id === 'fitMix' ? (r.value ? `clean ${r.value.clean}, fitted ${r.value.fitted}, over_capacity ${r.value.over_capacity}` : 'not measured (`measure --fit`, F5b)') : r.id === 'reviewTail' ? (r.n ? `p95 ${sec(r.value)} s (${r.n} decks)` : 'no review tail recorded') : r.of !== undefined ? `${r.value} of ${r.of}` : String(r.value)
+      L.push(`| ${r.ds} | ${r.label} | ${v} | ${r.met === null ? 'n/a' : r.met ? 'MET' : 'MISSED'} |`)
+    }
+    L.push('')
+  }
   const keys = [...REPORT_ROWS, ...TIME_ROWS, ...TOKEN_ROWS].map((r) => r[0]).concat('adherence', 'slides')
   const stats = Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, setStats(s.decks, keys)]))
   for (const [k, s] of Object.entries(stats)) {
@@ -379,12 +492,15 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push(`| Adherence (token / colour declarations) | ${f2(s.adherence.mean)} | ${f2(s.adherence.median)} | ${f2(s.adherence.p95)} | – |`)
     for (const [key, label] of TIME_ROWS) L.push(`| ${label} | ${sec(s[key].mean)} | ${sec(s[key].median)} | ${sec(s[key].p95)} | – |`)
     for (const [key, label] of TOKEN_ROWS) L.push(`| ${label} | ${Math.round(s[key].mean ?? 0)} | ${Math.round(s[key].median ?? 0)} | ${Math.round(s[key].p95 ?? 0)} | – |`)
-    L.push('')
+    const inc = sets[k].decks.map((d) => d.reviewIncomplete || {})
+    const tot = (c) => inc.reduce((a, x) => a + (x[c] || 0), 0)
+    L.push('Review incomplete by cause (always on, counted from the measured slides; `skipped` from the review summary):', '', '| Review incomplete: geometry | contrast | asset | skipped | decks incomplete |', '|---:|---:|---:|---:|---:|')
+    L.push(`| ${tot('geometry')} | ${tot('contrast')} | ${tot('asset')} | ${tot('skipped')} | ${sets[k].decks.filter((d) => d.reviewIncompleteDeck).length} of ${sets[k].decks.length} |`, '')
   }
-  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | misalign | overlap | contrast | font | assets | fallback | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
   for (const [k, s] of Object.entries(sets)) {
     for (const d of s.decks) {
-      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
+      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.outOfBounds ?? 0} | ${d.emptySlide ?? 0} | ${d.textTooSmall ?? 0} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${d.reviewIncomplete?.total ?? 0} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
     }
   }
   L.push('')
@@ -405,6 +521,12 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
       for (const w of precision.wrong) L.push(`- \`${w.slide}\` ${w.rule}: ${w.note || '(no note)'}`)
       L.push('')
     }
+  }
+  const sample = pptxSample || pptxRasterSample(sets, 10)
+  if (sample.length) {
+    L.push('## .pptx raster sample', '', 'Export these decks to `.pptx`, rasterise each with `scripts/pptx-to-png.sh` (macOS, PowerPoint) and compare it with its HTML contact sheet (the export is a second render surface):', '')
+    for (const d of sample) L.push(`- \`${d.ds}/${d.id}-r${d.run}\``)
+    L.push('')
   }
   if (contactSheetNotes) L.push('## Contact sheets (looked at)', '', contactSheetNotes, '')
   return L.join('\n')
@@ -521,10 +643,10 @@ async function generate(argv) {
   const runs = Number(arg(argv, 'runs', '3'))
   const profile = arg(argv, 'profile', 'fe-vm-lojinha-do-tio-pedro')
   const email = arg(argv, 'email', process.env.DATABRICKS_USER_EMAIL || 'baseline@local.test')
-  const cap = Number(arg(argv, 'budget', '100'))
+  const cap = Number(arg(argv, 'budget', String(DEFAULT_CAP_USD)))
   const conc = Number(arg(argv, 'concurrency', '3'))
   const only = (arg(argv, 'only', '') || '').split(',').filter(Boolean)
-  if (!server || !dsDir || !ds || !argv.includes('--out')) throw new Error('usage: generate --server URL --ds-dir DIR --ds NAME --out DIR [--runs 3] [--only ids] [--budget 100] [--concurrency 3] [--profile P]')
+  if (!server || !dsDir || !ds || !argv.includes('--out')) throw new Error('usage: generate --server URL --ds-dir DIR --ds NAME --out DIR [--runs 3] [--only ids] [--budget 150] [--concurrency 3] [--profile P]')
   const prompts = readJson(join(HERE, 'fixtures/deck-baseline/prompts.json')).filter((p) => !only.length || only.includes(p.id))
   const dsOut = join(out, ds)
   mkdirSync(dsOut, { recursive: true })
@@ -561,6 +683,7 @@ async function generate(argv) {
   const guard = new BudgetGuard({ capUsd: cap })
   const costFile = join(out, 'cost.json')
   const costs = existsSync(costFile) ? readJson(costFile) : { decks: {} }
+  costs.capUsd = cap
   for (const c of Object.values(costs.decks)) guard.add(c.usd)
 
   const jobs = []
@@ -646,10 +769,18 @@ function loadDecks(inDir) {
   return sets
 }
 
+/** `measure --fit` (F5b, after F3's shared/slideFit): until then it refuses instead of silently measuring without the fit. */
+async function loadFitHook() {
+  throw new Error('measure --fit needs shared/slideFit (F3); this harness has the hook (the per-slide `fit` outcome and the fit mix in the report) but not the fit itself yet')
+}
+
 async function measure(argv) {
   const inDir = resolve(arg(argv, 'in'))
   const doc = arg(argv, 'doc', 'legacy')
   if (doc !== 'legacy' && doc !== 'v2') throw new Error('--doc legacy|v2')
+  // F5b plugs the fit in here: a function (page, tpl) → { fit: FitResult, html?: string } run on the mounted slide BEFORE the lint, so the
+  // report measures the same HTML after the fit (the A/B design). Until F3 lands there is nothing to plug, so the flag fails closed.
+  const fitHook = argv.includes('--fit') ? await loadFitHook() : null
   const outDir = resolve(arg(argv, 'out', inDir))
   const { chromium } = await import('@playwright/test')
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
@@ -685,10 +816,11 @@ async function measure(argv) {
           try {
             await page.setContent(buildSlideDocument(html, tpl, { version: doc === 'v2' ? 2 : 1, mode: 'check' }), { waitUntil: 'load' })
             await page.evaluate('document.fonts.ready.then(() => true)')
+            const fitted = fitHook ? await fitHook(page, tpl) : null
             const rep = await lintInPage(page, { dsFontFamilies: fonts })
             const png = join(slidesDir, `${i + 1}.png`)
             await page.screenshot({ path: png, clip: { x: 0, y: 0, width: 1280, height: 720 } })
-            per.push({ html: raw, m: slideMetrics(rep), findings: rep.findings, png: relative(outDir, png) })
+            per.push({ html: raw, m: slideMetrics(rep), ...(fitted?.fit ? { fit: { outcome: fitted.fit.outcome, scale: fitted.fit.scale } } : {}), findings: rep.findings, png: relative(outDir, png) })
           } finally {
             await page.close()
           }
@@ -708,7 +840,7 @@ async function measure(argv) {
           id: deck.id, run: deck.run, ds, kind: deck.kind, error: deck.error, followups: deck.followups,
           ...deckMetrics(per, { expectedSlides: deck.expectedSlides, timings: deck.timings, usage: deck.usage, review: deck.review, reviewUsage: deck.reviewUsage }),
           contactSheet: relative(outDir, sheet),
-          perSlide: per.map((s, i) => ({ index: i + 1, png: s.png, metrics: s.m, findings: s.findings })),
+          perSlide: per.map((s, i) => ({ index: i + 1, png: s.png, metrics: s.m, findings: s.findings, ...(s.fit ? { fit: s.fit } : {}) })),
         })
         console.error(`[${ds}/${deck.id}-r${deck.run}] ${per.length} slides, errors ${decksOut.at(-1).errors}`)
       }
@@ -719,10 +851,10 @@ async function measure(argv) {
   }
   mkdirSync(outDir, { recursive: true })
   writeJson(join(outDir, 'report.json'), result)
-  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'))
+  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'), arg(argv, 'pptx-ds'))
 }
 
-function writeReport(outDir, inDir, notesFile, beforeDir) {
+function writeReport(outDir, inDir, notesFile, beforeDir, pptxDs) {
   const res = readJson(join(outDir, 'report.json'))
   const costs = existsSync(join(inDir, 'cost.json')) ? readJson(join(inDir, 'cost.json')) : null
   let cost = null
@@ -732,7 +864,7 @@ function writeReport(outDir, inDir, notesFile, beforeDir) {
     cost = {
       usd: all.reduce((a, c) => a + (c.ledgerUsd ?? c.usd), 0),
       estimatedUsd: all.reduce((a, c) => a + c.estimatedUsd, 0),
-      capUsd: 100,
+      capUsd: benchmarkCapUsd(costs),
       promptTokens: decks.reduce((a, d) => a + d.promptTokens, 0),
       completionTokens: decks.reduce((a, d) => a + d.completionTokens, 0),
     }
@@ -743,7 +875,7 @@ function writeReport(outDir, inDir, notesFile, beforeDir) {
   // AFTER report: the §7.2 targets table against the BEFORE measurement is part of the report itself
   const beforeFile = beforeDir ? join(resolve(beforeDir), 'report.json') : null
   const comparison = beforeFile && existsSync(beforeFile) ? renderComparison(readJson(beforeFile).sets, res.sets).replace(/^## /gm, '### ').replace(/^# /m, '## ') : ''
-  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison })
+  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison, pptxSample: pptxRasterSample(pptxDs ? Object.fromEntries(Object.entries(res.sets).filter(([k]) => pptxDs.split(',').includes(k))) : res.sets, 10) })
   writeFileSync(join(outDir, 'report.md'), md)
   console.error(`wrote ${join(outDir, 'report.md')}`)
 }
@@ -806,7 +938,7 @@ function sample(argv) {
 
 const [cmd, ...rest] = process.argv.slice(2)
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before')) }[cmd]
+  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before'), arg(a, 'pptx-ds')) }[cmd]
   if (!run) {
     console.error('usage: deck-visual-baseline.mjs generate|measure|sample|report (see the header of this file)')
     process.exit(2)

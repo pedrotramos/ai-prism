@@ -1,0 +1,3 @@
+### Changed
+
+- **Deck benchmark harness, offline half**: `scripts/deck-visual-baseline.mjs` now reports `text_overflow`, text `out_of_bounds`, `empty_slide` and `text_too_small` as separate columns (the combined `overflow` bucket stays for the BEFORE/AFTER comparison), and counts `review_incomplete` by cause (geometry, contrast, asset, skipped) on every run, with or without a review. The report carries its own §6 targets table, so it no longer needs `--before`, and lists the 10-deck `.pptx` raster sample. The cost line shows the live US$ 150 cap (it was a fixed 100) and `generate --budget` defaults to 150. The benchmark corpus gains 4 synthetic data-heavy prompts, and `scripts/fixtures/ds-specimens/neutral` is documented as the second in-repo design system.
