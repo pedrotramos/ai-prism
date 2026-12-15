@@ -197,14 +197,22 @@ export function createWatchdog(o: WatchdogOptions): Watchdog {
   const degraded = o.degraded ?? schedulesDegraded
   const log = o.log ?? logger
   const timers = new Map<string, unknown>()
+  // A fire this process saw, kept even when no timer is armed yet (the fire can beat the dispatcher's arm after run-now) or while an expiry is already in
+  // flight (during the Jobs lookup). Bounded: a marker is dropped after the watchdog window plus a minute, by which time no fire is accepted (410).
+  const marks = new Map<string, unknown>()
   async function expire(dispatchId: string, ownerEmail: string, jobRunId: number | null) {
     timers.delete(dispatchId)
+    if (marks.has(dispatchId)) return
     try {
       let code: DispatchCode = 'bridge_run_failed'
       if (jobRunId != null) {
         const r = await o.runner.getRun(jobRunId)
         if (r.status === 200) code = codeFromRun(r.state)
       }
+      // a fire may have landed while the Jobs run was being read: re-check right before the one database call
+      if (marks.has(dispatchId)) return
+      // A fire taken by ANOTHER replica is invisible here (no shared state, and the watchdog is an allowed read, D52): this is then exactly ONE guarded
+      // update per dispatch, which changes no row when a fire was recorded (status is no longer `dispatched`).
       const wrote = await o.db.failUnfired(dispatchId, ownerEmail, code)
       if (!wrote) return // it fired (here or on another replica) after all: nothing to count
       if (code === 'bridge_run_failed') degraded.recordFailure()
@@ -215,19 +223,27 @@ export function createWatchdog(o: WatchdogOptions): Watchdog {
   }
   return {
     arm(dispatchId, ownerEmail, jobRunId) {
+      if (marks.has(dispatchId)) return // the fire already arrived: nothing to wait for
       const h = setTimer(() => expire(dispatchId, ownerEmail, jobRunId), ms)
       ;(h as { unref?: () => unknown } | null)?.unref?.()
       timers.set(dispatchId, h)
     },
     fired(dispatchId) {
       const h = timers.get(dispatchId)
-      if (h === undefined) return
-      clearTimer(h)
-      timers.delete(dispatchId)
+      if (h !== undefined) {
+        clearTimer(h)
+        timers.delete(dispatchId)
+      }
+      if (marks.has(dispatchId)) return
+      const m = setTimer(() => void marks.delete(dispatchId), ms + 60_000)
+      ;(m as { unref?: () => unknown } | null)?.unref?.()
+      marks.set(dispatchId, m)
     },
     stop() {
       for (const h of timers.values()) clearTimer(h)
+      for (const h of marks.values()) clearTimer(h)
       timers.clear()
+      marks.clear()
     },
   }
 }
