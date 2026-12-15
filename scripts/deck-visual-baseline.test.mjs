@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
   precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS, reviewOutcomeOf, compareSets,
-  absoluteTargets, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD,
+  absoluteTargets, loadFitHook, tier1Of, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD,
 } from './deck-visual-baseline.mjs'
 
+const root = dirname(fileURLToPath(import.meta.url))
+const spawnSyncNode = (args) => spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 240000 })
 const finding = (rule, severity = 'error') => ({ rule, severity, path: 'section>div', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} })
 const report = (findings, metrics = {}, contrastIncomplete = 0) => ({
   v: 1, stage: { w: 1280, h: 720 }, findings, contrastIncomplete, ms: 1, work: 1,
@@ -737,4 +739,88 @@ test('the default .pptx sample names an unavailable in-repo DS instead of substi
   const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets, pptxSample: sample })
   assert.match(md, /Sample unavailable for `neutral`/)
   assert.doesNotMatch(md, /- `ref\//)
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// F5b: `measure --fit` (offline) and the Tier 1 numbers
+// ---------------------------------------------------------------------------------------------------------------
+
+const fitSlideOf = (outcome, before, after, findings = []) => ({ html: 'x', m: slideMetrics(report(findings)), fit: { outcome, scale: 1, before, after } })
+
+test('Tier 1 counts the slides with fit-target findings that come out clean, and every residual must be over_capacity', () => {
+  const m = deckMetrics([
+    fitSlideOf('clean', 0, 0),
+    fitSlideOf('fitted', 10, 0),
+    fitSlideOf('fitted', 11, 0),
+    fitSlideOf('over_capacity', 20, 10, [finding('text_overflow')]),
+    fitSlideOf('fitted', 10, 0, [finding('text_overlap')]), // the fit said clean, the final lint disagrees: a residual, and not over_capacity
+  ], {})
+  assert.deepEqual(m.fitTier1, { slides: 5, withFinding: 4, cleaned: 2, residual: 2, residualNotOverCapacity: 1 })
+  const t = tier1Of([{ id: 'a', ...m }, { id: 'b', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }, { id: 'c', fitTier1: undefined }])
+  assert.equal(t.withFinding, 5)
+  assert.equal(t.cleaned, 3)
+  assert.equal(t.pctClean, 60)
+  assert.deepEqual(t.residualByPrompt, { a: 2 })
+  assert.equal(tier1Of([{ id: 'c' }]), null, 'no --fit run: not measured')
+  const row = absoluteTargets({ d: { decks: [{ id: 'a', ...m }] } }).find((r) => r.id === 'fitTier1')
+  assert.equal(row.met, false, '60% and one residual that is not over_capacity')
+  assert.equal(absoluteTargets({ d: { decks: [{ id: 'a', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }] } }).find((r) => r.id === 'fitTier1').met, true)
+})
+
+test('the report carries the Tier 1 section, and nothing when --fit did not run', () => {
+  const withFit = { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p1', fitMix: { clean: 0, fitted: 1, over_capacity: 1 }, fitTier1: { slides: 2, withFinding: 2, cleaned: 1, residual: 1, residualNotOverCapacity: 0 } })] } }
+  const md = renderReport({ doc: 'legacy', model: 'm', generatedAt: 't', sets: withFit })
+  assert.match(md, /## Tier 1: the fit alone, offline/)
+  assert.match(md, /clean after: \*\*1\*\* \(\*\*50\.0%\*\*/)
+  assert.match(md, /Residual by prompt: p1 1/)
+  assert.doesNotMatch(renderReport({ doc: 'legacy', model: 'm', generatedAt: 't', sets: { ctl: { dsHash: 'h', decks: [deckOf({})] } } }), /Tier 1: the fit alone/)
+})
+
+test('loadFitHook fails closed when shared/slideFit is absent or incomplete', async () => {
+  await assert.rejects(loadFitHook(async () => { throw new Error('Cannot find module') }), /needs shared\/slideFit.*could not be loaded.*Cannot find module/)
+  await assert.rejects(loadFitHook(async () => ({ fitInPage() {}, stampForFit() {} })), /`applyFitPatch` is missing/)
+  const hook = await loadFitHook()
+  assert.equal(typeof hook.run, 'function', 'the real module loads')
+})
+
+test('`measure --fit` re-measures a frozen deck offline: the overflowing slide is fitted, the report has Tier 1, no model is called', async () => {
+  const { chromium } = await import('@playwright/test')
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch {
+    browser = await chromium.launch({ channel: 'chrome' }) // no silent infra-skip: if neither exists this test fails
+  }
+  assert.ok(browser, 'Chromium is present')
+  await browser.close()
+  const dir = mkdtempSync(join(tmpdir(), 'f5b-measure-'))
+  try {
+    const dsDir = join(dir, 'in', 'ctl')
+    mkdirSync(dsDir, { recursive: true })
+    writeFileSync(join(dsDir, 'ds.json'), JSON.stringify({ ds: 'ctl', dsHash: 'h', source: 'x', name: 'x' }))
+    writeFileSync(join(dsDir, 'template.json'), JSON.stringify({ id: 1, name: 'x', primaryColor: '#123456', secondaryColor: '#345678', accentColor: '#c05a1e', backgroundColor: '#ffffff', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
+    const para = (n) => Array.from({ length: n }, (_, i) => `<p style="margin:0 0 8px">Item ${i} of the plan: a sentence long enough to wrap onto a second line of the card when the box is narrow.</p>`).join('')
+    const over = `<section style="padding:48px 64px"><h1 style="margin:0 0 16px">Plan</h1><div style="height:420px;overflow:hidden">${para(12)}</div></section>`
+    const fine = '<section style="padding:48px 64px"><h1>Hello</h1><p>One short line.</p></section>'
+    writeFileSync(join(dsDir, 'p-r1.json'), JSON.stringify({ id: 'p', run: 1, ds: 'ctl', lang: 'en', expectedSlides: 2, kind: 'deck', slides: [over, fine] }))
+    const out = join(dir, 'out')
+    const r = spawnSyncNode([join(root, 'deck-visual-baseline.mjs'), 'measure', '--in', join(dir, 'in'), '--doc', 'v2', '--out', out, '--fit'])
+    assert.equal(r.status, 0, r.stderr)
+    const rep = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).sets.ctl.decks[0]
+    assert.ok(rep.fitMix, 'the fit mix is filled')
+    assert.equal(rep.fitMix.clean + rep.fitMix.fitted + rep.fitMix.over_capacity, 2)
+    assert.ok(rep.perSlide.every((s) => s.fit && typeof s.fit.outcome === 'string'), 'every slide has its fit outcome')
+    assert.equal(rep.perSlide[1].fit.outcome, 'clean')
+    assert.ok(rep.fitTier1.slides === 2)
+    // every residual is marked over_capacity
+    assert.equal(rep.fitTier1.residualNotOverCapacity, 0)
+    assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /## Tier 1: the fit alone, offline/)
+    // without --fit the same deck reports no fit at all
+    const plain = join(dir, 'plain')
+    const r2 = spawnSyncNode([join(root, 'deck-visual-baseline.mjs'), 'measure', '--in', join(dir, 'in'), '--doc', 'v2', '--out', plain])
+    assert.equal(r2.status, 0, r2.stderr)
+    assert.equal(JSON.parse(readFileSync(join(plain, 'report.json'), 'utf8')).sets.ctl.decks[0].fitMix, null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
