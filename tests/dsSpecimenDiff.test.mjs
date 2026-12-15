@@ -16,7 +16,8 @@ const SETS = [
   { name: 'control', dir: here('../scripts/fixtures/deck-baseline/control-ds') },
   { name: 'neutral', dir: here('../scripts/fixtures/ds-specimens/neutral') },
 ]
-const REF = process.env.DS_REF_DIR || `${process.env.HOME}/Downloads/Databricks_Corporate_Slides_Design_System`
+// the reference (corporate) DS is local-only: no default path, the test runs only when DS_REF_DIR names a bundle
+const REF = process.env.DS_REF_DIR || ''
 let browser
 before(async () => {
   try { browser = await chromium.launch() } catch { browser = await chromium.launch({ channel: 'chrome' }) }
@@ -34,7 +35,7 @@ for (const set of SETS) {
   })
 }
 
-test('reference design system: ≥ 90% of specimens self-render within 2% (v2)', { timeout: 600_000, skip: existsSync(REF) ? false : '[infra-skip: reference design system bundle not on this machine (set DS_REF_DIR)]' }, async () => {
+test('reference design system: ≥ 90% of specimens self-render within 2% (v2)', { timeout: 600_000, skip: REF && existsSync(REF) ? false : '[infra-skip: reference design system bundle not on this machine (set DS_REF_DIR)]' }, async () => {
   const v2 = await selfRenderDiff({ dir: REF, browser, version: 2 })
   const v1 = await selfRenderDiff({ dir: REF, browser, version: 1 })
   console.log(`# reference: v2 ${v2.within}/${v2.total} (${(v2.rate * 100).toFixed(0)}%)  v1 ${v1.within}/${v1.total}`)
