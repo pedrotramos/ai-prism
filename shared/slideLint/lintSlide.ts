@@ -15,6 +15,8 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   let work = 0
   const root: Element = doc.querySelector('section') || doc.body
   const seen = new Set<string>()
+  // `only` narrows the pass (the fit loop asks for geometry alone: no axe, no colour scan)
+  const on = (r: LintRule) => !opts.only || opts.only.includes(r)
   const r1 = (n: number) => Math.round(n * 10) / 10
 
   const rectOf = (r: { left: number; top: number; width: number; height: number }): Rect => ({ x: r1(r.left), y: r1(r.top), w: r1(r.width), h: r1(r.height) })
@@ -40,15 +42,21 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   // ---- element inventory (one pass)
   const all: Element[] = [root, ...Array.from(root.querySelectorAll('*'))]
   const styleOf = new Map<Element, CSSStyleDeclaration>()
-  const hidden = (cs: CSSStyleDeclaration) => cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse'
+  // effective opacity compounds down the tree (`all` is in document order, so a parent is seen first):
+  // text under an element at opacity ~0 is not on screen, like display:none
+  const effOpacity = new Map<Element, number>()
+  const hidden = (cs: CSSStyleDeclaration, op: number) => cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || op <= 0.01 + 1e-9
   const visible: Element[] = []
   for (const el of all) {
     work++
     const cs = win.getComputedStyle(el)
     styleOf.set(el, cs)
+    const parentOp = el === root || !el.parentElement ? 1 : effOpacity.get(el.parentElement) ?? 1
+    const op = parentOp * (parseFloat(cs.opacity) >= 0 ? parseFloat(cs.opacity) : 1)
+    effOpacity.set(el, op)
     const tag = el.tagName
     if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'TEMPLATE' || tag === 'META' || tag === 'LINK') continue
-    if (!hidden(cs)) visible.push(el)
+    if (!hidden(cs, op)) visible.push(el)
   }
 
   interface TextItem { el: Element; rect: Rect; right: number; bottom: number }
@@ -72,7 +80,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
 
   // ---- text_overflow
   const overflowed = new Set<Element>()
-  for (const el of visible) {
+  if (on('text_overflow')) for (const el of visible) {
     if (el === root || el === doc.body || el === doc.documentElement) continue
     const cs = styleOf.get(el)!
     if (!clips(cs) || el.clientWidth <= 0 || el.clientHeight <= 0 || !(el.textContent || '').trim()) continue
@@ -87,7 +95,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
       })
     }
   }
-  for (const it of texts) {
+  if (on('text_overflow')) for (const it of texts) {
     let a = it.el.parentElement
     while (a && a !== root && a !== doc.body) {
       if (overflowed.has(a)) break
@@ -102,7 +110,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   }
 
   // ---- out_of_bounds
-  for (const it of texts) {
+  if (on('out_of_bounds')) for (const it of texts) {
     const { x, y, w, h } = it.rect
     const over = Math.max(-x, -y, x + w - W, y + h - H)
     if (over > tol) add('out_of_bounds', 'error', it.el, rectOf({ left: x, top: y, width: w, height: h }), { by: r1(over) })
@@ -121,7 +129,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
     }
     return false
   }
-  for (const el of visible) {
+  if (on('out_of_bounds')) for (const el of visible) {
     if (el.tagName !== 'IMG' && el.tagName !== 'SVG' && el.tagName.toLowerCase() !== 'svg' && el.tagName !== 'CANVAS') continue
     const q = el.getBoundingClientRect()
     if (q.width <= 0 || q.height <= 0 || decorative(el)) continue
@@ -132,7 +140,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   }
 
   // ---- text_overlap (sweep on x, so the cost follows the neighbours, not n²)
-  const sorted = [...texts].sort((a, b) => a.rect.x - b.rect.x)
+  const sorted = on('text_overlap') ? [...texts].sort((a, b) => a.rect.x - b.rect.x) : []
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i]!
     for (let j = i + 1; j < sorted.length; j++) {
@@ -154,7 +162,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   // ---- misalignment + spacing over peers (same parent, same tag + class signature)
   const sig = (el: Element) => `${el.tagName}.${el.getAttribute('class') || ''}`
   const groups = new Map<string, Element[]>()
-  for (const el of visible) {
+  if (on('misalignment') || on('spacing')) for (const el of visible) {
     const p = el.parentElement
     if (!p || el === root) continue
     const cs = styleOf.get(el)!
@@ -197,11 +205,11 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
             : [['top', Math.abs(a.top - b.top)], ['bottom', Math.abs(a.bottom - b.bottom)], ['centerY', Math.abs(a.top + a.height / 2 - b.top - b.height / 2)]]
           if (pairs.some(([, d]) => d <= 1.5)) continue // aligned on some edge: intentional
           const near = pairs.filter(([, d]) => d > 1.5 && d <= 8).sort((p, q) => p[1] - q[1])[0]
-          if (near) add('misalignment', 'warn', g[j]!, rectOf(b), { edge: near[0], delta: r1(near[1]), peer: pathOf(g[i]!) }, pathOf(g[i]!))
+          if (near && on('misalignment')) add('misalignment', 'warn', g[j]!, rectOf(b), { edge: near[0], delta: r1(near[1]), peer: pathOf(g[i]!) }, pathOf(g[i]!))
         }
       }
     }
-    if (g.length >= 3) {
+    if (g.length >= 3 && on('spacing')) {
       const col = boxes.every((q) => q.left < boxes[0]!.right && q.right > boxes[0]!.left)
       const row = boxes.every((q) => q.top < boxes[0]!.bottom && q.bottom > boxes[0]!.top)
       if (col !== row) {
@@ -230,7 +238,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
 
   // ---- contrast (axe-core, injected by the runner; no axe means no verdict)
   let contrastIncomplete = 0
-  if (win.axe) {
+  if (on('contrast') && win.axe) {
     const res = await win.axe.run(doc, { runOnly: { type: 'rule', values: ['color-contrast'] }, resultTypes: ['violations', 'incomplete'] })
     for (const v of res.violations || []) {
       for (const n of v.nodes || []) {
@@ -249,7 +257,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   const dsFonts = new Set((opts.dsFontFamilies || []).map((f) => f.toLowerCase()))
   const generic = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong', '-apple-system', 'blinkmacsystemfont'])
   let foreignFonts = 0
-  if (dsFonts.size) {
+  if (dsFonts.size && on('font_fallback')) {
     const ctx = doc.createElement('canvas').getContext('2d')
     const probe = 'mmmmmmmmmmlli'
     const width = (font: string) => { ctx!.font = `72px ${font}`; return ctx!.measureText(probe).width }
@@ -280,7 +288,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   }
 
   // ---- broken_asset
-  for (const el of all) {
+  if (on('broken_asset')) for (const el of all) {
     if (el.tagName !== 'IMG') continue
     const img = el as HTMLImageElement
     const missing = img.hasAttribute('data-ds-missing') || (img.hasAttribute('data-ds-asset-id') && !img.getAttribute('src'))
@@ -331,11 +339,12 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
       }
     }
   }
-  for (const el of all) {
+  const scanCss = on('unknown_token')
+  if (scanCss) for (const el of all) {
     const css = el.getAttribute('style')
     if (css) scan(el, css)
   }
-  for (const sheet of Array.from(doc.styleSheets)) {
+  if (scanCss) for (const sheet of Array.from(doc.styleSheets)) {
     const owner = sheet.ownerNode as Element | null
     if (!owner || !root.contains(owner)) continue // the stage and token sheets live in <head>
     const walk = (rules: CSSRuleList) => {
@@ -352,6 +361,26 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
     try { walk(sheet.cssRules) } catch { /* cross-origin sheets cannot be read */ }
   }
 
+  // ---- text_too_small: flow text under the floor. Chrome (an absolute/fixed subtree: the DS frame, footer,
+  // page number, motif) and chart text (inside an svg) are the design system's, never flagged.
+  if (on('text_too_small')) {
+    const floor = opts.minTextPx ?? 13
+    const isChrome = (el: Element) => {
+      for (let n: Element | null = el; n && n !== root; n = n.parentElement) {
+        const pos = styleOf.get(n)?.position
+        if (pos === 'absolute' || pos === 'fixed') return true
+        if (n.tagName.toLowerCase() === 'svg') return true
+      }
+      return false
+    }
+    for (const it of texts) {
+      work++
+      const px = parseFloat(styleOf.get(it.el)!.fontSize)
+      if (!(px < floor - 0.05) || it.el === root || isChrome(it.el)) continue
+      add('text_too_small', 'warn', it.el, rectOf({ left: it.rect.x, top: it.rect.y, width: it.rect.w, height: it.rect.h }), { fontPx: r1(px), minPx: floor })
+    }
+  }
+
   // ---- empty_slide
   const hasText = texts.length > 0
   const hasImage = visible.some((el) => {
@@ -359,7 +388,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
     if (t === 'svg' || t === 'canvas' || t === 'video' || t === 'picture') return true
     return t === 'img' && (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0 && !el.hasAttribute('data-ds-missing')
   })
-  if (!hasText && !hasImage) add('empty_slide', 'error', root, rectOf(root.getBoundingClientRect()), { elements: visible.length })
+  if (on('empty_slide') && !hasText && !hasImage) add('empty_slide', 'error', root, rectOf(root.getBoundingClientRect()), { elements: visible.length })
 
   const metrics: LintMetrics = {
     textElements: texts.length, colorDecls, tokenColorDecls, rawColorDecls, foreignFonts,

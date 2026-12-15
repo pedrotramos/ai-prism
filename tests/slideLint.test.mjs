@@ -7,15 +7,18 @@
 //   node --test tests/slideLint.test.mjs
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 import { buildSlideDocument } from '../shared/slideDocument.ts'
 import { lintInPage, score } from '../shared/slideLint/index.ts'
+import { buildDeckTokenStyle } from '../shared/deckTokenStyle.ts'
+import { importDesignSystemBundle } from '../client/src/lib/dsImport.ts'
+import { attachDsStylesheet } from '../server/dsStylesheet.ts'
 
 const ROOT = fileURLToPath(new URL('../scripts/fixtures/slide-lint/', import.meta.url))
-const RULES = ['text_overflow', 'out_of_bounds', 'text_overlap', 'misalignment', 'spacing', 'contrast', 'font_fallback', 'broken_asset', 'unknown_token', 'empty_slide']
+const RULES = ['text_overflow', 'out_of_bounds', 'text_overlap', 'misalignment', 'spacing', 'contrast', 'font_fallback', 'broken_asset', 'unknown_token', 'empty_slide', 'text_too_small']
 
 function load(kind) {
   return readdirSync(join(ROOT, kind)).filter((f) => f.endsWith('.html')).sort().map((file) => {
@@ -61,6 +64,9 @@ test('fixture inventory: at least 2 positives per rule and 6 clean negatives', (
   for (const f of pos) assert.ok(f.expect.length && f.expect.every((r) => RULES.includes(r)), `${f.file} has a valid expect label`)
   assert.ok(neg.filter((f) => f.file.startsWith('clean-')).length >= 6)
   assert.ok(neg.filter((f) => f.needsDs).length >= 2, 'token-driven clean slides exist')
+  // F2: text_too_small ships with >= 2 positives and >= 6 negatives (clean or near-miss)
+  assert.ok(pos.filter((f) => f.expect.includes('text_too_small')).length >= 2)
+  assert.ok(neg.filter((f) => /chrome|chart-text|hidden-small|pinned|at-floor|body-and-caption/.test(f.file)).length >= 6)
 })
 
 for (const fx of pos) {
@@ -138,3 +144,129 @@ test('the lint is read-only: it does not mutate the slide', async () => {
     await page.close()
   }
 })
+
+// ---- F2: the `only` option and `text_too_small`
+
+test('only: a geometry-only pass reports just the listed rules, skips axe and costs less work (counted, not timed)', async () => {
+  const fx = pos.find((f) => f.file === 'contrast-grey-on-white.html')
+  const doc = buildSlideDocument(fx.html, null, { version: 1, mode: 'check' })
+  const full = await run(fx)
+  assert.ok(full.findings.some((f) => f.rule === 'contrast'), 'the full pass sees the contrast defect')
+  const page = await ctx.newPage() // a fresh window: setContent on a used page keeps its globals
+  try {
+    await page.setContent(doc, { waitUntil: 'load' })
+    const geo = await lintInPage(page, { dsFontFamilies: [], only: ['out_of_bounds'] })
+    assert.equal(await page.evaluate('typeof window.axe'), 'undefined', 'axe is not injected without contrast')
+    assert.deepEqual(geo.findings.filter((f) => f.rule !== 'out_of_bounds'), [])
+    assert.ok(geo.work < full.work, `work ${geo.work} < ${full.work}`)
+  } finally {
+    await page.close()
+  }
+})
+
+test('only: the listed rules still fire, the others are silent, and absent = every rule', async () => {
+  const fx = pos.find((f) => f.file === 'text-overlap-stacked.html')
+  const all = await run(fx)
+  assert.ok(all.findings.some((f) => f.rule === 'text_overlap'))
+  const only = await run({ ...fx, opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  assert.deepEqual([...new Set(only.findings.map((f) => f.rule))], ['text_overlap'])
+  const none = await run({ ...fx, opts: { dsFontFamilies: [], only: ['out_of_bounds'] } })
+  assert.deepEqual(none.findings, [])
+  const emptyOnly = await run({ ...fx, opts: { dsFontFamilies: [], only: [] } })
+  assert.deepEqual(emptyOnly.findings, [])
+})
+
+test('text_too_small: names the element, is a warn, and only:[text_too_small] sees it', async () => {
+  const fx = pos.find((f) => f.file === 'text-too-small-caption.html')
+  const rep = await run({ ...fx, opts: { dsFontFamilies: [], only: ['text_too_small'] } })
+  assert.equal(rep.findings.length, 1)
+  const f = rep.findings[0]
+  assert.equal(f.rule, 'text_too_small')
+  assert.equal(f.severity, 'warn')
+  assert.equal(f.detail.fontPx, 11)
+  assert.equal(f.detail.minPx, 13)
+  assert.match(f.text, /Source/)
+})
+
+test('text_too_small: text hidden by zero opacity is exempt', async () => {
+  const rep = await run({
+    html: '<section style="position:relative"><div style="opacity:0"><p style="font-size:8px">hidden note</p></div></section>',
+    opts: { dsFontFamilies: [], only: ['text_too_small'] },
+  })
+  assert.deepEqual(rep.findings, [])
+})
+
+test('text_too_small: opacity 0 on the element itself, and a compounded ~0 opacity, are exempt; a faint but visible one is not', async () => {
+  const mk = (inner) => ({ html: `<section style="position:relative">${inner}</section>`, opts: { dsFontFamilies: [], only: ['text_too_small'] } })
+  assert.deepEqual((await run(mk('<p style="font-size:8px;opacity:0">own</p>'))).findings, [])
+  assert.deepEqual((await run(mk('<div style="opacity:.1"><p style="font-size:8px;opacity:.05">compounded</p></div>'))).findings, [])
+  assert.equal((await run(mk('<p style="font-size:8px;opacity:.5">faint</p>'))).findings.length, 1)
+})
+
+test('opacity threshold equality: compounded .2 × .05 is hidden from all text rules', async () => {
+  const rep = await run({
+    html: '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px">'
+      + '<p style="position:absolute;left:80px;top:100px;margin:0">Visible title</p>'
+      + '<div style="opacity:.2"><p style="font-size:8px;opacity:.05">Small boundary text</p></div>'
+      + '<div style="opacity:.2"><p style="position:absolute;left:80px;top:104px;margin:0;opacity:.05">Hidden twin on top</p></div>'
+      + '<div style="opacity:.2"><p style="position:absolute;left:1300px;top:300px;margin:0;opacity:.05">Hidden off the stage</p></div></section>',
+    opts: { dsFontFamilies: [] },
+  })
+  assert.deepEqual(rep.findings.filter((f) => ['text_too_small', 'text_overlap', 'out_of_bounds'].includes(f.rule)), [])
+})
+
+test('invisible (opacity 0) text is also kept out of text_overlap and out_of_bounds', async () => {
+  const html = '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px">'
+    + '<p style="position:absolute;left:80px;top:100px;margin:0">Visible title</p>'
+    + '<p style="position:absolute;left:80px;top:104px;margin:0;opacity:0">Hidden twin on top</p>'
+    + '<div style="opacity:0"><p style="position:absolute;left:1300px;top:300px;margin:0">Hidden off the stage</p></div></section>'
+  const rep = await run({ html, opts: { dsFontFamilies: [] } })
+  assert.deepEqual(rep.findings.filter((f) => f.rule === 'text_overlap' || f.rule === 'out_of_bounds'), [])
+})
+
+test('text_too_small: minTextPx moves the floor (13 default)', async () => {
+  const fx = neg.find((f) => f.file === 'near-miss-caption-at-floor.html')
+  assert.deepEqual((await run(fx)).findings, [])
+  const hi = await run({ ...fx, opts: { dsFontFamilies: [], minTextPx: 14 } })
+  assert.deepEqual(hi.findings.map((x) => x.rule), ['text_too_small'])
+})
+
+// Anti-overfit: every slide specimen of two unrelated design systems gives 0 text_too_small findings.
+const walk = (root) => readdirSync(root).flatMap((n) => { const full = join(root, n); return statSync(full).isDirectory() ? walk(full) : [full] })
+for (const [name, rel] of [['control-ds', '../scripts/fixtures/deck-baseline/control-ds'], ['neutral', '../scripts/fixtures/ds-specimens/neutral']]) {
+  test(`text_too_small: every specimen of ${name} gives 0 findings`, { timeout: 180_000 }, async () => {
+    const dir = fileURLToPath(new URL(rel, import.meta.url))
+    const entries = walk(dir).map((full) => ({ path: relative(dir, full).split('\\').join('/'), text: async () => readFileSync(full, 'utf8'), bytes: async () => new Uint8Array(readFileSync(full)) }))
+    const tpl = await importDesignSystemBundle(entries, { onProgress: () => {}, downscaleImage: null })
+    const template = attachDsStylesheet(tpl)
+    const tokens = buildDeckTokenStyle(template)
+    let measured = 0
+    for (const card of tpl.dsCards || []) {
+      const html = String(card.html || '')
+      if (!['slides', 'templates'].includes(String(card.group || '').toLowerCase())) continue
+      if (/<deck-stage\b/i.test(html) || (html.match(/<section\b/gi) || []).length > 1) continue
+      const base = await ctx.newPage()
+      try {
+        await base.setContent(html.replace(/<head[^>]*>/i, (m) => `${m}<style>${tokens}</style>`), { waitUntil: 'load' })
+        const section = await base.evaluate(() => {
+          const secs = document.querySelectorAll('section')
+          if (secs.length === 1) return secs[0].outerHTML
+          if (secs.length || !document.body) return ''
+          const c = document.body.cloneNode(true)
+          c.querySelectorAll('script,style,link,deck-stage').forEach((n) => n.remove())
+          return c.innerHTML.trim() ? `<section class="slide">${c.innerHTML}</section>` : ''
+        })
+        if (!section) continue
+        const cand = await ctx.newPage()
+        try {
+          await cand.setContent(buildSlideDocument(section, template, { version: 2, mode: 'check' }), { waitUntil: 'load' })
+          await cand.evaluate('document.fonts.ready')
+          const rep = await lintInPage(cand, { dsFontFamilies: [], only: ['text_too_small'] })
+          measured++
+          assert.deepEqual(rep.findings.map((x) => [card.title, x.path, x.detail]), [], `${name}: ${card.title}`)
+        } finally { await cand.close() }
+      } finally { await base.close() }
+    }
+    assert.ok(measured >= 1, 'a specimen was measured')
+  })
+}

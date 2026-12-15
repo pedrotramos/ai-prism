@@ -1,6 +1,6 @@
 // Types of the slide checker (design-slides §4.3). Pure types: safe to import anywhere.
 export type LintRule = 'text_overflow' | 'out_of_bounds' | 'text_overlap' | 'misalignment' | 'spacing'
-  | 'contrast' | 'font_fallback' | 'broken_asset' | 'unknown_token' | 'empty_slide'
+  | 'contrast' | 'font_fallback' | 'broken_asset' | 'unknown_token' | 'empty_slide' | 'text_too_small'
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -43,6 +43,10 @@ export interface LintOptions {
   dsFontFamilies: string[]
   /** Slack for the geometry rules, default 2 px. */
   tolerancePx?: number
+  /** Run only these rules (and skip axe unless 'contrast' is listed). Absent: every rule. */
+  only?: LintRule[]
+  /** Floor for `text_too_small`, in stage px, for any text. Default 13 (about 10 pt). */
+  minTextPx?: number
 }
 
 /** Σ error×10 + warn×1: lower is better (the review loop's acceptance rule). */
