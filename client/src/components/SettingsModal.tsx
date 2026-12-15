@@ -18,6 +18,7 @@ import PersonalTab from './PersonalTab.tsx'
 import PreferencesDefaults from './PreferencesDefaults.tsx'
 import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
+import AdminSchedulesPanel from './schedules/AdminSchedulesPanel.tsx'
 import AdminAgentSharesPanel from './agents/AdminAgentSharesPanel.tsx'
 import AdminAgentCatalogPanel from './agents/AdminAgentCatalogPanel.tsx'
 import BrandingAdminTab from './BrandingAdminTab.tsx'
@@ -361,6 +362,10 @@ function SettingsDialog({
                 {/* the Studio share queue (agents-t8) is always here, so the tab is never blank; the scheduled-agents panel below stays behind its flag */}
                 <AdminAgentSharesPanel open={open} />
                 {agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
+                {/* scheduled tasks (sched-t7): the envelope and the metadata list; always here, so the admin reads how to switch the feature on */}
+                <div className="border-t border-[var(--border)] pt-6">
+                  <AdminSchedulesPanel open={open} />
+                </div>
               </div>
             )}
           </div>

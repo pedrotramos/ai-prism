@@ -14,7 +14,9 @@ export interface EvaluatingPage {
 }
 
 export async function lintInPage(page: EvaluatingPage, opts: LintOptions): Promise<LintReport> {
-  const hasAxe = await page.evaluate<boolean>('typeof window.axe !== "undefined"')
-  if (!hasAxe) await page.evaluate<void>(axe.source)
+  // axe only runs for the contrast rule: a geometry-only pass (`only` without it) skips the 500 KB injection
+  const needsAxe = !opts.only || opts.only.includes('contrast')
+  const hasAxe = !needsAxe || await page.evaluate<boolean>('typeof window.axe !== "undefined"')
+  if (needsAxe && !hasAxe) await page.evaluate<void>(axe.source)
   return page.evaluate<LintReport>(`${LINT_SCRIPT}(document, ${JSON.stringify(opts)})`)
 }

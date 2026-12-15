@@ -207,6 +207,12 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
   route('PUT', '/api/admin/settings', 'default'),
+  // scheduled tasks, the admin side (sched-t7): the envelope, and a pause or resume by schedule or by owner
+  route('PUT', '/api/admin/schedules/settings', 'default'),
+  route('POST', '/api/admin/schedules/:id/pause', 'default'),
+  route('POST', '/api/admin/schedules/:id/resume', 'default'),
+  route('POST', '/api/admin/schedule-owners/pause', 'default'),
+  route('POST', '/api/admin/schedule-owners/resume', 'default'),
   route('POST', '/api/admin/shares/:id/revoke', 'default'),
   route('POST', '/api/admin/web-search/verify', 'default'),
   route('PUT', '/api/admin/web-search/engine', 'default'),
