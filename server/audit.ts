@@ -243,6 +243,12 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'POST /api/admin/agents/:id/reject': 'agent.reject',
   'POST /api/admin/agents/:id/revoke': 'agent.revoke',
   'PUT /api/admin/agents/settings': 'agents.settings',
+  // sched-t7 (scheduled tasks): server/db/schedulesAdmin.ts writes each row in the mutation's own transaction (ids, counts and lengths, never a reason or a name)
+  'PUT /api/admin/schedules/settings': 'schedules.settings',
+  'POST /api/admin/schedules/:id/pause': 'schedule.pause',
+  'POST /api/admin/schedules/:id/resume': 'schedule.resume',
+  'POST /api/admin/schedule-owners/pause': 'schedule.pause_owner',
+  'POST /api/admin/schedule-owners/resume': 'schedule.resume_owner',
   // agents-t4 (D3): aip_admin_decide_agent_share writes the decision, this audit row and the owner's notification in one transaction
   'POST /api/admin/agent-share-requests/:id/approve': 'agent.share.approve',
   'POST /api/admin/agent-share-requests/:id/reject': 'agent.share.reject',

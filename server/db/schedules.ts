@@ -10,6 +10,7 @@ import { nextOccurrence } from '../agents/schedule.ts'
 import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
+import { assertWithinEnvelope } from './schedulesAdmin.ts'
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
 export const JITTER_WINDOW_MS = 90_000
@@ -124,6 +125,8 @@ export async function createSchedule(ownerEmail: string, input: ScheduleInput): 
   const active = (input.status ?? 'active') === 'active'
   const next = active ? nextSlot(cadence, new Date(), ownerEmail) : null
   const made = await withTx(ownerEmail, null, async (c: DbClient) => {
+    // the admin's envelope: the hourly floor and the per-owner cap (ScheduleError 'frequency_below_floor' | 'schedules_limit')
+    await assertWithinEnvelope(c, ownerEmail, cadence.freq)
     const r = await c.query(
       `INSERT INTO schedules (owner_email, cadence, model, tools, status, disabled_reason, paused_at, next_run_at)
        VALUES ($1, $2::jsonb, $3, $4::text[], $5, $6, CASE WHEN $5 = 'active' THEN NULL ELSE now() END, $7::timestamptz)
