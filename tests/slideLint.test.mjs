@@ -234,3 +234,25 @@ for (const [name, rel] of [['control-ds', '../scripts/fixtures/deck-baseline/con
     assert.ok(measured >= 1, 'a specimen was measured')
   })
 }
+
+// ---- F8: text_overlap measures the line box, not the font's content area
+
+test('overlap precision: the reproduced invisible overlaps (KPI label/number, stat list) measure 0 text_overlap', async () => {
+  for (const file of ['near-miss-overlap-kpi-label-number.html', 'near-miss-overlap-stat-list.html']) {
+    const rep = await run(neg.find((f) => f.file === file))
+    assert.deepEqual(rep.findings.filter((f) => f.rule === 'text_overlap'), [], file)
+  }
+})
+
+test('overlap precision: the chart axis ticks through the takeaway (a real defect) still fire, one per tick', async () => {
+  const rep = await run(pos.find((f) => f.file === 'text-overlap-chart-axis-through-takeaway.html'))
+  const hits = rep.findings.filter((f) => f.rule === 'text_overlap')
+  assert.equal(hits.length, 6)
+  assert.ok(hits.every((f) => /svg:nth-child\(1\)>text/.test(f.path) && f.detail.with === 'section>div:nth-child(3)'))
+})
+
+test('overlap precision: genuinely stacked lines still fire even with a tight line-height', async () => {
+  const html = '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px"><p style="position:absolute;left:80px;top:100px;margin:0">First line of a title</p><p style="position:absolute;left:80px;top:112px;margin:0">Second line sits on top</p></section>'
+  const rep = await run({ html, opts: { dsFontFamilies: [] } })
+  assert.ok(rep.findings.some((f) => f.rule === 'text_overlap'))
+})
