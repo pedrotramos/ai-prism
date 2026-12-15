@@ -312,3 +312,87 @@ test('errTag: the name and a status or code, nothing else', () => {
   assert.equal(errTag('a string with secret'), 'Error')
   assert.equal(errTag(null), 'Error')
 })
+
+test('errTag sanitizes hostile names, including identifier-shaped slide text', () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  for (const name of [sentinel, 'x'.repeat(100), `line one\n${sentinel}`]) {
+    assert.equal(errTag(Object.assign(new Error(sentinel), { name })), 'Error')
+  }
+})
+
+test('render-host acquisition errors do not log slide text from hostile names', async () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  const lines: string[] = []
+  const previousWriter = setLogWriter((line) => lines.push(line))
+  const previousGetHost = reviewDeps.getHost
+  try {
+    reviewDeps.getHost = async () => {
+      throw Object.assign(new Error(`host failed: ${sentinel}`), { name: sentinel })
+    }
+    const reviewer = await createDeckReviewer({ token: 'unused', model: 'databricks-claude-haiku-5-5', env: { DECK_VISUAL_REVIEW: 'check' } })
+    assert.ok(reviewer)
+    await reviewer.reviewSlide(slide(`<h2>${sentinel}</h2>`), { kind: 'content' }, 0, () => {})
+  } finally {
+    reviewDeps.getHost = previousGetHost
+    setLogWriter(previousWriter)
+  }
+  assert.ok(lines.some((line) => line.includes('no render host')))
+  assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
+})
+
+test('unexpected slide-review errors do not log slide text from hostile names', async () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  const lines: string[] = []
+  const previousWriter = setLogWriter((line) => lines.push(line))
+  const previousGetHost = reviewDeps.getHost
+  try {
+    reviewDeps.getHost = async () => hostOf(() => report())
+    const reviewer = await createDeckReviewer({ token: 'unused', model: 'databricks-claude-haiku-5-5', env: { DECK_VISUAL_REVIEW: 'check' } })
+    assert.ok(reviewer)
+    await reviewer.reviewSlide(slide(`<h2>${sentinel}</h2>`), { kind: 'content' }, 0, (state) => {
+      if (state === 'checking') throw Object.assign(new Error(`review failed: ${sentinel}`), { name: sentinel })
+    })
+  } finally {
+    reviewDeps.getHost = previousGetHost
+    setLogWriter(previousWriter)
+  }
+  assert.ok(lines.some((line) => line.includes('slide review failed')))
+  assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
+})
+
+test('fix-provider errors do not log slide text from identifier-shaped names', async () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  const lines: string[] = []
+  const previousWriter = setLogWriter((line) => lines.push(line))
+  try {
+    await run({
+      host: bad(),
+      fix: async () => {
+        throw Object.assign(new Error(`provider failed: ${sentinel}`), { name: sentinel })
+      },
+    })
+  } finally {
+    setLogWriter(previousWriter)
+  }
+  assert.ok(lines.some((line) => line.includes('fix call failed')))
+  assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
+})
+
+test('vision-provider errors do not log slide text from identifier-shaped names', async () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  const lines: string[] = []
+  const previousWriter = setLogWriter((line) => lines.push(line))
+  try {
+    await run({
+      host: hostOf(() => report()),
+      mode: 'full',
+      vision: async () => {
+        throw Object.assign(new Error(`vision failed: ${sentinel}`), { name: sentinel })
+      },
+    })
+  } finally {
+    setLogWriter(previousWriter)
+  }
+  assert.ok(lines.some((line) => line.includes('vision call failed')))
+  assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
+})
