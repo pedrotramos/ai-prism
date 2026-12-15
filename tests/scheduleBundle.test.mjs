@@ -268,3 +268,35 @@ print(f([owner, {'group_name': 'users', 'all_permissions': [{'permission_level':
   assert.equal(out.split('\n').length, 7)
   assert.ok(out.endsWith("['CAN_RUN', 'CAN_READ']"), out)
 })
+
+// sched-t8: deploy wiring (design 14.5 item 1, 7.1). The activation link and the flag reach the app only if they are declared here.
+const appYaml = read('app.yaml')
+const live = (t) => t.replace(/^\s*#.*$/gm, '')
+
+test('the activation path reaches the app through _app.json (synced source), not through config.env, which does not reach the runtime', () => {
+  assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ACTIVATE_PATH/m.test(live(yml)), 'databricks.yml config.env is not relied on')
+  const sh = read('deploy.sh')
+  const ps = read('deploy.ps1')
+  // both scripts write the resolved files root + /bundle/schedules/activate (no extension) into _app.json, before bundle deploy
+  assert.ok(/SCHEDULES_ACTIVATE_PATH/.test(sh) && /\/bundle\/schedules\/activate'/.test(sh), 'deploy.sh writes it')
+  assert.ok(sh.indexOf('SCHEDULES_ACTIVATE_PATH') < sh.indexOf('databricks bundle deploy'), 'deploy.sh writes it before deploying')
+  assert.ok(/workspace'\]\['file_path'\]/.test(sh), 'deploy.sh takes the root from the bundle summary')
+  assert.ok(/SCHEDULES_ACTIVATE_PATH/.test(ps) && /\/bundle\/schedules\/activate'/.test(ps), 'deploy.ps1 writes it')
+  assert.ok(ps.indexOf('SCHEDULES_ACTIVATE_PATH') < ps.indexOf('Invoke-Db bundle deploy'), 'deploy.ps1 writes it before deploying')
+  assert.ok(/workspace\.file_path/.test(ps))
+  assert.ok(/SCHEDULES_ACTIVATE_PATH/.test(read('Install AI Prism.py')), 'the installer documents that deploy.sh adds it')
+  assert.ok(existsSync(`${root}bundle/schedules/activate.ipynb`), 'the path names a notebook that is synced')
+})
+
+test('app.yaml documents SCHEDULES_ENABLED with its default (off) and the activation path is not set there', () => {
+  assert.ok(/#\s*-\s*name:\s*SCHEDULES_ENABLED\s*\n\s*#\s*value:\s*'1'/.test(appYaml), 'a commented SCHEDULES_ENABLED line with value 1, like AGENTS_ENABLED')
+  assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ENABLED/m.test(appYaml), 'off by default: the live line is not present')
+  assert.ok(/docs\/schedules\.md/.test(appYaml))
+  assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ACTIVATE_PATH/m.test(appYaml), 'the path comes from the bundle, never hardcoded here')
+})
+
+test('the scopes lint still passes with the new config.env', () => {
+  const scopes = userApiScopes(yml)
+  assert.ok(scopes.length >= 8)
+  for (const s of scopes) assert.ok(!/^workspace(\.|$)|^jobs|^all-apis$/.test(s), s)
+})
