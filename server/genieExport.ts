@@ -19,6 +19,7 @@
 //   - a client that leaves, a deadline that passes, or a DELETE cancels the statement;
 //   - the file is capped (GENIE_EXPORT_MAX_BYTES, default and ceiling 1 GiB, like Genie's own export).
 import { createHash, randomBytes } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { Response } from 'express'
@@ -314,6 +315,23 @@ function linkSchemeClass(raw: string): 'https' | 'http' | 'dbfs' | 's3' | 'relat
   return /^\/(?!\/)/.test(raw.trim()) ? 'relative' : 'other'
 }
 
+type StorageHostClass = 'aws' | 'azure' | 'gcs' | 'workspace' | 'ip' | 'localhost' | 'other'
+/**
+ * The class of a link's host, for the upgrade decision and for the log (a FIXED list, never the host: a presigned link is a credential). Exact suffix matching
+ * on the PARSED hostname, never a substring: `evil.amazonaws.com.attacker.io` and `amazonaws.com.evil.example` are `other`. IPs and localhost are checked
+ * first: they are never upgraded, whatever the workspace host is.
+ */
+function storageHostClass(hostname: string, workspaceHostname: string): StorageHostClass {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (isIP(h)) return 'ip'
+  if (h === 'localhost' || h.endsWith('.localhost')) return 'localhost'
+  if (workspaceHostname && h === workspaceHostname.toLowerCase().replace(/\.$/, '')) return 'workspace'
+  if (h.endsWith('.amazonaws.com')) return 'aws'
+  if (h.endsWith('.blob.core.windows.net') || h.endsWith('.dfs.core.windows.net')) return 'azure'
+  if (h === 'storage.googleapis.com') return 'gcs'
+  return 'other'
+}
+
 /** A workspace `error_code` to log: an allowlisted code, `other` for anything else, empty when there is none. */
 function workspaceCode(c: unknown): string {
   if (typeof c !== 'string' || !c) return ''
@@ -326,15 +344,45 @@ function networkCode(err: unknown): string {
   return 'other'
 }
 
+/**
+ * The workspace base URL from DATABRICKS_HOST for API calls: a real URL parse, scheme case-insensitive, `https://` when there is none, path kept, trailing
+ * slashes dropped. Unparseable -> ''.
+ */
 function hostOf(env: Record<string, string | undefined>): string {
-  let h = String(env.DATABRICKS_HOST || '').trim()
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h.replace(/\/+$/, '')
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!raw) return ''
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return ''
+    return `${u.protocol}//${u.host}${u.pathname}`.replace(/\/+$/, '')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * The hostname the `workspace` host class trusts (the TRUST ANCHOR for upgrading an http link), parsed strictly from DATABRICKS_HOST:
+ * `[http(s)://]<host>[:<port>][/path]` (scheme case-insensitive, exactly two slashes when given), then a real URL parse. The hostname must have a dot and be
+ * neither an IP nor localhost, and carry no userinfo. Anything else (`http:/abc`, `https:abc`, `https:///abc`, `abc`, `10.0.0.1`) -> '': the class matches
+ * nothing (fails closed), and never a bogus host such as a scheme. Separate from hostOf, which only builds the API base URL.
+ */
+function workspaceHostnameOf(env: Record<string, string | undefined>): string {
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!/^(?:https?:\/\/)?[^\s/:?#@\\]+(?::\d+)?(?:\/.*)?$/i.test(raw)) return ''
+  try {
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
+    const h = u.hostname.replace(/^\[|\]$/g, '')
+    if (!h.includes('.') || isIP(h) || h === 'localhost' || h.endsWith('.localhost')) return ''
+    return h
+  } catch {
+    return ''
+  }
 }
 
 export function createExportService(deps: ExportServiceDeps = {}) {
   const env = deps.env ?? process.env
   const doFetch = deps.fetch ?? fetch
+  const wsHostname = workspaceHostnameOf(env)
   const pollMs = deps.pollMs ?? 2000
   const prepareDeadlineMs = deps.prepareDeadlineMs ?? 10 * 60 * 1000
   const idleTimeoutMs = deps.idleTimeoutMs ?? 60_000
@@ -604,12 +652,20 @@ export function createExportService(deps: ExportServiceDeps = {}) {
             }
             const link = lj.external_links?.[0]
             let url: URL | null = null
+            let upgraded = false
             let why = 'no_link'
             try {
               if (link?.external_link) {
                 const u = new URL(String(link.external_link))
                 if (u.protocol === 'https:' || (deps.allowInsecureLinks === true && u.protocol === 'http:')) url = u
-                else why = `scheme_${linkSchemeClass(String(link.external_link))}`
+                else if (u.protocol === 'http:') {
+                  // a presigned link signs host, path and query, not the scheme: a known cloud-storage host is fetched over https instead; plain http is never fetched
+                  const cls = storageHostClass(u.hostname, wsHostname)
+                  if (cls === 'aws' || cls === 'azure' || cls === 'gcs' || cls === 'workspace') {
+                    if (u.port !== '') why = 'scheme_http_port' // `:80` is already normalised away; any other port says this is not the storage endpoint we know
+                    else { u.protocol = 'https:'; url = u; upgraded = true }
+                  } else why = `scheme_http_host_${cls}`
+                } else why = `scheme_${linkSchemeClass(String(link.external_link))}`
               }
             } catch {
               why = `malformed_${linkSchemeClass(String(link?.external_link ?? ''))}`
@@ -620,16 +676,21 @@ export function createExportService(deps: ExportServiceDeps = {}) {
             for (const [k, v] of Object.entries(link?.http_headers || {})) if (typeof v === 'string' && k.toLowerCase() !== 'authorization') headers[k] = v
             let sr: globalThis.Response
             try {
-              sr = await doFetch(url, { headers, signal: fileAc.signal })
+              // a redirect is never followed: it could leave the host we classified, or drop to http
+              sr = await doFetch(url, { headers, signal: fileAc.signal, redirect: 'manual' })
             } catch (err) {
               if (gone) throw err
-              throw fileFailed('storage_network', { status: 502, code: networkCode(err) })
+              throw fileFailed('storage_network', { status: 502, code: upgraded ? `upgraded_https:${networkCode(err)}` : networkCode(err) })
+            }
+            if (sr.status >= 300 && sr.status < 400) {
+              await sr.body?.cancel().catch(() => {})
+              throw fileFailed('storage', { status: 502, upstream: sr.status, code: upgraded ? 'upgraded_https:redirect' : 'redirect' })
             }
             if (sr.status === 403 && attempt === 0) {
               await sr.body?.cancel().catch(() => {})
               continue // expired link: ask for a fresh one once
             }
-            if (!sr.ok || !sr.body) throw fileFailed('storage', { status: 502, upstream: sr.status })
+            if (!sr.ok || !sr.body) throw fileFailed('storage', { status: 502, upstream: sr.status, ...(upgraded ? { code: 'upgraded_https' } : {}) })
             return sr
           }
         }
