@@ -103,11 +103,12 @@ async function open(browser, variant = { theme: 'light', mobile: false }, { tabs
 
 const seriousOrCritical = (res) => res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
 
-test('an admin opens Observability from the sidebar: tabs come from meta and the build flag, schedules stays hidden', async ({ browser, baseURL }) => {
+test('an admin opens Observability from the account menu: tabs come from meta and the build flag, schedules stays hidden', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser)
   await routeObs(page, { meta: () => ({ json: { ...META, tabs: { ...META.tabs, schedules: true } } }) }) // even a server that says true
   await page.goto(`${baseURL}/#/chat`)
-  await page.getByRole('button', { name: 'Observability', exact: true }).click()
+  await page.getByTestId('sidebar-account').click()
+  await page.getByRole('menuitem', { name: 'Observability', exact: true }).click()
   await expect(page).toHaveURL(/#\/observability(\/activity)?$/)
   const main = page.getByRole('main')
   await expect(main.getByRole('heading', { name: 'Observability', level: 1 })).toBeVisible()
@@ -158,13 +159,15 @@ test('#/observability/schedules falls back to activity; the e2e override reveals
   await b.ctx.close()
 })
 
-test('a non-admin has no sidebar entry and the deep link says "admins only" (no data request beyond meta)', async ({ browser, baseURL }) => {
+test('a non-admin has no account menu entry and the deep link says "admins only" (no data request beyond meta)', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await page.route('**/api/me', (r) => r.fulfill({ json: { email: 'user@example.com', isAdmin: false, isOwner: false } }))
   const seen = await routeObs(page, { meta: () => ({ status: 403 }) })
   await page.goto(`${baseURL}/#/chat`)
   await expect(page.locator('#app-sidebar')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Observability', exact: true })).toHaveCount(0)
+  await page.getByTestId('sidebar-account').click()
+  await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Observability', exact: true })).toHaveCount(0)
   await page.goto(`${baseURL}/#/observability`)
   await expect(page.getByRole('main').getByText('Observability is for administrators only', { exact: false })).toBeVisible()
   await expect(page.getByRole('tablist')).toHaveCount(0)
@@ -664,14 +667,16 @@ async function routeQueue(page, init = {}) {
 }
 const PENDING_META = { json: { ...META, pendingAgentRequests: 2 } }
 
-test('Agent approvals: the tab and the sidebar entry carry the pending count from meta; no count, no badge', async ({ browser, baseURL }) => {
+test('Agent approvals: the tab and the account menu entry carry the pending count from meta; no count, no badge', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await routeObs(page, { meta: () => PENDING_META })
   await routeQueue(page)
   await page.goto(`${baseURL}/#/chat`)
+  await expect(page.getByTestId('user-menu-pending-dot')).toBeVisible()
+  await page.getByTestId('sidebar-account').click()
   await expect(page.locator('#app-sidebar [data-obs-pending-badge]')).toHaveText('2')
-  await expect(page.getByRole('button', { name: /^Observability/ })).toHaveAccessibleName('Observability 2 pending approvals')
-  await page.getByRole('button', { name: /^Observability/ }).click()
+  await expect(page.getByRole('menuitem', { name: /^Observability/ })).toHaveAccessibleName('Observability 2 pending approvals')
+  await page.getByRole('menuitem', { name: /^Observability/ }).click()
   const tab = page.getByRole('tablist').getByRole('tab', { name: /Agent approvals/ })
   await expect(tab.locator('[data-obs-pending-badge]')).toHaveText('2')
   await ctx.close()

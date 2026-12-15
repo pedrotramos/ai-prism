@@ -4,6 +4,7 @@ import * as Icon from './Icons.tsx'
 import { useI18n } from '../lib/i18n.tsx'
 import { del } from '../api.ts'
 import { adminLine, budgetNotice, connectionRow, useOauthConnection } from '../lib/useOauthConnection.ts'
+import { pendingBadge } from '../lib/observabilityUi.ts'
 import type { CapabilityView } from '../../../shared/oauthConnection.ts'
 
 // The account menu: a popover that opens ABOVE the name/e-mail row at the bottom of
@@ -102,6 +103,13 @@ export interface UserMenuProps {
   onOpenSettings?: () => void
   /** admins only: opens the admin panel (the OAuth connection card); the admin line of the menu shows only when this is given */
   onOpenOauthAdmin?: () => void
+  /** admins only (the caller passes them just for admins): the admin pages, which live in this menu and not in the sidebar nav */
+  onOpenCosts?: () => void
+  costsActive?: boolean
+  onOpenObservability?: () => void
+  observabilityActive?: boolean
+  /** agent requests waiting for approval (null: none or unknown) */
+  observabilityPending?: number | null
   open: boolean
   onOpenChange: (open: boolean) => void
   /** budgets already used; empty (the default) leaves the slot empty */
@@ -143,6 +151,11 @@ export default function UserMenu({
   onSetUiLang,
   onOpenSettings,
   onOpenOauthAdmin,
+  onOpenCosts,
+  costsActive = false,
+  onOpenObservability,
+  observabilityActive = false,
+  observabilityPending = null,
   open,
   onOpenChange,
   budgets = [],
@@ -290,6 +303,25 @@ export default function UserMenu({
     </button>
   )
 
+  const obsBadge = pendingBadge(observabilityPending)
+  const adminItem = (onClick: () => void, active: boolean, children: ReactNode, extra: Record<string, unknown> = {}) => (
+    <button
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      aria-current={active ? 'page' : undefined}
+      onMouseEnter={() => setSub(null)}
+      onClick={() => {
+        onOpenChange(false)
+        onClick()
+      }}
+      className={`${ITEM} ${active ? 'bg-[var(--accent-soft)] !text-[var(--accent-text)]' : ''}`}
+      {...extra}
+    >
+      {children}
+    </button>
+  )
+
   const subOptions: Option[] = sub === 'appearance' ? themes : langs
   const subCurrent = sub === 'appearance' ? theme : uiLang
   const subPick = (id: string) => {
@@ -334,6 +366,34 @@ export default function UserMenu({
           )}
           {subRow('appearance', t('personal.appearance'), themeValue)}
           {subRow('language', t('personal.uiLangRow.title'), labelOf(langs, uiLang))}
+          {(onOpenCosts || onOpenObservability) && <div role="separator" className="my-1.5 border-t border-[var(--border-soft)]" />}
+          {onOpenCosts &&
+            adminItem(
+              onOpenCosts,
+              costsActive,
+              <>
+                <Icon.Coins size={16} className="shrink-0 text-[var(--muted)]" />
+                <span className="flex-1 min-w-0 truncate">{t('sidebar.costs')}</span>
+              </>,
+            )}
+          {onOpenObservability &&
+            adminItem(
+              onOpenObservability,
+              observabilityActive,
+              <>
+                <Icon.Activity size={16} className="shrink-0 text-[var(--muted)]" />
+                <span className="flex-1 min-w-0 truncate">{t('sidebar.observability')}</span>
+                {obsBadge && (
+                  <>
+                    <span className="min-w-5 h-5 px-1.5 grid place-items-center rounded-full bg-[var(--danger)] text-[var(--on-accent)] text-caption font-semibold leading-none" data-obs-pending-badge>
+                      {obsBadge}
+                    </span>
+                    <span className="sr-only">{t('obs.pending.suffix')}</span>
+                  </>
+                )}
+              </>,
+              { 'data-obs-entry': true },
+            )}
           <UserMenuBudgetSlot budgets={budgets} view={oauth.view} />
           {oauth.view && (
             <OauthConnectionRows

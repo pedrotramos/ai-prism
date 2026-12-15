@@ -84,6 +84,10 @@ function Avatar({ email, name, className = '' }: { email?: string; name?: string
   )
 }
 
+function PendingDot() {
+  return <span aria-hidden data-testid="user-menu-pending-dot" className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--danger)] ring-2 ring-[var(--surface)]" />
+}
+
 const railBtn =
   'w-11 h-11 grid place-items-center rounded-control text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] transition-colors duration-fast'
 const iconBtn =
@@ -228,7 +232,9 @@ export default function Sidebar({
   // useI18n() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const { t, locale } = useI18n() as { t: Translate; locale: string }
   const obsBadge = pendingBadge(observabilityPending)
-  const obsLabel = obsBadge ? `${t('sidebar.observability')}: ${t('obs.pending.aria', { n: observabilityPending ?? 0 })}` : t('sidebar.observability')
+  // admins only (onOpenObservability is theirs): a dot on the account button while approvals wait, so the menu closed still says so
+  const showPendingDot = Boolean(onOpenObservability && obsBadge)
+  const pendingLabel = showPendingDot ? t('obs.pending.aria', { n: observabilityPending ?? 0 }) : ''
   const { branding, resolvedTheme } = useBranding()
   const hasSidebarLogo = Boolean(pickBrandLogo(branding, 'sidebar', resolvedTheme))
   // empty label (the default): the localized AI word next to a brand logo, else the app name
@@ -618,34 +624,6 @@ export default function Sidebar({
               <Icon.Clock size={18} />
             </button>
           )}
-          {onOpenCosts && (
-            <button
-              type="button"
-              onClick={onOpenCosts}
-              className={railBtn}
-              aria-label={t('sidebar.costs')}
-              title={t('sidebar.costs')}
-              aria-current={costsActive ? 'page' : undefined}
-            >
-              <Icon.Coins size={18} />
-            </button>
-          )}
-          {onOpenObservability && (
-            <button
-              type="button"
-              onClick={onOpenObservability}
-              className={railBtn}
-              aria-label={obsLabel}
-              title={obsLabel}
-              aria-current={observabilityActive ? 'page' : undefined}
-              data-obs-entry
-            >
-              <span className="relative inline-grid">
-                <Icon.Activity size={18} />
-                {obsBadge && <span aria-hidden className="absolute -top-1 -right-1.5 min-w-4 h-4 px-1 grid place-items-center rounded-full bg-[var(--danger)] text-[var(--on-accent)] text-caption font-semibold leading-none">{obsBadge}</span>}
-              </span>
-            </button>
-          )}
           <div className="flex-1" />
           <button
             type="button"
@@ -659,10 +637,13 @@ export default function Sidebar({
             className={railBtn}
             aria-haspopup="menu"
             aria-expanded={userMenuOpen}
-            aria-label={t('sidebar.account', { email: email || '' })}
+            aria-label={`${t('sidebar.account', { email: email || '' })}${pendingLabel ? `. ${pendingLabel}` : ''}`}
             title={email}
           >
-            <Avatar email={email} name={displayName} />
+            <span className="relative inline-grid">
+              <Avatar email={email} name={displayName} />
+              {showPendingDot && <PendingDot />}
+            </span>
           </button>
           {/* the credit as an icon: same words as tooltip and accessible name (brand not translated) */}
           <div
@@ -797,25 +778,6 @@ export default function Sidebar({
                 <Icon.Clock size={17} /> {t('agentsHub.schedulesNav')}
               </button>
             )}
-            {/* admins only (Shell passes onOpenCosts just for them) */}
-            {onOpenCosts && (
-              <button type="button" onClick={go(onOpenCosts)} aria-current={costsActive ? 'page' : undefined} className={navItem(costsActive)}>
-                <Icon.Coins size={17} /> {t('sidebar.costs')}
-              </button>
-            )}
-            {onOpenObservability && (
-              <button type="button" onClick={go(onOpenObservability)} aria-current={observabilityActive ? 'page' : undefined} className={navItem(observabilityActive)} data-obs-entry>
-                <Icon.Activity size={17} /> {t('sidebar.observability')}
-                {obsBadge && (
-                  <>
-                    <span className="ml-auto min-w-5 h-5 px-1.5 grid place-items-center rounded-full bg-[var(--danger)] text-[var(--on-accent)] text-caption font-semibold leading-none" data-obs-pending-badge>
-                      {obsBadge}
-                    </span>
-                    <span className="sr-only">{t('obs.pending.suffix')}</span>
-                  </>
-                )}
-              </button>
-            )}
           </div>
         </div>
 
@@ -927,6 +889,11 @@ export default function Sidebar({
             onSetUiLang={(v) => onSetUiLang?.(v)}
             onOpenSettings={onOpenSettings}
             onOpenOauthAdmin={onOpenOauthAdmin}
+            onOpenCosts={onOpenCosts && go(onOpenCosts)}
+            costsActive={costsActive}
+            onOpenObservability={onOpenObservability && go(onOpenObservability)}
+            observabilityActive={observabilityActive}
+            observabilityPending={observabilityPending}
             open={userMenuOpen}
             onOpenChange={setUserMenuOpen}
           >
@@ -940,9 +907,12 @@ export default function Sidebar({
               aria-haspopup="menu"
               aria-expanded={userMenuOpen}
               aria-controls={userMenuOpen ? 'user-menu' : undefined}
-              className="w-full min-h-11 flex items-center gap-2 px-2 py-1 rounded-control text-left hover:bg-[var(--surface-3)] transition-colors duration-fast"
+              className="w-full min-h-11 flex items-center gap-2 pl-2 pr-1 py-1 rounded-control text-left hover:bg-[var(--surface-3)] transition-colors duration-fast"
             >
-              <Avatar email={email} name={displayName} />
+              <span className="relative inline-grid shrink-0">
+                <Avatar email={email} name={displayName} />
+                {showPendingDot && <PendingDot />}
+              </span>
               <div className="min-w-0 flex-1 leading-tight">
                 <div data-testid="sidebar-account-name" title={displayName || email} className="text-label font-medium truncate">
                   {displayName || email}
@@ -953,6 +923,15 @@ export default function Sidebar({
                   </div>
                 )}
               </div>
+              {pendingLabel && <span className="sr-only">{pendingLabel}</span>}
+              <span
+                aria-hidden
+                data-testid="user-menu-chevron"
+                data-open={userMenuOpen ? 'true' : 'false'}
+                className={`shrink-0 inline-grid -ml-1.5 text-[var(--muted)] transition-transform duration-fast motion-reduce:transition-none ${userMenuOpen ? 'rotate-180' : ''}`}
+              >
+                <Icon.ChevronDown size={14} />
+              </span>
             </button>
           </UserMenu>
           {!(branding.enabled && branding.hidePoweredBy) && (
