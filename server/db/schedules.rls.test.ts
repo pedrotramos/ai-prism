@@ -462,6 +462,194 @@ test('owner-side: createSchedule writes the schedule and its content as the owne
   assert.equal((await q(`SELECT count(*)::int n FROM schedule_contents`))[0].n, 0, 'the content goes with the schedule')
 })
 
+const CAD = { freq: 'weekly' as const, minute: 0, hour: 8, weekday: 1, tz: 'America/Sao_Paulo' }
+let proposalSeq = 0
+/** A staged proposal as the answer commit leaves it: an assistant message of the owner's chat with the block, `ageMs` old. */
+async function stageProposal(email: string, over: Record<string, unknown> = {}, ageMs = 0): Promise<string> {
+  const id = `00000000-0000-4000-8000-${String(++proposalSeq).padStart(12, '0')}`
+  const sid = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [email]))[0].id
+  const block = { type: 'schedule-proposal', proposalId: id, name: 'Resumo', prompt: 'the staged prompt', cadence: CAD, cadenceLabel: 'x', nextRunAt: null, language: 'en', stagedBy: email.toLowerCase(), ...over }
+  await q(`INSERT INTO chat_messages (session_id, role, content, blocks, created_at) VALUES ($1, 'assistant', 'a', $2::jsonb, now() - ($3 || ' milliseconds')::interval)`, [sid, JSON.stringify([block]), String(ageMs)])
+  return id
+}
+/** The admin's envelope as T7 stores it (app_settings), for the accept transaction to read: floor and per-user maximum. */
+async function envelope(o: { max?: number; floor?: string } = {}) {
+  await q(`DELETE FROM app_settings WHERE key IN ('schedules_max_per_user', 'schedules_min_frequency')`)
+  if (o.max != null) await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_max_per_user', $1::jsonb)`, [JSON.stringify(o.max)])
+  if (o.floor) await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_min_frequency', $1::jsonb)`, [JSON.stringify(o.floor)])
+}
+
+test('proposal accept (sched-t6): the schedule is made from the STAGED record, paused without a bridge, and the block remembers it', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const r = await S.acceptScheduleProposal(ana, id)
+  assert.equal(r.kind, 'created')
+  if (r.kind !== 'created') return
+  assert.equal(r.schedule.status, 'paused_system')
+  assert.equal(r.schedule.disabledReason, 'not_activated')
+  assert.equal(r.schedule.nextRunAt, null, 'no slot, so the engine never claims it')
+  assert.equal(r.needsActivation, true)
+  assert.deepEqual(await S.getScheduleContent(ana, r.schedule.id), { name: 'Resumo', prompt: 'the staged prompt', language: 'en' })
+  assert.equal((await q(`SELECT blocks -> 0 ->> 'acceptedScheduleId' AS s FROM chat_messages WHERE blocks @> $1::jsonb`, [JSON.stringify([{ proposalId: id }])]))[0].s, r.schedule.id)
+  assert.equal(await S.countSchedules(ana), 1)
+})
+
+test('proposal accept: an active bridge makes it active; a broken one keeps its code', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, verified_at) VALUES ($1, 7, 1, 'active', now())`, [ana])
+  const r = await S.acceptScheduleProposal(ana, await stageProposal(ana))
+  assert.ok(r.kind === 'created' && r.schedule.status === 'active' && r.needsActivation === false && r.schedule.nextRunAt instanceof Date)
+  const bob = owner('bob')
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, code, verified_at) VALUES ($1, 8, 1, 'broken', 'bridge_missing', now())`, [bob])
+  const b = await S.acceptScheduleProposal(bob, await stageProposal(bob))
+  assert.ok(b.kind === 'created' && b.schedule.status === 'paused_system' && b.schedule.disabledReason === 'bridge_missing')
+})
+
+test('proposal accept: another user\'s id, an unknown id and a malformed id are all not_found, and nothing is written', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const bob = owner('bob')
+  const id = await stageProposal(ana)
+  assert.deepEqual(await S.acceptScheduleProposal(bob, id), { kind: 'not_found' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, '99999999-9999-4999-8999-999999999999'), { kind: 'not_found' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, 'nope'), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
+})
+
+test('proposal accept: a snapshot-share fork cannot turn the source assistant block into the recipient\'s staged proposal', { skip }, async () => {
+  await clean()
+  const { createShare, forkShare, isRefusal } = await import('./shares.ts')
+  const sourceOwner = owner('source')
+  const recipient = owner('fork')
+  const proposalId = 'fa000000-0000-4000-8000-000000000001'
+  const sourceSession = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'source', 'm') RETURNING id`, [sourceOwner]))[0].id)
+  const proposal = { type: 'schedule-proposal', proposalId, name: 'Resumo', prompt: 'source owner prompt', cadence: CAD, language: 'en' }
+  await q(`INSERT INTO chat_messages (session_id, role, content, blocks) VALUES ($1, 'assistant', 'proposal', $2::jsonb)`, [sourceSession, JSON.stringify([proposal])])
+
+  const share = await createShare(sourceOwner, 'qa-token', {
+    mode: 'snapshot',
+    source: { kind: 'chat', sessionId: sourceSession },
+    recipients: [{ kind: 'user', principal: recipient, role: 'view' }],
+    expiry: { expiresInDays: 7 },
+    includeToolPayloads: false,
+    acknowledgedSources: [],
+  })
+  if (isRefusal(share)) throw new Error(`snapshot share failed: ${JSON.stringify(share)}`)
+
+  const fork = await forkShare(recipient, 'qa-token', share.token, { copyImage: async () => ({ volumePath: '/unused', contentType: 'image/png' }) })
+  if (isRefusal(fork) || !('sessionId' in fork)) throw new Error(`fork failed: ${JSON.stringify(fork)}`)
+  const copied = await q(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [fork.sessionId])
+  assert.ok(copied.some((row) => Array.isArray(row.blocks) && row.blocks.some((block: Record<string, unknown>) => block.proposalId === proposalId)))
+
+  assert.deepEqual(await S.acceptScheduleProposal(recipient, proposalId), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [recipient]))[0].n, 0)
+})
+
+test('proposal accept: a block staged for someone else is not acceptable in my chat; a fork flags it read-only and drops its accepted mark', { skip }, async () => {
+  await clean()
+  const { createShare, forkShare, isRefusal } = await import('./shares.ts')
+  const source = owner('source')
+  const recipient = owner('fork')
+  // staged for `source` (stagedBy is the source), and already accepted once
+  const id = await stageProposal(source, { acceptedScheduleId: '999' })
+  // 1) a copy that did not go through the fork (any other copy path): the block names the source, so the recipient's accept is the same 404
+  const sid = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'copy', 'm') RETURNING id`, [recipient]))[0].id)
+  await q(`INSERT INTO chat_messages (session_id, role, content, blocks) VALUES ($1, 'assistant', 'a', (SELECT blocks FROM chat_messages WHERE blocks @> $2::jsonb LIMIT 1))`, [sid, JSON.stringify([{ proposalId: id }])])
+  assert.deepEqual(await S.acceptScheduleProposal(recipient, id), { kind: 'not_found' })
+  // 2) the fork: the copied block is flagged readOnly and loses the source's accepted mark
+  const srcSession = String((await q(`SELECT session_id FROM chat_messages WHERE blocks @> $1::jsonb ORDER BY id LIMIT 1`, [JSON.stringify([{ proposalId: id }])]))[0].session_id)
+  const forkOwner = owner('forker')
+  const share = await createShare(source, 'qa-token', { mode: 'snapshot', source: { kind: 'chat', sessionId: srcSession }, recipients: [{ kind: 'user', principal: forkOwner, role: 'view' }], expiry: { expiresInDays: 7 }, includeToolPayloads: false, acknowledgedSources: [] })
+  if (isRefusal(share)) throw new Error(`snapshot share failed: ${JSON.stringify(share)}`)
+  const fork = await forkShare(forkOwner, 'qa-token', share.token, { copyImage: async () => ({ volumePath: '/unused', contentType: 'image/png' }) })
+  if (isRefusal(fork) || !('sessionId' in fork)) throw new Error(`fork failed: ${JSON.stringify(fork)}`)
+  const copied = (await q(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [fork.sessionId]))[0].blocks[0]
+  assert.equal(copied.proposalId, id)
+  assert.equal(copied.readOnly, true)
+  assert.equal(copied.acceptedScheduleId, undefined)
+  assert.deepEqual(await S.acceptScheduleProposal(forkOwner, id), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
+})
+
+test('proposal accept: a read-only fork cannot re-accept the same owner\'s staged proposal', { skip }, async () => {
+  await clean()
+  const { createShare, forkShare, isRefusal } = await import('./shares.ts')
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const srcSession = String((await q(`SELECT session_id FROM chat_messages WHERE blocks @> $1::jsonb ORDER BY id LIMIT 1`, [JSON.stringify([{ proposalId: id }])]))[0].session_id)
+  const first = await S.acceptScheduleProposal(ana, id)
+  assert.equal(first.kind, 'created')
+
+  const share = await createShare(ana, 'qa-token', { mode: 'snapshot', source: { kind: 'chat', sessionId: srcSession }, recipients: [{ kind: 'user', principal: owner('bob'), role: 'view' }], expiry: { expiresInDays: 7 }, includeToolPayloads: false, acknowledgedSources: [] })
+  if (isRefusal(share)) throw new Error(`snapshot share failed: ${JSON.stringify(share)}`)
+
+  const fork = await forkShare(ana, 'qa-token', share.token, { copyImage: async () => ({ volumePath: '/unused', contentType: 'image/png' }) })
+  if (isRefusal(fork) || !('sessionId' in fork)) throw new Error(`owner fork failed: ${JSON.stringify(fork)}`)
+  const copied = (await q(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [fork.sessionId]))[0].blocks[0]
+  assert.equal(copied.readOnly, true)
+  assert.equal(copied.acceptedScheduleId, undefined)
+
+  assert.deepEqual(await S.acceptScheduleProposal(ana, id), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 1)
+})
+
+test('proposal accept: single use (the same schedule comes back), "used" once she deleted it, and it expires after 24 h', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const first = await S.acceptScheduleProposal(ana, id)
+  const again = await S.acceptScheduleProposal(ana, id)
+  assert.ok(first.kind === 'created' && again.kind === 'exists' && again.id === first.schedule.id && again.needsActivation === true)
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 1)
+  assert.equal(await S.deleteSchedule(ana, first.schedule.id), true)
+  assert.deepEqual(await S.acceptScheduleProposal(ana, id), { kind: 'used' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0, 'a used proposal never makes a second schedule')
+  const old = await stageProposal(ana, {}, 25 * 3600_000)
+  assert.deepEqual(await S.acceptScheduleProposal(ana, old), { kind: 'expired' })
+})
+
+test('proposal accept: two overlapping accepts of one proposal make exactly ONE schedule', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const rs = await Promise.all(Array.from({ length: 4 }, () => S.acceptScheduleProposal(ana, id)))
+  assert.equal(rs.filter((r) => r.kind === 'created').length, 1)
+  assert.equal(rs.filter((r) => r.kind === 'exists').length, 3)
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 1)
+})
+
+test('proposal accept: the per-user maximum holds under overlapping accepts of DIFFERENT proposals (counted under the owner\'s lock)', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  await envelope({ max: 1 })
+  const ids = await Promise.all([stageProposal(ana), stageProposal(ana), stageProposal(ana)])
+  const rs = await Promise.all(ids.map((id) => S.acceptScheduleProposal(ana, id)))
+  assert.equal(rs.filter((r) => r.kind === 'created').length, 1)
+  assert.deepEqual(rs.filter((r) => r.kind !== 'created'), [{ kind: 'refused', code: 'schedule_limit' }, { kind: 'refused', code: 'schedule_limit' }])
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 1)
+})
+
+test('proposal accept: a refused or tampered record never makes a schedule', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { refusal: 'schedule_too_frequent', cadence: null })), { kind: 'refused', code: 'schedule_too_frequent' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { freq: 'secondly' } })), { kind: 'refused', code: 'schedule_invalid' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { ...CAD, tz: 'Mars/Olympus' } })), { kind: 'refused', code: 'timezone_invalid' })
+  assert.deepEqual(await (await envelope({ floor: 'daily' }), S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { freq: 'hourly', minute: 0, tz: 'UTC' } }))), { kind: 'refused', code: 'schedule_too_frequent' })
+  await envelope()
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
+})
+
+test('countSchedules is the owner\'s own', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  await S.createSchedule(ana, { name: 'a', prompt: 'p', cadence: CAD })
+  assert.equal(await S.countSchedules(ana), 1)
+  assert.equal(await S.countSchedules(owner('bob')), 0)
+})
+
 test('AC7 the down migration round-trips: 0054 down drops all five tables and the guard, up restores them; each file runs twice', { skip }, async () => {
   const { migrateDown, migrateUp } = await import('./migrate.ts')
   const { applyAppGrants } = await import('./grants.ts')
