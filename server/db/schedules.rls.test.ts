@@ -573,6 +573,28 @@ test('proposal accept: a block staged for someone else is not acceptable in my c
   assert.equal((await q(`SELECT count(*)::int n FROM schedules`))[0].n, 0)
 })
 
+test('proposal accept: a read-only fork cannot re-accept the same owner\'s staged proposal', { skip }, async () => {
+  await clean()
+  const { createShare, forkShare, isRefusal } = await import('./shares.ts')
+  const ana = owner('ana')
+  const id = await stageProposal(ana)
+  const srcSession = String((await q(`SELECT session_id FROM chat_messages WHERE blocks @> $1::jsonb ORDER BY id LIMIT 1`, [JSON.stringify([{ proposalId: id }])]))[0].session_id)
+  const first = await S.acceptScheduleProposal(ana, id)
+  assert.equal(first.kind, 'created')
+
+  const share = await createShare(ana, 'qa-token', { mode: 'snapshot', source: { kind: 'chat', sessionId: srcSession }, recipients: [{ kind: 'user', principal: owner('bob'), role: 'view' }], expiry: { expiresInDays: 7 }, includeToolPayloads: false, acknowledgedSources: [] })
+  if (isRefusal(share)) throw new Error(`snapshot share failed: ${JSON.stringify(share)}`)
+
+  const fork = await forkShare(ana, 'qa-token', share.token, { copyImage: async () => ({ volumePath: '/unused', contentType: 'image/png' }) })
+  if (isRefusal(fork) || !('sessionId' in fork)) throw new Error(`owner fork failed: ${JSON.stringify(fork)}`)
+  const copied = (await q(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [fork.sessionId]))[0].blocks[0]
+  assert.equal(copied.readOnly, true)
+  assert.equal(copied.acceptedScheduleId, undefined)
+
+  assert.deepEqual(await S.acceptScheduleProposal(ana, id), { kind: 'not_found' })
+  assert.equal((await q(`SELECT count(*)::int n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 1)
+})
+
 test('proposal accept: single use (the same schedule comes back), "used" once she deleted it, and it expires after 24 h', { skip }, async () => {
   await clean()
   const ana = owner('ana')
