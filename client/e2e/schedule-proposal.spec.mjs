@@ -6,7 +6,8 @@
 //   E2E_PORT=<free port> CI=1 npx playwright test client/e2e/schedule-proposal.spec.mjs
 import { test, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
-import { loadFixtures, newVariantContext } from './lib.mjs'
+import AxeBuilder from '@axe-core/playwright'
+import { loadFixtures, newVariantContext, AXE_TAGS } from './lib.mjs'
 
 const fx = loadFixtures()
 const { ids } = fx
@@ -155,4 +156,15 @@ test('Dismiss hides the card and writes nothing', async ({ browser }) => {
   expect(s.accepts).toHaveLength(0)
   expect(s.writes).toBe(0)
   await ctx.close()
+})
+
+test('the card has no accessibility violations, in dark and light', async ({ browser }) => {
+  for (const theme of ['dark', 'light']) {
+    const { ctx, page, card } = await open(browser, { theme })
+    await page.waitForTimeout(700) // the message's fade-in
+    const r = await new AxeBuilder({ page }).include('[data-testid="schedule-proposal"]').withTags(AXE_TAGS).analyze()
+    expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`), theme).toEqual([])
+    await expect(card).toBeVisible()
+    await ctx.close()
+  }
 })

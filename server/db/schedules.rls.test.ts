@@ -460,6 +460,26 @@ test('owner-side: createSchedule writes the schedule and its content as the owne
   assert.equal((await q(`SELECT count(*)::int n FROM schedule_contents`))[0].n, 0, 'the content goes with the schedule')
 })
 
+test('proposal card (sched-t6): countSchedules and findSameSchedule are the owner\'s own; a paused-system save has no slot; the same text and cadence is found once', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const bob = owner('bob')
+  const cadence = { freq: 'weekly' as const, minute: 0, hour: 8, weekday: 1, tz: 'America/Sao_Paulo' }
+  assert.equal(await S.countSchedules(ana), 0)
+  assert.equal(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'p', cadence }), null)
+  const saved = await S.createSchedule(ana, { name: 'Resumo', prompt: 'p', cadence, status: 'paused_system', disabledReason: 'not_activated' })
+  assert.equal(saved.status, 'paused_system')
+  assert.equal(saved.nextRunAt, null, 'a schedule saved while not activated has no slot, so the engine never claims it')
+  assert.equal(saved.disabledReason, 'not_activated')
+  assert.equal(await S.countSchedules(ana), 1)
+  assert.equal(await S.countSchedules(bob), 0, 'the count is the owner\'s own')
+  assert.deepEqual(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'p', cadence }), { id: saved.id, status: 'paused_system' })
+  assert.equal(await S.findSameSchedule(bob, { name: 'Resumo', prompt: 'p', cadence }), null, 'another owner never sees it, even with the same text')
+  assert.equal(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'other', cadence }), null)
+  assert.equal(await S.findSameSchedule(ana, { name: 'Resumo', prompt: 'p', cadence: { ...cadence, hour: 9 } }), null)
+  await clean()
+})
+
 test('AC7 the down migration round-trips: 0054 down drops all five tables and the guard, up restores them; each file runs twice', { skip }, async () => {
   const { migrateDown, migrateUp } = await import('./migrate.ts')
   const { applyAppGrants } = await import('./grants.ts')
