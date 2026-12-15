@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { createBudget, createDeckReviewer, DEFAULT_LIMITS, reviewDeps, reviewSlide, summarizeReviews } from './deckReview.ts'
-import { logger } from './log.ts'
+import { logger, setLogWriter } from './log.ts'
 
 type Loose = any
 
@@ -71,6 +71,64 @@ test('a fix call that throws counts as `fix_failed`', async () => {
     },
   })
   assert.deepEqual(out.review.rejected, { fix_failed: 1 })
+})
+
+test('a fix call that returns no candidate counts as `fix_failed`', async () => {
+  const out = await run({ host: bad(), fix: async () => null })
+  assert.deepEqual(out.review.rejected, { fix_failed: 1 })
+})
+
+test('a vision budget refusal increments the budget counter without changing the slide outcome', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 1 })
+  const out = await run({ host: hostOf(() => report()), budget, mode: 'full', vision: async () => ({ issues: [], usage: null }) })
+  assert.equal(out.review.outcome, 'passed')
+  assert.deepEqual(out.review.rejected, { budget: 1 })
+})
+
+test('a vision-only budget refusal reaches the summary without changing the slide outcome', async () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 1 })
+  const out = await run({ host: hostOf(() => report()), budget, mode: 'full', vision: async () => ({ issues: [], usage: null }) })
+  const summary = summarizeReviews([out.review], 'full')
+  assert.equal(out.review.outcome, 'passed')
+  assert.equal(summary.stop, 'budget')
+})
+
+test('cancelling an in-flight vision pass reaches the summary without changing the slide outcome', async () => {
+  const controller = new AbortController()
+  const out = await run({
+    host: hostOf(() => report()),
+    mode: 'full',
+    signal: controller.signal,
+    vision: async () => {
+      controller.abort()
+      return null
+    },
+  })
+  const summary = summarizeReviews([out.review], 'full')
+  assert.equal(out.review.outcome, 'passed')
+  assert.equal(summary.stop, 'cancelled')
+})
+
+test('a fix-provider error cannot put slide text in logs', async () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  const html = slide(`<h2>${sentinel}</h2>`)
+  const lines: string[] = []
+  const previous = setLogWriter((line) => lines.push(line))
+  try {
+    await reviewSlide(
+      { html, brief, index: 0 },
+      depsOf({
+        host: bad(),
+        fix: async () => {
+          throw new Error(`provider request failed while processing ${sentinel}`)
+        },
+      }),
+    )
+  } finally {
+    setLogWriter(previous)
+  }
+  assert.ok(lines.some((line) => line.includes('fix_failed')), 'the reason-only warning remains present')
+  assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
 })
 
 const WITH_ASSET = slide('<h2>Receita cresceu 12%</h2><img data-ds-asset-id="motif-1" src="data:image/png;base64,AA=="><p>Meta de 2026: R$ 4,5 mi em 3 regiões</p>')
