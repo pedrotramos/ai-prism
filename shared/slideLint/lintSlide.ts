@@ -42,15 +42,21 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   // ---- element inventory (one pass)
   const all: Element[] = [root, ...Array.from(root.querySelectorAll('*'))]
   const styleOf = new Map<Element, CSSStyleDeclaration>()
-  const hidden = (cs: CSSStyleDeclaration) => cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse'
+  // effective opacity compounds down the tree (`all` is in document order, so a parent is seen first):
+  // text under an element at opacity ~0 is not on screen, like display:none
+  const effOpacity = new Map<Element, number>()
+  const hidden = (cs: CSSStyleDeclaration, op: number) => cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || op <= 0.01
   const visible: Element[] = []
   for (const el of all) {
     work++
     const cs = win.getComputedStyle(el)
     styleOf.set(el, cs)
+    const parentOp = el === root || !el.parentElement ? 1 : effOpacity.get(el.parentElement) ?? 1
+    const op = parentOp * (parseFloat(cs.opacity) >= 0 ? parseFloat(cs.opacity) : 1)
+    effOpacity.set(el, op)
     const tag = el.tagName
     if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'TEMPLATE' || tag === 'META' || tag === 'LINK') continue
-    if (!hidden(cs)) visible.push(el)
+    if (!hidden(cs, op)) visible.push(el)
   }
 
   interface TextItem { el: Element; rect: Rect; right: number; bottom: number }
