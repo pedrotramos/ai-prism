@@ -60,7 +60,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   }
 
   // `rect` is the ink-side box (the font's content area per line); `orect` is the same box with every
-  // line clipped to its line box, centred (min(content area, line-height)): what text_overlap compares.
+  // line clipped to its line box, centred, but never under the ink height (min(content area, max(line-height, .75 em))): what text_overlap compares.
   // A display number set at line-height 1.1 has a content area taller than its line box: the spill
   // into a neighbour is not visible, so it is not an overlap. `normal` line-height has no clip.
   interface TextItem { el: Element; rect: Rect; orect: Rect; right: number; bottom: number }
@@ -69,7 +69,11 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
   for (const el of visible) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity, any = false
     let ot = Infinity, ob = -Infinity
-    const lh = parseFloat(styleOf.get(el)!.lineHeight) // NaN for `normal`
+    const elStyle = styleOf.get(el)!
+    const lh = parseFloat(elStyle.lineHeight) // NaN for `normal`
+    // the ink never shrinks below ~0.75 em even when the line-height does: a line-height of .5 leaves
+    // glyphs that overprint, and that collision has to stay visible to the overlap rule
+    const inkMin = 0.75 * (parseFloat(elStyle.fontSize) || 0)
     for (const n of Array.from(el.childNodes)) {
       if (n.nodeType !== 3 || !(n.nodeValue || '').trim()) continue
       range.selectNodeContents(n)
@@ -77,7 +81,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
         if (q.width <= 0 || q.height <= 0) continue
         any = true
         l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom)
-        const h = lh > 0 && lh < q.height ? lh : q.height
+        const h = lh > 0 && lh < q.height ? Math.min(q.height, Math.max(lh, inkMin)) : q.height
         const mid = q.top + q.height / 2
         ot = Math.min(ot, mid - h / 2); ob = Math.max(ob, mid + h / 2)
       }
@@ -159,7 +163,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue
       const ix = Math.min(a.orect.x + a.orect.w, b.orect.x + b.orect.w) - Math.max(a.orect.x, b.orect.x)
       const iy = Math.min(a.orect.y + a.orect.h, b.orect.y + b.orect.h) - Math.max(a.orect.y, b.orect.y)
-      if (ix <= 0 || iy <= 1) continue // line boxes within 1 px are touching, not overlapping (sub-pixel layout)
+      if (ix <= 1 || iy <= 1) continue // boxes within 1 px (either axis) are touching, not overlapping (sub-pixel layout)
       const area = ix * iy
       const smaller = Math.min(a.orect.w * a.orect.h, b.orect.w * b.orect.h)
       if (area > 16 && area > 0.02 * smaller) {

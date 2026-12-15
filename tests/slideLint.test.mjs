@@ -280,3 +280,26 @@ test('overlap precision: genuinely stacked lines still fire even with a tight li
   const rep = await run({ html, opts: { dsFontFamilies: [] } })
   assert.ok(rep.findings.some((f) => f.rule === 'text_overlap'))
 })
+
+test('overlap cutoff is the same on both axes: 0.99 px of contact is ignored, 1.5 px is reported', async () => {
+  const page = await ctx.newPage()
+  try {
+    for (const axis of ['x', 'y']) {
+      for (const [contact, expected] of [[0.99, false], [1.5, true]]) {
+        await page.goto('about:blank')
+        await page.setContent('<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:100px;top:100px;margin:0;font:20px/20px Arial,sans-serif;white-space:nowrap">MMMM</div><div id="b" style="position:absolute;left:100px;top:100px;margin:0;font:20px/20px Arial,sans-serif;white-space:nowrap">MMMM</div></section></body>')
+        await page.evaluate(([ax, c]) => {
+          const a = document.querySelector('#a'), b = document.querySelector('#b')
+          const r = document.createRange(); r.selectNodeContents(a.firstChild)
+          const q = r.getClientRects()[0]
+          if (ax === 'x') b.style.left = `${100 + q.width - c}px`
+          else b.style.top = `${100 + 20 - c}px` // 20px line box
+        }, [axis, contact])
+        const rep = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+        assert.equal(rep.findings.length > 0, expected, `${axis} contact ${contact}: ${JSON.stringify(rep.findings.map((f) => f.box))}`)
+      }
+    }
+  } finally {
+    await page.close()
+  }
+})
