@@ -188,6 +188,30 @@ test('text_too_small: names the element, is a warn, and only:[text_too_small] se
   assert.match(f.text, /Source/)
 })
 
+test('text_too_small: text hidden by zero opacity is exempt', async () => {
+  const rep = await run({
+    html: '<section style="position:relative"><div style="opacity:0"><p style="font-size:8px">hidden note</p></div></section>',
+    opts: { dsFontFamilies: [], only: ['text_too_small'] },
+  })
+  assert.deepEqual(rep.findings, [])
+})
+
+test('text_too_small: opacity 0 on the element itself, and a compounded ~0 opacity, are exempt; a faint but visible one is not', async () => {
+  const mk = (inner) => ({ html: `<section style="position:relative">${inner}</section>`, opts: { dsFontFamilies: [], only: ['text_too_small'] } })
+  assert.deepEqual((await run(mk('<p style="font-size:8px;opacity:0">own</p>'))).findings, [])
+  assert.deepEqual((await run(mk('<div style="opacity:.1"><p style="font-size:8px;opacity:.05">compounded</p></div>'))).findings, [])
+  assert.equal((await run(mk('<p style="font-size:8px;opacity:.5">faint</p>'))).findings.length, 1)
+})
+
+test('invisible (opacity 0) text is also kept out of text_overlap and out_of_bounds', async () => {
+  const html = '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px">'
+    + '<p style="position:absolute;left:80px;top:100px;margin:0">Visible title</p>'
+    + '<p style="position:absolute;left:80px;top:104px;margin:0;opacity:0">Hidden twin on top</p>'
+    + '<div style="opacity:0"><p style="position:absolute;left:1300px;top:300px;margin:0">Hidden off the stage</p></div></section>'
+  const rep = await run({ html, opts: { dsFontFamilies: [] } })
+  assert.deepEqual(rep.findings.filter((f) => f.rule === 'text_overlap' || f.rule === 'out_of_bounds'), [])
+})
+
 test('text_too_small: minTextPx moves the floor (13 default)', async () => {
   const fx = neg.find((f) => f.file === 'near-miss-caption-at-floor.html')
   assert.deepEqual((await run(fx)).findings, [])
