@@ -11,6 +11,9 @@ import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import { schedulesLockName } from '../lockKeys.ts'
+import { assertWithinEnvelope } from './schedulesAdmin.ts'
+import type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
+export type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
 export const JITTER_WINDOW_MS = 90_000
@@ -125,8 +128,9 @@ export async function createSchedule(ownerEmail: string, input: ScheduleInput): 
   const active = (input.status ?? 'active') === 'active'
   const next = active ? nextSlot(cadence, new Date(), ownerEmail) : null
   const made = await withTx(ownerEmail, null, async (c: DbClient) => {
-    await lockOwner(c, ownerEmail)
-    // (the envelope's max-per-user and any cap on a new schedule are checked by the creating route, T6/T7, under this same lock)
+    // takes the per-owner lock (schedulesLockName) itself, so create is serialized with edit, resume and manual run
+    // the admin's envelope: the hourly floor and the per-owner cap (ScheduleError 'frequency_below_floor' | 'schedules_limit')
+    await assertWithinEnvelope(c, ownerEmail, cadence.freq)
     const r = await c.query(
       `INSERT INTO schedules (owner_email, cadence, model, tools, status, disabled_reason, paused_at, next_run_at)
        VALUES ($1, $2::jsonb, $3, $4::text[], $5, $6, CASE WHEN $5 = 'active' THEN NULL ELSE now() END, $7::timestamptz)
@@ -190,31 +194,6 @@ export function fireCountPerDay(c: AgentSchedule): number {
   return c.freq === 'hourly' ? 24 : 1
 }
 
-export interface ScheduleView {
-  id: string
-  name: string
-  prompt: string
-  language: string | null
-  cadence: AgentSchedule
-  status: string
-  disabledReason: string | null
-  nextRunAt: string | null
-  lastRunAt: string | null
-  lastRunStatus: string | null
-  runCount: number
-  /** runs whose chat the owner has not opened */
-  unread: number
-}
-export interface RunView {
-  id: string
-  slotAt: string
-  trigger: string
-  status: string
-  errorCode: string | null
-  sessionId: string | null
-  finishedAt: string | null
-  unread: boolean
-}
 const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() : d ? new Date(d as string).toISOString() : null)
 const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reason, s.next_run_at, s.last_run_at, s.last_run_status, s.run_count, k.name, k.prompt, k.language,
        (SELECT count(*)::int FROM schedule_runs r WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.session_id IS NOT NULL AND r.opened_at IS NULL) AS unread
@@ -229,11 +208,6 @@ export async function listScheduleViews(ownerEmail: string): Promise<ScheduleVie
   return withTx(ownerEmail, null, async (c: DbClient) => (await c.query(`${VIEW_SQL} WHERE s.owner_email = $1 ORDER BY s.id DESC`, [ownerEmail])).rows.map(toView))
 }
 
-export interface SchedulePatch {
-  name?: string
-  prompt?: string
-  cadence?: unknown
-}
 
 /** The per-owner lock (transaction level): the 48-fires-a-day count and the write that changes it are one step per owner, on every path (create, edit, resume, run now). */
 async function lockOwner(c: DbClient, ownerEmail: string): Promise<void> {

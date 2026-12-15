@@ -11,6 +11,9 @@
 // edits or deletes a job: DELETE only forgets the row, and the deactivation page removes the job as the user. GET re-checks the job
 // lazily when the last check is over 24 h old (no background sweep, D52). Own row only: the store names the caller.
 // SCHEDULES_ENABLED=1 turns the feature on (404 schedules_disabled otherwise).
+import { schedulesEnvelopeEnabled } from '../scheduler/envelope.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as defaultAuth } from '../middleware/auth.ts'
@@ -25,8 +28,8 @@ import { logger } from '../log.ts'
 import { getFireDeps } from '../scheduler/fireRuns.ts'
 import type { FireDeps, RunNowResult } from '../scheduler/fireRuns.ts'
 import { isSchedulesDegraded } from '../scheduler/degraded.ts'
-import * as owned from '../db/schedules.ts'
-import type { RunView, SchedulePatch, ScheduleView } from '../db/schedules.ts'
+import type { ScheduleService } from '../scheduler/scheduleService.ts'
+export type { ScheduleService } from '../scheduler/scheduleService.ts'
 
 /** Oldest script the app still accepts; raise it when bridge.py changes in a way the app depends on. */
 export const SCHEDULE_BRIDGE_MIN_VERSION = 1
@@ -36,33 +39,26 @@ const MAX_MANAGERS = 20
 /** A workspace path the activation page can live at: absolute, no scheme, query, fragment or whitespace. */
 const ACTIVATE_PATH = /^\/(?!\/)[^\s?#]+$/
 
-/** https://<workspace host>/#workspace<path>: where the user runs the activation once. Null (fail closed: the dialog shows no link)
- *  when the host or the path is missing or malformed. Not verified live (T9). */
-export function activateUrlOf(env: Record<string, string | undefined>): string | null {
-  const host = String(env.DATABRICKS_HOST ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
-  const path = String(env.SCHEDULES_ACTIVATE_PATH ?? '').trim()
-  if (!host || !/^[A-Za-z0-9.-]+(:\d+)?$/.test(host) || !ACTIVATE_PATH.test(path)) return null
-  return `https://${host}/#workspace${path}`
+/** bundle/schedules/_app.json, written by deploy.sh / deploy.ps1 before `bundle deploy` and synced with the app source. The bundle's `config.env`
+ *  does not reach the running app, so this file is how the activation path arrives. Null when missing, unreadable or not a JSON object. */
+export function readAppJson(root: string = process.cwd()): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(readFileSync(join(root, 'bundle', 'schedules', '_app.json'), 'utf8'))
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
 }
 
-/** The owner's side of "Meus agendamentos": server/db/schedules.ts, as the signed-in user. Injectable for the route tests. */
-export interface ScheduleService {
-  list(owner: string): Promise<ScheduleView[]>
-  update(owner: string, id: string, patch: SchedulePatch): Promise<ScheduleView | null>
-  setPaused(owner: string, id: string, paused: boolean): Promise<boolean>
-  remove(owner: string, id: string): Promise<boolean>
-  runs(owner: string, id: string): Promise<RunView[] | null>
-  markOpened(owner: string, sessionId: string): Promise<number>
-  unread(owner: string): Promise<string[]>
-}
-const dbService: ScheduleService = {
-  list: owned.listScheduleViews,
-  update: owned.updateSchedule,
-  setPaused: owned.setSchedulePaused,
-  remove: owned.deleteSchedule,
-  runs: owned.listScheduleRuns,
-  markOpened: owned.markRunOpened,
-  unread: owned.unreadRunSessions,
+/** https://<workspace host>/#workspace<path>: where the user runs the activation once. The path is SCHEDULES_ACTIVATE_PATH (an override) or else
+ *  the one the deploy wrote in _app.json. Null (fail closed: the dialog shows no link) when the host or the path is missing or malformed,
+ *  e.g. after a bare `bundle deploy`. Not verified live (T9). */
+export function activateUrlOf(env: Record<string, string | undefined>, appJson: Record<string, unknown> | null = null): string | null {
+  const host = String(env.DATABRICKS_HOST ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+  const fromFile = typeof appJson?.SCHEDULES_ACTIVATE_PATH === 'string' ? appJson.SCHEDULES_ACTIVATE_PATH : ''
+  const path = String(env.SCHEDULES_ACTIVATE_PATH || fromFile).trim()
+  if (!host || !/^[A-Za-z0-9.-]+(:\d+)?$/.test(host) || !ACTIVATE_PATH.test(path)) return null
+  return `https://${host}/#workspace${path}`
 }
 
 export type ScheduleCapability = 'ok' | 'feature_off' | 'admin_off'
@@ -81,6 +77,10 @@ export interface ScheduleRouteDeps {
   svc?: ScheduleService
   /** "Executar agora" (tests); production: the wiring server/scheduler/fireWiring.ts sets */
   runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
+  /** the admin envelope switch as the engine cache holds it, with no database read (tests); production: schedulesEnvelopeEnabled */
+  envelopeEnabled?: () => boolean
+  /** the deploy's _app.json (tests); production: read once at registration */
+  appJson?: () => Record<string, unknown> | null
 }
 
 const DISPATCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -109,6 +109,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const auth = deps.auth ?? defaultAuth
   const store = deps.store ?? pgBridgeStore
   const env = deps.env ?? process.env
+  const appJson = (deps.appJson ?? readAppJson)()
   const minVersion = deps.minVersion ?? SCHEDULE_BRIDGE_MIN_VERSION
   const now = deps.now ?? (() => new Date())
   const spJobs = (): SpJobs => deps.spJobs ?? defaultSpJobs()
@@ -117,13 +118,19 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const appName = () => env.DATABRICKS_APP_NAME || 'ai-prism'
   const tags = () => getResourceTags(env)
   /** what the activation page needs besides the state: the tags to put on the job (the operator's, 6.4) and the minimum script */
-  const extras = () => ({ jobTags: tags(), minVersion, appName: appName(), capability: capability(), degraded: degraded(), activateUrl: activateUrlOf(env) })
+  const extras = () => ({ jobTags: tags(), minVersion, appName: appName(), capability: capability(), degraded: degraded(), activateUrl: activateUrlOf(env, appJson) })
 
-  /** What the UI may offer (D60). TODO(T7): `admin_off` when the admin envelope is off; today only the env flag decides. */
-  const capability = (): ScheduleCapability => (enabled() ? 'ok' : 'feature_off')
+  const envelopeEnabled = deps.envelopeEnabled ?? schedulesEnvelopeEnabled
+  /** What the UI may offer (D60): the env flag first, then the admin's envelope switch (the engine cache: no database read). */
+  const capability = (): ScheduleCapability => (!enabled() ? 'feature_off' : envelopeEnabled() ? 'ok' : 'admin_off')
   /** 3+ consecutive bridge_run_failed workspace-wide within 24 h (7.1), held in memory by the watchdog (server/scheduler/degraded.ts). */
   const degraded = (): boolean => isSchedulesDegraded()
-  const svc = deps.svc ?? dbService
+  /** the owner's CRUD: injected (tests) or the wiring's; none yet answers 503 */
+  const svc = (): ScheduleService => {
+    const v = deps.svc ?? getFireDeps()?.svc
+    if (!v) throw Object.assign(new Error('schedules_unavailable'), { code: 'schedules_unavailable' })
+    return v
+  }
 
   function view(row: BridgeRow | null) {
     if (!row) return { state: 'none' as const, ...extras() }
@@ -153,15 +160,17 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   }
   const fail = (res: Parameters<RequestHandler>[1], e: unknown, what: string) => {
     logger.warn(`schedule bridge ${what} failed`, { err: e })
-    if (!res.headersSent) res.status(500).json({ error: 'internal_error' })
+    if (res.headersSent) return
+    if ((e as { code?: string } | null)?.code === 'schedules_unavailable') return void res.status(503).json({ error: 'schedules_unavailable', code: 'schedules_unavailable' })
+    res.status(500).json({ error: 'internal_error' })
   }
 
   app.get('/api/schedules/bridge', auth, async (req, res) => {
     try {
       const a = authed(req)
       res.setHeader('Cache-Control', 'private, no-store')
-      // flag off: the UI needs the reason (the disabled toggle and its hover), so this verb answers 200 and reads nothing
-      if (!enabled()) return void res.json(view(null))
+      // flag off or the admin's envelope off: the UI needs the reason (the disabled toggle and its hover), so this verb answers 200 and reads nothing
+      if (capability() !== 'ok') return void res.json(view(null))
       let row = await store.read(a.email, a.token)
       if (row && now().getTime() - row.verifiedAt.getTime() > REVERIFY_AFTER_MS) {
         const c = await checkJob(a.email, row.jobId)
@@ -257,7 +266,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const refuse = (res: Parameters<RequestHandler>[1], e: unknown, what: string): void => {
     const code = (e as { code?: string } | null)?.code
     const status = code === 'admin_paused' ? 403 : code === 'cadence_cap' ? 422 : code === 'schedule_invalid' || code === 'timezone_invalid' || code === 'name_invalid' || code === 'prompt_invalid' ? 400 : 0
-    if (status && e instanceof owned.ScheduleError) return void res.status(status).json({ error: code, code })
+    if (status) return void res.status(status).json({ error: code, code })
     fail(res, e, what)
   }
   const idOf = (req: Parameters<RequestHandler>[0]): string | null => (ID.test(String(req.params.id)) ? String(req.params.id) : null)
@@ -265,7 +274,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   app.get('/api/schedules', auth, guard, async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'private, no-store')
-      res.json({ schedules: await svc.list(authed(req).email) })
+      res.json({ schedules: await svc().list(authed(req).email) })
     } catch (e) {
       fail(res, e, 'list')
     }
@@ -275,7 +284,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     try {
       res.setHeader('Cache-Control', 'private, no-store')
       if (!enabled()) return void res.json({ sessionIds: [], count: 0 })
-      const sessionIds = await svc.unread(authed(req).email)
+      const sessionIds = await svc().unread(authed(req).email)
       res.json({ sessionIds, count: sessionIds.length })
     } catch (e) {
       fail(res, e, 'unread')
@@ -286,7 +295,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     const sessionId = (req.body as { sessionId?: unknown } | undefined)?.sessionId
     if (typeof sessionId !== 'string' || !ID.test(sessionId)) return void res.status(400).json({ error: 'invalid_session', code: 'invalid_session' })
     try {
-      await svc.markOpened(authed(req).email, sessionId)
+      await svc().markOpened(authed(req).email, sessionId)
       res.json({ ok: true })
     } catch (e) {
       fail(res, e, 'opened')
@@ -306,7 +315,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
       (b!.cadence === undefined || (typeof b!.cadence === 'object' && b!.cadence !== null && !Array.isArray(b!.cadence)))
     if (!ok) return void res.status(400).json({ error: 'invalid_schedule', code: 'invalid_schedule' })
     try {
-      const v = await svc.update(authed(req).email, id, { name: b!.name as string | undefined, prompt: b!.prompt as string | undefined, cadence: b!.cadence })
+      const v = await svc().update(authed(req).email, id, { name: b!.name as string | undefined, prompt: b!.prompt as string | undefined, cadence: b!.cadence })
       if (!v) return notFound(res)
       res.json({ schedule: v })
     } catch (e) {
@@ -319,7 +328,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
       const id = idOf(req)
       if (!id) return notFound(res)
       try {
-        if (!(await svc.setPaused(authed(req).email, id, paused))) return notFound(res)
+        if (!(await svc().setPaused(authed(req).email, id, paused))) return notFound(res)
         res.json({ ok: true })
       } catch (e) {
         refuse(res, e, paused ? 'pause' : 'resume')
@@ -331,7 +340,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     const id = idOf(req)
     if (!id) return notFound(res)
     try {
-      if (!(await svc.remove(authed(req).email, id))) return notFound(res)
+      if (!(await svc().remove(authed(req).email, id))) return notFound(res)
       res.json({ ok: true })
     } catch (e) {
       fail(res, e, 'delete')
@@ -343,7 +352,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     if (!id) return notFound(res)
     try {
       res.setHeader('Cache-Control', 'private, no-store')
-      const runs = await svc.runs(authed(req).email, id)
+      const runs = await svc().runs(authed(req).email, id)
       if (!runs) return notFound(res)
       res.json({ runs })
     } catch (e) {

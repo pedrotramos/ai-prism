@@ -124,12 +124,15 @@ export type RunNowResult =
   | { kind: 'schedules_off' }
 
 /** What POST /api/schedules/fire needs, filled once by server/scheduler/fireWiring.ts (the route imports no database module of the scheduler). */
+import type { ScheduleService } from './scheduleService.ts'
 export interface FireDeps {
   claim: (ownerEmail: string, token: string, dispatchId: string) => Promise<FireClaim>
   start: (a: { ownerEmail: string; token: string; runs: FiredRun[] }) => void
   watchdog: { fired(dispatchId: string): void }
   degraded: Pick<DegradedTracker, 'recordSuccess'>
   /** "Executar agora" (sched-t5): queues one manual run for the owner and hands its dispatch to the dispatcher */
+  /** the owner's CRUD of "Meus agendamentos" (server/db/schedules.ts) */
+  svc?: ScheduleService
   runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
 }
 let wiring: FireDeps | null = null

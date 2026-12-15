@@ -83,11 +83,12 @@ async function open(browser, variant = { theme: 'dark', mobile: false }) {
 const seriousOrCritical = (res) =>
   res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
 
-test('an admin opens Costs from the sidebar and switches resource → model → person → tag', async ({ browser, baseURL }) => {
+test('an admin opens Costs from the account menu and switches resource → model → person → tag', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser)
   const seen = await routeCosts(page)
   await page.goto(`${baseURL}/#/chat`)
-  await page.getByRole('button', { name: 'Costs', exact: true }).click()
+  await page.getByTestId('sidebar-account').click()
+  await page.getByRole('menuitem', { name: 'Costs', exact: true }).click()
   await expect(page).toHaveURL(/#\/costs$/)
   const main = page.getByRole('main')
   await expect(main.getByRole('heading', { name: 'Costs', level: 1 })).toBeVisible()
@@ -296,6 +297,9 @@ test('a non-admin sees no Costs link, and #/costs says admins only', async ({ br
   await page.route('**/api/costs**', (r) => r.fulfill({ status: 403, json: { error: 'admin_required', code: 'admin_required' } }))
   await page.goto(`${baseURL}/#/chat`)
   await expect(page.locator('textarea').first()).toBeVisible()
+  await page.getByTestId('sidebar-account').click()
+  await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Costs', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Costs', exact: true })).toHaveCount(0)
   await page.goto(`${baseURL}/#/costs`)
   await expect(page.getByRole('main').getByRole('heading', { name: 'Admins only' })).toBeVisible()

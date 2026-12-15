@@ -123,6 +123,7 @@ const DAILY = { freq: 'daily' as const, hour: 8, minute: 0, tz: 'UTC' }
 async function make(email: string, over: { name?: string; cadence?: unknown } = {}) {
   return S.createSchedule(email, { name: over.name ?? 'Resumo diário', prompt: 'Resuma as vendas de ontem', cadence: (over.cadence ?? DAILY) as never, language: 'pt' })
 }
+const envelopeOn = () => q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', 'true'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
 const bridge = (email: string) => q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, verified_at) VALUES ($1, 42, 1, 'active', now()) ON CONFLICT (owner_email) DO UPDATE SET state = 'active'`, [email])
 const addRun = async (id: string, email: string, o: { status?: string; session?: boolean; opened?: boolean } = {}) => {
   let sid: string | null = null
@@ -316,6 +317,7 @@ test('deleting a schedule invalidates its lone claimed dispatch before Jobs can 
   const a = owner('a')
   const s = await make(a)
   await bridge(a)
+  await envelopeOn()
   const queued = await sched.queueManualRun(a, s.id)
   assert.equal(queued.kind, 'queued')
   if (queued.kind !== 'queued') return
@@ -367,6 +369,7 @@ test('"Executar agora": queues one manual run + dispatch for the owner; a second
   const none = await sched.queueManualRun(a, s.id)
   assert.equal(none.kind, 'not_activated')
   await bridge(a)
+  await envelopeOn()
   const first = await sched.queueManualRun(a, s.id)
   assert.equal(first.kind, 'queued')
   if (first.kind !== 'queued') return

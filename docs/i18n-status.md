@@ -21,18 +21,19 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [machine](es/agents.md) (English changed) |  |
 | `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
 | `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
-| `docs/costs-and-positioning.md` | `2d6be2c` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
+| `docs/costs-and-positioning.md` | `ace6ffc` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
 | `docs/fleet-governance.md` | `5131b41` | [current](pt-BR/fleet-governance.md) | [machine](es/fleet-governance.md) |  |
 | `docs/mcp-apps.md` | `5187fdd` | [current](pt-BR/mcp-apps.md) | [machine](es/mcp-apps.md) |  |
 | `docs/mcp-connections.md` | `5a5beb9` | [current](pt-BR/mcp-connections.md) | [machine](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `a3994e7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
-| `docs/onboarding-deployment.md` | `2a98867` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `342cdc6` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/onboarding-deployment.md` | `ca79ac1` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
+| `docs/operations.md` | `7baee1c` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
+| `docs/schedules.md` | `ea3a198` | [current](pt-BR/schedules.md) | [machine](es/schedules.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `ea4efc5` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
-| `docs/tags.md` | `3df825e` | [current](pt-BR/tags.md) | [machine](es/tags.md) (English changed) |  |
+| `docs/security-threat-model.md` | `8882297` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/tags.md` | `a0c1fcc` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |
-| `docs/user-guide.md` | `0d1e424` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |
+| `docs/user-guide.md` | `606b980` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |
 | `docs/web-search.md` | `685f84e` | [current](pt-BR/web-search.md) | [machine](es/web-search.md) |  |

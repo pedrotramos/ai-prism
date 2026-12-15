@@ -69,3 +69,11 @@ export function studioAgentsLockName(ownerEmail: string): string {
 export function schedulesLockName(ownerEmail: string): string {
   return `schedules:${ownerEmail}`
 }
+
+/**
+ * The envelope switch against the claim: writeScheduleEnvelope takes it exclusively when it changes `schedules_enabled`, the schedule claim takes it too
+ * (server/db/agentScheduler.ts claimScheduleDispatches), so an off commit and a claim never interleave (design 5.5, the global stop).
+ */
+export function schedulesEnvelopeLockName(): string {
+  return 'schedules_envelope'
+}

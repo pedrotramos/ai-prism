@@ -33,7 +33,7 @@ async function routeCostsModels(page) {
   })
 }
 
-test('item 1: the sidebar Agents and Costs entries use the mockup glyphs (bot, coins)', async ({ browser, baseURL }) => {
+test('item 1: the sidebar Agents entry and the Costs menu item use the mockup glyphs (bot, coins)', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await routeCostsModels(page)
   await page.goto(`${baseURL}/#/chat`)
@@ -41,7 +41,9 @@ test('item 1: the sidebar Agents and Costs entries use the mockup glyphs (bot, c
   const agents = page.getByRole('button', { name: 'Agents', exact: true }).first()
   await expect(agents.locator('svg rect[rx="3"]')).toHaveCount(1) // the bot head
   await expect(agents.locator('svg circle')).toHaveCount(2) // the two eyes
-  const costs = page.getByRole('button', { name: 'Costs', exact: true }).first()
+  // Costs now lives in the account menu
+  await page.getByTestId('sidebar-account').click()
+  const costs = page.getByRole('menuitem', { name: 'Costs', exact: true })
   await expect(costs.locator('svg circle').first()).toHaveAttribute('r', '6') // the coins
   await ctx.close()
 })

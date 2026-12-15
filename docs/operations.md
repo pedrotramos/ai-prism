@@ -1205,8 +1205,8 @@ If the first render on a new deploy answers `renderer_unavailable`, read the log
 The Observability Center is an admin page that shows what is happening on the platform without showing what people wrote.
 It has four tabs: **Activity**, **Shares**, **Agent approvals** and **Audit**.
 
-**Who can open it and how.** Only administrators. The sidebar has an **Observability** entry for admins (in the collapsed rail it
-is an icon with the same name); a non-admin has no entry. The page lives at `#/observability` and each tab at
+**Who can open it and how.** Only administrators. The account menu has an **Observability** entry for admins (click your name or avatar; the
+menu shows a chevron, and a dot on it while agent approvals are waiting); a non-admin has no entry. The page lives at `#/observability` and each tab at
 `#/observability/<tab>` (`activity`, `shares`, `agentApprovals`, `audit`). A non-admin who opens the link by hand sees the
 **Admins only** panel and nothing else: the server answers `403` to `GET /api/admin/observability/meta` and the page makes no other
 request. An unknown or hidden tab in the URL lands on the first visible tab.
