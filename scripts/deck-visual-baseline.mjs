@@ -3,10 +3,14 @@
 // them, measure every slide with the slide checker, and write the report that BEFORE/AFTER compares.
 //
 //   node scripts/deck-visual-baseline.mjs generate --server http://127.0.0.1:8731 --ds-dir <bundle> --ds ref \
-//        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 100] [--concurrency 3]
-//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]
+//        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 150] [--concurrency 3]
+//      --budget is a finite positive US$ amount (anything else is refused); each turn reserves a conservative bound before it starts and is aborted
+//      mid-stream when its spend reaches the cap (stopped_at_cap, exit 3). Cap overrun is bounded by ONE turn's reported usage and recorded as overCapUsd.
+//      the two in-repo design systems: --ds-dir scripts/fixtures/deck-baseline/control-ds --ds ctl, and
+//      --ds-dir scripts/fixtures/ds-specimens/neutral --ds neutral (synthetic, no fonts); any other bundle is local-only evidence
+//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]   # `--fit` (geometry after the fit) is F5b, after F3
 //   node scripts/deck-visual-baseline.mjs sample   --in <dir> [--n 30] [--seed 7]     # writes labels.json to fill in
-//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>]   # report.md from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
+//   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>] [--pptx-ds a,b]   # report.md (the .pptx sample is 5 decks each of the in-repo DS ctl and neutral; --pptx-ds overrides) from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
 //
 // `generate` needs a running server (LOCAL_DEV_MODE, a throwaway Postgres) whose DATABRICKS_HOST is the gateway; the
 // bearer for every request comes from `databricks auth token -p <profile>` (never printed, never written). The cost
@@ -26,14 +30,26 @@ import { fileURLToPath } from 'node:url'
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The numeric metrics every slide and deck carries (summed into the deck, averaged into the set). */
-export const METRIC_KEYS = ['overflow', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'errors', 'warns']
+export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'errors', 'warns']
 
-/** A LintReport → the buckets §7.2 names. `contrast` counts axe violations; `contrastIncomplete` is undecidable-by-code and counted apart. */
+/** The live hard cap of the Tier-2 benchmark (design-deck-generation §6, decision Q4): US$ 150. */
+export const DEFAULT_CAP_USD = 150
+/** The cap a cost file was generated under (`generate --budget` records it); a file without one is reported against the live cap. */
+export const benchmarkCapUsd = (costs) => (costs && Number.isFinite(costs.capUsd) ? costs.capUsd : DEFAULT_CAP_USD)
+
+/** A LintReport → the buckets §7.2 and §6 name. `overflow` is the combined legacy bucket (text_overflow + text out_of_bounds) the §7.2 BEFORE reports measured; `textOverflow` and `outOfBounds` are the same findings split. `contrast` counts axe violations; `contrastIncomplete` is undecidable-by-code and counted apart. */
 export function slideMetrics(report) {
   const m = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   for (const f of report.findings || []) {
     // out_of_bounds is an error for TEXT and a warning for image/SVG/canvas bleed (lintSlide): only text is overflow
-    if (f.rule === 'text_overflow' || (f.rule === 'out_of_bounds' && f.severity === 'error')) m.overflow++
+    if (f.rule === 'text_overflow') {
+      m.overflow++
+      m.textOverflow++
+    } else if (f.rule === 'out_of_bounds' && f.severity === 'error') {
+      m.overflow++
+      m.outOfBounds++
+    } else if (f.rule === 'empty_slide') m.emptySlide++
+    else if (f.rule === 'text_too_small') m.textTooSmall++
     else if (f.rule === 'misalignment' || f.rule === 'spacing') m.misalignment++
     else if (f.rule === 'text_overlap') m.overlap++
     else if (f.rule === 'contrast') m.contrast++
@@ -53,21 +69,56 @@ export function isFallbackSlide(html) {
   return /<section\b[^>]*style="[^"]*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*\.6em;\s*padding:\s*56px 72px;\s*font-family:\s*var\(--font-body\)/i.test(String(html || ''))
 }
 
-/** slides: [{ html, m }] (m from slideMetrics) + what the generate step recorded about the deck. */
+/** The slide's findings that are geometry (the fit's and the review's job): text overflow, text out of bounds, overlap, empty, too small. */
+const geometryOf = (m) => (m.textOverflow || 0) + (m.outOfBounds || 0) + (m.overlap || 0) + (m.emptySlide || 0) + (m.textTooSmall || 0)
+
+/**
+ * `review_incomplete`, by cause, ALWAYS on (design-deck-generation §6): counted from the measured slides, so it exists with or without a
+ * review run. geometry / contrast (violations or axe-incomplete) / asset (broken) are slides still carrying that finding; `skipped` is what
+ * the review itself gave up on (its summary, else the slide states). `total` is their sum; a deck is incomplete when it is above 0.
+ */
+export function reviewIncompleteCauses(slides, meta = {}) {
+  const c = { geometry: 0, contrast: 0, asset: 0, skipped: 0 }
+  for (const s of slides) {
+    if (geometryOf(s.m) > 0) c.geometry++
+    if ((s.m.contrast || 0) + (s.m.contrastIncomplete || 0) > 0) c.contrast++
+    if ((s.m.brokenAssets || 0) > 0) c.asset++
+  }
+  const r = meta.review
+  c.skipped = r?.summary?.skipped ?? Object.values(r?.slides || {}).filter((x) => x.state === 'skipped').length
+  return { ...c, total: c.geometry + c.contrast + c.asset + c.skipped }
+}
+
+/** slides: [{ html, m, fit? }] (m from slideMetrics; fit = { outcome } when `measure --fit` ran) + what the generate step recorded about the deck. */
 export function deckMetrics(slides, meta = {}) {
   const d = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   let color = 0
   let token = 0
   let fallbackSlides = 0
+  let geometrySlides = 0
+  let geometryFindings = 0
+  let fitMix = null
   for (const s of slides) {
+    geometryFindings += geometryOf(s.m)
+    if (geometryOf(s.m) > 0) geometrySlides++
+    if (s.fit?.outcome) {
+      fitMix ||= { clean: 0, fitted: 0, over_capacity: 0 }
+      fitMix[s.fit.outcome] = (fitMix[s.fit.outcome] || 0) + 1
+    }
     for (const k of METRIC_KEYS) d[k] += s.m[k] || 0
     color += s.m.colorDecls || 0
     token += s.m.tokenColorDecls || 0
     if (isFallbackSlide(s.html)) fallbackSlides++
   }
+  const reviewIncomplete = reviewIncompleteCauses(slides, meta)
   return {
     slides: slides.length,
     ...d,
+    geometrySlides,
+    geometryFindings,
+    fitMix,
+    reviewIncomplete,
+    reviewIncompleteDeck: reviewIncomplete.total > 0,
     fallbackSlides,
     missingSlides: Math.max(0, (meta.expectedSlides || 0) - slides.length),
     adherence: color ? token / color : 1,
@@ -87,12 +138,27 @@ export function reviewOutcomeOf(summary) {
   return summary.fixed > 0 ? 'fixed' : 'passed'
 }
 
+/** `rejected` reasons that are NOT content-guard verdicts (design-deck-generation §5.2 SlideReview.rejected): everything else is a GuardResult reason. */
+const NON_GUARD_REASONS = new Set(['render_failed', 'identical', 'no_section', 'not_better', 'vision_not_better', 'budget', 'cancelled', 'empty_output'])
+
 function reviewMetrics(meta) {
   const r = meta.review
   const ru = meta.reviewUsage
   const reasons = {}
   for (const sl of Object.values(r?.slides || {})) if (sl.state === 'skipped') reasons[sl.reason || 'unknown'] = (reasons[sl.reason || 'unknown'] || 0) + 1
+  // §6 cost rows. null = not measured (no review ran, or the engine does not report it yet): never a fake 0
+  const rs = Object.values(r?.slides || {})
+  const reported = rs.filter((x) => x.rejected)
+  const rejected = reported.length || r?.summary?.rejected ? {} : null
+  for (const x of reported) for (const [k, n] of Object.entries(x.rejected)) rejected[k] = (rejected[k] || 0) + n
+  for (const [k, n] of Object.entries(r?.summary?.rejected || {})) if (!reported.length) rejected[k] = (rejected[k] || 0) + n
+  const guardViolations = rejected ? Object.entries(rejected).filter(([k]) => !NON_GUARD_REASONS.has(k)).reduce((a, [, n]) => a + n, 0) : null
   return {
+    reviewFixCalls: r ? rs.reduce((a, x) => a + (x.fixes || 0), 0) : null,
+    reviewSlidesChecked: r?.summary?.checked ?? (r ? rs.length : null),
+    reviewRejected: rejected,
+    reviewGuardViolations: guardViolations,
+    reviewCondensed: r?.summary?.condensed ?? (rs.some((x) => x.condensed) ? rs.filter((x) => x.condensed).length : null),
     reviewOutcome: reviewOutcomeOf(r?.summary),
     reviewTailMs: r?.tailMs ?? null,
     reviewSkipReasons: reasons,
@@ -147,6 +213,77 @@ export function compareSets(before, after) {
   return rows
 }
 
+const ABS_LABELS = {
+  reviewIncomplete: '0 decks with the review incomplete',
+  geometry: '0 geometry findings on 100% of slides, every expected slide measured (text_overflow, text out_of_bounds, text_overlap, empty_slide, text_too_small)',
+  fixCalls: 'Fix calls per slide <= 1.44 (today)',
+  contentGuard: 'Content guard violations = 0',
+  textTooSmall: '`text_too_small` = 0 (the engine introduces none)',
+  reviewTail: 'Review tail p95 <= 90 s',
+  fitMix: 'Fit outcome mix (clean / fitted / over_capacity); every residual is over_capacity',
+}
+
+/**
+ * The §6 targets that need no BEFORE: one measured set per DS (`{ [ds]: { decks } }`) is enough, so the report never depends on `--before`.
+ * `value` is what was counted (null = not measured), `met` is true/false, or null when the number cannot decide it (no fit run, no review tail).
+ * Targets that need a live run (fix calls per slide, content-guard violations) are Tier 2 and read from the review summaries there.
+ */
+export function absoluteTargets(sets) {
+  const rows = []
+  for (const [ds, set] of Object.entries(sets)) {
+    const decks = set.decks || []
+    const sum = (f) => decks.reduce((a, d) => a + (f(d) || 0), 0)
+    const row = (id, o) => rows.push({ ds, id, label: ABS_LABELS[id], ...o })
+    const incompleteDecks = decks.filter((d) => d.reviewIncompleteDeck).length
+    row('reviewIncomplete', { value: incompleteDecks, of: decks.length, met: incompleteDecks === 0 })
+    // full coverage first: a slide the harness did not measure (missingSlides) is not a clean slide, so the target cannot be MET on a partial set
+    const geo = sum((d) => d.geometrySlides)
+    const missing = sum((d) => d.missingSlides)
+    const measured = sum((d) => d.slides)
+    row('geometry', { value: geo, of: measured, findings: sum((d) => d.geometryFindings), missing, met: missing > 0 || measured === 0 ? false : geo === 0, incomplete: missing > 0 || measured === 0 })
+    const rev = decks.filter((d) => d.reviewFixCalls != null && d.reviewSlidesChecked)
+    const calls = rev.reduce((a, d) => a + d.reviewFixCalls, 0)
+    const checked = rev.reduce((a, d) => a + d.reviewSlidesChecked, 0)
+    row('fixCalls', { value: checked ? calls / checked : null, n: rev.length, met: checked ? calls / checked <= 1.44 : null })
+    const guarded = decks.filter((d) => d.reviewGuardViolations != null)
+    const viol = guarded.reduce((a, d) => a + d.reviewGuardViolations, 0)
+    row('contentGuard', { value: guarded.length ? viol : null, n: guarded.length, met: guarded.length ? viol === 0 : null })
+    const small = sum((d) => d.textTooSmall)
+    row('textTooSmall', { value: small, met: small === 0 })
+    const tail = setStats(decks, ['reviewTailMs']).reviewTailMs
+    row('reviewTail', { value: tail.p95, n: tail.n, met: tail.n ? tail.p95 <= 90000 : null })
+    const mixed = decks.filter((d) => d.fitMix)
+    const mix = mixed.length ? mixed.reduce((a, d) => ({ clean: a.clean + (d.fitMix.clean || 0), fitted: a.fitted + (d.fitMix.fitted || 0), over_capacity: a.over_capacity + (d.fitMix.over_capacity || 0) }), { clean: 0, fitted: 0, over_capacity: 0 }) : null
+    row('fitMix', { value: mix, met: null })
+  }
+  return rows
+}
+
+/** The design systems that live in the repo (`control-ds` as `ctl`, `ds-specimens/neutral`): the only ones the default `.pptx` sample draws from. */
+export const IN_REPO_DS = ['ctl', 'neutral']
+
+/**
+ * The decks QA rasterises to `.pptx` PNGs (`scripts/pptx-to-png.sh`) and compares with the HTML contact sheet: `n` in total, an equal share per
+ * IN-REPO DS (§6: 5 each), never the local-only corporate set (`ref`) even when it is in `sets`. Spread evenly over each DS's decks (sorted by
+ * prompt, run), so it is the same list every time. `dss` overrides the DS list (the explicit `--pptx-ds`). A DS missing from `sets` simply
+ * contributes nothing: `pptxSampleMissing` names it so the report says so instead of substituting another DS.
+ */
+export function pptxRasterSample(sets, n = 10, dss = IN_REPO_DS) {
+  const out = []
+  dss.forEach((ds, i) => {
+    const decks = [...(sets[ds]?.decks || [])].sort((a, b) => (a.id === b.id ? a.run - b.run : a.id < b.id ? -1 : 1))
+    const k = Math.min(decks.length, Math.floor(n / dss.length) + (i < n % dss.length ? 1 : 0))
+    for (let j = 0; j < k; j++) {
+      const d = decks[Math.floor((j * decks.length) / k)]
+      out.push({ ds, id: d.id, run: d.run })
+    }
+  })
+  return out
+}
+
+/** The in-repo DS (or the explicit list) that has no decks in `sets`: the sample for it is unavailable and the report says so. */
+export const pptxSampleMissing = (sets, dss = IN_REPO_DS) => dss.filter((ds) => !(sets[ds]?.decks || []).length)
+
 /** mean / median / p95 (nearest rank) / share at zero over the decks that have the metric; `pctZeroErrors` over all decks. */
 export function setStats(decks, keys) {
   const out = { decks: decks.length }
@@ -190,6 +327,9 @@ export function collectTurn(events) {
       cur.state = e.state
       if (e.state === 'fixed' || e.attempt > 0) cur.fixes = Math.max(cur.fixes, e.attempt || 1)
       if (e.state === 'skipped' && e.reason) cur.reason = e.reason
+      // F1 (SlideReview.rejected / condensed) rides on the review events when the engine has it; absent = not measured
+      if (e.rejected && typeof e.rejected === 'object') cur.rejected = e.rejected
+      if (e.condensed) cur.condensed = true
     } else if (e.type === 'deck_review_summary') {
       r.review ||= { summary: null, slides: {}, tailMs: null }
       r.review.summary = e.summary
@@ -238,6 +378,7 @@ export function estimateCostUsd(usage, price = SONNET_5_5_PRICE) {
  */
 export class BudgetGuard {
   constructor({ capUsd, safety = 1.5, firstDeckUsd = 2 }) {
+    // a cap that is not a finite positive number is no cap: canStart() refuses everything (parseBudget refuses it at the CLI)
     this.capUsd = capUsd
     this.safety = safety
     this.firstDeckUsd = firstDeckUsd
@@ -255,9 +396,53 @@ export class BudgetGuard {
     return (this.worst || this.firstDeckUsd) * this.safety
   }
   canStart(est = this.expected()) {
+    if (!(Number.isFinite(this.capUsd) && this.capUsd > 0) || !Number.isFinite(est) || est < 0) return false
     if (this.spent + this.reserved + est > this.capUsd) return false
     this.reserved += est
     return true
+  }
+  /** What one turn that holds `own` of the reservation may still spend: the cap minus what is spent and what the OTHER in-flight turns reserved. */
+  allowance(own = 0) {
+    return Math.max(0, this.capUsd - this.spent - (this.reserved - own))
+  }
+}
+
+/** `--budget`: a finite positive number of US$, anything else is refused (a NaN cap would compare false and let every deck start). */
+export function parseBudget(raw) {
+  const n = typeof raw === 'number' ? raw : /^\s*\d+(\.\d+)?\s*$/.test(String(raw)) ? Number(raw) : NaN
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`--budget must be a finite positive number of US$, got ${JSON.stringify(raw)}`)
+  return n
+}
+
+/**
+ * The most ONE generation turn is allowed to spend (US$): a conservative per-turn upper bound = 2 M prompt tokens + 250 k completion tokens at the
+ * list price (a deck turn is the intent classifier, the generation and the review calls; the biggest frozen turn used a fraction of it). Every turn
+ * reserves it before it starts, so the cap is never crossed by what is in flight as long as turns respect their bound; the TurnMeter below
+ * enforces it while the stream is read.
+ */
+export const TURN_BOUND_USD = estimateCostUsd({ prompt_tokens: 2_000_000, completion_tokens: 250_000 })
+
+/**
+ * Counts one turn's spend while its SSE is read. `usage` events are authoritative (the cost of the usage seen at list price); between them the
+ * streamed bytes are a conservative completion-token estimate (1 token per 3 bytes of SSE, JSON overhead included, so it over-counts). `watch`
+ * returns true as soon as the turn's cumulative spend (`baseUsd` of the earlier turns of the same deck + this one) reaches `allowanceUsd`:
+ * the caller aborts the request there. Pure, so it is unit-tested without a server.
+ */
+export class TurnMeter {
+  constructor({ allowanceUsd, baseUsd = 0, price = SONNET_5_5_PRICE }) {
+    this.allowanceUsd = allowanceUsd
+    this.baseUsd = baseUsd
+    this.price = price
+    this.usageUsd = 0
+    this.streamBytes = 0
+  }
+  get usd() {
+    return this.baseUsd + Math.max(this.usageUsd, estimateCostUsd({ prompt_tokens: 0, completion_tokens: Math.ceil(this.streamBytes / 3) }, this.price))
+  }
+  watch(event, bytes = 0) {
+    this.streamBytes += bytes
+    if (event?.type === 'usage' && event.usage) this.usageUsd = estimateCostUsd(event.usage, this.price)
+    return this.usd >= this.allowanceUsd
   }
 }
 
@@ -345,7 +530,11 @@ const f1 = (v) => (v === null || v === undefined ? '–' : v.toFixed(1))
 const f2 = (v) => (v === null || v === undefined ? '–' : v.toFixed(2))
 const sec = (ms) => (ms === null || ms === undefined ? '–' : (ms / 1000).toFixed(1))
 const REPORT_ROWS = [
-  ['overflow', 'Overflow (text_overflow + text out_of_bounds; image/SVG bleed is not counted)'],
+  ['overflow', 'Overflow, combined (text_overflow + text out_of_bounds; the §7.2 bucket; image/SVG bleed is not counted)'],
+  ['textOverflow', 'Text overflow'],
+  ['outOfBounds', 'Out of bounds (text)'],
+  ['emptySlide', 'Empty slide'],
+  ['textTooSmall', 'Text too small'],
   ['misalignment', 'Misalignment (misalignment + spacing)'],
   ['overlap', 'Text overlap'],
   ['contrast', 'Contrast violations (axe)'],
@@ -359,7 +548,7 @@ const REPORT_ROWS = [
 const TIME_ROWS = [['firstVisibleMs', 'Time to first visible element (s)'], ['totalMs', 'Total generation time (s)']]
 const TOKEN_ROWS = [['promptTokens', 'Prompt tokens'], ['completionTokens', 'Completion tokens']]
 
-export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison }) {
+export function renderReport({ doc, model, generatedAt, sets, cost, precision, contactSheetNotes, comparison, pptxSample, pptxDs }) {
   const L = []
   // `--doc legacy` is the T3 BEFORE baseline; `--doc v2` is the AFTER measurement of the final engine
   L.push(`# Deck visual baseline (${doc === 'v2' ? 'AFTER' : 'BEFORE'})`, '')
@@ -369,6 +558,16 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
   for (const [k, s] of Object.entries(sets)) L.push(`- DS \`${k}\` snapshot hash: \`${s.dsHash}\``)
   L.push('- Timing caveats: decks were generated up to 3 at a time (`--concurrency`), so the durations are per-request wall time under that load, not serial throughput. "Time to first visible element" is the first `deck_slide_delta` event reaching the client (paintable sanitized HTML), a proxy: no browser frame was measured.')
   L.push('')
+  // the §6 targets come from this set alone: the report does not need `--before`
+  const abs = absoluteTargets(sets)
+  if (abs.length) {
+    L.push('## Targets (§6)', '', '| DS | Target | measured | met |', '|---|---|---|:-:|')
+    for (const r of abs) {
+      const v = r.id === 'geometry' ? `${r.value} of ${r.of} measured slides with a finding; ${r.findings} findings${r.missing ? `; ${r.missing} expected slides NOT measured` : ''}` : r.id === 'fixCalls' ? (r.value === null ? 'not measured (needs a review run: Tier 2)' : `${f2(r.value)} (${r.n} decks)`) : r.id === 'contentGuard' ? (r.value === null ? 'not measured (needs the engine rejected counts: F1, Tier 2)' : `${r.value} (${r.n} decks)`) : r.id === 'fitMix' ? (r.value ? `clean ${r.value.clean}, fitted ${r.value.fitted}, over_capacity ${r.value.over_capacity}` : 'not measured (`measure --fit`, F5b)') : r.id === 'reviewTail' ? (r.n ? `p95 ${sec(r.value)} s (${r.n} decks)` : 'no review tail recorded') : r.of !== undefined ? `${r.value} of ${r.of}` : String(r.value)
+      L.push(`| ${r.ds} | ${r.label} | ${v} | ${r.met === null ? 'not measured' : r.incomplete ? 'NOT MET (incomplete)' : r.met ? 'MET' : 'MISSED'} |`)
+    }
+    L.push('')
+  }
   const keys = [...REPORT_ROWS, ...TIME_ROWS, ...TOKEN_ROWS].map((r) => r[0]).concat('adherence', 'slides')
   const stats = Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, setStats(s.decks, keys)]))
   for (const [k, s] of Object.entries(stats)) {
@@ -379,12 +578,30 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push(`| Adherence (token / colour declarations) | ${f2(s.adherence.mean)} | ${f2(s.adherence.median)} | ${f2(s.adherence.p95)} | – |`)
     for (const [key, label] of TIME_ROWS) L.push(`| ${label} | ${sec(s[key].mean)} | ${sec(s[key].median)} | ${sec(s[key].p95)} | – |`)
     for (const [key, label] of TOKEN_ROWS) L.push(`| ${label} | ${Math.round(s[key].mean ?? 0)} | ${Math.round(s[key].median ?? 0)} | ${Math.round(s[key].p95 ?? 0)} | – |`)
+    const inc = sets[k].decks.map((d) => d.reviewIncomplete || {})
+    const tot = (c) => inc.reduce((a, x) => a + (x[c] || 0), 0)
+    // §6 cost and outcome rows: counted from the review events of each deck; `not measured` where the run has no data (offline measure of a run without review / without F1)
+    const dk = sets[k].decks
+    const known = (f) => dk.map((d) => d[f]).filter((v) => v !== null && v !== undefined)
+    const sumKnown = (f) => known(f).reduce((a, v) => a + v, 0)
+    const rejTot = {}
+    for (const d of dk) for (const [r, n] of Object.entries(d.reviewRejected || {})) rejTot[r] = (rejTot[r] || 0) + n
+    const tk = setStats(dk, ['reviewTokens', 'reviewTailMs'])
+    const fm = dk.filter((d) => d.fitMix).reduce((a, d) => ({ clean: a.clean + (d.fitMix.clean || 0), fitted: a.fitted + (d.fitMix.fitted || 0), over_capacity: a.over_capacity + (d.fitMix.over_capacity || 0) }), { clean: 0, fitted: 0, over_capacity: 0 })
     L.push('')
+    L.push('Review cost and outcome (§6; `not measured` = no data in this run):', '', '| Metric | value |', '|---|---|')
+    L.push(`| Fit outcome mix | ${dk.some((d) => d.fitMix) ? `clean ${fm.clean}, fitted ${fm.fitted}, over_capacity ${fm.over_capacity}` : 'not measured'} |`)
+    L.push(`| Condensed (slides) | ${known('reviewCondensed').length ? sumKnown('reviewCondensed') : 'not measured'} |`)
+    L.push(`| Rejected by reason | ${known('reviewRejected').length ? Object.entries(rejTot).map(([r, n]) => `${r} ${n}`).join(', ') || 'none' : 'not measured'} |`)
+    L.push(`| Review tokens per deck (mean / p95) | ${tk.reviewTokens.n && tk.reviewTokens.mean > 0 ? `${Math.round(tk.reviewTokens.mean)} / ${Math.round(tk.reviewTokens.p95)}` : 'not measured'} |`)
+    L.push(`| Review tail p50 / p95 (s) | ${tk.reviewTailMs.n ? `${sec(tk.reviewTailMs.median)} / ${sec(tk.reviewTailMs.p95)}` : 'not measured'} |`, '')
+    L.push('Review incomplete by cause (always on, counted from the measured slides; `skipped` from the review summary):', '', '| Review incomplete: geometry | contrast | asset | skipped | decks incomplete |', '|---:|---:|---:|---:|---:|')
+    L.push(`| ${tot('geometry')} | ${tot('contrast')} | ${tot('asset')} | ${tot('skipped')} | ${sets[k].decks.filter((d) => d.reviewIncompleteDeck).length} of ${sets[k].decks.length} |`, '')
   }
-  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | misalign | overlap | contrast | font | assets | fallback | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
   for (const [k, s] of Object.entries(sets)) {
     for (const d of s.decks) {
-      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
+      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.outOfBounds ?? 0} | ${d.emptySlide ?? 0} | ${d.textTooSmall ?? 0} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${d.reviewIncomplete?.total ?? 0} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
     }
   }
   L.push('')
@@ -392,7 +609,8 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push('## Tokens and cost', '')
     L.push(`- Prompt tokens: ${cost.promptTokens}  ·  completion tokens: ${cost.completionTokens}`)
     L.push(`- Billed (local usage_ledger, every call of the turn incl. intent classifier): **US$ ${Number(cost.usd).toFixed(2)}**`)
-    L.push(`- Estimate from the deck usage events at list price: US$ ${Number(cost.estimatedUsd).toFixed(2)}  ·  cap US$ ${cost.capUsd}`, '')
+    L.push(`- Estimate from the deck usage events at list price: US$ ${Number(cost.estimatedUsd).toFixed(2)}  ·  cap US$ ${cost.capUsd}`)
+    L.push(`- Hard cap: ${cost.stoppedAtCap ? '**stopped_at_cap**: a turn was cut when its spend reached the allowance' : 'not reached'}; every turn reserves a per-turn bound before it starts and is aborted mid-stream at the cap. Overrun past the cap: US$ ${Number(cost.overCapUsd || 0).toFixed(2)}${cost.overCapUsd ? ' (a gateway usage event larger than the turn bound; recorded as overCapUsd, never hidden)' : ''}.`, '')
   }
   if (precision) {
     L.push('## Checker precision (hand-labelled)', '')
@@ -405,6 +623,14 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
       for (const w of precision.wrong) L.push(`- \`${w.slide}\` ${w.rule}: ${w.note || '(no note)'}`)
       L.push('')
     }
+  }
+  const sample = pptxSample || pptxRasterSample(sets, 10)
+  const missingDs = pptxSampleMissing(sets, pptxDs || IN_REPO_DS)
+  if (sample.length || missingDs.length) {
+    L.push('## .pptx raster sample', '', 'Export these decks to `.pptx`, rasterise each with `scripts/pptx-to-png.sh` (macOS, PowerPoint) and compare it with its HTML contact sheet (the export is a second render surface):', '')
+    for (const d of sample) L.push(`- \`${d.ds}/${d.id}-r${d.run}\``)
+    if (missingDs.length) L.push('', `**Sample unavailable for ${missingDs.map((d) => `\`${d}\``).join(', ')}: no decks of that in-repo DS in this run** (the local-only corporate DS is never substituted).`)
+    L.push('')
   }
   if (contactSheetNotes) L.push('## Contact sheets (looked at)', '', contactSheetNotes, '')
   return L.join('\n')
@@ -470,17 +696,19 @@ async function importDs(dir) {
 }
 
 /** One /api/chat turn as SSE → { events (timed), error }. A stream that breaks keeps what it already delivered (session id, usage). */
-async function turn(server, profile, email, payload, signalMs = 15 * 60_000) {
+async function turn(server, profile, email, payload, signalMs = 15 * 60_000, watch = null) {
   const form = new FormData()
   form.set('payload', JSON.stringify(payload))
   const t0 = Date.now()
   const events = []
+  const ac = new AbortController()
+  let capStop = false
   try {
     const res = await fetch(`${server}/api/chat`, {
       method: 'POST',
       headers: { 'x-forwarded-email': email, 'x-forwarded-access-token': bearer(profile) },
       body: form,
-      signal: AbortSignal.timeout(signalMs),
+      signal: AbortSignal.any([AbortSignal.timeout(signalMs), ac.signal]),
     })
     if (!res.ok || !res.body) throw new Error(`/api/chat → ${res.status} ${(await res.text()).slice(0, 200)}`)
     const { sseData } = await import('../shared/sse.ts')
@@ -494,14 +722,24 @@ async function turn(server, profile, email, payload, signalMs = 15 * 60_000) {
         buf = buf.slice(i + 2)
         const data = sseData(block)
         if (data === null) continue
+        let ev
         try {
-          events.push({ t: Date.now() - t0, event: JSON.parse(data) })
-        } catch {}
+          ev = JSON.parse(data)
+        } catch {
+          continue
+        }
+        events.push({ t: Date.now() - t0, event: ev })
+        // the meter sees every event as it arrives: the turn is cut the moment its cumulative spend reaches the allowance
+        if (watch && watch(ev, block.length + 2)) {
+          capStop = true
+          ac.abort()
+          return { events, error: 'stopped: the turn reached the budget cap', capStop }
+        }
       }
     }
-    return { events, error: null }
+    return { events, error: null, capStop }
   } catch (e) {
-    return { events, error: String(e.message || e), at: Date.now() - t0 }
+    return { events, error: String(e.message || e), at: Date.now() - t0, capStop }
   }
 }
 
@@ -521,10 +759,10 @@ async function generate(argv) {
   const runs = Number(arg(argv, 'runs', '3'))
   const profile = arg(argv, 'profile', 'fe-vm-lojinha-do-tio-pedro')
   const email = arg(argv, 'email', process.env.DATABRICKS_USER_EMAIL || 'baseline@local.test')
-  const cap = Number(arg(argv, 'budget', '100'))
+  const cap = parseBudget(arg(argv, 'budget', String(DEFAULT_CAP_USD)))
   const conc = Number(arg(argv, 'concurrency', '3'))
   const only = (arg(argv, 'only', '') || '').split(',').filter(Boolean)
-  if (!server || !dsDir || !ds || !argv.includes('--out')) throw new Error('usage: generate --server URL --ds-dir DIR --ds NAME --out DIR [--runs 3] [--only ids] [--budget 100] [--concurrency 3] [--profile P]')
+  if (!server || !dsDir || !ds || !argv.includes('--out')) throw new Error('usage: generate --server URL --ds-dir DIR --ds NAME --out DIR [--runs 3] [--only ids] [--budget 150] [--concurrency 3] [--profile P]')
   const prompts = readJson(join(HERE, 'fixtures/deck-baseline/prompts.json')).filter((p) => !only.length || only.includes(p.id))
   const dsOut = join(out, ds)
   mkdirSync(dsOut, { recursive: true })
@@ -558,10 +796,11 @@ async function generate(argv) {
     console.error('no ledger access: the cap runs on list-price token estimates (an upper bound) and on the full reservation for a deck with no usage seen:', e.message)
     pool = null
   }
-  const guard = new BudgetGuard({ capUsd: cap })
+  const guard = new BudgetGuard({ capUsd: cap })  // cap: parseBudget already refused anything but a finite positive number
   const costFile = join(out, 'cost.json')
   const costs = existsSync(costFile) ? readJson(costFile) : { decks: {} }
-  for (const c of Object.values(costs.decks)) guard.add(c.usd)
+  costs.capUsd = cap
+  for (const c of Object.values(costs.decks)) guard.add(c.usd + (c.overCapUsd || 0))
 
   const jobs = []
   for (let run = 1; run <= runs; run++) for (const p of prompts) jobs.push({ p, run, file: join(dsOut, `${p.id}-r${run}.json`) })
@@ -570,8 +809,8 @@ async function generate(argv) {
   let stopped = false
   const worker = async () => {
     while (todo.length && !stopped) {
-      // reserve the estimate BEFORE the deck starts: in-flight decks of the other workers count against the cap
-      const reserve = guard.expected()
+      // reserve BEFORE the deck starts: the larger of the learned estimate and the conservative per-turn bound, so what is in flight can never cross the cap
+      const reserve = Math.max(guard.expected(), TURN_BOUND_USD)
       if (!guard.canStart(reserve)) {
         stopped = true
         console.error(`[${ds}] STOP: spent ${guard.spent.toFixed(2)} + in flight ${guard.reserved.toFixed(2)} + expected ${reserve.toFixed(2)} would cross the US$ ${cap} cap`)
@@ -585,6 +824,9 @@ async function generate(argv) {
       const usage = { prompt_tokens: 0, completion_tokens: 0 }
       let usageSeen = false
       let t
+      let capStop = false
+      let meterUsd = 0
+      const allowance = guard.allowance(reserve)
       try {
         const acc = (u) => {
           if (!u) return
@@ -592,14 +834,20 @@ async function generate(argv) {
           usage.prompt_tokens += u.prompt_tokens || 0
           usage.completion_tokens += u.completion_tokens || 0
         }
-        const first = await turn(server, profile, email, { prompt: p.prompt, model: MODEL, temperature: 0.7 })
+        const m1 = new TurnMeter({ allowanceUsd: allowance })
+        const first = await turn(server, profile, email, { prompt: p.prompt, model: MODEL, temperature: 0.7 }, undefined, (e, b) => m1.watch(e, b))
+        capStop = first.capStop
+        meterUsd = m1.usd
         t = collectTurn(first.events)
         if (first.error && !t.error) t.error = first.error
         sessionId = t.sessionId
         acc(t.usage)
         if (t.kind === 'questions' && sessionId != null && !first.error) {
           followups = 1
-          const more = await turn(server, profile, email, { prompt: FOLLOW_UP, sessionId, model: MODEL, temperature: 0.7 })
+          const m2 = new TurnMeter({ allowanceUsd: allowance, baseUsd: meterUsd })
+          const more = await turn(server, profile, email, { prompt: FOLLOW_UP, sessionId, model: MODEL, temperature: 0.7 }, undefined, (e, b) => m2.watch(e, b))
+          capStop = more.capStop
+          meterUsd = m2.usd
           const t2 = collectTurn(more.events)
           if (more.error && !t2.error) t2.error = more.error
           acc(t2.usage)
@@ -615,22 +863,36 @@ async function generate(argv) {
       let usd = Math.max(led?.usd || 0, est)
       const unknown = !usageSeen && !(led && led.usd > 0)
       if (unknown) usd = Math.max(usd, reserve)
-      guard.add(usd, reserve)
-      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, reviewUsd: led?.review?.usd ?? null, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est, chargedReservation: unknown, ledger: !!pool }
+      // a turn cut at the cap: what it was seen to spend counts, never more than its allowance; the excess it reported past it is recorded apart (overCapUsd), never hidden
+      usd = Math.max(usd, meterUsd)
+      let overCapUsd = 0
+      if (capStop && usd > allowance) {
+        overCapUsd = usd - allowance
+        usd = allowance
+      }
+      guard.add(usd + overCapUsd, reserve)
+      if (capStop) {
+        stopped = true
+        costs.stoppedAtCap = true
+      }
+      costs.overCapUsd = Math.max(0, guard.spent - cap)
+      costs.decks[`${ds}/${p.id}-r${run}`] = { usd, ...(capStop ? { stoppedAtCap: true, overCapUsd } : {}), reviewUsd: led?.review?.usd ?? null, ledgerUsd: led?.usd ?? null, unpriced: led?.unpriced ?? null, estimatedUsd: est, chargedReservation: unknown, ledger: !!pool }
       writeJson(costFile, costs)
       const deck = {
         id: p.id, run, ds, dsHash, model: MODEL, lang: p.lang, prompt: p.prompt, expectedSlides: p.slides, sessionId,
         kind: t.kind, title: t.title, slides: t.slides, followups, error: t.error,
         timings: { firstVisibleMs: t.firstVisibleMs, totalMs: t.totalMs }, usage, review: t.review ?? null, reviewUsage: led?.review ?? null, generatedAt: new Date().toISOString(),
       }
-      // a failed or empty turn is frozen as an attempt, never silently retried: the report counts it
-      writeJson(job.file, deck)
+      // a failed or empty turn is frozen as an attempt, never silently retried: the report counts it. A turn cut at the cap is NOT frozen:
+      // it is partial, and a re-run with a larger --budget redoes it.
+      if (!capStop) writeJson(job.file, deck)
       console.error(`[${tag}] ${t.kind} ${t.slides.length}/${p.slides} slides${t.error ? ' ERROR ' + t.error.slice(0, 80) : ''} · ${sec(t.totalMs)}s · US$ ${usd.toFixed(2)} (total ${guard.spent.toFixed(2)})`)
     }
   }
   await Promise.all(Array.from({ length: conc }, async (_, i) => { await sleep(i * 1500); await worker() }))
   await pool?.end()
-  console.error(`[${ds}] done${stopped ? ' (STOPPED at the cap)' : ''}; spent US$ ${guard.spent.toFixed(2)}`)
+  console.error(`[${ds}] done${stopped ? ' (STOPPED at the cap)' : ''}; spent US$ ${guard.spent.toFixed(2)}${guard.spent > cap ? ` (US$ ${(guard.spent - cap).toFixed(2)} over the cap, recorded as overCapUsd)` : ''}`)
+  writeJson(costFile, costs)
   if (stopped) process.exitCode = 3
 }
 
@@ -646,10 +908,18 @@ function loadDecks(inDir) {
   return sets
 }
 
+/** `measure --fit` (F5b, after F3's shared/slideFit): until then it refuses instead of silently measuring without the fit. */
+async function loadFitHook() {
+  throw new Error('measure --fit needs shared/slideFit (F3); this harness has the hook (the per-slide `fit` outcome and the fit mix in the report) but not the fit itself yet')
+}
+
 async function measure(argv) {
   const inDir = resolve(arg(argv, 'in'))
   const doc = arg(argv, 'doc', 'legacy')
   if (doc !== 'legacy' && doc !== 'v2') throw new Error('--doc legacy|v2')
+  // F5b plugs the fit in here: a function (page, tpl) → { fit: FitResult, html?: string } run on the mounted slide BEFORE the lint, so the
+  // report measures the same HTML after the fit (the A/B design). Until F3 lands there is nothing to plug, so the flag fails closed.
+  const fitHook = argv.includes('--fit') ? await loadFitHook() : null
   const outDir = resolve(arg(argv, 'out', inDir))
   const { chromium } = await import('@playwright/test')
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
@@ -685,10 +955,11 @@ async function measure(argv) {
           try {
             await page.setContent(buildSlideDocument(html, tpl, { version: doc === 'v2' ? 2 : 1, mode: 'check' }), { waitUntil: 'load' })
             await page.evaluate('document.fonts.ready.then(() => true)')
+            const fitted = fitHook ? await fitHook(page, tpl) : null
             const rep = await lintInPage(page, { dsFontFamilies: fonts })
             const png = join(slidesDir, `${i + 1}.png`)
             await page.screenshot({ path: png, clip: { x: 0, y: 0, width: 1280, height: 720 } })
-            per.push({ html: raw, m: slideMetrics(rep), findings: rep.findings, png: relative(outDir, png) })
+            per.push({ html: raw, m: slideMetrics(rep), ...(fitted?.fit ? { fit: { outcome: fitted.fit.outcome, scale: fitted.fit.scale } } : {}), findings: rep.findings, png: relative(outDir, png) })
           } finally {
             await page.close()
           }
@@ -708,7 +979,7 @@ async function measure(argv) {
           id: deck.id, run: deck.run, ds, kind: deck.kind, error: deck.error, followups: deck.followups,
           ...deckMetrics(per, { expectedSlides: deck.expectedSlides, timings: deck.timings, usage: deck.usage, review: deck.review, reviewUsage: deck.reviewUsage }),
           contactSheet: relative(outDir, sheet),
-          perSlide: per.map((s, i) => ({ index: i + 1, png: s.png, metrics: s.m, findings: s.findings })),
+          perSlide: per.map((s, i) => ({ index: i + 1, png: s.png, metrics: s.m, findings: s.findings, ...(s.fit ? { fit: s.fit } : {}) })),
         })
         console.error(`[${ds}/${deck.id}-r${deck.run}] ${per.length} slides, errors ${decksOut.at(-1).errors}`)
       }
@@ -719,10 +990,10 @@ async function measure(argv) {
   }
   mkdirSync(outDir, { recursive: true })
   writeJson(join(outDir, 'report.json'), result)
-  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'))
+  writeReport(outDir, inDir, arg(argv, 'notes'), arg(argv, 'before'), arg(argv, 'pptx-ds'))
 }
 
-function writeReport(outDir, inDir, notesFile, beforeDir) {
+function writeReport(outDir, inDir, notesFile, beforeDir, pptxDs) {
   const res = readJson(join(outDir, 'report.json'))
   const costs = existsSync(join(inDir, 'cost.json')) ? readJson(join(inDir, 'cost.json')) : null
   let cost = null
@@ -732,7 +1003,9 @@ function writeReport(outDir, inDir, notesFile, beforeDir) {
     cost = {
       usd: all.reduce((a, c) => a + (c.ledgerUsd ?? c.usd), 0),
       estimatedUsd: all.reduce((a, c) => a + c.estimatedUsd, 0),
-      capUsd: 100,
+      capUsd: benchmarkCapUsd(costs),
+      stoppedAtCap: !!costs.stoppedAtCap,
+      overCapUsd: costs.overCapUsd || 0,
       promptTokens: decks.reduce((a, d) => a + d.promptTokens, 0),
       completionTokens: decks.reduce((a, d) => a + d.completionTokens, 0),
     }
@@ -743,7 +1016,7 @@ function writeReport(outDir, inDir, notesFile, beforeDir) {
   // AFTER report: the §7.2 targets table against the BEFORE measurement is part of the report itself
   const beforeFile = beforeDir ? join(resolve(beforeDir), 'report.json') : null
   const comparison = beforeFile && existsSync(beforeFile) ? renderComparison(readJson(beforeFile).sets, res.sets).replace(/^## /gm, '### ').replace(/^# /m, '## ') : ''
-  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison })
+  const md = renderReport({ doc: res.doc, model: MODEL, generatedAt: res.measuredAt, sets: res.sets, cost, precision, contactSheetNotes: notes, comparison, pptxDs: pptxDs ? pptxDs.split(',') : undefined, pptxSample: pptxRasterSample(res.sets, 10, pptxDs ? pptxDs.split(',') : IN_REPO_DS) })
   writeFileSync(join(outDir, 'report.md'), md)
   console.error(`wrote ${join(outDir, 'report.md')}`)
 }
@@ -806,7 +1079,7 @@ function sample(argv) {
 
 const [cmd, ...rest] = process.argv.slice(2)
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before')) }[cmd]
+  const run = { generate, measure, sample, compare, report: (a) => writeReport(resolve(arg(a, 'in')), resolve(arg(a, 'in')), arg(a, 'notes'), arg(a, 'before'), arg(a, 'pptx-ds')) }[cmd]
   if (!run) {
     console.error('usage: deck-visual-baseline.mjs generate|measure|sample|report (see the header of this file)')
     process.exit(2)
