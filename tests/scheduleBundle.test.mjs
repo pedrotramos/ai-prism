@@ -284,7 +284,7 @@ test('databricks.yml passes SCHEDULES_ACTIVATE_PATH to the app: the synced activ
 })
 
 test('app.yaml documents SCHEDULES_ENABLED with its default (off) and the activation path is not set there', () => {
-  assert.ok(/#\s*-\s*name:\s*SCHEDULES_ENABLED\s*\n#\s*value:\s*'1'/.test(appYaml), 'a commented SCHEDULES_ENABLED line with value 1, like AGENTS_ENABLED')
+  assert.ok(/#\s*-\s*name:\s*SCHEDULES_ENABLED\s*\n\s*#\s*value:\s*'1'/.test(appYaml), 'a commented SCHEDULES_ENABLED line with value 1, like AGENTS_ENABLED')
   assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ENABLED/m.test(appYaml), 'off by default: the live line is not present')
   assert.ok(/docs\/schedules\.md/.test(appYaml))
   assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ACTIVATE_PATH/m.test(appYaml), 'the path comes from the bundle, never hardcoded here')

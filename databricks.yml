@@ -412,6 +412,13 @@ resources:
       # We still set `command` here to pin the entrypoint.
       config:
         command: ["node", "server-dist/index.cjs"]
+        # Scheduled tasks (docs/schedules.md): where the user opens the one-time activation page. bundle/schedules/* is synced under
+        # the bundle files root with its relative path (the folder ACL is set there by bundle/auto_config.py); no extension.
+        # The app builds the link from DATABRICKS_HOST plus this value and shows no link when it is missing (fails closed).
+        # UNVERIFIED LIVE: the note above says config.env did not reach the app in an earlier test; T9 checks this one on a deploy.
+        env:
+          - name: SCHEDULES_ACTIVATE_PATH
+            value: ${workspace.file_path}/bundle/schedules/activate
 
 # Cloud-agnostic: no host is hardcoded here. The workspace comes from the CLI
 # profile you deploy with (`-p <PROFILE>`), so the SAME bundle deploys to any
