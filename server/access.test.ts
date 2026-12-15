@@ -71,13 +71,13 @@ test('normalizePrincipal lowercases and trims; rejects empty, malformed and cont
   const normalizePrincipal = fn('normalizePrincipal')
   assert.equal(normalizePrincipal('user', '  Ana.Silva@Example.COM '), 'ana.silva@example.com')
   assert.equal(normalizePrincipal('group', ' Data Team '), 'data team')
-  for (const bad of ['', '   ', 'no-at-sign', '@x', 'a@', 'a b@x.com', 'a@x.com\n', null, undefined, 42]) {
+  for (const bad of ['', '   ', 'no-at-sign', '@x', 'a@', 'a b@example.com', 'a@example.com\n', null, undefined, 42]) {
     assert.equal(normalizePrincipal('user', bad), null, `user ${JSON.stringify(bad)}`)
   }
   for (const bad of ['', '  ', 'tab\there', 'x'.repeat(257), null]) {
     assert.equal(normalizePrincipal('group', bad), null, `group ${JSON.stringify(bad)}`)
   }
-  assert.equal(normalizePrincipal('role', 'a@x.com'), null, 'unknown kind')
+  assert.equal(normalizePrincipal('role', 'a@example.com'), null, 'unknown kind')
 })
 
 // ---- SCIM groups, fail closed ----------------------------------------------
@@ -96,7 +96,7 @@ function resolverWith(fetchImpl: (url: string, init: { signal: AbortSignal; head
 
 test('groups: a 200 with display names → lowercased names', async () => {
   const { resolve } = resolverWith(async () => scimResponse(200, { groups: [{ display: 'Data Team' }, { display: 'Finance' }, { value: 'no-display' }] }))
-  assert.deepEqual((await resolve('a@x.com', 'tok')).sort(), ['data team', 'finance'])
+  assert.deepEqual((await resolve('a@example.com', 'tok')).sort(), ['data team', 'finance'])
 })
 
 test('groups fail closed: HTTP error, network error, timeout, malformed body → no groups', async () => {
@@ -113,7 +113,7 @@ test('groups fail closed: HTTP error, network error, timeout, malformed body →
   }
   for (const [name, impl] of Object.entries(cases)) {
     const { resolve } = resolverWith(impl, { timeoutMs: 20 })
-    assert.deepEqual(await resolve('a@x.com', 'tok'), [], name)
+    assert.deepEqual(await resolve('a@example.com', 'tok'), [], name)
   }
 })
 
@@ -126,8 +126,8 @@ test('groups: no identity, no token or no host → no groups and no SCIM call', 
   const createGroupResolver = fn('createGroupResolver')
   const resolve = createGroupResolver({ fetchImpl: impl, host: () => 'https://ws.example' })
   assert.deepEqual(await resolve('', 'tok'), [])
-  assert.deepEqual(await resolve('a@x.com', ''), [])
-  assert.deepEqual(await createGroupResolver({ fetchImpl: impl, host: () => '' })('a@x.com', 'tok'), [])
+  assert.deepEqual(await resolve('a@example.com', ''), [])
+  assert.deepEqual(await createGroupResolver({ fetchImpl: impl, host: () => '' })('a@example.com', 'tok'), [])
   assert.equal(calls, 0)
 })
 
@@ -141,14 +141,14 @@ test('groups: a success is cached; a failure is cached shorter and then retried'
     },
     { ttlMs: 1000, failTtlMs: 100 }
   )
-  assert.deepEqual(await resolve('a@x.com', 'tok'), [])
-  assert.deepEqual(await resolve('a@x.com', 'tok'), [])
+  assert.deepEqual(await resolve('a@example.com', 'tok'), [])
+  assert.deepEqual(await resolve('a@example.com', 'tok'), [])
   assert.equal(calls, 1, 'the failure is cached')
   fail = false
   clock.advance(101)
-  assert.deepEqual(await resolve('a@x.com', 'tok'), ['g'])
+  assert.deepEqual(await resolve('a@example.com', 'tok'), ['g'])
   clock.advance(500)
-  assert.deepEqual(await resolve('a@x.com', 'tok'), ['g'])
+  assert.deepEqual(await resolve('a@example.com', 'tok'), ['g'])
   assert.equal(calls, 2, 'the success is cached for ttlMs')
 })
 
@@ -156,8 +156,8 @@ test('groups: the cache is per e-mail (one user never gets another user’s grou
   const { resolve } = resolverWith(async (url, init) =>
     scimResponse(200, { groups: [{ display: init.headers.authorization === 'Bearer ta' ? 'ga' : 'gb' }] })
   )
-  assert.deepEqual(await resolve('a@x.com', 'ta'), ['ga'])
-  assert.deepEqual(await resolve('b@x.com', 'tb'), ['gb'])
+  assert.deepEqual(await resolve('a@example.com', 'ta'), ['ga'])
+  assert.deepEqual(await resolve('b@example.com', 'tb'), ['gb'])
 })
 
 test('an explicit partial SCIM response fails closed instead of granting from its partial group list', async () => {
@@ -165,7 +165,7 @@ test('an explicit partial SCIM response fails closed instead of granting from it
     groups: [{ display: 'Data Team' }],
     totalResults: 2,
   }))
-  assert.deepEqual(await resolve('a@x.com', 'tok'), [], 'an incomplete group list must grant no project memberships')
+  assert.deepEqual(await resolve('a@example.com', 'tok'), [], 'an incomplete group list must grant no project memberships')
 })
 
 test('groups fail closed on anything but a complete 200: other 2xx, totalResults beyond the list, a malformed entry', async () => {
@@ -178,9 +178,9 @@ test('groups fail closed on anything but a complete 200: other 2xx, totalResults
   }
   for (const [name, response] of Object.entries(cases)) {
     const { resolve } = resolverWith(async () => response)
-    assert.deepEqual(await resolve('a@x.com', 'tok'), [], name)
+    assert.deepEqual(await resolve('a@example.com', 'tok'), [], name)
   }
   // a complete 200 still grants (totalResults equal to the list is complete)
   const { resolve } = resolverWith(async () => scimResponse(200, { groups: [{ display: 'G' }], totalResults: 1 }))
-  assert.deepEqual(await resolve('a@x.com', 'tok'), ['g'])
+  assert.deepEqual(await resolve('a@example.com', 'tok'), ['g'])
 })

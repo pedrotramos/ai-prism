@@ -42,8 +42,8 @@ test('the author count only counts past one', () => {
 })
 
 test('create body: snapshot, no role on recipients, the acknowledged keys', () => {
-  const body = createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], expiry: { kind: 'preset', days: 30 }, ack: ['genie:Sales'] })
-  assert.deepEqual(body, { mode: 'snapshot', kind: 'chat', sessionId: '42', recipients: [{ kind: 'user', principal: 'a@x.com' }], expiresIn: { value: 30, unit: 'days' }, acknowledgedSources: ['genie:Sales'] })
+  const body = createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@example.com' }], expiry: { kind: 'preset', days: 30 }, ack: ['genie:Sales'] })
+  assert.deepEqual(body, { mode: 'snapshot', kind: 'chat', sessionId: '42', recipients: [{ kind: 'user', principal: 'a@example.com' }], expiresIn: { value: 30, unit: 'days' }, acknowledgedSources: ['genie:Sales'] })
   const art = createBody({ source: deck, recipients: [{ kind: 'group', principal: 'g' }], expiry: { kind: 'preset', days: 7 }, ack: [] })
   assert.deepEqual(art.artifact, { kind: 'deck', id: '7' })
   assert.equal(art.kind, 'artifact')
@@ -109,10 +109,10 @@ test('SH8 the roles a sharer may hand out: up to the admin maxRole and to their 
 })
 
 test('SH8 a live create body carries the mode and each recipient\'s role; a snapshot body still has none', () => {
-  const body = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }], expiry: { kind: 'preset', days: 7 }, ack: ['k'] })
+  const body = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@example.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }], expiry: { kind: 'preset', days: 7 }, ack: ['k'] })
   assert.equal(body.mode, 'live')
-  assert.deepEqual(body.recipients, [{ kind: 'user', principal: 'a@x.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }])
-  assert.equal(createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com' }], expiry: { kind: 'preset', days: 7 }, ack: [] }).mode, 'snapshot')
+  assert.deepEqual(body.recipients, [{ kind: 'user', principal: 'a@example.com', role: 'edit' }, { kind: 'group', principal: 'g', role: 'view' }])
+  assert.equal(createBody({ source: chat, recipients: [{ kind: 'user', principal: 'a@example.com' }], expiry: { kind: 'preset', days: 7 }, ack: [] }).mode, 'snapshot')
 })
 
 test('SH8 what a chat lets the caller do, by the share carried in the session payload', () => {
@@ -154,7 +154,7 @@ test('create bodies carry expiresIn: a custom 8 hours, and null for never (live 
   const custom = createBody({ source: chat, recipients: [], expiry: { kind: 'custom', value: 8, unit: 'hours' }, ack: [] })
   assert.deepEqual(custom.expiresIn, { value: 8, unit: 'hours' })
   assert.ok(!('expiresInDays' in custom))
-  const never = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@x.com', role: 'edit' }], expiry: { kind: 'never' }, ack: [] })
+  const never = createBodyLive({ source: chat, recipients: [{ kind: 'user', principal: 'a@example.com', role: 'edit' }], expiry: { kind: 'never' }, ack: [] })
   assert.ok('expiresIn' in never && never.expiresIn === null)
   assert.equal(never.mode, 'live')
 })

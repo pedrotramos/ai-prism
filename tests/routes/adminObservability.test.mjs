@@ -99,7 +99,7 @@ test('activity: the period is validated (90 days, ISO days, from <= to <= today)
       const r = await t.get(`/api/admin/observability/activity?${qs}`)
       assert.deepEqual([r.status, r.body.code], [400, 'bad_period'], qs)
     }
-    for (const u of ['not-an-email', `${TARGET}%`, 'a@b.c d', `${'x'.repeat(250)}@t.io`, 'a@b@c.io']) {
+    for (const u of ['not-an-email', `${TARGET}%`, 'a@b.c d', `${'x'.repeat(250)}@t.io`, 'a@b@example.com']) {
       const r = await t.get(`/api/admin/observability/activity?user=${encodeURIComponent(u)}`)
       assert.deepEqual([r.status, r.body.code], [400, 'invalid_user'], u)
     }

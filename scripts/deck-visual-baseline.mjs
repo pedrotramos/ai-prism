@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url'
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The numeric metrics every slide and deck carries (summed into the deck, averaged into the set). */
-export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'errors', 'warns']
+export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'inkFallback', 'errors', 'warns']
 
 /** The live hard cap of the Tier-2 benchmark (design-deck-generation §6, decision Q4): US$ 150. */
 export const DEFAULT_CAP_USD = 150
@@ -63,6 +63,8 @@ export function slideMetrics(report) {
     else m.warns++
   }
   m.contrastIncomplete = report.contrastIncomplete || 0
+  // text lines whose ink could not be measured (text_overlap kept its conservative geometry there)
+  m.inkFallback = Object.values(report.inkFallback || {}).reduce((a, n) => a + (Number(n) || 0), 0)
   m.colorDecls = report.metrics?.colorDecls ?? 0
   m.tokenColorDecls = report.metrics?.tokenColorDecls ?? 0
   return m
@@ -595,6 +597,7 @@ const REPORT_ROWS = [
   ['contrastIncomplete', 'Contrast incomplete (axe, goes to vision)'],
   ['fontFallback', 'Font fallback'],
   ['brokenAssets', 'Broken assets'],
+  ['inkFallback', 'Text lines without a measured ink box (overlap check conservative there)'],
   ['fallbackSlides', 'Fallback slides (engine last resort)'],
   ['missingSlides', 'Missing slides vs. the brief'],
   ['errors', 'Errors (all rules)'],

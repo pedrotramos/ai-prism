@@ -54,7 +54,7 @@ export function requestIdentity(
     const v = req.headers?.[name]
     return typeof v === 'string' && v.trim() ? v.trim() : null
   }
-  const email = header('x-forwarded-email') || (dev ? env.DATABRICKS_USER_EMAIL || 'local-dev@databricks.com' : null)
+  const email = header('x-forwarded-email') || (dev ? env.DATABRICKS_USER_EMAIL || 'ana.silva@example.com' : null)
   const token =
     header('x-forwarded-access-token') ||
     (dev ? env.DATABRICKS_USER_TOKEN || (env.LOCAL_DEV_MODE === '1' ? 'local-dev-token' : null) : null)

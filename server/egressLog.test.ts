@@ -19,7 +19,7 @@ test('logEgress writes one warn line with {event, surface, kind, hosts, count, r
   const c = capture()
   try {
     const logEgress = makeEgressLogger({ env: {}, now: () => 0 })
-    asUser('a@x.com', () => logEgress({ surface: 'answer', kind: 'image', hosts: ['evil.com', 'img.evil2.com'], route: 'POST /api/sessions/:id/messages' }))
+    asUser('a@example.com', () => logEgress({ surface: 'answer', kind: 'image', hosts: ['evil.com', 'img.evil2.com'], route: 'POST /api/sessions/:id/messages' }))
     assert.equal(c.lines.length, 1)
     assert.equal(c.lines[0]!.level, 'warn')
     assert.deepEqual(payload(c.lines[0]!), { event: 'egress_blocked', surface: 'answer', kind: 'image', hosts: ['evil.com', 'img.evil2.com'], count: 2, route: 'POST /api/sessions/:id/messages' })
@@ -77,12 +77,12 @@ test('logEgress is capped per user (EGRESS_LOG_PER_MIN, default 60) and refills 
     let t = 0
     const logEgress = makeEgressLogger({ env: { EGRESS_LOG_PER_MIN: '3' }, now: () => t })
     const emit = (email: string) => asUser(email, () => logEgress({ surface: 'answer', kind: 'image', hosts: ['evil.com'] }))
-    for (let i = 0; i < 10; i++) emit('a@x.com')
+    for (let i = 0; i < 10; i++) emit('a@example.com')
     assert.equal(c.lines.length, 3)
-    emit('b@x.com') // another user has its own bucket
+    emit('b@example.com') // another user has its own bucket
     assert.equal(c.lines.length, 4)
     t = 60_000
-    emit('a@x.com')
+    emit('a@example.com')
     assert.equal(c.lines.length, 5)
   } finally {
     c.restore()
@@ -93,7 +93,7 @@ test('logEgress default cap is 60 per minute per user', () => {
   const c = capture()
   try {
     const logEgress = makeEgressLogger({ env: {}, now: () => 0 })
-    for (let i = 0; i < 100; i++) asUser('a@x.com', () => logEgress({ surface: 'web_fetch', kind: 'url', hosts: ['evil.com'] }))
+    for (let i = 0; i < 100; i++) asUser('a@example.com', () => logEgress({ surface: 'web_fetch', kind: 'url', hosts: ['evil.com'] }))
     assert.equal(c.lines.length, 60)
   } finally {
     c.restore()

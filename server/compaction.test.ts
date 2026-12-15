@@ -18,7 +18,7 @@ const msg = (id: number, role: string, content = `texto ${id}`) => ({ id: String
 const thread = (n: number) =>
   Array.from({ length: n }, (_, i) => msg(i + 1, i % 2 === 0 ? 'user' : 'assistant'))
 
-const fakeReq = { email: 'a@x.com', token: 't' }
+const fakeReq = { email: 'a@example.com', token: 't' }
 
 test('applyCompaction uses the newest compaction whose anchor is in history', () => {
   const history = thread(10)
