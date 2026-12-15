@@ -89,6 +89,34 @@ test('AC3 switching the envelope off in this process stops the very next slot: n
   await e.stop()
 })
 
+test('AC3 an off signal during an in-flight claim prevents that claim from dispatching', async () => {
+  const c = clockAndDb(true)
+  let resolveClaim!: (result: Awaited<ReturnType<ScheduleDb['claim']>>) => void
+  const pending = new Promise<Awaited<ReturnType<ScheduleDb['claim']>>>((resolve) => (resolveClaim = resolve))
+  c.db.claim = async () => {
+    c.calls.push('claim')
+    return pending
+  }
+  const { e, dispatched } = start(c)
+  try {
+    await c.advance(3600_000)
+    assert.deepEqual(c.calls, ['loadState', 'claim'])
+    e.signal({ enabled: false })
+    const slotAt = new Date(c.now()).toISOString()
+    resolveClaim({
+      dispatches: [{ dispatchId: 'd1', ownerEmail: 'a@test.invalid', slotAt, bridgeJobId: 1, bridgeState: 'active', runs: [{ runId: 'r1', scheduleId: '1', slotAt }] }],
+      skipped: 0,
+      locked: false,
+      recovered: 0,
+      nextDueAt: new Date(c.now() + 3600_000),
+    })
+    await c.advance(0)
+    assert.equal(dispatched.length, 0)
+  } finally {
+    await e.stop()
+  }
+})
+
 test('schedulesEnvelopeEnabled(): false with no engine, then the cache (boot read, then signals), with no database read of its own', async () => {
   assert.equal(schedulesEnvelopeEnabled(), false, 'no engine: the feature is off')
   const c = clockAndDb(true)

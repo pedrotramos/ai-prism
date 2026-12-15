@@ -112,11 +112,13 @@ async function mk(owner: string, cadence: any = DAILY) {
   return S.createSchedule(owner, { name: SECRET_NAME, prompt: SECRET_PROMPT, cadence, language: 'pt', tools: ['web_search', 'genie_one'], model: 'm-1' })
 }
 
-// the exact allowlist (design-runner.md D.5, minus identityMode which §5.3 dropped, plus bridgeState/bridgeCode of §5.5)
-const ALLOWED = [
-  'avgCostUsd', 'bridgeCode', 'bridgeState', 'cadenceLabel', 'consecutiveFailures', 'createdAt', 'disabledReason', 'frequency', 'id', 'lastRunAt', 'lastRunStatus', 'model', 'nextRunAt',
-  'ownerEmail', 'ownerLastAccessedAt', 'pausedAt', 'pausedBy', 'pausedReason', 'runCount', 'status', 'toolNames', 'totalCostUsd',
+// The binding D.5 key set (design-runner.md D.5, the "admin sees" table), copied from the spec and NOT from the implementation. The allowed set is derived:
+// minus `identityMode` (design-schedules-jobs.md 5.3 dropped the identity mode), plus `bridgeState` and `bridgeCode` (5.5).
+const D5 = [
+  'id', 'ownerEmail', 'frequency', 'cadenceLabel', 'status', 'pausedBy', 'pausedReason', 'pausedAt', 'disabledReason', 'identityMode', 'toolNames', 'model', 'createdAt', 'nextRunAt',
+  'lastRunAt', 'lastRunStatus', 'lastErrorCode', 'runCount', 'avgCostUsd', 'totalCostUsd', 'consecutiveFailures', 'ownerLastAccessedAt',
 ]
+const ALLOWED = [...D5.filter((k) => k !== 'identityMode'), 'bridgeState', 'bridgeCode'].sort()
 
 test('AC1 the admin list: exactly the allowlisted keys, bridgeState from the bridge row, no content anywhere in the payload', { skip }, async () => {
   await reset()
@@ -137,6 +139,23 @@ test('AC1 the admin list: exactly the allowlisted keys, bridgeState from the bri
   const text = JSON.stringify(page)
   for (const leak of [SECRET_NAME, SECRET_PROMPT, '4242', 'prompt', 'session', 'turn_run', 'job_id', 'jobId']) assert.ok(!text.includes(leak), `the list never carries ${leak}`)
   assert.equal(page.nextCursor, null)
+})
+
+test('AC1 lastErrorCode is the last finished run\'s error CODE (never text); a newer success clears it; no run is null', async () => {
+  await reset()
+  const ana = email('ana')
+  const s = await mk(ana)
+  const lastOf = async () => (await adm((e, t) => A.listSchedulesForAdmin(e, t, {}))).items.find((r: any) => r.id === s.id).lastErrorCode
+  assert.equal(await lastOf(), null)
+  const run = (status: string, code: string | null, ago: string) =>
+    q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, error_code, claimed_at, finished_at) VALUES ($1::bigint, $2, now() - $3::interval, $4, $5, now() - $3::interval, now() - $3::interval)`, [s.id, ana, ago, status, code, ago])
+  await run('failed', 'gateway_error', '3 hours')
+  assert.equal(await lastOf(), 'gateway_error')
+  await run('failed', 'dispatch_timeout', '2 hours')
+  assert.equal(await lastOf(), 'dispatch_timeout', 'the latest run wins')
+  await run('succeeded', null, '1 hour')
+  assert.equal(await lastOf(), null, 'a newer success clears it')
+  assert.ok(!JSON.stringify(await adm((e, t) => A.listSchedulesForAdmin(e, t, {}))).includes('schedule_runs'))
 })
 
 test('AC1 an owner with no bridge row reads bridgeState none; filters and paging work', { skip }, async () => {
@@ -266,4 +285,36 @@ test('the envelope is enforced at creation: max per user and the frequency floor
   await adm((e, t) => A.writeScheduleEnvelope(e, t, { maxPerUser: 5, minFrequency: 'weekly' }))
   await assert.rejects(mk(email('c'), { freq: 'weekdays', minute: 0, hour: 8, tz: 'UTC' }), (e: any) => e.code === 'frequency_below_floor')
   await mk(email('d'), { freq: 'monthly', minute: 0, hour: 8, monthday: 1, tz: 'UTC' })
+})
+
+test('the per-user schedule cap is atomic when two creates race', { skip }, async () => {
+  await reset()
+  await adm((e, t) => A.writeScheduleEnvelope(e, t, { maxPerUser: 1 }))
+  const owner = email('racing-owner')
+  const results = await Promise.allSettled([mk(owner, DAILY), mk(owner, DAILY)])
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1)
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [owner]))[0].n, 1)
+})
+
+test('a replica with a stale enabled cache cannot claim after another replica turns the envelope off', { skip }, async () => {
+  await reset()
+  await adm((e, t) => A.writeScheduleEnvelope(e, t, { enabled: true }))
+  const owner = email('stale-replica')
+  const schedule = await mk(owner, HOURLY)
+  await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
+  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
+  const { loadScheduleState, claimScheduleDispatches } = await import('./agentScheduler.ts')
+  const cached = await loadScheduleState()
+  assert.equal(cached.enabled, true)
+  await q(`UPDATE app_settings SET value = 'false'::jsonb WHERE key = 'schedules_enabled'`)
+  const result = await claimScheduleDispatches({
+    instanceId: 'qa-stale-replica',
+    limit: 50,
+    graceMs: 60 * 60_000,
+    staleMs: 30 * 60_000,
+    now: new Date(),
+    next: S.nextSlot,
+    failureThreshold: 3,
+  })
+  assert.equal(result.dispatches.length, 0)
 })
