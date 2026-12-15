@@ -3,6 +3,7 @@
 //   GET    /api/schedules/bridge   { state: none|active|broken, code?, jobId?, scriptVersion?, verifiedAt?, jobTags, minVersion, appName }
 //   POST   /api/schedules/bridge   { jobId, scriptVersion, acl: { spLevel, otherManagers } }  → the same shape, verified
 //   DELETE /api/schedules/bridge   forget the registration (idempotent)
+//   POST   /api/schedules/fire     { dispatchId }  → the bridge, as the user, asks the app to run a dispatch's turns (sched-t3, below)
 //
 // POST is called by the activation page with an exchanged token, as the user. The app then reads the job as the app SP (CAN_MANAGE_RUN:
 // jobs/get only) and refuses a bridge that is not exactly what activation makes (server/scheduler/bridgeVerify.ts). The app never
@@ -20,6 +21,8 @@ import { defaultSpJobs } from '../scheduler/spJobs.ts'
 import type { SpJobs } from '../scheduler/spJobs.ts'
 import { getResourceTags } from '../resourceTags.ts'
 import { logger } from '../log.ts'
+import { getFireDeps } from '../scheduler/fireRuns.ts'
+import type { FireDeps } from '../scheduler/fireRuns.ts'
 
 /** Oldest script the app still accepts; raise it when bridge.py changes in a way the app depends on. */
 export const SCHEDULE_BRIDGE_MIN_VERSION = 1
@@ -34,7 +37,11 @@ export interface ScheduleRouteDeps {
   env?: Env
   minVersion?: number
   now?: () => Date
+  /** the fire path (tests); production: the wiring server/scheduler/fireWiring.ts sets */
+  fire?: FireDeps
 }
+
+const DISPATCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 interface Registration {
   jobId: number
@@ -158,6 +165,38 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
       res.json(view(null))
     } catch (e) {
       fail(res, e, 'remove')
+    }
+  })
+
+  // POST /api/schedules/fire (design 5.4, 14.1): called by the bridge job AS THE USER (an exchanged token, audience = this app). The identity is the proxy's;
+  // the dispatch must be the caller's own, and anyone else's is indistinguishable from none (404). The turns then run as that user, one chat per run.
+  app.post('/api/schedules/fire', auth, guard, async (req, res) => {
+    const dispatchId = (req.body as { dispatchId?: unknown } | undefined)?.dispatchId
+    if (typeof dispatchId !== 'string' || !DISPATCH_ID.test(dispatchId)) return void res.status(400).json({ error: 'invalid_dispatch', code: 'invalid_dispatch' })
+    const f = deps.fire ?? getFireDeps()
+    if (!f) return void res.status(503).json({ error: 'schedules_unavailable', code: 'schedules_unavailable' })
+    try {
+      const a = authed(req)
+      res.setHeader('Cache-Control', 'private, no-store')
+      const r = await f.claim(a.email, a.token, dispatchId)
+      switch (r.kind) {
+        case 'not_found':
+          return void res.status(404).json({ error: 'not_found', code: 'not_found' })
+        case 'not_dispatched':
+          return void res.status(409).json({ error: 'not_dispatched', code: 'not_dispatched' })
+        case 'gone':
+          return void res.status(410).json({ error: 'dispatch_expired', code: 'dispatch_expired' })
+        case 'already':
+          return void res.status(200).json({ status: 'already_started' })
+        case 'started':
+          // the fire arrived: no watchdog, and the bridge works (the degraded streak is over)
+          f.watchdog.fired(dispatchId)
+          f.degraded.recordSuccess()
+          f.start({ ownerEmail: a.email, token: a.token, runs: r.runs })
+          return void res.status(202).json({ status: 'started', started: r.runs.length })
+      }
+    } catch (e) {
+      fail(res, e, 'fire')
     }
   })
 }
