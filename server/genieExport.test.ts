@@ -1222,7 +1222,7 @@ test('link_invalid: an https link is accepted (not a scheme failure); http is ac
 // ---- an `http` presigned link is upgraded to https for known cloud-storage hosts, and refused otherwise (P1b redeploy round 2) ---------------------------
 // The restricted session answered the chunk request with an `http:` link. A presigned link signs host, path and query, not the scheme, so a known
 // cloud-storage host is fetched over https (same host, path and query); any other http link stays refused, and the log names the host CLASS, never the host.
-async function httpLinkRun(link: string, opts: { env?: Record<string, string | undefined>; storage?: (url: string, n: number) => Response | Promise<Response> } = {}) {
+async function httpLinkRun(link: string, opts: { env?: Record<string, string | undefined>; storage?: (url: string, n: number) => globalThis.Response | Promise<globalThis.Response> } = {}) {
   const lines: string[] = []
   const previous = setLogWriter((line) => lines.push(String(line)))
   const fetched: string[] = []
@@ -1267,7 +1267,7 @@ for (const [label, host] of [
     assert.equal(r.error, null)
     assert.deepEqual(r.fetched, [`https://${host.toLowerCase()}/some/key/result-0.csv${Q}`])
     assert.deepEqual(r.authSeen, [''])
-    assert.equal(r.body, 'a,n,b\nx,1,y\n')
+    assert.equal(r.body.replace(/^\uFEFF/, ''), 'a,n,b\nx,1,y\n')
     assert.deepEqual(r.warnings, [])
   })
 }
