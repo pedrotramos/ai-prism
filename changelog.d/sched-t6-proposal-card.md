@@ -7,3 +7,7 @@
 ### Deploy notes
 
 - The per-user maximum and the shortest interval of a proposal come from `SCHEDULES_MAX_PER_USER` (default 10) and `SCHEDULES_MIN_FREQUENCY` (`hourly`, `daily`, `weekly` or `monthly`; default `hourly`) until the admin envelope (T7) takes over.
+
+### Security
+
+- A scheduled-task proposal can only be accepted by the user it was staged for. The assistant's card records the turn's user, accept requires it to match the caller, and a proposal copied into another chat (a forked shared chat) is read-only, shows no Schedule button and answers 404 if accepted. A malformed proposal id gets the same 404 as an unknown or foreign one. The per-user maximum and the shortest interval now come from the admin's envelope.

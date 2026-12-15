@@ -65,7 +65,15 @@ export function studioAgentsLockName(ownerEmail: string): string {
   return `studio_agents:${ownerEmail}`
 }
 
-/** Per-owner lock of saving a schedule: the proposal's single use, the per-user count and the insert are one step per owner (server/db/schedules.ts acceptScheduleProposal). */
+/** Per-owner lock of creating a schedule: the envelope's max-per-user count and the insert are one step per owner (server/db/schedulesAdmin.ts assertWithinEnvelope). */
 export function schedulesLockName(ownerEmail: string): string {
   return `schedules:${ownerEmail}`
+}
+
+/**
+ * The envelope switch against the claim: writeScheduleEnvelope takes it exclusively when it changes `schedules_enabled`, the schedule claim takes it too
+ * (server/db/agentScheduler.ts claimScheduleDispatches), so an off commit and a claim never interleave (design 5.5, the global stop).
+ */
+export function schedulesEnvelopeLockName(): string {
+  return 'schedules_envelope'
 }

@@ -21,6 +21,8 @@ export interface ProposalBlock {
   nextRunAt: string | null
   language?: 'pt' | 'en' | 'es'
   refusal?: string
+  /** a copy of someone else's proposal (a forked share): shown, never schedulable */
+  readOnly?: boolean
 }
 
 export type AcceptResult =

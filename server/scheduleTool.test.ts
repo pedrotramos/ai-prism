@@ -5,7 +5,7 @@
 //   node --test server/scheduleTool.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scheduleToolDef, invokeScheduleTool, sanitizeScheduleProposal, checkEnvelope, scheduleEnvelope, SCHEDULE_TOOL_NAME, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
+import { scheduleToolDef, invokeScheduleTool, sanitizeScheduleProposal, checkEnvelope, SCHEDULE_TOOL_NAME, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { extractPrismBlocks, detectCapabilities } from './blocks.ts'
 import { buildToolDefs } from './tools.ts'
@@ -26,7 +26,7 @@ function setup(over: { count?: number; envelope?: Loose; tz?: string } = {}) {
       calls.count.push(owner)
       return over.count ?? 0
     },
-    envelope: over.envelope ?? { floor: 'hourly', maxPerUser: 10 },
+    envelope: over.envelope ?? { minFrequency: 'hourly', maxPerUser: 10 },
   }
   const resolver = { kind: SCHEDULE_TOOL_KIND, ...(over.tz ? { tz: over.tz } : {}) }
   return { calls, artifacts, ctx, deps, resolver }
@@ -84,13 +84,13 @@ test('a cadence below the floor is a refusal ON the card: sub-hour frequencies a
   assert.equal(staged(a.artifacts).type, 'schedule-proposal')
   assert.equal(staged(a.artifacts).refusal, 'schedule_too_frequent')
   assert.equal(staged(a.artifacts).nextRunAt, null)
-  const b = setup({ envelope: { floor: 'daily', maxPerUser: 10 } })
+  const b = setup({ envelope: { minFrequency: 'daily', maxPerUser: 10 } })
   await invokeScheduleTool(b.resolver, { ...ARGS, frequency: 'hourly' }, b.ctx, b.deps)
   assert.equal(staged(b.artifacts).refusal, 'schedule_too_frequent')
 })
 
 test('over the per-user maximum is a refusal on the card', async () => {
-  const { artifacts, ctx, deps, resolver } = setup({ count: 10, envelope: { floor: 'hourly', maxPerUser: 10 } })
+  const { artifacts, ctx, deps, resolver } = setup({ count: 10, envelope: { minFrequency: 'hourly', maxPerUser: 10 } })
   await invokeScheduleTool(resolver, ARGS, ctx, deps)
   assert.equal(staged(artifacts).refusal, 'schedule_limit')
 })
@@ -108,18 +108,26 @@ test('an invalid zone or time is refused on the card, never thrown at the model'
 })
 
 test('checkEnvelope: floor order and the maximum', () => {
-  const env = { floor: 'daily' as const, maxPerUser: 2 }
+  const env = { minFrequency: 'daily' as const, maxPerUser: 2 }
   assert.equal(checkEnvelope({ freq: 'hourly', minute: 0, tz: 'UTC' }, 0, env), 'schedule_too_frequent')
   assert.equal(checkEnvelope({ freq: 'daily', minute: 0, hour: 1, tz: 'UTC' }, 0, env), null)
   assert.equal(checkEnvelope({ freq: 'weekly', minute: 0, hour: 1, weekday: 1, tz: 'UTC' }, 2, env), 'schedule_limit')
 })
 
-test('scheduleEnvelope reads the defaults: hourly floor, a finite maximum', () => {
-  const e = scheduleEnvelope({})
-  assert.equal(e.floor, 'hourly')
-  assert.ok(e.maxPerUser > 0 && Number.isInteger(e.maxPerUser))
-  assert.equal(scheduleEnvelope({ SCHEDULES_MAX_PER_USER: '3', SCHEDULES_MIN_FREQUENCY: 'daily' }).maxPerUser, 3)
-  assert.equal(scheduleEnvelope({ SCHEDULES_MIN_FREQUENCY: 'daily' }).floor, 'daily')
+test('the block records who it was staged for: the turn\'s user, lower-cased, and it survives the sanitizer', async () => {
+  const { artifacts, ctx, deps, resolver } = setup()
+  await invokeScheduleTool(resolver, ARGS, { ...ctx, email: 'Ana@Example.com' }, deps)
+  assert.equal(staged(artifacts).stagedBy, 'ana@example.com')
+  assert.equal(sanitizeScheduleProposal(staged(artifacts))?.stagedBy, 'ana@example.com')
+})
+
+test('without an injected envelope the tool reads the admin\'s (one read), not a constant', async () => {
+  const { artifacts, ctx, deps, resolver } = setup()
+  const reads: string[] = []
+  const { envelope: _drop, ...rest } = deps
+  await invokeScheduleTool(resolver, { ...ARGS, frequency: 'hourly' }, ctx, { ...rest, readEnvelope: async (o) => (reads.push(o), { minFrequency: 'weekly', maxPerUser: 3 }) })
+  assert.deepEqual(reads, ['ana@example.com'])
+  assert.equal(staged(artifacts).refusal, 'schedule_too_frequent')
 })
 
 test('the staged block survives the answer commit path; a block the MODEL wrote does not', async () => {

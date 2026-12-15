@@ -50,5 +50,6 @@ export default {
   'schedules.proposal.refused.proposal_expired': "This proposal expired. Ask again to get a new one.",
   'schedules.proposal.refused.proposal_used': "This proposal was already used. Ask again to schedule it once more.",
   'schedules.proposal.refused.proposal_invalid': "This proposal isn't valid. Ask again to get a new one.",
+  'schedules.proposal.readOnly': "This proposal comes from a shared chat. Ask in your own chat to schedule it.",
   'schedules.proposal.refused.generic': "This task can't be scheduled right now.",
 }

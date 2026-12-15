@@ -153,6 +153,26 @@ When an operator sets `AGENTS_ENABLED=1` and an administrator turns scheduled ag
 
 Residual risks, recorded on purpose: an administrator may approve their own agent (audited); the stopped-app case above left a `running` row for about 15 minutes; whether a restricted serving endpoint needs an explicit grant for the service principal, and the run-time `sp_no_user_credentials` path, were not exercised live (the save-time refusals were). An attempt to forge an approved row naming a personal service with an `UPDATE` (as the no-user admin identity) was undone by the database guard: the row went back to `draft` with the approval cleared, and run-now answered `409 not_approved`. Inserting an already-approved row as the seed identity was not tried.
 
+### 3.2.1 Scheduled tasks that run as the user: the bridge edge
+
+[Scheduled tasks](schedules.md) run a turn **as the person**, through one bridge job per user (`SCHEDULES_ENABLED=1`). Trust boundaries: (1) browser to app, unchanged; (2) the app service principal to the user's bridge job, `CAN_MANAGE_RUN` only; (3) bridge to app, a platform-minted token with the app as audience, the app's scopes, 1 h, `sub` = the user; (4) inside the job, the user's full rights, and **only the user's own file runs there**.
+
+**The new edge, said plainly.** A compromised app service principal can start a user's bridge at a time it picks. That gives the app a user token for that person **while they are away**. Today the app gets one only while the person is active. The **scope** is no wider (the app's `user_api_scopes`, the same as an interactive turn); the **window** is wider.
+
+| Threat | Control |
+|---|---|
+| The app triggers bridges at will | The bridge's own ceiling of 48 fires per 24 h, counted from the job's run history by code the service principal cannot change; `fire` accepts only a `dispatched` run of the caller's own, at most 30 minutes old, once; the user revokes by deleting the job or removing the grant; the administrator by switching the envelope off or disabling the app. The activation copy discloses the edge |
+| The app rewrites the bridge code, then triggers it (full user rights) | `bridge.py` is in the user's home, which the service principal cannot write; the activation notebook is in the deployed bundle folder, where the service principal holds **no** permission and which is never `/Workspace/Shared`; the deploy's configuration job asserts that and fails the deploy otherwise. The registration check refuses any service-principal level above `CAN_MANAGE_RUN` (`sp_permission_too_broad`) |
+| The bridge's access list is widened after registration | **Residual risk, recorded.** `CAN_MANAGE_RUN` cannot read the permission list (403), so registration relies on the owner's self-report. Only the owner or a workspace administrator can widen it. Bounded by: a settings re-check at most every 24 h (task path, `run_as`, cron, trigger, tags give `bridge_unverified`), and `bridge.py` reading its own ACL on every fire and refusing to fire. Never widen that ACL |
+| The token exchange | The script hard-codes the one exchange that works (personal-access-token subject type, access-token requested type), requests the app's live effective scopes, never `all-apis`, and never prints a token |
+| Secrets and PII | No new secret, nothing in Lakebase, nothing in job parameters except the dispatch id. Job names carry the owner's e-mail (as `run_as` does in billing), visible to workspace administrators already. No prompt or answer enters the job |
+| Tools in a scheduled turn | The owner's enabled tools, admitted again at each run (`admission.ts`); the identity is the user, and the scheduled-turn route never reaches the service-principal path (a lint test enforces it) |
+
+**Rejected alternatives.**
+
+- **N3, the sandbox scope (zero clicks).** It would let the app run arbitrary code as the user whenever they are active, with a credential of undocumented scope: `all-apis` by another door. Beta and off by default. Rejected.
+- **N4, `workspace.workspace` so the app writes the activation code into the user's home.** It saves no click (the user still runs the page once), and the app could then **rewrite `bridge.py`** and trigger it with full user rights. Rejected, with a standing rule: **never add `workspace.workspace`, `jobs`, `sandbox` or `all-apis` (or a file-write scope on a home) to `user_api_scopes`.** A test over `databricks.yml` fails the build if one appears.
+
 ---
 
 ### 3.3 Model-output egress: the model's text is an outbound channel

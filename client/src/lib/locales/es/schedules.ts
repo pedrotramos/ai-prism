@@ -50,5 +50,6 @@ export default {
   'schedules.proposal.refused.proposal_expired': "Esta propuesta venció. Pídela de nuevo para recibir otra.",
   'schedules.proposal.refused.proposal_used': "Esta propuesta ya se usó. Pídela de nuevo para programarla otra vez.",
   'schedules.proposal.refused.proposal_invalid': "Esta propuesta no es válida. Pídela de nuevo para recibir otra.",
+  'schedules.proposal.readOnly': "Esta propuesta viene de un chat compartido. Pídela en tu propio chat para programarla.",
   'schedules.proposal.refused.generic': 'No se puede programar esta tarea ahora.',
 }

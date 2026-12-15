@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/user-guide.md source-hash=0d1e424fd4d8b99ea2d0ff8ade88635f1391e721 status=machine -->
+<!-- i18n: source=docs/user-guide.md source-hash=606b980a1447f5786e9237e968ca263f2f5915d8 status=machine -->
 # Guía del usuario
 
 [English](../user-guide.md) · [Português (Brasil)](../pt-BR/user-guide.md) · **Español**
@@ -132,9 +132,11 @@ este orden:
    Prism, arriba, hace lo mismo.
 2. **Buscar conversaciones** abre la página Historial con el cuadro de búsqueda
    listo.
-3. **Proyectos**, **Agentes** y **Costos**. **Agentes** aparece cuando los
-   agentes programados están activados en tu organización; **Costos** es solo
-   para administradores.
+3. **Proyectos** y **Agentes**. **Agentes** aparece cuando los agentes
+   programados están activados en tu organización. Los administradores
+   encuentran **Costos** y **Observabilidad** en el menú de la cuenta (haz clic
+   en tu nombre o avatar, abajo a la izquierda; el menú muestra un chevron), no
+   en esta lista.
 4. **Tus proyectos**, cada uno con un puntito de color y un **+** que empieza una
    conversación dentro de él, seguidos de **tus conversaciones**, de la más
    nueva a la más antigua, agrupadas en Hoy, Ayer, Últimos 7 días, Últimos 30
@@ -145,10 +147,11 @@ este orden:
    "Estimación a precio de lista". Es la misma cifra del indicador de costo, y
    cada usuario ve la suya. Si no se puede cargar, lo avisa y ofrece
    **Reintentar**; una cifra desactualizada queda marcada.
-6. **Tu cuenta**, abajo a la izquierda: el correo con el que iniciaste sesión,
-   un botón que alterna entre el tema claro y el oscuro y el engranaje que abre
-   la Configuración. En el teléfono, el engranaje cierra la barra lateral y abre
-   la Configuración.
+6. **Tu cuenta**, abajo a la izquierda: tu nombre y correo, con un chevron que
+   indica que se puede pulsar. Púlsalo para abrir el menú de la cuenta:
+   **Configuración**, **Apariencia** (Sistema, Claro u Oscuro), **Idioma de la
+   interfaz** y, para administradores, **Costos** y **Observabilidad**. En el
+   teléfono, la barra lateral se cierra al abrir la Configuración.
 
 Mientras la lista carga ves filas grises del mismo tamaño, para que nada salte
 cuando llegan las conversaciones. Sin conversaciones aún, la lista lo dice y
@@ -158,8 +161,9 @@ ofrece **Empezar la primera conversación**.
 
 En el computador, la flecha junto al logotipo contrae la barra lateral en un
 carril estrecho con las mismas acciones como iconos: expandir, Nueva
-conversación, Buscar conversaciones, Proyectos, Agentes, Costos, el tema,
-Configuración y tu cuenta. Pasa el ratón sobre un icono para ver su nombre. Tu
+conversación, Buscar conversaciones, Proyectos, Agentes y tu
+cuenta. El icono de la cuenta abre el mismo menú de la cuenta (Configuración,
+Apariencia, Idioma de la interfaz y, para administradores, Costos y Observabilidad). Pasa el ratón sobre un icono para ver su nombre. Tu
 elección se recuerda en este navegador.
 
 La barra lateral se vuelve carril por sí sola cuando la ventana mide 1100 px o
@@ -250,8 +254,8 @@ idioma de la interfaz en **Predeterminado (navegador)** (Configuración,
 Preferencias), AI Prism sigue el idioma del navegador. Si el navegador usa
 cualquier otro idioma, la interfaz se muestra en inglés.
 
-El tema sigue tu sistema (claro u oscuro) hasta que elijas uno: usa el botón de luna al final de la barra
-lateral, o **Apariencia** en Configuración → Preferencias, que ofrece **Sistema**, **Claro** y **Oscuro**.
+El tema sigue tu sistema (claro u oscuro) hasta que elijas uno: abre el menú de la cuenta (pulsa tu nombre o avatar, abajo a la izquierda de la
+barra lateral) y elige **Apariencia**, o usa **Apariencia** en Configuración → Preferencias, que ofrece **Sistema**, **Claro** y **Oscuro**.
 Cambiar entre los temas claro y oscuro hace que los colores cambien
 suavemente en 200 ms. Si el sistema operativo está configurado para reducir
 el movimiento, el cambio es instantáneo.

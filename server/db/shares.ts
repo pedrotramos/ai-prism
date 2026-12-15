@@ -798,6 +798,12 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
           continue
         }
         const next: Row = { ...(b as Row) }
+        // a scheduled-task proposal was staged for the SOURCE owner: the copy is read-only (the card shows no Schedule button) and accept refuses it anyway,
+        // because it names the source owner (server/db/schedules.ts acceptScheduleProposal)
+        if (next.type === 'schedule-proposal') {
+          next.readOnly = true
+          delete next.acceptedScheduleId
+        }
         let dropped = false
         for (const kind of ARTIFACT_KINDS) {
           const field = BLOCK_ID[kind]

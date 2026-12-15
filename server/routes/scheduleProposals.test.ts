@@ -32,18 +32,18 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 
 const ID = '11111111-1111-4111-8111-111111111111'
 
-async function serve(o: { enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome); envelope?: Loose } = {}) {
-  const calls: Array<{ owner: string; id: string; check: Parameters<ProposalStore['accept']>[2] }> = []
+async function serve(o: { enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome) } = {}) {
+  const calls: Array<{ owner: string; id: string }> = []
   const store: ProposalStore = {
-    async accept(owner, id, check) {
-      calls.push({ owner, id, check })
+    async accept(owner, id) {
+      calls.push({ owner, id })
       const out = o.outcome ?? { kind: 'not_found' }
       return typeof out === 'function' ? out(owner, id) : out
     },
   }
   const app = express()
   app.use(express.json())
-  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: o.enabled === false ? '' : '1' }, envelope: o.envelope ?? { floor: 'hourly', maxPerUser: 10 } })
+  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: o.enabled === false ? '' : '1' } })
   const server = await new Promise<import('node:http').Server>((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s))
   })
@@ -122,16 +122,6 @@ test('refusals map to 422 (below the floor), 409 (her maximum) and 400 (invalid 
     assert.equal(r.body.code, code)
     await s.close()
   }
-})
-
-test('the envelope the store is given is the floor and the maximum of the route, counted by the store under its lock', async () => {
-  const s = await serve({ outcome: created('active', false), envelope: { floor: 'daily', maxPerUser: 2 } })
-  await s.post({ proposalId: ID })
-  const check = s.calls[0]!.check
-  assert.equal(check({ freq: 'hourly', minute: 0, tz: 'UTC' }, 0), 'schedule_too_frequent')
-  assert.equal(check({ freq: 'daily', minute: 0, hour: 1, tz: 'UTC' }, 0), null)
-  assert.equal(check({ freq: 'weekly', minute: 0, hour: 1, weekday: 1, tz: 'UTC' }, 2), 'schedule_limit')
-  await s.close()
 })
 
 test('feature off: 404 schedules_disabled and no store call at all; no identity: 401', async () => {

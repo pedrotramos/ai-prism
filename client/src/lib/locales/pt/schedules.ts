@@ -50,5 +50,6 @@ export default {
   'schedules.proposal.refused.proposal_expired': "Esta proposta expirou. Peça de novo para receber outra.",
   'schedules.proposal.refused.proposal_used': "Esta proposta já foi usada. Peça de novo para agendar mais uma vez.",
   'schedules.proposal.refused.proposal_invalid': "Esta proposta não é válida. Peça de novo para receber outra.",
+  'schedules.proposal.readOnly': "Esta proposta vem de uma conversa compartilhada. Peça na sua própria conversa para agendá-la.",
   'schedules.proposal.refused.generic': 'Não é possível agendar esta tarefa agora.',
 }

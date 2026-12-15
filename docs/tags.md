@@ -81,6 +81,7 @@ The validations are the same in `deploy.sh`, `deploy.ps1`, the notebook, and the
 | AI Gateway calls (chat, embeddings, images, transcription) | `usage_context` on every call, set at runtime | `system.serving.endpoint_usage.usage_context` |
 | SQL Warehouse statements (UC tools, UDF, app queries) | `query_tags` on every call, set at runtime | `system.query.history.query_tags` |
 | App (Databricks App) | has no `tags` field; only a **serverless usage policy** (below) | `system.billing.usage` (`usage_metadata.usage_policy_id`) |
+| Scheduled-task bridge jobs (one per user, created at activation) | `tags` on the job, set by the activation page | `system.billing.usage.custom_tags`, with `identity_metadata.run_as` for the person |
 
 Notes:
 
@@ -93,6 +94,19 @@ Notes:
   object. The others (the built-in one included) are still applied.
 - Tagging functions requires Databricks Runtime 18.1 or later. On runtimes that do not support
   the operation, the auto-config **warns and continues** (it does not fail the deploy).
+
+### Bridge job tags (scheduled tasks)
+
+Each bridge job in [scheduled tasks](schedules.md) carries three tags of its own, plus the installation's resource tags
+(the app receives them from `AI_PRISM_RESOURCE_TAGS` and passes them to the activation page):
+
+| Tag | Value | Use |
+|---|---|---|
+| `ai_prism_app` | the installation's app tag (the app name, or `AI_PRISM_COST_TAG`) | cost attribution; the registration check rejects a job whose value differs |
+| `ai_prism_kind` | `schedule_bridge` | finds the bridges (cleanup snippet in `docs/schedules.md`); also checked at registration |
+| `ai_prism_bridge_version` | the script version `N` | tells which `bridge.py` a job runs |
+
+No e-mail goes in a tag: `identity_metadata.run_as` already names the person.
 
 ### Cost tag per installation (`AI_PRISM_COST_TAG`)
 

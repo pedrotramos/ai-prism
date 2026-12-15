@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/tags.md source-hash=3df825e2ce53a75b3ff41e12f03af27ce87675cd status=current -->
+<!-- i18n: source=docs/tags.md source-hash=a0c1fccc3a1512061352adb9d8a421fa5a2763ce status=current -->
 # Tags de recurso e atribuição de custo
 
 [English](../tags.md) · **Português (Brasil)** · [Español](../es/tags.md)
@@ -82,6 +82,7 @@ As validações valem igual no `deploy.sh`, no `deploy.ps1`, no notebook e no ru
 | Chamadas ao AI Gateway (chat, embeddings, imagens, transcrição) | `usage_context` em toda chamada, no runtime | `system.serving.endpoint_usage.usage_context` |
 | Statements do SQL Warehouse (ferramentas UC, UDF, consultas do app) | `query_tags` em toda chamada, no runtime | `system.query.history.query_tags` |
 | App (Databricks App) | não tem campo `tags`; só uma **serverless usage policy** (abaixo) | `system.billing.usage` (`usage_metadata.usage_policy_id`) |
+| Jobs de bridge das tarefas agendadas (um por usuário, criados na ativação) | `tags` no job, definidas pela página de ativação | `system.billing.usage.custom_tags`, com `identity_metadata.run_as` para a pessoa |
 
 Observações:
 
@@ -95,6 +96,19 @@ Observações:
   fora daquele objeto; as outras (inclusive a embutida) seguem aplicadas.
 - Marcar funções exige Databricks Runtime 18.1 ou mais novo. Em runtimes que não suportam
   a operação, o auto-config **avisa e segue** (não derruba o deploy).
+
+### Tags dos jobs de bridge (tarefas agendadas)
+
+Cada job de bridge das [tarefas agendadas](schedules.md) carrega três tags próprias, mais as tags de recurso da
+instalação (o app as recebe de `AI_PRISM_RESOURCE_TAGS` e as repassa à página de ativação):
+
+| Tag | Valor | Uso |
+|---|---|---|
+| `ai_prism_app` | a tag do app da instalação (o nome do app, ou `AI_PRISM_COST_TAG`) | atribuição de custo; a verificação de registro rejeita um job com valor diferente |
+| `ai_prism_kind` | `schedule_bridge` | localiza as bridges (trecho de limpeza em `docs/schedules.md`); também verificada no registro |
+| `ai_prism_bridge_version` | a versão `N` do script | indica qual `bridge.py` o job executa |
+
+Nenhum e-mail vai em tag: `identity_metadata.run_as` já nomeia a pessoa.
 
 ### Tag de custo por instalação (`AI_PRISM_COST_TAG`)
 

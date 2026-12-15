@@ -81,7 +81,7 @@ test('the card shows the label, the next run, the prompt and the financial notic
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
   noJobWords(await card.innerText())
-  await page.waitForTimeout(300)
+  await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toBeEnabled() // the card has settled
   expect(s.accepts).toHaveLength(0)
   expect(s.writes).toBe(0)
   await shot(page, 'card-dark-en')
@@ -165,6 +165,16 @@ test('an expired or used proposal (410) is explained on the card', async ({ brow
     await expect(card.getByRole('alert')).toContainText(code === 'proposal_expired' ? /expired/i : /already used/i)
     await ctx.close()
   }
+})
+
+test('a forked copy (readOnly) shows the proposal with no Schedule or Dismiss button and says why', async ({ browser }) => {
+  const { ctx, page, card, s } = await open(browser, { block: PROPOSAL({ readOnly: true }) })
+  await expect(card).toContainText('Summarise last week sales by region')
+  await expect(card).toContainText('comes from a shared chat')
+  await expect(card.getByRole('button')).toHaveCount(0)
+  expect(s.accepts).toHaveLength(0)
+  await shot(page, 'card-readonly')
+  await ctx.close()
 })
 
 test('Dismiss hides the card and writes nothing', async ({ browser }) => {

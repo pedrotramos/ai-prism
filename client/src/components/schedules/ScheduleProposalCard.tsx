@@ -69,7 +69,8 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
     }
     setHidden(true)
   }
-  const open = phase.kind === 'idle' || phase.kind === 'saving' || phase.kind === 'failed'
+  const readOnly = block.readOnly === true
+  const open = !readOnly && (phase.kind === 'idle' || phase.kind === 'saving' || phase.kind === 'failed')
 
   return (
     <section data-testid="schedule-proposal" data-block="schedule-proposal" aria-label={t('schedules.proposal.title')} className="rounded-card border border-border bg-raised px-4 py-3 my-3 space-y-3">
@@ -96,6 +97,7 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
       <p data-testid="schedule-proposal-notice" className="text-label text-muted">
         {t('schedules.proposal.notice')}
       </p>
+      {readOnly && <p className="text-label text-muted">{t('schedules.proposal.readOnly')}</p>}
       {phase.kind === 'refused' && (
         <p role="alert" className="text-label text-[var(--danger)]">
           {t(refusalKey(phase.code))}
@@ -112,7 +114,7 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
           {phase.paused ? t('schedules.proposal.donePaused') : t('schedules.proposal.done')}
         </p>
       )}
-      {(open || phase.kind === 'refused') && (
+      {!readOnly && (open || phase.kind === 'refused') && (
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={dismiss} disabled={phase.kind === 'saving'} className={`${btn} border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)]`}>
             {t('schedules.proposal.dismiss')}

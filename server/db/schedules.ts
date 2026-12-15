@@ -10,6 +10,7 @@ import { nextOccurrence } from '../agents/schedule.ts'
 import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
+import { assertWithinEnvelope } from './schedulesAdmin.ts'
 import { schedulesLockName } from '../lockKeys.ts'
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
@@ -136,7 +137,12 @@ async function insertSchedule(c: DbClient, ownerEmail: string, input: ScheduleIn
 
 /** Creates a schedule and its content in one transaction, as the owner. Tells this process's engine the new slot (no read). */
 export async function createSchedule(ownerEmail: string, input: ScheduleInput): Promise<ScheduleRow> {
-  const made = await withTx(ownerEmail, null, (c: DbClient) => insertSchedule(c, ownerEmail, input))
+  const freq = parseCadence(input.cadence).freq
+  const made = await withTx(ownerEmail, null, async (c: DbClient) => {
+    // the admin's envelope: the hourly floor and the per-owner cap (ScheduleError 'frequency_below_floor' | 'schedules_limit'), counted under the owner's lock
+    await assertWithinEnvelope(c, ownerEmail, freq)
+    return insertSchedule(c, ownerEmail, input)
+  })
   if (made.nextRunAt) notifySchedulesChanged({ nextDueAt: made.nextRunAt })
   return made
 }
@@ -159,13 +165,14 @@ export type AcceptOutcome =
  *     user's id is not_found), at most PROPOSAL_TTL_MS old. The text, cadence and zone are read from it; nothing the client sent is used;
  *   - it is single use: the schedule's id is written into the staged block, and a second accept (a double click, two tabs, a retry) gets that schedule
  *     back (`exists`), or `used` when she has since deleted it. The lock makes two overlapping accepts one;
- *   - the envelope (`check`: the floor and her maximum, counted under the lock) and the bridge state decide the status: active only with an active
- *     bridge, else paused_system (not_activated, or the broken bridge's code).
+ *   - the block must have been staged FOR HER: the tool records the turn's user in `stagedBy`, and a copy of someone else's block (a snapshot-share fork,
+ *     which keeps blocks) names the other user, so it is not_found like any foreign id;
+ *   - the admin's envelope (T7's assertWithinEnvelope: the floor and her maximum, counted under the lock) and the bridge state decide the outcome and the
+ *     status: active only with an active bridge, else paused_system (not_activated, or the broken bridge's code).
  */
 export async function acceptScheduleProposal(
   ownerEmail: string,
   proposalId: string,
-  check: (cadence: AgentSchedule, count: number) => string | null,
   now: Date = new Date()
 ): Promise<AcceptOutcome> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proposalId)) return { kind: 'not_found' }
@@ -181,6 +188,7 @@ export async function acceptScheduleProposal(
     ).rows[0]
     const block = (found?.blocks as Array<Record<string, any>> | undefined)?.find((b) => b?.type === 'schedule-proposal' && b.proposalId === id)
     if (!found || !block) return { kind: 'not_found' }
+    if (String(block.stagedBy ?? '').toLowerCase() !== ownerEmail.toLowerCase()) return { kind: 'not_found' }
     if (now.getTime() - new Date(found.created_at).getTime() > PROPOSAL_TTL_MS) return { kind: 'expired' }
     if (typeof block.refusal === 'string') return { kind: 'refused', code: block.refusal }
     if (typeof block.acceptedScheduleId === 'string') {
@@ -193,9 +201,13 @@ export async function acceptScheduleProposal(
     } catch (e) {
       return { kind: 'refused', code: e instanceof ScheduleError ? e.code : 'schedule_invalid' }
     }
-    const count = Number((await c.query(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [ownerEmail])).rows[0].n)
-    const refusal = check(cadence, count)
-    if (refusal) return { kind: 'refused', code: refusal }
+    try {
+      await assertWithinEnvelope(c, ownerEmail, cadence.freq)
+    } catch (e) {
+      if (e instanceof ScheduleError && e.code === 'frequency_below_floor') return { kind: 'refused', code: 'schedule_too_frequent' }
+      if (e instanceof ScheduleError && e.code === 'schedules_limit') return { kind: 'refused', code: 'schedule_limit' }
+      throw e
+    }
     const bridge = (await c.query(`SELECT state, code FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
     const active = bridge?.state === 'active'
     const language = block.language === 'pt' || block.language === 'en' || block.language === 'es' ? block.language : null

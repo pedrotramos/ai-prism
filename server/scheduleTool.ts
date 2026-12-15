@@ -8,12 +8,17 @@
 // refusal is visible ON the card and the model has no cadence to argue with. The block is trusted only when the server staged it (blocks.ts reads the stage's
 // record): one the model typed in its text is dropped.
 //
-// The envelope (T7 owns the admin settings) is read through `scheduleEnvelope`: the floor defaults to hourly and the per-user maximum to 10, and the env
-// vars SCHEDULES_MIN_FREQUENCY and SCHEDULES_MAX_PER_USER override them until T7 wires the admin's values in.
+// The envelope is T7's (server/db/schedulesAdmin.ts): the tool reads the admin's floor and per-user maximum to refuse on the card, and the accept transaction
+// asks the same envelope again under the owner's lock (acceptScheduleProposal), so the card is a courtesy and the server is the rule.
+//
+// Provenance: the block records `stagedBy`, the turn's user. Accept requires it to be the caller, so a block copied into another user's chat (a snapshot-share fork)
+// is not acceptable there.
 import crypto from 'node:crypto'
 import { describeSchedule } from './agents/schedule.ts'
 import type { AgentSchedule } from './agents/definition.ts'
 import { ScheduleError, countSchedules, nextSlot, parseCadence } from './db/schedules.ts'
+import { frequencyBelowFloor, readScheduleEnvelope } from './db/schedulesAdmin.ts'
+import type { ScheduleEnvelope } from './db/schedulesAdmin.ts'
 
 export const SCHEDULE_TOOL_NAME = 'propose_schedule'
 export const SCHEDULE_TOOL_KIND = 'schedule'
@@ -21,27 +26,17 @@ export const MAX_NAME = 80
 export const MAX_PROMPT = 4000
 
 type Freq = AgentSchedule['freq']
-const FREQ_RANK: Record<Freq, number> = { hourly: 0, daily: 1, weekdays: 1, weekly: 2, monthly: 3 }
-const FREQS = Object.keys(FREQ_RANK) as Freq[]
+const FREQS: Freq[] = ['hourly', 'daily', 'weekdays', 'weekly', 'monthly']
 
 export type ProposalRefusal = 'schedule_too_frequent' | 'schedule_limit' | 'schedule_invalid' | 'timezone_invalid'
 export const PROPOSAL_REFUSALS: readonly ProposalRefusal[] = ['schedule_too_frequent', 'schedule_limit', 'schedule_invalid', 'timezone_invalid']
 
-export interface ScheduleEnvelope {
-  /** the most frequent cadence allowed: hourly lets every preset through, daily refuses hourly, and so on */
-  floor: Freq
-  maxPerUser: number
-}
+/** What the tool needs of the admin's envelope. */
+export type ProposalEnvelope = Pick<ScheduleEnvelope, 'minFrequency' | 'maxPerUser'>
 
-export function scheduleEnvelope(env: Record<string, string | undefined> = process.env): ScheduleEnvelope {
-  const floor = env.SCHEDULES_MIN_FREQUENCY as Freq
-  const max = Number(env.SCHEDULES_MAX_PER_USER)
-  return { floor: FREQS.includes(floor) ? floor : 'hourly', maxPerUser: Number.isInteger(max) && max > 0 ? max : 10 }
-}
-
-/** The envelope's verdict on a valid cadence for an owner who already has `count` schedules, or null. Shared with the accept route. */
-export function checkEnvelope(cadence: AgentSchedule, count: number, envelope: ScheduleEnvelope): ProposalRefusal | null {
-  if (FREQ_RANK[cadence.freq] < FREQ_RANK[envelope.floor]) return 'schedule_too_frequent'
+/** The envelope's verdict on a valid cadence for an owner who already has `count` schedules, or null. */
+export function checkEnvelope(cadence: AgentSchedule, count: number, envelope: ProposalEnvelope): ProposalRefusal | null {
+  if (frequencyBelowFloor(cadence.freq, envelope.minFrequency)) return 'schedule_too_frequent'
   if (count >= envelope.maxPerUser) return 'schedule_limit'
   return null
 }
@@ -56,6 +51,8 @@ export interface ScheduleProposalBlock {
   nextRunAt: string | null
   language?: 'pt' | 'en' | 'es'
   refusal?: ProposalRefusal
+  /** the turn's user, recorded by the tool: the only user who can accept it */
+  stagedBy?: string
 }
 
 const LANGS = new Set(['pt', 'en', 'es'])
@@ -91,6 +88,7 @@ export function sanitizeScheduleProposal(raw: unknown): ScheduleProposalBlock | 
     nextRunAt: refusal ? null : next,
     ...(typeof r.language === 'string' && LANGS.has(r.language) ? { language: r.language as 'pt' | 'en' | 'es' } : {}),
     ...(refusal ? { refusal } : {}),
+    ...(typeof r.stagedBy === 'string' && r.stagedBy ? { stagedBy: r.stagedBy.slice(0, 254).toLowerCase() } : {}),
   }
 }
 
@@ -144,7 +142,9 @@ interface ToolCtx {
 export interface ScheduleToolDeps {
   now?: () => Date
   countSchedules?: (owner: string) => Promise<number>
-  envelope?: ScheduleEnvelope
+  /** the admin's envelope (tests); production reads it */
+  envelope?: ProposalEnvelope
+  readEnvelope?: (owner: string) => Promise<ProposalEnvelope>
 }
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : undefined)
@@ -193,7 +193,8 @@ export async function invokeScheduleTool(resolver: { tz?: string } | null | unde
   if (cadence && !refusal) {
     // the only database access of the tool: one read, scoped to the owner
     const count = await (deps.countSchedules ?? countSchedules)(owner)
-    refusal = checkEnvelope(cadence, count, deps.envelope ?? scheduleEnvelope())
+    const envelope = deps.envelope ?? (await (deps.readEnvelope ?? ((o: string) => readScheduleEnvelope(o, null)))(owner))
+    refusal = checkEnvelope(cadence, count, envelope)
   }
   const block: ScheduleProposalBlock = {
     type: 'schedule-proposal',
@@ -205,6 +206,7 @@ export async function invokeScheduleTool(resolver: { tz?: string } | null | unde
     nextRunAt: cadence && !refusal ? nextSlot(cadence, now, owner).toISOString() : null,
     language: lang,
     ...(refusal ? { refusal } : {}),
+    stagedBy: owner.toLowerCase(),
   }
   const { ref } = stage.stage(ctx.toolCallId, block as unknown as Record<string, unknown>, key)
   const text = refusal

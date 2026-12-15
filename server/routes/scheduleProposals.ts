@@ -10,28 +10,26 @@
 //                                                      'paused_system' with disabled_reason not_activated (or the broken bridge's code) and needsActivation=true:
 //                                                      the card then opens the activation dialog, and the user resumes the schedule on her page once it is on.
 //     200 { id, status, needsActivation, alreadyCreated: true }   this proposal was already accepted: the same schedule, never a second
-//     400 proposal_invalid (not a UUID) | schedule_invalid | timezone_invalid   404 proposal_not_found   410 proposal_expired | proposal_used
-//     422 schedule_too_frequent (below the envelope's floor)   409 schedule_limit (her maximum)   404 schedules_disabled
+//     404 proposal_not_found (unknown, malformed, another user's, or a copy not staged for the caller)   400 schedule_invalid | timezone_invalid
+//     410 proposal_expired | proposal_used
+//     422 schedule_too_frequent (below the admin envelope's floor)   409 schedule_limit (her maximum)   404 schedules_disabled
 // SCHEDULES_ENABLED=1 turns the feature on.
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as defaultAuth } from '../middleware/auth.ts'
 import { acceptScheduleProposal } from '../db/schedules.ts'
 import type { AcceptOutcome } from '../db/schedules.ts'
-import { checkEnvelope, scheduleEnvelope } from '../scheduleTool.ts'
-import type { ScheduleEnvelope } from '../scheduleTool.ts'
 import { logger } from '../log.ts'
 
 export interface ProposalStore {
-  accept(owner: string, proposalId: string, check: Parameters<typeof acceptScheduleProposal>[2]): Promise<AcceptOutcome>
+  accept(owner: string, proposalId: string): Promise<AcceptOutcome>
 }
-export const pgProposalStore: ProposalStore = { accept: (owner, id, check) => acceptScheduleProposal(owner, id, check) }
+export const pgProposalStore: ProposalStore = { accept: (owner, id) => acceptScheduleProposal(owner, id) }
 
 export interface ProposalRouteDeps {
   auth?: RequestHandler
   store?: ProposalStore
   env?: Record<string, string | undefined>
-  envelope?: ScheduleEnvelope
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -45,12 +43,12 @@ export default function registerScheduleProposalRoutes(app: Express, deps: Propo
   app.post('/api/schedules/proposals/accept', auth, async (req, res) => {
     if (env.SCHEDULES_ENABLED !== '1') return void res.status(404).json({ error: 'schedules_disabled', code: 'schedules_disabled' })
     const proposalId = (req.body as { proposalId?: unknown } | undefined)?.proposalId
-    if (typeof proposalId !== 'string' || !UUID.test(proposalId)) return void res.status(400).json({ error: 'proposal_invalid', code: 'proposal_invalid' })
+    // a malformed id is the same 404 as a foreign or unknown one: the answer never tells them apart
+    if (typeof proposalId !== 'string' || !UUID.test(proposalId)) return void res.status(404).json({ error: 'proposal_not_found', code: 'proposal_not_found' })
     try {
       const owner = authed(req).email
       res.setHeader('Cache-Control', 'private, no-store')
-      const envelope = deps.envelope ?? scheduleEnvelope(env)
-      const r = await store.accept(owner, proposalId, (cadence, count) => checkEnvelope(cadence, count, envelope))
+      const r = await store.accept(owner, proposalId)
       const say = (status: number, code: string) => void res.status(status).json({ error: code, code })
       switch (r.kind) {
         case 'not_found':
