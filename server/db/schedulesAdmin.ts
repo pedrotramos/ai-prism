@@ -4,6 +4,7 @@
 // Every function opens the admin flag itself (withTx {admin:true}); the ROUTE decides who may call (requireAdmin). The list selects metadata columns of
 // `schedules` only: the text the user typed is in schedule_contents, which no admin policy reaches, and the bridge row (it carries a job id) is read as
 // state + code only, through the scheduler identity (readBridgeStates). The audit rows hold ids, counts and lengths: never the pause reason, a name or a prompt.
+import { frequencyBelowFloor, frequencyTooHigh } from '../scheduler/frequency.ts'
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, principalTarget, recordAdminAction } from '../audit.ts'
@@ -15,9 +16,8 @@ import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 /** The frequency presets, shortest first; the envelope's floor is one of them ('weekdays' counts as daily). Hourly is the shortest interval there is. */
 export const SCHEDULE_FREQUENCIES = ['hourly', 'daily', 'weekly', 'monthly'] as const
 export type ScheduleFrequencyFloor = (typeof SCHEDULE_FREQUENCIES)[number]
-const RANK: Record<string, number> = { hourly: 0, daily: 1, weekdays: 1, weekly: 2, monthly: 3 }
-/** Whether `freq` is more frequent than the envelope's floor (the one rule, shared by the create check and the proposal tool). */
-export const frequencyBelowFloor = (freq: string, floor: string): boolean => (RANK[freq] ?? 0) < (RANK[floor] ?? 0)
+/** Whether `freq` is below the envelope's floor: the one rule (scheduler/frequency.ts), shared by the create check, the edit and resume checks and the proposal tool. */
+export { frequencyBelowFloor }
 
 export interface ScheduleEnvelope {
   /** the admin's switch: off means nothing is dispatched (the engine's cache holds it) */
@@ -25,7 +25,7 @@ export interface ScheduleEnvelope {
   /** the per-run cost cap (the existing `cost_cap`); the dispatcher passes it to the turn */
   maxRunCostUsd: number
   maxPerUser: number
-  /** the shortest allowed preset. The bridge's own cap of 48 fires per 24 h stays a hard limit: this can only lower what a user may ask for */
+  /** the shortest allowed preset. It can only raise the hard floor of one fire an hour per schedule (scheduler/frequency.ts, design 14.6); there is no total per user */
   minFrequency: ScheduleFrequencyFloor
 }
 export const SCHEDULE_SETTING_KEYS = Object.freeze({ enabled: 'schedules_enabled', maxRunCostUsd: 'schedules_max_run_cost_usd', maxPerUser: 'schedules_max_per_user', minFrequency: 'schedules_min_frequency' } as const)
@@ -84,6 +84,16 @@ export async function writeScheduleEnvelope(adminEmail: string, token: string | 
     },
     { admin: true }
   )
+}
+
+/**
+ * The frequency rule on an existing schedule's new cadence (an edit), inside its transaction: ScheduleError('frequency_too_high') for more than one fire an
+ * hour (a sub-hour name or interval, or a cron with two fires under 60 minutes apart in the next 7 days) and ('frequency_below_floor') under the admin's floor.
+ * The shared check: a new schedule goes through assertWithinEnvelope (the floor) and parseCadence (the spacing), the proposal card through the same.
+ */
+export async function assertFrequencyAllowed(c: Q, rawCadence: unknown, freq: string): Promise<void> {
+  if (frequencyTooHigh(rawCadence)) throw new ScheduleError('frequency_too_high')
+  if (frequencyBelowFloor(freq, (await readEnvelopeOn(c)).minFrequency)) throw new ScheduleError('frequency_below_floor')
 }
 
 /**

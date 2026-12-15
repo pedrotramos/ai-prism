@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=ea3a1986f5400ebd59b70f3859cd0c49f8e1ad47 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=b6746eca893b073123e64116c3a7435af1261eec status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -98,7 +98,7 @@ fazê-las (o service principal não eleva o próprio nível). Três mitigações
 configurações do job no máximo a cada 24 h e pausa os agendamentos do dono (`bridge_unverified`) se o caminho da tarefa,
 o `run_as`, o cron, o trigger ou as tags mudaram; (2) o `bridge.py` roda como o dono e **lê a ACL do próprio job a cada
 fire**, e se recusa a disparar (a execução termina FAILED) se o service principal tiver mais do que `CAN_MANAGE_RUN` ou
-se outro não administrador puder gerenciar o job; (3) o teto de 48 fires / 24 h abaixo. Uma ACL ampliada com o script
+se outro não administrador puder gerenciar o job; (3) o freio de 1.200 fires / 24 h abaixo. Uma ACL ampliada com o script
 inalterado é pega no próximo fire; um script reescrito é pego pela verificação de configurações em até 24 h.
 
 ## Custo por fire
@@ -113,8 +113,11 @@ inalterado é pega no próximo fire; um script reescrito é pego pela verificaç
 
 ## Limites e o envelope do administrador
 
-- **48 fires por 24 h por bridge**, contados pelo script a partir do histórico de execuções do próprio job, que o app
-  não pode editar (`rate_limited`). O piso de qualquer agendamento é de uma hora.
+- **No máximo um fire por hora por agendamento.** É a regra do produto e um piso rígido: uma cadência (preset, intervalo ou cron) é
+  recusada com `frequency_too_high` quando dois fires consecutivos, nos próximos 7 dias, ficariam a menos de 60 minutos um do outro. A
+  frequência mínima do administrador só pode subir esse piso. **Não há total por usuário**: três agendamentos de hora em hora são aceitos.
+- **1.200 fires por 24 h por bridge** é um freio contra descontrole, não um limite de produto (24 × o teto de 50 agendamentos por
+  usuário): o script conta a partir do histórico de execuções do próprio job, que o app não pode editar (`rate_limited`).
 - **Por usuário:** um número máximo de agendamentos (envelope), uma execução de bridge simultânea (enfileirada), no
   máximo 5 execuções por despacho.
 - **Envelope (administrador, Configurações):** ligado/desligado, custo máximo por execução, máximo de agendamentos por
@@ -234,7 +237,7 @@ Um segundo `POST /fire` do mesmo despacho não é um erro: responde 200 com `{st
 Motivos de saída do script da bridge (visíveis na página da execução do job): `bad_dispatch_id`, `bad_args`,
 `exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (o app respondeu com nome ou formato inesperado: confira se o `_app.json` e o script
 correspondem ao app implantado e ative de novo), `rate_limited` (o
-teto de 48 / 24 h). Uma execução que termina FAILED depois de o fire ter sido recebido não é uma falha do agendamento.
+freio de 1.200 / 24 h). Uma execução que termina FAILED depois de o fire ter sido recebido não é uma falha do agendamento.
 
 Erros da página de ativação: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`, `register_<status>`,
 `unregister_failed`, `unregister_<status>`, ou o código de bridge que o app devolve.

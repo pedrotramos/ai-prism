@@ -635,7 +635,7 @@ test('proposal accept: a refused or tampered record never makes a schedule', { s
   await clean()
   const ana = owner('ana')
   assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { refusal: 'schedule_too_frequent', cadence: null })), { kind: 'refused', code: 'schedule_too_frequent' })
-  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { freq: 'secondly' } })), { kind: 'refused', code: 'schedule_invalid' })
+  assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { freq: 'secondly' } })), { kind: 'refused', code: 'schedule_too_frequent' })
   assert.deepEqual(await S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { ...CAD, tz: 'Mars/Olympus' } })), { kind: 'refused', code: 'timezone_invalid' })
   assert.deepEqual(await (await envelope({ floor: 'daily' }), S.acceptScheduleProposal(ana, await stageProposal(ana, { cadence: { freq: 'hourly', minute: 0, tz: 'UTC' } }))), { kind: 'refused', code: 'schedule_too_frequent' })
   await envelope()

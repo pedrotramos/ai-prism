@@ -16,7 +16,8 @@ import uuid
 
 APP_NAME = "@@APP_NAME@@"
 SCRIPT_VERSION = 1
-BRIDGE_MAX_FIRES_PER_DAY = 48
+# A runaway brake, not a product limit (design 14.6): 24 fires a day x the admin's maxPerUser ceiling of 50. The product rule is one fire an hour per schedule.
+BRIDGE_MAX_FIRES_PER_DAY = 1200
 FIRE_TIMEOUT_S = 30
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
 _GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"

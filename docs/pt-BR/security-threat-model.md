@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=16c8af4f4cd2764a372b2aafa898b3aaed6f73c7 status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=96f442809c0923cd3c644721470375da9f330c12 status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -222,7 +222,7 @@ As [tarefas agendadas](schedules.md) executam um turno **como a pessoa**, por me
 
 | Ameaça | Controle |
 |---|---|
-| O app aciona bridges à vontade | O teto próprio da bridge de 48 fires por 24 h, contado a partir do histórico de execuções do job por um código que o service principal não pode alterar; o `fire` aceita apenas um despacho `dispatched` do próprio chamador, com no máximo 30 minutos, uma única vez; o usuário revoga apagando o job ou removendo a concessão; o administrador, desligando o envelope ou desabilitando o app. O texto de ativação divulga a aresta |
+| O app aciona bridges à vontade | O freio próprio da bridge de 1.200 fires por 24 h (24 × o teto de 50 agendamentos), contado a partir do histórico de execuções do job por um código que o service principal não pode alterar; o `fire` aceita apenas um despacho `dispatched` do próprio chamador, com no máximo 30 minutos, uma única vez; o usuário revoga apagando o job ou removendo a concessão; o administrador, desligando o envelope ou desabilitando o app. O texto de ativação divulga a aresta |
 | O app reescreve o código da bridge e depois a aciona (todos os direitos do usuário) | O `bridge.py` fica na pasta pessoal do usuário, onde o service principal não grava; o notebook de ativação fica na pasta do bundle implantado, onde o service principal **não** tem nenhuma permissão e que nunca é `/Workspace/Shared`; o job de configuração do deploy verifica isso e faz o deploy falhar caso contrário. A verificação de registro recusa qualquer nível do service principal acima de `CAN_MANAGE_RUN` (`sp_permission_too_broad`) |
 | A lista de acesso da bridge é ampliada depois do registro | **Risco residual, registrado.** `CAN_MANAGE_RUN` não consegue ler a lista de permissões (403), então o registro depende do autorrelato do dono. Só o dono ou um administrador do workspace pode ampliá-la. Limitado por: uma nova verificação das configurações a cada 24 h no máximo (caminho da tarefa, `run_as`, cron, trigger e tags geram `bridge_unverified`) e pelo `bridge.py` lendo a própria ACL a cada fire e se recusando a disparar. Nunca amplie essa ACL |
 | A troca de token | O script fixa no código a única troca que funciona (subject type de personal access token, requested type de access token), solicita os escopos efetivos atuais do app, nunca `all-apis`, e nunca imprime um token |

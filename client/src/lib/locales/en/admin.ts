@@ -580,7 +580,7 @@ export default {
   'schedAdmin.settings.minFrequency': 'Shortest interval',
   'schedAdmin.settings.minFrequencyHint': 'Hourly is the shortest there is.',
   'schedAdmin.settings.range': '{min} to {max}',
-  'schedAdmin.settings.capNote': 'The cap of 48 runs per 24 hours per user is fixed. These settings can only be stricter.',
+  'schedAdmin.settings.capNote': 'Each task runs at most once an hour, and that cannot be changed. These settings can only be stricter.',
   'schedAdmin.settings.save': 'Save',
   'schedAdmin.settings.saving': 'Saving…',
   'schedAdmin.prereq.title': 'Prerequisites on the workspace',

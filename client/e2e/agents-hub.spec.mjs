@@ -1,6 +1,6 @@
 // agents-t6: the Agents tab (#/agents). One list of every agent the caller can run, from every source, with a source badge as the only
 // distinction; "Create agent" opens the Studio entry; "Use in chat" opens a new chat with the `@` chip already in. /api/agent-catalog is
-// answered with page.route (no backend). The legacy scheduled-agents panel lives on #/schedules (agents.spec.mjs).
+// answered with page.route (no backend). The legacy scheduled-agents panel lives on #/agents/schedules (agents.spec.mjs).
 //
 // AC1 the sidebar entry is always there (the scheduled-agents status is off here), and opens the tab
 // AC2 cards carry the source badge (Studio, A2A, Unity Gateway); the filters All, Mine, Shared with me, Unity Gateway, A2A narrow the list

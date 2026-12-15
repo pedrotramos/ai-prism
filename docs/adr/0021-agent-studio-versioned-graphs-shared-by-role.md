@@ -30,7 +30,7 @@ owner can withdraw a pending request or unshare an approved one. `agent_broad_sh
 queue off.
 
 ADR-0017 and ADR-0018 are **not superseded**: scheduled agents keep their own approval and runner and moved to
-`#/schedules`.
+`#/agents/schedules`.
 
 ## Consequences
 

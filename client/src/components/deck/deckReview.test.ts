@@ -168,3 +168,10 @@ test('reviewDismissKey is per deck and per version', () => {
   assert.notEqual(reviewDismissKey(7, 3), reviewDismissKey(7, 4))
   assert.notEqual(reviewDismissKey(7, 3), reviewDismissKey(8, 3))
 })
+
+test('summaryView carries the stop reason (budget / cancelled) and ignores anything else', () => {
+  assert.equal(summaryView(sum({ issues: 1, remaining: { text_overflow: 1 }, stop: 'budget' }))?.stop, 'budget')
+  assert.equal(summaryView(sum({ issues: 1, remaining: { text_overflow: 1 }, stop: 'cancelled' }))?.stop, 'cancelled')
+  assert.equal(summaryView(sum({ issues: 1, remaining: { text_overflow: 1 }, stop: 'bogus' as never }))?.stop, undefined)
+  assert.equal(summaryView(sum())?.stop, undefined)
+})
