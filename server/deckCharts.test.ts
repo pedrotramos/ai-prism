@@ -7,6 +7,7 @@ import { sanitizeHtmlDeck } from './blocks.ts'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 import { SLIDE_MATERIALIZE_POLICY } from './deckHtmlPolicy.ts'
+import { canonicalizeDeckCharts } from './deckCharts.ts'
 
 const SPEC = { v: 2, type: 'bar', data: { series: [{ name: 'Receita', data: [{ label: 'Norte', value: 10 }, { label: 'Sul', value: 30 }] }] }, format: { title: 'Sul lidera' } }
 const save = (html: string): string => {
@@ -112,4 +113,15 @@ test('a figure that was not cut carries no stamp; a malformed stamp is dropped (
     assert.doesNotMatch(save(fig(pointsSpec(20)).replace('<figure ', `<figure data-prism-truncated="${bad}" `)), /data-prism-truncated/, bad)
   }
   assert.match(save(fig(pointsSpec(560)).replace('<figure ', '<figure data-prism-truncated="5" ')), /data-prism-truncated="65"/, 'a new cut adds to the one already recorded')
+})
+
+// ---- F13: the box the fit (or the model) sets on a chart figure survives the save ---------------------------------------------------------------------
+test('F13 data-h and data-w stay on the figure through the sanitizer and canonicalizeDeckCharts, and saving again changes nothing', () => {
+  const html = `<section class="slide"><figure class="prism-chart" data-size="half" data-h="260" data-w="400" data-prism-chart='${JSON.stringify(SPEC)}'></figure></section>`
+  const out = save(html)
+  assert.match(out, /data-h="260"/)
+  assert.match(out, /data-w="400"/)
+  assert.equal(save(out), out)
+  assert.equal(canonicalizeDeckCharts(out), out)
+  assert.match(canonicalizeDeckCharts(html), /data-h="260"[^>]*data-w="400"|data-w="400"[^>]*data-h="260"/)
 })
