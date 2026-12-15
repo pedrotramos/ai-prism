@@ -273,14 +273,19 @@ print(f([owner, {'group_name': 'users', 'all_permissions': [{'permission_level':
 const appYaml = read('app.yaml')
 const live = (t) => t.replace(/^\s*#.*$/gm, '')
 
-test('databricks.yml passes SCHEDULES_ACTIVATE_PATH to the app: the synced activate notebook, no extension', () => {
-  const cfg = live(yml)
-  const m = cfg.match(/-\s*name:\s*SCHEDULES_ACTIVATE_PATH\s*\n\s*value:\s*['"]?([^'"\n]+?)['"]?\s*$/m)
-  assert.ok(m, 'config.env declares SCHEDULES_ACTIVATE_PATH')
-  // bundle/schedules/* is synced under the bundle files root with its relative path, and auto_config sets the folder ACL there
-  assert.equal(m[1], '${workspace.file_path}/bundle/schedules/activate')
+test('the activation path reaches the app through _app.json (synced source), not through config.env, which does not reach the runtime', () => {
+  assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ACTIVATE_PATH/m.test(live(yml)), 'databricks.yml config.env is not relied on')
+  const sh = read('deploy.sh')
+  const ps = read('deploy.ps1')
+  // both scripts write the resolved files root + /bundle/schedules/activate (no extension) into _app.json, before bundle deploy
+  assert.ok(/SCHEDULES_ACTIVATE_PATH/.test(sh) && /\/bundle\/schedules\/activate'/.test(sh), 'deploy.sh writes it')
+  assert.ok(sh.indexOf('SCHEDULES_ACTIVATE_PATH') < sh.indexOf('databricks bundle deploy'), 'deploy.sh writes it before deploying')
+  assert.ok(/workspace'\]\['file_path'\]/.test(sh), 'deploy.sh takes the root from the bundle summary')
+  assert.ok(/SCHEDULES_ACTIVATE_PATH/.test(ps) && /\/bundle\/schedules\/activate'/.test(ps), 'deploy.ps1 writes it')
+  assert.ok(ps.indexOf('SCHEDULES_ACTIVATE_PATH') < ps.indexOf('Invoke-Db bundle deploy'), 'deploy.ps1 writes it before deploying')
+  assert.ok(/workspace\.file_path/.test(ps))
+  assert.ok(/SCHEDULES_ACTIVATE_PATH/.test(read('Install AI Prism.py')), 'the installer documents that deploy.sh adds it')
   assert.ok(existsSync(`${root}bundle/schedules/activate.ipynb`), 'the path names a notebook that is synced')
-  assert.ok(!/\.(ipynb|py)$/.test(m[1]))
 })
 
 test('app.yaml documents SCHEDULES_ENABLED with its default (off) and the activation path is not set there', () => {

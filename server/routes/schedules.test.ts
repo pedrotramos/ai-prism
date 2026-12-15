@@ -50,6 +50,7 @@ interface Opts {
   minVersion?: number
   now?: () => Date
   extraEnv?: Record<string, string>
+  appJson?: Record<string, unknown>
 }
 
 async function serve(opts: Opts = {}) {
@@ -91,6 +92,7 @@ async function serve(opts: Opts = {}) {
     env: { SCHEDULES_ENABLED: opts.enabled === false ? '0' : '1', DATABRICKS_APP_NAME: 'ai-prism', AI_PRISM_RESOURCE_TAGS: '{"cost_center":"1234"}', ...opts.extraEnv },
     minVersion: opts.minVersion ?? 1,
     now: opts.now ?? (() => NOW),
+    appJson: () => opts.appJson ?? null,
   })
   const server = app.listen(0)
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -160,6 +162,42 @@ test('GET builds activateUrl from DATABRICKS_HOST and SCHEDULES_ACTIVATE_PATH, a
     both.close()
     bare.close()
     none.close()
+  }
+})
+
+test('activateUrl falls back to the activation path the deploy wrote in _app.json; the env var overrides it; nothing written means null', async () => {
+  const FILE = '/Workspace/Users/dep@example.com/.bundle/ai-prism/dev/files/bundle/schedules/activate'
+  const host = { DATABRICKS_HOST: 'https://adb-1.azuredatabricks.net' }
+  const fromFile = await serve({ extraEnv: host, appJson: { APP_NAME: 'ai-prism', SCHEDULES_ACTIVATE_PATH: FILE } })
+  const override = await serve({ extraEnv: { ...host, SCHEDULES_ACTIVATE_PATH: '/Workspace/other/activate' }, appJson: { SCHEDULES_ACTIVATE_PATH: FILE } })
+  const nameOnly = await serve({ extraEnv: host, appJson: { APP_NAME: 'ai-prism' } })
+  const bad = await serve({ extraEnv: host, appJson: { SCHEDULES_ACTIVATE_PATH: 'https://evil.example/x' } })
+  const notString = await serve({ extraEnv: host, appJson: { SCHEDULES_ACTIVATE_PATH: 42 } })
+  try {
+    assert.equal((await fromFile.call('GET', ANA)).json.activateUrl, `https://adb-1.azuredatabricks.net/#workspace${FILE}`)
+    assert.equal((await override.call('GET', ANA)).json.activateUrl, 'https://adb-1.azuredatabricks.net/#workspace/Workspace/other/activate')
+    for (const s of [nameOnly, bad, notString]) assert.equal((await s.call('GET', ANA)).json.activateUrl, null)
+  } finally {
+    for (const s of [fromFile, override, nameOnly, bad, notString]) s.close()
+  }
+})
+
+test('readAppJson reads bundle/schedules/_app.json from the app root and is null when missing or malformed', async () => {
+  const { readAppJson } = await import('./schedules.ts')
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(`${tmpdir()}/t8-`)
+  try {
+    assert.equal(readAppJson(dir), null)
+    mkdirSync(`${dir}/bundle/schedules`, { recursive: true })
+    writeFileSync(`${dir}/bundle/schedules/_app.json`, '{not json')
+    assert.equal(readAppJson(dir), null)
+    writeFileSync(`${dir}/bundle/schedules/_app.json`, '["x"]')
+    assert.equal(readAppJson(dir), null)
+    writeFileSync(`${dir}/bundle/schedules/_app.json`, '{"APP_NAME":"a","SCHEDULES_ACTIVATE_PATH":"/p/activate"}')
+    assert.deepEqual(readAppJson(dir), { APP_NAME: 'a', SCHEDULES_ACTIVATE_PATH: '/p/activate' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

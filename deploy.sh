@@ -305,14 +305,6 @@ PY
 RESOURCE_TAGS_JSON="$(apply_resource_tags "$TARGET")"
 export BUNDLE_VAR_resource_tags_json="$RESOURCE_TAGS_JSON"
 
-# The activation page of scheduled tasks (bundle/schedules/) writes the app name into the user's bridge script. It is a constant
-# the deploy writes here, never a parameter at run time. Gitignored (databricks.yml sync.include ships it).
-python3 - "$APP" <<'PY'
-import json, os, sys
-os.makedirs('bundle/schedules', exist_ok=True)
-json.dump({'APP_NAME': sys.argv[1]}, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
-PY
-
 # `databricks bundle summary` as JSON. CLI 1.28 refuses it when the profile's workspace_id
 # differs from the workspace it connects to; say how to fix that instead of the raw error.
 bundle_summary() { # <extra bundle args...>
@@ -374,6 +366,22 @@ print(1 if 'IN_PROGRESS' in (st('pending_deployment'), st('active_deployment')) 
     sleep "$step"; waited=$((waited + step))
   done
 }
+
+# Scheduled tasks: bundle/schedules/_app.json is the one file the deploy hands to both the activation page (APP_NAME) and the server
+# (SCHEDULES_ACTIVATE_PATH, read at boot by server/routes/schedules.ts). It is written here, before `bundle deploy`, because the bundle's
+# `config.env` does not reach the running app (see the note in databricks.yml) while the synced source does. The path is the bundle's
+# resolved files root + /bundle/schedules/activate. If the summary cannot be read the path is left out and the activation link fails
+# closed (the dialog shows no link); the later bundle_summary call stops the deploy with the real error. Gitignored; sync.include ships it.
+ACTIVATE_FILES_ROOT=$(bundle_summary 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])" 2>/dev/null) || ACTIVATE_FILES_ROOT=""
+[ -n "$ACTIVATE_FILES_ROOT" ] || echo "WARNING: could not resolve the bundle files path: the scheduled-tasks activation link will be missing (set SCHEDULES_ACTIVATE_PATH to override)." >&2
+python3 - "$APP" "$ACTIVATE_FILES_ROOT" <<'PY'
+import json, os, sys
+os.makedirs('bundle/schedules', exist_ok=True)
+data = {'APP_NAME': sys.argv[1]}
+if sys.argv[2]:
+    data['SCHEDULES_ACTIVATE_PATH'] = sys.argv[2].rstrip('/') + '/bundle/schedules/activate'
+json.dump(data, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
+PY
 
 echo "==> bundle deploy"
 databricks bundle deploy -p "$PROFILE" -t "$TARGET" "${VARS[@]}"
