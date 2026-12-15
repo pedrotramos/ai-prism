@@ -18,7 +18,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `48663cb` | [current](pt-BR/README.md) | [current](es/README.md) |  |
-| `docs/agents.md` | `5d67eaa` | [current](pt-BR/agents.md) | [machine](es/agents.md) |  |
+| `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [machine](es/agents.md) (English changed) |  |
 | `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
 | `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
 | `docs/costs-and-positioning.md` | `2d6be2c` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
@@ -28,7 +28,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `a3994e7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `2a98867` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `4cd7e95` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/operations.md` | `342cdc6` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
 | `docs/security-threat-model.md` | `ea4efc5` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |

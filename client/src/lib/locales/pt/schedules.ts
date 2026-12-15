@@ -95,5 +95,6 @@ export default {
   'schedules.error.notActivated': 'Ative os agendamentos para executar agora.',
   'schedules.error.notRunnable': 'Retome a tarefa para executá-la.',
   'schedules.error.notFound': 'Esta tarefa não existe mais.',
+  'schedules.error.schedulesOff': 'Os agendamentos estão desligados pelo administrador. Nada roda por enquanto.',
   'schedules.error.generic': 'Não foi possível concluir agora. Tente de novo.',
 }

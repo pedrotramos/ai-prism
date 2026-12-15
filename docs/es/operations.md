@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=4cd7e9524c3a8379ffd78951734b78e5199aa76d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=342cdc6cf5d9c862696edb0cc4924ae8d7348fcc status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1290,7 +1290,7 @@ oculto por una bandera de build, y un enlace a `#/observability/schedules` cae e
 programaciones con costo medio por ejecución, frecuencia, fecha del último acceso y **pausa** por el admin **no se entregó**: llega en la 2.x.
 Hoy las programaciones se gestionan en otros lugares:
 
-- Cada propietario gestiona sus agentes programados en `#/schedules` (**Agentes programados** en la barra lateral y en la pestaña
+- Cada propietario gestiona sus agentes programados en `#/agents/schedules` (**Agentes programados** en la barra lateral y en la pestaña
   Agentes), donde activa o desactiva una programación y lee el historial de ejecuciones (vea [agents.md](../agents.md#scheduled-agents)).
 - Los admins aprueban, rechazan o revocan un agente programado, y fijan el tope de costo, con `GET /api/admin/agents`, sus rutas
   `approve`, `reject` y `revoke` y `PUT /api/admin/agents/settings` (§6.15).

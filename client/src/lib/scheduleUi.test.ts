@@ -32,6 +32,7 @@ test('errorKeyOf maps the route codes to catalog keys, and anything else to the 
   assert.equal(errorKeyOf('admin_paused'), 'schedules.error.adminPaused')
   assert.equal(errorKeyOf('cadence_cap'), 'schedules.error.cadenceCap')
   assert.equal(errorKeyOf('not_activated'), 'schedules.error.notActivated')
+  assert.equal(errorKeyOf('schedules_off'), 'schedules.error.schedulesOff')
   assert.equal(errorKeyOf('weird'), 'schedules.error.generic')
   assert.equal(errorKeyOf(undefined), 'schedules.error.generic')
 })

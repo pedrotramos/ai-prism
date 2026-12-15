@@ -121,6 +121,7 @@ export type RunNowResult =
   | { kind: 'not_runnable' }
   | { kind: 'not_activated' }
   | { kind: 'run_pending' }
+  | { kind: 'schedules_off' }
 
 /** What POST /api/schedules/fire needs, filled once by server/scheduler/fireWiring.ts (the route imports no database module of the scheduler). */
 export interface FireDeps {

@@ -60,6 +60,7 @@ const ERRORS: Record<string, string> = {
   cadence_cap: 'schedules.error.cadenceCap',
   not_activated: 'schedules.error.notActivated',
   not_runnable: 'schedules.error.notRunnable',
+  schedules_off: 'schedules.error.schedulesOff',
   not_found: 'schedules.error.notFound',
 }
 export const errorKeyOf = (code: string | undefined): string => (code && ERRORS[code]) || 'schedules.error.generic'

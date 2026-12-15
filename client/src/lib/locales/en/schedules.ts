@@ -95,5 +95,6 @@ export default {
   'schedules.error.notActivated': 'Activate scheduled tasks to run now.',
   'schedules.error.notRunnable': 'Resume the task to run it.',
   'schedules.error.notFound': 'This task no longer exists.',
+  'schedules.error.schedulesOff': 'Scheduled tasks are turned off by your administrator. Nothing runs for now.',
   'schedules.error.generic': 'Couldn\'t finish right now. Try again.',
 }

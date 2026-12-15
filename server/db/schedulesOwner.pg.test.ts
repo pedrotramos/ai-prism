@@ -234,7 +234,7 @@ test('concurrent cadence edits cannot oversubscribe the 48-fires-per-24-h cap', 
           WHERE datname = $1 AND usename = $2 AND wait_event_type = 'Lock' AND query LIKE '%UPDATE schedules SET cadence%'`,
         [SCRATCH, APP_ROLE]
       )
-      if (r.rows[0]!.n === 2) {
+      if (r.rows[0]!.n >= 1) {
         bothWaiting = true
         break
       }
@@ -245,8 +245,9 @@ test('concurrent cadence edits cannot oversubscribe the 48-fires-per-24-h cap', 
     await blocker.end()
   }
   const results = await edits
-  assert.ok(bothWaiting, 'both cap checks should reach their writes before either commits')
-  assert.ok(results.every((r) => r.status === 'fulfilled'), 'both edits pass against the same pre-edit count')
+  assert.ok(bothWaiting, 'the first cap check should reach its write while the second one is in flight')
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'], 'serialized per owner: the second edit sees the first and is refused')
+  assert.equal(((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason as { code?: string }).code, 'cadence_cap')
   const total = Number((await q(`SELECT sum(CASE WHEN cadence ->> 'freq' = 'hourly' THEN 24 ELSE 1 END)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active'`, [a]))[0].n)
   assert.ok(total <= 48, `concurrent edits left ${total} fires per 24 hours`)
 })
@@ -276,7 +277,7 @@ test('concurrent resumes cannot oversubscribe the 48-fires-per-24-h cap', { skip
           WHERE datname = $1 AND usename = $2 AND wait_event_type = 'Lock' AND query LIKE '%UPDATE schedules SET status =%'`,
         [SCRATCH, APP_ROLE]
       )
-      if (r.rows[0]!.n === 2) {
+      if (r.rows[0]!.n >= 1) {
         bothWaiting = true
         break
       }
@@ -287,8 +288,9 @@ test('concurrent resumes cannot oversubscribe the 48-fires-per-24-h cap', { skip
     await blocker.end()
   }
   const results = await resumes
-  assert.ok(bothWaiting, 'both resume cap checks should reach their writes before either commits')
-  assert.ok(results.every((r) => r.status === 'fulfilled'), 'both resumes pass against the same pre-resume count')
+  assert.ok(bothWaiting, 'the first resume cap check should reach its write while the second one is in flight')
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'], 'serialized per owner: the second resume sees the first and is refused')
+  assert.equal(((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason as { code?: string }).code, 'cadence_cap')
   const total = Number((await q(`SELECT sum(CASE WHEN cadence ->> 'freq' = 'hourly' THEN 24 ELSE 1 END)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active'`, [a]))[0].n)
   assert.ok(total <= 48, `concurrent resumes left ${total} fires per 24 hours`)
 })

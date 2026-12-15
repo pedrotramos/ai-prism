@@ -1259,7 +1259,7 @@ code back before running `down`, because the previous release reads the raw tabl
 a link to `#/observability/schedules` lands on the first visible tab. A view of every schedule with average cost per run, frequency, the
 last access date and an admin **pause** is **not shipped**: it comes in 2.x. Today schedules are managed in other places:
 
-- Owners manage their own scheduled agents at `#/schedules` (**Scheduled agents** in the sidebar and the Agents tab), where they enable
+- Owners manage their own scheduled agents at `#/agents/schedules` (**Scheduled agents** in the sidebar and the Agents tab), where they enable
   or disable a schedule and read the run history (see [agents.md](agents.md#scheduled-agents)).
 - Admins approve, reject or revoke a scheduled agent, and set the cost cap, with `GET /api/admin/agents`, its `approve`, `reject` and
   `revoke` routes and `PUT /api/admin/agents/settings` (§6.15).

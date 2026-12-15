@@ -27,6 +27,7 @@ import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
 import { NEUTRAL_RUN_ERRORS } from '../scheduler/run.ts'
 import type { ClaimedRun, RunOutcome } from '../scheduler/run.ts'
 import { logger } from '../log.ts'
+import { schedulesLockName } from '../lockKeys.ts'
 import { groupRuns, MAX_RUNS_PER_DISPATCH } from './schedules.ts'
 
 // The advisory-lock key of the claim lives in server/lockKeys.ts (0x41505234, "APR4"), re-exported here.
@@ -636,6 +637,7 @@ export type ManualRunResult =
   | { kind: 'not_runnable' }
   | { kind: 'not_activated' }
   | { kind: 'run_pending' }
+  | { kind: 'schedules_off' }
 
 /**
  * The owner's "Executar agora": one manual run (slot = now) in its own dispatch, claimed exactly as a due slot is, so the dispatcher takes it from here. The
@@ -648,10 +650,14 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient): Promise<ManualRunResult> => {
     await asScheduler(c)
+    // the same per-owner lock as create, edit and resume: every path that changes what the owner's bridge may fire in 24 h is one step per owner
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
     const s = (await c.query(`SELECT status FROM schedules WHERE id = $1::bigint AND owner_email = $2 FOR UPDATE`, [scheduleId, ownerEmail])).rows[0]
     if (!s) return { kind: 'not_found' }
     if (s.status === 'paused_admin') return { kind: 'admin_paused' }
     if (s.status !== 'active') return { kind: 'not_runnable' }
+    // the global stop (the admin's envelope switch, app_settings 'schedules_enabled') holds for a manual run as it does for a due slot; read in this same transaction
+    if ((await c.query(`SELECT 1 FROM app_settings WHERE key = 'schedules_enabled' AND value = 'false'::jsonb`)).rows.length) return { kind: 'schedules_off' }
     const b = (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
     if (!b || b.state !== 'active') return { kind: 'not_activated' }
     if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ${ACTIVE_RUN} LIMIT 1`, [scheduleId])).rows.length) return { kind: 'run_pending' }
@@ -682,7 +688,8 @@ export async function markDispatching(dispatchId: string, ownerEmail: string, o:
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
-    const r = await c.query(`UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)} WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' RETURNING id`, [dispatchId, ownerEmail, now])
+    const r = await c.query(`UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)} WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed'
+         AND EXISTS (SELECT 1 FROM schedule_runs r WHERE r.dispatch_id = schedule_dispatches.id AND r.status = 'claimed') RETURNING id`, [dispatchId, ownerEmail, now])
     if (!r.rows.length) return false
     await c.query(`UPDATE schedule_runs SET status = 'dispatched', dispatched_at = ${NOW(2)} WHERE dispatch_id = $1::uuid AND status = 'claimed'`, [dispatchId, now])
     return true

@@ -10,6 +10,7 @@ import { nextOccurrence } from '../agents/schedule.ts'
 import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
+import { schedulesLockName } from '../lockKeys.ts'
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
 export const JITTER_WINDOW_MS = 90_000
@@ -124,6 +125,8 @@ export async function createSchedule(ownerEmail: string, input: ScheduleInput): 
   const active = (input.status ?? 'active') === 'active'
   const next = active ? nextSlot(cadence, new Date(), ownerEmail) : null
   const made = await withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
+    // (the envelope's max-per-user and any cap on a new schedule are checked by the creating route, T6/T7, under this same lock)
     const r = await c.query(
       `INSERT INTO schedules (owner_email, cadence, model, tools, status, disabled_reason, paused_at, next_run_at)
        VALUES ($1, $2::jsonb, $3, $4::text[], $5, $6, CASE WHEN $5 = 'active' THEN NULL ELSE now() END, $7::timestamptz)
@@ -158,6 +161,7 @@ export async function getScheduleContent(ownerEmail: string, id: string): Promis
 export async function setSchedulePaused(ownerEmail: string, id: string, paused: boolean): Promise<boolean> {
   if (!isId(id)) return false
   const at = await withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
     const cur = (await c.query(`SELECT status, cadence FROM schedules WHERE id = $1::bigint AND owner_email = $2 FOR UPDATE`, [id, ownerEmail])).rows[0]
     if (!cur) return false
     if (cur.status === 'paused_admin') throw new ScheduleError('admin_paused')
@@ -231,6 +235,11 @@ export interface SchedulePatch {
   cadence?: unknown
 }
 
+/** The per-owner lock (transaction level): the 48-fires-a-day count and the write that changes it are one step per owner, on every path (create, edit, resume, run now). */
+async function lockOwner(c: DbClient, ownerEmail: string): Promise<void> {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
+}
+
 async function firesOfOthers(c: DbClient, ownerEmail: string, exceptId: string): Promise<number> {
   const r = await c.query(`SELECT cadence ->> 'freq' AS freq FROM schedules WHERE owner_email = $1 AND status = 'active' AND id <> $2::bigint`, [ownerEmail, exceptId])
   return r.rows.reduce((n: number, x: Raw) => n + (x.freq === 'hourly' ? 24 : 1), 0)
@@ -251,6 +260,7 @@ export async function updateSchedule(ownerEmail: string, id: string, patch: Sche
   if (name !== null && (name.length < 1 || name.length > 80)) throw new ScheduleError('name_invalid')
   if (prompt !== null && (prompt.length < 1 || prompt.length > 4000)) throw new ScheduleError('prompt_invalid')
   const out = await withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
     const cur = (await c.query(`SELECT status FROM schedules WHERE id = $1::bigint AND owner_email = $2 FOR UPDATE`, [id, ownerEmail])).rows[0]
     if (!cur) return null
     if (cur.status === 'paused_admin') throw new ScheduleError('admin_paused')
@@ -301,7 +311,19 @@ export async function unreadRunSessions(ownerEmail: string): Promise<string[]> {
 /** Deletes the owner's schedule (its content and runs go with it). False when it is not hers. */
 export async function deleteSchedule(ownerEmail: string, id: string): Promise<boolean> {
   if (!isId(id)) return false
-  return withTx(ownerEmail, null, async (c: DbClient) => ((await c.query(`DELETE FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rowCount ?? 0) > 0)
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    const gone = ((await c.query(`DELETE FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rowCount ?? 0) > 0
+    // the runs went with the schedule (cascade) but their dispatch did not: one with no live run left must never reach Jobs or a fire
+    if (gone) {
+      await c.query(
+        `UPDATE schedule_dispatches d SET status = 'expired'
+          WHERE d.owner_email = $1 AND d.status IN ('claimed', 'dispatched')
+            AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.dispatch_id = d.id AND r.status IN ('claimed', 'dispatched', 'running'))`,
+        [ownerEmail]
+      )
+    }
+    return gone
+  })
 }
 
 export interface BridgeRow {

@@ -95,5 +95,6 @@ export default {
   'schedules.error.notActivated': 'Activa las tareas programadas para ejecutar ahora.',
   'schedules.error.notRunnable': 'Reanuda la tarea para ejecutarla.',
   'schedules.error.notFound': 'Esta tarea ya no existe.',
+  'schedules.error.schedulesOff': 'Las tareas programadas están desactivadas por el administrador. Por ahora no se ejecuta nada.',
   'schedules.error.generic': 'No se pudo completar ahora. Inténtalo de nuevo.',
 }

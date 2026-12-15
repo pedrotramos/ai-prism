@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=4cd7e9524c3a8379ffd78951734b78e5199aa76d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=342cdc6cf5d9c862696edb0cc4924ae8d7348fcc status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1276,7 +1276,7 @@ build, e um link para `#/observability/schedules` cai na primeira aba visível. 
 execução, frequência, data do último acesso e **pausa** pelo admin **não foi entregue**: vem na 2.x. Hoje os agendamentos são geridos em
 outros lugares:
 
-- Cada dono gere os próprios agentes agendados em `#/schedules` (**Agentes agendados** na barra lateral e na aba Agentes), onde liga ou
+- Cada dono gere os próprios agentes agendados em `#/agents/schedules` (**Agentes agendados** na barra lateral e na aba Agentes), onde liga ou
   desliga um agendamento e lê o histórico de execuções (veja [agents.md](../agents.md#scheduled-agents)).
 - Os admins aprovam, rejeitam ou revogam um agente agendado, e definem o teto de custo, com `GET /api/admin/agents`, suas rotas
   `approve`, `reject` e `revoke` e `PUT /api/admin/agents/settings` (§6.15).

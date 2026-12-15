@@ -248,7 +248,9 @@ test('"Executar agora": 202 queued; 409 run_pending when a run is already pendin
     assert.deepEqual(await s.call('POST', '/api/schedules/3/run', ANA), { status: 409, json: { error: 'not_activated', code: 'not_activated' } })
     assert.deepEqual(await s.call('POST', '/api/schedules/4/run', ANA), { status: 403, json: { error: 'admin_paused', code: 'admin_paused' } })
     assert.deepEqual(await s.call('POST', '/api/schedules/5/run', ANA), { status: 404, json: { error: 'not_found', code: 'not_found' } })
-    assert.deepEqual(s.runNowCalls, [`${ANA}:1`, `${ANA}:2`, `${ANA}:3`, `${ANA}:4`, `${ANA}:5`])
+    answers['6'] = { kind: 'schedules_off' }
+    assert.deepEqual(await s.call('POST', '/api/schedules/6/run', ANA), { status: 409, json: { error: 'schedules_off', code: 'schedules_off' } })
+    assert.deepEqual(s.runNowCalls, [`${ANA}:1`, `${ANA}:2`, `${ANA}:3`, `${ANA}:4`, `${ANA}:5`, `${ANA}:6`])
   } finally {
     await s.close()
   }

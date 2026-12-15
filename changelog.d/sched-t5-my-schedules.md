@@ -6,3 +6,7 @@
 
 - **The scheduled agents page moved to `#/agents/schedules`** (its sidebar entry keeps the name "Scheduled agents"); `#/schedules` is now "Meus agendamentos".
 - `GET /api/schedules/bridge` reports `degraded` from the watchdog's in-memory streak (3 or more consecutive bridge run failures within 24 hours) instead of a constant `false`.
+
+### Fixed
+
+- Scheduled tasks: the 48-runs-a-day cap on edit and resume is now counted and written under one per-owner lock, so two concurrent edits or resumes can no longer pass it together. Deleting a task expires a dispatch that has no live run left, and a dispatch only moves to `dispatched` while it still has one. "Executar agora" answers `409 schedules_off` while the administrator's global switch is off. The docs for scheduled agents point to `#/agents/schedules`.
