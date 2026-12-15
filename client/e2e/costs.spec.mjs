@@ -83,7 +83,7 @@ async function open(browser, variant = { theme: 'dark', mobile: false }) {
 const seriousOrCritical = (res) =>
   res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} (${v.nodes.length})`)
 
-test('an admin opens Costs from the sidebar and switches resource → model → person → tag', async ({ browser, baseURL }) => {
+test('an admin opens Costs from the account menu and switches resource → model → person → tag', async ({ browser, baseURL }) => {
   const { ctx, page, errors } = await open(browser)
   const seen = await routeCosts(page)
   await page.goto(`${baseURL}/#/chat`)

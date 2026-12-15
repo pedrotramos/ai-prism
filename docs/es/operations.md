@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=4cd7e9524c3a8379ffd78951734b78e5199aa76d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7d2930cfb5e02c4cb0d1505481f7d5b3617f654b status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1231,8 +1231,8 @@ Si el primer render en un deploy nuevo responde `renderer_unavailable`, lea la l
 El Centro de Observabilidad es una página de admin que muestra qué ocurre en la plataforma sin mostrar lo que escribieron las personas.
 Tiene cuatro pestañas: **Actividad**, **Recursos compartidos**, **Aprobaciones de agentes** y **Auditoría**.
 
-**Quién puede abrirlo y cómo.** Solo los administradores. La barra lateral tiene una entrada **Observabilidad** para admins (en la barra
-contraída es un ícono con el mismo nombre); quien no es admin no tiene la entrada. La página está en `#/observability` y cada pestaña en
+**Quién puede abrirlo y cómo.** Solo los administradores. El menú de la cuenta tiene una entrada **Observabilidad** para admins (haz clic en tu nombre o avatar;
+el menú muestra un chevron, y un punto mientras haya aprobaciones de agentes pendientes); quien no es admin no tiene la entrada. La página está en `#/observability` y cada pestaña en
 `#/observability/<pestaña>` (`activity`, `shares`, `agentApprovals`, `audit`). Quien no es admin y abre el enlace a mano ve el panel
 **Solo administradores** y nada más: el servidor responde `403` a `GET /api/admin/observability/meta` y la página no hace otra
 solicitud. Una pestaña desconocida u oculta en la URL cae en la primera pestaña visible.
