@@ -20,7 +20,7 @@
 // Codes only: an agent_runs.error_code, a disabled_reason and an audit row carry codes and ids, never a message.
 import { withTx } from './pool.ts'
 import crypto from 'node:crypto'
-import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY } from '../lockKeys.ts'
+import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY, schedulesEnvelopeLockName } from '../lockKeys.ts'
 import type { DbClient } from './pool.ts'
 import { recordAdminAction, SYSTEM_ACTOR } from '../audit.ts'
 import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
@@ -504,6 +504,10 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
     const recovered = await recoverStaleSchedules(c, now, o.staleMs, threshold)
     // the persisted envelope switch is authoritative (sched-t7, design 5.5: the global stop is immediate): a replica whose cache still says on claims nothing
     // once any replica committed off. Read in this transaction, with the clock, so it costs no extra round trip.
+    // The envelope write takes this key exclusively (writeScheduleEnvelope), the claim holds it until it commits (claims already exclude each other through APR8, so only the write waits): either the off commit comes first and the
+    // read below sees it (0 dispatches), or the write waits for this claim to commit, and what was claimed before the off is the accepted "already dispatched"
+    // case. (A row lock FOR SHARE on app_settings would do the same, but the scheduler identity has no UPDATE policy there, so it would see no row.)
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesEnvelopeLockName()])
     const head = (await c.query(`SELECT ${NOW(1)} AS now, (SELECT value FROM app_settings WHERE key = 'schedules_enabled') AS enabled`, [now])).rows[0]
     const at = head.now as Date
     if (head.enabled !== true) {

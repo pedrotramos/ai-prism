@@ -384,10 +384,20 @@ test('an envelope-off commit while a claim is committing cannot produce a dispat
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
     assert.ok(blocked, 'the claim reached the dispatch insert while holding its transaction')
-    await q(`UPDATE app_settings SET value = 'false'::jsonb WHERE key = 'schedules_enabled'`)
+    // the admin's off write (the application's only writer of the switch) while the claim sits at its dispatch insert: it must WAIT for the claim to commit,
+    // so no dispatch can appear after the off commit. What the claim had already claimed is the accepted "already dispatched" case.
+    let offCommitted = false
+    const off = adm((e, t) => A.writeScheduleEnvelope(e, t, { enabled: false })).then(() => void (offCommitted = true))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(offCommitted, false, 'the off write waits for the claim in flight')
     await locker.query(`SELECT pg_advisory_unlock(61371, 219)`)
     const result = await claim
-    assert.deepEqual([result.dispatches.length, result.enabled], [0, false])
+    await off
+    assert.deepEqual([result.dispatches.length, result.enabled], [1, true], 'claimed before the off commit')
+    // every claim after the off commit sees off: no new dispatch
+    const after = await claimScheduleDispatches({ instanceId: 'qa-after-off', limit: 50, graceMs: 60 * 60_000, staleMs: 30 * 60_000, now: new Date(), next: S.nextSlot, failureThreshold: 3 })
+    assert.deepEqual([after.dispatches.length, after.enabled], [0, false])
+    assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_dispatches`))[0].n, 1)
   } finally {
     await locker.query(`SELECT pg_advisory_unlock(61371, 219)`).catch(() => {})
     if (claim) await claim.catch(() => {})

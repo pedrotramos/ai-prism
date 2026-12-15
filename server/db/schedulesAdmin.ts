@@ -9,7 +9,7 @@ import type { DbClient } from './pool.ts'
 import { actorHash, principalTarget, recordAdminAction } from '../audit.ts'
 import { ScheduleError, nextSlot, parseCadence } from './schedules.ts'
 import { readBridgeStates, readLastRunErrors } from './agentScheduler.ts'
-import { schedulesLockName } from '../lockKeys.ts'
+import { schedulesEnvelopeLockName, schedulesLockName } from '../lockKeys.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 
 /** The frequency presets, shortest first; the envelope's floor is one of them ('weekdays' counts as daily). Hourly is the shortest interval there is. */
@@ -69,6 +69,8 @@ export async function writeScheduleEnvelope(adminEmail: string, token: string | 
     adminEmail,
     token,
     async (c: DbClient) => {
+      // a change of the switch waits for a claim in flight and is seen by every claim after it (see claimScheduleDispatches): the global stop has no gap
+      if ('enabled' in patch) await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesEnvelopeLockName()])
       for (const [field, value] of Object.entries(patch)) {
         await c.query(
           `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ($1, $2::jsonb, $3, NOW())
