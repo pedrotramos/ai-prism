@@ -84,6 +84,8 @@ export interface DeckReviewSummary {
   mode: ReviewMode
   /** the findings left, by slide order, at most 20 */
   findings?: ReviewFinding[]
+  /** a bound or the user ended work the deck still wanted: the deck was delivered with less review than it asked for (shown in the Studio) */
+  stop?: 'budget' | 'cancelled'
 }
 
 type Usage = Record<string, number>
@@ -101,9 +103,13 @@ export interface SlideReview {
   reason?: SkipReason
   /** vision rules a `high` issue of which is still open (counts only) */
   visionRules?: string[]
-  /** what is still open on the slide, with the element text of the lint ones (goes to the deck's metadata only) */
-  findings?: Array<{ rule: string; text: string }>
+  /** what is still open on the slide, with the element text of the lint ones (goes to the deck's metadata only); `path` (lint ones) is only used to group, never stored */
+  findings?: Array<{ rule: string; text: string; path?: string }>
+  /** fix candidates the loop threw away, by reason (counts only) */
+  rejected?: Partial<Record<RejectReason, number>>
 }
+/** Why a fix candidate was not used: a content-guard reason, or one of the loop's own refusals. */
+export type RejectReason = GuardReason | 'budget' | 'empty' | 'identical' | 'fix_failed' | 'render_failed' | 'not_better' | 'vision_not_better'
 
 // ---------------------------------------------------------------- budget
 
@@ -400,7 +406,8 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
 }
 export const MIN_TEXT_SIMILARITY = 0.85
 
-export type GuardResult = { ok: true } | { ok: false; reason: 'no_section' | 'unsafe' | 'remote_image' | 'asset_invented' | 'asset_dropped' | 'numbers_dropped' | 'numbers_invented' | 'text_drift' }
+export type GuardReason = 'no_section' | 'unsafe' | 'remote_image' | 'asset_invented' | 'asset_dropped' | 'numbers_dropped' | 'numbers_invented' | 'text_drift'
+export type GuardResult = { ok: true } | { ok: false; reason: GuardReason }
 
 const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b.has(x))
 
@@ -569,6 +576,11 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
   review.before = countsOf(best.report)
   let blocked = false // a bound (tokens, calls, the tail) stopped work the slide still wanted
+  // a refusal is counted by reason and logged once; the reason is all that is said (never the slide or the model's text)
+  const reject = (reason: RejectReason) => {
+    review.rejected = { ...review.rejected, [reason]: (review.rejected?.[reason] ?? 0) + 1 }
+    logger.warn(`deck review: fix candidate refused (${reason})`)
+  }
 
   // One fix call: the budget admits it (or not) in one step, the request carries the granted output cap, the call can be ended by the deadline, and the
   // reservation is settled whatever happens (a call that never answered is charged in full). The candidate is then guarded and rendered; null = nothing usable.
@@ -577,6 +589,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
     const res = budget.reserve({ kind: 'fix', inputTokens: (deps.estimateFixTokens ?? defaultFixEstimate)(best.html, findings), minOutput: bounds.min, maxOutput: bounds.max })
     if (!res) {
       blocked = true
+      reject('budget')
       return null
     }
     review.fixCalls++
@@ -588,18 +601,38 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
       usage = out?.usage
     } catch (e) {
       if (signal.aborted) blocked = true
-      else logger.warn('deck review: the fix call failed', { err: e })
+      else {
+        reject('fix_failed')
+        logger.warn('deck review: the fix call failed', { err: e })
+      }
     } finally {
       budget.settle(res, usage)
     }
-    if (!out?.html || signal.aborted) return null
+    if (signal.aborted) return null
+    if (!out) return null // a call that answered nothing (or threw: counted above)
+    if (!out.html) {
+      reject('empty')
+      return null
+    }
     const cand = extractSection(out.html)
-    if (!cand || cand === best.html) return null
-    if (!checkContent({ before: best.html, after: cand, briefText }).ok) return null
+    if (!cand) {
+      reject('no_section')
+      return null
+    }
+    if (cand === best.html) {
+      reject('identical')
+      return null
+    }
+    const guard = checkContent({ before: best.html, after: cand, briefText })
+    if (!guard.ok) {
+      reject(guard.reason)
+      return null
+    }
     try {
       const r = await render(cand)
       return { html: cand, report: r.lint, png: r.png }
     } catch {
+      reject('render_failed')
       return null
     }
   }
@@ -612,6 +645,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
     rounds++
     const cand = await tryFix(best.report.findings, rounds)
     if (cand && acceptCandidate(best.report, cand.report)) best = cand
+    else if (cand) reject('not_better')
   }
 
   // vision: once, on the best render; a high issue earns one fix, kept when it is not worse (acceptVisionCandidate: the lint cannot see what the vision saw)
@@ -639,7 +673,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
             if (cand && acceptVisionCandidate(best.report, cand.report)) {
               best = cand
               review.vision = 'ok'
-            }
+            } else if (cand) reject('vision_not_better')
           }
           if (review.vision === 'issues') review.visionRules = [...new Set(high.map((i) => i.rule))]
         }
@@ -648,23 +682,58 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
 
   review.after = countsOf(best.report)
-  review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '' })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
+  review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '', path: f.path })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
   // any finding left, warnings included, or a high vision issue left: the slide is an issue
   if (best.report.findings.length > 0 || review.vision === 'issues') {
     review.outcome = 'issues'
     if (blocked || signal.aborted) review.reason = stoppedReason()
   } else review.outcome = best.html !== original ? 'fixed' : 'passed'
-  deps.emit(review.outcome, { counts: review.after })
+  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after) })
   return { html: best.html, review }
 }
 
 // ---------------------------------------------------------------- the deck
 
+// What the user is shown for `out_of_bounds` is one finding per BLOCK, not per node: a column that runs below the fold flags every paragraph in it, and "9 alerts" for
+// one column is noise. The block is the parent of the nearest block-level element of the finding's path (inline tags climb to their block); the lint report itself
+// still lists every node (the fit and the loop's score read the nodes).
+const INLINE_TAGS = new Set(['span', 'a', 'b', 'i', 'u', 's', 'em', 'strong', 'small', 'sub', 'sup', 'code', 'mark', 'abbr', 'cite', 'q', 'br', 'tspan', 'text', 'time', 'kbd'])
+const tagOf = (segment: string): string => segment.replace(/:.*$/, '').replace(/[.#[].*$/, '').toLowerCase()
+export function blockGroupOf(path: string | undefined): string | null {
+  if (!path) return null
+  const segs = path.split('>').map((x) => x.trim()).filter(Boolean)
+  while (segs.length > 1 && INLINE_TAGS.has(tagOf(segs.at(-1)!))) segs.pop()
+  if (segs.length > 1) segs.pop()
+  return segs.join('>')
+}
+/** The findings of a slide with the `out_of_bounds` ones collapsed by block (the first node's text stands for the group). Other rules are never grouped. */
+function groupFindings<F extends { rule: string; path?: string }>(list: F[]): F[] {
+  const seen = new Set<string>()
+  return list.filter((f) => {
+    const g = f.rule === 'out_of_bounds' ? blockGroupOf(f.path) : null
+    if (g == null) return true
+    if (seen.has(g)) return false
+    seen.add(g)
+    return true
+  })
+}
+/** `after` (per node) with `out_of_bounds` replaced by its number of blocks, when the slide's findings carry paths. */
+function groupedCounts(findings: SlideReview['findings'], after: Partial<Record<LintRule, number>>): Partial<Record<LintRule, number>> {
+  const nodes = (findings ?? []).filter((f) => f.rule === 'out_of_bounds')
+  if (!nodes.length || !after.out_of_bounds) return after
+  return { ...after, out_of_bounds: groupFindings(nodes).length }
+}
+
 /** The summary of a deck's slide reviews: counts, and the leftover findings (capped, plain text). */
 export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): DeckReviewSummary {
   const s: DeckReviewSummary = { checked: 0, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode }
   const all: ReviewFinding[] = []
+  let budgetStop = false
+  let cancelStop = false
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
+    // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
+    if (r.reason === 'budget') budgetStop = true
+    else if (r.reason === 'cancelled') cancelStop = true
     if (r.outcome === 'skipped') {
       s.skipped++
       continue
@@ -672,11 +741,11 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     s.checked++
     if (r.outcome === 'fixed') s.fixed++
     if (r.outcome === 'issues') s.issues++
-    for (const [k, n] of Object.entries(r.after)) if (n) s.remaining[k] = (s.remaining[k] ?? 0) + n
+    for (const [k, n] of Object.entries(groupedCounts(r.findings, r.after))) if (n) s.remaining[k] = (s.remaining[k] ?? 0) + n
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
-    for (const f of r.findings ?? []) all.push({ index: r.index, rule: f.rule, text: f.text })
+    for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, findings: all })
+  return sealReview({ ...s, ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -888,6 +957,8 @@ function reportTelemetry(reviews: SlideReview[], s: DeckReviewSummary, x: { fixC
     attrs.render_p95_ms = pct(renders, 95)
     const skipped = reviews.find((r) => r.reason)?.reason
     if (skipped) attrs.skipped_reason = skipped
+    if (s.stop) attrs.stop = s.stop
+    for (const r of reviews) for (const [k, n] of Object.entries(r.rejected ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
     for (const r of reviews) {
       for (const [k, n] of Object.entries(r.before)) attrs[`before_${k}`] = ((attrs[`before_${k}`] as number) ?? 0) + (n ?? 0)
       for (const [k, n] of Object.entries(r.after)) attrs[`after_${k}`] = ((attrs[`after_${k}`] as number) ?? 0) + (n ?? 0)

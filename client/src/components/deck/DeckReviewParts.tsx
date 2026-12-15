@@ -43,6 +43,11 @@ export function ReviewSummary({ review, className = '' }: { review: ReviewSummar
           {v.kind === 'incomplete' && v.skipped > 0 && <span>{` · ${v.skipped === 1 ? t('deck.review.notCheckedOne') : t('deck.review.notChecked', { n: v.skipped })}`}</span>}
         </span>
       </p>
+      {v.stop && (
+        <p data-review-stop={v.stop} className="mt-0.5 ml-5 text-caption">
+          {t(`deck.review.stop.${v.stop}`)}
+        </p>
+      )}
       {v.kind === 'incomplete' && found.length > 0 && (
         <div data-review-findings className="mt-0.5 ml-5 space-y-0.5 text-caption">
           <p>{t('deck.review.alertsLeft')}</p>
