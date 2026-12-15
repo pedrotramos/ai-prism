@@ -583,7 +583,7 @@ const catalog: Record<keyof typeof en, string> = {
   'schedAdmin.settings.minFrequency': 'Intervalo más corto',
   'schedAdmin.settings.minFrequencyHint': 'Cada hora es lo más corto que existe.',
   'schedAdmin.settings.range': '{min} a {max}',
-  'schedAdmin.settings.capNote': 'El tope de 48 ejecuciones por 24 horas por usuario es fijo. Estos ajustes solo pueden ser más estrictos.',
+  'schedAdmin.settings.capNote': 'Cada tarea se ejecuta como máximo una vez por hora, y eso no cambia. Estos ajustes solo pueden ser más estrictos.',
   'schedAdmin.settings.save': 'Guardar',
   'schedAdmin.settings.saving': 'Guardando…',
   'schedAdmin.prereq.title': 'Requisitos previos en el workspace',

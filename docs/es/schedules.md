@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=ea3a1986f5400ebd59b70f3859cd0c49f8e1ad47 status=machine -->
+<!-- i18n: source=docs/schedules.md source-hash=b6746eca893b073123e64116c3a7435af1261eec status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -102,7 +102,7 @@ workspace pueden hacerlas (el service principal no puede subir su propio nivel).
 app relee la configuración del job como máximo cada 24 h y pausa las tareas del dueño (`bridge_unverified`) si cambió
 la ruta de la tarea, `run_as`, cron, trigger o tags; (2) `bridge.py` se ejecuta como el dueño, **lee la ACL de su
 propio job en cada fire** y se niega a hacer fire (la ejecución termina FAILED) si el service principal tiene más que
-`CAN_MANAGE_RUN` o si otro no administrador puede administrar el job; (3) el tope de 48 fires / 24 h de abajo. Una ACL
+`CAN_MANAGE_RUN` o si otro no administrador puede administrar el job; (3) el freno de 1.200 fires / 24 h de abajo. Una ACL
 ampliada con el script sin cambios se detecta en el siguiente fire; un script reescrito se detecta con la verificación
 de configuración en un máximo de 24 h.
 
@@ -118,8 +118,11 @@ de configuración en un máximo de 24 h.
 
 ## Límites y sobre (envelope) del administrador
 
-- **48 fires cada 24 h por bridge**, contados por el script desde el historial de ejecuciones del propio job, que la app
-  no puede editar (`rate_limited`). El piso de cualquier tarea es de una hora.
+- **Como máximo un fire por hora por tarea.** Es la regla del producto y un piso rígido: una cadencia (preset, intervalo o cron) se
+  rechaza con `frequency_too_high` cuando dos fires consecutivos, en los próximos 7 días, quedarían a menos de 60 minutos. La
+  frecuencia mínima del administrador solo puede subir ese piso. **No hay un total por usuario**: tres tareas cada hora son válidas.
+- **1.200 fires cada 24 h por bridge** es un freno contra descontrol, no un límite de producto (24 × el tope de 50 tareas por
+  usuario): el script cuenta desde el historial de ejecuciones del propio job, que la app no puede editar (`rate_limited`).
 - **Por usuario:** un máximo de tareas (envelope), una ejecución concurrente del bridge (en cola), como máximo 5
   ejecuciones por dispatch.
 - **Envelope (admin, Configuración):** activado/desactivado, costo máximo por ejecución, máximo de tareas por usuario,
@@ -239,7 +242,7 @@ Un segundo `POST /fire` del mismo dispatch no es un error: responde 200 con `{st
 Motivos de salida del script bridge (visibles en la página de la ejecución del job): `bad_dispatch_id`, `bad_args`,
 `exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (la app respondió con un nombre o formato inesperado: comprueba que `_app.json` y
 el script correspondan a la app desplegada y vuelve a activar), `rate_limited` (el
-tope de 48 / 24 h). Una ejecución que termina FAILED después de recibido su fire no es un fallo de la tarea.
+freno de 1.200 / 24 h). Una ejecución que termina FAILED después de recibido su fire no es un fallo de la tarea.
 
 Errores de la página de activación: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`,
 `register_<status>`, `unregister_failed`, `unregister_<status>`, o el código del bridge que devuelve la app.

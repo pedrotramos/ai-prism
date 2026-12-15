@@ -92,7 +92,7 @@ cannot raise its own level). Three mitigations bound it: (1) the app re-reads th
 and pauses the owner's schedules (`bridge_unverified`) if the task path, `run_as`, cron, trigger or tags changed; (2)
 `bridge.py` runs as the owner and **reads its own job's ACL on every fire**, and refuses to fire (the run ends
 FAILED) if the service principal holds more than `CAN_MANAGE_RUN` or another non-administrator can manage the job; (3)
-the 48 fires / 24 h ceiling below. A widened ACL combined with an unchanged script is caught on the next fire; a
+the runaway brake of 1,200 fires / 24 h below. A widened ACL combined with an unchanged script is caught on the next fire; a
 rewritten script is caught by the settings check within 24 h.
 
 ## Cost per fire
@@ -106,8 +106,11 @@ rewritten script is caught by the settings check within 24 h.
 
 ## Limits and the admin envelope
 
-- **48 fires per 24 h per bridge**, counted by the script from the job's own run history, which the app cannot edit
-  (`rate_limited`). The floor for any schedule is hourly.
+- **One fire an hour per schedule, at most.** This is the product rule and a hard floor: a cadence (a preset, an interval or a cron) is
+  refused with `frequency_too_high` when two consecutive fires, over the next 7 days, would be less than 60 minutes apart. The admin's
+  minimum frequency can only raise it. There is **no total per user**: three hourly schedules are fine.
+- **1,200 fires per 24 h per bridge** is a runaway brake, not a product limit (24 × the ceiling of 50 schedules per user): the script counts
+  from the job's own run history, which the app cannot edit (`rate_limited`), so a compromised or buggy app cannot spam the bridge.
 - **Per user:** a maximum number of schedules (envelope), one concurrent bridge run (queued), at most 5 runs per
   dispatch.
 - **Envelope (admin, Settings):** on/off, maximum cost per run, maximum schedules per user, hourly floor. Turning the
@@ -224,7 +227,7 @@ A second `POST /fire` for the same dispatch is not an error: it answers 200 with
 
 Bridge script exit reasons (visible in the job run page): `bad_dispatch_id`, `bad_args`, `exchange_failed_<status>`,
 `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (the app answered with an unexpected name or shape: check that `_app.json` and the
-script match the deployed app, then re-activate), `rate_limited` (the 48 / 24 h ceiling). A run
+script match the deployed app, then re-activate), `rate_limited` (the 1,200 / 24 h brake). A run
 that ends FAILED after its fire was received is not a failure of the schedule.
 
 Activation page errors: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`, `register_<status>`,
