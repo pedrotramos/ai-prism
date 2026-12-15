@@ -177,7 +177,7 @@ continuam.
 
 - **Os agendamentos na Central de Observabilidade não estão na 2.0.0** (decisão D66). Não há aba **Agendamentos**: a visão de
   todos os agendamentos com custo médio por execução, frequência, último acesso e **pausa** pelo admin vem na 2.x. Até lá, cada
-  dono gerencia os seus em `#/schedules`, e os admins aprovam, rejeitam ou revogam um agente agendado e definem o teto de
+  dono gerencia os seus em `#/agents/schedules`, e os admins aprovam, rejeitam ou revogam um agente agendado e definem o teto de
   custo pelas rotas de admin de agentes ([operations.md](operations.md), seções 6.22 e 6.15).
 - **A conexão OAuth do app** (agendamentos offline que leem dados da empresa com a permissão do dono, e o uso do consumo de
   budget) está prevista para uma versão futura, não para a 2.0.0 ([oauth-connection.md](oauth-connection.md)). O menu do

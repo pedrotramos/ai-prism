@@ -130,7 +130,7 @@ async function install(page, server) {
   )
 }
 
-async function open(browser, server, variant = { theme: 'dark', mobile: false }, hash = '#/schedules') {
+async function open(browser, server, variant = { theme: 'dark', mobile: false }, hash = '#/agents/schedules') {
   const ctx = await newVariantContext(browser, variant)
   const page = await ctx.newPage()
   await install(page, server)
@@ -178,7 +178,7 @@ test('AC1: a failing status call reads as off (fail closed)', async ({ browser }
   const page = await ctx.newPage()
   await install(page, server)
   await page.route('**/api/agents/status', (r) => r.fulfill({ status: 500, json: { error: 'boom' } }))
-  await page.goto('/#/schedules')
+  await page.goto('/#/agents/schedules')
   await expect(page.locator('[data-user-menu-trigger]').first()).toBeVisible()
   await expect(nav(page)).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toHaveCount(0)
@@ -278,7 +278,7 @@ test('the tool picker offers what the server admits to a NON-admin owner too, an
   await page.route('**/api/me', (r) => r.fulfill({ json: { email: FX.me, isAdmin: false, isOwner: false } }))
   let adminCatalogReads = 0
   await page.route('**/api/admin/mcp-catalog', (r) => (adminCatalogReads++, r.fulfill({ status: 403, json: { error: 'admin_required' } })))
-  await page.goto('/#/schedules')
+  await page.goto('/#/agents/schedules')
   await page.getByRole('button', { name: 'New agent' }).click()
   const tools = page.getByRole('group', { name: 'Tools' })
   for (const n of ['Web search', 'Image generation', 'Deck', 'Spreadsheet', 'Document', 'Genie One', 'Sales lookups']) await expect(tools.getByRole('checkbox', { name: n })).toBeVisible()
@@ -316,7 +316,7 @@ test('a saved tool the server no longer offers is shown as unavailable with only
     await install(page, server)
     if (!isAdmin) await page.route('**/api/me', (r) => r.fulfill({ json: { email: FX.me, isAdmin: false, isOwner: false } }))
     if (optionsFail) await page.route('**/api/agents/tool-options', (r) => r.fulfill({ status: 500, json: { error: 'internal_error', code: 'internal_error' } }))
-    await page.goto('/#/schedules')
+    await page.goto('/#/agents/schedules')
     await (await openDrawer(page, 'Weekly sales')).getByRole('button', { name: 'Edit' }).click()
     const tools = page.getByRole('group', { name: 'Tools' })
     // never a checkbox for it

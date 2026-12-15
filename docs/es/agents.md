@@ -193,7 +193,7 @@ que cambia el día en que exista una ruta de invocación.
 
 ## Agentes programados
 
-Los agentes programados cambiaron de lugar: están en `#/schedules` (**Agentes programados** en la pestaña Agentes y en la
+Los agentes programados cambiaron de lugar: están en `#/agents/schedules` (**Agentes programados** en la pestaña Agentes y en la
 barra lateral), sin mezclarse con el catálogo. Es una funcionalidad aparte, con su propia aprobación, descrita a
 continuación.
 
