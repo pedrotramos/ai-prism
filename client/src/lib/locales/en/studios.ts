@@ -264,7 +264,7 @@ export default {
   'deck.review.skipped': 'Visual review unavailable: the deck was delivered without verification',
   'deck.review.notChecked': '{n} slides were not checked',
   'deck.review.notCheckedOne': '1 slide was not checked',
-  'deck.review.stop.budget': 'The review stopped early: its budget ran out, so some slides were delivered with what was left',
+  'deck.review.stop.budget': 'The review stopped early: its budget ran out, so some slides were delivered as they were',
   'deck.review.stop.cancelled': 'The review was cancelled before it finished',
   'deck.review.fitted': '{n} slides resized to fit',
   'deck.review.fittedOne': '1 slide resized to fit',

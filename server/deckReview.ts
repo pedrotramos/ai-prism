@@ -541,6 +541,17 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
+/**
+ * What a log line may say of an error: its class name and an HTTP status or code, nothing else. A provider's `message` can echo the prompt, which is the slide's text,
+ * so it never reaches a log (the logger redacts patterns, not arbitrary text).
+ */
+export function errTag(e: unknown): string {
+  const o = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>
+  const name = typeof o.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(o.name) ? o.name : 'Error'
+  const status = Number.isInteger(o.status) ? ` ${o.status}` : typeof o.code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(o.code) ? ` ${o.code}` : ''
+  return name + status
+}
+
 export async function reviewSlide(input: { html: string; brief: Partial<SlideBrief>; index: number }, deps: ReviewDeps): Promise<{ html: string; review: SlideReview }> {
   const { html: original, brief, index } = input
   const { budget } = deps
@@ -596,20 +607,25 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
     deps.emit('fixing', { attempt })
     let out: Awaited<ReturnType<FixFn>> = null
     let usage: Usage | null | undefined = null
+    let threw = false
     try {
       out = await abortable(deps.fix(best.html, findings, signal, res.maxTokens), signal)
       usage = out?.usage
     } catch (e) {
       if (signal.aborted) blocked = true
       else {
+        threw = true
         reject('fix_failed')
-        logger.warn('deck review: the fix call failed', { err: e })
+        logger.warn(`deck review: the fix call failed (${errTag(e)})`)
       }
     } finally {
       budget.settle(res, usage)
     }
     if (signal.aborted) return null
-    if (!out) return null // a call that answered nothing (or threw: counted above)
+    if (!out) {
+      if (!threw) reject('fix_failed') // a call that answered nothing (a throw was counted above)
+      return null
+    }
     if (!out.html) {
       reject('empty')
       return null
@@ -651,8 +667,10 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   // vision: once, on the best render; a high issue earns one fix, kept when it is not worse (acceptVisionCandidate: the lint cannot see what the vision saw)
   if (deps.mode === 'full' && deps.vision && best.png && !signal.aborted) {
     const vres = budget.reserve({ kind: 'vision', inputTokens: VISION_INPUT_TOKENS, minOutput: VISION_OUTPUT_MIN, maxOutput: VISION_OUTPUT_MAX })
-    if (!vres) blocked = true
-    else {
+    if (!vres) {
+      blocked = true
+      reject('budget')
+    } else {
       let seen: Awaited<ReturnType<VisionFn>> = null
       let usage: Usage | null | undefined = null
       try {
@@ -660,7 +678,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
         usage = seen?.usage
       } catch (e) {
         if (signal.aborted) blocked = true
-        else logger.warn('deck review: the vision call failed', { err: e })
+        else logger.warn(`deck review: the vision call failed (${errTag(e)})`)
       } finally {
         budget.settle(vres, usage)
       }
@@ -686,8 +704,9 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   // any finding left, warnings included, or a high vision issue left: the slide is an issue
   if (best.report.findings.length > 0 || review.vision === 'issues') {
     review.outcome = 'issues'
-    if (blocked || signal.aborted) review.reason = stoppedReason()
   } else review.outcome = best.html !== original ? 'fixed' : 'passed'
+  // a bound or a cancel that stopped work the slide still wanted is recorded whatever the outcome (a clean slide stays `passed`; the summary still says it stopped)
+  if (blocked || signal.aborted) review.reason = stoppedReason()
   deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after) })
   return { html: best.html, review }
 }
@@ -865,7 +884,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
     host = await reviewDeps.getHost(env)
     if (!(await host.available())) host = null
   } catch (e) {
-    logger.warn('deck review: no render host', { err: e })
+    logger.warn(`deck review: no render host (${errTag(e)})`)
     host = null
   }
   const model = opts.model as string
@@ -917,7 +936,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
           out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens })
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
-          logger.warn('deck review: the slide review failed', { err: e })
+          logger.warn(`deck review: the slide review failed (${errTag(e)})`)
           emit('skipped', { reason: 'render_failed' })
           out = { html, review: { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'render_failed' } }
         }

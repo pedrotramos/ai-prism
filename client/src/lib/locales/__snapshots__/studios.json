@@ -818,7 +818,7 @@
     "deck.review.show": "Show the visual review summary",
     "deck.review.skipped": "Visual review unavailable: the deck was delivered without verification",
     "deck.review.slideN": "Slide {n}",
-    "deck.review.stop.budget": "The review stopped early: its budget ran out, so some slides were delivered with what was left",
+    "deck.review.stop.budget": "The review stopped early: its budget ran out, so some slides were delivered as they were",
     "deck.review.stop.cancelled": "The review was cancelled before it finished",
     "deck.review.summary": "Visual review: {checked} slides checked, {fixed} adjusted",
     "deckPreview.bulletN": "Bullet {n}",

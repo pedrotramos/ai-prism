@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { createBudget, createDeckReviewer, DEFAULT_LIMITS, reviewDeps, reviewSlide, summarizeReviews } from './deckReview.ts'
+import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, reviewDeps, reviewSlide, summarizeReviews } from './deckReview.ts'
 import { logger, setLogWriter } from './log.ts'
 
 type Loose = any
@@ -275,4 +275,40 @@ test('the slide chip count is grouped too, while the lint report and review.afte
   const out = await reviewSlide({ html: BASE, brief, index: 0 }, d)
   assert.equal(out.review.after.out_of_bounds, 3, 'the lint truth is per node')
   assert.deepEqual(events.at(-1)!.x, { counts: { out_of_bounds: 1 } })
+})
+
+// ---- error paths never log provider text ------------------------------------------------------------------------------------------------------------------
+
+test('a vision-provider error, and an error with a status, log a class or code only', async () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_7f24'
+  const lines: string[] = []
+  const previous = setLogWriter((line) => lines.push(line))
+  try {
+    await run({
+      host: hostOf(() => report()),
+      mode: 'full',
+      vision: async () => {
+        throw Object.assign(new Error(`vision failed on ${sentinel}`), { status: 502 })
+      },
+    })
+    await run({
+      host: bad(),
+      fix: async () => {
+        throw Object.assign(new Error(`bad ${sentinel}`), { name: `Bad ${sentinel}`, status: 429 })
+      },
+    })
+  } finally {
+    setLogWriter(previous)
+  }
+  const all = lines.join('\n')
+  assert.match(all, /vision call failed \(Error 502\)/)
+  assert.match(all, /fix call failed \(Error 429\)/, 'a hostile error name falls back to the class "Error"')
+  assert.doesNotMatch(all, new RegExp(sentinel))
+})
+
+test('errTag: the name and a status or code, nothing else', () => {
+  assert.equal(errTag(new TypeError('secret')), 'TypeError')
+  assert.equal(errTag(Object.assign(new Error('x'), { code: 'ECONNRESET' })), 'Error ECONNRESET')
+  assert.equal(errTag('a string with secret'), 'Error')
+  assert.equal(errTag(null), 'Error')
 })
