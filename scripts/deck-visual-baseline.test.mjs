@@ -753,22 +753,23 @@ test('Tier 1 counts the slides with fit-target findings that come out clean, and
     fitSlideOf('fitted', 10, 0),
     fitSlideOf('fitted', 11, 0),
     fitSlideOf('over_capacity', 20, 10, [finding('text_overflow')]),
+    fitSlideOf('over_capacity', 1, 1), // slack only: the fit's score is above 0, the final lint is clean
     fitSlideOf('fitted', 10, 0, [finding('text_overlap')]), // the fit said clean, the final lint disagrees: a residual, and not over_capacity
   ], {})
-  assert.deepEqual(m.fitTier1, { slides: 5, withFinding: 4, cleaned: 2, residual: 2, residualNotOverCapacity: 1 })
+  assert.deepEqual(m.fitTier1, { slides: 6, withFinding: 5, cleaned: 2, residual: 3, residualNotOverCapacity: 1, residualSlackOnly: 1 })
   const t = tier1Of([{ id: 'a', ...m }, { id: 'b', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }, { id: 'c', fitTier1: undefined }])
-  assert.equal(t.withFinding, 5)
+  assert.equal(t.withFinding, 6)
   assert.equal(t.cleaned, 3)
-  assert.equal(t.pctClean, 60)
-  assert.deepEqual(t.residualByPrompt, { a: 2 })
+  assert.equal(t.pctClean, 50)
+  assert.deepEqual(t.residualByPrompt, { a: 3 })
   assert.equal(tier1Of([{ id: 'c' }]), null, 'no --fit run: not measured')
   const row = absoluteTargets({ d: { decks: [{ id: 'a', ...m }] } }).find((r) => r.id === 'fitTier1')
-  assert.equal(row.met, false, '60% and one residual that is not over_capacity')
+  assert.equal(row.met, false, '50% and one residual that is not over_capacity')
   assert.equal(absoluteTargets({ d: { decks: [{ id: 'a', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }] } }).find((r) => r.id === 'fitTier1').met, true)
 })
 
 test('the report carries the Tier 1 section, and nothing when --fit did not run', () => {
-  const withFit = { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p1', fitMix: { clean: 0, fitted: 1, over_capacity: 1 }, fitTier1: { slides: 2, withFinding: 2, cleaned: 1, residual: 1, residualNotOverCapacity: 0 } })] } }
+  const withFit = { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p1', fitMix: { clean: 0, fitted: 1, over_capacity: 1 }, fitTier1: { slides: 2, withFinding: 2, cleaned: 1, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0 } })] } }
   const md = renderReport({ doc: 'legacy', model: 'm', generatedAt: 't', sets: withFit })
   assert.match(md, /## Tier 1: the fit alone, offline/)
   assert.match(md, /clean after: \*\*1\*\* \(\*\*50\.0%\*\*/)
@@ -800,7 +801,7 @@ test('`measure --fit` re-measures a frozen deck offline: the overflowing slide i
     writeFileSync(join(dsDir, 'ds.json'), JSON.stringify({ ds: 'ctl', dsHash: 'h', source: 'x', name: 'x' }))
     writeFileSync(join(dsDir, 'template.json'), JSON.stringify({ id: 1, name: 'x', primaryColor: '#123456', secondaryColor: '#345678', accentColor: '#c05a1e', backgroundColor: '#ffffff', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
     const para = (n) => Array.from({ length: n }, (_, i) => `<p style="margin:0 0 8px">Item ${i} of the plan: a sentence long enough to wrap onto a second line of the card when the box is narrow.</p>`).join('')
-    const over = `<section style="padding:48px 64px"><h1 style="margin:0 0 16px">Plan</h1><div style="height:420px;overflow:hidden">${para(12)}</div></section>`
+    const over = `<section style="padding:48px 64px"><h1 style="margin:0 0 16px">Plan</h1><div style="font-size:26px;line-height:1.35">${para(9)}</div></section>`
     const fine = '<section style="padding:48px 64px"><h1>Hello</h1><p>One short line.</p></section>'
     writeFileSync(join(dsDir, 'p-r1.json'), JSON.stringify({ id: 'p', run: 1, ds: 'ctl', lang: 'en', expectedSlides: 2, kind: 'deck', slides: [over, fine] }))
     const out = join(dir, 'out')
@@ -811,6 +812,8 @@ test('`measure --fit` re-measures a frozen deck offline: the overflowing slide i
     assert.equal(rep.fitMix.clean + rep.fitMix.fitted + rep.fitMix.over_capacity, 2)
     assert.ok(rep.perSlide.every((s) => s.fit && typeof s.fit.outcome === 'string'), 'every slide has its fit outcome')
     assert.equal(rep.perSlide[1].fit.outcome, 'clean')
+    assert.equal(rep.perSlide[0].fit.outcome, 'fitted', 'the overflowing card is fixed by the fit alone')
+    assert.ok(readFileSync(join(out, 'slides', 'ctl', 'p-r1', '1.fitted.html'), 'utf8').includes('data-prism-fit'), 'the patched html is kept')
     assert.ok(rep.fitTier1.slides === 2)
     // every residual is marked over_capacity
     assert.equal(rep.fitTier1.residualNotOverCapacity, 0)
