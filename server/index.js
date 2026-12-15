@@ -22,6 +22,7 @@ import registerPreferencesRoutes from './routes/preferences.ts'
 import registerOauthConnectionRoutes from './routes/oauthConnection.ts'
 import registerTourRoutes from './routes/tour.ts'
 import registerScheduleRoutes from './routes/schedules.ts'
+import registerScheduleProposalRoutes from './routes/scheduleProposals.ts'
 import registerSkillRoutes from './routes/skills.js'
 import registerDeckTemplateRoutes from './routes/deckTemplates.js'
 import registerDeckRoutes from './routes/decks.js'
@@ -142,6 +143,7 @@ const routes = [
   registerA2aOauthRoutes,
   registerNotificationRoutes,
   registerScheduleRoutes,
+  registerScheduleProposalRoutes,
 ]
 for (const register of routes) register(app)
 

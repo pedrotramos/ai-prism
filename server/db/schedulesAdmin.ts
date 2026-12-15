@@ -16,6 +16,8 @@ import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 export const SCHEDULE_FREQUENCIES = ['hourly', 'daily', 'weekly', 'monthly'] as const
 export type ScheduleFrequencyFloor = (typeof SCHEDULE_FREQUENCIES)[number]
 const RANK: Record<string, number> = { hourly: 0, daily: 1, weekdays: 1, weekly: 2, monthly: 3 }
+/** Whether `freq` is more frequent than the envelope's floor (the one rule, shared by the create check and the proposal tool). */
+export const frequencyBelowFloor = (freq: string, floor: string): boolean => (RANK[freq] ?? 0) < (RANK[floor] ?? 0)
 
 export interface ScheduleEnvelope {
   /** the admin's switch: off means nothing is dispatched (the engine's cache holds it) */
@@ -91,7 +93,7 @@ export async function writeScheduleEnvelope(adminEmail: string, token: string | 
 export async function assertWithinEnvelope(c: Q, ownerEmail: string, freq: string): Promise<void> {
   await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
   const env = await readEnvelopeOn(c)
-  if ((RANK[freq] ?? 0) < RANK[env.minFrequency]!) throw new ScheduleError('frequency_below_floor')
+  if (frequencyBelowFloor(freq, env.minFrequency)) throw new ScheduleError('frequency_below_floor')
   const n = (await c.query(`SELECT count(*)::int AS n FROM schedules WHERE owner_email = $1`, [ownerEmail])).rows[0].n as number
   if (n >= env.maxPerUser) throw new ScheduleError('schedules_limit')
 }
