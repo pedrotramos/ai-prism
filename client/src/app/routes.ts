@@ -13,7 +13,8 @@
 //   #/agents            the Agents tab: every agent the caller can run (Studio, A2A, Unity Gateway)
 //   #/agents/new        the Agent Studio entry ("Create agent": names the agent, then opens its Studio)
 //   #/agents/studio/:id the Agent Studio of one agent (canvas, inspector, run, versions)
-//   #/schedules         scheduled agents (W4-4; only while the server says the feature is on)
+//   #/schedules         "Meus agendamentos": the user's own scheduled tasks (sched-t5); the page says by itself when the feature is off
+//   #/agents/schedules  the scheduled agents page (W4-4; only while the server says agents are on)
 //   #/projects[/:id]    reserved: projects (parsed, not routed yet)
 //
 // Anything else falls back to a new chat, never to a blank page.
@@ -28,6 +29,7 @@ export type Route =
   | { view: 'agentNew' }
   | { view: 'agentStudio'; id: string }
   | { view: 'schedules' }
+  | { view: 'agentSchedules' }
   | { view: 'artifacts' }
   | { view: 'share'; token: string }
   | { view: 'projects'; projectId: string | null }
@@ -54,6 +56,7 @@ export function parseRoute(hash: string = ''): Route {
   if (head === 'chat') return { view: 'chat', sessionId: id ? decode(id) : null }
   if (id) {
     if (head === 'agents' && id === 'new') return { view: 'agentNew' }
+    if (head === 'agents' && id === 'schedules') return { view: 'agentSchedules' }
     if (head === 'projects') return { view: 'projects', projectId: decode(id) }
     if (head === 's') return { view: 'share', token: decode(id) }
     return { ...NEW_CHAT }
@@ -84,6 +87,8 @@ export function routeHash(route: Readonly<Route> = NEW_CHAT): string {
       return `#/agents/studio/${encodeURIComponent(route.id)}`
     case 'schedules':
       return '#/schedules'
+    case 'agentSchedules':
+      return '#/agents/schedules'
     case 'artifacts':
       return '#/artifacts'
     case 'share':

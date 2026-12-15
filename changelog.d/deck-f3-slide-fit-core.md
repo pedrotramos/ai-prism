@@ -1,0 +1,3 @@
+### Added
+
+- **Deterministic slide fit (core)**: `shared/slideFit` measures a rendered slide and finds the largest scale of its flow content (font sizes, line heights, gaps, vertical padding and margins) at which no text overflows, leaves the stage or overlaps, in at most seven measurements and with no model call. Text never goes below a readable floor (18 px body, 13 px any text), the design system's frame and chart drawings are never touched, and a chart that spills past its cell gets a box height for its own renderer to redraw at. The result is a small patch of px values that `applyFitPatch` merges into the slide's own inline styles. Nothing calls it yet; the review loop wires it in a later change.

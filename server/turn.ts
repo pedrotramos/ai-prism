@@ -5,6 +5,7 @@
 // artifact persistence. Per-turn post-processing must run on all three routes:
 // it lives once in prepareTurn/finishTurn, and a per-session lock
 // (server/turnLock.js) lets only one turn run per session at a time.
+import { isValidTimeZone } from './agents/definition.ts'
 import { provisionalTitle } from './provisionalTitle.ts'
 import {
   createSession,
@@ -478,7 +479,7 @@ function msgLang(responseLang: Loose, uiLang: Loose) {
 // supports tools and provisioning succeeded) plus whichever Genie/UC refs the
 // session has enabled. Shared by /api/chat and the regenerate endpoint so
 // both attach tools identically.
-async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose, { includeImage = false, suppressDataTools = false, artifacts = null, toolPolicy: policy = null, webSearch = null, headless = false, agentLang = 'pt' }: Loose = {}) {
+async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose, { includeImage = false, suppressDataTools = false, artifacts = null, schedule = null, toolPolicy: policy = null, webSearch = null, headless = false, agentLang = 'pt' }: Loose = {}) {
   const modelInfo = modelById(model)!
   if (!modelInfo.tools) return { toolDefs: null, toolResolvers: null }
   // an unattended run offers only what its agent lists: the built-in Python tool is not an agent tool
@@ -510,6 +511,7 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
     suppressDataTools,
     // the artifact tools of the turn's capabilities (W2-12, server/artifactTools.js)
     artifacts,
+    schedule,
     // the turn's one web search decision (prepareTurn), also behind the blocks directive
     webSearch,
     // the language of an agent call's own texts (errors, the declined approval)
@@ -898,6 +900,8 @@ function readTurnOptions(body: Loose = {}) {
     mentionedAgents: mentionedKeys(body.mentionedAgents),
     skills: body.skills,
     imageModel: cleanImageModelParam(body.imageModel),
+    // sched-t6: the browser's IANA zone, the default of a schedule proposal; read here so chat, continue and regenerate share it. An invalid one is dropped.
+    tz: typeof body.tz === 'string' && isValidTimeZone(body.tz) ? body.tz : undefined,
   }
 }
 
@@ -1314,7 +1318,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     ? await routeIntent(req, userText, history, { ...classifyOpts, enabledToolRefs: opts.enabledToolRefs }, signal).catch(() => null)
     : null
   const detectedCaps = detectCapabilities(userText, history, { ...classifyOpts, classifier: intentResult })
-  const caps = headless ? { ...detectedCaps, ...headless.caps, pptxAdjust: false, suppressDataTools: false } : detectedCaps
+  // a scheduled or headless run never proposes another schedule: `noScheduleTool` marks the user-route scheduled turn (startScheduledTurn)
+  const caps = headless ? { ...detectedCaps, ...headless.caps, pptxAdjust: false, suppressDataTools: false, schedule: false } : opts.noScheduleTool ? { ...detectedCaps, schedule: false } : detectedCaps
   // Smart routing decision: after the capabilities (the artifact floor reads them) and before the FIRST reader of `model`
   // (webSearchForTurn, the compaction and the tool definitions below). Only an applied decision awaits the router.
   const routing = await routingP
@@ -1425,6 +1430,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     includeImage: caps.image && !!imageModel,
     suppressDataTools: caps.suppressDataTools,
     artifacts: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document, known: knownArtifacts(history) },
+    schedule: caps.schedule ? { tz: opts.tz } : null,
     toolPolicy,
     webSearch,
     headless: !!headless,
@@ -1912,7 +1918,7 @@ export async function startScheduledTurn(input: { ownerEmail: string; token: str
   const payload: Loose = { prompt: run.prompt, enabledTools: run.tools }
   if (run.model) payload.model = run.model
   if (run.language) Object.assign(payload, { responseLang: run.language, uiLang: run.language })
-  const opts = await turnOptionsFor(req, payload)
+  const opts: Loose = { ...(await turnOptionsFor(req, payload)), noScheduleTool: true } // an unattended run never proposes another schedule
   // the owner's cap, BEFORE a chat exists: at the cap nothing is created and the caller waits for a slot
   await turnRunner.checkLimit(ownerEmail, token)
   const title = run.name

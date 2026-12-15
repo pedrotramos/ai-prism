@@ -1,0 +1,283 @@
+import { useCallback, useEffect, useId, useState } from 'react'
+import * as Icon from '../Icons.tsx'
+import Skeleton from '../Skeleton.tsx'
+import { useI18n } from '../../lib/i18n.tsx'
+import { useAssistantName } from '../../lib/branding.tsx'
+import { useBridgeState } from '../../lib/useBridgeState.ts'
+import { ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
+import type { RunItem, ScheduleItem } from '../../lib/schedulesApi.ts'
+import { cadenceLabel, canRunNow, errorKeyOf, runStatusKey, scheduleState } from '../../lib/scheduleUi.ts'
+import { formatInstant } from '../agents/agentsLogic.ts'
+import { ConfirmDialog, ghostBtn, primaryBtn } from '../projects/ui.tsx'
+import ActivationDialog, { renderBold } from './ActivationDialog.tsx'
+import BridgeBanners from './BridgeBanners.tsx'
+import ScheduleEditDialog from './ScheduleEditDialog.tsx'
+
+const Dot = ({ label }: { label: string }) => <span data-testid="unread-dot" role="img" aria-label={label} className="inline-block w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
+
+interface Props {
+  onOpenChat: (sessionId: string) => void
+  onBack: () => void
+  onOpenMenu: () => void
+}
+type Notice = { tone: 'ok' | 'error'; text: string } | null
+
+// #/schedules, "Meus agendamentos" (design-schedules-jobs.md 5.5, 6.2, 7.1, 14.3 T5): the user's own scheduled tasks. It is the page's <main>. The activation state
+// (T4: useBridgeState, ActivationDialog, BridgeBanners) decides what is offered (D60); the list comes from the owner-scoped routes, so nothing here can see another
+// user's schedule. An administrator's pause is shown and cannot be changed.
+export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props) {
+  const { t, locale } = useI18n()
+  const app = useAssistantName()
+  const titleId = useId()
+  const [dialog, setDialog] = useState(false)
+  const [watchKey, setWatchKey] = useState<number | null>(null)
+  const { view, ui, timedOut, reload } = useBridgeState(dialog ? watchKey : null)
+  const [items, setItems] = useState<ScheduleItem[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [editing, setEditing] = useState<ScheduleItem | null>(null)
+  const [deleting, setDeleting] = useState<ScheduleItem | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice>(null)
+  const [openRuns, setOpenRuns] = useState<string | null>(null)
+  const [runs, setRuns] = useState<RunItem[] | null>(null)
+
+  const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off'
+  const listable = ui != null && !off && ui.kind !== 'unavailable'
+
+  const load = useCallback(async () => {
+    try {
+      setItems(await schedulesApi.list())
+      setLoadFailed(false)
+    } catch {
+      setLoadFailed(true)
+    }
+  }, [])
+  useEffect(() => {
+    if (listable) void load()
+  }, [listable, load])
+  useEffect(() => {
+    if (ui?.kind === 'active' && dialog && watchKey !== null) void load()
+  }, [ui?.kind, dialog, watchKey, load])
+
+  const loadRuns = useCallback(async (id: string) => {
+    setRuns(null)
+    try {
+      setRuns(await schedulesApi.runs(id))
+    } catch {
+      setRuns([])
+    }
+  }, [])
+
+  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string) => {
+    setBusyId(item.id)
+    setNotice(null)
+    try {
+      await fn()
+      if (ok) setNotice({ tone: 'ok', text: t(ok) })
+      await load()
+      if (openRuns === item.id) void loadRuns(item.id)
+    } catch (e) {
+      setNotice({ tone: 'error', text: t(errorKeyOf(e instanceof ScheduleApiError ? e.code : undefined)) })
+      if (e instanceof ScheduleApiError && (e.code === 'admin_paused' || e.code === 'not_found')) await load()
+    } finally {
+      setBusyId(null)
+    }
+  }
+  const toggleRuns = (id: string) => {
+    if (openRuns === id) return setOpenRuns(null)
+    setOpenRuns(id)
+    void loadRuns(id)
+  }
+  const closeDialog = () => {
+    setDialog(false)
+    setWatchKey(null)
+  }
+  const bridgeKind = ui?.kind === 'active' ? 'active' : 'other'
+  const when = (iso: string | null, tz: string) => formatInstant(iso, tz, locale)
+  const small = 'min-h-9 px-3 text-label'
+
+  return (
+    <main aria-labelledby={titleId} data-testid="schedules-page" className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <header className="shrink-0 flex items-center gap-2 px-3 min-[761px]:px-6 h-[var(--topbar-h)] border-b border-[var(--border-soft)] bg-[var(--surface)]">
+        <button type="button" onClick={onOpenMenu} className="min-[761px]:hidden w-11 h-11 -ml-1 grid place-items-center rounded-control text-[var(--muted)] hover:bg-[var(--surface-3)]" aria-label={t('shell.openMenu')}>
+          <Icon.Menu size={20} />
+        </button>
+        <button type="button" onClick={onBack} className="max-[760px]:hidden w-11 h-11 -ml-1 grid place-items-center rounded-control hover:bg-[var(--surface-3)] text-[var(--muted)] hover:text-[var(--text)]" aria-label={t('history.back')} title={t('history.back')}>
+          <Icon.ChevronLeft size={20} />
+        </button>
+        <h1 id={titleId} className="font-semibold text-title flex items-center gap-2">
+          <Icon.Clock size={18} /> {t('schedules.page.title')}
+        </h1>
+      </header>
+
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-3xl w-full mx-auto px-4 md:px-6 py-5 flex flex-col gap-3">
+          <BridgeBanners ui={ui} onActivate={() => setDialog(true)} />
+          {notice && (
+            <p role={notice.tone === 'error' ? 'alert' : 'status'} className={`text-label rounded-control border px-3 py-2 ${notice.tone === 'error' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--border)] text-[var(--text)] bg-[var(--surface-2)]'}`}>
+              {notice.text}
+            </p>
+          )}
+
+          {!ui && <Skeleton className="h-24 w-full" />}
+          {off && (
+            <section data-testid="schedules-off" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 text-body text-[var(--muted)]">
+              {t('schedules.off.hover')}
+            </section>
+          )}
+          {ui?.kind === 'unavailable' && (
+            <section role="alert" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-body text-[var(--muted)]">{t('schedules.row.unavailable')}</span>
+              <button type="button" onClick={() => void reload()} className={ghostBtn}>
+                {t('schedules.retry')}
+              </button>
+            </section>
+          )}
+          {ui?.kind === 'not_activated' && (
+            <section data-testid="schedules-activate" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 space-y-3">
+              <h2 className="text-body font-semibold">{t('schedules.activate.title')}</h2>
+              <p className="text-body text-[var(--muted)]">{renderBold(t('schedules.activate.body', { app }))}</p>
+              <button type="button" onClick={() => setDialog(true)} className={primaryBtn}>
+                {t('schedules.activate.cta')}
+              </button>
+            </section>
+          )}
+
+          {listable && items === null && !loadFailed && <Skeleton className="h-24 w-full" />}
+          {listable && loadFailed && (
+            <section role="alert" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-body text-[var(--muted)]">{t('schedules.list.failed')}</span>
+              <button type="button" onClick={() => void load()} className={ghostBtn}>
+                {t('schedules.retry')}
+              </button>
+            </section>
+          )}
+          {listable && items && items.length === 0 && ui.kind !== 'not_activated' && (
+            <section className="rounded-card border border-dashed border-[var(--border)] p-6 text-center space-y-1">
+              <p className="text-body font-semibold">{t('schedules.empty.title')}</p>
+              <p className="text-label text-[var(--muted)]">{t('schedules.empty.hint')}</p>
+            </section>
+          )}
+
+          {listable && items && items.length > 0 && (
+            <ul className="flex flex-col gap-3">
+              {items.map((it) => {
+                const st = scheduleState(it.status)
+                const tz = it.cadence.tz
+                const busy = busyId === it.id
+                return (
+                  <li key={it.id} data-testid="schedule-row" className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h2 className="text-body font-semibold flex items-center gap-2 min-w-0">
+                          <span className="truncate">{it.name}</span>
+                          {it.unread > 0 && <Dot label={t('schedules.unread')} />}
+                        </h2>
+                        <p className="text-label text-[var(--muted)]">{cadenceLabel(it.cadence, t)}</p>
+                      </div>
+                      <span data-testid="schedule-state" className="text-caption rounded-full border border-[var(--border)] px-2 py-0.5 text-[var(--muted)]">
+                        {t(st.key)}
+                      </span>
+                    </div>
+                    <dl className="text-label text-[var(--muted)] flex flex-wrap gap-x-5 gap-y-1">
+                      <div className="flex gap-1">
+                        <dt>{t('schedules.nextRun')}</dt>
+                        <dd className="text-[var(--text)]">{it.nextRunAt ? when(it.nextRunAt, tz) : t('schedules.noNextRun')}</dd>
+                      </div>
+                      <div className="flex gap-1">
+                        <dt className="sr-only">{t('schedules.lastRun')}</dt>
+                        <dd data-testid="schedule-last-status">{it.lastRunStatus ? t('schedules.lastRunStatus', { status: t(runStatusKey(it.lastRunStatus)) }) : t('schedules.neverRan')}</dd>
+                      </div>
+                    </dl>
+                    {st.readOnly && <p className="text-label text-[var(--muted)]">{t('schedules.adminPaused.note')}</p>}
+                    {it.status === 'paused_system' && it.disabledReason && <p className="text-label text-[var(--muted)]">{t('schedules.systemPaused.note')}</p>}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {st.canPause && (
+                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.pause(it.id))} className={`${ghostBtn} ${small}`}>
+                          {t('schedules.action.pause')}
+                        </button>
+                      )}
+                      {st.canResume && (
+                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.resume(it.id))} className={`${ghostBtn} ${small}`}>
+                          {t('schedules.action.resume')}
+                        </button>
+                      )}
+                      {canRunNow(it.status, bridgeKind) && (
+                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.runNow(it.id), 'schedules.runRequested')} className={`${ghostBtn} ${small}`}>
+                          {t('schedules.action.runNow')}
+                        </button>
+                      )}
+                      {st.canEdit && (
+                        <button type="button" disabled={busy} onClick={() => setEditing(it)} className={`${ghostBtn} ${small}`}>
+                          {t('schedules.action.edit')}
+                        </button>
+                      )}
+                      <button type="button" aria-expanded={openRuns === it.id} onClick={() => toggleRuns(it.id)} className={`${ghostBtn} ${small}`}>
+                        {t('schedules.action.history')}
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => setDeleting(it)} className={`${ghostBtn} ${small} ml-auto`}>
+                        {t('schedules.action.delete')}
+                      </button>
+                    </div>
+                    {openRuns === it.id && (
+                      <div className="border-t border-[var(--border-soft)] pt-2">
+                        {runs === null ? (
+                          <Skeleton className="h-10 w-full" />
+                        ) : runs.length === 0 ? (
+                          <p className="text-label text-[var(--muted)]">{t('schedules.history.empty')}</p>
+                        ) : (
+                          <ul className="flex flex-col divide-y divide-[var(--border-soft)]">
+                            {runs.map((r) => (
+                              <li key={r.id} data-testid="run-item" className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                <span className="flex items-center gap-2 text-label min-w-0">
+                                  {r.unread && <Dot label={t('schedules.unread')} />}
+                                  <span>{when(r.slotAt, tz)}</span>
+                                  <span className="text-[var(--muted)]">{t(runStatusKey(r.status))}</span>
+                                </span>
+                                {r.sessionId && (
+                                  <button type="button" onClick={() => onOpenChat(r.sessionId!)} className={`${ghostBtn} ${small}`}>
+                                    {t('schedules.history.open')}
+                                  </button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {editing && (
+        <ScheduleEditDialog
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(s) => {
+            setItems((l) => (l ?? []).map((x) => (x.id === s.id ? s : x)))
+            setEditing(null)
+          }}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title={t('schedules.delete.title')}
+          body={t('schedules.delete.body', { name: deleting.name })}
+          confirmLabel={t('common.delete')}
+          busy={busyId === deleting.id}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            const d = deleting
+            setDeleting(null)
+            void act(d, () => schedulesApi.remove(d.id))
+          }}
+        />
+      )}
+      {dialog && <ActivationDialog view={view} ui={ui} watching={watchKey !== null} timedOut={timedOut} onOpened={() => setWatchKey((k) => (k ?? 0) + 1)} onRetry={() => setWatchKey((k) => (k ?? 0) + 1)} onClose={closeDialog} />}
+    </main>
+  )
+}

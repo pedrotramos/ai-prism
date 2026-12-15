@@ -1,0 +1,3 @@
+### Changed
+
+- **Deck review no longer fails silently**: every fix candidate the review loop throws away is counted by reason (`SlideReview.rejected`, the `deck_review` span's `rejected_<reason>` attributes, one warn log with the reason only, never slide text). A review that stops because its budget ran out (or is cancelled) now says so in the Studio summary, in pt/en/es, and `out_of_bounds` is reported once per block instead of once per node (a column that runs below the fold is one alert, not nine). Also adds the pt/en/es strings the fit and condense work will use (`text_too_small`, fitted, condensed).

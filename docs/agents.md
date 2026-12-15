@@ -178,7 +178,7 @@ route exists.
 
 ## Scheduled agents
 
-Scheduled agents moved: they are at `#/schedules` (**Scheduled agents** in the Agents tab and the sidebar), no longer
+Scheduled agents moved: they are at `#/agents/schedules` (**Scheduled agents** in the Agents tab and the sidebar), no longer
 mixed with the catalog. They are a separate feature with its own approval, described below.
 
 A scheduled agent is a saved prompt that AI Prism runs on its own, on a schedule, with nobody at the keyboard. Each
