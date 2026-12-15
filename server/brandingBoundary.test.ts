@@ -122,7 +122,7 @@ for (const mode of ['llm', 'deterministic'] as const) {
         const seen: Msg[] = []
         const res = await extractBrandingFromUrl(
           page.submit ?? 'https://brand.example/',
-          { email: 'admin@test.com', token: mode === 'llm' ? 'tok' : '', language: 'en' },
+          { email: 'admin@example.com', token: mode === 'llm' ? 'tok' : '', language: 'en' },
           {
             fetcher: pageFetcher(page) as never,
             pickModel: async () => (mode === 'llm' ? { id: 'm', vision: false } : null),
@@ -159,7 +159,7 @@ test('AC-R1/R2: hostile folder corpus leaks no canary (both entrypoints, llm + d
             { name: 'mark', path: 'mark.svg', dataUrl: svgUrl(TINY_SVG) },
           ],
         } as never,
-        { email: 'admin@test.com', token: mode === 'llm' ? 'tok' : '', language: 'en' },
+        { email: 'admin@example.com', token: mode === 'llm' ? 'tok' : '', language: 'en' },
         { pickModel: async () => (mode === 'llm' ? { id: 'm', vision: false } : null), llmComplete: echoModel(seen) as never },
       )
       assertClean(`folder/${en}/${mode}`, seen, res)

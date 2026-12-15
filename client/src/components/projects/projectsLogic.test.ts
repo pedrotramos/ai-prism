@@ -42,8 +42,8 @@ test('assignableRoles(): a manager cannot hand out owner, a viewer hands out not
 })
 
 test('memberAccess(): who can change or remove which row (owner rows are an owner’s call; anyone may leave)', () => {
-  const me = 'ana@x.com'
-  const row = (role: Role, principal = 'bo@x.com', kind = 'user') => ({ kind, principal, role })
+  const me = 'ana@example.com'
+  const row = (role: Role, principal = 'bo@example.com', kind = 'user') => ({ kind, principal, role })
   assert.deepEqual(memberAccess('view', row('view'), me), { canChangeRole: false, canRemove: false, canLeave: false })
   assert.deepEqual(memberAccess('view', row('view', me), me), { canChangeRole: false, canRemove: false, canLeave: true })
   assert.deepEqual(memberAccess('manage', row('view'), me), { canChangeRole: true, canRemove: true, canLeave: false })
@@ -148,14 +148,14 @@ test('precheckUploads(): size, type and count are refused before any bytes leave
 })
 
 test('busyNotice(): names who is answering, never the caller herself, never a stale value', () => {
-  assert.equal(busyNotice(null, 'ana@x.com'), null)
-  assert.equal(busyNotice({ since: 't' }, 'ana@x.com'), null, 'no author: nothing to name')
-  assert.equal(busyNotice({ since: 't', by: 'ana@x.com' }, 'ana@x.com'), null, 'my own turn is the streaming state, not this')
-  assert.equal(busyNotice({ since: 't', by: 'Bo@x.com' }, 'ana@x.com'), 'Bo@x.com')
+  assert.equal(busyNotice(null, 'ana@example.com'), null)
+  assert.equal(busyNotice({ since: 't' }, 'ana@example.com'), null, 'no author: nothing to name')
+  assert.equal(busyNotice({ since: 't', by: 'ana@example.com' }, 'ana@example.com'), null, 'my own turn is the streaming state, not this')
+  assert.equal(busyNotice({ since: 't', by: 'Bo@example.com' }, 'ana@example.com'), 'Bo@example.com')
 })
 
 test('nextBusy(): the indicator clears when the poll says idle, when the poll fails, and when I start streaming', () => {
-  const busy = { since: 't', by: 'bo@x.com' }
+  const busy = { since: 't', by: 'bo@example.com' }
   assert.deepEqual(nextBusy(null, { type: 'poll', busy }), busy)
   assert.equal(nextBusy(busy, { type: 'poll', busy: null }), null)
   assert.equal(nextBusy(busy, { type: 'poll-failed' }), null, 'an unreachable server must not leave a stale "answering"')
@@ -167,8 +167,8 @@ test('mergeProjectChats(): teammates’ project chats join the caller’s own, o
   const { mergeProjectChats } = await import('./useProjectChats.ts')
   const own: ChatRow[] = [{ id: '1', title: 'mine', project_id: '5', updated_at: '2026-01-02' }, { id: '2', title: 'solo', project_id: null, updated_at: '2026-01-01' }]
   const shared: ChatRow[] = [
-    { id: '1', title: 'mine', project_id: '5', owner_email: 'me@x.com', updated_at: '2026-01-02' },
-    { id: '3', title: 'theirs', project_id: '5', owner_email: 'bo@x.com', updated_at: '2026-01-03' },
+    { id: '1', title: 'mine', project_id: '5', owner_email: 'me@example.com', updated_at: '2026-01-02' },
+    { id: '3', title: 'theirs', project_id: '5', owner_email: 'bo@example.com', updated_at: '2026-01-03' },
   ]
   const merged = mergeProjectChats(own, shared)
   assert.deepEqual(merged.map((s) => s.id), ['3', '1', '2'])

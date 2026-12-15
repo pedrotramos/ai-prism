@@ -21,7 +21,7 @@ function mk(resolverKinds: Record<string, Record<string, unknown>>) {
   }
   return { deps, calls }
 }
-const ctx = { email: 'a@x.com', token: 'obo-token', lang: 'pt' as const }
+const ctx = { email: 'a@example.com', token: 'obo-token', lang: 'pt' as const }
 const cfg = { instructions: 'Seja breve.', prompt: 'Pergunta: {{x}}', tools: [{ kind: 'genie-one' }, { kind: 'agent', key: 'studio:9' }] }
 const o = (over = {}) => ({ signal: new AbortController().signal, sendsApproved: false, model: 'm', ...over })
 
@@ -31,7 +31,7 @@ test('tools come from buildToolDefs with the invoker token and email; an agent r
   const [refs, token, email] = calls.build[0] as [{ kind: string }[], string, string]
   assert.deepEqual(refs.map((r) => r.kind), ['genie-one'])
   assert.equal(token, 'obo-token')
-  assert.equal(email, 'a@x.com')
+  assert.equal(email, 'a@example.com')
 })
 
 test('a resolver of kind agent that buildToolDefs returned anyway is dropped from both the defs and the resolvers', async () => {

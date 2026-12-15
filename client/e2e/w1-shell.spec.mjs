@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test'
 import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
 
 const { ids } = loadFixtures()
-const EMAIL = 'pedro.ramos@databricks.com'
+const EMAIL = 'ana.silva@example.com'
 const CREDIT = 'Powered by Databricks Unity Gateway'
 const sidebar = (page) => page.locator('#app-sidebar')
 const rail = (page) => page.locator('aside').filter({ has: page.getByRole('button', { name: 'Expand sidebar' }) })

@@ -106,7 +106,7 @@ export default {
   'obs.shares.filters': 'Filtrar recursos compartidos',
   'obs.shares.filter.status': 'Estado',
   'obs.shares.filter.owner': 'Propietario',
-  'obs.shares.filter.ownerPlaceholder': 'nombre@empresa.com',
+  'obs.shares.filter.ownerPlaceholder': 'nombre@example.com',
   'obs.shares.filter.apply': 'Aplicar',
   'obs.shares.filter.clear': 'Limpiar',
   'obs.shares.filter.invalidOwner': 'Escribe el correo completo del propietario.',

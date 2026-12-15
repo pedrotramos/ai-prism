@@ -32,7 +32,7 @@ function params(over: Record<string, unknown> = {}) {
   return {
     events,
     p: {
-      req: { token: 't', email: 'a@x.com' },
+      req: { token: 't', email: 'a@example.com' },
       res: fakeRes(),
       send: (e: Record<string, unknown>) => events.push(e),
       model: 'm',

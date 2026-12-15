@@ -31,7 +31,7 @@ function registry(cards: AgentCard[], invoke?: AgentSourceAdapter['invoke']) {
 }
 const refs = (...ns: number[]) => ns.map((n) => ({ kind: 'agent', key: `studio:${n}` }))
 const build = (r: Record<string, unknown>[], reg: ReturnType<typeof createAgentRegistry>, o: Record<string, unknown> = {}) =>
-  buildToolDefs(r, 'obo-token', 'a@x.com', { includePython: false, agents: reg, agentLang: 'pt', ...o })
+  buildToolDefs(r, 'obo-token', 'a@example.com', { includePython: false, agents: reg, agentLang: 'pt', ...o })
 const names = (b: { tools: { function: { name: string } }[] }) => b.tools.map((t) => t.function.name)
 
 test("'agents' is a tool group the org policy can switch off", () => {
@@ -81,9 +81,9 @@ test('invoking the tool runs the source as the INVOKER with the message, a turn 
   const { reg, seen } = registry([card(1)])
   const b = await build(refs(1), reg)
   const progress: unknown[] = []
-  const out = await invokeTool('obo-token', b.resolvers.get('agent_s_1')!, { message: '  resuma a semana  ' }, { email: 'a@x.com', sessionId: 's-1', lang: 'en', turnStartedAt: Date.now() - 1000, onProgress: (p: unknown) => progress.push(p) } as never)
+  const out = await invokeTool('obo-token', b.resolvers.get('agent_s_1')!, { message: '  resuma a semana  ' }, { email: 'a@example.com', sessionId: 's-1', lang: 'en', turnStartedAt: Date.now() - 1000, onProgress: (p: unknown) => progress.push(p) } as never)
   assert.equal(seen[0]!.message, 'resuma a semana')
-  assert.deepEqual([(seen[0]!.ctx as { email: string; token: string; lang: string }).email, (seen[0]!.ctx as { token: string }).token, (seen[0]!.ctx as { lang: string }).lang], ['a@x.com', 'obo-token', 'en'])
+  assert.deepEqual([(seen[0]!.ctx as { email: string; token: string; lang: string }).email, (seen[0]!.ctx as { token: string }).token, (seen[0]!.ctx as { lang: string }).lang], ['a@example.com', 'obo-token', 'en'])
   assert.ok(seen[0]!.deadline > Date.now() && seen[0]!.deadline <= Date.now() + 600_000)
   assert.match(out.resultText, /resposta do agente/)
   assert.match(out.resultText, /untrusted|não confi/i)
@@ -98,7 +98,7 @@ test('a missing or non-string message is a tool error, not a call', async () => 
   const b = await build(refs(1), reg)
   const r = b.resolvers.get('agent_s_1')!
   for (const args of [{}, { message: '' }, { message: 7 }, { message: 'x'.repeat(20_001) }]) {
-    await assert.rejects(() => invokeTool('t', r, args as never, { email: 'a@x.com' } as never), /message/i)
+    await assert.rejects(() => invokeTool('t', r, args as never, { email: 'a@example.com' } as never), /message/i)
   }
   assert.equal(seen.length, 0)
 })
@@ -106,7 +106,7 @@ test('a missing or non-string message is a tool error, not a call', async () => 
 test('a source failure surfaces as a tool error without the thrown text', async () => {
   const { reg } = registry([card(1)], async () => { throw Object.assign(new Error('host secret.internal'), { code: 'not_found' }) })
   const b = await build(refs(1), reg)
-  await assert.rejects(() => invokeTool('t', b.resolvers.get('agent_s_1')!, { message: 'x' }, { email: 'a@x.com' } as never), (e: Error) => !e.message.includes('secret.internal'))
+  await assert.rejects(() => invokeTool('t', b.resolvers.get('agent_s_1')!, { message: 'x' }, { email: 'a@example.com' } as never), (e: Error) => !e.message.includes('secret.internal'))
 })
 
 // ---- toolChoice: the catalog flag gates it, only round 1 carries it ----
@@ -145,7 +145,7 @@ test('the loop passes toolChoice on round 1 only; later rounds are free', async 
     else yield { delta: 'ok' }
   }
   await runModelToolLoop({
-    req: { token: 't', email: 'a@x.com' }, res: { writableEnded: false }, send: () => {}, model: 'm', temperature: 0.2, reasoningEffort: null,
+    req: { token: 't', email: 'a@example.com' }, res: { writableEnded: false }, send: () => {}, model: 'm', temperature: 0.2, reasoningEffort: null,
     apiMessages: [{ role: 'user', content: 'oi' }], toolDefs: [{ type: 'function', function: { name: 'echo' } }], toolResolvers: new Map([['echo', { kind: 'python' }]]),
     sessionId: null, chartState: null, lang: 'pt', toolChoice: CHOICE,
   }, { streamChat, invokeTool: async () => ({ resultText: 'x', chartCandidates: [] }) } as never)
@@ -160,7 +160,7 @@ test('tool_progress and tool_result carry meta.source / meta.key (and the steps)
     else yield { delta: 'ok' }
   }
   await runModelToolLoop({
-    req: { token: 't', email: 'a@x.com' }, res: { writableEnded: false }, send: (e: Record<string, unknown>) => events.push(e), model: 'm', temperature: 0.2, reasoningEffort: null,
+    req: { token: 't', email: 'a@example.com' }, res: { writableEnded: false }, send: (e: Record<string, unknown>) => events.push(e), model: 'm', temperature: 0.2, reasoningEffort: null,
     apiMessages: [{ role: 'user', content: 'oi' }], toolDefs: [{ type: 'function', function: { name: 'agent_s_1' } }], toolResolvers: new Map([['agent_s_1', { kind: 'agent' }]]),
     sessionId: null, chartState: null, lang: 'pt',
   }, {
@@ -191,7 +191,7 @@ test('a stale agent ref is refused at call time once agents_catalog_enabled flip
   assert.deepEqual(names(b), ['agent_s_1'], 'offered while on')
   on = false // the switch flips after the turn built its tools
   for (const [lang, re] of [['pt', /desativados/], ['en', /turned off/], ['es', /desactivados/]] as const) {
-    await assert.rejects(() => invokeTool('t', b.resolvers.get('agent_s_1')!, { message: 'oi' }, { email: 'a@x.com', lang } as never), re, lang)
+    await assert.rejects(() => invokeTool('t', b.resolvers.get('agent_s_1')!, { message: 'oi' }, { email: 'a@example.com', lang } as never), re, lang)
   }
   assert.equal(invoked, 0)
   assert.deepEqual(names(await build(refs(1), base.reg)), [], 'and not offered to a new turn')

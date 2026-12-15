@@ -91,7 +91,7 @@ test('refusal: the job does not run as its owner', () => {
   // a service principal as run_as is not the caller
   assert.equal(refused(verifyJob(Object.assign(goodJob(), { run_as_user_name: '0b37e4a8-cbf8-4b07-a325-4164c31be58f' }), expectation)), 'not_run_as_owner:run_as')
   // the caller is compared as an email, not as a prefix
-  assert.equal(refused(verifyJob(goodJob(), { ownerEmail: 'ana@example.co', appTag: 'ai-prism' })), 'not_run_as_owner:creator')
+  assert.equal(refused(verifyJob(goodJob(), { ownerEmail: 'ana@example.org', appTag: 'ai-prism' })), 'not_run_as_owner:creator')
 })
 
 test('refusal: email notifications (a platform email would name the job to the user)', () => {
