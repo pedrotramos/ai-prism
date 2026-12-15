@@ -83,3 +83,19 @@ test('no tracked file contains an e-mail on a non-reserved domain', () => {
   }
   assert.deepEqual(bad, [], `real-looking e-mail domains (use <user>@example.com, or allowlist with a reason):\n${bad.join('\n')}`)
 })
+
+// Skipped paths (client/dist, package-lock.json) are still checked for the employer domain.
+// The probe and the needle are built at runtime so this file holds no real-looking address.
+test('a synthetic employer-domain probe in a client/dist path fails the guard', () => {
+  const employer = ['databricks', 'com'].join('.')
+  const probe = `${['probe', 'user'].join('.')}@${employer}`
+  const bad = scanFiles([
+    { path: 'client/dist/assets/index-probe.js', buf: Buffer.from(`var a="${probe}"`) },
+    { path: 'package-lock.json', buf: Buffer.from(`"author": "${probe}"`) },
+    { path: 'client/dist/assets/clean.js', buf: Buffer.from('var a="x@example.com"; var b="https://docs.' + employer + '/"') },
+  ])
+  assert.equal(bad.length, 2)
+  assert.ok(bad[0].startsWith('client/dist/assets/index-probe.js: '))
+  assert.ok(bad[1].startsWith('package-lock.json: '))
+  assert.ok(bad.every((l) => !l.includes(probe)), 'the report must stay redacted')
+})
