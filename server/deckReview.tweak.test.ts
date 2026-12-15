@@ -254,17 +254,21 @@ const stubHost = {
   },
   close: async () => {},
 }
-const withReview = async (mode: string | undefined, fn: () => Promise<void>) => {
+const withReview = async (mode: string | undefined, fn: () => Promise<void>, host: unknown = stubHost, extraEnv: Record<string, string> = {}) => {
   const prev = env.DECK_VISUAL_REVIEW
+  const prevExtra = Object.fromEntries(Object.keys(extraEnv).map((k) => [k, env[k]]))
+  Object.assign(env, extraEnv)
   if (mode === undefined) delete env.DECK_VISUAL_REVIEW
   else env.DECK_VISUAL_REVIEW = mode
   const { reviewDeps } = await import('./deckReview.ts')
   const prevHost = reviewDeps.getHost
-  reviewDeps.getHost = async () => stubHost as never
+  reviewDeps.getHost = async () => host as never
   try {
     await fn()
   } finally {
     reviewDeps.getHost = prevHost
+    for (const [k, v] of Object.entries(prevExtra)) if (v === undefined) delete env[k]
+    else env[k] = v
     if (prev === undefined) delete env.DECK_VISUAL_REVIEW
     else env.DECK_VISUAL_REVIEW = prev
   }
@@ -450,4 +454,50 @@ test('tweak: the check render gets the request language (Accept-Language): an en
     if (prev === undefined) delete env.DECK_VISUAL_REVIEW
     else env.DECK_VISUAL_REVIEW = prev
   }
+})
+
+
+// ---- F4 parity: the Studio's AI edit carries the FITTED slide, like the three turn routes and the tools (design-deck-generation §7 F4) ------------------------------
+
+// a host that fits when it is asked to: it hands back the section with the fit's mark and a clean lint (no model call is needed)
+const fitHost = {
+  available: async () => true,
+  render: async (html: string, o: { fit?: unknown } = {}) => {
+    renders.push(html)
+    const fits = !!o.fit
+    return {
+      lint: lint(),
+      ...(fits ? { fit: { scale: 0.88, outcome: 'fitted', steps: 3, before: 10, after: 0, patch: [] }, html: html.replace('<section class="slide"', '<section class="slide" data-prism-fit="0.88"').replace('<h2>', '<h2 style="font-size:34px">') } : {}),
+      png: Buffer.from('PNG'),
+      metrics: { queuedMs: 0, renderMs: 4, requestsBlocked: 0 },
+    }
+  },
+  close: async () => {},
+}
+
+test('F4 tweak: the stored and returned slide is the fitted one, summary.fitted is 1, and no fix call was needed', { skip: SKIP }, async () => {
+  await withReview('check', async () => {
+    modelCalls.length = 0
+    const id = await newDeck(A, [sec('v1')])
+    const r = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mude', slideIndex: 0, baseRevision: 1 })
+    assert.equal(r.status, 200, r.text)
+    assert.match(JSON.stringify(r.body.deck.slides[0]), /data-prism-fit=\\"0\.88\\"/, 'returned fitted')
+    assert.match(JSON.stringify(r.body.deck.slides[0]), /font-size:\s*34px/)
+    assert.match(JSON.stringify((await dbSlides(id)).slides[0]), /data-prism-fit=\\"0\.88\\"/, 'stored fitted')
+    assert.deepEqual(modelCalls.filter((c) => c !== 'vision'), ['tweak'], 'the fit made the slide clean: 0 fix calls')
+    const row = await metaOf(id)
+    assert.equal(row.meta.review.fitted, 1)
+    assert.equal(row.meta.review.fixed, 1)
+  }, fitHost)
+})
+
+test('F4 tweak: DECK_FIT=off is the tweak as it was (the host is not asked to fit; nothing of the fit is stored)', { skip: SKIP }, async () => {
+  await withReview('check', async () => {
+    const id = await newDeck(A, [sec('v1')])
+    const r = await call('POST', `/api/decks/${id}/tweak`, A, { instruction: 'mude', slideIndex: 0, baseRevision: 1 })
+    assert.equal(r.status, 200, r.text)
+    assert.ok(!JSON.stringify(r.body.deck.slides[0]).includes('data-prism-fit'))
+    const row = await metaOf(id)
+    assert.equal('fitted' in row.meta.review, false)
+  }, fitHost, { DECK_FIT: 'off' })
 })
