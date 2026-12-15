@@ -211,6 +211,116 @@ test('the 48-fires-per-24-h cap counts every active schedule of the owner: an ed
   void h1
 })
 
+test('concurrent cadence edits cannot oversubscribe the 48-fires-per-24-h cap', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const first = await make(a)
+  const second = await make(a)
+  await make(a)
+  const blocker = new pg.Client(conn(SCRATCH))
+  await blocker.connect()
+  await blocker.query('BEGIN')
+  await blocker.query('LOCK TABLE schedules IN SHARE MODE')
+  const edits = Promise.allSettled([
+    S.updateSchedule(a, first.id, { cadence: HOURLY }),
+    S.updateSchedule(a, second.id, { cadence: HOURLY }),
+  ])
+  let bothWaiting = false
+  try {
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const r = await raw.query(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = $1 AND usename = $2 AND wait_event_type = 'Lock' AND query LIKE '%UPDATE schedules SET cadence%'`,
+        [SCRATCH, APP_ROLE]
+      )
+      if (r.rows[0]!.n === 2) {
+        bothWaiting = true
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  } finally {
+    await blocker.query('COMMIT')
+    await blocker.end()
+  }
+  const results = await edits
+  assert.ok(bothWaiting, 'both cap checks should reach their writes before either commits')
+  assert.ok(results.every((r) => r.status === 'fulfilled'), 'both edits pass against the same pre-edit count')
+  const total = Number((await q(`SELECT sum(CASE WHEN cadence ->> 'freq' = 'hourly' THEN 24 ELSE 1 END)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active'`, [a]))[0].n)
+  assert.ok(total <= 48, `concurrent edits left ${total} fires per 24 hours`)
+})
+
+test('concurrent resumes cannot oversubscribe the 48-fires-per-24-h cap', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const first = await make(a, { cadence: HOURLY })
+  const second = await make(a, { cadence: HOURLY })
+  await make(a)
+  await S.setSchedulePaused(a, first.id, true)
+  await S.setSchedulePaused(a, second.id, true)
+  const blocker = new pg.Client(conn(SCRATCH))
+  await blocker.connect()
+  await blocker.query('BEGIN')
+  await blocker.query('LOCK TABLE schedules IN SHARE MODE')
+  const resumes = Promise.allSettled([
+    S.setSchedulePaused(a, first.id, false),
+    S.setSchedulePaused(a, second.id, false),
+  ])
+  let bothWaiting = false
+  try {
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const r = await raw.query(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = $1 AND usename = $2 AND wait_event_type = 'Lock' AND query LIKE '%UPDATE schedules SET status =%'`,
+        [SCRATCH, APP_ROLE]
+      )
+      if (r.rows[0]!.n === 2) {
+        bothWaiting = true
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  } finally {
+    await blocker.query('COMMIT')
+    await blocker.end()
+  }
+  const results = await resumes
+  assert.ok(bothWaiting, 'both resume cap checks should reach their writes before either commits')
+  assert.ok(results.every((r) => r.status === 'fulfilled'), 'both resumes pass against the same pre-resume count')
+  const total = Number((await q(`SELECT sum(CASE WHEN cadence ->> 'freq' = 'hourly' THEN 24 ELSE 1 END)::int AS n FROM schedules WHERE owner_email = $1 AND status = 'active'`, [a]))[0].n)
+  assert.ok(total <= 48, `concurrent resumes left ${total} fires per 24 hours`)
+})
+
+test('run-now does not dispatch while the global schedules envelope is off', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  await bridge(a)
+  await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', 'false'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
+  try {
+    assert.equal((await sched.loadScheduleState()).enabled, false)
+    const result = await sched.queueManualRun(a, s.id)
+    assert.notEqual(result.kind, 'queued', 'global stop must reject manual dispatches too')
+    assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_runs WHERE schedule_id = $1`, [s.id]))[0].n, 0)
+  } finally {
+    await q(`DELETE FROM app_settings WHERE key = 'schedules_enabled'`)
+  }
+})
+
+test('deleting a schedule invalidates its lone claimed dispatch before Jobs can be called', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  await bridge(a)
+  const queued = await sched.queueManualRun(a, s.id)
+  assert.equal(queued.kind, 'queued')
+  if (queued.kind !== 'queued') return
+  assert.equal(await S.deleteSchedule(a, s.id), true)
+  assert.equal(await sched.markDispatching(queued.dispatch.dispatchId, a), false, 'deleted schedule must not dispatch an empty job run')
+})
+
 test('pause and resume; delete removes the content and the runs; admin_paused refuses edit, pause and resume but not delete', { skip }, async () => {
   await clean()
   const a = owner('a')
