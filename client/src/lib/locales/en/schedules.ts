@@ -10,7 +10,7 @@ export default {
   'schedules.activate.title': 'Activate scheduled tasks',
   'schedules.activate.body':
     'To run your tasks on schedule, even with {app} closed, we need your authorization once. We will open a Databricks page: click **Run all** and wait about 1 minute. Everything runs with your own permissions, and the AI usage is billed to you.',
-  'schedules.activate.disclosure': 'While this is on, {app} can start your tasks at the scheduled time, at most 48 times a day. You can turn it off whenever you like.',
+  'schedules.activate.disclosure': 'While this is on, {app} can start your tasks at the scheduled time, at most once an hour per task. You can turn it off whenever you like.',
   'schedules.activate.open': 'Open and activate',
   'schedules.activate.later': 'Not now',
   'schedules.activate.waiting': 'Waiting for activation… When the Databricks page shows ✓, we will come back here on our own.',
@@ -91,7 +91,8 @@ export default {
   'schedules.edit.zone': 'Time zone: {tz}',
   'schedules.error.runPending': 'A run of this task is already waiting or in progress.',
   'schedules.error.adminPaused': 'Your administrator paused this task. Only they can resume it.',
-  'schedules.error.cadenceCap': 'Your active tasks would pass 48 runs a day. Pick a lower frequency or pause another task.',
+  'schedules.error.frequencyTooHigh': 'Each task can run at most once an hour. Pick a lower frequency.',
+  'schedules.error.frequencyBelowFloor': 'Your administrator does not allow a frequency this high. Pick a lower frequency.',
   'schedules.error.notActivated': 'Activate scheduled tasks to run now.',
   'schedules.error.notRunnable': 'Resume the task to run it.',
   'schedules.error.notFound': 'This task no longer exists.',

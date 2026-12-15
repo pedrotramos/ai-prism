@@ -265,7 +265,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
   const notFound = (res: Parameters<RequestHandler>[1]) => void res.status(404).json({ error: 'not_found', code: 'not_found' })
   const refuse = (res: Parameters<RequestHandler>[1], e: unknown, what: string): void => {
     const code = (e as { code?: string } | null)?.code
-    const status = code === 'admin_paused' ? 403 : code === 'cadence_cap' ? 422 : code === 'schedule_invalid' || code === 'timezone_invalid' || code === 'name_invalid' || code === 'prompt_invalid' ? 400 : 0
+    const status = code === 'admin_paused' ? 403 : code === 'frequency_too_high' || code === 'frequency_below_floor' ? 422 : code === 'schedule_invalid' || code === 'timezone_invalid' || code === 'name_invalid' || code === 'prompt_invalid' ? 400 : 0
     if (status) return void res.status(status).json({ error: code, code })
     fail(res, e, what)
   }

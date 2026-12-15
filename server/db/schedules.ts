@@ -11,7 +11,8 @@ import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import { schedulesLockName } from '../lockKeys.ts'
-import { assertWithinEnvelope } from './schedulesAdmin.ts'
+import { frequencyTooHigh } from '../scheduler/frequency.ts'
+import { assertFrequencyAllowed, assertWithinEnvelope } from './schedulesAdmin.ts'
 import type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 export type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 
@@ -64,6 +65,7 @@ const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 
 
 /** A cadence that the engine can compute, or a ScheduleError('schedule_invalid' | 'timezone_invalid'). Hourly is the floor: no sub-hour presets exist. */
 export function parseCadence(raw: unknown): AgentSchedule {
+  if (frequencyTooHigh(raw)) throw new ScheduleError('frequency_too_high')
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ScheduleError('schedule_invalid')
   const r = raw as Record<string, unknown>
   if (typeof r.freq !== 'string' || !FREQS.has(r.freq) || !isInt(r.minute, 0, 59)) throw new ScheduleError('schedule_invalid')
@@ -173,9 +175,7 @@ export async function setSchedulePaused(ownerEmail: string, id: string, paused: 
       await c.query(`UPDATE schedules SET status = 'paused_user', paused_at = coalesce(paused_at, now()), next_run_at = NULL, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])
       return true
     }
-    const cad = parseCadence(cur.cadence)
-    if ((await firesOfOthers(c, ownerEmail, id)) + fireCountPerDay(cad) > MAX_FIRES_PER_DAY) throw new ScheduleError('cadence_cap')
-    const next = nextSlot(cad, new Date(), ownerEmail)
+    const next = nextSlot(parseCadence(cur.cadence), new Date(), ownerEmail)
     await c.query(`UPDATE schedules SET status = 'active', paused_at = NULL, paused_reason = NULL, disabled_reason = NULL, consecutive_failures = 0, next_run_at = $3::timestamptz, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail, next])
     return next
   })
@@ -185,14 +185,6 @@ export async function setSchedulePaused(ownerEmail: string, id: string, paused: 
 
 // ---- "Meus agendamentos" (sched-t5): the owner's page ------------------------------------------------------------------------------------------------
 // Everything below runs as the owner: RLS says owner_email = the caller and every statement names the owner as well. Another user's id is "not found".
-
-/** The most bridge fires one user's schedules may make in 24 h (the bridge refuses past it, design 5.2); an edit or a resume that would pass it is refused. */
-export const MAX_FIRES_PER_DAY = 48
-
-/** Fires a cadence makes in 24 h, counted up (a weekly or monthly one counts 1), so the cap is never under-estimated. */
-export function fireCountPerDay(c: AgentSchedule): number {
-  return c.freq === 'hourly' ? 24 : 1
-}
 
 const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() : d ? new Date(d as string).toISOString() : null)
 const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reason, s.next_run_at, s.last_run_at, s.last_run_status, s.run_count, k.name, k.prompt, k.language,
@@ -209,20 +201,15 @@ export async function listScheduleViews(ownerEmail: string): Promise<ScheduleVie
 }
 
 
-/** The per-owner lock (transaction level): the 48-fires-a-day count and the write that changes it are one step per owner, on every path (create, edit, resume, run now). */
+/** The per-owner lock (transaction level): the per-owner limit's count and the write that changes it are one step per owner, on every path (create, edit, resume, run now). */
 async function lockOwner(c: DbClient, ownerEmail: string): Promise<void> {
   await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
 }
 
-async function firesOfOthers(c: DbClient, ownerEmail: string, exceptId: string): Promise<number> {
-  const r = await c.query(`SELECT cadence ->> 'freq' AS freq FROM schedules WHERE owner_email = $1 AND status = 'active' AND id <> $2::bigint`, [ownerEmail, exceptId])
-  return r.rows.reduce((n: number, x: Raw) => n + (x.freq === 'hourly' ? 24 : 1), 0)
-}
-
 /**
  * Edits the owner's schedule: name, prompt and cadence (hourly is the floor: parseCadence has no sub-hour preset). A new cadence moves the slot of an active
- * schedule (from now, jittered per owner) and leaves a paused one unscheduled. null when it is not hers; ScheduleError: admin_paused, cadence_cap (the owner's
- * active schedules would pass 48 fires a day), schedule_invalid, timezone_invalid, name_invalid, prompt_invalid.
+ * schedule (from now, jittered per owner) and leaves a paused one unscheduled. null when it is not hers; ScheduleError: admin_paused, frequency_too_high (more than one fire an hour),
+ * frequency_below_floor (under the admin's floor), schedule_invalid, timezone_invalid, name_invalid, prompt_invalid.
  */
 export async function updateSchedule(ownerEmail: string, id: string, patch: SchedulePatch): Promise<ScheduleView | null> {
   if (!isId(id)) return null
@@ -240,7 +227,7 @@ export async function updateSchedule(ownerEmail: string, id: string, patch: Sche
     if (cur.status === 'paused_admin') throw new ScheduleError('admin_paused')
     let next: Date | null | undefined
     if (cadence) {
-      if (cur.status === 'active' && (await firesOfOthers(c, ownerEmail, id)) + fireCountPerDay(cadence) > MAX_FIRES_PER_DAY) throw new ScheduleError('cadence_cap')
+      await assertFrequencyAllowed(c, patch.cadence, cadence.freq)
       next = cur.status === 'active' ? nextSlot(cadence, new Date(), ownerEmail) : null
       await c.query(`UPDATE schedules SET cadence = $3::jsonb, next_run_at = $4::timestamptz, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail, JSON.stringify(cadence), next])
     }

@@ -10,7 +10,7 @@ export default {
   'schedules.activate.title': 'Ativar agendamentos',
   'schedules.activate.body':
     'Para rodar suas tarefas no horário, mesmo com o {app} fechado, precisamos da sua autorização uma única vez. Vamos abrir uma página do Databricks: clique em **Executar tudo** e aguarde cerca de 1 minuto. Tudo roda com as suas permissões, e o consumo de IA fica no seu nome.',
-  'schedules.activate.disclosure': 'Enquanto estiver ativado, o {app} pode iniciar suas tarefas no horário marcado, no máximo 48 vezes por dia. Você pode desativar quando quiser.',
+  'schedules.activate.disclosure': 'Enquanto estiver ativado, o {app} pode iniciar suas tarefas no horário marcado, no máximo uma vez por hora por tarefa. Você pode desativar quando quiser.',
   'schedules.activate.open': 'Abrir e ativar',
   'schedules.activate.later': 'Agora não',
   'schedules.activate.waiting': 'Aguardando a ativação… Quando a página do Databricks mostrar ✓, voltamos aqui sozinhos.',
@@ -91,7 +91,8 @@ export default {
   'schedules.edit.zone': 'Fuso horário: {tz}',
   'schedules.error.runPending': 'Já há uma execução desta tarefa aguardando ou em andamento.',
   'schedules.error.adminPaused': 'O administrador pausou esta tarefa. Só ele pode retomá-la.',
-  'schedules.error.cadenceCap': 'Suas tarefas ativas passariam de 48 execuções por dia. Escolha uma frequência menor ou pause outra tarefa.',
+  'schedules.error.frequencyTooHigh': 'Cada tarefa roda no máximo uma vez por hora. Escolha uma frequência menor.',
+  'schedules.error.frequencyBelowFloor': 'O administrador não permite uma frequência tão alta. Escolha uma frequência menor.',
   'schedules.error.notActivated': 'Ative os agendamentos para executar agora.',
   'schedules.error.notRunnable': 'Retome a tarefa para executá-la.',
   'schedules.error.notFound': 'Esta tarefa não existe mais.',

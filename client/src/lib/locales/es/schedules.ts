@@ -10,7 +10,7 @@ export default {
   'schedules.activate.title': 'Activar tareas programadas',
   'schedules.activate.body':
     'Para ejecutar tus tareas en el horario, incluso con {app} cerrado, necesitamos tu autorización una sola vez. Abriremos una página de Databricks: haz clic en **Ejecutar todo** y espera cerca de 1 minuto. Todo se ejecuta con tus propios permisos, y el consumo de IA queda a tu nombre.',
-  'schedules.activate.disclosure': 'Mientras esté activado, {app} puede iniciar tus tareas en el horario marcado, como máximo 48 veces al día. Puedes desactivarlo cuando quieras.',
+  'schedules.activate.disclosure': 'Mientras esté activado, {app} puede iniciar tus tareas en el horario marcado, como máximo una vez por hora por tarea. Puedes desactivarlo cuando quieras.',
   'schedules.activate.open': 'Abrir y activar',
   'schedules.activate.later': 'Ahora no',
   'schedules.activate.waiting': 'Esperando la activación… Cuando la página de Databricks muestre ✓, volveremos aquí solos.',
@@ -91,7 +91,8 @@ export default {
   'schedules.edit.zone': 'Zona horaria: {tz}',
   'schedules.error.runPending': 'Ya hay una ejecución de esta tarea en espera o en curso.',
   'schedules.error.adminPaused': 'El administrador pausó esta tarea. Solo él puede reanudarla.',
-  'schedules.error.cadenceCap': 'Tus tareas activas pasarían de 48 ejecuciones al día. Elige una frecuencia menor o pausa otra tarea.',
+  'schedules.error.frequencyTooHigh': 'Cada tarea puede ejecutarse como máximo una vez por hora. Elige una frecuencia menor.',
+  'schedules.error.frequencyBelowFloor': 'El administrador no permite una frecuencia tan alta. Elige una frecuencia menor.',
   'schedules.error.notActivated': 'Activa las tareas programadas para ejecutar ahora.',
   'schedules.error.notRunnable': 'Reanuda la tarea para ejecutarla.',
   'schedules.error.notFound': 'Esta tarea ya no existe.',

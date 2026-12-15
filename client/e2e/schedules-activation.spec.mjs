@@ -88,7 +88,7 @@ test('not_activated: the switch is off and opens the dialog; the disclosure and 
   await sw.click()
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('Run all')
-  await expect(dialog).toContainText('at most 48 times a day')
+  await expect(dialog).toContainText('at most once an hour per task')
   await expect(dialog.getByRole('link', { name: 'Open and activate' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Not now' })).toBeVisible()
   await noJobWords(page)

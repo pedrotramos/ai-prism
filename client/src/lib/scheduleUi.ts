@@ -57,16 +57,14 @@ export const canRunNow = (status: string, bridge: string): boolean => status ===
 const ERRORS: Record<string, string> = {
   run_pending: 'schedules.error.runPending',
   admin_paused: 'schedules.error.adminPaused',
-  cadence_cap: 'schedules.error.cadenceCap',
+  frequency_too_high: 'schedules.error.frequencyTooHigh',
+  frequency_below_floor: 'schedules.error.frequencyBelowFloor',
   not_activated: 'schedules.error.notActivated',
   not_runnable: 'schedules.error.notRunnable',
   schedules_off: 'schedules.error.schedulesOff',
   not_found: 'schedules.error.notFound',
 }
 export const errorKeyOf = (code: string | undefined): string => (code && ERRORS[code]) || 'schedules.error.generic'
-
-/** Fires in 24 h (the server's cap counts the same way, 48 per user). */
-export const fireCountPerDay = (c: { freq: Cadence['freq'] }): number => (c.freq === 'hourly' ? 24 : 1)
 
 export const RUN_STATUS_KEY: Record<string, string> = {
   succeeded: 'schedules.run.succeeded',

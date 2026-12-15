@@ -187,7 +187,7 @@ test('edit validates: sub-hour or unknown cadences, empty or long text', { skip 
   const a = owner('a')
   const s = await make(a)
   const code = async (p: object) => ((await S.updateSchedule(a, s.id, p as never).catch((e) => e)) as { code?: string }).code
-  assert.equal(await code({ cadence: { freq: 'minutely', minute: 0, tz: 'UTC' } }), 'schedule_invalid')
+  assert.equal(await code({ cadence: { freq: 'minutely', minute: 0, tz: 'UTC' } }), 'frequency_too_high')
   assert.equal(await code({ cadence: { freq: 'hourly', minute: 0, tz: 'Mars/Base' } }), 'timezone_invalid')
   assert.equal(await code({ name: '' }), 'name_invalid')
   assert.equal(await code({ prompt: 'x'.repeat(4001) }), 'prompt_invalid')
