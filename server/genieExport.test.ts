@@ -1355,3 +1355,11 @@ test('workspace host parsing: scheme case, missing scheme, trailing slash and pa
     assert.match(r.warnings[0] ?? '', /scheme_http_host_other/)
   }
 })
+
+test('workspace host parsing: malformed scheme-like values match nothing', async () => {
+  for (const host of ['http:/adb-1234.5.azuredatabricks.net', 'https:/adb-1234.5.azuredatabricks.net']) {
+    const r = await httpLinkRun(`http://http/k${Q}`, { env: { DATABRICKS_HOST: host } })
+    assert.deepEqual(r.fetched, [], `fails closed for ${JSON.stringify(host)}`)
+    assert.match(r.warnings[0] ?? '', /scheme_http_host_other/)
+  }
+})
