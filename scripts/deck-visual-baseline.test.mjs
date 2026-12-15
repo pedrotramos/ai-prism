@@ -745,7 +745,8 @@ test('the default .pptx sample names an unavailable in-repo DS instead of substi
 // F5b: `measure --fit` (offline) and the Tier 1 numbers
 // ---------------------------------------------------------------------------------------------------------------
 
-const fitSlideOf = (outcome, before, after, findings = []) => ({ html: 'x', m: slideMetrics(report(findings)), fit: { outcome, scale: 1, before, after } })
+// `pre` = fit-target findings of the untouched slide (0 slack). The fit's score also counts its slack hits (1 each, a finding is 10 or 1 for a warn), so a score below 10 stands for slack-only here
+const fitSlideOf = (outcome, before, after, findings = [], pre = before >= 10 ? 1 : 0) => ({ html: 'x', m: slideMetrics(report(findings)), fit: { outcome, scale: 1, before, after, pre } })
 
 test('Tier 1 counts the slides with fit-target findings that come out clean, and every residual must be over_capacity', () => {
   const m = deckMetrics([
@@ -756,20 +757,26 @@ test('Tier 1 counts the slides with fit-target findings that come out clean, and
     fitSlideOf('over_capacity', 1, 1), // slack only: the fit's score is above 0, the final lint is clean
     fitSlideOf('fitted', 10, 0, [finding('text_overlap')]), // the fit said clean, the final lint disagrees: a residual, and not over_capacity
   ], {})
-  assert.deepEqual(m.fitTier1, { slides: 6, withFinding: 5, cleaned: 2, residual: 3, residualNotOverCapacity: 1, residualSlackOnly: 1 })
+  assert.deepEqual(m.fitTier1, { slides: 6, withFinding: 4, cleaned: 2, residual: 2, residualNotOverCapacity: 1, residualSlackOnly: 1, introduced: 0 })
   const t = tier1Of([{ id: 'a', ...m }, { id: 'b', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }, { id: 'c', fitTier1: undefined }])
-  assert.equal(t.withFinding, 6)
+  assert.equal(t.withFinding, 5)
   assert.equal(t.cleaned, 3)
-  assert.equal(t.pctClean, 50)
-  assert.deepEqual(t.residualByPrompt, { a: 3 })
+  assert.equal(t.pctClean, 60)
+  assert.deepEqual(t.residualByPrompt, { a: 2 })
   assert.equal(tier1Of([{ id: 'c' }]), null, 'no --fit run: not measured')
   const row = absoluteTargets({ d: { decks: [{ id: 'a', ...m }] } }).find((r) => r.id === 'fitTier1')
-  assert.equal(row.met, false, '50% and one residual that is not over_capacity')
+  assert.equal(row.met, false, '60% and one residual that is not over_capacity')
   assert.equal(absoluteTargets({ d: { decks: [{ id: 'a', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }] } }).find((r) => r.id === 'fitTier1').met, true)
 })
 
+test('a finding that appears only after the fit is counted as introduced, not as a residual', () => {
+  const m = deckMetrics([fitSlideOf('fitted', 1, 0, [finding('text_overlap')], 0)], {})
+  assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 0, cleaned: 0, residual: 0, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 1 })
+  assert.equal(absoluteTargets({ d: { decks: [{ id: 'a', ...m }] } }).find((r) => r.id === 'fitTier1').met, false)
+})
+
 test('the report carries the Tier 1 section, and nothing when --fit did not run', () => {
-  const withFit = { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p1', fitMix: { clean: 0, fitted: 1, over_capacity: 1 }, fitTier1: { slides: 2, withFinding: 2, cleaned: 1, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0 } })] } }
+  const withFit = { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p1', fitMix: { clean: 0, fitted: 1, over_capacity: 1 }, fitTier1: { slides: 2, withFinding: 2, cleaned: 1, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 } })] } }
   const md = renderReport({ doc: 'legacy', model: 'm', generatedAt: 't', sets: withFit })
   assert.match(md, /## Tier 1: the fit alone, offline/)
   assert.match(md, /clean after: \*\*1\*\* \(\*\*50\.0%\*\*/)
@@ -781,7 +788,7 @@ test('loadFitHook fails closed when shared/slideFit is absent or incomplete', as
   await assert.rejects(loadFitHook(async () => { throw new Error('Cannot find module') }), /needs shared\/slideFit.*could not be loaded.*Cannot find module/)
   await assert.rejects(loadFitHook(async () => ({ fitInPage() {}, stampForFit() {} })), /`applyFitPatch` is missing/)
   const hook = await loadFitHook()
-  assert.equal(typeof hook.run, 'function', 'the real module loads')
+  assert.equal(typeof hook.fitLoop, 'function', 'the real module loads')
 })
 
 test('`measure --fit` re-measures a frozen deck offline: the overflowing slide is fitted, the report has Tier 1, no model is called', async () => {
@@ -840,6 +847,7 @@ test('Tier 1 excludes slack-only scores from the geometry denominator', () => {
     residual: 0,
     residualNotOverCapacity: 0,
     residualSlackOnly: 1,
+    introduced: 0,
   })
 })
 
