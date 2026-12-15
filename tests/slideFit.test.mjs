@@ -170,7 +170,7 @@ const paintedState = (page) => page.evaluate(() => ({
     const q = e.getBoundingClientRect()
     return [e.tagName, Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10, Math.round(q.width * 10) / 10, Math.round(q.height * 10) / 10, getComputedStyle(e).fontSize]
   }),
-  svgs: [...document.querySelectorAll('svg')].map((e) => e.outerHTML),
+  svgs: [...document.querySelectorAll('svg')].map((e) => e.outerHTML.replace(/ data-pf="\d+"/g, '')), // the stamps exist only in the page the fit measured
   figureH: [...document.querySelectorAll('[data-prism-chart]')].map((e) => e.getAttribute('data-h')),
 }))
 

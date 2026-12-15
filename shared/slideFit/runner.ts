@@ -103,7 +103,7 @@ export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Pr
   // leave the page painted with the choice and collect its patch
   let patch: FitPatchEntry[] = []
   if (chosen.idx === 0 && !chosen.charts) await call({ mode: 'apply', scale: 1, charts: false })
-  else patch = (await call({ mode: 'apply', scale: scales[chosen.idx], charts: chosen.charts })).entries
+  else patch = (await call({ mode: 'apply', scale: scales[chosen.idx], charts: chosen.charts, final: true })).entries
 
   const outcome: FitResult['outcome'] = chosen.score === 0 ? (patch.length ? 'fitted' : 'clean') : 'over_capacity'
   return { scale: scales[chosen.idx]!, outcome, steps, before, after: chosen.score, patch }

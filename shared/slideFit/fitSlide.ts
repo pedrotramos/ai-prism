@@ -7,7 +7,8 @@
 // touched; chrome keeps its bytes. Text inside an svg and anything display:none is never touched. The writes are px values for
 // font-size, line-height, row/column-gap, vertical padding and vertical margin, each from the captured base, and fonts never go below
 // min(own size, floor). A chart figure that spills past its cell is sized by the figure box (`data-h`, redrawn by its own renderer);
-// in the page the svg is only boxed to that height so the measurement matches the redraw.
+// a measurement boxes the svg to that height for its own length only (nothing in the page can redraw it),
+// and the page the fit leaves has the figure's `data-h` and an untouched svg, exactly what `applyFitPatch` renders.
 import type { FitPatchEntry, FitProbe } from './types.ts'
 
 export interface FitSlideArgs {
@@ -15,6 +16,8 @@ export interface FitSlideArgs {
   scale?: number
   /** size the chart figures that spill past their cell */
   charts?: boolean
+  /** with `charts`: leave the page as the patch renders it (figure `data-h`, svg untouched). Without it the svg is boxed to the height for the length of ONE measurement only. */
+  final?: boolean
   minBodyPx?: number
   minTextPx?: number
   slackPx?: number
@@ -33,7 +36,10 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
   const restore = (st: any) => {
     if (!st) return
     for (const row of st.rows) { if (row.orig === null) row.el.removeAttribute('style'); else row.el.setAttribute('style', row.orig) }
-    for (const f of st.figs) { if (f.svgOrig === null) f.svg.removeAttribute('style'); else f.svg.setAttribute('style', f.svgOrig) }
+    for (const f of st.figs) {
+      if (f.svgOrig === null) f.svg.removeAttribute('style'); else f.svg.setAttribute('style', f.svgOrig)
+      if (f.hOrig === null) f.el.removeAttribute('data-h'); else f.el.setAttribute('data-h', f.hOrig)
+    }
   }
 
   if (a.mode === 'capture') {
@@ -66,7 +72,7 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       })
       if (el.hasAttribute('data-prism-chart')) {
         const svg = el.querySelector('svg')
-        if (svg) figs.push({ el, pf, svg, svgOrig: svg.getAttribute('style') })
+        if (svg) figs.push({ el, pf, svg, svgOrig: svg.getAttribute('style'), hOrig: el.getAttribute('data-h') })
       }
     }
     win.__prismFit = { rows, figs }
@@ -122,7 +128,9 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       if (over <= 2) continue
       const h = Math.floor(sr.height - over)
       if (h < MIN_CHART_H || h >= sr.height - 1) continue // the resolver cannot follow a box this small
-      f.svg.style.setProperty('height', `${h}px`)
+      // the drawing itself is never resized: the figure's box is (F13's `sizeOf` redraws at it). The svg is boxed only while one measurement runs.
+      if (a.final) f.el.setAttribute('data-h', String(h))
+      else f.svg.style.setProperty('height', `${h}px`)
       const own = entries.find((e) => e.pf === f.pf)
       if (own) own.attrs = { 'data-h': String(h) }
       else entries.push({ pf: f.pf, style: {}, attrs: { 'data-h': String(h) } })
